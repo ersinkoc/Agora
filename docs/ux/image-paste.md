@@ -1,6 +1,6 @@
 # Images to agents in the window (ADR-0199, window step, t-11708)
 
-Status: **Proposed**, design first. It is built after ADR-0199's schema step (agent-24: `agent.attach`, `AgentPrompt.attachment_ids`, the
+Status: the design owner's (ADR-0024 Amendment C); step 1 (the pane) is built, the rest is not. It is built after ADR-0199's schema step (agent-24: `agent.attach`, `AgentPrompt.attachment_ids`, the
 `[paste]` manifest field in `agent.kinds`) and its node step (agent-258, t-11700: the store, the bounds, the ACP image blocks and the text
 fallback). Readers: the leader (agent-224), agent-249 for the typing gate, then the maintainer. It only adds: nothing on screen today moves
 or goes (AGENTS.md, 2026-12-19), so the before → now list is the one line in section 8.
@@ -25,17 +25,29 @@ A text paste, a drop of any other file, and a drop on a pane of this machine sta
 - **The machine:** only when the agent's node offers `agent.attach.v1` (the snapshot's capabilities, as `agent.restart.v1` is read today).
   If the node doesn't offer it, the composer has no image button. A paste or drop of an image then says once, in the pane's note line:
   **This agent's machine can't take images yet**. The image is never dropped silently (ADR-0199 decision 4).
-- **The kind** (ADR-0199 decision 5, from `agent.kinds`):
-  - `path`: the terminal gets the quoted path, with the kind's `image_prefix` before it.
-  - `acp`: the composer sends image blocks.
-  - `none`, or an unknown kind: the note says **This agent takes no images** and nothing is uploaded.
-  - WrongStack stays `none` until a person has seen a typed path attached (the maintainer's answer 4).
-- **The chat agent:** when the agent did not advertise `promptCapabilities.image`, the node sends the path as text instead. The window says
-  so under the thumbnails, once per message: **This agent reads the images from files on its machine**. This needs the node to say per agent
-  whether its ACP session takes images. It is an open item for agent-258's step, and until then the line is left out (section 9, Q1).
+- **The kind** (ADR-0199 decision 5): the agent's own kind's `paste_image` and `paste_image_prefix` in its machine's `agent.kinds`
+  answer, read once per machine that offers `agent.attach.v1` (`net/pasteKinds.ts`), read again when the machine is back after going
+  away, and after a failed read at most once a minute. The rules are agent-24's, from agent-249's read (2026-12-20):
+  - `path`: the terminal gets the quoted path. The kind's prefix goes before it only when it is 1 to 8 of `A-Z a-z 0-9 @ # / . _ -`.
+    Any other prefix (`;reboot;`, a backtick, `$HOME`, `a|b`, a space) is dropped, and the path is still typed.
+  - `acp`: the composer sends image blocks. Its terminal, if it has one, takes no path.
+  - `none`, an empty value, or a kind the machine doesn't list: the note says **This agent takes no images**, and nothing is uploaded.
+    Empty is never read as `path`.
+  - As shipped: Claude Code and Codex `path`, WrongStack and Antigravity `none`, the ACP kinds `acp`, no prefix yet. WrongStack stays
+    `none` until a person has seen a typed path attached (the maintainer's answer 4).
+- **A Shell never** takes a path, whatever its manifest or the hub says, and nor does a Shell with an agent running inside it: a typed
+  path there would be a command line. Its paste stays today's (a paste with no text does nothing), and there is no note, since a Shell
+  is not an agent's terminal. Until a machine's kinds are read (a moment after it connects), its panes also stay as today, without a
+  note.
+- **The chat agent:** when the agent did not advertise `promptCapabilities.image`, the node sends the path as text instead. That is
+  internal to the node and its adapter: the agreed schema gives the window no per-session field (agent-258), so the window promises nothing
+  per session and says no fallback line.
 - **The person:** a viewer (ADR-0106) has no image button, and a paste does nothing beyond today's. With `signed_commands`, the upload needs
-  the typing grant (ADR-0041 Amendment A). An `approval.grant_required` answer holds the upload exactly as a held key is held, in the same
-  typing bar, and it goes on when the grant arrives.
+  a grant (ADR-0041 Amendment A). The node gates `agent.attach` as `agent.prompt` is gated for the same agent (agent-258, agent-249): for a
+  terminal agent it is typing, so the window's typing grants cover it (`net/grant.ts` maps `agentAttach` to `agent.attach`, and a refusal
+  naming it takes the typing path: Allow typing). An `approval.grant_required` answer holds the upload exactly as a held key is held, in
+  the same typing bar, and it goes on when the grant arrives. For a chat agent it follows the composer's own prompt policy, so the
+  composer's refusal stays the plain "not allowed here" with the node's stable code.
 
 ## 3. Bounds and words (the node decides; the window refuses early)
 
@@ -60,9 +72,24 @@ so a person learns it at once and not after an upload:
 
 - `terminal/renderer.ts` today swallows a paste with no text. When the pane is an agent's terminal and the agent qualifies (section 2), a
   paste whose `clipboardData.files` holds an image is handed to the image path instead. A text paste is unchanged.
-- **Alt+V** on a focused agent pane reads `navigator.clipboard.read()`. If it holds an image, the image is uploaded as above and the key is
-  not sent. If it holds no image (or reading is refused), Alt+V goes to the terminal as today, so a kind's own Alt+V still works where its
-  machine has a clipboard.
+- **A drop:**
+  - In a browser, the page gets the dropped files themselves, and an agent pane that takes images sends them.
+  - The desktop app hands the page paths, not files. A drop on a pane of this machine keeps today's path paste. On a pane of another
+    machine whose agent takes images, the page asks the shell for each dropped file's bytes by the drop's id
+    (`read_dropped_image { dropId, index }`, t-11721, agent-12), and the shell hands over only a regular file of its latest drop, of at
+    most 8 MiB, that starts as an image does.
+  - With nothing image-like in the drop, or more than 6 files, the pane keeps today's "another machine" note.
+- **Alt+V is a later step** (not in step 1). Reading the clipboard on a key (`navigator.clipboard.read()`) asks the browser's permission
+  the first time and is missing in some desktop webviews. And when no image is there, the key must reach the terminal exactly as typed,
+  which differs per system and per Option-as-Meta setting. Ctrl/Cmd+V (the browser's own paste, no permission) and a drop come first.
+- **The typing OK:** when the machine wants the owner's OK to type into the agent (`approval.grant_required`), the usual question opens.
+  The image waits for up to 2 minutes for the OK, then goes once (as held keys do). A change of grants that gives none (another agent's,
+  an end) leaves it waiting within the same 2 minutes. The note meanwhile says **Allow typing into this agent, and the image goes.**
+- **Before reading a file** the window looks at its first bytes and its size. A file that is no image, one over 64 MiB (a video, never
+  a photo that may still shrink under 8 MiB), or a PNG of more than 100 million pixels is refused without being read or decoded.
+- **Location data:** an image that already fits in 2048 px goes as it is, with its EXIF, and the agent may pass it on to its model
+  provider. The pane does not yet say so, as the composer's one-time notice does (section 3); that, or always removing the metadata, is a
+  follow-up.
 - **The path** is typed with `quotePath` (file-drop "Quoting, as built"), followed by a space and no Enter, through `r.paste`. The paste
   guard and the typing gate therefore apply as for any paste. The node chooses the name, so it always quotes.
 - **The note** under the pane: **Image sent to laptop** (the machine's name), for 4 s. While uploading it says **Sending the image…**, and
@@ -91,15 +118,16 @@ so a person learns it at once and not after an upload:
 
 ## 6. Phone
 
-- **A tool button:** the agent's tool row (`phone/Phone.tsx`, beside Clipboard and Preview) gets **Send an image** (icon `image`,
-  44 px). It opens the system picker with `accept` as above. There is no `capture` attribute, so the system offers the camera and the
+- **A tool button:** while the terminal is shown, the agent's tool row (`phone/Phone.tsx`, beside Clipboard and Preview) gets **Send an
+  image** (icon `image`, 44 px). The conversation uses the composer's own image button, which sits in row 2 after Expand on every width
+  (docs/ux/agent-chat.md). It opens the system picker with `accept` as above. There is no `capture` attribute, so the system offers the camera and the
   library both.
-- **In a conversation** it adds to the composer. **In a terminal** it uploads and types the path, with the same note.
+- It uploads the image and types its path, with the same note as a paste.
 - The phone shrinks as the window does. A phone has no Alt+V, and paste stays as today's text paste.
 
 ## 7. Cost and code
 
-- **Lazy chunk:** all of it (sniffing, shrinking, chunking, thumbnails) is one lazy module, `net/attach.ts`, loaded on the first image
+- **Lazy chunk:** all of it (sniffing, shrinking, chunking, thumbnails) is one lazy module, `net/attachImage.ts`, loaded on the first image
   paste, drop or button press. The window entry gets only the button and the checks: about 1 KB, against about 18.7 KB of gzip headroom
   in the window (757,279 of 776,000 after b5347127d).
 - **Off the hot path:** a terminal's paste listener only checks `files.length` before branching, so nothing moves into the PTY read or
@@ -108,26 +136,35 @@ so a person learns it at once and not after an upload:
 
 ## 8. Before → now
 
-Nothing is moved or removed. New: the composer's image button, the phone's Send an image, and image paste, Alt+V and drop on an agent's
+Nothing is moved or removed. New: the composer's image button, the phone's Send an image, and image paste, drop and (later) Alt+V on an agent's
 pane. An image paste on a pane, which did nothing before, now sends the image.
 
 ## 9. Open items (for agent-24, agent-258 and the leader)
 
-1. **Per-agent ACP image support:** does the node tell the window whether a chat agent's session took `promptCapabilities.image` (an
-   agent snapshot field), or does the node only fall back quietly? Without it, section 2's fallback line is left out.
-2. **The path in the answer:** CommandOk `agent_attach { complete, path, name, size }` (agent-258). Is `path` an absolute node path to
-   quote with the agent machine's system (Windows or not, from the machine's `os`)?
-3. **Grant:** confirm that `agent.attach` counts as typing in `terminal/typingGrant.ts`, beside `terminal.input` and `agent.prompt`.
-4. **Desktop drop from another machine (4b):** a Tauri command reading a dropped image file, bounded to 8 MiB and image types only, for
-   the desktop owners (mac/WHITE). A separate step.
+Answered on 2026-12-20, and folded in above:
+- **Per-session image support:** the window gets none; it stays inside the node (agent-258).
+- **The path:** absolute, in the agent machine's form. It is quoted with that machine's `os` (agent-258).
+- **The grant:** the node gates `agent.attach` as `agent.prompt` for the same agent: typing for a terminal agent, the prompt policy for
+  a chat agent (agent-258, agent-249).
+
+- **The `[paste]` field:** `AgentKind.paste_image` and `paste_image_prefix` in `agent.kinds` (schema dd021e2e4), with the window's
+  rules in section 2 (agent-24).
+
+Still open:
+1. **Desktop drop from another machine:** the shell's `read_dropped_image` command (t-11721, agent-12). The page's side is in step 1, and it
+   asks only when the shell sends a drop id.
 
 ## 10. Tests and gates
 
 - **Unit:** sniffing by bytes (an SVG and a renamed text file are refused), shrinking keeps type and longest side ≤ 2048, chunking (sizes,
-  order, one id), the words for each code, Alt+V falling through without an image, the composer's add, remove, Backspace and the 7th
-  refused.
+  order, one id, one retry), the path's quoting and prefix, the pane's note for each end (sent, refused, more than 6, held for the OK),
+  which panes take images (capability, kind, chat agent, away), the desktop drop's id and the shell's reading, the composer's add,
+  remove, Backspace and the 7th refused.
 - **e2e** (`scripts/e2e-image-paste.mjs`, a real hub and node with `agora-fake-agent`):
-  - a PNG pasted into a terminal pane types a quoted path, and the file exists under the node's attachments folder;
+  - a PNG pasted into the pane of a terminal kind whose `[paste]` says `path` (`sh` under a kind of its own) types a quoted path, and
+    the file exists under the node's attachments folder; a drop does too, a non-image is refused in words, and a text paste is as
+    before;
+  - a Shell whose manifest says `path` takes no image, and nothing is typed;
   - with `AGORA_FAKE_ACP_IMAGE=1`, the composer's GIF fixture with "image-check" gets "image-ok";
   - a 7th image and a renamed SVG are refused in words;
   - a viewer gets no button.
@@ -135,7 +172,7 @@ pane. An image paste on a pane, which did nothing before, now sends the image.
   does not move, since the button appears only with the capability); shots of thumbnails in both themes, at 1440 and 390; axe on the
   composer.
 - **Steps, each pushed alone:**
-  1. the pane paste and drop;
+  1. the pane paste and drop, with the desktop drop on another machine's pane through t-11721's command;
   2. the composer's thumbnails and Send;
   3. the phone's picker;
-  4. the desktop drop from another machine.
+  4. Alt+V.

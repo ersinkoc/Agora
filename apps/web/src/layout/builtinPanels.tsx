@@ -168,7 +168,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
           : asChat && !ctx.actions.transcript?.(a) && terminalSource ? <TerminalHistory key={a.id} source={terminalSource} away={awayName(ctx, a)} />
           : asChat ? <PromptBox key={`${a.id}:chat`} agent={a} stale={ctx.state.link !== 'live'} machineAway={ctx.state.link === 'live' && ctx.state.machines.find((m) => m.id === a.machineId)?.online === false} send={sendPrompt} source={chatOf?.(a)} onReview={loadDiff ? () => review(a.id) : undefined} /> : (
           terminalSource && <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-            <TerminalView source={terminalSource} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} agent={visible(a.name)} places={typingPlaces(a)} away={awayName(ctx, a)} />
+            <TerminalView source={terminalSource} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} agent={visible(a.name)} places={typingPlaces(a)} away={awayName(ctx, a)} imageAgent={a} />
           </Suspense></PartBoundary>
         )}
           </TerminalSurface>

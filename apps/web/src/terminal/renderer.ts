@@ -50,6 +50,8 @@ export interface TerminalRenderer {
   paste(text: string, send?: (data: string) => void): void;
   /** A paste with a line break, without bracketed paste: nothing is sent until the person confirms it. */
   onPasteConfirm(cb: (text: string, decide: (paste: boolean) => void) => void): void;
+  /** ADR-0199: where a paste of files with no text goes; a renderer without it ignores image pastes. */
+  onImagePaste?(cb: ((files: File[]) => void) | undefined): void;
   /** Whether the program asked for application cursor keys (DECCKM), which changes the bytes an arrow sends. */
   applicationCursor(): boolean;
   focus(): void;
@@ -136,6 +138,8 @@ export class XtermRenderer implements TerminalRenderer {
   private clipboardCb: ((text: string) => void) | undefined;
   private pasteGate = new PasteGate();
   private pasteCb: PasteConfirm | undefined;
+  // ADR-0199 (t-11708): a paste with files and no text goes here, when the pane takes images.
+  private imagePasteCb: ((files: File[]) => void) | undefined;
   private findCb: (() => void) | undefined;
   private menuCb: ((x: number, y: number, selected: boolean, opener: HTMLElement | undefined) => void) | undefined;
   private findText: string | undefined;
@@ -486,6 +490,9 @@ export class XtermRenderer implements TerminalRenderer {
       // Missing text (an image paste, for example) is blocked too, so no alternate xterm handler can bypass the gate.
       e.preventDefault();
       e.stopImmediatePropagation();
+      // An image with no text (a screenshot, ADR-0199): the pane uploads it and types its path, when it takes images. Text always wins.
+      const files = e.clipboardData?.files;
+      if (!text && files && files.length > 0 && this.imagePasteCb) { this.imagePasteCb(Array.from(files)); return; }
       if (text !== undefined) this.paste(text);
     }, { capture: true, signal });
     el.addEventListener('wheel', (e) => this.onWheel(e), { capture: true, passive: false, signal });
@@ -629,6 +636,9 @@ export class XtermRenderer implements TerminalRenderer {
   }
 
   onPasteConfirm(cb: PasteConfirm): void { this.pasteCb = cb; }
+
+  /** ADR-0199: where a pasted image goes (the pane's upload); undefined: an image paste does nothing, as before. */
+  onImagePaste(cb: ((files: File[]) => void) | undefined): void { this.imagePasteCb = cb; }
 
   applicationCursor(): boolean {
     return this.term.modes.applicationCursorKeysMode;

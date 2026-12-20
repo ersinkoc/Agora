@@ -154,7 +154,7 @@ export function TerminalPane({ agent, source, away }: { agent: AgentTileModel; s
       </div>
       <div className="pane min-h-0 flex-1 p-1.5">
         <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-          <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={machineKey(agent)} agent={visible(agent.name)} places={typingPlaces(agent)} away={away} />
+          <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={machineKey(agent)} agent={visible(agent.name)} places={typingPlaces(agent)} away={away} imageAgent={agent} />
         </Suspense></PartBoundary>
       </div>
     </div>

@@ -124,7 +124,7 @@ export function collectPageErrors(page, errors, webkit = process.env.E2E_ENGINE 
   });
 }
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], shellManifest = '', nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn, localAlias = false } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], shellManifest = '', manifests = {}, nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn, localAlias = false } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -192,6 +192,8 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     const shellMcp = meshRelay ? '[mcp]\nmethod = "cli_flag"\npath = ".agora-mcp.json"\nformat = "json"\nflag = ["--mcp-config", "{config_file}"]\n' : '';
     // `shellManifest`: more of the Shell kind's manifest, such as a `[hooks]` table, which gives its runs a report token (e2e-open-url).
     writeFileSync(join(home, 'manifests/shell.toml'), `kind = "shell"\ndisplay_name = "Shell"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ${JSON.stringify(shellArgv)}\n${shellMcp}${shellManifest}`);
+    // `manifests`: more kinds for the node, by file name and text (e2e-image-paste: a terminal kind that takes a pasted image's path).
+    for (const [name, text] of Object.entries(manifests)) writeFileSync(join(home, 'manifests', name), text);
     if (nodePolicy) {
       mkdirSync(join(home, 'data'), { recursive: true });
       writeFileSync(join(home, 'data/policy'), nodePolicy);

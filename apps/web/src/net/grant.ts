@@ -64,6 +64,11 @@ export function grantFor(body: Record<string, unknown>): GrantAsk | undefined {
   const name = commandName(key);
   const inner = (body[key] ?? {}) as { agentId?: string; terminalId?: string; projectId?: string };
   if (key === 'agentPromptBoundStatus') return undefined;
+  // ADR-0199 (t-11708): an image for a terminal agent is gated as typing into it on the node (agent-249, agent-258): the window asks for the
+  // typing OK the pane's own keys use, so one Allow covers both. (A chat agent's composer is asked about on its own, step 2.)
+  if (key === 'agentAttach') {
+    return inner.agentId ? { scope: `agent:${inner.agentId}`, commands: ['terminal.input'], kind: 'typing' } : undefined;
+  }
   if (key === 'agentPromptBound') {
     return inner.agentId ? { scope: `agent:${inner.agentId}`, commands: [name], kind: 'prompt' } : undefined;
   }

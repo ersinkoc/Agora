@@ -172,3 +172,82 @@ describe('installing', () => {
     expect(typeof app.__agoraDrop).toBe('function');
   });
 });
+
+// t-11721 and ADR-0199 (t-11708): a drop on a pane of another machine whose agent takes images: the shell reads each file of its latest drop by
+// the drop's id, and the page sends the images; a drop of other files keeps today's note.
+describe('images dropped on a pane of another machine', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const imagePane = (machine: string) => ({ machine, take: vi.fn(), note: vi.fn(), takeImages: vi.fn() });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('reads the drop id only when it is a short printable token', () => {
+    expect(parseDrop(call({ drop_id: 'd-1' }))?.dropId).toBe('d-1');
+    expect(parseDrop(call({ drop_id: 'a b' }))?.dropId).toBeUndefined();
+    expect(parseDrop(call({ drop_id: 'x'.repeat(65) }))?.dropId).toBeUndefined();
+    expect(parseDrop(call())?.dropId).toBeUndefined();
+  });
+
+  it('hands the images over, with each file the shell refused said once', async () => {
+    const p = imagePane('laptop');
+    const el = document.createElement('div');
+    const off = registerDropPane(el, p);
+    const read = vi.fn(async (_id: string, i: number) => { if (i === 1) throw 'drop.not_image'; if (i === 2) throw 'drop.too_large'; return PNG; });
+    expect(handleDrop(call({ drop_id: 'd-7', paths: ['/Users/p/shot.png', '/Users/p/notes.txt', '/Users/p/huge'] }), () => el, 1000, read)).toBe('images');
+    await flush();
+    expect(read.mock.calls).toEqual([['d-7', 0], ['d-7', 1], ['d-7', 2]]);
+    expect(p.takeImages).toHaveBeenCalledTimes(1);
+    const [files, refused] = p.takeImages.mock.calls[0]!;
+    expect((files as File[]).map((f) => f.name)).toEqual(['shot.png']);
+    expect(refused).toEqual(['type', 'too-large']);
+    expect(p.note).not.toHaveBeenCalled();
+    off();
+  });
+
+  it('keeps the note when nothing dropped is an image, when there are more than six, and from a shell without a drop id', async () => {
+    const p = imagePane('laptop');
+    const el = document.createElement('div');
+    const off = registerDropPane(el, p);
+    const none = vi.fn(async () => { throw 'drop.not_image'; });
+    expect(handleDrop(call({ drop_id: 'd-8', paths: ['/a.txt', '/b.txt'] }), () => el, 1000, none)).toBe('images');
+    await flush();
+    expect(p.takeImages).not.toHaveBeenCalled();
+    expect(p.note).toHaveBeenCalledWith('elsewhere');
+    const read = vi.fn(async () => PNG);
+    expect(handleDrop(call({ drop_id: 'd-9', paths: ['1', '2', '3', '4', '5', '6', '7'] }), () => el, 1000, read)).toBe('elsewhere');
+    expect(handleDrop(call({ paths: ['/a.png'] }), () => el, 1000, read)).toBe('elsewhere');
+    expect(read).not.toHaveBeenCalled();
+    off();
+  });
+
+  it('never reads for a pane that takes no images, nor for a pane of this machine', () => {
+    const plain = pane('laptop');
+    const local = imagePane('mac');
+    const a = document.createElement('div'), b = document.createElement('div');
+    const offs = [registerDropPane(a, plain), registerDropPane(b, local)];
+    const read = vi.fn(async () => PNG);
+    expect(handleDrop(call({ drop_id: 'd-1' }), () => a, 1000, read)).toBe('elsewhere');
+    expect(handleDrop(call({ drop_id: 'd-1', paths: ['/Users/p/shot.png'] }), () => b, 1000, read)).toBe('pasted');
+    expect(local.take).toHaveBeenCalledWith('/Users/p/shot.png ');
+    expect(read).not.toHaveBeenCalled();
+    offs.forEach((off) => off());
+  });
+
+  it("reads a file's bytes through the shell's command, as a list of numbers or a buffer", async () => {
+    const invoke = vi.fn(async () => Array.from(PNG));
+    const app = { document, innerWidth: 1000, isTauri: true, __TAURI_INTERNALS__: { invoke } } as unknown as Window & { __agoraDrop?: (raw: unknown) => void };
+    installDesktopDrop(app);
+    const p = imagePane('laptop');
+    const el = document.createElement('div');
+    document.body.append(el);
+    const off = registerDropPane(el, p);
+    const from = document.elementFromPoint;
+    document.elementFromPoint = () => el;
+    app.__agoraDrop?.(call({ drop_id: 'd-2', paths: ['C:\\shots\\a.png'], windows: true }));
+    await flush();
+    document.elementFromPoint = from;
+    expect(invoke).toHaveBeenCalledWith('read_dropped_image', { dropId: 'd-2', index: 0 });
+    expect((p.takeImages.mock.calls[0]![0] as File[])[0]!.name).toBe('a.png');
+    off();
+    el.remove();
+  });
+});

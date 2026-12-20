@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **An image pasted on an agent's pane keeps its location data** (t-11708, agent-249's N2, 2026-12-20). An image that fits in 2048 px
+  goes as it is, with its EXIF, and the agent may pass it on to its model provider. Either say so once, as the composer will
+  (docs/ux/image-paste.md section 3), or always redraw a JPEG and PNG, or remove their metadata bytes, before sending.
+- **A JPEG or WebP is decoded before its size is known** (t-11708, agent-249's N4, 2026-12-20). The window reads a PNG's width and height
+  from its header and refuses one over 100 million pixels before decoding. A JPEG (its SOF marker) and a WebP (VP8/VP8L/VP8X) are
+  still decoded by `createImageBitmap` first, which can stall the tab on a huge one: read their sizes too.
 - **An adapter's scoped start that fails at once is not tried again outside a scope** (t-11732, agent-249's read, 2026-12-20). When the
   user's manager went away after the node checked it, `systemd-run` fails before it runs the adapter: the node checks the scopes again
   and later starts run unscoped, but the person's start that met it fails once, where a terminal agent's is restarted. Retry it unscoped

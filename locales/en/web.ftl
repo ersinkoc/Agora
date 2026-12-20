@@ -1568,6 +1568,20 @@ terminal-jump-bottom = Jump to latest
 # A file dropped on a terminal or a chat in the desktop app that was not pasted (net/desktopDrop.ts).
 drop-elsewhere = This agent runs on another machine. A dropped file's path is pasted only for an agent on this one.
 drop-unsafe = This file's name can't be pasted safely. Type its path instead.
+# ADR-0199 (t-11708): an image pasted or dropped on an agent's pane goes to the agent's machine, and its path there is typed.
+image-sending = Sending the image…
+image-sent = { $count ->
+    [one] Image sent to { $machine }
+   *[other] { $count } images sent to { $machine }
+}
+image-needs-ok = Allow typing into this agent, and the image goes.
+image-off-machine = This agent's machine can't take images yet.
+image-off-kind = This agent takes no images.
+image-refused-type = Only PNG, JPEG, GIF and WebP images can be sent.
+image-refused-too-large = This image is too big to send (up to 8 MB).
+image-refused-too-many = Up to 6 images per message.
+image-refused-agent-full = This agent holds as many images as it can. They are cleared when it ends.
+image-refused-other = The image could not be sent. Try again.
 terminal-find = Find in terminal
 terminal-find-next = Next match
 terminal-find-previous = Previous match

@@ -55,7 +55,8 @@ export function useGrantFlow(deps: GrantDeps) {
     if (open.current) { if (isGive(body)) declineGive(node, body); return; }
     open.current = true;
     // Reviewed feedback belongs to the Preview review and receipt UI. A grant lets the person explicitly send a new review.
-    setQuestion({ id: ++seq.current, node, body: body.agentPromptBound ? undefined : body, ask, busy: false, failed: false });
+    // An image's chunk is not sent again from here (ADR-0199): its pane sends the whole image again once the grant is in.
+    setQuestion({ id: ++seq.current, node, body: body.agentPromptBound || body.agentAttach ? undefined : body, ask, busy: false, failed: false });
   }, []);
 
   /** The owner asks for a grant themself, with no refused command to send again (ADR-0155 Amendment B: Allow typing on a refused carried

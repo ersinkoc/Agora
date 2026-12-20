@@ -350,6 +350,9 @@ jobs:
       - name: The Tasks board's columns fit, scroll sideways, fold and widen (t-4304, t-11729)
         run: node scripts/e2e-board-fit.mjs
         timeout-minutes: 10
+      - name: An image pasted or dropped on an agent's terminal goes to its machine and its path is typed; a Shell takes none (ADR-0199, t-11708)
+        run: node scripts/e2e-image-paste.mjs
+        timeout-minutes: 10
       - name: The owner moves and adds cards on a machine's own board from the window (ADR-0163, t-6186)
         run: node scripts/e2e-machine-board-edit.mjs
         timeout-minutes: 10

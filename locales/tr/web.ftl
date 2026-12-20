@@ -1501,6 +1501,20 @@ terminal-jump-bottom = En yeniye git
 # Masaüstü uygulamasında bir terminale ya da sohbete bırakılıp yapıştırılmayan dosya (net/desktopDrop.ts).
 drop-elsewhere = Bu ajan başka bir makinede çalışıyor. Bırakılan dosyanın yolu yalnızca bu makinedeki bir ajan için yapıştırılır.
 drop-unsafe = Bu dosyanın adı güvenle yapıştırılamıyor. Yolunu elle yazın.
+# ADR-0199 (t-11708): bir ajanın bölmesine yapıştırılan ya da bırakılan görsel, ajanın makinesine gider ve oradaki yolu yazılır.
+image-sending = Görsel gönderiliyor…
+image-sent = { $count ->
+    [one] Görsel { $machine } makinesine gönderildi
+   *[other] { $count } görsel { $machine } makinesine gönderildi
+}
+image-needs-ok = Bu ajana yazmaya izin verin, görsel gider.
+image-off-machine = Bu ajanın makinesi henüz görsel alamıyor.
+image-off-kind = Bu ajan görsel almıyor.
+image-refused-type = Yalnızca PNG, JPEG, GIF ve WebP görselleri gönderilebilir.
+image-refused-too-large = Bu görsel gönderilemeyecek kadar büyük (en çok 8 MB).
+image-refused-too-many = Bir iletide en çok 6 görsel.
+image-refused-agent-full = Bu ajan alabileceği kadar görsel tutuyor. Ajan bitince silinir.
+image-refused-other = Görsel gönderilemedi. Yeniden deneyin.
 terminal-find = Terminalde bul
 terminal-find-next = Sonraki eşleşme
 terminal-find-previous = Önceki eşleşme

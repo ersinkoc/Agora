@@ -137,7 +137,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
           {agent.terminal === false ? <PromptBox stale={stale} machineAway={machineAway} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} />
             : asChat && !chatSource && live ? <TerminalHistory key={agent.id} source={live} away={machineAway ? agent.machine : undefined} /> : asChat ? <PromptBox stale={stale} machineAway={machineAway} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
             <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-              <TerminalView source={source} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} away={machineAway ? agent.machine : undefined} />
+              <TerminalView source={source} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} away={machineAway ? agent.machine : undefined} imageAgent={live ? agent : undefined} />
             </Suspense></PartBoundary>
           )}
           </TerminalSurface>

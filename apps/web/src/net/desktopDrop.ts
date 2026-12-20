@@ -8,7 +8,7 @@
 // - a pane on another machine, or a name that cannot be pasted safely, gets a note and nothing is sent;
 // - anywhere else nothing happens.
 // A browser gets nothing new: nothing calls the function there, and it is only installed inside the desktop app.
-import { inDesktopApp } from './desktopNotify';
+import { inDesktopApp, shellInvoke } from './desktopShell';
 import { hasHidden } from './hidden';
 
 export interface DropEvent {
@@ -19,17 +19,29 @@ export interface DropEvent {
   width: number; // the webview's logical width, to scale the point to CSS pixels
   local?: string; // this machine's node id on this hub; absent when its node is not joined to this hub
   windows: boolean;
+  /** The shell's id for this drop (t-11721): a pane of another machine may ask it for a dropped image's bytes by it. Older shells send none. */
+  dropId?: string;
 }
 
 export type DropNote = 'elsewhere' | 'unsafe';
-export type DropResult = 'pasted' | DropNote | 'none';
+export type DropResult = 'pasted' | 'images' | DropNote | 'none';
+
+/** Why a dropped file was not handed over as an image (the shell's stable codes, t-11721), in the words of an image refusal. */
+export type DropRefusal = 'type' | 'too-large' | 'other';
 
 // What a pane registers: its machine (`machineKey` of its agent), how it takes text, and how it shows a note.
 export interface DropPane {
   machine: string;
   take(text: string): void;
   note(note: DropNote): void;
+  /** ADR-0199 (t-11708): a pane that sends images to its agent's machine takes a drop's images there, when that machine is another one. */
+  takeImages?(files: File[], refused: readonly DropRefusal[]): void;
 }
+
+/** Most files of one drop read as images for a pane of another machine (ADR-0199: 6 a message); more keeps today's note. */
+export const MAX_DROP_IMAGES = 6;
+/** The shell's reading of one dropped file (`read_dropped_image`), its bytes or its refusal code. */
+export type ReadDropped = (dropId: string, index: number) => Promise<Uint8Array>;
 
 // Most paths one drop pastes; the shell sends no more than this either.
 export const MAX_DROP_PATHS = 64;
@@ -49,7 +61,10 @@ export function parseDrop(raw: unknown): DropEvent | undefined {
   if (!Array.isArray(o.paths) || o.paths.length > MAX_DROP_PATHS || !o.paths.every((p) => typeof p === 'string')) return undefined;
   if (o.local !== null && o.local !== undefined && typeof o.local !== 'string') return undefined;
   if (typeof o.windows !== 'boolean') return undefined;
-  return { paths: o.paths as string[], leftOut, x, y, width, local: typeof o.local === 'string' && o.local ? o.local : undefined, windows: o.windows };
+  // A drop id is the shell's own token: short and printable, else it is not used (the drop is still one, as from an older shell).
+  const dropId = typeof o.drop_id === 'string' && /^[\x21-\x7e]{1,64}$/.test(o.drop_id) ? o.drop_id : undefined;
+  return { paths: o.paths as string[], leftOut, x, y, width, local: typeof o.local === 'string' && o.local ? o.local : undefined, windows: o.windows,
+    ...(dropId ? { dropId } : {}) };
 }
 
 // A control character (a line break above all: it would submit) is never pasted; neither is an empty name. Nor is a format character
@@ -120,13 +135,50 @@ export function paneAt(el: Element | null): DropPane | undefined {
   return undefined;
 }
 
-export function handleDrop(raw: unknown, at: (x: number, y: number) => Element | null, innerWidth: number): DropResult {
+const dropRefusal = (e: unknown): DropRefusal | 'not-image' => {
+  const code = typeof e === 'string' ? e : typeof e === 'object' && e !== null ? String((e as { code?: unknown; message?: unknown }).code ?? (e as { message?: unknown }).message ?? '') : '';
+  return code.includes('drop.not_image') ? 'not-image' : code.includes('drop.too_large') ? 'too-large' : 'other';
+};
+
+/**
+ * The images of a drop on a pane of another machine (t-11721): each dropped file is read by the shell, which hands over only a regular
+ * file of this drop of at most 8 MiB that starts as an image does (the page checks its bytes again). Undefined when none of them is an
+ * image: the usual drop of other files keeps today's note.
+ */
+export async function droppedImages(e: Pick<DropEvent, 'paths' | 'dropId'>, read: ReadDropped): Promise<{ files: File[]; refused: DropRefusal[] } | undefined> {
+  if (!e.dropId) return undefined;
+  const files: File[] = [];
+  const refused: DropRefusal[] = [];
+  let notImage = 0;
+  for (let i = 0; i < e.paths.length; i++) {
+    try {
+      const bytes = await read(e.dropId, i);
+      const name = e.paths[i]!.split(/[\\/]/).pop() || 'image';
+      files.push(new File([bytes as BlobPart], name));
+    } catch (err) {
+      const r = dropRefusal(err);
+      if (r === 'not-image') { notImage++; refused.push('type'); } else refused.push(r);
+    }
+  }
+  if (files.length === 0 && notImage === e.paths.length) return undefined;
+  return { files, refused };
+}
+
+export function handleDrop(raw: unknown, at: (x: number, y: number) => Element | null, innerWidth: number, read?: ReadDropped): DropResult {
   const e = parseDrop(raw);
   if (!e) return 'none';
   const point = cssPoint(e, innerWidth);
   const pane = paneAt(at(point.x, point.y));
   if (!pane) return 'none';
-  if (!e.local || pane.machine !== e.local) { pane.note('elsewhere'); return 'elsewhere'; }
+  if (!e.local || pane.machine !== e.local) {
+    const take = pane.takeImages;
+    if (take && read && e.dropId && e.leftOut === 0 && e.paths.length > 0 && e.paths.length <= MAX_DROP_IMAGES) {
+      void droppedImages(e, read).then((got) => { if (got) take(got.files, got.refused); else pane.note('elsewhere'); }, () => pane.note('elsewhere'));
+      return 'images';
+    }
+    pane.note('elsewhere');
+    return 'elsewhere';
+  }
   const text = dropText(e.paths, e.windows, e.leftOut);
   if (text === undefined) { pane.note('unsafe'); return 'unsafe'; }
   pane.take(text);
@@ -138,5 +190,14 @@ interface DropWindow { __agoraDrop?: (raw: unknown) => void }
 // Inside the desktop app only: the function the shell calls on a drop.
 export function installDesktopDrop(w: (Window & DropWindow) | undefined = typeof window !== 'undefined' ? window : undefined): void {
   if (!w || !inDesktopApp(w)) return;
-  w.__agoraDrop = (raw: unknown) => { handleDrop(raw, (x, y) => w.document.elementFromPoint(x, y), w.innerWidth); };
+  const invoke = shellInvoke(w);
+  // t-11721: the shell's reading of one file of its latest drop, as raw bytes (Tauri gives an ArrayBuffer or a list of numbers).
+  const read: ReadDropped | undefined = invoke ? async (dropId, index) => {
+    const v = await invoke('read_dropped_image', { dropId, index });
+    if (v instanceof ArrayBuffer) return new Uint8Array(v);
+    if (v instanceof Uint8Array) return v;
+    if (Array.isArray(v) && v.every((b) => typeof b === 'number')) return Uint8Array.from(v as number[]);
+    throw new Error('drop.unreadable');
+  } : undefined;
+  w.__agoraDrop = (raw: unknown) => { handleDrop(raw, (x, y) => w.document.elementFromPoint(x, y), w.innerWidth, read); };
 }

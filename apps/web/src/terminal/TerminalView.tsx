@@ -22,7 +22,11 @@ import { TerminalPluginLinkContext, type TerminalPluginLink } from './pluginLink
 import { pluginStore } from '../plugins/store';
 import { registerClipboardTarget } from '../net/clipboardTarget';
 import { openContextMenu } from '../layout/ContextMenu';
-import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
+import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote, type DropRefusal } from '../net/desktopDrop';
+import { inDesktopApp } from '../net/desktopShell';
+import type { AgentTileModel } from '../model';
+import { PaneImagesContext } from './paneImages';
+import { droppedFiles, useImagePaste } from './useImagePaste';
 
 interface PendingPaste {
   id: number;
@@ -42,8 +46,8 @@ interface PendingPaste {
 /** `away` (t-10820): the agent's machine's name while it is not connected. A terminal that has drawn nothing yet says when it will
  *  ("Shown when <machine> is back") instead of standing empty; one that has drawn keeps its last screen. It draws once the machine is
  *  back, as the source's snapshot arrives. */
-export function TerminalView({ source, label, dropMachine, agent, places, away }: {
-  source: TerminalSource; label: string; dropMachine?: string; agent?: string; places?: TypingPlaces; away?: string;
+export function TerminalView({ source, label, dropMachine, agent, places, away, imageAgent }: {
+  source: TerminalSource; label: string; dropMachine?: string; agent?: string; places?: TypingPlaces; away?: string; imageAgent?: AgentTileModel;
 }) {
   // `away` is the agent's machine as the window shows it (already made visible); it is isolated here by hand, since importing the
   // shared helper would add a chunk to the window's first load (check-web-size).
@@ -113,6 +117,24 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
     setOfferCopyFailed(false);
   };
   const [dropNote, setDropNote] = useState<DropNote | undefined>(undefined);
+  // ADR-0199 (t-11708): an image pasted or dropped on an agent's pane goes to its machine, and the file's path there is typed.
+  const paneImages = useContext(PaneImagesContext);
+  const images = imageAgent && paneImages ? paneImages(imageAgent) : undefined;
+  const image = useImagePaste(images, renderer);
+  const takeImages = useRef(image.take);
+  takeImages.current = image.take;
+  const imagesOn = typeof images === 'object';
+  useEffect(() => {
+    const el = host.current;
+    // A browser hands the page the dropped files themselves; the desktop app hands their paths to `__agoraDrop` instead (below).
+    if (!el || images === undefined || inDesktopApp()) return;
+    const files = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+    const over = (e: DragEvent) => { if (!files(e)) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; };
+    const drop = (e: DragEvent) => { if (!files(e)) return; e.preventDefault(); takeImages.current(droppedFiles(e.dataTransfer)); };
+    el.addEventListener('dragover', over);
+    el.addEventListener('drop', drop);
+    return () => { el.removeEventListener('dragover', over); el.removeEventListener('drop', drop); };
+  }, [images === undefined, source, touch]); // eslint-disable-line react-hooks/exhaustive-deps -- only whether it takes images
   // t-3728: the session's hold of keys its machine refused for want of the owner's OK (TypingBar.tsx shows it).
   const [typing, setTyping] = useState<TerminalSession['typing']>(undefined);
   useEffect(() => {
@@ -122,10 +144,11 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
     const off = registerDropPane(el, {
       machine: dropMachine,
       take: (text) => { const r = renderer.current; if (!r) return; r.paste(text); r.focus(); },
+      ...(imagesOn ? { takeImages: (files: File[], refused: readonly DropRefusal[]) => takeImages.current(files, refused) } : {}),
       note: (n) => { setDropNote(n); window.clearTimeout(timer); timer = window.setTimeout(() => setDropNote(undefined), DROP_NOTE_MS); },
     });
     return () => { off(); window.clearTimeout(timer); setDropNote(undefined); };
-  }, [dropMachine, source, touch]);
+  }, [dropMachine, source, touch, imagesOn]);
 
   useEffect(() => {
     const el = host.current;
@@ -151,6 +174,7 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
       pendingPaste.current = question;
       setPasteQuestion(question);
     });
+    r.onImagePaste?.((files) => { if (renderer.current === r && sourceNow.current === source) takeImages.current(files); });
     r.setPrefs(terminalPrefs());
     r.mount(el);
     r.onScrollState(setAtBottom);
@@ -339,7 +363,7 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
           if (sourceNow.current === offer.source) share?.({ text: offer.text, source: offer.agent ? { agent: offer.agent } : undefined });
         } : undefined}
         onCopy={copyOffer} offerCopyFailed={offerCopyFailed}
-        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={pluginNote ?? (dropNote && t(dropNoteKey(dropNote))) ?? (gapNote ? t('terminal-reconnected') : undefined)}
+        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={image.note ?? pluginNote ?? (dropNote && t(dropNoteKey(dropNote))) ?? (gapNote ? t('terminal-reconnected') : undefined)}
         load={loadNote ? { given: loadNote.given, own: loadNote.own, text: t('terminal-load-missed', { given: loadNote.given, own: loadNote.own }) }
           : undefined}
         onLoad={() => {

@@ -36,7 +36,9 @@ import { CommandError, connectLive, type CommandBody, type Live, type LinkState 
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant, type GrantAsk } from './net/grant';
 import { MachineTypingContext, TypingGrantsContext, TypingOkContext, TypingOwnerContext, type GiveTypingOk, type MachineTypingSeen, type TypingGrants } from './terminal/typingOk';
-import { GrantReads, foldProjectId, grantsChanged, ownLost, sameProject, type LostGrant } from './terminal/typingGrant';
+import { GrantReads, foldProjectId, grantsChanged, onGrantsChanged, ownLost, sameProject, type LostGrant } from './terminal/typingGrant';
+import { AGENT_ATTACH_CAPABILITY, PaneImagesContext, paneImagesFor, type PaneImagesLookup } from './terminal/paneImages';
+import { pasteKinds } from './net/pasteKinds';
 import { forgetSigned, signRecorded, signedAs } from './terminal/signedHere';
 import { TypingRestoreCard } from './terminal/TypingRestoreCard';
 import { useGrantRereads } from './terminal/TypingGrantChip';
@@ -960,6 +962,22 @@ export function App() {
   const recordOwner = !!(hub && api && device && ownsMachines(role) && live !== undefined);
   // ADR-0172 (t-6009): the GitHub tab names a binding's machine and offers the owner's connect through a machine's own gh login.
   const liveMachines = useMemo(() => (live ? machines(live) : []), [live]);
+  // ADR-0199 (t-11708): which agent panes take a pasted or dropped image, and how it goes to their machine. A viewer's window takes none.
+  // The kinds' `[paste]` answer is read once per machine that offers `agent.attach.v1` (net/pasteKinds.ts).
+  const pasteVersion = useSyncExternalStore(pasteKinds.subscribe, pasteKinds.version, pasteKinds.version);
+  useEffect(() => {
+    if (!api || !changes) return;
+    for (const m of liveMachines) {
+      if (m.online && m.capabilities?.includes(AGENT_ATTACH_CAPABILITY)) pasteKinds.load(m.id, api.command);
+      else pasteKinds.forget(m.id);
+    }
+  }, [api, changes, liveMachines]);
+  const paneImages = useMemo<PaneImagesLookup | undefined>(() => {
+    if (!api || !changes) return undefined;
+    const byId = new Map(liveMachines.map((m) => [m.id, m]));
+    return (a) => paneImagesFor(a, byId, api.command, onGrantsChanged, pasteKinds.of);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- pasteVersion moves whenever a machine's kinds are read
+  }, [api, changes, liveMachines, pasteVersion]);
   const projectGitHub = useMemo(() => (api ? { command: api.command, live: link === 'live', device, machines: liveMachines, owner: ownsMachines(role) } : undefined),
     [api, link, device, liveMachines, role]);
   useRegisterTakeOver(recordOwner ? api?.command : undefined, device, recordOwner, !hub); // ADR-0086 Amendment B (t-947): "Let this machine take over"
@@ -1956,6 +1974,7 @@ export function App() {
   return (
     <WindowFrame.Provider value={ownsFrame}>
     <TypingOkContext.Provider value={giveTypingOk}>
+    <PaneImagesContext.Provider value={paneImages}>
     <TypingOwnerContext.Provider value={owner}>
     <TypingGrantsContext.Provider value={typingGrants}>
     <MachineTypingContext.Provider value={machineTyping}>
@@ -2149,6 +2168,7 @@ export function App() {
     </MachineTypingContext.Provider>
     </TypingGrantsContext.Provider>
     </TypingOwnerContext.Provider>
+    </PaneImagesContext.Provider>
     </TypingOkContext.Provider>
     </WindowFrame.Provider>
   );
