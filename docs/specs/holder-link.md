@@ -976,10 +976,39 @@ the link like every held agent. Until the node records the kept job's name (slic
 process tree, not from its job (ADR-0197's section 1 on Windows names jobs `agora-job-<pid>-<creation time>`, which a job made before
 its process cannot be).
 
-For slice 4 (the node): the node refuses a `SpawnedKept` whose `terminal` does not fit the mode it asked for, and closes its process
-and job copies right after decision 2's check (on a pass as on a refusal or a failed `Keep`). A node that kept the job's copy would
-keep a job whose holder died alive until the node let go (agent-249's S1 N4); slice 5 reads the job by its recorded name and needs
-no copy.
+For slice 4 (the node, built in 4a below): the node refuses a `SpawnedKept` whose `terminal` does not fit the mode it asked for, and
+closes its process and job copies right after decision 2's check (on a pass as on a refusal or a failed `Keep`). A node that kept the
+job's copy would keep a job whose holder died alive until the node let go (agent-249's S1 N4); slice 5 reads the job by its recorded
+name and needs no copy.
+
+### The node's request and check (Windows, slice 4a)
+Not called by a node's start yet (slice 4b records the start and grants the hook settings; slice 5 takes it up). Terminal agents
+only: a confined adapter does not start on Windows at all yet, so the node never sends mode 1 (`docs/backlog/follow-ups.md`).
+- **The token** (`agora_platform::HolderToken::push`): made from the holder's primary token, and duplicated into the holder through
+  the handle the link pinned by the holder's start time, after that start time is read again through the same handle. The copy has
+  `TOKEN_ASSIGN_PRIMARY`, `TOKEN_DUPLICATE` and `TOKEN_QUERY`, the least a real kept start was seen to run with. Until the whole
+  `StartKept` frame is written the copy is the node's to close in the holder (a link below 8 is sent nothing and the copy is closed);
+  once it is written the copy is the holder's, which closes it on every path, and the node never closes it again.
+- **The answer** (`Client::start_kept`): `process` and `job` are imported by kind (`agora_platform::KeptCopies::import`): the process
+  value must be a process whose id is `pid`, the job value a job that process is in, and a `pid` that is the holder's or the node's
+  own is refused before either is read (the node holds handles to both). A value that fails is `Malformed` and the link closes; the
+  node closes exactly the values it verified (a passing process value), never one that failed, which may name another of its
+  handles. A `SpawnedKept` for another agent, with no terminal reference, or with one that does not import, is `Malformed` too: the
+  node closes both verified copies and sends `Stop` for the agent it asked for before the link closes. A job name that is not a kept
+  job's does not decode, so nothing of that frame is closed.
+- **The check** (`KeptCopies::check`) is decision 2's on those copies; they are closed when dropped, right after it, on a pass as on a
+  refusal. `Keep` of a kept start carries nothing beside it (`Client::keep_kept`): the holder holds the console.
+
+### Tested (slice 4a, Windows)
+- `crates/agora/src/hold.rs` (`kept_tests`), the node's client against the holder in one process: a kept terminal start is pushed a
+  token, answered, checked, kept, and its exit code listed, its process and job copies closed right after the check; a start whose
+  check fails is ended with `Stop` and a later `Keep` is `UnknownAgent`; a token whose frame never went out is closed in the holder;
+  against a faked holder: an answer for another agent, without a terminal, or with one that does not import closes the verified copies
+  and sends `Stop`; a bad job name closes nothing; a job value that is no job of the process closes the process copy only, a bad
+  process value closes nothing, and a handle the node holds for something else, given as either, stays open; a token whose frame went
+  out is not closed by the node after a refusal. `winkeep`: an answer naming the holder's pid or the node's own closes nothing.
+- Red controls on WHITE: without the job's `IsProcessInJob` check, without closing an unsent token, without the agent check, and
+  without the pid rule, the test that covers each fails.
 
 ### Tested (slice 3, Windows)
 - `agora-platform` (`winkeep`): only a primary token is imported, and a refused value is not closed; the node's copies cannot end

@@ -199,6 +199,30 @@ impl HolderSession {
         Ok(pid)
     }
 
+    /// ADR-0160 Amendments C and D (t-11636 slice 4a, Windows): pushes `token` into the holder through the handle this session pinned
+    /// by the holder's start time, then [`Client::start_kept`]. A token that cannot be pushed (the holder ended) is `NotSent`: nothing
+    /// was asked. Not called outside its tests yet.
+    #[allow(dead_code)] // slice 4b's start calls it
+    pub(crate) fn start_kept(
+        &self,
+        request: &StartRequest,
+        pass_env: Option<String>,
+        token: &agora_platform::HolderToken,
+    ) -> Result<crate::holder_link::KeptSpawn, LinkError> {
+        self.call(|c| {
+            let pushed = token
+                .push(&self.watch, self.start)
+                .map_err(LinkError::NotSent)?;
+            c.start_kept(request, pass_env, pushed)
+        })
+    }
+
+    /// ADR-0160 Amendment D (t-11636 slice 4a): see [`Client::keep_kept`]. Not called outside its tests yet.
+    #[allow(dead_code)] // slice 4b's start calls it
+    pub(crate) fn keep_kept(&self, agent: &str) -> Result<(), LinkError> {
+        self.lose_keep_reply(self.call(|c| c.keep_kept(agent)))
+    }
+
     /// ADR-0160 Amendment B decision 2: a held confined terminal agent was taken up from the node's record and the fresh check passed.
     pub(crate) fn note_confined_kept(&self) {
         self.confined_kept.store(true, Ordering::Release);

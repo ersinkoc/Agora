@@ -976,6 +976,160 @@ impl Drop for ExportedKept<'_> {
     }
 }
 
+/// t-11636 slice 4a (Amendment C decision 1): the node's token for one kept start, made from the holder's primary token (a restricted
+/// copy of another process's token cannot be assigned by that process, T1), and the restricting SIDs decision 2 expects of it. Slice 4b
+/// makes it in the agent's confinement; until then only the tests make one ([`Self::for_tests`]).
+pub struct HolderToken {
+    token: crate::winconfine::Token,
+    planned: Vec<String>,
+}
+
+impl HolderToken {
+    /// Test-only (no production caller in slice 4a): a token for a new agent SID made from `holder`'s primary token, restricted as the
+    /// node makes one (the agent SID, `Everyone`, `Users`, at Low).
+    #[doc(hidden)]
+    pub fn for_tests(holder: &crate::ProcessWatch) -> io::Result<Self> {
+        let agent = crate::winconfine::random_sid_string()?;
+        let token = crate::winconfine::restricted_token_from(
+            holder.process().handle(),
+            &crate::winconfine::Sid::from_string(&agent)?,
+            None,
+        )?;
+        Ok(Self {
+            token,
+            planned: vec![agent, "S-1-1-0".into(), "S-1-5-32-545".into()],
+        })
+    }
+
+    /// The restricting SIDs decision 2 compares the started process's token with.
+    pub fn planned(&self) -> &[String] {
+        &self.planned
+    }
+
+    /// Amendment D decisions 5 and 7: a copy of the token in `holder`'s table, for one `StartKept` to name. `holder` is the process the
+    /// link checked (`started` is its start time from `HelloOk`): the start time is read again through the very handle the copy is made
+    /// with, so a holder that ended and whose pid now names another process is never given a token. The copy can be assigned as a
+    /// process's primary token and read, nothing more (`TOKEN_ASSIGN_PRIMARY`, `TOKEN_DUPLICATE`, `TOKEN_QUERY`; the kept tests start
+    /// a real agent with exactly this copy). Until [`PushedToken::sent`], dropping it closes the copy in the holder again.
+    pub fn push<'a>(
+        &self,
+        holder: &'a crate::ProcessWatch,
+        started: u64,
+    ) -> io::Result<PushedToken<'a>> {
+        let theirs = holder.process();
+        if theirs.start_time()? != started || theirs.ended(std::time::Duration::ZERO) {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        let value = theirs.duplicate_into_with(self.token.0, TOKEN_PUSHED)?;
+        Ok(PushedToken {
+            holder,
+            value,
+            sent: false,
+        })
+    }
+}
+
+/// The access a pushed token copy has: assign as a primary token, duplicate (`CreateProcessAsUserW` makes its own copy) and query.
+const TOKEN_PUSHED: u32 = windows_sys::Win32::Security::TOKEN_ASSIGN_PRIMARY
+    | windows_sys::Win32::Security::TOKEN_DUPLICATE
+    | TOKEN_QUERY;
+
+/// A token copy in the holder's table ([`HolderToken::push`]).
+pub struct PushedToken<'a> {
+    holder: &'a crate::ProcessWatch,
+    value: usize,
+    sent: bool,
+}
+
+impl PushedToken<'_> {
+    /// The value `StartKept` names.
+    pub fn value(&self) -> u64 {
+        self.value as u64
+    }
+
+    /// The whole `StartKept` frame naming it was written: from here on the copy is the holder's, which closes it on every path once it
+    /// read the frame (Amendment D decision 7). The node never closes it again: the holder may already have, and the value may name
+    /// another of its handles by then.
+    pub fn sent(mut self) {
+        self.sent = true;
+    }
+}
+
+impl Drop for PushedToken<'_> {
+    fn drop(&mut self) {
+        if !self.sent {
+            let _ = self.holder.process().close_theirs(self.value);
+        }
+    }
+}
+
+/// t-11636 slice 4a (Amendment D decision 6): the process and the job a `SpawnedKept` names, checked to be what the frame says before
+/// anything uses them: the process value is a process whose id is the frame's `pid`, the job value a job that process is in. A value
+/// that fails its check is not owned and nothing it names is closed (it may name a handle the node holds for something else); a value
+/// that passed is closed (agent-249's read of the plan: close exactly what was verified). Both are closed when this is dropped, which
+/// is right after decision 2's check (agent-249's S1 N4: a node-held job copy would keep a dead holder's job alive).
+pub struct KeptCopies {
+    process: Handle,
+    job: Handle,
+}
+
+impl std::fmt::Debug for KeptCopies {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KeptCopies")
+    }
+}
+
+impl KeptCopies {
+    /// The two values of a `SpawnedKept` for `pid`, from the holder `holder_pid`. `InvalidData` when either fails its check; the process
+    /// value is closed then only if it passed. A `pid` that is the holder's or this process's own is refused before any value is read
+    /// (agent-249's read of 4a): the node holds handles to both (its watch of the holder), and an import that verified one of them
+    /// would close it.
+    pub fn import(holder_pid: u32, pid: u32, process: u64, job: u64) -> io::Result<Self> {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "kept handles");
+        let value = |v: u64| {
+            usize::try_from(v)
+                .ok()
+                .filter(|&v| v != 0 && v as HANDLE != INVALID_HANDLE_VALUE)
+                .map(|v| v as HANDLE)
+        };
+        let (Some(p), Some(j)) = (value(process), value(job)) else {
+            return Err(invalid());
+        };
+        if p == j || pid == 0 || pid == holder_pid || pid == std::process::id() {
+            return Err(invalid());
+        }
+        // SAFETY: reads the id of the process `p` names, if it is a process handle this process holds; any other value answers 0.
+        if unsafe { GetProcessId(p) } != pid {
+            return Err(invalid());
+        }
+        // Verified: the process value is the frame's process, so it is owned (and closed) from here on.
+        let process = Handle(p);
+        let mut inside = 0i32;
+        // SAFETY: `p` is a process handle (checked above); `j` is only a value: a value that is no job fails the call.
+        if unsafe { IsProcessInJob(p, j, &mut inside) } == 0 || inside == 0 {
+            drop(process);
+            return Err(invalid());
+        }
+        Ok(Self {
+            process,
+            job: Handle(j),
+        })
+    }
+
+    /// Decision 2's check ([`check_kept_start`]) on these two handles: the process's start time, or why it is refused (`PermissionDenied`,
+    /// the refusal's name as the message).
+    pub fn check(&self, planned: &[String]) -> io::Result<u64> {
+        check_kept_start(self.process.0, self.job.0, planned)
+            .map_err(|why| io::Error::new(io::ErrorKind::PermissionDenied, format!("{why:?}")))
+    }
+
+    /// Test-only: the two values, to tell afterwards whether they were closed.
+    #[doc(hidden)]
+    pub fn values_for_tests(&self) -> (u64, u64) {
+        (self.process.0 as u64, self.job.0 as u64)
+    }
+}
+
 /// `JOB_OBJECT_QUERY` (winnt.h).
 const JOB_OBJECT_QUERY: u32 = 0x0004;
 
@@ -1533,5 +1687,48 @@ mod tests {
         assert_eq!(status.code, Some(3));
         // SAFETY: the node's own copy, closed once.
         unsafe { windows_sys::Win32::Foundation::CloseHandle(process) };
+    }
+
+    /// Slice 4a (agent-249's read of 4a): a `SpawnedKept` that names the holder itself (its pid) or this process is refused before any
+    /// value is read, so a handle the node holds to either (its watch of the holder) is never closed by an import; the same values for
+    /// another process pass, and are closed with the import.
+    #[test]
+    fn an_import_naming_the_holder_or_this_process_closes_nothing() {
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let (token, _) = token_and_plan();
+        let job = new_kept_job().unwrap();
+        let (s, _i, _o) = start(token.0, &job);
+        let dup = |h: HANDLE| {
+            let mut d: HANDLE = null_mut();
+            // SAFETY: duplicates a live handle within this process; `d` receives it.
+            let ok = unsafe {
+                DuplicateHandle(
+                    GetCurrentProcess(),
+                    h,
+                    GetCurrentProcess(),
+                    &mut d,
+                    0,
+                    0,
+                    DUPLICATE_SAME_ACCESS,
+                )
+            };
+            assert_ne!(ok, 0);
+            d as u64
+        };
+        let (p, j) = (dup(s.process.0), dup(job.handle.0));
+        // The holder's pid: the agent's process here stands for the holder the node watches.
+        assert!(KeptCopies::import(s.pid, s.pid, p, j).is_err());
+        assert!(handle_is_open_for_tests(p) && handle_is_open_for_tests(j));
+        // This process's own pid, with a handle to this process the node holds.
+        // SAFETY: plain call; the handle is closed below.
+        let me = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, std::process::id()) };
+        assert!(!me.is_null());
+        assert!(KeptCopies::import(1, std::process::id(), me as u64, j).is_err());
+        assert!(handle_is_open_for_tests(me as u64) && handle_is_open_for_tests(j));
+        drop(Handle(me));
+        drop(KeptCopies::import(1, s.pid, p, j).unwrap());
+        assert!(!handle_is_open_for_tests(p) && !handle_is_open_for_tests(j));
     }
 }

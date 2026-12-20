@@ -87,3 +87,55 @@ impl ExportedKept<'_> {
     }
     pub fn delivered(self) {}
 }
+
+/// The node's token for one kept start (Windows only).
+pub struct HolderToken(());
+
+impl HolderToken {
+    #[doc(hidden)]
+    pub fn for_tests(_holder: &ProcessWatch) -> io::Result<Self> {
+        Err(unsupported())
+    }
+    pub fn planned(&self) -> &[String] {
+        &[]
+    }
+    pub fn push<'a>(
+        &self,
+        _holder: &'a ProcessWatch,
+        _started: u64,
+    ) -> io::Result<PushedToken<'a>> {
+        Err(unsupported())
+    }
+}
+
+/// A token copy in the holder's table (Windows only).
+pub struct PushedToken<'a>(std::marker::PhantomData<&'a ()>);
+
+impl PushedToken<'_> {
+    pub fn value(&self) -> u64 {
+        0
+    }
+    pub fn sent(self) {}
+}
+
+/// The process and job a `SpawnedKept` names (Windows only).
+#[derive(Debug)]
+pub struct KeptCopies(());
+
+// Mirror the Windows drop contract so the node can release the copies before sending Stop.
+impl Drop for KeptCopies {
+    fn drop(&mut self) {}
+}
+
+impl KeptCopies {
+    pub fn import(_holder_pid: u32, _pid: u32, _process: u64, _job: u64) -> io::Result<Self> {
+        Err(unsupported())
+    }
+    pub fn check(&self, _planned: &[String]) -> io::Result<u64> {
+        Err(unsupported())
+    }
+    #[doc(hidden)]
+    pub fn values_for_tests(&self) -> (u64, u64) {
+        (0, 0)
+    }
+}

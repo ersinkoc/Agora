@@ -191,7 +191,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **Left:** Windows. [ADR-0160 Amendment C](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) is Accepted (t-11636,
     2026-12-20): the node makes the token from the holder's own token, and the holder starts the agent and holds its pseudo-console and
     job. Step 0 passed on WHITE ([the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md#step-0-2026-12-20)).
-    The build goes behind `AGORA_WINDOWS_CONFINEMENT=1` until Windows confinement is switched on (ADR-0050).
+    The build goes behind `AGORA_WINDOWS_CONFINEMENT=1` until Windows confinement is switched on (ADR-0050). Built so far, none of it
+    called by a node's start yet: the platform part (slice 1), the link frames (2), the holder's start (3), and the node's request
+    and check (4a). Left: the records and the hook grant (4b), the take-up (5), the docs and a real restart run (6).
+  - **A confined adapter on Windows is not kept either, and the kept start does not change that** (t-11636 slice 4a, 2026-12-20): a
+    confined start on pipes is refused on Windows today (`confine_command` has no Windows arm), so the node asks the holder for kept
+    terminal agents only. The holder answers mode 1 (pipes) already; the node's side waits until a confined adapter runs on Windows
+    at all.
 - **Claude Code's Task tools are not a plan in its Chat view** (t-12000, 2026-12-20). A `TodoWrite` list is the agent's plan
   (ADR-0168), but where Claude Code offers task tools at all (v2.1.268 and later, older models only) it gives `TaskCreate` and
   `TaskUpdate` unless `CLAUDE_CODE_ENABLE_TASKS=0`. Each call changes one task, and the reader keeps nothing between lines, so they stay

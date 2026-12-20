@@ -1769,6 +1769,16 @@ pub struct Held {
     pub terminal: Option<TerminalHandle>,
 }
 
+/// ADR-0160 Amendment D (t-11636 slice 4a): a kept start the holder made and the node has not kept yet: the suspended agent's pid, its
+/// process and job (checked by kind, for decision 2's check, and closed when this is dropped), the kept job's name, and its terminal.
+#[derive(Debug)]
+pub struct KeptSpawn {
+    pub pid: u32,
+    pub copies: agora_platform::KeptCopies,
+    pub job_name: String,
+    pub terminal: TerminalHandle,
+}
+
 /// How long the node waits for the holder's answer to begin.
 const REPLY_WAIT: Duration = Duration::from_secs(10);
 
@@ -2075,6 +2085,12 @@ impl Client {
         self.keep_with(agent, &[])
     }
 
+    /// ADR-0160 Amendment D (t-11636 slice 4a): `Keep` of a kept start ([`Self::start_kept`]): nothing travels beside it, since the
+    /// holder made the console itself and keeps it; the node keeps the terminal `SpawnedKept` referred to.
+    pub fn keep_kept(&mut self, agent: &str) -> Result<(), LinkError> {
+        self.keep_with(agent, &[])
+    }
+
     fn keep_with(&mut self, agent: &str, beside: &[&TerminalHandle]) -> Result<(), LinkError> {
         let request = Request::Keep {
             agent: agent.to_string(),
@@ -2225,6 +2241,79 @@ impl Client {
             (Reply::Started { pid, .. }, Some(t)) => Ok((pid, t)),
             _ => Err(LinkError::Malformed("answer to start")),
         }
+    }
+
+    /// ADR-0160 Amendments C and D (t-11636 slice 4a, Windows): asks the holder for a kept confined start of a terminal agent under
+    /// `token`, a copy the node pushed into the holder's table ([`agora_platform::HolderToken::push`]). Nothing runs until the node's
+    /// check passed and it sends `Keep` ([`Self::keep_kept`]).
+    ///
+    /// - A link below version 8 is never sent one (`Refused(BadRequest)`); the token copy is closed in the holder again.
+    /// - Once the whole frame is written, the copy is the holder's ([`agora_platform::PushedToken::sent`]).
+    /// - The answer's process and job are checked by kind ([`agora_platform::KeptCopies::import`]); a value that fails, or a `pid` that
+    ///   is the holder's or this node's own, is `Malformed`, and the link is closed (the holder then ends the start).
+    /// - A `SpawnedKept` for another agent, without a terminal reference (mode 0 has one), or whose reference does not import, is
+    ///   `Malformed` too: the verified copies are closed and the start is ended with `Stop` before the link closes. One whose job name
+    ///   is not a kept job's does not decode (`Malformed` before any value is read, so nothing is closed).
+    ///
+    /// Not called outside its tests yet (slice 4b records the start and grants the hook settings; slice 5 takes it up).
+    pub fn start_kept(
+        &mut self,
+        request: &StartRequest,
+        pass_env: Option<String>,
+        token: agora_platform::PushedToken<'_>,
+    ) -> Result<KeptSpawn, LinkError> {
+        if self.version < LINK_VERSION_KEPT {
+            return Err(LinkError::Refused(Refusal::BadRequest, self.version));
+        }
+        let frame = Request::StartKept {
+            start: KeptStart::Terminal {
+                start: request.clone(),
+                pass_env,
+            },
+            token: token.value(),
+        };
+        // A frame not all written was never served (it cannot decode): the copy is still the node's to close, which dropping it does.
+        write_frame(&mut self.stream, &frame.encode(), None).map_err(|e| {
+            LinkError::NotSent(match e {
+                LinkError::Io(e) => e,
+                other => io::Error::other(other.to_string()),
+            })
+        })?;
+        token.sent();
+        let (reply, _) = Self::read_reply(&mut self.stream)?;
+        let (agent, pid, process, job, job_name, terminal) = match reply {
+            Reply::SpawnedKept {
+                agent,
+                pid,
+                process,
+                job,
+                job_name,
+                terminal,
+            } => (agent, pid, process, job, job_name, terminal),
+            Reply::Refused {
+                code,
+                holder_version,
+            } => return Err(LinkError::Refused(code, holder_version)),
+            _ => return Err(LinkError::Malformed("answer to start (kept)")),
+        };
+        let copies = agora_platform::KeptCopies::import(self.holder_pid, pid, process, job)
+            .map_err(|_| LinkError::Malformed("kept handles"))?;
+        let terminal = (agent == request.agent)
+            .then_some(terminal)
+            .filter(|t| !t.is_empty())
+            .and_then(|t| TerminalHandle::import(&t).ok());
+        let Some(terminal) = terminal else {
+            drop(copies);
+            // The start the node asked for is the one to end; an answer for another agent names nothing this node started.
+            let _ = self.stop(&request.agent, true);
+            return Err(LinkError::Malformed("answer to start (kept)"));
+        };
+        Ok(KeptSpawn {
+            pid,
+            copies,
+            job_name,
+            terminal,
+        })
     }
 
     pub fn resize(&mut self, agent: &str, cols: u16, rows: u16) -> Result<(), LinkError> {

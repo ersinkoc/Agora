@@ -2974,4 +2974,424 @@ mod kept_tests {
         drop(holder);
         let _ = std::fs::remove_dir_all(&home);
     }
+
+    // ----- t-11636 slice 4a: the node's half, through `agora_node::holder_link::Client` -----
+
+    use agora_node::holder_link::{Client, KeptSpawn, LinkError, LINK_VERSION_CONFINED};
+
+    /// The node's start request for agent `id`, a terminal agent running `script`.
+    fn kept_request(id: &str, script: &str) -> StartRequest {
+        StartRequest {
+            agent: id.into(),
+            argv: vec!["cmd.exe".into(), "/d".into(), "/c".into(), script.into()],
+            env: env(),
+            cols: 80,
+            rows: 24,
+            ..StartRequest::default()
+        }
+    }
+
+    /// Runs `node` on a thread of its own, as a node connected at link `version` with the holder's process pinned (`ProcessWatch`
+    /// and its start time, as a `HolderSession` has them), while this thread is the holder, serving until `node` returns.
+    fn with_node<R: Send + 'static>(
+        tag: &str,
+        version: u16,
+        node: impl FnOnce(&mut Client, &ProcessWatch, u64) -> R + Send + 'static,
+    ) -> R {
+        let home = home(tag);
+        let me = std::process::id();
+        let mine = agora_platform::process_start_time(me).unwrap();
+        let mut holder = Holder::open(&home, Box::new(move |_| Some(mine))).unwrap();
+        let socket = socket_path(&home);
+        let run = std::thread::spawn(move || {
+            let mut c = Client::connect_with_version(&socket, version).unwrap();
+            assert!(c.attach().unwrap().is_empty());
+            let watch = ProcessWatch::open(c.holder_pid, c.holder_start).unwrap();
+            let start = c.holder_start;
+            node(&mut c, &watch, start)
+        });
+        while !run.is_finished() {
+            holder.tick();
+        }
+        let r = run.join().unwrap();
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+        r
+    }
+
+    /// Whether the holder's list shows `id` ended with `code`, within 15 s.
+    fn ends_with(c: &mut Client, id: &str, code: i32) -> bool {
+        let end = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < end {
+            let listed = c.list().unwrap();
+            if let Some(a) = listed.iter().find(|a| a.agent == id) {
+                if let AgentState::Exited { code: got, .. } = a.state {
+                    return got == Some(code);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    /// Slice 4a: a kept terminal start, all the way through the node's client: the token pushed with the least rights an agent can
+    /// start with (agent-249's S4a point 1: a real start, not a mask test), the answer's process and job imported by kind, decision 2's
+    /// check passing on them, both copies closed right after it, then `Keep`, and the agent runs on its console (its exit code listed).
+    #[test]
+    fn the_node_starts_checks_and_keeps_a_kept_terminal_agent() {
+        let _one = one_at_a_time();
+        let (closed, kept_ended) = with_node("node-keeps", LINK_VERSION_KEPT, |c, watch, start| {
+            let token = agora_platform::HolderToken::for_tests(watch).unwrap();
+            let pushed = token.push(watch, start).unwrap();
+            let request = kept_request("n1", "exit 3");
+            let spawn: KeptSpawn = c.start_kept(&request, None, pushed).unwrap();
+            assert!(spawn.pid != 0);
+            assert!(agora_node::holder_link::kept_job_name_fits(&spawn.job_name));
+            spawn.copies.check(token.planned()).unwrap();
+            let (p, j) = spawn.copies.values_for_tests();
+            drop(spawn.copies);
+            let closed = !agora_platform::handle_is_open_for_tests(p)
+                && !agora_platform::handle_is_open_for_tests(j);
+            c.keep_kept("n1").unwrap();
+            drop(spawn.terminal);
+            (closed, ends_with(c, "n1", 3))
+        });
+        assert!(
+            closed,
+            "the process and job copies are closed right after the check"
+        );
+        assert!(kept_ended, "the kept agent ran and its exit code is listed");
+    }
+
+    /// Slice 4a: a start whose check fails is ended by the node (`Stop`): its process ends, and a `Keep` for it afterwards is
+    /// `UnknownAgent` (agent-249's S4b point 5 rests on this).
+    #[test]
+    fn a_kept_start_the_node_refuses_is_ended_and_cannot_be_kept() {
+        let _one = one_at_a_time();
+        with_node("node-refuses", LINK_VERSION_KEPT, |c, watch, start| {
+            let token = agora_platform::HolderToken::for_tests(watch).unwrap();
+            let request = kept_request("n2", "ping -n 30 127.0.0.1 >nul");
+            let spawn = c
+                .start_kept(&request, None, token.push(watch, start).unwrap())
+                .unwrap();
+            let other = ["S-1-5-21-1-2-3-4".to_string(), "S-1-1-0".into()];
+            let refused = spawn.copies.check(&other).unwrap_err();
+            assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+            assert_eq!(refused.to_string(), "RestrictingSids");
+            let pid = spawn.pid;
+            drop(spawn);
+            c.stop("n2", true).unwrap();
+            assert!(ends(pid, 10_000), "the refused start ends");
+            let keep = c.keep_kept("n2");
+            assert!(
+                matches!(keep, Err(LinkError::Refused(Refusal::UnknownAgent, _))),
+                "{keep:?}"
+            );
+        });
+    }
+
+    /// Slice 4a, Amendment D decision 7 (the node's side): a token whose frame never went out (a link below version 8 is sent none) is
+    /// closed in the holder again; the node sends nothing.
+    #[test]
+    fn a_token_whose_frame_never_goes_is_closed_in_the_holder() {
+        let _one = one_at_a_time();
+        let (refused, open) = with_node("node-unsent", LINK_VERSION_CONFINED, |c, watch, start| {
+            let token = agora_platform::HolderToken::for_tests(watch).unwrap();
+            let pushed = token.push(watch, start).unwrap();
+            let value = pushed.value();
+            // This process is the holder here: the copy is in its own table until the refusal closes it.
+            assert!(agora_platform::handle_is_open_for_tests(value));
+            let r = c.start_kept(&kept_request("n3", "exit 0"), None, pushed);
+            (
+                matches!(r, Err(LinkError::Refused(Refusal::BadRequest, _))),
+                agora_platform::handle_is_open_for_tests(value),
+            )
+        });
+        assert!(refused, "a link below version 8 is refused without a frame");
+        assert!(!open, "the copy is closed in the holder again");
+    }
+
+    /// A holder for one start, faked on the link a real holder took up (its hello and proof): this thread reads the `StartKept`, makes
+    /// the real suspended start, and answers what `answer` makes of a true `SpawnedKept`. It then answers a `Stop` for the agent `Ok`
+    /// if one comes. Returns the node's result, the values the export put in the node's table, the token value the frame named, and
+    /// whether a `Stop` came.
+    struct Faked {
+        result: Result<(u32, (u64, u64)), String>,
+        process: u64,
+        job: u64,
+        token: u64,
+        stopped: bool,
+    }
+
+    fn fake_holder(
+        tag: &str,
+        refusal: Option<Refusal>,
+        answer: impl FnOnce(Reply) -> Reply,
+    ) -> Faked {
+        let home = home(tag);
+        let me = std::process::id();
+        let mine = agora_platform::process_start_time(me).unwrap();
+        let mut holder = Holder::open(&home, Box::new(move |_| Some(mine))).unwrap();
+        let socket = socket_path(&home);
+        let run = std::thread::spawn(move || {
+            let mut c = Client::connect_with_version(&socket, LINK_VERSION_KEPT).unwrap();
+            let watch = ProcessWatch::open(c.holder_pid, c.holder_start).unwrap();
+            let token = agora_platform::HolderToken::for_tests(&watch).unwrap();
+            let pushed = token.push(&watch, c.holder_start).unwrap();
+            c.start_kept(
+                &kept_request("f1", "ping -n 30 127.0.0.1 >nul"),
+                None,
+                pushed,
+            )
+            .map(|s| (s.pid, s.copies.values_for_tests()))
+            .map_err(|e| format!("{e:?}"))
+        });
+        let until = Instant::now() + Duration::from_secs(10);
+        while holder.node.is_none() && Instant::now() < until {
+            holder.accept();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut node = holder.node.take().unwrap();
+        let stream = &mut node.stream;
+        let (payload, _) = read_frame(stream, Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
+        let Ok(Request::StartKept {
+            start: KeptStart::Terminal { start, .. },
+            token,
+        }) = Request::decode(&payload)
+        else {
+            panic!("not a StartKept");
+        };
+        let mut faked = Faked {
+            result: Err(String::new()),
+            process: 0,
+            job: 0,
+            token,
+            stopped: false,
+        };
+        let suspended;
+        if let Some(code) = refusal {
+            suspended = None;
+            refuse(stream, code);
+        } else {
+            let s = agora_platform::SuspendedStart::terminal(
+                &pty_config(&start, None),
+                agora_platform::KeptToken::import(token).unwrap(),
+            )
+            .unwrap();
+            let export = s.export_to(&node.watch).unwrap();
+            faked.process = export.process();
+            faked.job = export.job();
+            let true_answer = Reply::SpawnedKept {
+                agent: start.agent.clone(),
+                pid: s.pid(),
+                process: export.process(),
+                job: export.job(),
+                job_name: s.job_name().to_string(),
+                terminal: export.terminal(),
+            };
+            write_frame(stream, &answer(true_answer).encode(), None).unwrap();
+            export.delivered();
+            suspended = Some(s);
+            if let Ok(Some((payload, _))) = read_frame(stream, Duration::from_secs(10)) {
+                if let Ok(Request::Stop { agent, .. }) = Request::decode(&payload) {
+                    faked.stopped = agent == "f1";
+                    write_frame(stream, &Reply::Ok.encode(), None).unwrap();
+                }
+            }
+        }
+        faked.result = run.join().unwrap();
+        drop(suspended);
+        drop(node);
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+        faked
+    }
+
+    fn spawned_parts(reply: Reply) -> (String, u32, u64, u64, String, Vec<u8>) {
+        match reply {
+            Reply::SpawnedKept {
+                agent,
+                pid,
+                process,
+                job,
+                job_name,
+                terminal,
+            } => (agent, pid, process, job, job_name, terminal),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Slice 4a (agent-249's S4a point 3, and S2 N1): an answer for another agent, without a terminal reference, or with one that does
+    /// not import is `Malformed`; the node closes the copies it verified and ends the start it asked for with `Stop` first. One with a
+    /// job name that is not a kept job's does not decode: `Malformed` before any value is read, so nothing is closed and no `Stop` is
+    /// sent (the link closes, which ends the start in a real holder).
+    #[test]
+    fn a_kept_answer_that_does_not_fit_closes_the_copies_and_ends_the_start() {
+        let _one = one_at_a_time();
+        type Change = fn(Reply) -> Reply;
+        let changes: [(&str, Change); 3] = [
+            ("another agent", |r| {
+                let (_, pid, process, job, job_name, terminal) = spawned_parts(r);
+                Reply::SpawnedKept {
+                    agent: "f2".into(),
+                    pid,
+                    process,
+                    job,
+                    job_name,
+                    terminal,
+                }
+            }),
+            ("no terminal for a terminal agent", |r| {
+                let (agent, pid, process, job, job_name, _) = spawned_parts(r);
+                Reply::SpawnedKept {
+                    agent,
+                    pid,
+                    process,
+                    job,
+                    job_name,
+                    terminal: Vec::new(),
+                }
+            }),
+            ("a terminal that does not import", |r| {
+                let (agent, pid, process, job, job_name, _) = spawned_parts(r);
+                Reply::SpawnedKept {
+                    agent,
+                    pid,
+                    process,
+                    job,
+                    job_name,
+                    terminal: vec![0; 17],
+                }
+            }),
+        ];
+        let f = fake_holder("misfit-name", None, |r| {
+            let (agent, pid, process, job, _, terminal) = spawned_parts(r);
+            Reply::SpawnedKept {
+                agent,
+                pid,
+                process,
+                job,
+                job_name: "Local\\agora-keep-0".into(),
+                terminal,
+            }
+        });
+        assert!(
+            f.result.as_ref().is_err_and(|e| e.contains("Malformed")),
+            "{:?}",
+            f.result
+        );
+        assert!(!f.stopped);
+        assert!(
+            agora_platform::handle_is_open_for_tests(f.process)
+                && agora_platform::handle_is_open_for_tests(f.job),
+            "values of a frame that did not decode are never closed"
+        );
+        close_for_test(f.process);
+        close_for_test(f.job);
+        for (what, change) in changes {
+            let f = fake_holder("misfit", None, change);
+            assert!(
+                f.result.as_ref().is_err_and(|e| e.contains("Malformed")),
+                "{what}: {:?}",
+                f.result
+            );
+            assert!(f.stopped, "{what}: the start is ended with Stop");
+            assert!(
+                !agora_platform::handle_is_open_for_tests(f.process)
+                    && !agora_platform::handle_is_open_for_tests(f.job),
+                "{what}: the verified copies are closed"
+            );
+        }
+    }
+
+    /// Slice 4a (agent-249's decision-6 rule): close exactly what was verified. A job value that is no job the process is in (here a
+    /// file the node holds) is refused, the process value closed, and the file still open; with a bad process value nothing is
+    /// closed. No `Stop` follows: the link is closed (`Malformed`), which ends the start in a real holder.
+    #[test]
+    fn kept_handles_that_fail_their_kind_close_only_what_was_verified() {
+        let _one = one_at_a_time();
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let other = {
+            use std::os::windows::io::AsRawHandle;
+            file.as_raw_handle() as u64
+        };
+        let f = fake_holder("kind-job", None, move |r| {
+            let (agent, pid, process, _, job_name, terminal) = spawned_parts(r);
+            Reply::SpawnedKept {
+                agent,
+                pid,
+                process,
+                job: other,
+                job_name,
+                terminal,
+            }
+        });
+        assert!(
+            f.result.as_ref().is_err_and(|e| e.contains("kept handles")),
+            "{:?}",
+            f.result
+        );
+        assert!(
+            !agora_platform::handle_is_open_for_tests(f.process),
+            "the verified process copy is closed"
+        );
+        assert!(
+            agora_platform::handle_is_open_for_tests(other),
+            "a value that failed is never closed"
+        );
+        // The real job copy was never named, so it stays (one leaked handle, accepted); closed here by the test.
+        assert!(agora_platform::handle_is_open_for_tests(f.job));
+        close_for_test(f.job);
+        let f = fake_holder("kind-process", None, move |r| {
+            let (agent, pid, _, job, job_name, terminal) = spawned_parts(r);
+            Reply::SpawnedKept {
+                agent,
+                pid,
+                process: other,
+                job,
+                job_name,
+                terminal,
+            }
+        });
+        assert!(
+            f.result.as_ref().is_err_and(|e| e.contains("kept handles")),
+            "{:?}",
+            f.result
+        );
+        assert!(
+            agora_platform::handle_is_open_for_tests(other),
+            "a value that failed is never closed"
+        );
+        assert!(
+            agora_platform::handle_is_open_for_tests(f.job),
+            "an unverified job value is not closed"
+        );
+        close_for_test(f.job);
+        close_for_test(f.process);
+        drop(file);
+    }
+
+    /// Slice 4a, decision 7 (agent-249's S4a point 2): once the frame is out the token copy is the holder's; a holder that refuses
+    /// closes it itself (slice 3's tests), so the node never closes it again. Here the faked holder refuses without closing it: the
+    /// value stays open (the node did not touch it), and the test closes it.
+    #[test]
+    fn a_token_whose_frame_went_out_is_never_closed_by_the_node() {
+        let _one = one_at_a_time();
+        let f = fake_holder("sent", Some(Refusal::AgentExists), |r| r);
+        assert!(
+            f.result.as_ref().is_err_and(|e| e.contains("AgentExists")),
+            "{:?}",
+            f.result
+        );
+        assert!(agora_platform::handle_is_open_for_tests(f.token));
+        close_for_test(f.token);
+    }
+
+    fn close_for_test(value: u64) {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        // SAFETY: test only: a value this test knows to name a handle nothing else uses any more, closed once, here.
+        drop(unsafe { OwnedHandle::from_raw_handle(value as usize as _) });
+    }
 }
