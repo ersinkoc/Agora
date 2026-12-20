@@ -38,6 +38,9 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('[data-agent-use] tbody tr').length >= 2, null, { timeout: 30_000 }).catch(() => {});
     const rows = await table.locator('tbody tr').count();
     check(rows >= 1, `one row per agent with a reading (${rows})`);
+    // Each agent of the machine is listed once on its page: the table holds those with a reading, the list below the others.
+    const hrefs = await page.locator('main a[href^="#/agent/"]').evaluateAll((els) => els.map((e) => e.getAttribute('href')));
+    check(hrefs.length > 0 && new Set(hrefs).size === hrefs.length, `no agent is listed twice on the machine page (${hrefs.length} links)`);
     const first = (await table.locator('tbody tr').first().locator('td').allInnerTexts()).map((s) => s.trim());
     check(/^(\d+%|<1%)$/.test(first[1] ?? ''), `its CPU is a share in words ("${first[1]}")`);
     check(/^\d+(\.\d)? (B|KB|MB|GB)$/.test(first[2] ?? ''), `its memory is in words ("${first[2]}")`);
@@ -71,7 +74,14 @@ try {
     check(tiny === 0, `at a narrow width no control of the table is invisible (${tiny})`);
     const sorts = await table.locator('thead .agent-use__sort').evaluateAll((els) => els.filter((n) => n.getBoundingClientRect().height >= 20).length);
     check(sorts === 3, `and its three sort buttons are still there to press (${sorts})`);
-    if (shots) await page.screenshot({ path: join(shots, 'agent-use-e2e-narrow.png') });
+    if (shots) {
+      for (const theme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+        await page.evaluate(() => document.querySelector('[data-agent-use]')?.scrollIntoView({ block: 'center' }));
+        await page.screenshot({ path: join(shots, `agent-use-e2e-narrow-${theme}.png`) });
+      }
+    }
   }
   // 4. Step 3: the agent's pane head says what it uses in the table's words, and its breakdown opens by keyboard (agent-272's spec).
   await page.setViewportSize({ width: 1440, height: 900 });

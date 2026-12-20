@@ -457,3 +457,27 @@ describe('a machine that updates itself, on its card', () => {
     expect(said({ update: { version: '0.3.51', stage: 'done', code: '', atMs: 1 } })).toBe('');
   });
 });
+
+describe('a machine page lists each agent once (t-11669 follow-up)', () => {
+  beforeEach(() => setLanguage('en'));
+  const reading = { cpuPermille: 120, memoryBytes: 2 ** 30, memoryPeakBytes: 2 ** 30, processes: 3, outliving: 0, children: [], atMs: NOW };
+  const overview = (agents: typeof galleryMachineAgents) =>
+    renderToStaticMarkup(<NetworkView now={NOW} machines={galleryMachines} agents={agents} hubName="localhost:7444" focus="blackview" part="overview" />);
+
+  it('draws an agent that has a reading in the use table only, with its state and badge, and the rest in the list', () => {
+    const [g1, g2] = galleryMachineAgents.filter((a) => a.machineId === 'blackview' || a.machine === 'blackview');
+    const html = overview(galleryMachineAgents.map((a) => (a.id === g1!.id ? { ...a, resources: reading } : a)));
+    const table = html.slice(html.indexOf('data-agent-use'), html.indexOf('</table>', html.indexOf('data-agent-use')));
+    expect(table).toContain(g1!.name);
+    expect(table).toMatch(/Needs you|Idle|Working|Done|Finished/);
+    const outside = html.replace(table, '');
+    expect(outside).not.toContain(`#/agent/${encodeURIComponent(g1!.id)}"`);
+    expect(outside).toContain(`#/agent/${encodeURIComponent(g2!.id)}"`);
+  });
+
+  it('keeps the whole list when no agent has a reading', () => {
+    const html = overview(galleryMachineAgents);
+    expect(html).not.toContain('data-agent-use');
+    for (const a of galleryMachineAgents.filter((x) => x.machineId === 'blackview' || x.machine === 'blackview')) expect(html).toContain(`#/agent/${encodeURIComponent(a.id)}"`);
+  });
+});

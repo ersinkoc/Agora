@@ -22,7 +22,7 @@ const agent = (id: string, name: string, resources?: AgentResourcesV, closed = f
 const figures: MachineFigures = { cpuCount: 16, cpuBusy: 410, memTotal: 27 * GB, memAvailable: 13 * GB, disks: [], workspaces: 0, atMs: 1 };
 const render = (agents: AgentTileModel[], opts: { figures?: MachineFigures; now?: number; open?: (id: string) => void } = {}) =>
   act(() => root.render(<MachineAgentUse agents={agents} figures={opts.figures} now={opts.now ?? 0} open={opts.open ?? (() => {})} />));
-const names = () => [...host.querySelectorAll('tbody tr td:first-child')].map((c) => c.textContent);
+const names = () => [...host.querySelectorAll('tbody tr td:first-child .agent-use__agent')].map((c) => c.textContent);
 const cells = (row: number) => [...host.querySelectorAll('tbody tr')[row]!.querySelectorAll('td')].map((c) => c.textContent);
 
 describe('the machine\'s per-agent table', () => {
@@ -36,8 +36,10 @@ describe('the machine\'s per-agent table', () => {
   it('lists the agents by CPU, most first, with the figures in words', () => {
     render(fleet, { figures });
     expect(names()).toEqual(['alpha', 'beta', 'gamma']);
-    expect(cells(0)).toEqual(['alpha', '12%', '1.0 GB', '4', '2']);
-    expect(cells(2)).toEqual(['gamma', '<1%', '210 MB', '3', '']);
+    expect(cells(0)[0]).toContain('alpha');
+    expect(cells(0).slice(1)).toEqual(['12%', '1.0 GB', '4', '2']);
+    expect(cells(2)[0]).toContain('gamma');
+    expect(cells(2).slice(1)).toEqual(['<1%', '210 MB', '3', '']);
     expect(host.querySelector('tbody tr td:nth-child(2)')?.getAttribute('title')).toBe('12% of this machine\'s processor time, about 1.9 CPUs');
   });
 
@@ -97,6 +99,11 @@ describe('the machine\'s per-agent table', () => {
     expect(rows[0]!.querySelector('td:nth-child(2)')?.textContent).toBe('12% (Read 2 min ago)');
     expect(rows[0]!.querySelector('td:nth-child(2)')?.getAttribute('title')).toContain('Read 2 min ago');
     expect(rows[1]!.querySelector('td:nth-child(2)')?.textContent).toBe('4%');
+  });
+
+  it('shows hidden or reordering characters of a name as escapes', () => {
+    render([agent('n/a', 'al\u202Epha\u200B', use())], { figures });
+    expect(names()).toEqual(['al\\u{202e}pha\\u{200b}']);
   });
 
   it('says it in Turkish too', () => {

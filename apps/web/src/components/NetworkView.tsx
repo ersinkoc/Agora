@@ -39,7 +39,7 @@ import { RootStepLines, RootStepNotice } from './RootStep';
 import { AgentNamespacesNotice } from './AgentNamespaces';
 import { MachineFacts, MachineName, OsTile } from './machineFacts';
 import { MachineGauges } from './MachineGauges';
-import { MachineAgentUse } from './MachineAgentUse';
+import { MachineAgentUse, hasUseRow } from './MachineAgentUse';
 import { isolated } from './pairChoice';
 import { MachineKeptTeams } from './KeptTeam';
 import { projectNames } from '../net/chatRooms';
@@ -423,7 +423,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
         <MachineGauges figures={m.machine} online={m.online} now={now} />
         {m.online && <MachineAgentUse agents={agents} figures={m.machine} now={now} href={(id) => `#/agent/${encodeURIComponent(id)}`} />}
         {m.terminalsOpen ? <p className="m-0 text-xs text-muted">{t('network-terminals', { count: m.terminalsOpen })}</p> : null}
-        {m.online && agents.length > 0 && <MachineAgents agents={agents} />}
+        {m.online && agents.some((a) => !hasUseRow(a)) && <MachineAgents agents={agents.filter((a) => !hasUseRow(a))} />}
       </MachineSection>}
     </div>}
 

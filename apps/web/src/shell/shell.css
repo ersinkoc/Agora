@@ -315,6 +315,8 @@
 .agent-use__agent { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .agent-use__agent:hover { text-decoration: underline; }
 .agent-use tr[data-stale] td:not(:first-child) { font-style: italic; }
+@media (pointer: coarse) { .agent-use__agent { min-height: 44px; line-height: 44px; } }
+.agent-use__who { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
 .agent-use__rest { margin: 0; font-size: var(--text-12); color: var(--text-muted); }
 @container (max-width: 30rem) {
   /* The sort stays: the header becomes a row of its three sort buttons (the counts need no sort). */
