@@ -1435,8 +1435,7 @@ impl Supervisor {
                 // A stop ends the adapter process too (`shutdown`, then kill), as it ends a terminal agent's process.
                 if let Some(adapter) = e.adapter.take() {
                     // t-11732: the adapter's own scope, read now while its process lives, as a terminal agent's (t-11702).
-                    let scope = agora_platform::agent_scope_named(adapter.pid(), id.as_str())
-                        .map(|s| (id.clone(), s));
+                    let scope = scope_to_end(id, adapter.pid(), self.kinds.get(&e.agent.kind));
                     // #933: this launch's Git file goes once its process is ended and collected: it goes with the ending. F2590: what
                     // the adapter started is read by the ending too, before its session is asked to stop (see `end_adapter`).
                     ending = Ending::adapter(
@@ -1492,8 +1491,7 @@ impl Supervisor {
         let scope = entry
             .terminal
             .as_ref()
-            .and_then(|t| agora_platform::agent_scope_named(t.pid(), id.as_str()))
-            .map(|s| (id.clone(), s));
+            .and_then(|t| scope_to_end(id, t.pid(), self.kinds.get(&entry.agent.kind)));
         let ending = entry.terminal.take().map_or_else(Ending::none, |t| {
             Ending::terminal(OpenEnding::take(&endings, &ending_agents, id), t, scope)
         });
@@ -1946,7 +1944,25 @@ enum EndingWhat {
 
 /// t-11702: how long a stopped agent's own scope gets to empty by itself (helpers that end on the hangup) before what is left in it is
 /// ended.
-const SCOPE_GRACE: Duration = Duration::from_secs(2);
+pub(super) const SCOPE_GRACE: Duration = Duration::from_secs(2);
+
+/// Only the extra Linux scope cleanup is optional. The process group or Windows job
+/// still ends through the normal terminal or adapter stop.
+fn scope_to_end(
+    id: &AgentId,
+    pid: u32,
+    kind: Option<&KindEntry>,
+) -> Option<(AgentId, agora_platform::AgentScope)> {
+    let scope = agora_platform::agent_scope_named(pid, id.as_str())?;
+    if kind.and_then(|k| k.manifest.process.end_own_scope) == Some(false) {
+        crate::log_line!(
+            "agent stop: {} skipped scope cleanup for shared helpers (end_own_scope=false)",
+            id.as_str()
+        );
+        return None;
+    }
+    Some((id.clone(), scope))
+}
 
 /// t-11702, t-11732: ends what is left in a stopped agent's own scope after [`SCOPE_GRACE`], on a thread of its own (see the ending of a
 /// terminal agent in [`Ending`]'s drop).

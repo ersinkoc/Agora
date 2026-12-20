@@ -238,6 +238,9 @@ Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-
   `agora-<that agent>-…` under the user's own manager is touched, and only on a stop: a node that detaches its held agents, and an agent
   that ended by itself, are not. Windows already ends the agent's whole job; macOS has no scope, so a helper that left the tree there
   is still not found. Whether a scope ends its agent when the holder dies with no node attached stays open.
+- Shared helpers (t-11976). The Linux cleanup above is the default. A kind with `[process] end_own_scope = false` skips
+  the final scope cleanup while shared helpers move to independent ownership outside the agent's scope. A stop still ends
+  the agent normally, including its whole job on Windows.
 - The same for structured agents (t-11732, 2026-12-20): an adapter the node does not confine now starts in a scope of its own too
   (`agora-<agent>-…`, by the node or its holder), so memory pressure ends that agent alone and a stop ends what is left in its scope
   after the same grace. Its clean environment gets the two variables `systemd-run --user` needs to reach the user's manager

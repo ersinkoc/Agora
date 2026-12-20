@@ -47,7 +47,8 @@ use serde::Deserialize;
 /// 45: `[[launch.option]] off_args`, what a resume adds for a permission-skipping option it does not restore (ADR-0060 Amendment B, t-11427).
 /// 46: optional `[host] features_path` for a host probe (ADR-0190 Amendment B).
 /// 47: `[paste]`, how the kind takes an image the person pastes (ADR-0199).
-pub const ENGINE_VERSION: u32 = 47;
+/// 48: `[process] end_own_scope` opts out of ending detached helpers on Linux (t-11976).
+pub const ENGINE_VERSION: u32 = 48;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -169,6 +170,9 @@ fn foreground_names(names: &[String]) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 pub struct Process {
+    /// Whether a stop also ends detached helpers in the agent's Linux scope. Absent means yes.
+    #[serde(default)]
+    pub end_own_scope: Option<bool>,
     /// ADR-0094: the program names this kind runs as (the executable's file name the system reports for a process, `claude`,
     /// `claude.exe`). A plain terminal whose foreground program has one of them runs this kind inside it, and this kind's screen
     /// rules read it. Compared exactly (ignoring ASCII case on Windows, `agora_platform::same_program_name`), never with arguments or
@@ -2072,6 +2076,9 @@ impl Manifest {
         }
         let structured =
             self.adapter.is_some() || self.structured.as_ref().is_some_and(|s| s.acp.is_some());
+        if self.process.end_own_scope.is_some() && self.min_engine < 48 {
+            return Err(invalid("process.end_own_scope"));
+        }
         if self.process.launch.is_empty() && !structured {
             return Err(invalid("process.launch"));
         }
@@ -2932,6 +2939,22 @@ mod launch_tests {
     }
 
     const SKIP: &str = "[[launch.option]]\nid = \"skip-permissions\"\nlabel = \"option-skip-permissions\"\nargs = [\"--yes\"]\nskips_permissions = true\n";
+
+    #[test]
+    fn only_engine_48_and_later_accept_a_scope_choice() {
+        let at = |engine, value: &str| {
+            Manifest::parse(
+                &with(value).replace("min_engine = 2", &format!("min_engine = {engine}")),
+            )
+        };
+        assert_eq!(at(1, "").unwrap().process.end_own_scope, None);
+        for value in [true, false] {
+            let field = format!("end_own_scope = {value}");
+            assert!(at(47, &field).is_err());
+            assert_eq!(at(48, &field).unwrap().process.end_own_scope, Some(value));
+        }
+        assert!(at(48, "end_own_scope = 0").is_err());
+    }
 
     fn plain(tail: &str) -> String {
         format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n{tail}")

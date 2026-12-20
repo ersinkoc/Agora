@@ -1,7 +1,7 @@
 kind = "wrongstack-acp"
 display_name = "WrongStack"
-version = "2026.12.20.1"
-min_engine = 47
+version = "2026.12.20.2"
+min_engine = 48
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -10,6 +10,12 @@ install_dirs = ["~/.wrongstack/bin"]
 # checked with `agora acp-bridge`: the bridge got an `IDLE` session without any model call). The node runs it through the bridge,
 # so there is no terminal: the transcript, plans, diffs and permission requests arrive as chat items and approvals. The terminal
 # version of the same agent is the `wrongstack` kind.
+[process]
+# Keep false until independent helper ownership is built and verified on Linux, Windows and macOS.
+# Stopping A must leave helpers serving B available for reuse by new clients. Helpers must exit
+# after the last client, and processes exclusive to A must still be cleaned up.
+end_own_scope = false
+
 [structured]
 acp = { argv = ["wstack", "acp", "serve"] }
 

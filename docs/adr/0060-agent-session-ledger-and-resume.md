@@ -166,5 +166,5 @@ ended agent is that, not a second button.
 
 ## Note (2026-12-20, t-11702): a stop ends the agent's own scope too
 
-A person's stop ends the agent and, on Linux, what is left in the agent's own scope after two seconds (helpers that left its process
+A person's stop ends the agent and, by default on Linux, what is left in the agent's own scope after two seconds (helpers that left its process
 group), as ADR-0079's note says. What the ledger records for the stop, and what resume and restart do, are unchanged.

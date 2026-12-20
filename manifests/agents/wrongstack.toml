@@ -1,8 +1,8 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.20.2"
+version = "2026.12.20.3"
 # Engine 46: [host] features_path (ADR-0190 Amendment B); 45: `[[launch.option]] off_args` (t-11427); 42: `[host]` (ADR-0190).
-min_engine = 47
+min_engine = 48
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -10,6 +10,10 @@ install_dirs = ["~/.wrongstack/bin"]
 input_box = '^(?P<agora_frame_top>╭─[^╮\n]*WRONGSTACK(?: v[0-9.]+)? [^╮\n]*(?:idle|Ready) ─╮)[^\n]*\n(?P<agora_frame_rows>│[^\S\n]*(?P<agora_frame_prompt>❯)[^\n]*\n(?:│[^\n]*\n)*)(?P<agora_frame_bottom>╰─[^╯\n]*╯)[^\n]*$'
 
 [process]
+# Keep false until independent helper ownership is built and verified on Linux, Windows and macOS.
+# Stopping A must leave helpers serving B available for reuse by new clients. Helpers must exit
+# after the last client, and processes exclusive to A must still be cleaned up.
+end_own_scope = false
 names = ["wstack", "wrongstack"]
 # `--skip` answers every startup question from saved choices (otherwise a launcher menu and a "no project manifest" question
 # wait for a key); `--tui` is the terminal UI the screen rules below were captured from (checked against WrongStack 1.5.3).

@@ -57,6 +57,15 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
 }
 
 #[test]
+fn both_wrongstack_kinds_keep_shared_helpers() {
+    for kind in ["wrongstack", "wrongstack-acp"] {
+        let src = std::fs::read_to_string(root().join(format!("{kind}.toml"))).unwrap();
+        let m = Manifest::parse(&src).unwrap();
+        assert_eq!(m.process.end_own_scope, Some(false), "{kind}");
+    }
+}
+
+#[test]
 fn the_shipped_kinds_say_how_they_take_an_image() {
     // ADR-0199: what each kind says is a decision, not a default: it changes only with a measurement or the maintainer's word.
     let says = |kind: &str| {

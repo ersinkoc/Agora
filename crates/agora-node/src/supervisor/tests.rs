@@ -2879,6 +2879,102 @@ state = "idle"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A starts a helper in its scope but outside its process group. B uses the same helper
+    /// before A stops and asks it for another reply after the scope grace period.
+    #[test]
+    fn a_stop_spares_a_shared_helper_only_when_the_kind_opts_out() {
+        if !agora_platform::PTY_SUPPORTED || !std::path::Path::new("/proc/self/cgroup").exists() {
+            return;
+        }
+        let end = Instant::now() + Duration::from_secs(4);
+        while !agora_platform::own_scopes() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !agora_platform::own_scopes() {
+            eprintln!("t-11976: no scopes of their own here, skipped");
+            return;
+        }
+        let fake = super::fake_agent_bin::path();
+        for cleanup in [true, false] {
+            let (root, repo, mut sup) = rig(&format!("shared-{cleanup}"));
+            sup.cfg.limits.max_agents = Some(2);
+            let write = |name, text| std::fs::write(root.join(name), text).unwrap();
+            write(
+                "helper.toml",
+                r#"
+                [[frame]]
+                text = "served A"
+                wait_file = "a"
+                [[frame]]
+                text = "served B"
+                wait_file = "before"
+                [[frame]]
+                text = "served B again"
+                wait_file = "after"
+            "#,
+            );
+            write(
+                "client.toml",
+                "[[frame]]\ntext = 'ready'\nwait_file = 'go'\n",
+            );
+            let mut start = |kind: &str, script: &str| {
+                let dir = root.to_str().unwrap();
+                sup.register(
+                    Manifest::parse(&format!(
+                        r#"
+                    kind = "{kind}"
+                    display_name = "Helpers"
+                    version = "1"
+                    min_engine = 48
+                    [process]
+                    end_own_scope = {cleanup}
+                    launch = ["sh", "-ec", '{script}', "sh", "{dir}", "{fake}"]
+                "#
+                    ))
+                    .unwrap(),
+                );
+                sup.start(&req(&repo, &root, kind, kind), Instant::now())
+                    .unwrap()
+            };
+            let a = start(
+                "first",
+                r#"cd "$1"; touch a; setsid -f "$2" --script helper.toml </dev/null >replies 2>/dev/null; exec sleep 60"#,
+            );
+            let b = start(
+                "second",
+                r#"cd "$1"; touch before; "$2" --script client.toml; touch after; exec sleep 60"#,
+            );
+            let replies = || std::fs::read_to_string(root.join("replies")).unwrap_or_default();
+            let wait = |what, done: &dyn Fn() -> bool| {
+                let end = Instant::now() + Duration::from_secs(10);
+                while !done() {
+                    assert!(Instant::now() < end, "{what} (cleanup={cleanup})");
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+            };
+            wait("both clients served", &|| replies().contains("served B"));
+            let pid = sup.terminal(&a).unwrap().pid();
+            let scope = agora_platform::agent_scope_named(pid, a.as_str()).unwrap();
+            let count = || {
+                std::fs::read_to_string(scope.dir.join("cgroup.procs"))
+                    .map_or(0, |p| p.lines().count())
+            };
+            assert!(count() >= 2);
+            sup.stop(&a).unwrap();
+            if cleanup {
+                wait("scope emptied", &|| count() == 0);
+            } else {
+                std::thread::sleep(super::super::lifecycle::SCOPE_GRACE + Duration::from_secs(1));
+            }
+            write("go", "");
+            wait("B asked again", &|| root.join("after").exists());
+            wait("helper finished", &|| count() == 0);
+            sup.stop(&b).unwrap();
+            assert_eq!(replies().contains("served B again"), !cleanup);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     /// t-11732: an adapter (a structured agent) runs in a scope of its own too, so a stop also ends the helpers it started that left its
     /// process group: the fake adapter starts two such helpers, then serves; after the stop and its grace the scope holds nothing. Linux
     /// with a user manager only (where agents get a scope of their own); skipped elsewhere.

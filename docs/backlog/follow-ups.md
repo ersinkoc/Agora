@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A detached WrongStack helper used by just one agent can keep running after stop** (t-11976, Linux). After
+  `agora agent stop`, a populated `agora-agent-…` scope can remain indefinitely for `wrongstack` or `wrongstack-acp`.
+  Both skip the final scope cleanup to preserve helpers serving other clients. Give shared helpers independent ownership
+  outside the agent's scope. Before restoring cleanup, verify on Linux, Windows and macOS that stopping A leaves B served,
+  new clients reuse the helper, the last client's exit ends it and A's exclusive processes are cleaned up.
+
 - **The window says only "failed" when a machine cannot read its revocations file** (agent-249's N2 on t-11955, 2026-12-20): an
   owner-signed start, team, flow, quota or local-review change refused as `device.trust_file_unreadable` (t-11955) reaches the web's
   own code switches (`approvalFailureKey` in `net/approval.ts`, `projectQuotaFailureKey` in `net/projectQuota.ts`, `flowRefusal` in
