@@ -32,8 +32,9 @@ pub struct AgentPlace {
     pub sandbox: Option<agora_platform::Sandbox>,
     /// The names its confinement takes away (exact, or a prefix ending in `*`).
     pub scrubbed: Vec<String>,
-    /// Its own environment, as its launch made it, without the node's control, account and login variables.
-    pub env: Vec<(String, String)>,
+    /// Its own environment, as its launch made it, without the node's control, account and login variables; `None` for a run whose
+    /// launch this node did not see (one taken up after a node restart): its jobs wait for it to be started again.
+    pub env: Option<Vec<(String, String)>>,
     /// Its run in the ledger; a job is its agent's only while this is the same.
     pub first_run: Option<[u8; 16]>,
 }
@@ -464,6 +465,9 @@ impl Inner {
         check(&req)?;
         let place = (self.sources.agent)(agent).ok_or(SubmitRefused::AgentNotRunning)?;
         let first_run = place.first_run.ok_or(SubmitRefused::AgentNotRunning)?;
+        let Some(agent_env) = place.env else {
+            return Err(SubmitRefused::AgentRestartNeeded);
+        };
         let confined = place.sandbox.is_some();
         if let Some((name, _)) = req
             .env
@@ -474,9 +478,9 @@ impl Inner {
         }
         let dir = req.cwd.clone().unwrap_or_else(|| ".".into());
         crate::flow_checks::folder(&place.checkout, &dir).map_err(|_| SubmitRefused::Checkout)?;
-        let mut env = place.env.clone();
+        let mut env = agent_env;
         for (k, v) in &req.env {
-            env.retain(|(n, _)| n != k);
+            env.retain(|(n, _)| !super::env::same_name(n, k));
             env.push((k.clone(), v.clone()));
         }
         let mut id = [0u8; 16];
@@ -1155,6 +1159,8 @@ mod tests {
         let runs: Runs = Arc::new(Mutex::new(BTreeMap::new()));
         runs.lock().unwrap().insert("agent-1".into(), [1; 16]);
         runs.lock().unwrap().insert("agent-2".into(), [2; 16]);
+        // agent-7 runs, but taken up after a node restart: no recipe for its jobs.
+        runs.lock().unwrap().insert("agent-7".into(), [7; 16]);
         let release = Arc::new(AtomicBool::new(false));
         let refuse_spawn = Arc::new(AtomicBool::new(false));
         let (threads, real_run) = Sources::threads();
@@ -1177,10 +1183,12 @@ mod tests {
                         .load(Ordering::SeqCst)
                         .then(agora_platform::Sandbox::default),
                     scrubbed: Vec::new(),
-                    env: vec![
-                        ("PATH".into(), "/usr/bin:/bin".into()),
-                        ("FROM_AGENT".into(), "1".into()),
-                    ],
+                    env: (a.as_str() != "agent-7").then(|| {
+                        vec![
+                            ("PATH".into(), "/usr/bin:/bin".into()),
+                            ("FROM_AGENT".into(), "1".into()),
+                        ]
+                    }),
                     first_run: Some(run),
                 })
             }),
@@ -1327,8 +1335,8 @@ mod tests {
         assert!(r.runner.submit(&a(1), q).is_ok());
     }
 
-    /// A variable the node owns or that changes loading, an agent not running (or with no run), and a folder out of its checkout are
-    /// refused before anything waits.
+    /// A variable the node owns or that changes loading, an agent not running (or with no run), one whose run this node did not launch,
+    /// and a folder out of its checkout are refused before anything waits.
     #[test]
     fn submit_refuses_what_the_agent_may_not_ask() {
         let r = rig(slots(1, 1), false);
@@ -1341,6 +1349,11 @@ mod tests {
         assert_eq!(
             r.runner.submit(&a(9), req("ok")),
             Err(SubmitRefused::AgentNotRunning)
+        );
+        // Running, but not launched by this node: it is to be started again, not "not running".
+        assert_eq!(
+            r.runner.submit(&a(7), req("ok")),
+            Err(SubmitRefused::AgentRestartNeeded)
         );
         for cwd in ["..", "/tmp", "missing"] {
             let mut q = req("ok");
@@ -1545,7 +1558,7 @@ mod tests {
                             checkout: dir.0.join("checkout"),
                             sandbox: None,
                             scrubbed: Vec::new(),
-                            env: Vec::new(),
+                            env: Some(Vec::new()),
                             first_run: Some([1; 16]),
                         })
                     }),
@@ -1639,7 +1652,7 @@ mod tests {
                         checkout: checkout.clone(),
                         sandbox: None,
                         scrubbed: Vec::new(),
-                        env: Vec::new(),
+                        env: Some(Vec::new()),
                         first_run: Some([1; 16]),
                     })
                 }),
@@ -1697,7 +1710,7 @@ mod tests {
                         checkout: checkout.clone(),
                         sandbox: None,
                         scrubbed: Vec::new(),
-                        env: Vec::new(),
+                        env: Some(Vec::new()),
                         first_run: Some([1; 16]),
                     })
                 }),
@@ -1979,7 +1992,7 @@ mod tests {
                         checkout: checkout.clone(),
                         sandbox: None,
                         scrubbed: Vec::new(),
-                        env: Vec::new(),
+                        env: Some(Vec::new()),
                         first_run: Some([1; 16]),
                     })
                 }),

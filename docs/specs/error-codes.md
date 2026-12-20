@@ -242,7 +242,7 @@ under ADR-0142 Amendment C, or `rules_list` (the detection-rule list: missing si
 | `job.limit` | `limit` | ADR-0197: the agent already has `limit` (4) jobs waiting on its machine; a new one waits until one starts |
 | `job.unknown` | | ADR-0197: no such job on this machine, or it already ended |
 | `job.not_yours` | | ADR-0197: the job is another agent's; only its own agent, or the owner from the window, ends it |
-| `job.refused` | `reason` | ADR-0197: the job cannot run here as asked: the agent's confinement cannot be enforced for it, its folder is outside the agent's checkout, or its arguments are refused |
+| `job.refused` | `reason` | ADR-0197: the job cannot run here as asked. `reason` is one of `off` (the runner is off on this machine), `class_disabled` (the owner gave the class no slot), `arguments`, `environment` (a variable the agent may not set), `checkout` (its folder is outside the agent's checkout), `confinement` (the agent's confinement cannot be enforced for it), `agent_not_running`, `agent_restart_needed` (the agent runs, but was taken up after a node restart: its jobs run once it is started again) |
 | `attach.too_large` | `limit` | ADR-0199: the image is over `limit` MiB (8), or the agent already holds as many images as it may (`limit` MiB, 32) |
 | `attach.too_many` | `limit` | ADR-0199: the message exceeds 6 images, or the agent exceeds 16 simultaneous partial uploads or 64 held files. `limit` names the count reached |
 | `attach.type_unsupported` | | ADR-0199: the bytes are not a PNG, JPEG, GIF or WebP image (the node decides by the leading bytes, never SVG) |

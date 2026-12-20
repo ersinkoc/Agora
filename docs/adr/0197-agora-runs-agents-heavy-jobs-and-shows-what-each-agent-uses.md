@@ -506,3 +506,15 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   departures from section 3, accepted by agent-224 for this slice**: a running job shows no CPU or memory (`JobChanged` carries its
   figures only once it ended), and the jobs' share of the machine's load is not shown (no figure says it); an agent's figure leaves its
   jobs out (they run in a scope of their own under the node), and its breakdown's jobs line says so. Follow-ups has the row.
+- **Section 5 step 3, the runner: a structured agent's jobs** (t-11275, after b3d). An adapter agent's jobs start from the same clean base
+  as its adapter (`agora_adapters::host::inheritable`, the one rule both use, Windows names by the platform's rule), with its kind's
+  `[adapter] env` and a confined run's temp, never a login: the launch's credential variables, the kind's declared ones and the names the
+  node scrubs for the kind are left out, even where the kind's own file names them. Every adapter launch notes it (a start in a checkout or
+  a selected folder, a restart, a resume). A recipe belongs to the run it was made for: a launch notes it, the run takes it when the node
+  tells that run, a run told without one (an agent taken up after a node restart) drops an earlier run's, and a run's end drops its own.
+  Such an agent's `job_submit` is refused `agent_restart_needed` (a new reason of `job.refused`), not `agent_not_running`. A node restart,
+  an update's included, so takes jobs from every agent it takes up until each is started again; keeping each run's recipe across restarts is
+  a follow-ups row with an owner. A terminal agent's jobs also never get macOS's loader variables (`DYLD_*`) or a shell's own record of the
+  node's folders (`PWD`, `OLDPWD`): macOS removes the first from every program a protected shell (`/bin/sh`) starts and that shell drops
+  `OLDPWD`, so a terminal agent never has them, while a job, started directly, would have (found on the Mac); and a job starts in the
+  agent's checkout, not the node's folder.

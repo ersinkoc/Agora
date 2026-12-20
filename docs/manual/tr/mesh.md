@@ -177,6 +177,10 @@ jobs.uncapped = on
   söyler. Bir ölçüm koşusunun sınırı hiç olmaz: tek başına koşar.
 - Bir işin tüm günlüğü `<data>/jobs/<ajan>/` altında bir gün (hepsi için 1 GiB) tutulur, yolu `job_status`'ta verilir. Ajanın
   çalışma kopyasına hiçbir şey yazılmaz.
+- Bir iş ajanının ortamını alır, fazlasını asla: terminal ajanı başlatılırken neyi aldıysa onu, yapılandırılmış ajan ise adaptörüyle
+  aynı temiz tabandan. İkisi de ajanın oturum açma sırlarını ya da hesabını almaz.
+- Yerel hizmetin yeniden başlaması, bir güncellemeninki de, devraldığı ajanların işlerini her biri yeniden başlatılana kadar durdurur:
+  işleri `agent_restart_needed` ile geri çevrilir, çünkü yerel hizmet onların nasıl başlatıldığını görmedi.
 
 ## Sınırlar
 

@@ -167,6 +167,10 @@ jobs.uncapped = on
   benchmark never has a cap: it runs alone.
 - A job's whole log stays in `<data>/jobs/<agent>/` for a day (1 GiB for all), its path given by `job_status`. Nothing is written into
   the agent's checkout.
+- A job gets its agent's environment, never more: a terminal agent's as its launch made it, a structured agent's from the same clean
+  base as its adapter. Neither gets the agent's sign-in secrets or account.
+- A node restart, an update's included, takes jobs from the agents it takes up until each is started again: their jobs are refused
+  with `agent_restart_needed`, because the node did not see how they were launched.
 
 ## Limits
 

@@ -560,17 +560,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   run's; WrongStack's ids are read from file contents, not chosen by the node or named by the file, so neither the `clear` proof
   (no file of that id) nor the node-chosen id holds. `resume` could use the transcript index (`session_list::list` by id, this account
   and worktree); `clear` needs a new proof or a node-chosen id.
-- **A structured agent's jobs** (ADR-0197 §5 step 3 b3c, t-11275). Only a terminal agent's launch records how its jobs get their environment
-  (`jobs::env::Recipe`); an adapter starts from a clean environment and records none, so its `job_submit` is refused `agent_not_running`,
-  which reads as if the agent were not running. The fix: a recipe with a clean base (a short allow-list of the node's variables, PATH and
-  HOME among them, plus the adapter's own `[adapter] env`) recorded where the adapter plan is made (its four sites), and an honest refusal
-  until then.
 - **A running job's figures and the jobs' share of a machine** (ADR-0197 §3, t-12005). The window's Jobs say how long a running job has
   run, but not its CPU and memory: `JobChanged` is sent only when a job's state changes, and the node fills `memory_peak_bytes` and `cpu_ms`
   from the outcome alone (`jobs/runner.rs`), though it reads a running job's scope (`jobs/run.rs`). Nor is the jobs' share of the machine's
   load shown (no figure says it), and since a job runs in its own scope under the node, an agent's figure leaves its jobs out while "the rest
   of the machine" counts them (the breakdown's jobs line says so). Closing it needs a schema field (a running job's figures, at the agent
   figures' pace), so the maintainer's OK.
+- **A node restart takes jobs from the agents it takes up** (ADR-0197, owner: gmktec agent-42). How an agent's jobs get their environment
+  (`jobs::env::Recipe`) is kept in memory for the run the node launched; an agent the node takes up after a restart (the holder kept it) has
+  none, so its `job_submit` is refused `agent_restart_needed` until it is started again. Node updates restart nodes often, so an owner who
+  turned jobs on loses them on every running agent at each update. The fix: keep each run's recipe in the node's data
+  (`<data>/jobs/env/<agent>`, 0600, no secrets: the kind's variables, PATH, HOME, a confined run's temp), tied to its run (the process's
+  birth identity, as a held run's id is) and read at the take-up.
 
 ## Windows (**win**)
 

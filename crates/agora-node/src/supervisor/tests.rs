@@ -3550,6 +3550,163 @@ state = "idle"
         );
     }
 
+    /// ADR-0197 (agent-249's S1): a recipe goes to the run it was noted for and to no other: noted then told, bound; a run told
+    /// without one drops an earlier run's; an end drops it; a later run told after a note takes that note.
+    #[test]
+    fn a_jobs_recipe_belongs_to_the_run_it_was_noted_for() {
+        let id = AgentId::new("agent-1");
+        let r = |v: &str| crate::jobs::env::Recipe {
+            add: vec![("V".into(), v.into())],
+            ..Default::default()
+        };
+        let mut j = super::JobEnvs::default();
+        j.note(&id, r("1"));
+        assert!(j.of(&id).is_none(), "noted, not yet a run's");
+        j.told(&id, Some([1; 16]));
+        assert_eq!(j.of(&id), Some(&r("1")));
+        j.told(&id, Some([1; 16]));
+        assert_eq!(j.of(&id), Some(&r("1")), "the same run told again keeps it");
+        j.told(&id, Some([2; 16]));
+        assert!(j.of(&id).is_none(), "a run told without a launch drops it");
+        j.note(&id, r("3"));
+        j.told(&id, Some([3; 16]));
+        assert_eq!(j.of(&id), Some(&r("3")));
+        j.told(&id, None);
+        assert!(j.of(&id).is_none(), "an end drops it");
+        j.note(&id, r("4"));
+        j.told(&id, Some([4; 16]));
+        assert_eq!(
+            j.of(&id),
+            Some(&r("4")),
+            "a note without a run yet, then its run"
+        );
+    }
+
+    /// ADR-0197 (agent-249's S1 b): a terminal agent's every launch gives its run a recipe too: a start, a restart after it ended, a
+    /// resume; a run told without a launch and a stopped one have none.
+    #[test]
+    fn every_terminal_launch_gives_its_run_a_jobs_recipe() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("jobs-terminal-recipe");
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let id = sup
+            .start(&req(&repo, &root, "shell", "s"), Instant::now())
+            .unwrap();
+        assert!(sup.job_env(&id).is_some(), "a start");
+        sup.notify_run(&id, "", Some([9; 16]));
+        assert!(sup.job_env(&id).is_none(), "a run the node did not launch");
+        sup.stop(&id).unwrap();
+        assert!(sup.job_env(&id).is_none(), "a stopped one");
+        let mut events = Vec::new();
+        sup.restart(&id, Instant::now(), &mut events);
+        assert!(
+            sup.job_env(&id).is_some(),
+            "a restart after it ended: {events:?}"
+        );
+        sup.stop(&id).unwrap();
+        sup.resume(&id, Instant::now()).unwrap();
+        assert!(sup.job_env(&id).is_some(), "a resume");
+        sup.stop(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-0197 (t-11275, agent-249's M2-M4): every way an adapter agent is launched (a start in a checkout, a start in a selected
+    /// folder, a restart, a resume) gives the run it starts how its jobs get their environment, and only that run: one told without a
+    /// launch (as one taken up after a node restart) has none. The jobs' variables are the adapter's own clean environment (its exact
+    /// builder, `held_env`, on the same node environment) less the logins, even one the kind's own `[adapter] env` names.
+    #[test]
+    fn every_adapter_launch_gives_its_run_a_jobs_recipe_and_only_that_run() {
+        let (root, repo, mut sup) = rig("jobs-adapter-recipe");
+        sup.cfg.limits.max_agents = None;
+        let command = serde_json::to_string(&[
+            crate::supervisor::fake_agent_bin::path(),
+            "--adapter".to_string(),
+        ])
+        .unwrap();
+        let manifest = agora_adapters::Manifest::parse(&format!(
+            "kind = \"jobs\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 4\n[adapter]\ncommand = {command}\n\
+             env = {{ KIND_VAR = \"k\", ANTHROPIC_API_KEY = \"named-by-the-kind\" }}\n[accounts]\ncredential_env = [\"ANTHROPIC_API_KEY\"]\n"
+        ))
+        .unwrap();
+        let spec = manifest.adapter.clone().unwrap();
+        sup.register(manifest);
+        let has_recipe = |sup: &Supervisor, id: &AgentId| sup.job_env(id).is_some();
+        // A start in a checkout.
+        let id = sup
+            .start(&req(&repo, &root, "jobs", "first"), Instant::now())
+            .unwrap();
+        let recipe = sup
+            .job_env(&id)
+            .expect("a started adapter's run has a recipe");
+        assert_eq!(
+            recipe.base,
+            crate::jobs::env::Base::Clean { confined: false }
+        );
+        // Its jobs' names are its adapter's own, by the adapter's own builder, less the login the kind's file names.
+        let config =
+            crate::supervisor::launch::adapter_config(&spec, &repo, None, None, Vec::new(), None)
+                .unwrap();
+        let held: std::collections::BTreeSet<String> =
+            agora_adapters::host::Adapter::held_env(&config)
+                .unwrap()
+                .into_iter()
+                .map(|(k, _)| k)
+                .filter(|k| k != "ANTHROPIC_API_KEY")
+                .collect();
+        let job: std::collections::BTreeSet<String> = recipe
+            .compose(std::env::vars_os())
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(job, held);
+        assert!(job.contains("KIND_VAR") && job.contains("PATH"), "{job:?}");
+        // A run told without a launch (as one taken up after a node restart) has none; a launch's own run keeps its.
+        sup.notify_run(&id, "", Some([9; 16]));
+        assert!(
+            !has_recipe(&sup, &id),
+            "a run the node did not launch has no recipe"
+        );
+        // A restart notes one for its new run.
+        let mut events = Vec::new();
+        sup.restart_adapter(&id, Instant::now(), &mut events);
+        wait_for("the restarted adapter", || {
+            sup.tick(Instant::now());
+            sup.list().iter().any(|v| v.id == id && v.running)
+        });
+        assert!(has_recipe(&sup, &id), "a restart's run has a recipe");
+        // A resume of a stopped one notes one for its new run; the stop leaves none.
+        sup.stop(&id).unwrap();
+        assert!(!has_recipe(&sup, &id), "an ended run keeps no recipe");
+        sup.resume(&id, Instant::now()).unwrap();
+        assert!(has_recipe(&sup, &id), "a resume's run has a recipe");
+        // A start in a selected folder.
+        let folder = root.join("chosen");
+        std::fs::create_dir_all(&folder).unwrap();
+        let other = sup
+            .start_in_directory(
+                &StartRequest {
+                    kind: "jobs".into(),
+                    checkout: folder.clone(),
+                    worktree_root: folder,
+                    name: "chosen".into(),
+                    base: None,
+                },
+                agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+                Instant::now(),
+            )
+            .unwrap();
+        assert!(has_recipe(&sup, &other), "a start in a folder has a recipe");
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// AgentStart's steps as `control::execute` runs them, each taking the lock only for itself.
     fn start_as_the_node_does(
         sup: &Mutex<Supervisor>,

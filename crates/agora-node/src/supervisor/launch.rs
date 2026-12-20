@@ -800,6 +800,13 @@ pub(super) fn apply_state(
     changed
 }
 
+/// The private temporary folder a confined adapter in `worktree` is given, where the platform gives one: the adapter's own launch
+/// ([`adapter_config`]) and its jobs' recipe (ADR-0197) both take it from here.
+pub(super) fn adapter_temp(confined: bool, worktree: &Path) -> Option<String> {
+    (confined && agora_platform::PRIVATE_TEMP)
+        .then(|| crate::sandbox::agent_temp(worktree).display().to_string())
+}
+
 /// The adapter's process as the node starts it for an agent in `worktree` (`launch_adapter`), and for a sign-in of its kind (t-606):
 /// the driver's command (a registry kind's package runner in its own folder, `runner`, behind the ACP bridge only), the manifest's
 /// variables with the kind's secrets (`credentials`), its own mesh socket reachable when confined, and a private temporary folder.
@@ -858,8 +865,7 @@ pub(super) fn adapter_config(
         own_socket(profile, mesh.map(|m| m.socket.as_path()));
     }
     // A confined adapter works in its own private temporary folder, as a confined terminal agent does.
-    if sandbox.is_some() && agora_platform::PRIVATE_TEMP {
-        let temp = crate::sandbox::agent_temp(worktree).display().to_string();
+    if let Some(temp) = adapter_temp(sandbox.is_some(), worktree) {
         env.push(("TMPDIR".into(), temp.clone()));
         env.push(("TEMP".into(), temp.clone()));
         env.push(("TMP".into(), temp));

@@ -521,7 +521,7 @@ impl Supervisor {
         });
         let temp = crate::sandbox::TempBefore::of(&e.worktree);
         let plan = match planned {
-            Ok(planned) => AdapterPlan::new(planned, temp),
+            Ok(planned) => self.adapter_plan(planned, temp),
             Err(_) => {
                 schedule_adapter_restart(id, e, now, &policy, None, events);
                 return;

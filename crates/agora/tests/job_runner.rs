@@ -1,6 +1,7 @@
 //! ADR-0197 section 5 step 3 (t-11275 b3d): heavy jobs end to end through an agent's own mesh socket. A real node whose owner turned
-//! jobs on runs two `agora-fake-agent` processes of one project, one unconfined and one confined to its checkout; the test speaks for
-//! each through the fake agent's relay (ADR-0158), from inside the agent's own process tree. Each agent submits a job that prints its
+//! jobs on runs `agora-fake-agent` processes of one project: a terminal agent and a structured one (the fake adapter), each unconfined
+//! and confined to its checkout; the test speaks for each through the fake agent's relay (ADR-0158), from inside the agent's own
+//! process tree. Each agent submits a job that prints its
 //! environment, waits for it and reads its tail and its log: the job ran, and every variable it got is one its agent was started with
 //! (the runner's own `CARGO_TARGET_DIR` aside), read from the agent's `/proc/<pid>/environ`. A second job writes outside the checkout:
 //! the unconfined agent's does, the confined agent's cannot. A node whose owner left jobs off lists no job tool at all.
@@ -82,6 +83,27 @@ impl Rig {
         let program = dir.join("bin/agora-fake-agent");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::copy(fake_agent_bin::path_buf(), &program).unwrap();
+        // The structured kinds: the fake adapter, its relay on the mesh socket its session names, its process id in a file.
+        for kind in ["aopen", "ashut"] {
+            let command = serde_json::to_string(&[
+                program.display().to_string(),
+                "--adapter".into(),
+                "--relay-session".into(),
+                format!(
+                    "--pid-file={}",
+                    relays.join(format!("{kind}.pid")).display()
+                ),
+            ])
+            .unwrap();
+            std::fs::write(
+                home.join(format!("manifests/{kind}.toml")),
+                format!(
+                    "kind = \"{kind}\"\ndisplay_name = \"Fake\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n\
+                     env = {{ KIND_VAR = \"k\" }}\n"
+                ),
+            )
+            .unwrap();
+        }
         for kind in ["open", "shut"] {
             let launch = serde_json::to_string(&[
                 program.display().to_string(),
@@ -104,7 +126,7 @@ impl Rig {
         std::fs::write(
             home.join("data/policy"),
             format!(
-                "{jobs}sandbox.kind.shut = worktree\nsandbox.read = {}\nsandbox.write = {}\n",
+                "{jobs}sandbox.kind.shut = worktree\nsandbox.kind.ashut = worktree\nsandbox.read = {}\nsandbox.write = {}\n",
                 program.parent().unwrap().display(),
                 relays.display()
             ),
@@ -145,9 +167,16 @@ impl Rig {
         let Some(v1::command_ok::Result::AgentStart(s)) = ok.result else {
             panic!("{kind} not started");
         };
-        let pid = wait(&format!("{kind}'s probe report"), || {
-            self.probes().difference(&before).next().copied()
-        });
+        let pid = if kind.starts_with('a') {
+            let file = self.relays.join(format!("{kind}.pid"));
+            wait(&format!("{kind}'s process id"), || {
+                std::fs::read_to_string(&file).ok()?.trim().parse().ok()
+            })
+        } else {
+            wait(&format!("{kind}'s probe report"), || {
+                self.probes().difference(&before).next().copied()
+            })
+        };
         (s.agent_id, pid)
     }
 
@@ -277,9 +306,9 @@ fn a_jobs_environment_is_never_more_than_its_agents_and_a_confined_agents_job_is
         return;
     }
     let rig = Rig::new("on", "jobs = on\njobs.uncapped = on\n");
-    let mut kinds = vec!["open"];
+    let mut kinds = vec!["open", "aopen"];
     if agora_platform::sandbox_supported() {
-        kinds.push("shut");
+        kinds.extend(["shut", "ashut"]);
     } else {
         eprintln!("the confined half skipped: agents cannot be confined on this machine");
     }
@@ -317,6 +346,14 @@ fn a_jobs_environment_is_never_more_than_its_agents_and_a_confined_agents_job_is
         if theirs.contains_key("HOME") {
             assert_eq!(job.get("HOME"), theirs.get("HOME"), "{kind}: HOME");
         }
+        if kind.starts_with('a') {
+            // A structured agent's job: its kind's own `[adapter] env`, from a clean base as its adapter's.
+            assert_eq!(
+                job.get("KIND_VAR").map(String::as_str),
+                Some("k"),
+                "{kind}: {job:?}"
+            );
+        }
         // The runner's own: the node-made target folder, `<data>/jobs/target/<16 lowercase hex>`.
         let target = PathBuf::from(job.get("CARGO_TARGET_DIR").expect("CARGO_TARGET_DIR"));
         assert_eq!(
@@ -338,7 +375,8 @@ fn a_jobs_environment_is_never_more_than_its_agents_and_a_confined_agents_job_is
             outside.display()
         );
         let status = m.run(&["/bin/sh", "-c", &script]);
-        let checkout = probe_cwd(&rig, pid);
+        // Where the agent works: its checkout, where its jobs start.
+        let checkout = std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap();
         assert!(
             checkout.join(format!("inside-{kind}.txt")).exists(),
             "{kind}: {status}"
@@ -347,7 +385,7 @@ fn a_jobs_environment_is_never_more_than_its_agents_and_a_confined_agents_job_is
             target.join(format!("t-{kind}.txt")).exists(),
             "{kind}: {status}"
         );
-        if kind == "open" {
+        if !kind.ends_with("shut") {
             assert_eq!(status["exit"], 0, "{status}");
             assert!(outside.exists());
         } else {
@@ -358,13 +396,6 @@ fn a_jobs_environment_is_never_more_than_its_agents_and_a_confined_agents_job_is
             assert!(!outside.exists(), "a confined agent's job wrote outside");
         }
     }
-}
-
-/// The working folder the agent `pid` reported: its checkout, where its jobs start.
-fn probe_cwd(rig: &Rig, pid: u32) -> PathBuf {
-    let report = std::fs::read(rig.relays.join(format!("probe-{pid}.json"))).unwrap();
-    let v: Value = serde_json::from_slice(&report).unwrap();
-    PathBuf::from(v["cwd"].as_str().unwrap())
 }
 
 #[test]

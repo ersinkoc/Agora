@@ -165,6 +165,7 @@ fn submit_error(error: SubmitRefused) -> Error {
         SubmitRefused::Checkout => "checkout",
         SubmitRefused::Confinement => "confinement",
         SubmitRefused::AgentNotRunning => "agent_not_running",
+        SubmitRefused::AgentRestartNeeded => "agent_restart_needed",
     })
 }
 

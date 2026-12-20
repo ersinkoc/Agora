@@ -1331,7 +1331,10 @@ fn auth_methods(list: Option<&Value>) -> Vec<AuthMethod> {
 /// Whether an environment variable is passed on to an adapter: `PATH`, the user's home and standard folders, the language and
 /// terminal settings and the Windows system folders, never anything that can hold a secret (API keys, tokens, `SSH_AUTH_SOCK`) and never a temporary or runtime folder (a confined
 /// agent must not be pointed at the node's own temp folder or at the folder with the node's sockets).
-pub(crate) fn inheritable(name: &str, confined: bool) -> bool {
+///
+/// Public for the node's jobs only (ADR-0197: an adapter agent's job starts from the same clean environment as the adapter).
+#[doc(hidden)]
+pub fn inheritable(name: &str, confined: bool) -> bool {
     const NAMES: &[&str] = &[
         "PATH",
         "PATHEXT",

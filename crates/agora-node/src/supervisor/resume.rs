@@ -220,7 +220,7 @@ impl Supervisor {
             program: self.program_of(&entry.agent.kind),
         };
         Ok(ResumeWhat::Adapter {
-            plan: Some(AdapterPlan::new(planned, temp)),
+            plan: Some(self.adapter_plan(planned, temp)),
             mesh,
             native,
         })

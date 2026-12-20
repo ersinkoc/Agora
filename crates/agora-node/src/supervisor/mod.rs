@@ -1622,6 +1622,44 @@ impl AdapterEntry {
     }
 }
 
+/// ADR-0197 (t-11275): how each agent's jobs get their environment, by the run it belongs to. A launch notes its recipe (`pending`);
+/// the run it starts takes it once the node tells that run (`notify_run`); a run told without one (an agent taken up after a node
+/// restart, a path that records none) drops any recipe of an earlier run, and a run's end drops its own. So a recipe never serves a
+/// run it was not made for.
+#[derive(Default)]
+pub(super) struct JobEnvs {
+    pending: BTreeMap<AgentId, crate::jobs::env::Recipe>,
+    bound: BTreeMap<AgentId, ([u8; 16], crate::jobs::env::Recipe)>,
+}
+
+impl JobEnvs {
+    pub(super) fn note(&mut self, id: &AgentId, recipe: crate::jobs::env::Recipe) {
+        self.pending.insert(id.clone(), recipe);
+    }
+
+    /// A launch that failed after noting leaves its recipe pending; it is never bound to a run it was not made for: the next launch of
+    /// the agent notes its own over it, and a run told without a launch (a take-up) happens only at a node's start, when nothing is
+    /// pending yet.
+    pub(super) fn told(&mut self, id: &AgentId, run: Option<[u8; 16]>) {
+        match run {
+            None => {
+                self.bound.remove(id);
+            }
+            Some(run) => {
+                if let Some(recipe) = self.pending.remove(id) {
+                    self.bound.insert(id.clone(), (run, recipe));
+                } else if self.bound.get(id).is_some_and(|(r, _)| *r != run) {
+                    self.bound.remove(id);
+                }
+            }
+        }
+    }
+
+    pub(super) fn of(&self, id: &AgentId) -> Option<&crate::jobs::env::Recipe> {
+        self.bound.get(id).map(|(_, r)| r)
+    }
+}
+
 struct AdapterEntry {
     agent: Agent,
     /// The agent's current state is one it reported itself (see [`Origin`]).
@@ -1854,7 +1892,7 @@ pub struct Supervisor {
     /// t-577: the confinement level each agent's current launch got, as [`Self::note_level`] records it; read into [`AgentView`].
     launched_levels: std::sync::Mutex<BTreeMap<AgentId, &'static str>>,
     /// ADR-0197 (t-11275): how a job of each agent's current launch gets its environment ([`crate::jobs::env::Recipe`]); in memory only.
-    job_env: std::sync::Mutex<BTreeMap<AgentId, crate::jobs::env::Recipe>>,
+    job_env: std::sync::Mutex<JobEnvs>,
     adapters: BTreeMap<AgentId, AdapterEntry>,
     /// ADR-0090: the outcome of sends of queued prompts, made on threads of their own (a hung adapter must not stall the tick): `(agent,
     /// tag, sent)`. The next poll reads them.

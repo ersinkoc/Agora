@@ -75,6 +75,9 @@ pub enum SubmitRefused {
     Confinement,
     /// The agent is not running on this node.
     AgentNotRunning,
+    /// The agent runs, but this node did not launch its run (it was taken up after a node restart): how its jobs get their environment
+    /// is known once it is started again.
+    AgentRestartNeeded,
 }
 
 /// How a job ended.

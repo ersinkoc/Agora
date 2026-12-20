@@ -327,7 +327,7 @@ impl Supervisor {
                 })
                 .map_err(|e| self.program_missing(&kind, e));
             let plan = match planned {
-                Ok(planned) => AdapterPlan::new(planned, temp),
+                Ok(planned) => self.adapter_plan(planned, temp),
                 Err(e) => {
                     temp.take_back();
                     self.abort_start(&id);
@@ -968,7 +968,7 @@ impl Supervisor {
                 })
                 .map_err(|e| self.program_missing(&req.kind, e));
             let plan = match planned {
-                Ok(planned) => AdapterPlan::new(planned, temp),
+                Ok(planned) => self.adapter_plan(planned, temp),
                 Err(e) => {
                     temp.take_back();
                     if let Some(hook) = &self.abort_hook {

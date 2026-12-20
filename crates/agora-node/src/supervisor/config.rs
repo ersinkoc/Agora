@@ -1580,21 +1580,62 @@ impl Supervisor {
             .insert(id.clone(), level.name());
     }
 
-    /// ADR-0197 (t-11275): how a job of `id`'s current launch gets its environment, as that launch was made.
+    /// ADR-0197 (t-11275): how a job of `id`'s coming launch gets its environment, as that launch is made; its run takes it when it is
+    /// told ([`JobEnvs`]).
     pub(super) fn note_job_env(&self, id: &AgentId, recipe: crate::jobs::env::Recipe) {
         self.job_env
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.clone(), recipe);
+            .note(id, recipe);
     }
 
-    /// ADR-0197 (t-11275): the recipe of `id`'s current launch; `None` for an agent this node has not launched.
+    /// ADR-0197 (t-11275): the recipe of `id`'s current run; `None` for a run this node did not launch (one taken up after a restart)
+    /// or one that ended.
     pub(crate) fn job_env(&self, id: &AgentId) -> Option<crate::jobs::env::Recipe> {
         self.job_env
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
+            .of(id)
             .cloned()
+    }
+
+    /// ADR-0197: an adapter's plan, its jobs' recipe noted first (every adapter launch is planned here: a start, a restart, a resume).
+    pub(super) fn adapter_plan(
+        &self,
+        planned: super::AdapterPlanned,
+        temp: crate::sandbox::TempBefore,
+    ) -> super::AdapterPlan {
+        self.note_job_env(&planned.id, self.adapter_job_recipe(&planned));
+        super::AdapterPlan::new(planned, temp)
+    }
+
+    /// ADR-0197: how an adapter's jobs get their environment: from a clean base as the adapter itself, with the kind's `[adapter] env`
+    /// and a confined run's temp, never a login: the launch's credential variables, the kind's declared ones, the names the node scrubs
+    /// for the kind.
+    pub(super) fn adapter_job_recipe(
+        &self,
+        planned: &super::AdapterPlanned,
+    ) -> crate::jobs::env::Recipe {
+        let mut logins: Vec<String> = planned.credentials.iter().map(|(n, _)| n.clone()).collect();
+        logins.extend(
+            self.declared_credentials()
+                .remove(&planned.kind)
+                .unwrap_or_default(),
+        );
+        logins.extend(self.credential_plan(&planned.kind).scrub);
+        let confined = planned.sandbox.is_some();
+        let kind_env: Vec<(String, String)> = planned
+            .spec
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        crate::jobs::env::Recipe::of_adapter(
+            &kind_env,
+            &logins,
+            confined,
+            super::launch::adapter_temp(confined, &planned.worktree).as_deref(),
+        )
     }
 
     /// ADR-0134 decisions 4 and 5 (M3.10): which account a launch of `id` uses (`None`: an agent that has no id yet, the checks
@@ -2002,6 +2043,10 @@ impl Supervisor {
     }
 
     pub(super) fn notify_run(&self, id: &AgentId, project: &str, run: Option<[u8; 16]>) {
+        self.job_env
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .told(id, run);
         if let Some(hook) = &self.run_hook {
             hook(id, project, run);
         }

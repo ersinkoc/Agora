@@ -716,7 +716,7 @@ impl Node {
                                         crate::supervisor::CheckConfinement::Unconfined => None,
                                         crate::supervisor::CheckConfinement::Refused => return None,
                                     };
-                                (v.worktree, sandbox, s.job_env(&v.id)?)
+                                (v.worktree, sandbox, s.job_env(&v.id))
                             };
                             let first_run = crate::mesh_server::AgentIdentities::identity(&identities, id)
                                 .filter(|i| &i.agent == id)
@@ -724,8 +724,8 @@ impl Node {
                             Some(crate::jobs::runner::AgentPlace {
                                 checkout,
                                 sandbox,
-                                env: recipe.compose(std::env::vars_os()),
-                                scrubbed: recipe.remove,
+                                env: recipe.as_ref().map(|r| r.compose(std::env::vars_os())),
+                                scrubbed: recipe.map(|r| r.remove).unwrap_or_default(),
                                 first_run,
                             })
                         }),
