@@ -595,9 +595,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The embedded dist budget is raised for a while and must come back down** (t-12096, 2026-12-20). The maintainer approved
   1,860,000 bytes (from 1,800,000, which was itself 40,000 over the 1,760,000 before ADR-0024 Amendment C's build) until old screens'
   parts are removed: S5 and S6's old frame and moved panels, and the screens Nightfall replaces. When those land, lower `distDeflate` in
-  `scripts/check-web-size.mjs` and the table in `docs/design/performance.md` to about 5 % over what the build then measures. A lead
-  found while measuring: 1,167 English messages are named only through 210 dynamic key prefixes (`prefix-${x}`), so no check can
-  tell which are dead; at most 18.6 kB (en, as much for tr) if all were, realistically a fraction.
+  `scripts/check-web-size.mjs` and the table in `docs/design/performance.md` to about 5 % over what the build then measures. The dead
+  Fluent messages that lead pointed at are gone (t-12101: 23, about 0.65 kB in both locales), and `i18nDeadKeys.test.ts` keeps a
+  message no code can name out.
 
 ## Windows (**win**)
 
