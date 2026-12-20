@@ -1,0 +1,1 @@
+- Home's Overview no longer repeats who needs you while Home's list beside it shows them: it starts at Working, and the head's "N need you" opens the first request. Fold the list and the Needs you group is back. (t-11053)
