@@ -29,3 +29,27 @@ describe('a preview suggestion', () => {
     ]);
   });
 });
+
+describe('a withdrawn preview suggestion', () => {
+  const gone = (v: ReturnType<typeof emptyView>, pos: number, agentId: string, port: number, producerId = 'mac') =>
+    applyEvent(v, pos, { producerId, atMs: pos, body: 'previewSuggestionGone', previewSuggestionGone: { agentId, port } });
+
+  it("removes the card of that machine and port, and no other machine's or port's", () => {
+    const v = emptyView();
+    suggest(v, 1, 'agent-1', 5173, '');
+    suggest(v, 2, 'agent-1', 3000, '');
+    suggest(v, 3, 'agent-1', 5173, '', 'linux');
+    gone(v, 4, 'agent-1', 5173);
+    expect(v.previewSuggestions?.map((x) => `${x.node}:${x.port}`)).toEqual(['mac:3000', 'linux:5173']);
+  });
+
+  it('changes nothing when no card matches, and a card that came again after stays', () => {
+    const v = emptyView();
+    gone(v, 1, 'agent-1', 5173);
+    expect(v.previewSuggestions).toBeUndefined();
+    suggest(v, 2, 'agent-1', 5173, '');
+    gone(v, 3, 'agent-1', 5173);
+    suggest(v, 4, 'agent-1', 5173, '');
+    expect(v.previewSuggestions?.map((x) => x.port)).toEqual([5173]);
+  });
+});

@@ -8,7 +8,8 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-preview-notice.mjs
 // See browser-harness.mjs for prerequisites. AGORA_SCREENSHOTS=<dir> saves the card in both themes, wide and on a phone.
 import { createServer } from 'node:http';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { checkA11y, startStack } from './browser-harness.mjs';
@@ -29,8 +30,18 @@ const other = createServer((req, res) => res.end('other'));
 await new Promise((r) => other.listen(0, '127.0.0.1', r));
 const otherPort = other.address().port;
 
-const serve = `require('node:http').createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/html' }); `
-  + `s.end('<!doctype html><title>dev</title><h1 id="mark">${MARK}</h1>'); }).listen(${port}, '127.0.0.1')`;
+// A second server of the same agent: it listens on the port written in the file `up` once that exists (picked then, so nothing of the
+// stack takes it first) and stops listening (the agent goes on) once `down` exists.
+const flags = mkdtempSync(join(tmpdir(), 'agora-pnotice-'));
+const up = join(flags, 'up');
+const down = join(flags, 'down');
+const serve = `const h = require('node:http'), fs = require('node:fs'); `
+  + `const page = (q, s) => { s.writeHead(200, { 'content-type': 'text/html' }); `
+  + `s.end('<!doctype html><title>dev</title><h1 id="mark">${MARK}</h1>'); }; `
+  + `h.createServer(page).listen(${port}, '127.0.0.1'); `
+  + `let two, stopped = false; setInterval(() => { `
+  + `if (!two && !stopped && fs.existsSync(${JSON.stringify(up)})) { two = h.createServer(page); two.listen(Number(fs.readFileSync(${JSON.stringify(up)}, 'utf8')), '127.0.0.1'); } `
+  + `if (two && fs.existsSync(${JSON.stringify(down)})) { two.close(); two = undefined; stopped = true; } }, 200)`;
 let stack;
 try {
   // AGORA_E2E_LOGS=<dir>: the hub's and the node's output go there (the node logs its preview notice).
@@ -146,6 +157,21 @@ try {
   await page.waitForTimeout(11_000);
   assert.equal(await pane.getByText(`port ${otherPort}`).count(), 0, "another program's port is never suggested");
   console.log(`ok   another program's server (port ${otherPort}) is never suggested`);
+
+  // ADR-0088 Amendment B (preview.suggest_gone.v1): the agent starts a second server, its card comes; the server stops listening (the
+  // agent runs on), and the card goes by itself, within a few of the node's looks (5 s each).
+  const port2 = await freePort();
+  writeFileSync(up, String(port2));
+  const card2 = suggested.filter({ hasText: `started a server on port ${port2}` });
+  await page.goto(`${origin}/#/`);
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem').filter({ hasText: 'Preview' }).click();
+  await card2.waitFor({ timeout: 45_000 });
+  console.log(`ok   a second server (port ${port2}) is suggested`);
+  writeFileSync(down, '');
+  await card2.waitFor({ state: 'detached', timeout: 45_000 });
+  assert.equal(await suggested.filter({ hasText: `port ${port2}` }).count(), 0);
+  console.log(`ok   the card of port ${port2} goes by itself when the server stops listening`);
 
   await page.goto(`${origin}/#/`);
   assert.deepEqual(errors, []);

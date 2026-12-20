@@ -1298,6 +1298,16 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       v.previewSuggestions = list.slice(-MAX_SUGGESTIONS);
       break;
     }
+    // ADR-0088 Amendment B (`preview.suggest_gone.v1`): the machine says the port it suggested stopped listening. The card is that
+    // machine's and that port's (the producer decides, never the event's own words); one no card matches changes nothing.
+    case 'previewSuggestionGone': {
+      const port = num(e.previewSuggestionGone.port);
+      const list = v.previewSuggestions ?? [];
+      if (list.some((x) => x.node === producer && x.port === port)) {
+        v.previewSuggestions = list.filter((x) => !(x.node === producer && x.port === port));
+      }
+      break;
+    }
     case 'openUrlOffered':
       v.openUrlOffers = applyOffer(v.openUrlOffers ?? [], producer, e.openUrlOffered, num(ev.atMs) || Date.now());
       break;
