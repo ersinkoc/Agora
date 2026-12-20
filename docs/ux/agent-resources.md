@@ -9,8 +9,9 @@ nothing that is on screen today moves or goes (AGENTS.md, the 2026-12-19 rule), 
 
 - **The data.** The hub keeps `AgentSnapshot.resources` (e398b4658) and sends `AgentResources` events (ADR-0197 step 3): `cpu_permille`
   (0..1000 of all the machine's CPUs), `memory_bytes`, `memory_peak_bytes`, `processes`, `outliving` (processes left running after the
-  agent's own process), up to 3 `children` (`name` untrusted text, `age_s` and `cpu_permille`; `age_s` is 0 until a node reads it on
-  that system) and `at_ms`. It exists only while the agent runs, only from the agent's own machine, and only where the node offers
+  agent's own process), up to 3 `children` (`name` untrusted text, `age_s` and `cpu_permille`; `age_s` counts from when the node
+  first saw the process, so 0 on its first reading and again after a node restart; a reused pid counts as a new process by its start
+  time, a guard that cannot work where a system reports no start time; t-11929) and `at_ms`. It exists only while the agent runs, only from the agent's own machine, and only where the node offers
   `agent.resources.v1`. Older nodes send nothing.
 - **A machine's figures** are drawn by `MachineGauges` (CPU and memory as a word row and a bar each, ADR-0136) in the machine's tab.
 - **Cards.** `CardFace` draws every agent card from a design (`cardLayouts.ts`, about 70 fields, `memory` today is the *machine's*

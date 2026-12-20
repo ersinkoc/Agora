@@ -5,6 +5,7 @@
 //   2. The table is sorted by CPU, the agent's name opens the agent, and the sort buttons say which column is sorted (aria-sort).
 //   3. Both themes pass axe on the table, and the row is still readable at a narrow width.
 //   4. The agent's pane head figure and its breakdown (step 3). 5. The Agents list's default card says what the agent uses (step 4).
+//   6. The shell's breakdown names its running `sleep` under "Running longest" (t-11929).
 // Only agora-fake-agent and a shell are used; see browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> writes agent-use-e2e-{dark,light,narrow}.png.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,6 +28,8 @@ try {
   writeFileSync(join(home, 'manifests/fake-acp.toml'), manifest);
   const chat = run(['agent', 'start', 'fake-acp', '--cwd', proj]).match(/agent-\d+/)?.[0];
   const shell = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
+  // t-11929: the shell runs a program of its own, so its breakdown has a child to name (part 5).
+  if (shell) setTimeout(() => { try { run(['agent', 'prompt', shell, 'sleep 300']); } catch { /* checked in part 6 */ } }, 2000);
   check(!!chat && !!shell, `a chat agent (${chat}) and a shell (${shell}) started`);
   await goPlace(page, 'Machines');
   await page.locator('[data-machine-health-row="laptop"]').first().click();
@@ -155,6 +158,20 @@ try {
       await page.emulateMedia({ colorScheme: null });
     }
   }
+  // 6. t-11929: the node names an agent's children. The shell's `sleep` is listed under "Running longest" by its program name, with its
+  // CPU share, once the node read it twice (a reading every 10 s).
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate((id) => { window.location.hash = `#/agent/${encodeURIComponent(`laptop/${id}`)}`; }, shell);
+  const shellFig = page.locator('[data-agent-use-figure]').first();
+  if (await shellFig.waitFor({ state: 'visible', timeout: 60_000 }).then(() => true, () => false)) {
+    await shellFig.click();
+    const kid = page.locator('[data-agent-use-breakdown] [data-agent-use-children] li', { hasText: 'sleep' });
+    const listed = await kid.first().waitFor({ state: 'visible', timeout: 60_000 }).then(() => true, () => false);
+    const row = listed ? (await kid.first().innerText()).replace(/\s+/g, ' ').trim() : '';
+    check(listed && /^sleep\b.*(\d+%|<1%)$/.test(row), `the shell's breakdown names its child under Running longest ("${row}")`);
+    if (shots) await page.screenshot({ path: join(shots, 'agent-use-e2e-children.png') });
+    await page.keyboard.press('Escape');
+  } else check(false, "the shell's pane says what it uses");
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {
   check(false, e.message);

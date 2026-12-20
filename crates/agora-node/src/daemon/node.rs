@@ -2181,9 +2181,11 @@ impl Node {
                                 resources.unsay();
                             }
                             told = tell;
-                            for (agent, reading) in agent_readings(&roots, &mut scope_memos) {
+                            for (agent, reading, children) in
+                                agent_readings(&roots, &mut scope_memos, &mut resources, now_ms)
+                            {
                                 if let Some(said) =
-                                    resources.read(agent.as_str(), cpus, reading, now_ms)
+                                    resources.read(agent.as_str(), cpus, reading, children, now_ms)
                                 {
                                     if tell {
                                         ev.agent_resources(said);

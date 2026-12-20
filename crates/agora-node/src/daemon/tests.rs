@@ -137,18 +137,36 @@ mod memory_tests {
                     .map(|(i, k)| (AgentId::new(format!("agent-{i}")), k.id()))
                     .collect();
                 let mut memos = HashMap::new();
+                // t-11929: each round also reads each agent's children, as the node's tick does.
+                let mut sampler = crate::agent_resources::Sampler::default();
                 let first = std::time::Instant::now();
-                let read = agent_readings(&roots, &mut memos);
+                let read = agent_readings(&roots, &mut memos, &mut sampler, 0);
                 let first = first.elapsed();
                 let rounds = 20u32;
                 let steady = std::time::Instant::now();
-                for _ in 0..rounds {
-                    agent_readings(&roots, &mut memos);
+                for round in 1..=rounds {
+                    agent_readings(&roots, &mut memos, &mut sampler, u64::from(round) * 10_000);
                 }
                 let steady = steady.elapsed() / rounds;
                 for k in &mut kids {
+                    // The shell's `sleep` would outlive it (60 a run, which slows the next run's table walk): end it first.
+                    let _ = std::process::Command::new("pkill")
+                        .args(["-P", &k.id().to_string()])
+                        .status();
                     let _ = k.kill();
                     let _ = k.wait();
+                }
+                // The shell's `sleep` outlives it in its scope (and holds the test's output open): end each scope this test named.
+                if scoped {
+                    let units: Vec<String> = (0..n)
+                        .map(|i| {
+                            format!("agora-agent-{i}-{nanos}-{}-{i}.scope", std::process::id())
+                        })
+                        .collect();
+                    let _ = std::process::Command::new("systemctl")
+                        .args(["--user", "stop"])
+                        .args(&units)
+                        .status();
                 }
                 let in_scope = memos.len();
                 println!(
@@ -267,7 +285,8 @@ mod memory_tests {
     }
 
     /// ADR-0197 (t-11275): one reading of an agent counts its whole tree (its processes, their memory and CPU time) outside a scope of
-    /// its own; an agent whose process is gone is left out.
+    /// its own; an agent whose process is gone is left out. t-11929: its child is read for the sampler by its program name, never the
+    /// agent's own process.
     #[test]
     fn an_agents_reading_counts_its_tree_and_leaves_out_a_gone_one() {
         let mut shell = if std::env::consts::OS == "windows" {
@@ -292,11 +311,21 @@ mod memory_tests {
         let readings = agent_readings(
             &[(agent.clone(), pid), (gone, u32::MAX - 1)],
             &mut HashMap::new(),
+            &mut crate::agent_resources::Sampler::default(),
+            0,
         );
         let _ = shell.kill();
         let _ = shell.wait();
         assert_eq!(readings.len(), 1, "{readings:?}");
-        let (id, r) = &readings[0];
+        let (id, r, kids) = &readings[0];
+        assert!(
+            kids.iter().all(|k| k.pid != pid)
+                && kids.iter().any(|k| {
+                    let n = k.name.to_lowercase();
+                    n.starts_with("sleep") || n.starts_with("ping")
+                }),
+            "its child by name, not the agent's own process: {kids:?}"
+        );
         assert_eq!(id, &agent);
         assert!(r.processes >= 2, "the shell and its child: {r:?}");
         assert!(r.memory_bytes > 0, "{r:?}");
@@ -329,11 +358,16 @@ mod memory_tests {
         }
         let agent = AgentId::new("agent-1");
         let mut memos = HashMap::new();
-        let readings = agent_readings(&[(agent.clone(), pid)], &mut memos);
+        let readings = agent_readings(
+            &[(agent.clone(), pid)],
+            &mut memos,
+            &mut crate::agent_resources::Sampler::default(),
+            0,
+        );
         let _ = pty.kill();
         let _ = pty.wait();
         assert_eq!(readings.len(), 1, "{readings:?}");
-        let (_, r) = &readings[0];
+        let (_, r, _) = &readings[0];
         assert!(r.processes >= 2, "cmd and ping: {r:?}");
         assert!(r.memory_bytes > 0, "{r:?}");
         assert_eq!(

@@ -31,6 +31,30 @@ pub struct Reading {
     pub outliving: u32,
 }
 
+/// ADR-0197 section 1: the most children said of an agent, and a child's name at most (bytes); the hub drops every child of a reading
+/// that names more, or a name longer or not plain (`agora_hub::projection::resources_kept`).
+pub const CHILDREN: usize = 3;
+pub const CHILD_NAME: usize = 64;
+
+/// One of an agent's processes other than its own, as the node read it for [`Sampler::read`]: its start time (the system's own unit,
+/// compared for equality: a pid with another start is another process), its program name (never its arguments) and its CPU time so far.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildRow {
+    pub pid: u32,
+    pub start: u64,
+    pub name: String,
+    pub cpu_ms: u64,
+}
+
+/// What the sampler remembers of one child: when the node first saw it (its age is counted from there: a system's start times are
+/// not comparable across systems), its start time once read, and its CPU time at the last reading.
+#[derive(Debug, Clone, Copy)]
+struct Kid {
+    first_ms: u64,
+    start: Option<u64>,
+    cpu: Option<(u64, u64)>,
+}
+
 #[derive(Debug, Default)]
 struct Agent {
     /// The previous reading's CPU time and when it was read, for the share since then.
@@ -39,6 +63,8 @@ struct Agent {
     said: Option<v1::AgentResources>,
     /// The figures of the latest reading, said or not (`machine_load` answers from them).
     latest: Option<v1::AgentResources>,
+    /// Its processes other than its own, by pid, for the children's ages and CPU shares.
+    kids: HashMap<u32, Kid>,
 }
 
 /// The node's readings of its agents, kept between rounds.
@@ -56,10 +82,13 @@ impl Sampler {
         agent: &str,
         cpus: u32,
         r: Reading,
+        children: Vec<ChildRow>,
         now_ms: u64,
     ) -> Option<v1::AgentResources> {
         let a = self.agents.entry(agent.to_string()).or_default();
         a.peak = a.peak.max(r.memory_bytes).max(r.memory_peak_bytes);
+        // The children first: their ages and CPU times are kept from the very first reading, before a share can be told.
+        let kids = children_said(&mut a.kids, cpus, children, now_ms);
         let last = a.last.replace((r.cpu_ms, now_ms));
         let (cpu_ms, at_ms) = last?;
         let elapsed = now_ms.checked_sub(at_ms).filter(|e| *e > 0)?;
@@ -74,7 +103,7 @@ impl Sampler {
             memory_peak_bytes: a.peak,
             processes: r.processes,
             outliving: r.outliving,
-            children: Vec::new(),
+            children: kids,
             at_ms: now_ms,
         };
         a.latest = Some(now.clone());
@@ -99,6 +128,33 @@ impl Sampler {
         }
     }
 
+    /// t-11929: which of `members` (the agent's processes other than its own) to read for its children: at most [`CHILDREN`], those the
+    /// node has seen longest (the lower pid first among those seen at once). A process not seen before is counted from `now_ms`; one no
+    /// longer among `members` is forgotten.
+    pub fn oldest_children(
+        &mut self,
+        agent: &str,
+        members: impl IntoIterator<Item = u32>,
+        now_ms: u64,
+    ) -> Vec<u32> {
+        let kids = &mut self.agents.entry(agent.to_string()).or_default().kids;
+        let members: std::collections::BTreeSet<u32> = members.into_iter().collect();
+        kids.retain(|pid, _| members.contains(pid));
+        for pid in &members {
+            kids.entry(*pid).or_insert(Kid {
+                first_ms: now_ms,
+                start: None,
+                cpu: None,
+            });
+        }
+        let mut seen: Vec<(u64, u32)> = kids.iter().map(|(pid, k)| (k.first_ms, *pid)).collect();
+        seen.sort_unstable();
+        seen.into_iter()
+            .take(CHILDREN)
+            .map(|(_, pid)| pid)
+            .collect()
+    }
+
     /// The latest figures of each agent read at least twice, said or not.
     pub fn latest(&self) -> impl Iterator<Item = &v1::AgentResources> {
         self.agents.values().filter_map(|a| a.latest.as_ref())
@@ -108,6 +164,79 @@ impl Sampler {
     pub fn keep_only(&mut self, running: &[&str]) {
         self.agents.retain(|id, _| running.contains(&id.as_str()));
     }
+}
+
+/// t-11929: the children said of a reading from `rows` (the ones [`Sampler::oldest_children`] chose, read just now): longest seen first,
+/// each with its age since the node first saw it and its share of all `cpus` since its previous reading. A row whose start differs from
+/// the one kept is another process on a reused pid: counted from now, with no share. A name is made plain as the hub keeps it (line
+/// breaks and tabs become spaces, other control characters a visible escape, at most [`CHILD_NAME`] bytes); an empty one is not said.
+fn children_said(
+    kids: &mut HashMap<u32, Kid>,
+    cpus: u32,
+    rows: Vec<ChildRow>,
+    now_ms: u64,
+) -> Vec<v1::ChildProcess> {
+    let mut said: Vec<(u64, u32, v1::ChildProcess)> = Vec::new();
+    for row in rows {
+        let k = kids.entry(row.pid).or_insert(Kid {
+            first_ms: now_ms,
+            start: None,
+            cpu: None,
+        });
+        if k.start.is_some_and(|s| s != row.start) {
+            *k = Kid {
+                first_ms: now_ms,
+                start: None,
+                cpu: None,
+            };
+        }
+        k.start = Some(row.start);
+        let share = k.cpu.filter(|(_, at)| *at < now_ms).map_or(0, |(cpu, at)| {
+            let capacity = (now_ms - at).saturating_mul(u64::from(cpus.max(1)));
+            let used = row.cpu_ms.saturating_sub(cpu).saturating_mul(1000);
+            u32::try_from((used / capacity).min(1000)).unwrap_or(1000)
+        });
+        k.cpu = Some((row.cpu_ms, now_ms));
+        let name = plain_name(&row.name);
+        if name.is_empty() {
+            continue;
+        }
+        said.push((
+            k.first_ms,
+            row.pid,
+            v1::ChildProcess {
+                name,
+                age_s: now_ms.saturating_sub(k.first_ms) / 1000,
+                cpu_permille: share,
+            },
+        ));
+    }
+    said.sort_by_key(|(first, pid, _)| (*first, *pid));
+    said.into_iter().take(CHILDREN).map(|(_, _, c)| c).collect()
+}
+
+/// A program's name as the hub keeps it (`resources_kept`): on one line, every hidden or control character as a visible escape, cut to
+/// [`CHILD_NAME`] bytes at a character's edge.
+fn plain_name(name: &str) -> String {
+    let line: String = name
+        .chars()
+        .map(|c| {
+            if c == '\n' || c == '\t' || c == '\r' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut shown = agora_core::text::visible(line.trim());
+    if shown.len() > CHILD_NAME {
+        let mut end = CHILD_NAME;
+        while !shown.is_char_boundary(end) {
+            end -= 1;
+        }
+        shown.truncate(end);
+    }
+    shown
 }
 
 /// ADR-0197 section 5 step 2 (t-11275): what `machine_load` answers from, as the node's supervision tick last wrote it: the machine's
@@ -224,6 +353,110 @@ mod tests {
 
     const GIB: u64 = 1 << 30;
 
+    fn row(pid: u32, start: u64, name: &str, cpu_ms: u64) -> ChildRow {
+        ChildRow {
+            pid,
+            start,
+            name: name.to_string(),
+            cpu_ms,
+        }
+    }
+
+    /// t-11929 (ADR-0197 section 1): an agent's children are said with its figures: at most three, those the node has seen longest, each
+    /// with its age since the node first saw it, its CPU share since the previous reading and its program name made plain and short
+    /// enough for the hub to keep (`resources_kept`). A pid that came back with another start time is another process, counted afresh.
+    #[test]
+    fn an_agents_longest_running_children_are_said_with_their_age_share_and_plain_name() {
+        let mut s = Sampler::default();
+        // First reading at 0: two children; nothing is said before a CPU share can be told, but the node has seen them.
+        assert_eq!(s.oldest_children("a", [11, 12], 0), [11, 12]);
+        let first = vec![row(11, 500, "cargo", 1_000), row(12, 600, "sleep", 0)];
+        assert!(s.read("a", 4, reading(1_000, GIB, 3), first, 0).is_none());
+        // 10 s later two more came; the oldest three are read, the lower pid first among those seen at once.
+        assert_eq!(
+            s.oldest_children("a", [14, 13, 12, 11], 10_000),
+            [11, 12, 13]
+        );
+        let long = "a-program-name-that-goes-on-well-past-the-sixty-four-bytes-the-hub-keeps";
+        let second = vec![
+            row(11, 500, "cargo", 3_000),
+            row(12, 600, "sleep", 0),
+            row(13, 700, long, 100),
+        ];
+        let said = s
+            .read("a", 4, reading(9_000, GIB, 5), second, 10_000)
+            .unwrap();
+        let kids: Vec<(String, u64, u32)> = said
+            .children
+            .iter()
+            .map(|c| (c.name.clone(), c.age_s, c.cpu_permille))
+            .collect();
+        assert_eq!(
+            kids,
+            [
+                // 2 s of CPU in 10 s on 4 CPUs: 50 permille of the machine.
+                ("cargo".to_string(), 10, 50),
+                ("sleep".to_string(), 10, 0),
+                // Seen now: no age and no share yet; the name cut to 64 bytes.
+                (long[..CHILD_NAME].to_string(), 0, 0),
+            ]
+        );
+        assert_eq!(said.children, s.latest().next().unwrap().children);
+        // 11 ended and its pid came back as another program: counted from now, with no share from the old one's time.
+        assert_eq!(s.oldest_children("a", [11, 12, 13], 20_000), [11, 12, 13]);
+        let third = vec![
+            row(11, 900, "vim\u{1b}[31m", 50_000),
+            row(12, 600, "sleep", 0),
+            row(13, 700, "", 200),
+        ];
+        s.read("a", 4, reading(17_000, GIB, 4), third, 20_000);
+        let kids: Vec<(String, u64, u32)> = s
+            .latest()
+            .next()
+            .unwrap()
+            .children
+            .iter()
+            .map(|c| (c.name.clone(), c.age_s, c.cpu_permille))
+            .collect();
+        // An empty name is not said; a control character is written as a visible escape, the form the hub keeps.
+        assert_eq!(
+            kids,
+            [
+                ("sleep".to_string(), 20, 0),
+                ("vim\\u{1b}[31m".to_string(), 0, 0)
+            ]
+        );
+        // An agent that stopped is forgotten with its children.
+        s.keep_only(&[]);
+        assert_eq!(s.oldest_children("a", [12], 30_000), [12]);
+    }
+
+    /// t-11929 (agent-249's heavy case): the cost of choosing the children of one agent with 2,000 processes (a build that forked
+    /// wide), every round as the node's tick does with a few of them replaced each time.
+    /// `cargo test --release -p agora-node --lib -- --ignored --nocapture oldest_children_cost`.
+    #[test]
+    #[ignore = "a measurement: run by hand in a release build"]
+    fn oldest_children_cost() {
+        let mut s = Sampler::default();
+        let rounds = 200u32;
+        let mut members: Vec<u32> = (10_000..12_000).collect();
+        s.oldest_children("a", members.iter().copied(), 0);
+        let started = std::time::Instant::now();
+        for round in 1..=rounds {
+            // Ten processes end and ten new ones start between two readings.
+            members.drain(..10);
+            let next = members.last().copied().unwrap_or(0) + 1;
+            members.extend(next..next + 10);
+            let picked = s.oldest_children("a", members.iter().copied(), u64::from(round) * 10_000);
+            assert_eq!(picked.len(), CHILDREN);
+        }
+        let per = started.elapsed() / rounds;
+        println!(
+            "oldest_children: 2000 processes, {:.3} ms a round",
+            per.as_secs_f64() * 1000.0
+        );
+    }
+
     fn reading(cpu_ms: u64, memory_bytes: u64, processes: u32) -> Reading {
         Reading {
             cpu_ms,
@@ -237,10 +470,12 @@ mod tests {
     #[test]
     fn the_cpu_share_is_of_all_cpus_since_the_previous_reading() {
         let mut s = Sampler::default();
-        assert!(s.read("agent-1", 4, reading(1_000, GIB, 3), 0).is_none());
+        assert!(s
+            .read("agent-1", 4, reading(1_000, GIB, 3), Vec::new(), 0)
+            .is_none());
         // 8 s of CPU time in 10 s on 4 CPUs: 200 permille.
         let said = s
-            .read("agent-1", 4, reading(9_000, GIB, 3), 10_000)
+            .read("agent-1", 4, reading(9_000, GIB, 3), Vec::new(), 10_000)
             .unwrap();
         assert_eq!(
             (said.cpu_permille, said.memory_bytes, said.processes),
@@ -249,9 +484,9 @@ mod tests {
         assert_eq!(said.at_ms, 10_000);
         // More than every CPU (a counter that jumped) is still at most all of them.
         let mut s = Sampler::default();
-        s.read("a", 1, reading(0, GIB, 1), 0);
+        s.read("a", 1, reading(0, GIB, 1), Vec::new(), 0);
         assert_eq!(
-            s.read("a", 1, reading(50_000, GIB, 1), 10_000)
+            s.read("a", 1, reading(50_000, GIB, 1), Vec::new(), 10_000)
                 .unwrap()
                 .cpu_permille,
             1000
@@ -262,38 +497,50 @@ mod tests {
     #[test]
     fn a_figure_is_said_again_only_when_it_moved_past_its_step() {
         let mut s = Sampler::default();
-        s.read("a", 1, reading(0, 4 * GIB, 10), 0);
+        s.read("a", 1, reading(0, 4 * GIB, 10), Vec::new(), 0);
         assert!(s
-            .read("a", 1, reading(1_000, 4 * GIB, 10), 10_000)
+            .read("a", 1, reading(1_000, 4 * GIB, 10), Vec::new(), 10_000)
             .is_some());
         // Steady: 100 permille, the same memory and processes.
         assert!(s
-            .read("a", 1, reading(2_000, 4 * GIB, 10), 20_000)
+            .read("a", 1, reading(2_000, 4 * GIB, 10), Vec::new(), 20_000)
             .is_none());
         // CPU up by 5 points.
         assert!(s
-            .read("a", 1, reading(3_500, 4 * GIB, 10), 30_000)
+            .read("a", 1, reading(3_500, 4 * GIB, 10), Vec::new(), 30_000)
             .is_some());
         // Memory up by 200 MiB of 4 GiB: under both steps; then by 300 MiB: over 256 MiB.
         assert!(s
-            .read("a", 1, reading(5_000, 4 * GIB + (200 << 20), 10), 40_000)
+            .read(
+                "a",
+                1,
+                reading(5_000, 4 * GIB + (200 << 20), 10),
+                Vec::new(),
+                40_000
+            )
             .is_none());
         assert!(s
-            .read("a", 1, reading(6_500, 4 * GIB + (300 << 20), 10), 50_000)
+            .read(
+                "a",
+                1,
+                reading(6_500, 4 * GIB + (300 << 20), 10),
+                Vec::new(),
+                50_000
+            )
             .is_some());
         // Within a round of the last time: not said, whatever moved; a round later it is, since it moved from what was said.
         assert!(s
-            .read("a", 1, reading(7_000, 8 * GIB, 30), 55_000)
+            .read("a", 1, reading(7_000, 8 * GIB, 30), Vec::new(), 55_000)
             .is_none());
         assert!(s
-            .read("a", 1, reading(8_500, 8 * GIB, 30), 65_000)
+            .read("a", 1, reading(8_500, 8 * GIB, 30), Vec::new(), 65_000)
             .is_some());
         // Steady at 150 permille again: nothing; then five more processes.
         assert!(s
-            .read("a", 1, reading(10_000, 8 * GIB, 30), 75_000)
+            .read("a", 1, reading(10_000, 8 * GIB, 30), Vec::new(), 75_000)
             .is_none());
         assert!(s
-            .read("a", 1, reading(11_500, 8 * GIB, 35), 85_000)
+            .read("a", 1, reading(11_500, 8 * GIB, 35), Vec::new(), 85_000)
             .is_some());
     }
 
@@ -301,15 +548,17 @@ mod tests {
     #[test]
     fn processes_that_outlive_the_agent_and_the_peak_are_said() {
         let mut s = Sampler::default();
-        s.read("a", 2, reading(0, 2 * GIB, 4), 0);
-        let first = s.read("a", 2, reading(0, 3 * GIB, 4), 10_000).unwrap();
+        s.read("a", 2, reading(0, 2 * GIB, 4), Vec::new(), 0);
+        let first = s
+            .read("a", 2, reading(0, 3 * GIB, 4), Vec::new(), 10_000)
+            .unwrap();
         assert_eq!(first.memory_peak_bytes, 3 * GIB);
         let out = Reading {
             outliving: 1,
             memory_peak_bytes: 5 * GIB,
             ..reading(0, 3 * GIB, 4)
         };
-        let said = s.read("a", 2, out, 20_000).unwrap();
+        let said = s.read("a", 2, out, Vec::new(), 20_000).unwrap();
         assert_eq!((said.outliving, said.memory_peak_bytes), (1, 5 * GIB));
     }
 
@@ -435,11 +684,12 @@ mod tests {
     #[test]
     fn the_latest_figures_are_kept_whether_said_or_not() {
         let mut s = Sampler::default();
-        s.read("a", 1, reading(0, GIB, 1), 0);
+        s.read("a", 1, reading(0, GIB, 1), Vec::new(), 0);
         assert_eq!(s.latest().count(), 0);
-        s.read("a", 1, reading(1_000, GIB, 1), 10_000);
+        s.read("a", 1, reading(1_000, GIB, 1), Vec::new(), 10_000);
         assert!(
-            s.read("a", 1, reading(2_000, GIB, 2), 20_000).is_none(),
+            s.read("a", 1, reading(2_000, GIB, 2), Vec::new(), 20_000)
+                .is_none(),
             "steady: not said"
         );
         assert_eq!(s.latest().map(|r| r.processes).collect::<Vec<_>>(), [2]);
@@ -449,24 +699,37 @@ mod tests {
     #[test]
     fn unsaying_makes_the_next_reading_said() {
         let mut s = Sampler::default();
-        s.read("a", 1, reading(0, GIB, 1), 0);
-        assert!(s.read("a", 1, reading(1_000, GIB, 1), 10_000).is_some());
-        assert!(s.read("a", 1, reading(2_000, GIB, 1), 20_000).is_none());
+        s.read("a", 1, reading(0, GIB, 1), Vec::new(), 0);
+        assert!(s
+            .read("a", 1, reading(1_000, GIB, 1), Vec::new(), 10_000)
+            .is_some());
+        assert!(s
+            .read("a", 1, reading(2_000, GIB, 1), Vec::new(), 20_000)
+            .is_none());
         s.unsay();
-        assert!(s.read("a", 1, reading(3_000, GIB, 1), 30_000).is_some());
+        assert!(s
+            .read("a", 1, reading(3_000, GIB, 1), Vec::new(), 30_000)
+            .is_some());
     }
 
     /// A steady agent's figures are said again once a minute, never more often.
     #[test]
     fn a_steady_agent_is_said_again_once_a_minute() {
         let mut s = Sampler::default();
-        s.read("a", 1, reading(0, GIB, 1), 0);
-        assert!(s.read("a", 1, reading(1_000, GIB, 1), 10_000).is_some());
+        s.read("a", 1, reading(0, GIB, 1), Vec::new(), 0);
+        assert!(s
+            .read("a", 1, reading(1_000, GIB, 1), Vec::new(), 10_000)
+            .is_some());
         for t in (20_000..70_000).step_by(10_000) {
-            assert!(s.read("a", 1, reading(t / 10, GIB, 1), t).is_none(), "{t}");
+            assert!(
+                s.read("a", 1, reading(t / 10, GIB, 1), Vec::new(), t)
+                    .is_none(),
+                "{t}"
+            );
         }
         assert!(
-            s.read("a", 1, reading(7_000, GIB, 1), 70_000).is_some(),
+            s.read("a", 1, reading(7_000, GIB, 1), Vec::new(), 70_000)
+                .is_some(),
             "a minute after the last"
         );
     }
@@ -475,10 +738,14 @@ mod tests {
     #[test]
     fn a_stopped_agent_is_forgotten() {
         let mut s = Sampler::default();
-        s.read("a", 1, reading(0, GIB, 1), 0);
-        s.read("b", 1, reading(0, GIB, 1), 0);
+        s.read("a", 1, reading(0, GIB, 1), Vec::new(), 0);
+        s.read("b", 1, reading(0, GIB, 1), Vec::new(), 0);
         s.keep_only(&["b"]);
-        assert!(s.read("a", 1, reading(5_000, GIB, 1), 10_000).is_none());
-        assert!(s.read("b", 1, reading(5_000, GIB, 1), 10_000).is_some());
+        assert!(s
+            .read("a", 1, reading(5_000, GIB, 1), Vec::new(), 10_000)
+            .is_none());
+        assert!(s
+            .read("b", 1, reading(5_000, GIB, 1), Vec::new(), 10_000)
+            .is_some());
     }
 }

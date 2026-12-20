@@ -40,8 +40,38 @@ pub(super) fn agents_memory(roots: &[u32]) -> u64 {
 pub(super) fn agent_readings(
     roots: &[(AgentId, u32)],
     memos: &mut std::collections::HashMap<AgentId, ScopeMemo>,
-) -> Vec<(AgentId, crate::agent_resources::Reading)> {
+    sampler: &mut crate::agent_resources::Sampler,
+    now_ms: u64,
+) -> Vec<(
+    AgentId,
+    crate::agent_resources::Reading,
+    Vec<crate::agent_resources::ChildRow>,
+)> {
     use crate::agent_resources::Reading;
+    // t-11929: an agent's children (its processes other than its own) for the sampler: only the few it will say are read, each by its
+    // start time, program name (never arguments) and CPU time; one that ended meanwhile is left out.
+    let mut children = |agent: &AgentId, root: u32, members: &mut dyn Iterator<Item = u32>| {
+        let members: Vec<u32> = members.filter(|p| *p != root).collect();
+        sampler
+            .oldest_children(agent.as_str(), members, now_ms)
+            .into_iter()
+            .filter_map(|pid| {
+                let start = agora_platform::process_start_time(pid)?;
+                let name = agora_platform::process_name(pid).ok()?;
+                let cpu = agora_platform::process_stats(pid).ok()?;
+                // The pid-reuse guard: a child that ended between these reads may have left its pid to another process, whose name and
+                // CPU time would then be said as this one's. The same start after the reads keeps it (the sampler keys each child by it).
+                (agora_platform::process_start_time(pid)? == start).then_some(())?;
+                Some(crate::agent_resources::ChildRow {
+                    pid,
+                    start,
+                    name,
+                    // Seconds of CPU as the system counts them, to whole milliseconds.
+                    cpu_ms: (cpu.cpu_seconds * 1000.0) as u64,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
     memos.retain(|agent, _| roots.iter().any(|(a, _)| a == agent));
     let mut table: Option<Option<agora_platform::ProcessTable>> = None;
     let mut out = Vec::with_capacity(roots.len());
@@ -70,6 +100,7 @@ pub(super) fn agent_readings(
                 (!tree.is_empty()).then_some(tree)
             });
             memos.insert(agent.clone(), memo);
+            let kids = children(agent, *root, &mut pids.iter().copied());
             out.push((
                 agent.clone(),
                 Reading {
@@ -79,6 +110,7 @@ pub(super) fn agent_readings(
                     processes: u32::try_from(pids.len()).unwrap_or(u32::MAX),
                     outliving,
                 },
+                kids,
             ));
             continue;
         }
@@ -93,6 +125,7 @@ pub(super) fn agent_readings(
             processes: u32::try_from(tree.len()).unwrap_or(u32::MAX),
             ..Reading::default()
         };
+        let kids = children(agent, *root, &mut tree.iter().map(|p| p.pid));
         for p in tree {
             if let Ok(s) = agora_platform::process_stats(p.pid) {
                 r.memory_bytes = r.memory_bytes.saturating_add(s.rss_bytes);
@@ -100,7 +133,7 @@ pub(super) fn agent_readings(
                 r.cpu_ms = r.cpu_ms.saturating_add((s.cpu_seconds * 1000.0) as u64);
             }
         }
-        out.push((agent.clone(), r));
+        out.push((agent.clone(), r, kids));
     }
     out
 }
