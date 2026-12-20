@@ -201,8 +201,7 @@ impl Scope {
         if self.found.is_none() {
             self.found = agora_platform::job_scope_named(pid, &self.unit);
             if let (Some(scope), Some(cap)) = (&self.found, cap) {
-                let max = std::fs::read_to_string(scope.dir.join("memory.max")).ok();
-                if max.as_deref().map(str::trim) != Some(cap.to_string().as_str()) {
+                if !cap_in_force(&scope.dir, cap) {
                     return Err(());
                 }
             }
@@ -229,6 +228,13 @@ impl Scope {
         }
         Ok(())
     }
+}
+
+/// Whether the scope at `dir` holds exactly the cap `cap` (Linux `memory.max`): never "about" it, so a cap that did not apply is caught.
+/// The kernel keeps it in whole pages, so the caps the runner asks for are whole MiB (`probe::CAP_GRAIN`).
+fn cap_in_force(dir: &Path, cap: u64) -> bool {
+    let max = std::fs::read_to_string(dir.join("memory.max")).ok();
+    max.as_deref().map(str::trim) == Some(cap.to_string().as_str())
 }
 
 /// Runs `job` at `place` to its end, its time limit, or `stop`; its output goes to `log` as said above, and `redact` replaces the node's
@@ -547,6 +553,25 @@ fn private_folder(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    /// The cap read back is the one asked for, exactly: a page more or less, none at all, or "max" (no cap) is not in force.
+    #[test]
+    fn a_cap_is_in_force_only_when_it_reads_back_exactly() {
+        let dir = std::env::temp_dir().join(format!("agora-capback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cap = 3u64 << 30;
+        assert!(!cap_in_force(&dir, cap), "no file");
+        for (text, ok) in [
+            (format!("{cap}\n"), true),
+            (format!("{}\n", cap - 4096), false),
+            (format!("{}\n", cap + 4096), false),
+            ("max\n".to_string(), false),
+        ] {
+            std::fs::write(dir.join("memory.max"), &text).unwrap();
+            assert_eq!(cap_in_force(&dir, cap), ok, "{text:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use super::*;
 
     fn checkout() -> (tempfile_dir::Dir, PathBuf) {

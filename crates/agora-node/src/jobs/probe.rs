@@ -71,9 +71,12 @@ pub fn answer(probe: impl FnOnce() -> bool + Send + 'static, limit: Duration) ->
     started.is_ok() && rx.recv_timeout(limit).unwrap_or(false)
 }
 
+/// What every cap is a whole number of: 1 MiB, which every page size divides.
+const CAP_GRAIN: u64 = 1 << 20;
+
 /// The runner's settings: the owner's slots and caps where the policy gives them, else the machine's own (taken now, never from each
 /// reading); with no cap at all where the machine cannot cap a job (`capped` false: only reached with `jobs.uncapped = on`). A cap
-/// over the machine's memory is taken as the machine's memory.
+/// over the machine's memory is taken as the machine's memory; every cap is a whole number of [`CAP_GRAIN`].
 pub fn config(
     policy: &JobsPolicy,
     machine: &agora_platform::MachineStats,
@@ -90,7 +93,14 @@ pub fn config(
     };
     let fallback = Caps::defaults(machine.memory_total_bytes, slots);
     let total = machine.memory_total_bytes.max(1);
-    let cap = |i: usize, d: Option<u64>| policy.memory[i].map(|m| m.min(total)).or(d);
+    // The kernel keeps a cgroup's `memory.max` in whole pages, and a job's cap is read back from it (`run::Scope`): a cap that is not
+    // a whole number of pages reads back smaller, and the job would be ended as uncapped. Every page size divides 1 MiB.
+    let cap = |i: usize, d: Option<u64>| {
+        policy.memory[i]
+            .map(|m| m.min(total))
+            .or(d)
+            .map(|c| (c / CAP_GRAIN).max(1) * CAP_GRAIN)
+    };
     let caps = if capped {
         Caps {
             build: cap(0, fallback.build),
@@ -156,6 +166,50 @@ mod tests {
         assert_eq!(c.target_budget, TARGET_BUDGET);
         let none = config(&policy, &machine, false, "/d".into());
         assert_eq!(none.caps, Caps::default());
+    }
+
+    /// A cap is read back from the kernel, which keeps it in whole pages: every cap, the machine's own share or the owner's, is a whole
+    /// number of MiB, whatever the machine's memory and slots (a share of 29,707,718,656 bytes over 3 slots is not).
+    #[test]
+    fn every_cap_is_whole_pages_so_it_reads_back_as_asked() {
+        for (total, build) in [(29_707_718_656u64, 1), (33_316_904_960, 2), (8 << 30, 1)] {
+            let machine = agora_platform::MachineStats {
+                cpu_count: 8,
+                cpu_busy_ticks: 0,
+                cpu_total_ticks: 0,
+                memory_total_bytes: total,
+                memory_available_bytes: total / 2,
+            };
+            let mut policy = JobsPolicy {
+                on: true,
+                ..Default::default()
+            };
+            policy.slots[0] = Some(build);
+            policy.memory[2] = Some((3 << 30) + 12_345);
+            let c = config(&policy, &machine, true, "/d".into());
+            for cap in [c.caps.build, c.caps.test, c.caps.browser] {
+                let cap = cap.unwrap();
+                assert_eq!(cap % CAP_GRAIN, 0, "{total}: {cap}");
+            }
+            assert_eq!(c.caps.browser, Some(3 << 30), "the owner's, rounded down");
+        }
+        // The smallest cap the owner's policy takes (64 MiB) stays a cap, never rounded to nothing.
+        let mut policy = JobsPolicy {
+            on: true,
+            ..Default::default()
+        };
+        policy.memory[0] = Some((64 << 20) + 12_345);
+        let machine = agora_platform::MachineStats {
+            cpu_count: 8,
+            cpu_busy_ticks: 0,
+            cpu_total_ticks: 0,
+            memory_total_bytes: 8 << 30,
+            memory_available_bytes: 4 << 30,
+        };
+        assert_eq!(
+            config(&policy, &machine, true, "/d".into()).caps.build,
+            Some(64 << 20)
+        );
     }
 
     /// Where this machine has a user manager, the probe reads its cap back; its scope is never left behind.

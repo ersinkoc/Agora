@@ -518,3 +518,8 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   node's folders (`PWD`, `OLDPWD`): macOS removes the first from every program a protected shell (`/bin/sh`) starts and that shell drops
   `OLDPWD`, so a terminal agent never has them, while a job, started directly, would have (found on the Mac); and a job starts in the
   agent's checkout, not the node's folder.
+- **Section 5 step 3, the runner: caps in whole pages** (0.3.90). The kernel keeps a cgroup's `memory.max` in whole pages, and the runner
+  reads a job's cap back from its scope before it lets the job run on; a cap that was not a whole number of pages (the machine's default
+  share, `total / 10 * 8 / slots`, usually is not) read back smaller and the job was ended as uncapped, its exit lost, depending on the
+  memory free at the node's start. Every cap, the machine's share and the owner's `jobs.memory.*`, is now rounded down to 1 MiB
+  (`probe::CAP_GRAIN`), which every page size divides.
