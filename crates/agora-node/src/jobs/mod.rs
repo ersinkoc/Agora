@@ -116,6 +116,10 @@ pub struct Unknown;
 pub struct JobView {
     pub id: JobId,
     pub agent: AgentId,
+    /// The agent's run this job belongs to (the ledger's `first_run`, taken at submit and kept across a node restart): a job is its
+    /// agent's only while the agent's current run is this one, so an agent name reused after it was forgotten never gets an old job's
+    /// result. `None`: the agent had no such run.
+    pub first_run: Option<[u8; 16]>,
     pub class: Class,
     pub exclusive: bool,
     /// While waiting: its place in the queue (1 is next), else 0.
@@ -265,6 +269,7 @@ mod tests {
         JobView {
             id: [7; 16],
             agent: AgentId::new("agent-3"),
+            first_run: Some([9; 16]),
             class: Class::Test,
             exclusive: false,
             position: 2,
