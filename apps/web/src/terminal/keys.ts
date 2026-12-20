@@ -126,6 +126,40 @@ export function terminalKey(e: KeyLike, o: { mac: boolean; enhanced: EnhancedKey
   return enhancedKey(e, o.enhanced) ?? macWordKey(e, o.mac, o.enhanced) ?? macLineKey(e, o.mac, o.enhanced);
 }
 
+// ---- Alt+V: an image on the clipboard (ADR-0199 step 4) ----
+// Some agents paste an image by their own key, Alt+V. In a pane that takes images, Alt+V reads the clipboard: an image there goes as a
+// pasted one does (uploaded, its path typed). Anything else (text, nothing, a read the browser refuses) and the key reaches the program
+// exactly as before: xterm.js sends Alt+V as `ESC v` on Windows and Linux. On a Mac, Option+V types a character (Option is not Meta in
+// the window), so it is left alone there; Command+V already pastes an image.
+
+/** How long Alt+V waits for the clipboard (a browser's first-use question, a "Paste" callout) before the program gets the key itself. */
+export const ALT_IMAGE_WAIT_MS = 2000;
+
+/** The bytes the program gets for Alt+V when no image is taken, or undefined for any other key (and on a Mac). AltGr (Ctrl+Alt), a
+ *  typing key on many layouts, is never taken. */
+export function altImageKey(e: KeyLike, mac: boolean): string | undefined {
+  if (mac || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return undefined;
+  return e.key === 'v' || e.key === 'V' ? '\x1bv' : undefined;
+}
+
+/** The images on a clipboard that holds images and no plain text (text always wins, as with a paste), else undefined: also when the
+ *  browser refuses the read. Each is named for its place, since a clipboard image has no file name. */
+export async function clipboardImages(c: Pick<Clipboard, 'read'>): Promise<File[] | undefined> {
+  let items: ClipboardItems;
+  try { items = await c.read(); } catch { return undefined; }
+  if (items.some((i) => i.types.includes('text/plain'))) return undefined;
+  const files: File[] = [];
+  for (const item of items) {
+    const type = item.types.find((t) => t.startsWith('image/'));
+    if (!type) continue;
+    try {
+      const blob = await item.getType(type);
+      files.push(new File([blob], `clipboard-${files.length + 1}.${type.slice(6).replace(/[^a-z0-9]/g, '')}`, { type }));
+    } catch { /* this one could not be read: the others still go */ }
+  }
+  return files.length > 0 ? files : undefined;
+}
+
 /** The CSI u keyboard protocol's flag stack: push, pop, set and the query reply (`CSI ? flags u`). */
 export class CsiUFlags {
   private stack: number[] = [];

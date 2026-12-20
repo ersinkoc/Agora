@@ -127,6 +127,8 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
   const imageAgentId = imageAgent?.id;
   useEffect(() => (imageAgentId ? onGivenImages(imageAgentId, (files) => takeImages.current(files)) : undefined), [imageAgentId]);
   const imagesOn = typeof images === 'object';
+  const imagesOnNow = useRef(imagesOn);
+  imagesOnNow.current = imagesOn;
   useEffect(() => {
     const el = host.current;
     // A browser hands the page the dropped files themselves; the desktop app hands their paths to `__agoraDrop` instead (below).
@@ -177,7 +179,8 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
       pendingPaste.current = question;
       setPasteQuestion(question);
     });
-    r.onImagePaste?.((files) => { if (renderer.current === r && sourceNow.current === source) takeImages.current(files); });
+    r.onImagePaste?.((files) => { if (renderer.current === r && sourceNow.current === source) takeImages.current(files); },
+      () => imagesOnNow.current && renderer.current === r && sourceNow.current === source);
     r.setPrefs(terminalPrefs());
     r.mount(el);
     r.onScrollState(setAtBottom);

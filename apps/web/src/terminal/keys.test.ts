@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BAR_KEYS, ctrlChar, keyBytes, withCtrl } from './keys';
+import { altImageKey, BAR_KEYS, clipboardImages, ctrlChar, keyBytes, withCtrl } from './keys';
 
 describe('key bar bytes (ADR-0067 rung 2)', () => {
   it('sends Esc and Tab as themselves', () => {
@@ -240,5 +240,43 @@ describe('Command+arrow and Command+Backspace on a Mac (t-395 finding 7)', () =>
     expect(terminalKey(ev('Enter', { shiftKey: true }), { mac: true, enhanced: csiU, focused: true })).toBe('\x1b[13;2u');
     expect(terminalKey(ev('ArrowLeft', { altKey: true }), { mac: true, enhanced: off, focused: true })).toBe('\x1bb');
     expect(terminalKey(ev('Backspace', { metaKey: true }), { mac: true, enhanced: off, focused: true })).toBe('\x15');
+  });
+});
+
+// ADR-0199 step 4: Alt+V reads the clipboard in a pane that takes images; the key's own bytes otherwise.
+describe('Alt+V for a clipboard image', () => {
+  const key = (k: string, m: Partial<{ altKey: boolean; ctrlKey: boolean; shiftKey: boolean; metaKey: boolean }> = {}) =>
+    ({ key: k, altKey: true, ctrlKey: false, shiftKey: false, metaKey: false, ...m });
+
+  it('is Alt+V alone, off a Mac, and passes on what xterm sends for it', () => {
+    expect(altImageKey(key('v'), false)).toBe('\x1bv');
+    // Caps Lock: xterm still sends ESC v (it reads the key code).
+    expect(altImageKey(key('V'), false)).toBe('\x1bv');
+    expect(altImageKey(key('v'), true)).toBeUndefined();
+    expect(altImageKey(key('V', { shiftKey: true }), false)).toBeUndefined();
+    expect(altImageKey(key('v', { ctrlKey: true }), false)).toBeUndefined();
+    expect(altImageKey(key('v', { metaKey: true }), false)).toBeUndefined();
+    expect(altImageKey(key('v', { altKey: false }), false)).toBeUndefined();
+    expect(altImageKey(key('c'), false)).toBeUndefined();
+  });
+
+  const item = (types: string[], fails = false) => ({
+    types,
+    getType: async (t: string) => { if (fails) throw new DOMException('', 'NotAllowedError'); return new Blob(['GIF89a'], { type: t }); },
+  });
+  const board = (items: unknown[] | Error) => ({ read: async () => { if (items instanceof Error) throw items; return items as ClipboardItems; } });
+
+  it('takes the images of a clipboard with no plain text, each named for its place', async () => {
+    const files = await clipboardImages(board([item(['text/html', 'image/png']), item(['image/gif'])]));
+    expect(files?.map((f) => [f.name, f.type, f.size])).toEqual([['clipboard-1.png', 'image/png', 6], ['clipboard-2.gif', 'image/gif', 6]]);
+  });
+
+  it('takes nothing when there is plain text, no image, a refused read, or no image that can be read', async () => {
+    expect(await clipboardImages(board([item(['text/plain', 'image/png'])]))).toBeUndefined();
+    expect(await clipboardImages(board([item(['text/html'])]))).toBeUndefined();
+    expect(await clipboardImages(board([]))).toBeUndefined();
+    expect(await clipboardImages(board(new DOMException('', 'NotAllowedError')))).toBeUndefined();
+    expect(await clipboardImages(board([item(['image/png'], true)]))).toBeUndefined();
+    expect((await clipboardImages(board([item(['image/png'], true), item(['image/webp'])])))?.map((f) => f.name)).toEqual(['clipboard-1.webp']);
   });
 });

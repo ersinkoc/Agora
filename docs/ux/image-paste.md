@@ -79,9 +79,24 @@ so a person learns it at once and not after an upload:
     (`read_dropped_image { dropId, index }`, t-11721, agent-12), and the shell hands over only a regular file of its latest drop, of at
     most 8 MiB, that starts as an image does.
   - With nothing image-like in the drop, or more than 6 files, the pane keeps today's "another machine" note.
-- **Alt+V is a later step** (not in step 1). Reading the clipboard on a key (`navigator.clipboard.read()`) asks the browser's permission
-  the first time and is missing in some desktop webviews. And when no image is there, the key must reach the terminal exactly as typed,
-  which differs per system and per Option-as-Meta setting. Ctrl/Cmd+V (the browser's own paste, no permission) and a drop come first.
+- **Alt+V** (step 4, as built; `altImageKey` and `clipboardImages` in `terminal/keys.ts`, `onKey` in `terminal/renderer.ts`). Some agents
+  paste an image by their own key, Alt+V. In a pane that takes images, on Windows and Linux, Alt+V reads the clipboard
+  (`navigator.clipboard.read()`; the browser may ask the first time):
+  - images and no plain text there: they go as a pasted image does (the same upload, note and typed path);
+  - anything else (text, nothing, a read the browser refuses or a webview without the call): the program gets Alt+V itself, `ESC v`,
+    exactly what the terminal sent before, once the clipboard has answered. A key typed during that wait may reach the program first;
+  - the wait is at most 2 s (`ALT_IMAGE_WAIT_MS`): a browser's first-use question or a "Paste" callout that is not answered by then gives
+    the program `ESC v`, and its later answer is dropped, so the first Alt+V after such a question may go as the key and the next one
+    works;
+  - only the first press counts (a held key's repeats are the terminal's own), and only while the terminal itself has the focus, since it
+    reads the person's clipboard;
+  - a pane that takes no images (a Shell, an agent of another kind, a machine without `agent.attach.v1`), Shift+Alt+V, AltGr (Ctrl+Alt,
+    a typing key on many layouts) and any other key are left to the terminal as before, and the clipboard is not read. A page served over
+    plain HTTP has no clipboard call, so Alt+V is unchanged there;
+  - tested in Chromium (e2e I9); Firefox, Safari and the desktop app's webviews are untested for the read, and fall back to `ESC v` when
+    it is missing or refused.
+
+  On a Mac, Option+V types a character (Option is not Meta in the window), so it is left alone there; Command+V pastes an image.
 - **The typing OK:** when the machine wants the owner's OK to type into the agent (`approval.grant_required`), the usual question opens.
   The image waits for up to 2 minutes for the OK, then goes once (as held keys do). A change of grants that gives none (another agent's,
   an end) leaves it waiting within the same 2 minutes. The note meanwhile says **Allow typing into this agent, and the image goes.**
@@ -158,7 +173,7 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
 
 ## 8. Before → now
 
-Nothing is moved or removed. New: the composer's image button, the phone's Send an image, and image paste, drop and (later) Alt+V on an agent's
+Nothing is moved or removed. New: the composer's image button, the phone's Send an image, and image paste, drop and Alt+V on an agent's
 pane. An image paste on a pane, which did nothing before, now sends the image.
 
 ## 9. Open items (for agent-24, agent-258 and the leader)
@@ -197,4 +212,5 @@ Still open:
   1. the pane paste and drop, with the desktop drop on another machine's pane through t-11721's command;
   2. the composer's thumbnails and Send;
   3. the phone's picker;
-  4. Alt+V.
+  4. Alt+V (built: `rendererImageKey.test.ts`, `keys.test.ts`, and e2e I9 in Chromium: an image on the clipboard types its path,
+     text there gives the program `ESC v`).

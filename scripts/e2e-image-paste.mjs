@@ -12,6 +12,8 @@
 //       (a name tile when the browser cannot draw it), and Send uploads it and sends the message naming it: the fake ACP agent
 //       (agora-fake-agent --acp with AGORA_FAKE_ACP_IMAGE) answers "image-ok" only when the prompt carried exactly that image as an image
 //       block. The thumbnail goes once the message went.
+//   I9  (step 4, Chromium off a Mac) Alt+V with an image on the clipboard types its path, as a paste does; with text there the program
+//       gets Alt+V itself (ESC v, which the terminal echoes as ^[v).
 // No real agent and no account: the agent is `sh` under a kind of its own whose manifest's `[paste]` says `path`, as Claude Code's and
 // Codex's do, so the window's lookup reads it from the node's `agent.kinds` answer. Needs a node that offers agent.attach.v1 (t-11700):
 // I1–I4 say so when it does not.
@@ -134,6 +136,33 @@ try {
   await page.keyboard.press('Enter');
   const text = await page.waitForFunction(() => ((document.querySelector('.xterm-rows')?.innerText ?? '').match(/text-paste-ok/g) ?? []).length >= 2, null, { timeout: 10000 }).then(() => true, () => false);
   check(text, 'I5 a text paste is typed as before');
+
+  // I9 (step 4): Alt+V reads the clipboard (Chromium only: the clipboard permission is Chromium's; a Mac's Option+V types a character).
+  if (process.platform !== 'darwin' && (process.env.E2E_ENGINE ?? 'chromium') === 'chromium') {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
+    const lastLine = () => page.evaluate(() => (document.querySelector('.xterm-rows')?.innerText ?? '').trimEnd().split('\n').pop() ?? '');
+    await page.focus('.xterm-helper-textarea');
+    await page.keyboard.type("printf 'altv:%s\\n' ", { delay: 2 });
+    const wrote = await page.evaluate(async (b64) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })]); return true; } catch (e) { return String(e); }
+    }, PNG);
+    check(wrote === true, `I9 an image is on the clipboard (${wrote})`);
+    await page.focus('.xterm-helper-textarea');
+    await page.keyboard.press('Alt+v');
+    const typed = await page.waitForFunction(() => /altv:.*\/attachments\//.test((document.querySelector('.xterm-rows')?.innerText ?? '').trimEnd().split('\n').pop() ?? ''), null, { timeout: 20000 }).then(() => true, () => false);
+    check(typed && /Image sent to/.test(await note(page)), `I9 Alt+V sends the clipboard's image and types its path (${await lastLine()})`);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /altv:\//.test(document.querySelector('.xterm-rows')?.innerText ?? ''), null, { timeout: 10000 }).catch(() => {});
+    const altPath = (await screen(page)).match(/altv:(\/\S+)/)?.[1];
+    check(!!altPath && existsSync(altPath) && readFileSync(altPath).subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])), `I9 and the file there is the PNG (${altPath})`);
+    await page.evaluate(() => navigator.clipboard.writeText('plain words'));
+    await page.focus('.xterm-helper-textarea');
+    await page.keyboard.press('Alt+v');
+    const passed = await page.waitForFunction(() => /\^\[v\s*$/.test((document.querySelector('.xterm-rows')?.innerText ?? '').trimEnd().split('\n').pop() ?? ''), null, { timeout: 10000 }).then(() => true, () => false);
+    check(passed && !(await lastLine()).includes('plain words'), `I9 with text on the clipboard, the program gets Alt+V itself (${await lastLine()})`);
+    await page.keyboard.press('Control+U');
+  }
 
   // I6: a Shell, whose manifest says `path` here, takes no image: the paste does nothing, as before.
   await start('Shell');

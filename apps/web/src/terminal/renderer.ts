@@ -16,7 +16,7 @@ import { terminalFontFamily } from './fonts';
 import { type TerminalPrefs, terminalPrefs, terminalSize } from './prefs';
 import { clipboardOffer } from './clipboard';
 import { PasteGate, type PasteConfirm } from './paste';
-import { KeyboardProtocols, registerKeyboardProtocols, shortcut, terminalKey } from './keys';
+import { ALT_IMAGE_WAIT_MS, altImageKey, clipboardImages, KeyboardProtocols, registerKeyboardProtocols, shortcut, terminalKey } from './keys';
 import { openLink, safeLink } from './links';
 import { type PluginLinkHost, type TerminalPluginLink, pluginLinkProvider } from './pluginLinks';
 import { searchDecorations, toHex } from './searchColours';
@@ -51,7 +51,8 @@ export interface TerminalRenderer {
   /** A paste with a line break, without bracketed paste: nothing is sent until the person confirms it. */
   onPasteConfirm(cb: (text: string, decide: (paste: boolean) => void) => void): void;
   /** ADR-0199: where a paste of files with no text goes; a renderer without it ignores image pastes. */
-  onImagePaste?(cb: ((files: File[]) => void) | undefined): void;
+  /** `takes` says whether the pane takes images now: only then does Alt+V read the clipboard (ADR-0199 step 4). */
+  onImagePaste?(cb: ((files: File[]) => void) | undefined, takes?: () => boolean): void;
   /** Whether the program asked for application cursor keys (DECCKM), which changes the bytes an arrow sends. */
   applicationCursor(): boolean;
   focus(): void;
@@ -140,6 +141,7 @@ export class XtermRenderer implements TerminalRenderer {
   private pasteCb: PasteConfirm | undefined;
   // ADR-0199 (t-11708): a paste with files and no text goes here, when the pane takes images.
   private imagePasteCb: ((files: File[]) => void) | undefined;
+  private imageKeyTakes: (() => boolean) | undefined;
   private findCb: (() => void) | undefined;
   private menuCb: ((x: number, y: number, selected: boolean, opener: HTMLElement | undefined) => void) | undefined;
   private findText: string | undefined;
@@ -427,6 +429,27 @@ export class XtermRenderer implements TerminalRenderer {
     // The handler runs for keys at xterm's own text field; `focused` says so again, so a key meant for the page is never taken.
     const ta = this.term.textarea;
     const focused = ta !== undefined && ta.ownerDocument.activeElement === ta;
+    // Alt+V in a pane that takes images (ADR-0199 step 4): an image on the clipboard goes as a pasted one; otherwise the program gets the
+    // key's own bytes, once the clipboard has answered or ALT_IMAGE_WAIT_MS has passed (a late answer is dropped). Only the first press:
+    // a held key's repeats are the terminal's own, as before. Only at the terminal itself, since it reads the person's clipboard.
+    const passed = altImageKey(e, MAC);
+    const take = this.imagePasteCb;
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    if (passed !== undefined && !e.repeat && focused && take && this.imageKeyTakes?.() && typeof clipboard?.read === 'function') {
+      e.preventDefault();
+      const signal = this.listeners.signal;
+      let answered = false;
+      const answer = (files: File[] | undefined) => {
+        if (answered || signal.aborted) return;
+        answered = true;
+        clearTimeout(timer);
+        if (files && this.imagePasteCb === take && this.imageKeyTakes?.()) take(files);
+        else this.term.input(passed, true);
+      };
+      const timer = setTimeout(() => answer(undefined), ALT_IMAGE_WAIT_MS);
+      void clipboardImages(clipboard).then(answer);
+      return false;
+    }
     const bytes = terminalKey(e, { mac: MAC, enhanced: this.keys.enhanced, focused });
     if (bytes !== undefined) { e.preventDefault(); this.term.input(bytes, true); return false; }
     return true;
@@ -638,7 +661,7 @@ export class XtermRenderer implements TerminalRenderer {
   onPasteConfirm(cb: PasteConfirm): void { this.pasteCb = cb; }
 
   /** ADR-0199: where a pasted image goes (the pane's upload); undefined: an image paste does nothing, as before. */
-  onImagePaste(cb: ((files: File[]) => void) | undefined): void { this.imagePasteCb = cb; }
+  onImagePaste(cb: ((files: File[]) => void) | undefined, takes?: () => boolean): void { this.imagePasteCb = cb; this.imageKeyTakes = takes; }
 
   applicationCursor(): boolean {
     return this.term.modes.applicationCursorKeysMode;

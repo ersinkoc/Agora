@@ -1,0 +1,1 @@
+- On Windows and Linux, Alt+V in an agent's terminal sends an image on the clipboard to the agent, as pasting it does; with anything else on the clipboard, Alt+V reaches the program as before (ADR-0199).
