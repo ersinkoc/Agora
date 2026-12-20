@@ -21,7 +21,7 @@ import { machineKey, type AgentTileModel } from '../model';
 import type { Place, PlaceProps } from './place';
 import { SideHead } from './sideHead';
 import { machineRowMenu } from '../components/NetworkView';
-import { ALL_MACHINES_TABS as ALL_TABS, MACHINE_PARTS, machineItem, machineItemOf as itemOf, type AllMachinesTab, type MachinePart } from './machineItem';
+import { ALL_MACHINES_TABS as ALL_TABS, MACHINE_PARTS, MACHINE_PART_KEYS, machineItem, machineItemOf as itemOf, type AllMachinesTab, type MachinePart } from './machineItem';
 import { machinesHash } from '../net/paletteExtras';
 import { MainHead } from './mainHead';
 import { HealthSide, useMachineHealth } from './MachineHealth';
@@ -123,7 +123,7 @@ function useAddMachine({ state, actions }: Pick<PlaceProps, 'state' | 'actions'>
 // All machines' tabs (ADR-0024 Amendment C, S3) and a machine's item: shell/machineItem.ts, which the address reads too.
 const ALL_KEYS: Record<AllMachinesTab, string> = { health: 'machine-tab-health', plans: 'shell-usage-plans', map: 'shell-place-office' };
 
-const PART_KEYS: Record<MachinePart, string> = { overview: 'machine-tab-overview', updates: 'machine-tab-updates', permissions: 'machine-tab-permissions', settings: 'machine-tab-settings' };
+const PART_KEYS = MACHINE_PART_KEYS;
 
 // ADR-0024 Amendment C (S3): a chosen machine is one detail, as every place's: one head (its system, its name, online or not, how many
 // agents run there) and its parts as tabs (Overview, Updates, Permissions, Settings last), each drawn by the parts the old Manage page

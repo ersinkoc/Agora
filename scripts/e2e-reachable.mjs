@@ -42,6 +42,7 @@ try {
   run(['agent', 'start', 'imaging-agent', '--cwd', proj]);
 
   let projectId;
+  let machineId;
   const step = async (s) => {
     if (s.hash !== undefined) {
       if (s.hash.includes('{project}') && !projectId) {
@@ -49,7 +50,15 @@ try {
         projectId = await page.locator('[data-board-projects] [data-shell-project]').first().getAttribute('data-shell-project');
         if (!projectId) throw new Error('The scratch project is missing');
       }
-      const hash = projectId ? s.hash.replace('{project}', encodeURIComponent(projectId)) : s.hash;
+      // S7c: `{machine}` is the first machine the phone's Machines page lists (its Manage link names it).
+      if (s.hash.includes('{machine}') && !machineId) {
+        await page.evaluate(() => { window.location.hash = '#/machines'; });
+        const href = await page.locator('.machine-card__actions a[href^="#/machines/"]').first().getAttribute('href');
+        machineId = href ? decodeURIComponent(href.slice('#/machines/'.length)) : undefined;
+        if (!machineId) throw new Error('The scratch machine is missing');
+      }
+      let hash = projectId ? s.hash.replace('{project}', encodeURIComponent(projectId)) : s.hash;
+      if (machineId) hash = hash.replace('{machine}', encodeURIComponent(machineId));
       await page.evaluate((h) => { window.location.hash = h; }, hash);
     } else if (s.place) await goPlace(page, s.place);
     else if (s.click) await page.locator(s.click).locator('visible=true').first().click();

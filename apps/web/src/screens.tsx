@@ -36,7 +36,8 @@ import { StartAgent, type KindChoice } from './components/StartAgent';
 import { AttentionStrip } from './components/AttentionStrip';
 import { when } from './net/time';
 import { NetworkView } from './components/NetworkView';
-import { machinesHash } from './net/paletteExtras';
+import { machinePartHash, machinesHash } from './net/paletteExtras';
+import { MACHINE_PARTS, MACHINE_PART_KEYS, type MachinePart } from './shell/machineItem';
 import { visible } from './net/hidden';
 import { AutoTakeoverDialog, AutoTakeoverStrip } from './components/AutoTakeover';
 import type { AutoTakeoverHost } from './net/autoTakeover';
@@ -48,7 +49,9 @@ import { Suspense } from 'react';
 import { PartBoundary, lazyPart } from './components/UpdatedNotice';
 const KitGallery = lazyPart(() => import('./components/kit/KitGallery').then(m => ({ default: m.KitGallery })));
 const PolishGallery = lazyPart(() => import('./components/PolishGallery').then(m => ({ default: m.PolishGallery })));
-import { AgentAvatar, Button, StatusMark } from './components/kit';
+import { AgentAvatar, Button, DetailTabs, Pill, StatusMark } from './components/kit';
+import { OsTile } from './components/machineFacts';
+import { offlineWord } from './components/JoinAgain';
 import type { ApprovalModel, MachineModel, MessageModel } from './net/view';
 import { ScreenPasswordSettings } from './components/Locks';
 import type { IdleMinutes } from './net/idle';
@@ -733,15 +736,29 @@ function GalleryStartGrants() {
 }
 
 // `pairing`: an owner's session (requests to join are shown here in full, not floating); `onStart` / `onNewTerminal`: a live link.
-export function MachinesPage({ machines, agents = [], onBack, backLabel, onForget, focus, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live, workspaces, updates, rename, restart, hubCanPlainRestart, owner, agentUpdates }: { agentUpdates?: AgentUpdates; rename?: (id: string, name: string) => Promise<string | undefined>;
+export function MachinesPage({ machines, agents = [], onBack, backLabel, onForget, focus, part = 'overview', pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live, workspaces, updates, rename, restart, hubCanPlainRestart, owner, agentUpdates }: { agentUpdates?: AgentUpdates; rename?: (id: string, name: string) => Promise<string | undefined>;
   /** t-6183: the owner's window (the demo's too), shown how to join a machine again. */
-  owner?: boolean; restart?: (node: string) => Promise<void>; hubCanPlainRestart?: boolean; focus?: string; machines: readonly MachineModel[]; agents?: readonly AgentTileModel[]; onBack: () => void; backLabel?: string; onForget?: (ids: string[], refuseReturn: boolean) => Promise<Map<string, string | undefined>>; pairing?: PairingUi; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; heldGrants?: (machine: string) => Promise<HelperGrant[]>; revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>; live?: boolean; workspaces?: WorkspaceActions; updates?: UpdateActions }) {
+  owner?: boolean; restart?: (node: string) => Promise<void>; hubCanPlainRestart?: boolean; focus?: string;
+  /** S7c (t-11055): with `focus`, the machine's part the address names (`#/machines/<id>/<part>`), Overview when none. */
+  part?: MachinePart; machines: readonly MachineModel[]; agents?: readonly AgentTileModel[]; onBack: () => void; backLabel?: string; onForget?: (ids: string[], refuseReturn: boolean) => Promise<Map<string, string | undefined>>; pairing?: PairingUi; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; heldGrants?: (machine: string) => Promise<HelperGrant[]>; revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>; live?: boolean; workspaces?: WorkspaceActions; updates?: UpdateActions }) {
   const selected = machines.find((machine) => machine.id === focus);
   return (
     <PageFrame wide title={selected ? visible(selected.name) : t('machines-title')}
       onBack={selected ? () => { window.location.hash = machinesHash(); } : onBack}
       backLabel={selected ? t('shell-all-machines') : backLabel}>
-      <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} pairing={pairing} owner={owner} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} live={live} workspaces={workspaces} updates={updates} rename={rename} restart={restart} hubCanPlainRestart={hubCanPlainRestart} agentUpdates={agentUpdates} />
+      {/* S7c (t-11055, ADR-0024 Amendment C): a chosen machine has the window's tabs (Overview, Updates, Permissions, Settings last),
+          one row that scrolls sideways and folds nothing into a menu; each tab is the window's address, and draws that part alone. */}
+      {/* What the card's head said (its system, online or not, Hub or Standby), as the window's head says it; its name is the title and its
+          facts are Overview's. */}
+      {selected && <div className="machine-page-head" data-machine-head="">
+        <OsTile os={selected.os} />
+        {(selected.hubLocal || selected.following) && <Pill tone="accent">{t(selected.hubLocal ? 'shell-machine-hub' : 'shell-machine-standby')}</Pill>}
+        <Pill tone={selected.online ? 'finished' : 'plain'}>{selected.online ? t('machine-online') : offlineWord(selected)}</Pill>
+      </div>}
+      {selected && <DetailTabs label={t('machine-tabs', { name: visible(selected.name) })} current={part}
+        tabs={MACHINE_PARTS.map((p) => ({ id: p, label: t(MACHINE_PART_KEYS[p]), settings: p === 'settings', href: machinePartHash(selected.id, p) }))}
+        attrs={(p) => ({ 'data-machine-part': p })} />}
+      <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} part={selected ? part : undefined} pairing={pairing} owner={owner} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} live={live} workspaces={workspaces} updates={updates} rename={rename} restart={restart} hubCanPlainRestart={hubCanPlainRestart} agentUpdates={agentUpdates} />
     </PageFrame>
   );
 }

@@ -1,0 +1,1 @@
+- On the phone a machine has the window's tabs: Overview, Updates, Permissions and Settings, in place of one long page, with its system and whether it is online over them. A link to a machine's tab opens that tab on the phone too.

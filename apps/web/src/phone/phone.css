@@ -104,6 +104,9 @@ html:has(.phone) body { overscroll-behavior: none; }
 }
 /* A page that is a place of the bar (Machines) keeps the bar at the bottom of the screen while its page scrolls. */
 .page-frame__phonenav { position: sticky; bottom: 0; z-index: 10; }
+/* S7c (t-11055): a short page (one part of a machine) keeps the bar at the screen's bottom, not under its last line. */
+.page-frame--phone { display: flex; flex-direction: column; }
+.page-frame--phone > main { flex: 1 0 auto; width: 100%; align-content: start; }
 /* Home: "Show N more" under its first three request cards, and a low disk as one quiet line under the agents. */
 .phone-more { display: flex; align-items: center; min-height: var(--tap); padding: 0 var(--space-1); color: var(--accent); font-size: var(--text-14); text-decoration: none; }
 /* t-11613: "Show N more" unfolds Home's request cards in place; a button, as wide as the cards. */
@@ -125,8 +128,13 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-board__head > .phone-section__title, .phone-board__head > .phone-board__pick { flex: 1; min-width: 0; }
 .phone-board__pick select { width: 100%; }
 .phone-board > .phone-board__page { flex: 1; min-height: 0; overflow-y: auto; }
-/* S7b (t-11055): the project's tab row (DetailTabs) takes a finger (44 px), as the board's column tabs below it. */
-.phone-board .kit-tabs__tab { min-height: var(--tap); }
+/* S7b, S7c (t-11055): a detail's tab row on the phone (a project's in the phone's frame, a machine's on the Machines page: DetailTabs)
+   takes a finger (44 px), as the board's column tabs do. */
+.phone .kit-tabs__tab, .page-frame--phone .kit-tabs__tab { min-height: var(--tap); }
+/* On the phone a tab row starts at the start with one even gap (the window pushes Settings to the end), and only overflow scrolls. */
+.phone .kit-tabs__tab--settings, .page-frame--phone .kit-tabs__tab--settings { margin-inline-start: 0; }
+/* A machine's frame colours: the label on its own line, so the four swatches stay in one row on a narrow phone. */
+.phone .machine-colour > span, .page-frame--phone .machine-colour > span { flex-basis: 100%; }
 .phone-preview { display: flex; flex: 1; min-height: 0; }
 /* The 3D Office fills the screen under its title bar; it lays itself out as in a narrow pane (stage over its list). */
 .phone-office { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }

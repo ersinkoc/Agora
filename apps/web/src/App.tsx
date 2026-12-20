@@ -174,7 +174,7 @@ import { homeNeedsItem } from './net/homeItem';
 import { TOOL_PANELS } from './net/paneTools';
 import { GLOBAL_PANEL_COMMANDS, panelAvailable } from './layout/panels';
 import { addressOfPlace, placeOfAddress } from './net/placeAddress';
-import { decodeHash, isMachinesHash, machineOfHash, paletteExtras, projectsOf } from './net/paletteExtras';
+import { decodeHash, isMachinesHash, machineOfHash, machinePartOfHash, paletteExtras, projectsOf } from './net/paletteExtras';
 import { SettingsScreens } from './pages/SettingsScreens';
 import { themeStore } from './themes/store';
 import { themeName } from './themes/messages';
@@ -2066,7 +2066,7 @@ export function App() {
     {/* S7a (t-11055): on a phone, Machines is a place of the bottom bar, so its page draws the bar. */}
     <PageBarContext.Provider value={phone && isMachinesHash(hash) ? <PhoneBar current="machines" needs={phoneNeeds} /> : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
-      {hash === '#/gallery' ? <Gallery /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
+      {hash === '#/gallery' ? <Gallery /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
           {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}
           {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}

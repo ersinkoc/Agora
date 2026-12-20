@@ -141,13 +141,14 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
   const everythingFrom = everythingHomeNow && updates?.keep && updates.restartHub
     ? { home: everythingHomeNow, actions: { ...updates, keep: updates.keep, restartHub: updates.restartHub } } : undefined;
   const now = clock ?? ticked;
-  // A machine link opens at the top of its details and moves focus to the selected machine.
+  // A machine link opens at the top of its details and moves focus to the selected machine. A part alone (S3, S7c) is drawn under its
+  // head and tabs, which say what it is: the page is not scrolled past them.
   useEffect(() => {
     if (!focus) return;
     const card = document.getElementById(`machine-${focus}`);
-    card?.scrollIntoView?.({ block: 'start' });
+    if (!part) card?.scrollIntoView?.({ block: 'start' });
     card?.focus({ preventScroll: true });
-  }, [focus, all.length]);
+  }, [focus, all.length]); // eslint-disable-line react-hooks/exhaustive-deps -- a new part keeps the page where it is
   useEffect(() => { if (clock !== undefined) return; const id = setInterval(() => setTicked(Date.now()), 5000); return () => clearInterval(id); }, [clock]);
   const [adding, setAdding] = useState(false);
   const addPanel = useRef<HTMLElement>(null);

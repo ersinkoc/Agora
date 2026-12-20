@@ -7,7 +7,7 @@ import type { ApprovalModel, BoardModel } from './net/view';
 import * as nav from './shell/nav';
 import { Console } from './components/Console';
 import { TerminalFloat } from './terminal/TerminalFloat';
-import { isMachinesHash, machineOfHash, machinesHash, paletteExtras, projectsOf, type PaletteExtras } from './net/paletteExtras';
+import { isMachinesHash, machineOfHash, machinePartHash, machinePartOfHash, machinesHash, paletteExtras, projectsOf, type PaletteExtras } from './net/paletteExtras';
 import { demoSource } from './terminal/source';
 
 beforeEach(() => setLanguage('en'));
@@ -148,6 +148,19 @@ describe('command palette extras', () => {
     // S3: the shell's address of a machine's tab opens the Machines page (the phone, the old frame) on that machine.
     expect(machineOfHash('#/machines/n%2F1%20x/updates')).toBe('n/1 x');
     expect(machineOfHash('#/machines/laptop/permissions')).toBe('laptop');
+  });
+  // S7c (t-11055): the phone reads the part as the window writes it, and writes it back the same way.
+  it('reads and writes a machine part as the window does', () => {
+    expect(machinePartOfHash('#/machines/laptop/permissions')).toBe('permissions');
+    expect(machinePartOfHash('#/machines/laptop')).toBe('overview');
+    expect(machinePartOfHash('#/machines/laptop/nonsense')).toBe('overview');
+    expect(machinePartOfHash('#/machines')).toBe('overview');
+    for (const part of ['overview', 'updates', 'permissions', 'settings'] as const) {
+      const hash = machinePartHash('n/1 x', part);
+      expect([machineOfHash(hash), machinePartOfHash(hash)]).toEqual(['n/1 x', part]);
+    }
+    expect(machinePartHash('laptop', 'overview')).toBe('#/machines/laptop');
+    expect(machinePartHash('laptop', 'updates')).toBe('#/machines/laptop/updates');
   });
 });
 

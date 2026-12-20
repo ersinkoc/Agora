@@ -130,6 +130,14 @@
     {"id": "phone.project.address.workspaces", "steps": [{"hash": "#/projects/{project}/workspaces"}], "expect": "[data-phone-board] [data-project-view=\"workspaces\"][aria-current=\"page\"]"},
     {"id": "phone.project.address.changes", "steps": [{"hash": "#/projects/{project}/changes"}], "expect": "[data-phone-board] [data-project-view=\"changes\"][aria-current=\"page\"]"},
     {"id": "phone.project.address.settings", "steps": [{"hash": "#/projects/{project}/settings"}], "expect": "[data-phone-board] [data-project-view=\"settings\"][aria-current=\"page\"]"},
-    {"id": "phone.project.address.place", "steps": [{"hash": "#/projects"}], "expect": "a[data-phone-tab=\"projects\"][aria-current=\"page\"]"}
+    {"id": "phone.project.address.place", "steps": [{"hash": "#/projects"}], "expect": "a[data-phone-tab=\"projects\"][aria-current=\"page\"]"},
+    {"id": "phone.machine.overview", "steps": [{"hash": "#/machines"}, {"click": ".machine-card__actions a[href^=\"#/machines/\"]"}, {"click": "[data-machine-part=\"overview\"]"}], "expect": "[data-machine-part=\"overview\"][aria-current=\"page\"]"},
+    {"id": "phone.machine.updates", "steps": [{"hash": "#/machines"}, {"click": ".machine-card__actions a[href^=\"#/machines/\"]"}, {"click": "[data-machine-part=\"updates\"]"}], "expect": "[data-machine-part=\"updates\"][aria-current=\"page\"]"},
+    {"id": "phone.machine.permissions", "steps": [{"hash": "#/machines"}, {"click": ".machine-card__actions a[href^=\"#/machines/\"]"}, {"click": "[data-machine-part=\"permissions\"]"}], "expect": "[data-machine-part=\"permissions\"][aria-current=\"page\"]"},
+    {"id": "phone.machine.settings", "steps": [{"hash": "#/machines"}, {"click": ".machine-card__actions a[href^=\"#/machines/\"]"}, {"click": "[data-machine-part=\"settings\"]"}], "expect": "[data-machine-part=\"settings\"][aria-current=\"page\"]"},
+    {"id": "phone.machine.address.overview", "steps": [{"hash": "#/machines/{machine}"}], "expect": "[data-machine-part=\"overview\"][aria-current=\"page\"]"},
+    {"id": "phone.machine.address.updates", "steps": [{"hash": "#/machines/{machine}/updates"}], "expect": "[data-machine-part=\"updates\"][aria-current=\"page\"]"},
+    {"id": "phone.machine.address.permissions", "steps": [{"hash": "#/machines/{machine}/permissions"}], "expect": "[data-machine-part=\"permissions\"][aria-current=\"page\"]"},
+    {"id": "phone.machine.address.settings", "steps": [{"hash": "#/machines/{machine}/settings"}], "expect": "[data-machine-part=\"settings\"][aria-current=\"page\"]"}
   ]
 }

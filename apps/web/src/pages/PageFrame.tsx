@@ -21,7 +21,7 @@ export function PageFrame({ title, onBack, backLabel, children, wide, plainTitle
   const placeBar = phone ? bar : undefined;
   const back = backLabel ?? t('focus-back');
   return (
-    <div className="page-frame min-h-screen bg-surface-0">
+    <div className={`page-frame min-h-screen bg-surface-0${phone ? ' page-frame--phone' : ''}`}>
       {phone ? (
         <WindowHeader className="ide-bar page-frame__phonebar sticky top-0 z-10 border-b">
           {!placeBar && <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={back} title={back}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>}

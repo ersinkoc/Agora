@@ -46,6 +46,7 @@ counts from any place in the window with the mouse. Read from the commits on mai
 | C S7a, the phone's bottom bar (agent-62) | Needs you and More as bar tabs | Reworked so nothing gets harder: Home keeps the count and lists every request at its top (1 tap); More is ⋯ in every bar place's header (1 tap) and keeps Clipboard, Preview and Start. Lands only after the leader's OK |
 | C S3's next step (agent-272) | The Usage and Map icons in the icon bar | Cancelled |
 | C S7b, a project's tabs on the phone (agent-62) | The project's More menu (GitHub, Project settings) | Each is a tab in the project's one row; nothing is removed (table below). Approved and landed |
+| C S7c, a machine's tabs on the phone (agent-62) | The one long page of a machine | Its parts are the window's four tabs; nothing is removed (table below). Approved and landed |
 
 ### S7a on the phone, before → now (agent-62, t-11055)
 
@@ -83,6 +84,34 @@ e2e checks each tab by a tap and by its address (`phone.project.*` in `scripts/r
 | R5 | One project's changes | More → Changes, every project's together | A tab in the project, with its count; More → Changes keeps every project's | 2 → 1 (2 still there) |
 | R6 | A project's address (`#/projects/<id>[/<tab>]`, the window's links) | Opened Home on the phone | Opens that project and tab; `#/projects` is the Projects place | new |
 | R7 | Back | Left the project's screen | Steps back through the tabs chosen, as in the window (each tab is an address) | Same screen reached, one step per tab |
+
+### S7c on the phone, before → now (agent-62, t-11055)
+
+Approved by the maintainer on 2026-12-20 ("önerilerine evet", relayed by agent-224) and landed. A machine on the phone's Machines page gets the window's tabs (DetailTabs over
+`MACHINE_PARTS`, as the window's Machines place since S3): Overview, Updates, Permissions, Settings last. Each tab draws the parts the
+window's tab draws (NetworkView's `part`), so the two frames never differ. Taps are counted from the bar's Machines. The reachability
+e2e checks each tab by a tap and by its address (`phone.machine.*` in `scripts/reachable.json`).
+
+| # | What | Before | Now | Taps |
+|---|---|---|---|---|
+| M1 | The list of machines | `#/machines` | Unchanged | 0 → 0 |
+| M2 | A machine | Manage on its card | Unchanged; it opens on Overview | 1 → 1 |
+| M3 | Its activity, agents, Start an agent | On the one long page, at its top | Overview, the first tab | 1 → 1 |
+| M4 | Updates and maintenance (update, restart, clean up, Forget), agent updates | On the one long page, by scrolling | The Updates tab | 1 + scroll → 2 |
+| M5 | Permissions (typing, take over, start grants, flows) | On the one long page, by scrolling | The Permissions tab | 1 + scroll → 2 |
+| M6 | Settings (Rename, Copy the machine's ID, Agent settings, the frame colour) | On the one long page, by scrolling | The Settings tab, last | 1 + scroll → 2 |
+| M7 | Its system, online or not, Hub or Standby | The card's head | A line over the tabs; the facts (version, address, last seen) are Overview's first line | Same |
+| M8 | The window's machine links (`#/machines/<id>/<part>`) | Opened the machine's long page | Open that part | Same screen, 0 → 0 |
+
+M4–M6 trade a scroll for a tap: on a phone the long page put Settings several screens down; now each part is one tap, and no part is
+in a menu. Nothing is removed.
+
+Two layout changes come with it, both on the phone's page frame only:
+- A tab's part opens under its head and tabs; the page doesn't scroll past them, as it did to the card on the long page.
+- A short page, such as one part of a machine or a Settings section, keeps the bottom bar at the screen's bottom instead of under its
+  last line. The tab rows of that frame take a finger (44 px), as the board's do (S7b).
+- A tab row on the phone starts at the start with one even gap (the window keeps Settings at the end), and a machine's frame colour
+  label sits above its four swatches (agent-272's M1 and M2).
 
 ## 4. Questions for the maintainer, answered
 

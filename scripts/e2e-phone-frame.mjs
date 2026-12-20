@@ -269,6 +269,26 @@ try {
         if (shots) await page.screenshot({ path: join(shots, `phone-project-${view}-${w}-tr-${scheme}.png`) });
         await page.close();
       }
+      // S7c (t-11055): a machine has the window's tabs too (Overview, Updates, Permissions, Settings last), each a finger, the named one
+      // current and in sight, its state over them, and nothing scrolls sideways.
+      for (const [part, hash] of [['overview', '#/machines/laptop'], ['updates', '#/machines/laptop/updates'], ['settings', '#/machines/laptop/settings']]) {
+        const page = await open(ctx, hash);
+        await page.locator(`[data-machine-part="${part}"][aria-current="page"]`).waitFor({ timeout: 10000 }).catch(() => {});
+        const m = await page.evaluate(() => {
+          const row = document.querySelector('nav.kit-tabs');
+          const box = row?.getBoundingClientRect();
+          const tabs = [...(row?.querySelectorAll('[data-machine-part]') ?? [])].map((a) => { const r = a.getBoundingClientRect(); return { id: a.getAttribute('data-machine-part'), w: r.width, h: r.height, l: r.left, r: r.right, on: a.getAttribute('aria-current') === 'page' }; });
+          return { tabs, left: box?.left ?? 0, right: box?.right ?? 0, head: !!document.querySelector('[data-machine-head]'), scrolls: row ? row.scrollWidth > row.clientWidth + 1 : false,
+            fade: !!row?.hasAttribute('data-fade-end') || !!row?.hasAttribute('data-fade-start'), wide: document.documentElement.scrollWidth > innerWidth + 0.5 };
+        });
+        const on = m.tabs.find((x) => x.on);
+        const small = m.tabs.filter((x) => x.w < 43.5 || x.h < 43.5).map((x) => `${x.id} ${Math.round(x.w)}×${Math.round(x.h)}`);
+        check(on?.id === part && on.l >= m.left - 0.5 && on.r <= m.right + 0.5, `${tag} ${hash}: ${part} is the current tab and in sight`);
+        check(m.tabs.map((x) => x.id).join() === 'overview,updates,permissions,settings' && small.length === 0, `${tag} ${hash}: the four tabs, each a finger${small.length ? ` (small: ${small.join(', ')})` : ''}`);
+        check(m.head && (!m.scrolls || m.fade) && !m.wide, `${tag} ${hash}: its state is over the tabs, a row that scrolls fades, nothing scrolls sideways`);
+        if (shots) await page.screenshot({ path: join(shots, `phone-machine-${part}-${w}-tr-${scheme}.png`) });
+        await page.close();
+      }
       await ctx.close();
     }
   }

@@ -7,6 +7,8 @@
 /** The parts of one machine's details, each a tab of the Machines place; the old Manage page shows them all. */
 export type MachinePart = 'overview' | 'updates' | 'permissions' | 'settings';
 export const MACHINE_PARTS: readonly MachinePart[] = ['overview', 'updates', 'permissions', 'settings'];
+/** Each part's tab word (its Fluent key), the same in the window's Machines place and on the phone's Machines page. */
+export const MACHINE_PART_KEYS: Record<MachinePart, string> = { overview: 'machine-tab-overview', updates: 'machine-tab-updates', permissions: 'machine-tab-permissions', settings: 'machine-tab-settings' };
 /** All machines' tabs: Health first; each is the place's item alone. */
 export type AllMachinesTab = 'health' | 'plans' | 'map';
 export const ALL_MACHINES_TABS: readonly AllMachinesTab[] = ['health', 'plans', 'map'];

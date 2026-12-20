@@ -1690,6 +1690,8 @@
   .machine-management--part { grid-template-columns: minmax(0, 48rem); }
   .machine-section-title { @apply m-0 flex items-center gap-2 font-semibold text-ink normal-case tracking-normal; font-size: var(--text-strong); }
   .machine-card__head { @apply flex min-w-0 items-start gap-3; }
+  /* S7c (t-11055): a machine's page on the phone says what the card's head said (system, Hub or Standby, online), over its tabs. */
+  .machine-page-head { @apply flex min-w-0 flex-wrap items-center gap-2; }
   .machine-card__name { @apply font-semibold text-ink; font-size: var(--text-title); }
   .machine-card__foot { @apply flex flex-wrap items-start gap-2 border-t border-line pt-3; }
   .machine-card__foot--away { @apply items-center; }

@@ -100,7 +100,11 @@ pinch zoom stays on.
      - **Team** opens the window's Team page with the same permissions, and **Tasks** takes you back to the columns (t-9589).
    - **Team chat** (`#/messages`). Its list of folders is the
      place itself; a folder or a message goes back to it.
-   - **Machines** (`#/machines`), the window's Machines page with the bar under it in place of Back.
+   - **Machines** (`#/machines`), the window's Machines page with the bar under it in place of Back. A machine opened there
+     (`#/machines/<id>`) has the window's tabs (ADR-0024 Amendment C, S7c): Overview, Updates, Permissions and Settings last, one row
+     that scrolls sideways, each a finger and the window's address (`#/machines/<id>/<part>`), so a link from the window opens the
+     same part. Over the tabs it says its system, Hub or Standby, and online or not; its name is the page's title, and Back is All
+     machines.
    - No count shows at 0.
 
    **More** (`#/more`, t-4421, the frame `phoneMore`) is no longer a tab. It is the ⋯ in the header of every place of the bar (Home,

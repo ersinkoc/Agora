@@ -3,6 +3,7 @@ import type { PaletteItem } from '../components/CommandPalette';
 import type { AgentTileModel } from '../model';
 import { visible } from './hidden';
 import { foldProjectId } from '../terminal/typingGrant';
+import { MACHINE_PARTS, type MachinePart } from '../shell/machineItem';
 
 // The route of the machines page, and of one machine on it.
 export const machinesHash = (id?: string) => (id ? `#/machines/${encodeURIComponent(id)}` : '#/machines');
@@ -12,6 +13,13 @@ export const isSettingsHash = (hash: string) => ['#/device', '#/settings'].some(
 export const settingsSectionOf = (hash: string): string | undefined => (isSettingsHash(hash) ? hash.split('/')[2] || undefined : undefined);
 // The machine is the first part only: the shell (S3) writes `#/machines/<machine>/<tab>`, and `#/machines/plans` or `/map` for All
 // machines' tabs, which the phone's Machines page opens on the machine, or on its list.
+// S7c (t-11055): the part of a machine the address names (`#/machines/<machine>/<part>`), Overview when none or an unknown one.
+export const machinePartOfHash = (hash: string): MachinePart => {
+  const part = hash.startsWith('#/machines/') ? hash.slice('#/machines/'.length).split('/')[1] : undefined;
+  return (MACHINE_PARTS as readonly (string | undefined)[]).includes(part) ? part as MachinePart : 'overview';
+};
+/** A machine's part, written as the window writes it (`addressOfPlace`), so a link works in both. */
+export const machinePartHash = (id: string, part: MachinePart): string => `${machinesHash(id)}${part === 'overview' ? '' : `/${part}`}`;
 export const machineOfHash = (hash: string): string | undefined => (hash.startsWith('#/machines/') ? decodeHash(hash.slice('#/machines/'.length).split('/')[0] ?? '') || undefined : undefined);
 
 // The projects the fleet has agents in, once each, by name.
