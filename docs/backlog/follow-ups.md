@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **`AgentSnapshot.model`'s comment in `schema/agora/v1/client.proto` still lists ADR-0123's old order** (t-12073, 2026-12-20). The
+  model reported since the start now comes before the launch setting `model` (ADR-0123 Amendment A). The field's shape and meaning
+  are unchanged, so only the comment is stale. It waits for the next schema edit with the maintainer's OK. Also left from t-12073:
+  one recent WrongStack session file on blackview names two models in its `llm_response` lines. Whether that is a switch or a helper
+  writing into the same file was not checked (content was not read). If it is a helper, the chip would show its model while it works.
+
 - **A detached WrongStack helper used by just one agent can keep running after stop** (t-11976, Linux). After
   `agora agent stop`, a populated `agora-agent-…` scope can remain indefinitely for `wrongstack` or `wrongstack-acp`.
   Both skip the final scope cleanup to preserve helpers serving other clients. Give shared helpers independent ownership

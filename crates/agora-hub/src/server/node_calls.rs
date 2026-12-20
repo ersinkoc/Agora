@@ -1104,15 +1104,16 @@ pub(super) fn launch_setting<'a>(a: &'a crate::projection::AgentView, id: &str) 
         .map_or("", |(_, v)| v.as_str())
 }
 
-/// ADR-0123: the model the agent runs on, from the first that is known: its adapter's current model, the launch setting `model`, the
-/// model it last reported with its usage.
+/// ADR-0123: the model the agent runs on, from the first that is known: its adapter's current model, the model it last reported with
+/// its usage since its start, the launch setting `model` (Amendment A, t-12073: a switch made inside the session, Claude Code's
+/// `/model`, shows once the agent reports it; the launch setting is the model until then).
 pub(super) fn agent_model(a: &crate::projection::AgentView) -> String {
     let current = a
         .session
         .options
         .as_ref()
         .map_or("", |o| o.current_model.as_str());
-    [current, launch_setting(a, "model"), a.model.as_str()]
+    [current, a.model.as_str(), launch_setting(a, "model")]
         .into_iter()
         .find(|m| !m.is_empty())
         .unwrap_or_default()

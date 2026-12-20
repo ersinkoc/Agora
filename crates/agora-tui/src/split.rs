@@ -424,7 +424,9 @@ pub(crate) fn model_and_effort(a: &AgentSnapshot) -> (String, String) {
             .to_string()
     };
     (
-        first([&current, setting("model"), &a.model]),
+        // ADR-0123 Amendment A (t-12073): the snapshot's model (the hub puts what the agent reported since its start before its
+        // launch setting) before the launch setting, so a switch made inside the session shows.
+        first([&current, &a.model, setting("model")]),
         first([&effort, &a.effort, setting("effort")]),
     )
 }
@@ -497,7 +499,8 @@ fn model_chip(a: &AgentSnapshot, t: Text<'_>) -> Option<String> {
 }
 
 /// The details lines for what an agent runs on: its provider, its model and effort ("model not known" when no source has one) and the
-/// launch settings other than those two.
+/// launch settings other than those two. A launch `model` that is not the one shown (switched inside the session, ADR-0123 Amendment
+/// A) is listed with the others, as what it was started with.
 fn model_lines(a: &AgentSnapshot, t: Text<'_>) -> Vec<String> {
     let mut lines = Vec::new();
     let (model, _) = model_and_effort(a);
@@ -519,7 +522,10 @@ fn model_lines(a: &AgentSnapshot, t: Text<'_>) -> Vec<String> {
     let others: Vec<String> = a
         .launch_settings
         .iter()
-        .filter(|s| !matches!(s.id.as_str(), "model" | "effort" | "provider" | ""))
+        .filter(|s| {
+            !matches!(s.id.as_str(), "effort" | "provider" | "")
+                && !(s.id == "model" && s.value == model)
+        })
         .map(|s| plain(&format!("{} {}", s.id, s.value)))
         .collect();
     if !others.is_empty() {
@@ -1864,8 +1870,25 @@ mod tests {
         );
         assert!(lines(&s).contains(&"tui-agent-provider provider=anthropic".to_string()));
 
-        // A launch setting comes before it, and the effort from its own setting; the other settings are listed.
+        // ADR-0123 Amendment A (t-12073): a launch setting is the model only while the snapshot has none (the hub's snapshot model
+        // puts what the agent reported since its start before its launch setting), and the effort from its own setting; the other
+        // settings are listed.
         set(&mut s, &|a| {
+            a.launch_settings = vec![LaunchSetting {
+                id: "model".into(),
+                value: "opus".into(),
+            }];
+        });
+        assert_eq!(
+            row(&s),
+            format!(" {base}  tui-agent-model model=anthropic/opus")
+        );
+        assert!(
+            lines(&s).contains(&"tui-agent-settings settings=model opus".to_string()),
+            "the details still say the model it was started with"
+        );
+        set(&mut s, &|a| {
+            a.model = String::new();
             a.launch_settings = vec![
                 LaunchSetting {
                     id: "model".into(),

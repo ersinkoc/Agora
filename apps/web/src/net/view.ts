@@ -314,8 +314,8 @@ export function unreadKeysOf(keys: readonly Num[] | null | undefined, max: numbe
 }
 
 // ADR-0123: the model an agent runs on and its reasoning effort, one way for every kind (as the hub's snapshot works them out): the
-// adapter's current model (its name when it lists it), else the launch setting `model`, else the model its usage named; the adapter's
-// thought-level option (its choice's name), else the launch setting `effort`. Empty when not known. Every word is the agent's own.
+// adapter's current model (its name when it lists it), else the model its usage named since the start, else the launch setting `model`
+// (Amendment A); the adapter's thought-level option (its choice's name), else the launch setting `effort`. Empty when not known. Every word is the agent's own.
 /** ADR-0122: the shared items an agent was started with, as the hub or its node said them (at most 32, unnamed ones left out). An
  *  item not given keeps its code only when it reads as one (`[a-z0-9_.]`, at most 64, as the hub keeps it); any other code still says
  *  the item was not given, in the general words. */
@@ -333,7 +333,9 @@ export function modelAndEffort(a: Pick<AgentV, 'session' | 'launchSettings' | 'u
   const current = s?.currentModel ? (s.models.find((m) => m.id === s.currentModel)?.name || s.currentModel) : '';
   const level = s?.config?.find((o) => o.category === 'thought_level' && o.current);
   const effort = level ? (level.choices.find((c) => c.id === level.current)?.name || level.current) : '';
-  return { model: current || setting('model') || a.usageModel || '', effort: effort || setting('effort') };
+  // ADR-0123 Amendment A (t-12073): what it reported since its start before its launch setting, so a switch made inside the session
+  // (Claude Code's /model) shows; the launch setting is the model until the first report.
+  return { model: current || a.usageModel || setting('model') || '', effort: effort || setting('effort') };
 }
 export interface InterruptedV { resumable: boolean; atMs: number; folder: string; stillRunning?: boolean }
 
@@ -1179,6 +1181,8 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         ...confinementFields(b.confinement, b.confinementOnRestart),
         ...accountField(b.accountId),
         ...(session ? { session } : {}),
+        // ADR-0123 Amendment A: the model it reported is kept with the same process, as the hub keeps it.
+        ...(kept?.usageModel ? { usageModel: kept.usageModel } : {}),
         ...(b.launchSettings?.length ? { launchSettings: b.launchSettings.slice(0, 8).map((s: { id?: string | null; value?: string | null }) => ({ id: s.id ?? '', value: s.value ?? '' })) } : {}),
         ...(b.sharedItems?.length ? { sharedItems: sharedItemsOfStart(b.sharedItems) } : {}),
         // ADR-0155: the first run never changes for the agent; a start that does not say it keeps it only when it re-states the same process.
@@ -1265,7 +1269,9 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       const a = v.agents.get(q(e.agentUsageReported.agentId));
       if (a) {
         a.tokens += num(e.agentUsageReported.inputTokens) + num(e.agentUsageReported.outputTokens); addUsage(a, e.agentUsageReported);
-        if (e.agentUsageReported.model) a.usageModel = e.agentUsageReported.model;
+        // Only a report that counted tokens names the model (a "<synthetic>" line of no tokens never does), as the hub does.
+        const used = num(e.agentUsageReported.inputTokens) + num(e.agentUsageReported.outputTokens) > 0;
+        if (e.agentUsageReported.model && used) a.usageModel = e.agentUsageReported.model;
       }
       break;
     }

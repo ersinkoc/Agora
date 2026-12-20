@@ -409,7 +409,8 @@ pub struct AgentView {
     pub exit_code: Option<i32>,
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// The model the agent last reported; empty until it reports one.
+    /// The model the agent last reported with usage that counted tokens; empty until it reports one. A new start begins again from
+    /// empty; the same process said again keeps it.
     pub model: String,
     /// ADR-0053: the owner had the hub forget this closed agent. It is no longer listed to clients; its tokens and cost still count.
     pub forgotten: bool,
@@ -2512,7 +2513,11 @@ impl View {
                 if let Some(a) = self.agents.get_mut(&q(&e.agent_id)) {
                     a.input_tokens = a.input_tokens.saturating_add(e.input_tokens);
                     a.output_tokens = a.output_tokens.saturating_add(e.output_tokens);
-                    if !e.model.is_empty() {
+                    // ADR-0123 Amendment A: only a report that counted tokens names the model, so a placeholder line of no use
+                    // (Claude Code writes "<synthetic>" with no tokens for an API error) never stands for the model it runs on. A
+                    // fully cached turn still counts: the file reader adds cached prompt tokens to the input (`cache_read`,
+                    // `cache_write`).
+                    if !e.model.is_empty() && (e.input_tokens > 0 || e.output_tokens > 0) {
                         a.model.clone_from(&e.model);
                     }
                     let s = &mut a.session;
@@ -3870,10 +3875,102 @@ pub(crate) mod tests {
             Body::AgentUsageReported(AgentUsageReported {
                 agent_id: "b".into(),
                 model: "gpt-6".into(),
+                output_tokens: 1,
                 ..Default::default()
             }),
         ));
         assert_eq!(shown(&v, "n1/b").0, "gpt-6");
+    }
+
+    /// ADR-0123 Amendment A (t-12073): the model an agent reported with its usage since its start wins over the model it was launched
+    /// with, so a switch made inside the session (Claude Code's `/model`) shows. The launch setting is the model until the first report,
+    /// and the adapter's own current model still comes first. A new start begins again from the launch setting; the same process said
+    /// again keeps what it reported.
+    #[test]
+    fn a_model_reported_after_the_start_wins_over_the_launch_setting() {
+        use agora_protocol::v1;
+        let mut v = View::default();
+        let launched_with = |model: &str, same_process: bool| {
+            let mut start = started_again("n1", "a", same_process);
+            if let Body::AgentStarted(s) = &mut start {
+                s.launch_settings = vec![v1::LaunchSetting {
+                    id: "model".into(),
+                    value: model.into(),
+                }];
+            }
+            start
+        };
+        let model = |v: &View| {
+            crate::server::snapshot_of(v, 0)
+                .agents
+                .iter()
+                .find(|a| a.agent_id == "n1/a")
+                .map(|a| a.model.clone())
+                .unwrap_or_default()
+        };
+        let usage = |m: &str, output_tokens: u64| {
+            Body::AgentUsageReported(AgentUsageReported {
+                agent_id: "a".into(),
+                model: m.into(),
+                input_tokens: 3,
+                output_tokens,
+                ..Default::default()
+            })
+        };
+        v.apply(&ev("n1", 1, launched_with("opus", false)));
+        assert_eq!(
+            model(&v),
+            "opus",
+            "the launch setting until the first report"
+        );
+        v.apply(&ev("n1", 2, usage("claude-fable-5-2", 9)));
+        assert_eq!(
+            model(&v),
+            "claude-fable-5-2",
+            "a switch inside the session shows"
+        );
+        v.apply(&ev("n1", 3, usage("", 9)));
+        assert_eq!(
+            model(&v),
+            "claude-fable-5-2",
+            "a report without a model keeps the last one"
+        );
+        let mut placeholder = usage("<synthetic>", 0);
+        if let Body::AgentUsageReported(u) = &mut placeholder {
+            u.input_tokens = 0;
+        }
+        v.apply(&ev("n1", 3, placeholder));
+        assert_eq!(
+            model(&v),
+            "claude-fable-5-2",
+            "a report that counted no tokens names no model"
+        );
+        v.apply(&ev("n1", 4, launched_with("opus", true)));
+        assert_eq!(
+            model(&v),
+            "claude-fable-5-2",
+            "the same process said again keeps it"
+        );
+        v.apply(&ev(
+            "n1",
+            5,
+            Body::AgentSessionOptions(v1::AgentSessionOptions {
+                agent_id: "a".into(),
+                current_model: "claude-opus-5".into(),
+                ..Default::default()
+            }),
+        ));
+        assert_eq!(
+            model(&v),
+            "claude-opus-5",
+            "the adapter's own current model first"
+        );
+        v.apply(&ev("n1", 6, launched_with("opus", false)));
+        assert_eq!(
+            model(&v),
+            "opus",
+            "a new start begins again from its launch setting"
+        );
     }
 
     fn options_of(id: &str, mode: &str) -> Body {

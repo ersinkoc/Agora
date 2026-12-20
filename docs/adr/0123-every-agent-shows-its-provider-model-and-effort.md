@@ -31,6 +31,7 @@ Origin: the maintainer's orchestration request of 2026-11-27 ("every agent's pro
 3. **The model and the effort, one way for every kind.** `AgentSnapshot` gains:
    - `model`: the model the agent runs on, from the first that is known: the adapter's current model, the launch setting `model`, or
      the model the agent last reported with its usage (mapped through `model_map` to `provider/model` when the manifest maps it);
+     Amendment A changes this order: the model reported since the start comes before the launch setting;
    - `effort`: the adapter's THOUGHT_LEVEL option's current value, else the launch setting `effort`; empty when neither is known;
    - `config`: the last `AgentSessionConfig` options with their current values (so a late window has them).
    The hub fills them in its projection from events it already receives (plus decision 2's field), so no new event is needed.
@@ -75,7 +76,7 @@ Origin: the maintainer's orchestration request of 2026-11-27 ("every agent's pro
 2. Node and hub: done. The manifest's top-level `provider` (validated; `claude-code` anthropic, `codex` openai, `antigravity-acp`
    google), `KindInfo.provider` → `AgentKind.provider`; `LaunchChoice.settings` (what `choose` applied) → `AgentStarted.launch_settings`,
    kept in the ledger and restored at a take-up (`set_kept_launch`); the hub's projection keeps them, and `snapshot_of` fills
-   `model` (adapter current model, launch setting, usage model), `effort` (THOUGHT_LEVEL current, launch setting) and `config`
+   `model` (adapter current model, usage model, launch setting: Amendment A), `effort` (THOUGHT_LEVEL current, launch setting) and `config`
    (at most 16). The manifest key is top-level `provider`, not `[agent] provider` (manifests have no `[agent]` table).
 3. Window: done. `net/view.ts` `modelAndEffort` works out the same model and effort from what the window
    was told (a start's launch settings, its usage, its adapter's options and config, or the snapshot), and `providerOf` the provider:
@@ -92,3 +93,27 @@ Origin: the maintainer's orchestration request of 2026-11-27 ("every agent's pro
    id when it has no words), "Model: ..." or "Model not known" (decision 5: nothing is read from the screen) and the other launch
    settings. The provider is the part of a `provider/model` id before the slash only: the terminal client does not ask a machine for the
    kind's own `provider` (the window does), so a model id with no prefix shows no provider line here.
+
+## Amendment A: a model switched inside the session shows (2026-12-20, t-12073)
+
+The maintainer, 2026-12-20: "model değiştirmişim ama eski model adı yazıyor, güncel tutmuyor mu" (I switched the model, but it still
+shows the old model's name; doesn't it keep it current?). He had switched Claude Code's model with `/model` inside a running agent.
+Decision 3 put the launch setting `model` before the model the agent reports with its usage, so the model it was launched with hid
+the switch, even though its usage lines already named the new model (`message.model`).
+
+1. **The order changes.** `model` is the first that is known of: the adapter's current model, the model the agent last reported with
+   its usage since its start, the launch setting `model`. The launch setting is the model until the first report. The hub's snapshot
+   (`agent_model`), the window (`modelAndEffort`) and the terminal client (`model_and_effort`, which takes the snapshot's `model`
+   before the launch setting) all use this order.
+2. **Only a report that counted tokens names the model.** A usage report with no input or output tokens leaves the model as it was.
+   Claude Code writes an assistant line with the model `<synthetic>` and no tokens for an API error. Under the new order, such a line
+   would otherwise stand for the model the agent runs on. The Usage report's estimate prices an agent's tokens by that same model
+   (`Hub::usage_report`), so a `<synthetic>` line also no longer leaves an agent without an estimate until its next real line.
+3. **What it was started with stays visible.** The launch setting stays in `AgentSnapshot.launch_settings`. The window's session
+   bar still says "Started with". The terminal client's details list a launch `model` with the other settings when it is not the
+   model shown.
+4. **Start and take-up.** A new start begins again from its launch setting: the hub clears the reported model, and the window
+   starts a new record. The same process said again (`same_process`, ADR-0104) keeps the model it reported, in the hub and in the window.
+5. No schema change. `AgentSnapshot.model` keeps its shape and its meaning ("the model the agent runs on"). The comment in
+   `schema/agora/v1/client.proto` that lists the old order is left for a schema edit with the maintainer's OK.
+

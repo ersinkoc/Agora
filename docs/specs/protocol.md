@@ -1165,8 +1165,8 @@ All additions; nothing published changed.
   applied them (at most 8, values at most 64 bytes), re-stated by a resume. `LaunchSetting` is defined in `common.proto` (it was in
   `commands.proto`; same name and wire).
 - `AgentSnapshot.model` (49), `effort` (50), `config` (51, the last `AgentSessionConfig` options, at most 16) and `launch_settings`
-  (52), filled by the hub's projection: `model` is the adapter's current model, else the launch setting `model`, else the model last
-  reported with usage; `effort` is the THOUGHT_LEVEL option's current value, else the launch setting `effort`. The node fills
+  (52), filled by the hub's projection: `model` is the adapter's current model, else the model last reported with usage that counted
+  tokens since the start, else the launch setting `model` (ADR-0123 Amendment A); `effort` is the THOUGHT_LEVEL option's current value, else the launch setting `effort`. The node fills
   `provider` from the manifest and `launch_settings` from the start (kept in its ledger for a take-up); the hub fills the snapshot.
 - `AgentStarted.confinement` (37) and `confinement_on_restart` (38), `AgentSnapshot.confinement` (54) and `confinement_on_restart` (55)
   (t-577, ADR-0047): how the run is confined (`off`, `worktree`, `worktree-offline`; empty when not known: an older node, or a run

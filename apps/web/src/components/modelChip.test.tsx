@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 describe('model and effort', () => {
-  it('come from the adapter first, then the launch settings, then the usage', () => {
+  it('come from the adapter first, then the usage reported since the start, then the launch settings', () => {
     const settings = [{ id: 'model', value: 'opus' }, { id: 'effort', value: 'high' }];
     expect(modelAndEffort({ launchSettings: settings })).toEqual({ model: 'opus', effort: 'high' });
     expect(modelAndEffort({ usageModel: 'gpt-6' })).toEqual({ model: 'gpt-6', effort: '' });
@@ -42,11 +42,31 @@ describe('model and effort', () => {
     expect(modelAndEffort({})).toEqual({ model: '', effort: '' });
   });
 
+  // ADR-0123 Amendment A (t-12073, the maintainer: "model değiştirmişim ama eski model adı yazıyor"): a model switched inside the session
+  // (Claude Code's /model) shows once the agent reports it; the launch setting is the model until then.
+  it('follow a model switched inside the session over the one it was launched with', () => {
+    expect(modelAndEffort({ launchSettings: [{ id: 'model', value: 'opus' }], usageModel: 'claude-fable-5-2' }).model).toBe('claude-fable-5-2');
+    const v = emptyView();
+    const start = (sameProcess: boolean) => ({ producerId: 'mac', body: 'agentStarted', agentStarted: { agentId: 'agent-1', nodeId: 'mac', kind: 'claude-code', sameProcess, launchSettings: [{ id: 'model', value: 'opus' }] } } as never);
+    const model = () => tiles(v).find((x) => x.id === 'mac/agent-1')!.model;
+    applyEvent(v, 1, start(false));
+    expect(model()).toBe('opus');
+    applyEvent(v, 2, { producerId: 'mac', body: 'agentUsageReported', agentUsageReported: { agentId: 'agent-1', model: 'claude-fable-5-2', outputTokens: 9 } } as never);
+    expect(model()).toBe('claude-fable-5-2');
+    // A report that counted no tokens (Claude Code's "<synthetic>" line of an API error) names no model.
+    applyEvent(v, 2, { producerId: 'mac', body: 'agentUsageReported', agentUsageReported: { agentId: 'agent-1', model: '<synthetic>' } } as never);
+    expect(model()).toBe('claude-fable-5-2');
+    applyEvent(v, 3, start(true));
+    expect(model()).toBe('claude-fable-5-2');
+    applyEvent(v, 4, start(false));
+    expect(model()).toBe('opus');
+  });
+
   it('reach the tile from a start, from usage and from a snapshot', () => {
     const v = emptyView();
     applyEvent(v, 1, { producerId: 'mac', body: 'agentStarted', agentStarted: { agentId: 'agent-1', nodeId: 'mac', kind: 'claude-code', launchSettings: [{ id: 'model', value: 'opus' }, { id: 'effort', value: 'high' }] } } as never);
     applyEvent(v, 2, { producerId: 'mac', body: 'agentStarted', agentStarted: { agentId: 'agent-2', nodeId: 'mac', kind: 'codex' } } as never);
-    applyEvent(v, 3, { producerId: 'mac', body: 'agentUsageReported', agentUsageReported: { agentId: 'agent-2', model: 'gpt-6' } } as never);
+    applyEvent(v, 3, { producerId: 'mac', body: 'agentUsageReported', agentUsageReported: { agentId: 'agent-2', model: 'gpt-6', inputTokens: 1 } } as never);
     const shown = (id: string) => { const a = tiles(v).find((x) => x.id === id)!; return [a.model, a.effort]; };
     expect(shown('mac/agent-1')).toEqual(['opus', 'high']);
     expect(shown('mac/agent-2')).toEqual(['gpt-6', '']);
