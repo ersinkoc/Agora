@@ -207,7 +207,9 @@ in place) or with a queued prompt (`push_queued_with`); `transcript.rs` writes t
 `seeded_entry` bounds them on reading back (`attachments::TYPES`, held to what the sniffer decides by a test); threat model T164.
 Other windows see them as soon as the adapter has taken the prompt, not at the end of the turn: the ACP bridge answers `session/prompt` once it
 has passed the prompt on, and the node waits for any adapter at most its 10 s (a prompt given without an answer names them then); the
-sender's own window can draw its copies at once.
+sender's own window can draw its copies at once. Window step: the bubble draws them (`docs/ux/image-paste.md` section 5a): the sending window's
+own thumbnails by upload id (`net/sentImages.ts`, memory only), a tile with the type and size anywhere else; `chatLine` holds an entry to the
+same bounds as the node.
 
 **Build order.** (1) Schema: `ChatEntry.attachments = 22`, `ChatAttachment`, golden fixtures (the generated one, a named entry with
 attachments, and a check that the published `ChatEntry` fixture re-encodes byte-identical), `docs/specs/protocol.md`; agent-249 reads it.

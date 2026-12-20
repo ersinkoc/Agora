@@ -3330,6 +3330,12 @@ chat-older = Load earlier messages
 chat-older-loading = Loading earlier messages…
 chat-older-failed = Could not load earlier messages. Try again
 chat-you = You
+chat-images = { $count ->
+    [one] 1 image sent with this message
+   *[other] { $count } images sent with this message
+}
+chat-image = { $kind } image, { $size }
+chat-image-type = { $kind } image
 chat-agent = Agent
 chat-copy-reply = Copy reply
 chat-copy-message = Copy message

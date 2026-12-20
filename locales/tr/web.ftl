@@ -3194,6 +3194,12 @@ chat-older = Önceki mesajları yükle
 chat-older-loading = Önceki mesajlar yükleniyor…
 chat-older-failed = Önceki mesajlar yüklenemedi. Yeniden dene
 chat-you = Siz
+chat-images = { $count ->
+    [one] Bu iletiyle gönderilen 1 görsel
+   *[other] Bu iletiyle gönderilen { $count } görsel
+}
+chat-image = { $kind } görseli, { $size }
+chat-image-type = { $kind } görseli
 chat-agent = Ajan
 chat-copy-reply = Yanıtı kopyala
 chat-copy-message = Mesajı kopyala

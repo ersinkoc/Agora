@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage } from '../i18n';
 import type { ChatLine } from '../net/chat';
 import { runningCall, ToolSteps, UserText, WorkingLine } from './ChatEntry';
+import { forgetSent, idHex, rememberSent } from '../net/sentImages';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -41,6 +42,27 @@ describe('your message (F8)', () => {
     expect(waiting.querySelector('[data-user-foot]')?.firstElementChild?.getAttribute('aria-label')).toBe('Copy message');
     const dropped = dom(renderToStaticMarkup(<UserText line={line(3, 'next')} state="not-sent" />));
     expect(dropped.querySelector('[data-user-foot] .ide-chip')?.textContent).toBe('Not sent');
+  });
+
+  // ADR-0199 Amendment A (docs/ux/image-paste.md section 5a).
+  it('shows the images it carried above its words: this window\'s thumbnail, or a tile with the size and the type in its name', () => {
+    const mine = Uint8Array.from({ length: 16 }, (_, i) => i);
+    rememberSent(mine, { name: 'plan.png', thumb: 'data:image/jpeg;base64,AA' });
+    const images = [{ id: idHex(mine), mime: 'image/png' as const, size: 245_760 }, { id: 'ff'.repeat(16), mime: 'image/jpeg' as const, size: 1_572_864 }];
+    const host = dom(renderToStaticMarkup(<UserText line={line(4, 'look', { images })} />));
+    const list = host.querySelector('[data-role="user"] [data-chat-images]') as HTMLElement;
+    expect(list.getAttribute('aria-label')).toBe('2 images sent with this message');
+    expect(list.nextElementSibling?.textContent).toBe('You: look');
+    const [thumb, tile] = [...list.querySelectorAll('[data-chat-image]')];
+    expect(thumb?.getAttribute('data-chat-image')).toBe('thumb');
+    expect(thumb?.getAttribute('title')).toBe('plan.png');
+    expect(thumb?.querySelector('img')?.getAttribute('alt')).toBe('PNG image, 240 KB');
+    expect(tile?.getAttribute('data-chat-image')).toBe('tile');
+    expect(tile?.querySelector('[role=img]')?.getAttribute('aria-label')).toBe('JPEG image, 1.5 MB');
+    expect(tile?.textContent).toBe('1.5 MB');
+    // Copy copies the words only, and a message with no images draws no list.
+    expect(dom(renderToStaticMarkup(<UserText line={line(5, 'go')} />)).querySelector('[data-chat-images]')).toBeNull();
+    forgetSent();
   });
 });
 

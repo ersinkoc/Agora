@@ -2,7 +2,9 @@ import { writeClipboardText } from '../net/clipboard';
 import { TaskRefText } from './TaskRef';
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { getLanguage, t } from '../i18n';
-import type { CallStatus, ChatLine } from '../net/chat';
+import type { CallStatus, ChatImageLine, ChatImageType, ChatLine } from '../net/chat';
+import { sentImage } from '../net/sentImages';
+import { bytesLabel } from '../net/view';
 import { parseHunks } from '../net/diff';
 import { blocks, inlines, type Block, type Inline } from '../net/markdown';
 import { titleSays, toolView, type ToolAction } from '../net/tool';
@@ -178,6 +180,7 @@ export const UserText = memo(function UserText({ line, state }: { line: ChatLine
   return (
     <div className="group/msg ms-auto flex max-w-[88%] flex-col items-end gap-1 max-md:max-w-full" data-user-message>
       <div className={`max-w-full rounded-l rounded-ee-xs border border-personentry-line bg-personentry text-personentry-ink px-3.5 py-2.5 ${state ? 'border-dashed opacity-80' : ''}`} title={fullStamp(line.atMs)} data-role="user" data-queued={state}>
+        {line.images && <SentImages images={line.images} />}
         <div className="break-words whitespace-pre-wrap"><span className="sr-only">{t('chat-you')}: </span>{visible(line.text)}</div>
       </div>
       {/* Copy leads, so the time ends where the bubble ends while Copy is hidden (with a mouse, until hover). */}
@@ -189,6 +192,29 @@ export const UserText = memo(function UserText({ line, state }: { line: ChatLine
     </div>
   );
 });
+
+// ADR-0199 Amendment A (docs/ux/image-paste.md section 5a): the images a person's message carried, above its words. This window's own
+// upload shows its thumbnail (net/sentImages.ts); any other (another window, a reload, an older message) is a tile with its size, and its
+// type in its name. Nothing here reads an image from anywhere: an id names nothing that can be fetched.
+const IMAGE_TYPE: Record<ChatImageType, string> = { 'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/gif': 'GIF', 'image/webp': 'WebP' };
+function SentImages({ images }: { images: readonly ChatImageLine[] }) {
+  return (
+    <ul className="chat-images" aria-label={t('chat-images', { count: images.length })} data-chat-images>
+      {images.map((image, i) => {
+        const held = sentImage(image.id);
+        const size = bytesLabel(image.size);
+        const words = size ? t('chat-image', { kind: IMAGE_TYPE[image.mime], size }) : t('chat-image-type', { kind: IMAGE_TYPE[image.mime] });
+        return (
+          <li key={`${i}-${image.id}`} className="chat-images__item" title={held?.name ? visible(held.name) : words} data-chat-image={held?.thumb ? 'thumb' : 'tile'}>
+            {held?.thumb
+              ? <img src={held.thumb} alt={words} className="chat-images__thumb" draggable={false} />
+              : <span className="chat-images__tile" role="img" aria-label={words}><Icon name="image" className="size-4 flex-none" />{size && <span aria-hidden className="tabular-nums">{size}</span>}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 // An agent's turn: its avatar (the kit's agent avatar, in the agent's own colour, as on its tile and rows), its name, the model it runs and when
 // it began, and everything it said and did beside them.

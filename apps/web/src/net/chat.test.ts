@@ -5,6 +5,32 @@ import { setLanguage, t } from '../i18n';
 
 const line = (id: number): ChatLine => ({ id, atMs: 0, role: 'agent', kind: 'text', text: `m${id}`, path: '' });
 
+describe('the images a person sent (ADR-0199 Amendment A)', () => {
+  const att = (first: number, mime: string, size = 245_760) => ({ attachmentId: Uint8Array.from({ length: 16 }, (_, i) => first + i), mime, size });
+  const user = (attachments: object[], over: object = {}) => chatLine(agora.v1.ChatEntry.create({ entryId: 7, role: agora.v1.ChatRole.CHAT_ROLE_USER, text: 'look', attachments, ...over } as never));
+
+  it('reads them as the node named them: hex id, type, size', () => {
+    expect(user([att(0, 'image/png')]).images).toEqual([{ id: '000102030405060708090a0b0c0d0e0f', mime: 'image/png', size: 245_760 }]);
+    expect(user([]).images).toBeUndefined();
+  });
+
+  it('holds them to the node\'s bounds: a 16-byte id, the four types, at most 6, a person\'s text only', () => {
+    const short = { ...att(0, 'image/png'), attachmentId: new Uint8Array(15) };
+    const many = [short, att(16, 'image/svg+xml'), ...Array.from({ length: 7 }, (_, n) => att(n * 16, 'image/gif'))];
+    expect(user(many).images?.map((i) => i.mime)).toEqual(Array(6).fill('image/gif'));
+    expect(user([att(0, 'image/png')], { role: agora.v1.ChatRole.CHAT_ROLE_AGENT }).images).toBeUndefined();
+    expect(user([att(0, 'image/png')], { kind: agora.v1.ChatKind.CHAT_KIND_NOTICE, code: 'x.y' }).images).toBeUndefined();
+  });
+
+  it('takes the version that names them in place of the first, which did not', () => {
+    const first = user([]);
+    const named = user([att(0, 'image/jpeg')]);
+    const merged = mergeLines([first], [named]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.images?.[0]?.mime).toBe('image/jpeg');
+  });
+});
+
 describe('chat lines', () => {
   it('reads an entry', () => {
     const l = chatLine(agora.v1.ChatEntry.create({ entryId: 3, atMs: 9, role: agora.v1.ChatRole.CHAT_ROLE_USER, kind: agora.v1.ChatKind.CHAT_KIND_DIFF, text: '@@', path: 'a.rs' }));

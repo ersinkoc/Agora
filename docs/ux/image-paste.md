@@ -164,8 +164,25 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
   - known gap: a message whose answer was lost after the machine took it (a lost reply, or an adapter that took it without answering in
     time) is still shown as unsent; sending it again uploads its images once more (the old ids are spent) and delivers it a second
     time, as a text message sent again does today.
-- **The conversation:** the sent message is the node's own entry, its text only. Showing its images in the bubble, and "2 images" in
-  another window, needs the node's entry to name them; that is in `docs/backlog/follow-ups.md`.
+- **The conversation:** the sent message is the node's own entry; from ADR-0199 Amendment A it also names the images it carried (section
+  5a).
+
+## 5a. The images in a sent message's bubble (ADR-0199 Amendment A, built)
+
+- **Where:** in the person's bubble, above its words, a row of the composer's 56 px squares (`chat-images` in `design/app.css`), wrapping
+  and kept to the bubble's end; no remove button. The node names them (upload id, the type it decided, the stored size) only once the agent
+  took the message, so a refused message never shows any, and a message's images appear when the agent takes it, never at the end of its
+  turn. The window holds the entry to the node's own bounds: at most 6, each a 16-byte id and one of the four types, and only on a person's
+  text entry (`chatLine` in `net/chat.ts`).
+- **The picture:** only the window that sent the message has it: the composer's thumbnail, remembered by upload id when the image is uploaded
+  (`net/sentImages.ts`, memory only, the last 60). Its name is the file's (the title) and its words say the type and size ("PNG image,
+  240 KB"). Nothing is ever fetched by id: an id names nothing that can be read.
+- **Elsewhere** (another window, a phone, a reload, an image the browser could not draw): a tile in the same square, an image icon and the
+  size, its name "PNG image, 240 KB". The list is named "2 images sent with this message".
+- **Copy** copies the words only. A message of images with no words stays out (a capability first: older windows would draw an empty
+  bubble), so Send still waits for words.
+- **Tests:** `net/chat.test.ts`, `net/sentImages.test.ts`, `components/chatLog.test.tsx`, `components/composerImages.test.tsx`; e2e
+  `scripts/e2e-image-paste.mjs` I12 (a GIF tile, a PNG thumbnail, tiles only after a reload).
 - **Drawn again:** the composer's unsent words and waiting images stay, per agent, for the window's connection when it is drawn again:
   the window crossing the phone width, or another agent opened and this one again (t-11898). Another agent's composer starts empty.
   Nothing being sent is kept, and an image already uploaded keeps its id for the same agent. The window holds at most 6 images (each at

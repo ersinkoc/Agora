@@ -19,11 +19,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   runs, each time green on a plain rerun; changes that touch no UI). The diff is the Agents list grouped by project: from the third group
   down every row sits a few pixels lower, as if one row above had not finished drawing (a late font, a sparkline or a badge). Find what
   arrives late in that baseline and wait for it, or keep its height fixed.
-- **A chat message's images are not shown in the conversation** (t-11708 step 2b, 2026-12-20). The composer sends the images with the
-  message, but the node's chat entry holds the text only: the person's bubble shows no thumbnails, another window cannot say "2 images",
-  and a message of images with no words would be an empty bubble (so Send waits for words). The entry names its attachments from ADR-0199
-  Amendment A (the maintainer's yes, 2026-12-20; schema and node steps built); its window step follows, and removes this row. A message of
-  images without words stays out of that amendment: it needs a capability, since older clients draw an empty user entry.
+- **A chat message of images with no words cannot be sent** (ADR-0199 Amendment A, 2026-12-20). The bubble now shows a message's images
+  (`docs/ux/image-paste.md` section 5a), but Send still waits for words: an entry with images and no text would be an empty bubble in a
+  window older than the amendment. Sending one needs a capability the window checks first, so older windows never get such an entry.
 - **Should the hub limit command bytes per window over time?** (decision, ADR-0199, t-11788, 2026-12-20). A frame carries up to
   1 MiB. The hub limits outstanding commands to 256 per window and queued commands to 1,024 per node. These counts do not bound
   the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Decide on a byte budget that keeps

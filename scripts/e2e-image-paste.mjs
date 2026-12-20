@@ -17,6 +17,8 @@
 //   I10 (local Linux, t-11900) a scripted fake reads the quoted path. Check permissions, bytes, the 32 MiB cap and cleanup on exit.
 //   I11 a photo's metadata never reaches the agent: a JPEG the browser drew, with a camera's EXIF (GPS, orientation 6) and a comment added,
 //       is pasted; the file on the node holds no GPS, no comment and no camera data, keeps the orientation, and its scan byte for byte.
+//   I12 (ADR-0199 Amendment A) the sent message's bubble names its images: this window's thumbnail, or a tile with the size; after a
+//       reload, tiles only (the window keeps no picture).
 // No real agent and no account: the agent is `sh` under a kind of its own whose manifest's `[paste]` says `path`, as Claude Code's and
 // Codex's do, so the window's lookup reads it from the node's `agent.kinds` answer. Needs a node that offers agent.attach.v1 (t-11700):
 // I1–I4 say so when it does not.
@@ -368,6 +370,34 @@ try {
     .then(() => page.evaluate(() => (document.querySelector('[role=log]')?.textContent ?? '').match(/image-(ok|missing)/)?.[0]), () => undefined);
   check(answered === 'image-ok', `I8 the agent got the image as an image block with the message (${answered ?? 'no answer'})`);
   check((await page.locator('[data-composer-image]').count()) === 0, 'I8 and the thumbnail went with it');
+  // I12 (ADR-0199 Amendment A, docs/ux/image-paste.md section 5a): the bubble of a message names the images it carried, once the agent took
+  // it. These GIF bytes draw no picture, so even this window shows the tile: its size, and its type in its name.
+  const bubbleImages = (n) => page.locator('[role=log] [data-user-message]').nth(n).locator('[data-chat-image]');
+  const gifTile = await bubbleImages(-1).first().waitFor({ timeout: 10000 }).then(() => true, () => false);
+  check(gifTile && (await bubbleImages(-1).count()) === 1 && (await bubbleImages(-1).first().getAttribute('data-chat-image')) === 'tile'
+    && /^GIF image, \d+ B$/.test((await bubbleImages(-1).first().locator('[role=img]').getAttribute('aria-label')) ?? ''), 'I12 the sent message\'s bubble names its image: a GIF tile with its size');
+  // A picture this window drew shows as its thumbnail. The agent says it is not the image it checks for, which does not matter here: the
+  // node named it because the agent took the message.
+  const [pngChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click('[data-composer-image-add]')]);
+  await pngChooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
+  await page.locator('[data-composer-image] img').waitFor({ timeout: 10000 });
+  await page.fill('form textarea', 'and this one');
+  await page.click('[data-send]');
+  const thumbShown = await page.locator('[role=log] [data-user-message]').last().locator('[data-chat-image="thumb"] img').waitFor({ timeout: 10000 }).then(() => true, () => false);
+  check(thumbShown && (await bubbleImages(-1).first().getAttribute('title')) === 'dot.png'
+    && /^PNG image, \d+ B$/.test((await bubbleImages(-1).first().locator('img').getAttribute('alt')) ?? ''), 'I12 an image this window drew shows as its thumbnail in the bubble, named by its file');
+  if (shots) {
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.screenshot({ path: join(shots, `image-paste-e2e-bubble-${theme}.png`) });
+    }
+  }
+  // Another window (here: this one after a reload) never had the pictures: both messages show tiles, from what the node named.
+  await page.reload();
+  const tilesBack = await page.locator('[role=log] [data-chat-image]').nth(1).waitFor({ timeout: 15000 }).then(() => true, () => false);
+  const kinds = await page.locator('[role=log] [data-chat-image]').evaluateAll((els) => els.map((e) => e.getAttribute('data-chat-image')));
+  check(tilesBack && kinds.length === 2 && kinds.every((k) => k === 'tile'), `I12 after a reload both bubbles show tiles: the window keeps no picture (${kinds.join(',')})`);
   // On a phone the same composer (drawn again at that width): an image waits there too, and its remove button takes it away.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForSelector('[data-composer-image-add]', { timeout: 15000 });

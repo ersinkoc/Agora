@@ -3,6 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { idHex, sentImage } from '../net/sentImages';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ChatSource } from '../net/chat';
@@ -101,6 +102,8 @@ describe("a chat composer's images", () => {
     expect(ids.every((x) => x.agentId === 'agent-4' && x.attachmentId.length === 16)).toBe(true);
     expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1/agent-4' }), 'what is in these?', ids.map((x) => x.attachmentId));
     expect(thumbs()).toBe(0);
+    // ADR-0199 Amendment A: the window remembers what it uploaded, by id, for the bubble of the message that carried it.
+    expect(ids.map((x) => sentImage(idHex(x.attachmentId))?.name)).toEqual(['a.gif', 'b.gif']);
   });
 
   it('keeps the message and its images when it was refused, and sends the same ids again', async () => {

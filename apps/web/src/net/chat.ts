@@ -1,6 +1,7 @@
 // What an agent without a terminal says, as the node streams it (`chat.subscribe`, ADR-0038). The text was written by a model or
 // a person: it is shown as plain text, never as HTML.
 import { agora } from '../gen/agora.js';
+import { idHex } from './sentImages';
 
 // ADR-0090: a tool call and a plan are ONE entry that the node sends again, with the same id, each time it changes; the fields below are
 // set only when the node sent them (an old node sends none, and the screen is then what it was).
@@ -9,12 +10,19 @@ export type StepState = 'pending' | 'in_progress' | 'completed';
 export type CallKind = 'read' | 'edit' | 'delete' | 'move' | 'search' | 'run' | 'think' | 'fetch' | 'other';
 export type Outcome = 'pending' | 'approved' | 'denied' | 'cancelled';
 export interface PlanStepLine { text: string; status?: StepState; priority?: 'high' | 'medium' | 'low' }
+/** ADR-0199 Amendment A: an image a person's message carried, as the node named it: the upload id (hex), the type it decided, the size. */
+export interface ChatImageLine { id: string; mime: ChatImageType; size: number }
+export type ChatImageType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+const IMAGE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] satisfies readonly ChatImageType[];
+/** At most this many images go with one message (ADR-0199, the node's `PER_MESSAGE`); more is never drawn. */
+export const CHAT_IMAGES_MAX = 6;
 
 // A notice (ADR-0058) has no text: `code` and `params` say what happened and the window says it in the reader's language.
 export interface ChatLine {
   id: number; atMs: number; role: 'agent' | 'user'; kind: 'text' | 'tool' | 'plan' | 'diff' | 'notice' | 'thought' | 'permission'; text: string; path: string; code?: string; params?: Record<string, string>;
   callId?: string; callKind?: CallKind; status?: CallStatus; locations?: { path: string; line: number }[]; output?: string; outputCut?: boolean; startedMs?: number; endedMs?: number;
   steps?: PlanStepLine[]; queued?: boolean; approvalId?: string; outcome?: Outcome;
+  images?: ChatImageLine[]; // ADR-0199 Amendment A: only on a person's text entry, at most 6, each a 16-byte id and one of the four types
   always?: boolean; // ADR-0101: `permission_always`, the approved answer was one the agent remembers
   // #908, the window's own (never from the node): a queued prompt seen to be sent while this window followed the stream; the id of the
   // newest entry of the agent's held then. It went after that entry, whatever the times say (they tie within a millisecond).
@@ -88,6 +96,14 @@ export function chatLine(e: agora.v1.ChatEntry.$Properties): ChatLine {
     });
   }
   if (e.queued) line.queued = true;
+  // ADR-0199 Amendment A: the window holds them to the node's own bounds, whatever an entry says.
+  if (line.role === 'user' && line.kind === 'text' && e.attachments?.length) {
+    const images = e.attachments
+      .filter((a) => a.attachmentId?.length === 16 && IMAGE_TYPES.includes(a.mime ?? ''))
+      .slice(0, CHAT_IMAGES_MAX)
+      .map((a): ChatImageLine => ({ id: idHex(a.attachmentId!), mime: a.mime as ChatImageType, size: Number(a.size?.toString() ?? 0) }));
+    if (images.length) line.images = images;
+  }
   if (e.approvalId) line.approvalId = e.approvalId;
   const oc = OUTCOMES[e.permissionOutcome ?? 0];
   if (oc) line.outcome = oc;
@@ -120,7 +136,9 @@ export function noticeText(line: ChatLine, tr: TranslateNotice): string {
 // The fields that change in place; a repeat that differs in none of them says nothing new.
 const SAME_KEYS: readonly (keyof ChatLine)[] = ['role', 'text', 'kind', 'path', 'code', 'approvalId', 'callId', 'status', 'callKind', 'output', 'outputCut', 'startedMs', 'endedMs', 'queued', 'outcome', 'always', 'atMs', 'sentAfter'];
 function same(a: ChatLine, b: ChatLine): boolean {
-  return SAME_KEYS.every((k) => a[k] === b[k]) && JSON.stringify(a.steps) === JSON.stringify(b.steps) && JSON.stringify(a.locations) === JSON.stringify(b.locations) && JSON.stringify(a.params) === JSON.stringify(b.params);
+  return SAME_KEYS.every((k) => a[k] === b[k]) && JSON.stringify(a.steps) === JSON.stringify(b.steps) && JSON.stringify(a.locations) === JSON.stringify(b.locations) && JSON.stringify(a.params) === JSON.stringify(b.params)
+    // ADR-0199 Amendment A: the node names a given message's images in place, a new version of the same entry.
+    && JSON.stringify(a.images) === JSON.stringify(b.images);
 }
 
 /** The most entries a window holds per conversation. The node keeps 500; a hostile or buggy stream of new ids cannot make this grow. */

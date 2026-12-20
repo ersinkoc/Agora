@@ -8,6 +8,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { AttachRefusal, AttachTarget, ImageType } from '../net/attachImage';
 import type { PromptResult } from './chatActions';
+import { rememberSent } from '../net/sentImages';
 
 /** At most this many images go with one message (ADR-0199; the node's `PER_MESSAGE`). */
 export const COMPOSER_MAX_IMAGES = 6;
@@ -146,6 +147,8 @@ export function useComposerImages(agentKey: string) {
         if ('grant' in r) return 'grant';
         if ('refused' in r) return r.refused;
         image.sent = { to, id };
+        // ADR-0199 Amendment A: the bubble of the message that carries it shows this thumbnail (net/sentImages.ts).
+        rememberSent(id, { name: image.name, ...(image.thumb ? { thumb: image.thumb } : {}) });
         ids.push(id);
       }
       return ids;

@@ -6,6 +6,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { collectPageErrors, root, startStack } from './browser-harness.mjs';
+
+const DOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 import { meshRelay } from './mesh-relay.mjs';
 import { goPlace } from './e2e-frame.mjs';
 
@@ -68,6 +70,12 @@ try {
       if ((await el.getAttribute('aria-selected')) !== 'true' && (await el.getAttribute('aria-current')) !== 'page') await el.click();
     }
     else if (s.key) await page.keyboard.press(s.key);
+    // A file picker opened from a button gets one 1x1 PNG (an image to send); `fill` puts words in a text box.
+    else if (s.chooseImage) {
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.locator(s.chooseImage).locator('visible=true').first().click()]);
+      await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(DOT_PNG, 'base64') });
+    }
+    else if (s.fill) await page.locator(s.fill).locator('visible=true').first().fill(s.text ?? '');
     else throw new Error(`unknown step ${JSON.stringify(s)}`);
     await page.waitForTimeout(150);
   };
