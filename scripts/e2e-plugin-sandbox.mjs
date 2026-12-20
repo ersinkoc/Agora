@@ -238,12 +238,15 @@ for (const p of probes) {
 }
 // The frame's `frame-src` is the window's (`'self'`), so its policy lets it navigate itself to the hub's own pages: each of them must
 // refuse to be framed (X-Frame-Options DENY), and the frame page itself runs only a fresh loader, which the window does not load again.
+// t-12010: the probe navigates only once the test has read that it started (`__go`, set in the frame after `report`). On a timer of its
+// own it left after 300 ms, and a read that came later, as under load, found the next page and no word (t-11652's 1 run in 7).
 for (const path of ['/plugin-frame.html', '/', '/index.html', '/api/session', '/assets/none.js']) {
   const id = 'nav';
-  const text = makePackage(id, R('nav', `window.__probe = 'started'; setTimeout(function () { location.href = ${JSON.stringify(path)}; }, 300);`), []);
+  const text = makePackage(id, R('nav', `window.__probe = 'started'; (function go() { if (window.__go) location.href = ${JSON.stringify(path)}; else setTimeout(go, 50); })();`), []);
   const w = await open(seeded(id, text, []));
   await w.page.waitForSelector('iframe[data-plugin-frame]', { timeout: 15000 });
   const started = await report(w.page, 'nav');
+  for (const f of w.page.frames()) if (f !== w.page.mainFrame()) await f.evaluate(() => { window.__go = true; }).catch(() => {});
   await w.page.waitForTimeout(2500);
   const el = await w.page.$('iframe[data-plugin-frame]');
   const now = el ? await el.contentFrame() : null;
