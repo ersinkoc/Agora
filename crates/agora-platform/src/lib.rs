@@ -7015,6 +7015,10 @@ pub struct PipedStart {
     pub memory_max: Option<u64>,
 }
 
+/// ADR-0197 (t-11956): whether [`PipedStart::memory_max`] caps a [`start_piped_tree`] here (Windows, through the tree's job object). Where
+/// it is false, a job's cap is a scope's ([`in_job_scope`]) or there is none.
+pub const TREE_CAPS_MEMORY: bool = cfg!(windows);
+
 /// Starts `s` with its standard input and output piped ([`std::process::Child::stdin`] and `stdout` are set), keeping only its
 /// standard streams (every other descriptor of this process is closed at its `exec`), with no console window on Windows. On Linux,
 /// once [`start_terminals_through_step`] was called, it goes through the start step as a terminal start does (ADR-0160 step 4): the

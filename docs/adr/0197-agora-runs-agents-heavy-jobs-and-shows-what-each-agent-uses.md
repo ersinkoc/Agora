@@ -379,7 +379,7 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   refused I/O class is tolerated, since a node under seccomp or in a container may refuse `ioprio_set` while `nice` works, and
   `io_priority_idle` reads it back so the job can say so; on Linux by either start path (the start step's pipes plan gains the flag
   `BACKGROUND`, still version 1, pinned by `fixtures/start-step-plan-pipes-background-v1.bin`), after the session and the binding to the
-  node, so the node's watcher keeps the node's priority. macOS and Windows start a job as before until their step (follow-ups).
+  node, so the node's watcher keeps the node's priority. macOS and Windows have their own steps (t-11275 b1 macOS, t-11956 Windows).
   `in_job_scope` puts a job in a scope of its own as an agent's is made, capped at a memory size with no swap, and not collected when it
   fails: measured on gmktec (systemd 259), a scope over its cap stays `failed` with `Result=oom-kill` until `reset-failed`, where one that
   ended well is gone at once, so `job_scope_ended_by_memory` tells a memory end from any other signal without racing the scope's removal.
@@ -403,7 +403,7 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   shell, a folder of the agent's checkout that never leads out of it, its confinement or none where it cannot be put on it, its input
   closed, ended with its node), at the lowest priority, in a memory-capped scope of its own where the system offers one and the agent is not
   confined. The cap is read back once the job is in its scope; a cap not in force within 5 s ends the job (`memory_cap`) rather than run it
-  uncapped, and a job with no scope (macOS, Windows, a confined agent) says it has no cap. A timeout or a cancel ends the tree and then what
+  uncapped, and a job with no scope (macOS, a confined agent on Linux) says it has no cap; on Windows the tree's job object carries it (t-11956). A timeout or a cancel ends the tree and then what
   is left in the scope after 2 s, helpers that left its process group included; a confined job's leftovers are only what its tree held. A
   job that ended by itself has what is left in its scope ended after half a second (a helper that left its process group: a job's tree ends
   with it), and the job says how many were. A job is told as ended at its memory cap when the memory controller counted a process it ended
@@ -416,6 +416,17 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   and for a confined agent never `PATH` or what its confinement takes away. Its output goes to `<data>/jobs/<agent>/<id>.log` (folders
   `0700` made by the node, the file new and `0600`, never through a link, as attachments): the first 32 MiB as they come, then a line saying
   the output was cut, then its last 64 KiB. Its tail is the last 4 KiB of those, the node's secret values replaced before the cut.
+- **Section 5 step 3 on Windows** (t-11956; WHITE/agent-134, agent-249 read it). A job runs below normal: its tree's job object holds
+  `BELOW_NORMAL_PRIORITY_CLASS` (`JOB_OBJECT_LIMIT_PRIORITY_CLASS`, so no process in it raises its own), and its first process gets the very
+  low memory and I/O priorities, which what it starts inherits (measured: powershell, cmd, ping and conhost all at class 16384, memory
+  priority 1, I/O priority 0). With no scope, the cap is the job object's `JOB_OBJECT_LIMIT_JOB_MEMORY` (`PipedStart::memory_max`), set while
+  the first process is still suspended and read back (`ChildTree::memory_cap`); a cap asked for and not in force ends the job as
+  `memory_cap` before it runs on. Windows ends nothing at the cap: an allocation over it fails. A completion port on the job hears the
+  system's memory-limit messages (`ChildTree::ended_by_memory`), and a job is told as ended at its cap only when it then ended with an
+  error (one that handled the failure and ended well is not). Its figures come from the job object every second (`ChildTree::usage`): CPU
+  of every process ever in it, the commit now (measured to fall when the tree frees memory) and the peak, which counts a commit the cap
+  refused (1.13 GB read against a 512 MiB cap), so the peak is no bound of the cap there. Tests on WHITE, each seen failing with its piece
+  removed: the platform's winjob tests (red: class, cap and lowering off) and the runner's three Windows tests (red: the cap left out).
 - **Section 5 step 3, the runner, slice (b3a): the runner in memory** (t-11275; `agora_node::jobs::runner`). `Runner::start` runs jobs;
   `Runner::new` stays the runner that is off, and no node starts one yet (b3c wires it, off by default until the maintainer says). `submit`
   is the one boundary every caller passes: the published limits from the tool's own constants (`agora_mesh::mcp::jobs`), the variables a job

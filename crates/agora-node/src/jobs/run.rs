@@ -268,6 +268,12 @@ pub fn run(
     let Some((program, args)) = argv.split_first() else {
         return done(Ended::Refused("start"), String::new());
     };
+    // Without a scope, the tree's own cap where the system gives one (Windows: its job object, t-11956).
+    let tree_cap = if unit.is_none() && agora_platform::TREE_CAPS_MEMORY {
+        place.memory_cap
+    } else {
+        None
+    };
     let mut env = environment(job, place);
     // What reaches the user's service manager, for the scope's helper (the job's environment need not hold it).
     if unit.is_some() {
@@ -291,7 +297,7 @@ pub fn run(
         // A job ends with its node, however the node ends (section 2: restarts).
         end_with_parent: true,
         background: true,
-        memory_max: None,
+        memory_max: tree_cap,
     };
     let (mut child, tree) = match agora_platform::start_piped_tree(&piped) {
         Ok(started) => started,
@@ -300,6 +306,11 @@ pub fn run(
         }
         Err(_) => return done(Ended::Refused("start"), String::new()),
     };
+    // The tree's cap read back from the system: a cap asked for and not in force never runs on uncapped.
+    if tree_cap.is_some() && tree.memory_cap() != tree_cap {
+        agora_platform::kill_tree(&mut child, &tree);
+        return done(Ended::Refused("memory_cap"), String::new());
+    }
     let pid = child.id();
     let io_lowered = agora_platform::io_priority_idle(pid);
     drop(child.stdin.take());
@@ -347,6 +358,8 @@ pub fn run(
         read_at: None,
     };
     let limit = job.timeout;
+    let mut tree_usage: Option<agora_platform::ScopeUsage> = None;
+    let mut tree_read: Option<Instant> = None;
     // Ends the tree and then what is left in the scope (helpers that left the job's group), as a stop ends an agent's.
     let mut left_ended = 0usize;
     let mut end_all = |child: &mut std::process::Child, scope: &Scope| {
@@ -369,6 +382,11 @@ pub fn run(
                 end_all(&mut child, &scope);
                 break Ended::Refused("memory_cap");
             }
+        }
+        // A capped tree's figures are read now and then, which also keeps the system's queue of its job's messages short.
+        if tree_cap.is_some() && tree_read.is_none_or(|t| t.elapsed() >= FIGURES_EVERY) {
+            tree_usage = tree.usage().or(tree_usage);
+            tree_read = Some(Instant::now());
         }
         if stop.load(Ordering::SeqCst) {
             end_all(&mut child, &scope);
@@ -415,6 +433,13 @@ pub fn run(
     let near_cap = place
         .memory_cap
         .is_some_and(|cap| scope.peak.saturating_mul(10) >= cap.saturating_mul(9));
+    // A capped tree: its last figures, and whether the system said it reached its cap. Windows ends nothing there (an allocation
+    // over the cap fails), so only a job that then ended with an error ended at its cap; one that handled the failure and ended well
+    // did not.
+    if tree_cap.is_some() {
+        tree_usage = tree.usage().or(tree_usage);
+    }
+    let tree_over = tree_cap.is_some() && tree.ended_by_memory();
     let ended = match (&unit, ended) {
         (Some(u), Ended::Exit(code)) if code != 0 => {
             let settle = if scope.oom_kills > 0 || near_cap {
@@ -432,15 +457,20 @@ pub fn run(
             agora_platform::job_scope_ended_by_memory(u, Duration::ZERO);
             other
         }
+        (None, Ended::Exit(code)) if code != 0 && tree_over => Ended::MemoryCap,
         (None, other) => other,
     };
     let found = scope.found.is_some();
     Outcome {
         ended,
         duration: started.elapsed(),
-        memory_peak_bytes: found.then_some(scope.peak),
-        cpu_ms: found.then_some(scope.cpu_usec / 1000),
-        memory_cap_bytes: place.memory_cap.filter(|_| found),
+        memory_peak_bytes: found
+            .then_some(scope.peak)
+            .or(tree_usage.as_ref().map(|u| u.memory_peak_bytes)),
+        cpu_ms: found
+            .then_some(scope.cpu_usec / 1000)
+            .or(tree_usage.as_ref().map(|u| u.cpu_usec / 1000)),
+        memory_cap_bytes: place.memory_cap.filter(|_| found).or(tree_cap),
         left_ended: u32::try_from(left_ended).unwrap_or(u32::MAX),
         io_lowered,
         tail: crate::flow_checks::tail(kept.last(), redact),
@@ -996,5 +1026,89 @@ mod tests {
         assert_eq!(out.ended, Ended::MemoryCap);
         assert_eq!(out.memory_cap_bytes, Some(32 << 20));
         assert!(out.memory_peak_bytes.unwrap() > 0);
+    }
+
+    /// t-11956: a PowerShell job, with this process's variables (PowerShell needs the system's own).
+    #[cfg(windows)]
+    fn powershell(script: &str) -> Job {
+        Job {
+            argv: vec![
+                "powershell.exe".into(),
+                "-NoProfile".into(),
+                "-NonInteractive".into(),
+                "-Command".into(),
+                script.into(),
+            ],
+            dir: ".".into(),
+            class: Class::Test,
+            timeout: Duration::from_secs(60),
+            env: std::env::vars().collect(),
+        }
+    }
+
+    /// t-11956 (Windows): without a scope, the tree's job object carries the cap. A job that fails over it is told as ended at its
+    /// memory cap, with the cap and its figures.
+    #[cfg(windows)]
+    #[test]
+    fn a_job_over_its_trees_cap_ends_at_its_memory_cap() {
+        let (_d, root) = checkout();
+        let mut p = place(&root, "tree-cap");
+        p.memory_cap = Some(512 << 20);
+        let (_l, file) = log_n(&root, 0x11);
+        let out = run(
+            &powershell(
+                "$ErrorActionPreference = 'Stop'; $b = [byte[]]::new(1GB); $b[0] = 1; exit 0",
+            ),
+            &p,
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.ended, Ended::MemoryCap, "{out:?}");
+        assert_eq!(out.memory_cap_bytes, Some(512 << 20));
+        assert!(out.memory_peak_bytes.unwrap() > 0 && out.cpu_ms.is_some());
+    }
+
+    /// t-11956 (Windows): a job under its tree's cap ends as it ended, and still says its cap; a job that met the cap and handled it
+    /// (ending well) is not told as ended at its cap.
+    #[cfg(windows)]
+    #[test]
+    fn a_job_under_its_trees_cap_or_that_handled_it_ends_as_it_ended() {
+        let (_d, root) = checkout();
+        let mut p = place(&root, "tree-under");
+        p.memory_cap = Some(512 << 20);
+        for (n, script, code) in [
+            (0x12, "$b = [byte[]]::new(16MB); exit 3", 3),
+            (0x13, "try { $b = [byte[]]::new(1GB) } catch { }; exit 0", 0),
+        ] {
+            let (_l, file) = log_n(&root, n);
+            let out = run(
+                &powershell(script),
+                &p,
+                file,
+                &no_secrets,
+                &AtomicBool::new(false),
+            );
+            assert_eq!(out.ended, Ended::Exit(code), "{script}: {out:?}");
+            assert_eq!(out.memory_cap_bytes, Some(512 << 20));
+        }
+    }
+
+    /// t-11956 (Windows): a job with no cap asked for has none.
+    #[cfg(windows)]
+    #[test]
+    fn a_job_with_no_cap_says_so() {
+        let (_d, root) = checkout();
+        let p = place(&root, "tree-none");
+        let (_l, file) = log_n(&root, 0x14);
+        let out = run(
+            &powershell("exit 0"),
+            &p,
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.ended, Ended::Exit(0), "{out:?}");
+        assert_eq!(out.memory_cap_bytes, None);
     }
 }
