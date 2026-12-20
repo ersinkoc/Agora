@@ -130,3 +130,40 @@ Window budget (embedded 1,800,000 now): steps 1 and 2 are CSS and a few lines; s
 2. Is `rich` (sparkline, CPU) wanted before ADR-0197 lands, with the facts hidden until then?
 3. Are `aura` and `ring` the right two new frames, with `compact` as a density? Are `glass` and `tab` wanted?
 4. Should a card turn over (the default, 3D on the one card) or open in place (the design reader's alternative)?
+
+## 6. Step 5: may a theme carry a card look? (sheet for the maintainer, agent-272, 2026-12-20)
+
+Steps 1 to 4 are on main: frames `aura` and `ring` with the `agent-colour` fill (0972053ea), densities (d68e2e837), the back side and More
+(83cbc7de3, 55867c1a3), Give a task (d006e8316), the phone sheet (ab2233d3f, 821c01c15), and CPU/RAM on cards (7a4150074, 2a4bbc9a3). What
+is left is whether a theme may say how cards look, beyond its colours.
+
+**What a theme reaches today (ADR-0113, `themes/look.ts`).** The `cards` region's surface, text and line colours; `radius-*`; the window's
+density (compact, normal, roomy); how a state is shown (dot, symbol, word); shadow strength; motion; fonts. It never reaches the card's
+frame, fill, rail, logo, density or lines: those are the person's card design (`cardLayouts.ts`).
+
+**Three answers.**
+
+- **(a) Keep it as it is.** A theme colours cards; their shape stays the person's. Nothing to build.
+- **(b) Recommended: a theme may suggest a card look, from the card's own closed lists, and the person picks whether to follow it.**
+  - Theme format 2 gains an optional `card` block whose every value is a word from the lists the card designs already use, never CSS:
+    `frame` (plain, stripe, panel, ledger, ticket, aura, ring), `fill` (base, raised, tinted, status, agent-colour), `rail` (off,
+    number, role, kind, state), `logo` (none, small, large, end), `density` (comfortable, compact, rich) and `spacing` (normal, tight,
+    roomy). An unknown word refuses the theme whole, as today. A theme pack carries it too.
+  - **No lines.** What a card says (its fields) stays the person's, so a theme can never hide a card's state, machine or project.
+  - **The person decides.** Agent card designs gets one more choice, "Follow the theme". It is not the default: everyone keeps the
+    design they have, and nothing on screen changes until a person picks it. A design the person set per agent, project, machine or
+    state still wins over the theme's.
+  - **The floor holds.** The state mark and its word, the Needs you treatment, the approval card and the focus ring are untouched. The
+    colour rule stays (an amber or rose agent's colour never reaches a frame or fill). The theme's `motion` governs the working ring's
+    breathing and the back side's turn.
+  - **Every client.** The TUI ignores the block, visibly, in its theme list (ADR-0113 decision 4).
+- **(c) A theme sets the whole card, lines included.** Not recommended: a theme could leave out the state or the machine, and who owns a
+  card's content would blur.
+
+**What (b) costs.** An ADR-0113 amendment (Proposed) for the `card` block: the theme contract changes, the schema does not (themes are
+the window's data, and the hub keeps them opaque). The build is about 1 KB: the block's validation beside the other chrome lists, the
+"Follow the theme" choice, and the built-in themes left without a block, so they draw as today. Gates: a golden test that a theme cannot
+reach `lines`, and the Docker visual of one sample theme with a block, in both themes at 1440 and 390, plus e2e of the choice.
+
+**Question for the maintainer.** (a), (b) or (c)? Recommendation: **(b)**. Answering it does not start a build: the amendment goes to you
+first.
