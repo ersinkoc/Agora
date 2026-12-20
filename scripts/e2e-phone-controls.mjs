@@ -83,16 +83,17 @@ try {
       });
       await check('agent links', selector + ':visible', 1);
     }
-    await go('theme');
-    const editor = page.locator('.phone section[aria-label="Theme"]');
+    // The theme editor is Settings → Appearance → editor (t-11054 moved it into the settings shell, which is not the `.phone` screen).
+    await go('settings/appearance/editor');
+    const editor = page.locator('section[aria-label="Theme"]');
     const choices = editor.locator('select');
     await choices.nth(1).waitFor();
     for (const select of (await choices.all()).slice(0, 2)) {
       if (!await select.evaluate(el => el.getBoundingClientRect().right <= innerWidth &&
         el.getBoundingClientRect().left >= 0)) failures.push({ width, label: 'theme selector' });
     }
-    await check('theme', '.phone .kit-seg__item', 2);
-    await readable('theme colours', '.phone label[for][title]');
+    await check('theme', 'section[aria-label="Theme"] .kit-seg__item', 2);
+    await readable('theme colours', 'section[aria-label="Theme"] label[for][title]');
 
     // The gallery includes a long status beside a version action without installing anything.
     await go('gallery/settings');
