@@ -31,7 +31,6 @@ if (process.env.AGORA_E2E_SPECIALISTS !== '1') {
           await page.goto(origin + '/#/');
           await page.evaluate(language => {
             localStorage.setItem('ui.language', language);
-            localStorage.setItem('agora.shell', 'on');
             localStorage.setItem('agora.shell.place', 'board');
           }, lang);
           await page.reload();
@@ -41,9 +40,11 @@ if (process.env.AGORA_E2E_SPECIALISTS !== '1') {
             assert(await page.evaluate(() => matchMedia('(pointer: coarse)').matches));
             await page.locator('[data-phone-tab="projects"]').click();
           }
-          // No editor mounted by the test. A missing phone route must fail acceptance.
-          const board = page.locator(phone ? '.phone' : '[data-project-views]');
-          const team = board.getByRole('button', { name: lang === 'en' ? /^Team\b/ : /^Ekip\b/ });
+          // No editor mounted by the test. A missing phone route must fail acceptance. Since S4 (ADR-0024 Amendment C) a project is a
+          // page of the Projects place with its tabs (`data-project-view`, shell/places.tsx; the phone's project page the same); Team is
+          // one of them, under its own name in each language.
+          const team = page.locator(`${phone ? '.phone' : 'main'} [data-project-view="team"]:visible`).first();
+          assert.match((await team.innerText()).trim(), lang === 'en' ? /^Team\b/ : /^Ekip\b/, `${label}: the Team tab`);
           await team.click();
           const panel = page.locator('[data-project-team]');
           if (!assigned) {
