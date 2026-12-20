@@ -5,6 +5,7 @@
 // filled at once instead: one copy of xterm's own measuring element per character, all laid out together and read after a single
 // layout, and each width written where xterm would have put it. Again whenever xterm empties the cache (a change of font, character
 // size or pixel ratio), so that its next drawing finds the widths there.
+// The terminals of a page share what the first measured (below, t-12075).
 // The cache is a private object of xterm 6.0.0: `widthCache.test.ts` fails when an xterm update moves or reshapes it, and nothing here
 // throws when it is not found, so xterm then measures as it always did.
 
@@ -68,17 +69,74 @@ export function fillWidths(cache: WidthCache): void {
 
 const kept = new WeakSet<object>();
 
+// One page, one set of widths (t-12075). A width depends only on the font, its size and weights, the spacing and the pixel ratio, so the
+// terminals of a page that share them take the numbers the first one measured instead of each laying the page out again. The first
+// terminal of a key measures (fillWidths), the others copy; every width written is one a terminal measured, so a terminal still measures
+// any other character itself, once. Nothing is kept, or copied, while the page's fonts are still loading (a width measured in the
+// fallback font is wrong for the real one), and a font that finishes loading empties the map.
+interface Shared { flat: Float32Array; holey: Map<string, number> }
+const shared = new Map<string, Shared>();
+/** How many font keys the map keeps (a font or size change makes a new one); the oldest leaves first. */
+export const MAX_SHARED = 8;
+let fontsWatched = false;
+
+function fontsReady(): boolean {
+  const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+  if (fonts && !fontsWatched && typeof fonts.addEventListener === 'function') {
+    fontsWatched = true;
+    fonts.addEventListener('loadingdone', () => shared.clear());
+  }
+  return !fonts || fonts.status !== 'loading';
+}
+
+// The terminal's options that change a character's width, with the pixel ratio; nothing here lays the page out.
+export function widthKey(term: unknown): string | undefined {
+  const o = (term as { options?: Record<string, unknown> } | undefined)?.options;
+  if (!o) return undefined;
+  return JSON.stringify([o.fontFamily, o.fontSize, o.fontWeight, o.fontWeightBold, o.letterSpacing, o.lineHeight, typeof window === 'undefined' ? 1 : window.devicePixelRatio]);
+}
+
+// A copy of the widths a terminal's cache holds now, without the unset marks (xterm's -9999) and zeros.
+function widthsOf(cache: WidthCache): Shared {
+  const flat = new Float32Array(FLAT_SIZE).fill(-9999);
+  cache._flat.forEach((w, i) => { if (w > 0) flat[i] = w; });
+  return { flat, holey: new Map([...(cache._holey ?? [])].filter(([, w]) => w > 0)) };
+}
+
+/** Fills the cache from the page's shared widths when a terminal with the same key has measured them, else measures it and shares what it
+ *  measured. `again`: xterm emptied the cache, so the widths are measured anew whatever was shared (the key may not tell what changed). */
+export function fillShared(cache: WidthCache, key: string | undefined, again = false): void {
+  const ready = key !== undefined && fontsReady();
+  const known = ready && !again ? shared.get(key) : undefined;
+  if (known) {
+    known.flat.forEach((w, i) => { if (w > 0) cache._flat[i] = w; });
+    known.holey.forEach((w, c) => cache._holey?.set(c, w));
+    return;
+  }
+  fillWidths(cache);
+  // Measuring lays the page out, and a font declared but not used yet starts loading then: look again, so widths that may have been
+  // measured in the fallback font are not kept (the terminal itself keeps them, as before).
+  if (ready && fontsReady()) {
+    shared.delete(key);
+    shared.set(key, widthsOf(cache));
+    while (shared.size > MAX_SHARED) shared.delete(shared.keys().next().value as string);
+  }
+}
+
+/** Empties the page's shared widths (a test, or a font that finished loading). */
+export function forgetSharedWidths(): void { shared.clear(); }
+
 // Fills the terminal's cache now, and again each time xterm empties it. Safe to call more than once: a cache is taken in hand once.
 export function keepWidthsMeasured(term: unknown): void {
   const cache = widthCacheOf(term);
   if (!cache || kept.has(cache)) return;
   kept.add(cache);
-  fillWidths(cache);
+  fillShared(cache, widthKey(term));
   const clear = cache.clear;
   // xterm empties the cache after it has set the new font on the container (setFont) or taken the new size (a character size or pixel
-  // ratio change), so the widths measured right after are the new ones.
+  // ratio change), so the widths measured right after are the new ones, under the options' new key.
   cache.clear = function (this: WidthCache) {
     clear.call(this);
-    fillWidths(cache);
+    fillShared(cache, widthKey(term), true);
   };
 }

@@ -880,6 +880,16 @@ What the table says and does not say:
 - The hub start is of an empty hub. A hub with a large event log pays the replay (see "Hub cold start against history size" above).
 - The frame figures are software frames in headless Chrome (`PERF_HEADED=1` was not run: nobody was at the machine).
 
+### Terminals of one page share their character widths (t-12075, 2026-12-20, mac)
+
+`widthCache.ts` filled each terminal's width cache in one layout (t-10970); six terminals mounted by one layout change still did that six
+times. A width depends only on the font family, its size and weights, the letter spacing and the pixel ratio, so the first terminal of
+a key now measures and shares the numbers, and the others copy them with no layout. Nothing is shared, or copied, while `document.fonts`
+is loading (a width measured in the fallback font is wrong for the real one), a font that finishes loading empties the map, and xterm
+emptying a cache (a font, size or pixel-ratio change) measures that terminal anew. Measured in headless Chrome on a MacBook Air, six
+terminals mounted in one task with the fonts loaded, median of 7: 216 ms measuring each, 37 ms shared (the first about 36 ms, each of the
+other five about 0.04 ms). The first terminals of a page that opens while its fonts load still measure each, as before.
+
 ### What the window's main thread does while other panes flood (t-10970, 2026-12-19, gmktec)
 
 The two misses of the Linux row above, traced: a release build of `deabf8ebe`, headless Chrome for Testing 159 on gmktec,
