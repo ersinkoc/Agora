@@ -161,12 +161,16 @@ impl Env {
     /// such an agent is ever told.
     fn launch(&self, kind: &str) -> String {
         let id = self.launch_by_person(kind);
+        self.mark_helper(&id);
+        id
+    }
+
+    fn mark_helper(&self, id: &str) {
         self.node()
             .supervisor
             .lock()
             .unwrap()
-            .set_parent(&AgentId::new(id.as_str()), &AgentId::new("parent-1"));
-        id
+            .set_parent(&AgentId::new(id), &AgentId::new("parent-1"));
     }
 
     /// An agent a person started (a window's start, the terminal client, `agora agent start`): no parent.
@@ -400,13 +404,54 @@ fn notice() -> String {
     squash(NOTICE)
 }
 
+// The fixture starts the agent and sets its parent in separate steps. A supervision pass can
+// see the earlier parentless view together with later mail. Keep the independent leader-only
+// wake audit out of tests that count every attempt on the helper route (t-11856).
+const HELPER_ONLY: &str = "mesh.tell_idle = true\nmesh.wake_terminal = off\n";
+
+/// A leader-only wake skipped before the helper binding is visible sends nothing. The same
+/// unread item still gets one submission once the helper rule applies.
+#[test]
+fn a_skipped_leader_wake_does_not_duplicate_a_later_helper_notice() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("late-parent", "");
+    let id = env.launch_by_person("tell");
+    env.first_prompt(&id);
+    env.send(&id, &[HOSTILE]);
+    let skipped = format!("mesh_notice {id} count=1 skipped reason=no_leader");
+    env.wait("the leader-only wake check", || {
+        env.audit().contains(&skipped)
+    });
+    assert!(!env.screen(&id).contains("[Agora]"));
+
+    env.mark_helper(&id);
+    let entered = format!("SUBMITTED:{}", notice());
+    let typed = format!("mesh_notice {id} count=1 typed");
+    env.wait("the helper notice", || {
+        env.screen(&id).contains(&entered) && env.audit().contains(&typed)
+    });
+    let screen = env.screen(&id);
+    assert_eq!(screen.matches("SUBMITTED:[Agora]").count(), 1, "{screen}");
+    assert!(!screen.contains("approve"), "{screen}");
+    let audit = env.audit();
+    let mut lines = audit.lines();
+    assert!(
+        lines.next().is_some_and(|s| s.ends_with(&skipped)),
+        "{audit}"
+    );
+    assert!(lines.next().is_some_and(|s| s.ends_with(&typed)), "{audit}");
+    assert!(lines.next().is_none(), "{audit}");
+}
+
 /// A terminal agent between turns gets the count-only notice typed and entered once. Sender IDs and message bodies stay in the inbox.
 #[test]
 fn an_idle_terminal_agent_gets_one_notice_and_no_message_text() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let env = Env::new("typed", "");
+    let env = Env::new("typed", HELPER_ONLY);
     let id = env.ready_terminal("tell");
     env.send(&id, &[HOSTILE, "second note"]);
     let entered = format!("SUBMITTED:{}", notice());
@@ -565,7 +610,7 @@ fn a_notice_left_in_the_box_gets_its_enter_and_nothing_typed_again() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let env = Env::new("stale", "");
+    let env = Env::new("stale", HELPER_ONLY);
     let id = env.ready_terminal("tell");
     env.type_raw(&id, NOTICE);
     let in_box = format!(">{}", notice());
