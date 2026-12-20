@@ -67,6 +67,7 @@ Hiçbir düzeyde başka alan kabul edilmez. `agora-theme`, `name` ve en az bir g
 
 **Renk** değerini `#rgb` veya `#rrggbb` biçiminde yazın. Renk adları, `rgb()` ve saydamlık kabul edilmez.
 Diğer yazı boyutları ve boşluklar (`text-12`, `space-2` vb.) `text-16` ve `space-1` değerlerinden hesaplanır. Bunları ayrıca yazamazsınız.
+`ground`, `inset`, `side`, `brand-from`, `brand-to` ve `on-brand` de yüzeylerden ve vurgu renginden hesaplanır; bunları da yazamazsınız.
 
 ## Pencere çerçevesi
 
@@ -82,6 +83,11 @@ Diğer yazı boyutları ve boşluklar (`text-12`, `space-2` vb.) `text-16` ve `s
 | `icons` | `lines` (varsayılan), `rounded` | Simge takımı |
 | `shadow` | `soft` (varsayılan), `none`, `strong` | Menü ve katmanların gölgeleri |
 | `motion` | `system` (varsayılan), `reduced`, `off` | Animasyon |
+| `layout` | `canvas` (varsayılan), `flat` | İşin yükseltilmiş bir tuvalde ya da tek düz yüzeyde durması (Yüksek karşıtlık her zaman düzdür) |
+| `glow` | `soft` (varsayılan), `none` | Tuvalin üstündeki yumuşak ışıltı |
+
+Bir dosya `layout` ve `glow` ayarlarını yalnızca varsayılan değerlerinde değilse yazar: 0.3.90'dan eski bir pencere ya da terminal
+istemcisi bunları içeren bir temayı kabul etmez.
 
 Terminal istemcisi `pane-borders`, `pane-gap`, `line-width` ve `density` ayarlarını, `sidebar`, `tab-bar` ve `status-line` bölümlerini ve terminal renklerini uygular.
 Diğer tema ayarlarını “Terminal istemcisinde kullanılmayanlar” altında listeler.

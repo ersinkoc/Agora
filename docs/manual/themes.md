@@ -68,7 +68,8 @@ No other field is allowed, at any level. Every value is optional except `agora-t
 - `chrome`: the window's frame, below.
 
 A **colour** is `#rgb` or `#rrggbb`. Named colours, `rgb()` and transparency are refused. Other text sizes and spacings
-(`text-12`, `space-2`, ...) follow from `text-16` and `space-1` and are refused.
+(`text-12`, `space-2`, ...) follow from `text-16` and `space-1` and are refused. So are `ground`, `inset`, `side`, `brand-from`,
+`brand-to` and `on-brand`, which follow from the surfaces and the accent.
 
 ## Chrome
 
@@ -84,6 +85,11 @@ A **colour** is `#rgb` or `#rrggbb`. Named colours, `rgb()` and transparency are
 | `icons` | `lines` (default), `rounded` | the icon set |
 | `shadow` | `soft` (default), `none`, `strong` | menus and overlays |
 | `motion` | `system` (default), `reduced`, `off` | animation |
+| `layout` | `canvas` (default), `flat` | the work on a raised canvas, or one flat surface (High contrast is always flat) |
+| `glow` | `soft` (default), `none` | a soft glow at the top of the canvas |
+
+A file names `layout` and `glow` only when they are not at their default: a window or terminal client from before 0.3.90 refuses
+a theme that names them.
 
 The terminal client draws `pane-borders`, `pane-gap`, `line-width` and `density`, the `sidebar`, `tab-bar` and `status-line`
 regions, and the terminal colours. It lists what else a theme sets as "not used in the terminal client".
