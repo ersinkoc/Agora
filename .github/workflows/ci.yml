@@ -435,6 +435,9 @@ jobs:
       - name: The agent card editor and design gallery work end to end (t-10920)
         run: node scripts/e2e-card-editor.mjs
         timeout-minutes: 10
+      - name: An agent card turns to its back (More) by keyboard, one at a time (t-11470)
+        run: node scripts/e2e-card-more.mjs
+        timeout-minutes: 10
       # t-6626: it went red unseen for two days (t-5849's empty context box) while no CI step ran it.
       - name: The Agents list fits its width, each agent once and line two one fact (t-4238)
         run: node scripts/e2e-agents-list-fit.mjs
