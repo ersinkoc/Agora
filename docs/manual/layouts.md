@@ -53,6 +53,14 @@ A panel this client does not know is kept and shown as a placeholder; it never f
 `terminal`, `agent`, `approvals`, `fleet`, `messages`, `map`, `usage`, `tasks`, `changes`, `conversation`, `files`, `manager` and
 `empty` (the eight before `empty` as text, read-only), and shows the others as "open in the window to see it".
 
+## Previews and dev servers
+
+A preview reaches the app as `localhost:<port>` on its machine, and its requests carry your Agora's preview address as their origin, in
+the browser and in the desktop app alike. A dev server that checks where a request comes from may refuse that origin. In Next.js,
+a hot reload that never connects (the page loads, but changes don't appear until you reload) means the dev server refused it: add
+your Agora's host name to `allowedDevOrigins` in `next.config`. A machine that does not trust the device you opened the preview
+from refuses it; run `agora node trust --from-hub` on that machine and accept the device.
+
 ## 3D Office
 
 Select **Office** in the sidebar. If your window has a map icon in the title bar, select it to open the office over the whole

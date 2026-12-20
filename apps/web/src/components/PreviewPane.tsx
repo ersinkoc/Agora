@@ -41,6 +41,8 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const [path, setPath] = useState('/');
   const [size, setSize] = useState<Size>('full');
   const [error, setError] = useState<string | undefined>();
+  // t-11697: the machine an error came from, so "does not trust this device" can say where to trust it.
+  const [errorMachine, setErrorMachine] = useState('');
   // The forward whose entry was refused: its stage no longer says it is opening (the refusal says why above it).
   const [refused, setRefused] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -171,7 +173,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     let live = true;
     void (desktop ? act.enter(f, true) : act.enter(f)).then(async (r) => {
       if (!live) return;
-      if (!r.ok) { setError(previewErrorKey(r.code, r.reason)); setRefused(keyOf(f)); return; }
+      if (!r.ok) { setErrorMachine(f.node); setError(previewErrorKey(r.code, r.reason)); setRefused(keyOf(f)); return; }
       let next = { key: keyOf(f), url: entryUrl(hostname, r.port, r.ticket), port: r.port, n: 0 } as NonNullable<typeof src>;
       if (desktop) {
         const m = await openMirror(r.port, r.ticket);
@@ -232,7 +234,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     try {
       const r = await actions.open(n, p, duration * 3600);
       if (!mounted.current || genRef.current !== gen) return;
-      if (!r.ok) { setError(previewErrorKey(r.code, r.reason)); return; }
+      if (!r.ok) { setErrorMachine(n); setError(previewErrorKey(r.code, r.reason)); return; }
       choose(keyOf(r.forward));
       setPort('');
     } catch {
@@ -266,7 +268,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
       if (r.ok && tab) tab.location.href = entryUrl(state.hostname, r.port, r.ticket);
       else {
         tab?.close();
-        if (!r.ok) setError(previewErrorKey(r.code, r.reason));
+        if (!r.ok) { setErrorMachine(current.node); setError(previewErrorKey(r.code, r.reason)); }
       }
     } catch {
       tab?.close();
@@ -284,7 +286,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     try {
       const code = await actions.close(f);
       if (!mounted.current || genRef.current !== gen) return;
-      if (code) { setError(previewErrorKey(code)); return; }
+      if (code) { setErrorMachine(f.node); setError(previewErrorKey(code)); return; }
       const k = keyOf(f);
       setClosing(k);
       if (chosen === k) choose();
@@ -421,7 +423,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
         {current.endsMs > 0 && <span className="preview-bar__until muted">{t('preview-until', { time: clock(current.endsMs) })}</span>}
         <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => void close(current)}>{t('preview-close')}</Button>
       </div>}
-      {error && <p role="alert" className="preview-error m-0 text-danger">{t(error)}</p>}
+      {error && <p role="alert" className="preview-error m-0 text-danger">{t(error, { machine: errorMachine ? machineName(errorMachine) : '' })}</p>}
       <div className={current ? 'preview-stage' : 'preview-pane--empty preview-chooser'}>
         {current ? <>
           {src && src.key === keyOf(current) ? (

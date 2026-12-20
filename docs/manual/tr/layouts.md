@@ -51,6 +51,14 @@ Bind   = { "agent": "MACHINE/AGENT_ID" } | { "follow": "attention" } | { "follow
 Terminal istemcisi `terminal`, `agent`, `approvals`, `fleet`, `messages`, `map`, `usage`, `tasks`, `changes`, `conversation`, `files`, `manager` ve `empty` panellerini gösterir.
 `empty` öncesindeki sekiz panel salt okunur metin olarak gösterilir. Diğerlerini görmek için pencerede açmanız istenir.
 
+## Önizlemeler ve geliştirme sunucuları
+
+Önizleme, uygulamaya kendi makinesinde `localhost:<port>` olarak ulaşır ve istekleri, tarayıcıda da masaüstü uygulamasında da,
+Agora'nızın önizleme adresini köken (origin) olarak taşır. İsteğin nereden geldiğine bakan bir geliştirme sunucusu bu kökeni
+reddedebilir. Next.js'te hiç bağlanmayan bir anında yenileme (sayfa açılır ama değişiklikler siz yenilemeden görünmez) bunu gösterir:
+Agora'nızın makine adını `next.config` içindeki `allowedDevOrigins` listesine ekleyin. Önizlemeyi açtığınız cihaza güvenmeyen bir
+makine onu reddeder; o makinede `agora node trust --from-hub` çalıştırıp cihazı onaylayın.
+
 ## 3B Ofis
 
 Yan çubukta **Ofis** bölümünü seçin. Başlık çubuğunda harita simgesi varsa simgeyi seçerek ofisi pencerenin tamamında açabilirsiniz.

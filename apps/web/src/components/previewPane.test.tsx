@@ -203,6 +203,16 @@ describe('the Preview pane', () => {
     expect(host.textContent).toContain('bir sunucu başlattı');
   });
 
+  // t-11697: a machine that does not trust this device refuses; the words name the machine and what to run there.
+  it('names the machine that does not trust this device, and the command to run there', async () => {
+    const enter = vi.fn<PreviewActions['enter']>().mockResolvedValue({ ok: false, code: 'node.policy_denied', reason: '' });
+    await render(state({ forwards: [fwd()] }), actions({ enter }));
+    await act(async () => { button('View')?.click(); });
+    const alert = host.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(alert).toContain('mac does not trust this device');
+    expect(alert).toContain('agora node trust --from-hub');
+  });
+
   it('says in words why it could not enter', async () => {
     const enter = vi.fn<PreviewActions['enter']>()
       .mockResolvedValueOnce({ ok: false, code: 'preview.unavailable', reason: 'no_origin' })

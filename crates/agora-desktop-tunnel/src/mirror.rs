@@ -160,6 +160,8 @@ async fn mirror_to(
         })
         .map_err(|_| MirrorError::Listen)?;
     let local = listener.local_addr().map_err(|_| MirrorError::Listen)?;
+    // t-11697: the preview's own origin, the one a browser tab on the hub's preview port sends.
+    let t_origin = format!("https://{target}");
     let (t_target, t_name, t_tls, t_token) = (
         target.to_string(),
         name.clone(),
@@ -181,6 +183,7 @@ async fn mirror_to(
                         continue;
                     }
                 };
+                let origin = t_origin.clone();
                 let (target, name, tls, token) = (
                     t_target.clone(),
                     t_name.clone(),
@@ -206,7 +209,8 @@ async fn mirror_to(
                         return;
                     }
                     let current = token.lock().map(|t| t.clone()).unwrap_or_default();
-                    let Some(rewritten) = with_credential(head, preview_port, &current) else {
+                    let Some(rewritten) = with_credential(head, preview_port, &current, &origin)
+                    else {
                         let _ = inbound.write_all(MISDIRECTED).await;
                         let _ = inbound.shutdown().await;
                         return;
@@ -314,7 +318,11 @@ fn token_in(head: &str, port: u16) -> Option<String> {
 /// A request head with this mirror's credential: every `Cookie` field is replaced by one that carries the other cookies as they were,
 /// without any `agora_preview_*` (the webview never holds the credential, and nothing it sends may stand in for it), and
 /// `agora_preview_<port>=<token>` first. `None` for a head that is not plain (a folded line, a bare CR or LF, not UTF-8).
-fn with_credential(head: &[u8], port: u16, token: &str) -> Option<Vec<u8>> {
+///
+/// t-11697: an `Origin` field becomes `origin`, the preview's own (`https://<hub>:<preview port>`). It can only be this mirror's
+/// (`addressed_to_tunnel` refused any other), so the app gets what a browser tab on the preview's port sends, and the hub's gate,
+/// which judges a request without `Sec-Fetch-Site` by its `Origin` (a WebView2 WebSocket handshake carries none), lets it through.
+fn with_credential(head: &[u8], port: u16, token: &str, origin: &str) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(head).ok()?;
     let body = text.strip_suffix("\r\n\r\n")?;
     if body.split("\r\n").any(|l| l.contains(['\r', '\n'])) {
@@ -323,9 +331,16 @@ fn with_credential(head: &[u8], port: u16, token: &str) -> Option<Vec<u8>> {
     let mut lines = body.split("\r\n");
     let request_line = lines.next()?;
     let mut kept = Vec::new();
-    let mut other = Vec::new();
+    let mut other: Vec<std::borrow::Cow<'_, str>> = Vec::new();
     for l in lines {
         if l.starts_with([' ', '\t']) {
+            return None;
+        }
+        // t-11697: a field name never holds a space or a tab (RFC 9112 5.1). One that does (`Origin : x`) is no field
+        // `addressed_to_tunnel` read, so it must not travel on as one the hub or the app might.
+        if l.split_once(':')
+            .is_some_and(|(name, _)| name.is_empty() || name.contains([' ', '\t']))
+        {
             return None;
         }
         match l.split_once(':') {
@@ -338,7 +353,10 @@ fn with_credential(head: &[u8], port: u16, token: &str) -> Option<Vec<u8>> {
                     }
                 }
             }
-            _ => other.push(l),
+            Some((name, _)) if name.eq_ignore_ascii_case("origin") => {
+                other.push(format!("Origin: {origin}").into());
+            }
+            _ => other.push(l.into()),
         }
     }
     let mut cookie = format!("{CREDENTIAL_PREFIX}{port}={token}");
@@ -350,7 +368,7 @@ fn with_credential(head: &[u8], port: u16, token: &str) -> Option<Vec<u8>> {
     out.push_str(request_line);
     out.push_str("\r\n");
     for l in other {
-        out.push_str(l);
+        out.push_str(&l);
         out.push_str("\r\n");
     }
     out.push_str("Cookie: ");
@@ -365,9 +383,10 @@ mod tests {
     use super::*;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const ORIGIN: &str = "https://hub.example:7451";
 
     fn rewritten(head: &str) -> String {
-        String::from_utf8(with_credential(head.as_bytes(), 7451, TOKEN).unwrap()).unwrap()
+        String::from_utf8(with_credential(head.as_bytes(), 7451, TOKEN, ORIGIN).unwrap()).unwrap()
     }
 
     #[test]
@@ -387,6 +406,18 @@ mod tests {
             .contains("Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: k\r\n"));
     }
 
+    /// t-11697: the mirror's own `Origin` (the only one that reaches here) goes on as the preview's own; nothing else of the head moves.
+    #[test]
+    fn the_origin_becomes_the_previews_own() {
+        let got = rewritten("GET /_next/hmr HTTP/1.1\r\nHost: 127.0.0.1:9\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nOrigin: http://127.0.0.1:9\r\nSec-WebSocket-Key: k\r\n\r\n");
+        assert_eq!(
+            got,
+            format!("GET /_next/hmr HTTP/1.1\r\nHost: 127.0.0.1:9\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nOrigin: {ORIGIN}\r\nSec-WebSocket-Key: k\r\nCookie: agora_preview_7451={TOKEN}\r\n\r\n")
+        );
+        // Without one, none is added (a navigation, a same-origin GET).
+        assert!(!rewritten("GET / HTTP/1.1\r\nHost: h\r\n\r\n").contains("Origin"));
+    }
+
     #[test]
     fn a_head_that_is_not_plain_gets_no_credential() {
         for bad in [
@@ -395,11 +426,24 @@ mod tests {
             "GET / HTTP/1.1\nHost: h\n\n",
         ] {
             assert!(
-                with_credential(bad.as_bytes(), 7451, TOKEN).is_none(),
+                with_credential(bad.as_bytes(), 7451, TOKEN, ORIGIN).is_none(),
                 "{bad:?}"
             );
         }
-        assert!(with_credential(b"GET / HTTP/1.1\r\nX: \xff\r\n\r\n", 7451, TOKEN).is_none());
+        assert!(
+            with_credential(b"GET / HTTP/1.1\r\nX: \xff\r\n\r\n", 7451, TOKEN, ORIGIN).is_none()
+        );
+        // t-11697: a field name with a space or a tab, or none at all, is not passed on.
+        for bad in [
+            "GET / HTTP/1.1\r\nOrigin : http://evil.example\r\n\r\n",
+            "GET / HTTP/1.1\r\nOrigin\t: http://evil.example\r\n\r\n",
+            "GET / HTTP/1.1\r\n: x\r\n\r\n",
+        ] {
+            assert!(
+                with_credential(bad.as_bytes(), 7451, TOKEN, ORIGIN).is_none(),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]
@@ -501,6 +545,20 @@ mod tests {
             "{got}"
         );
         assert!(!got.contains("stolen"));
+        // t-11697: a WebSocket handshake as WebView2 sends it (no Sec-Fetch-Site, the page's own Origin) reaches the preview's port with
+        // the preview's own origin, which the hub's gate takes for this port.
+        let ws = through(
+            m.local,
+            &format!("GET /_next/hmr HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: http://{host}\r\n\r\n"),
+        )
+        .await;
+        assert!(ws.ends_with("ok"), "{ws}");
+        let got = seen.lock().unwrap().last().unwrap().clone();
+        assert!(
+            got.contains(&format!("\r\nOrigin: https://{target}\r\n")),
+            "{got}"
+        );
+        assert!(!got.contains("Origin: http://"), "{got}");
         // The webview's request from another origin's page, a rebinding name, another mirror's origin: refused, the hub never asked.
         let before = seen.lock().unwrap().len();
         for request in [
@@ -509,6 +567,18 @@ mod tests {
                 m.local.port()
             ),
             format!("GET / HTTP/1.1\r\nHost: {host}\r\nOrigin: http://127.0.0.1:1\r\n\r\n"),
+            // t-11697: only an exact own Origin is ever rewritten. Two of them, one with a path, or a name with a trailing dot never are.
+            format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nOrigin: http://{host}\r\n\r\n"),
+            format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}/x\r\n\r\n"),
+            // An own Origin and a second one in other capitals: never two Origin fields on the way out.
+            format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nORIGIN: http://evil.example\r\n\r\n"),
+            // A name with a space before the colon, and a folded line: neither is read as Origin, and neither goes on.
+            format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin : http://evil.example\r\n\r\n"),
+            format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nX-A: 1\r\n Origin: http://evil.example\r\n\r\n"),
+            format!(
+                "GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: http://localhost.:{}\r\n\r\n",
+                m.local.port()
+            ),
         ] {
             assert!(
                 through(m.local, &request).await.starts_with("HTTP/1.1 421"),

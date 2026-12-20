@@ -1773,7 +1773,7 @@ preview-error-port = O port önizlenemez.
 preview-error-unknown = O önizleme sona erdi.
 preview-error-limit = Makinede zaten 8 önizleme açık. Önce birini kapatın.
 preview-error-forbidden = Bir önizlemeyi yalnızca onu açan kişi görebilir.
-preview-error-untrusted = Makine bu cihaza güvenmiyor. Önce makineden güvenin.
+preview-error-untrusted = { $machine } bu cihaza henüz güvenmiyor. { $machine } üzerinde `agora node trust --from-hub` çalıştırıp bu cihazı onaylayın, sonra yeniden deneyin.
 # t-935: changed with the English text; needs a native read.
 preview-error-old = O makinedeki Agora ya da Agora'nız önizleme için fazla eski.
 preview-error-offline = Makine çevrim dışı.
