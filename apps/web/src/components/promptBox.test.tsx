@@ -183,8 +183,10 @@ describe('the composer', () => {
     type('first and more');
     await act(async () => { finish(true); });
     expect(box.value).toBe('first and more');
+    // t-11614: the draft stays readable once the agent ends, and nothing can send it.
     act(() => root.render(<PromptBox agent={agent({ closed: true })} send={send} />));
-    expect((host.querySelector('textarea') as HTMLTextAreaElement).disabled).toBe(true);
+    expect((host.querySelector('textarea') as HTMLTextAreaElement).readOnly).toBe(true);
+    expect(host.querySelector('button[type=submit]')).toBeNull();
     expect(host.textContent).toContain('This agent has ended');
   });
   it('keeps what is typed but sends nothing while the agent\'s machine is away, and sends once it is back (t-10673)', async () => {

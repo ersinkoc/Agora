@@ -1,0 +1,200 @@
+// @vitest-environment jsdom
+// t-11614, slice 1 (docs/ux/agent-chat.md): the composer starts at one row, says "Sent." for a while only, takes no request from an
+// ended agent (a draft stays readable), and a narrow composer draws the agent's settings as one chip whose menu holds the same menus.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { AgentTileModel, ConfigCategory, ConfigOptionModel, SessionModel } from '../model';
+import { PromptBox, SENT_NOTE_MS } from './PromptBox';
+import { SessionBar } from './SessionBar';
+import { clearOf } from './composerClear';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
+
+const agent = (over: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: 'n/a', name: 'a', accent: '#fff', machine: 'm', workspace: '/w', state: 'idle', preview: '', terminal: false, ...over });
+const box = () => host.querySelector('textarea') as HTMLTextAreaElement | null;
+const type = (v: string) => act(() => {
+  const el = box() as HTMLTextAreaElement;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(el, v);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
+describe('the composer', () => {
+  it('starts at one row and grows with the text up to eight', () => {
+    act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+    expect(box()?.rows).toBe(1);
+    type('a\nb\nc');
+    expect(box()?.rows).toBe(3);
+    type(Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n'));
+    expect(box()?.rows).toBe(8);
+  });
+
+  it('says "Sent." for a while, then nothing; a second send says it for its whole time again', async () => {
+    vi.useFakeTimers();
+    act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+    const sent = () => [...host.querySelectorAll('[role=status]')].some((e) => e.textContent === 'Sent.');
+    type('one');
+    await act(async () => { (host.querySelector('[data-send]') as HTMLElement).click(); });
+    expect(sent()).toBe(true);
+    act(() => { vi.advanceTimersByTime(SENT_NOTE_MS - 1000); });
+    type('two');
+    await act(async () => { (host.querySelector('[data-send]') as HTMLElement).click(); });
+    act(() => { vi.advanceTimersByTime(SENT_NOTE_MS - 500); });
+    expect(sent()).toBe(true);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(sent()).toBe(false);
+  });
+
+  it('grows with the lines its text wraps to, not only the ones typed', () => {
+    // A one-line text in a narrow pane wraps; the box shows it whole (e2e-plugin-prepare reads that too).
+    const scroll = vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockReturnValue(72);
+    const client = vi.spyOn(HTMLTextAreaElement.prototype, 'clientHeight', 'get').mockReturnValue(24);
+    try {
+      act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+      type('Delete the build folder and everything under it');
+      expect(box()?.rows).toBe(1);
+      expect(box()?.style.height).toBe('72px');
+    } finally { scroll.mockRestore(); client.mockRestore(); }
+  });
+
+  it('keeps the box at its rows when the text fits them', () => {
+    act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+    type('short');
+    expect(box()?.style.height).toBe('');
+  });
+
+  it('shows the Enter hint beside the controls, and makes it the box\'s description only where it would take a line of its own', () => {
+    // The row's items are centred on their line: the 28 px expand button from 0 to 28, the 16 px hint on the same line from 6.
+    const hintLine = { top: 6 };
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    const top = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-prompt-hint') ? hintLine.top : 0;
+    });
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-prompt-hint') ? 16 : 28;
+    });
+    try {
+      const hint = () => host.querySelector('[data-prompt-hint]') as HTMLElement;
+      act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+      expect(hint().className).not.toContain('sr-only');
+      act(() => root.unmount());
+      root = createRoot(host);
+      // The row measured with the hint wrapped below the controls (its check runs as the row is laid out or resized).
+      hintLine.top = 34;
+      act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+      expect(hint().className).toContain('sr-only');
+      expect(box()?.getAttribute('aria-describedby')).toBe(hint().id);
+    } finally { width.mockRestore(); top.mockRestore(); height.mockRestore(); }
+  });
+
+  it('keeps a failure until the next send', async () => {
+    vi.useFakeTimers();
+    act(() => root.render(<PromptBox agent={agent()} send={async () => false} />));
+    type('one');
+    await act(async () => { (host.querySelector('[data-send]') as HTMLElement).click(); });
+    const failed = () => host.querySelector('[role=status].text-danger');
+    expect(failed()).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(SENT_NOTE_MS * 3); });
+    expect(failed()).not.toBeNull();
+  });
+
+  it('has no box and no Send for an ended agent, only the line that says so', () => {
+    act(() => root.render(<PromptBox agent={agent({ closed: true })} send={async () => true} />));
+    expect(box()).toBeNull();
+    expect(host.querySelector('[data-send]')).toBeNull();
+    expect(host.querySelector('[data-closed-line]')?.textContent).toBe('This agent has ended, so it cannot take a request.');
+  });
+
+  it('keeps a draft readable once its agent ends, and sends nothing', async () => {
+    const send = vi.fn(async () => true);
+    act(() => root.render(<PromptBox agent={agent()} send={send} />));
+    type('half a thought');
+    act(() => root.render(<PromptBox agent={agent({ closed: true })} send={send} />));
+    expect(box()?.value).toBe('half a thought');
+    expect(box()?.readOnly).toBe(true);
+    expect(host.querySelector('[data-send]')).toBeNull();
+    await act(async () => { box()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps the hint as the box\'s description', () => {
+    act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+    const hint = host.querySelector('[data-prompt-hint]') as HTMLElement;
+    expect(hint.textContent).toBe('Enter sends, Shift+Enter starts a new line.');
+    expect(box()?.getAttribute('aria-describedby')).toBe(hint.id);
+  });
+});
+
+const opt = (id: string, name: string, skips = false) => ({ id, name, description: '', skipsPermissions: skips });
+const select = (id: string, category: ConfigCategory, current: string, choices: ReturnType<typeof opt>[]): ConfigOptionModel => ({ id, name: id, description: '', category, type: 'select', current, skipsPermissions: false, choices });
+const session: SessionModel = {
+  modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0,
+  config: [
+    select('model', 'model', 'large', [opt('large', 'Opus 5.5'), opt('small', 'Haiku 5')]),
+    select('mode', 'mode', 'plan', [opt('plan', 'Plan'), opt('yolo', 'Bypass', true)]),
+    select('effort', 'thought_level', 'high', [opt('low', 'Low'), opt('high', 'High')]),
+    { id: 'compact', name: 'Auto compact', description: '', category: 'custom', type: 'boolean', current: 'true', skipsPermissions: false, choices: [] },
+  ],
+};
+
+describe('the settings of a narrow composer', () => {
+  it('are one chip that names the values in use, and its menu holds the same menus as the row', () => {
+    const setConfig = vi.fn(async () => true);
+    act(() => root.render(<SessionBar part="controls" agentKey="n/a" session={session} setConfig={setConfig} compact />));
+    const chips = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup=menu]')];
+    expect(chips).toHaveLength(1);
+    // In the row's own order.
+    expect(chips[0]?.getAttribute('aria-label')).toBe('Session settings: Plan · Opus 5.5 · High');
+    expect(chips[0]?.textContent).toBe('Plan · Opus 5.5 · High');
+    act(() => chips[0]?.click());
+    const rows = [...document.querySelectorAll('[role=menuitem]')].map((e) => e.textContent);
+    expect(rows.join('|')).toMatch(/Mode: Plan.*Model: Opus 5\.5.*Effort: High.*Auto compact: On/);
+    // A row opens its own choices, and choosing one is sent as from the row.
+    act(() => ([...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((e) => e.textContent?.startsWith('Effort')))?.click());
+    act(() => ([...document.querySelectorAll<HTMLElement>('[role=menuitemradio]')].find((e) => e.textContent?.includes('Low')))?.click());
+    expect(setConfig).toHaveBeenCalledWith('n/a', 'effort', 'low');
+  });
+
+  it('keep the acts-without-asking sign beside the chip, never inside its menu', () => {
+    act(() => root.render(<SessionBar part="controls" agentKey="n/a" session={session} setConfig={async () => true} launchedFree compact />));
+    const group = host.querySelector('[data-session-compact]') as HTMLElement;
+    expect(group.querySelectorAll("button[aria-haspopup=menu]")).toHaveLength(1);
+    const sign = group.querySelector('[data-no-ask]');
+    expect(sign).not.toBeNull();
+    expect(sign?.closest('button[aria-haspopup=menu]')).toBeNull();
+  });
+
+  it('are the usual row of chips when the composer is wide', () => {
+    act(() => root.render(<SessionBar part="controls" agentKey="n/a" session={session} setConfig={async () => true} />));
+    expect(host.querySelectorAll('button[aria-haspopup=menu]').length).toBeGreaterThan(1);
+    expect(host.querySelector('[data-session-compact]')).toBeNull();
+  });
+});
+
+describe('the banner keeps clear of a composer in its corner (F5)', () => {
+  it('stands above a composer that ends under its place, and leaves one elsewhere alone', () => {
+    const view = { width: 1280, height: 800 };
+    // The full page's composer, centred, reaching the bottom right: the banner stands 8 px above its top.
+    expect(clearOf({ top: 690, bottom: 790, right: 1120 }, view)).toBe(118);
+    // A composer that ends left of the banner's place, or well above the window's bottom, changes nothing.
+    expect(clearOf({ top: 690, bottom: 790, right: 700 }, view)).toBe(0);
+    expect(clearOf({ top: 300, bottom: 400, right: 1200 }, view)).toBe(0);
+    // The banner is sized in rem: with 20 px text it reaches further left, over a composer that ends at 750.
+    expect(clearOf({ top: 690, bottom: 790, right: 750 }, view)).toBe(0);
+    expect(clearOf({ top: 690, bottom: 790, right: 750 }, view, 20)).toBe(118);
+  });
+  it('sets one property on the page while such a composer is drawn, and takes it away after', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 600, bottom: 760, right: 1000, left: 300, width: 700, height: 160, x: 300, y: 600, toJSON: () => ({}) } as DOMRect);
+    Object.assign(window, { innerWidth: 1024, innerHeight: 768 });
+    act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+    expect(document.documentElement.style.getPropertyValue('--composer-clear')).toBe('176px');
+    act(() => root.render(<div />));
+    expect(document.documentElement.style.getPropertyValue('--composer-clear')).toBe('');
+    rect.mockRestore();
+  });
+});

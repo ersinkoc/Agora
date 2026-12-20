@@ -58,7 +58,9 @@ export function ContextBar({ session, compact }: { session?: SessionModel; compa
   );
 }
 
-export function SessionBar({ agentKey, session, choose, setConfig, disabled, startedMs, state, stateWord, tokens, approvals, launchedFree, part = 'all' }: { part?: 'all' | 'controls' | 'status'; agentKey: string; session: SessionModel; startedMs?: number; state?: UiState; /** The state's own words where they differ from its name (t-10753: "Machine away"). */ stateWord?: string; tokens?: number; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; setConfig?: (agentKey: string, configId: string, value: string) => Promise<ActionResult>; disabled?: boolean; approvals?: ReadonlySet<string>; launchedFree?: boolean }) {
+export function SessionBar({ agentKey, session, choose, setConfig, disabled, startedMs, state, stateWord, tokens, approvals, launchedFree, part = 'all', compact = false }: { part?: 'all' | 'controls' | 'status';
+  /** t-11614: a narrow composer draws the controls as one chip naming the current values, whose menu holds the same menus. */
+  compact?: boolean; agentKey: string; session: SessionModel; startedMs?: number; state?: UiState; /** The state's own words where they differ from its name (t-10753: "Machine away"). */ stateWord?: string; tokens?: number; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; setConfig?: (agentKey: string, configId: string, value: string) => Promise<ActionResult>; disabled?: boolean; approvals?: ReadonlySet<string>; launchedFree?: boolean }) {
   const [waits, setWaits] = useState<Wait[]>([]);
   // Choices this machine's own settings refuse (`agent.option_forbidden`): kept marked unavailable, with the reason, for this agent.
   const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
@@ -157,7 +159,7 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
   };
   // A custom menu, not a native select: it looks the same on every platform and in both themes, and lists only what the agent reported.
   // t-5394: Mode may take the row's whole width (Model wraps under it) before its name is cut, as "Bypass Permissions (does not ask)" needs.
-  const picker = (kind: OptionKind, list: readonly SessionOptionModel[], current: string) => {
+  const pickerParts = (kind: OptionKind, list: readonly SessionOptionModel[], current: string) => {
     if (list.length === 0) return null;
     const word = t(kind === 'mode' ? 'session-mode' : 'session-model');
     const name = (o: SessionOptionModel) => {
@@ -169,6 +171,12 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     const shown = wait && wait.state !== 'late' ? waitWord(wait) : now ? name(now) : needsPlaceholder(current) ? t('session-not-reported') : visible(current);
     // A choice this machine's settings refuse stays marked unavailable with the reason; any other is sent, a skipping one waits for the owner's card.
     const items: MenuItem[] = choices(list, current).map((o) => { const no = refused.has(refusedKey(kind, o.id)); return { label: name(o), checked: o.id === current, disabled: disabled || busy || !choose || no, hint: no ? t('session-forbidden-hint') : undefined, run: () => pick(kind, o.id) }; });
+    return { word, shown, items };
+  };
+  const picker = (kind: OptionKind, list: readonly SessionOptionModel[], current: string) => {
+    const parts = pickerParts(kind, list, current);
+    if (!parts) return null;
+    const { word, shown, items } = parts;
     return (
       <Menu label={`${word}: ${shown}`} items={items} align="start" className={kind === 'mode' ? 'ide-chip h-7 max-w-full min-w-0 cursor-pointer rounded-s px-2.5 hover:border-accent hover:text-ink' : 'ide-chip h-7 max-w-56 min-w-0 cursor-pointer rounded-s px-2.5 hover:border-accent hover:text-ink'}>
         {/* The space (not drawn between flex items) keeps the button's text its name, "Mode Build" in "Mode: Build" (WCAG 2.5.3, t-10983). */}
@@ -237,6 +245,11 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     : null;
   const modePicker = !groups.replaces.mode ? picker('mode', session.modes, session.currentMode) : null;
   const modeChip = groups.chips.some((o) => o.category === 'mode');
+  // What a change answered: drawn after the controls, as one chip or as the row.
+  const notes = <>
+    {waits.some((w) => w.state === 'asking') && <span role="status" className="text-xs text-needs-you">{t('session-waiting-approval-note')}</span>}
+    {failed && <span role="status" className="text-xs text-danger">{t(failed)}</span>}
+  </>;
   const controls = <>
     {!modePicker && !modeChip && free}
     {modePicker}{modePicker && free}
@@ -244,8 +257,7 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     {groups.chips.map((o) => (o.category === 'mode' ? [configChip(o), free] : configChip(o)))}
     {moreItems.length > 0 && <Menu label={t('session-more')} items={moreItems} align="start" className="ide-chip h-7 cursor-pointer rounded-s px-2.5 hover:border-accent hover:text-ink"><span>{t('session-more')}</span><Icon name="chevronDown" className="size-3" /></Menu>}
     {started.map(([id, value]) =><span key={id} className="ide-chip h-7 rounded-s px-2.5" title={t('session-started-hint')}>{t('session-started-with', { name: settingName({ id, label: `setting-${id}`, values: [], defaultValue: '' }, t), value })}</span>)}
-    {waits.some((w) => w.state === 'asking') && <span role="status" className="text-xs text-needs-you">{t('session-waiting-approval-note')}</span>}
-    {failed && <span role="status" className="text-xs text-danger">{t(failed)}</span>}
+    {notes}
   </>;
   const word = stateWord ?? (state ? t(`state-${state}`) : '');
   const contextMeter = pct !== undefined && (
@@ -269,6 +281,35 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     {tokens ? <span className="text-xs text-muted tabular-nums">{t('usage-total-tokens', { count: tokens, short: shortCount(tokens) })}</span> : null}
   </>;
   // The controls (mode, model) belong with the composer and the status (context, time) with the header; `all` keeps them in one row.
+  if (part === 'controls' && compact) {
+    // The same menus as the row, each a submenu of one chip that names the values in use; the acts-without-asking sign and what a change
+    // answered stay beside it, never folded away.
+    const parts = [!groups.replaces.mode ? pickerParts('mode', session.modes, session.currentMode) : null, !groups.replaces.model ? pickerParts('model', session.models, session.currentModel) : null]
+      .filter((x): x is NonNullable<typeof x> => !!x);
+    const items: MenuItem[] = [
+      ...parts.map((x) => ({ label: `${x.word}: ${x.shown}`, items: x.items })),
+      ...groups.chips.map((o) => ({ label: `${configWord(o)}: ${configShown(o)}`, items: configItems(o) })),
+      ...moreItems,
+      ...started.map(([id, value]) => ({ label: t('session-started-with', { name: settingName({ id, label: `setting-${id}`, values: [], defaultValue: '' }, t), value }), disabled: true, why: t('session-started-hint') })),
+    ];
+    // Shown as "Fake 1 · Default · Medium" after the settings icon (cut, the icon never); said as "Session settings: Fake 1, Default, Medium".
+    const values = [...parts.map((x) => x.shown), ...groups.chips.map(configShown)];
+    const summary = values.join(' · ');
+    return (
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5" role="group" aria-label={t('session-header')} data-session-compact="">
+        {/* The sign and the chip stay on one line: the chip's values shorten, the sign never sits alone on a row above it. */}
+        <div className="flex min-w-0 max-w-full items-center gap-x-2 [&>span:last-child]:min-w-0">
+        {free}
+        {items.length > 0 && (
+          <Menu label={`${t('session-settings')}: ${summary || t('session-more')}`} items={items} align="start" className="ide-chip h-7 max-w-full min-w-0 cursor-pointer rounded-s px-2.5 hover:border-accent hover:text-ink">
+            <Icon name="settings" className="size-3.5 flex-none" /><span className="min-w-0 truncate font-medium text-ink">{summary || t('session-more')}</span><Icon name="chevronDown" className="size-3 flex-none" />
+          </Menu>
+        )}
+        </div>
+        {notes}
+      </div>
+    );
+  }
   if (part === 'controls') return <div className="flex min-w-0 flex-col gap-1.5"><div className="flex flex-wrap items-center gap-x-2 gap-y-1.5" role="group" aria-label={t('session-header')}>{controls}</div></div>;
   if (part === 'status') return pct === undefined && elapsed === undefined && !state && !tokens ? null : <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5">{status}</div>;
   return (

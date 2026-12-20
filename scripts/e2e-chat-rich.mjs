@@ -49,6 +49,16 @@ try {
   await page.keyboard.press('Escape');
   await page.fill('form textarea', '');
 
+  // t-11614: a composer narrower than 560 px holds the same settings as one chip, whose menu has the same menus; wide again, the row.
+  await page.setViewportSize({ width: 480, height: 900 });
+  const one = page.locator('[data-session-compact] button[aria-label^="Session settings:"]');
+  check(await one.waitFor({ timeout: 10000 }).then(() => true, () => false) && (await page.locator('form button[aria-label^="Effort"]').count()) === 0, 'a narrow composer has one "Session settings" chip, no row of chips');
+  await one.click();
+  check((await page.locator('[role=menu] [role=menuitem]', { hasText: 'Effort' }).count()) === 1, 'its menu holds the Effort menu');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForSelector('button[aria-label^="Effort"]');
+
   // Choosing an effort sends AgentSetConfig; the agent's answer is the new current value.
   await page.click('button[aria-label^="Effort"]');
   await page.locator('[role=menu] [role=menuitemradio]').filter({ hasNot: page.locator('[aria-checked=true]') }).first().click();

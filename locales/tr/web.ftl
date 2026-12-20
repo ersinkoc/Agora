@@ -3370,6 +3370,8 @@ session-effort = Efor
 session-on = Açık
 session-off = Kapalı
 session-more = Diğer ayarlar
+# t-11614: the name of a narrow composer's one settings chip, before the values in use ("Session settings: Fake 1 · Default · Medium").
+session-settings = Oturum ayarları
 prompt-queued = Bu turun bitmesi bekleniyor.
 prompt-queue-full = Çok fazla mesaj bekliyor. Ajanı bekleyin ya da turunu durdurun.
 prompt-placeholder-commands = Ne yapmalı? Komutlar için / yazın.

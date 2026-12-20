@@ -3548,6 +3548,8 @@ session-effort = Effort
 session-on = On
 session-off = Off
 session-more = More settings
+# t-11614: the name of a narrow composer's one settings chip, before the values in use ("Session settings: Fake 1 · Default · Medium").
+session-settings = Session settings
 prompt-queued = Waiting for this turn to end.
 prompt-queue-full = Too many messages are waiting. Wait for the agent, or stop its turn.
 prompt-placeholder-commands = What should it do? Type / for commands.

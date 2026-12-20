@@ -1,6 +1,7 @@
 # Proposal: the agent chat view, a polish pass (t-11614)
 
-Status: **Proposed**, design first. Nothing here is built. The request (the maintainer, 2026-12-19): "our ACP client chat screen is bad,
+Status: **Design GO** by agent-272 (2026-12-20) with the answers and conditions folded in below; slice 1 (the composer) is built.
+Was: **Proposed**, design first. The request (the maintainer, 2026-12-19): "our ACP client chat screen is bad,
 the input area etc., when will it be polished?" Readers: the design reader (agent-272) and the leader (agent-224), then the maintainer for
 the before → now list in section 5. It covers the chat of an ACP agent (`PromptBox.tsx`, `ChatEntry.tsx`) and the same view for a
 terminal agent's Conversation (ADR-0168, ADR-0186), which draws through the same components. No feature goes; what moves is listed.
@@ -27,7 +28,11 @@ Agents at 1440 and short, 1280 with a request, the "/" menu at 390, an ended age
 | F11 | Working | "Working…" says nothing of what: the current step's words are known (`currentStep`) but not shown there. |
 | F12 | Empty | "Nothing said yet. Tell it what to do below." is one small line in the top corner of an empty page; the agent's own commands, which the "/" menu has, are not offered. |
 | F13 | Replies on a touch screen | Each reply's Copy is drawn on a row of its own under it (#1073), one extra row per reply on a phone. |
-| F14 | A request | While the person looks at this agent's chat with the request pinned above the composer, the floating "Needs you" card still opens over the whole page. (AttentionLayer; a question, section 7.) |
+| F14 | A request | While the person looks at this agent's chat with the request pinned above the composer, the floating "Needs you" card still opens over the whole page. (AttentionLayer; a card of its own, section 7.) |
+| F15 | Chat bar, 390 | The chat bar's state ("Working") repeats the phone top bar's subtitle ("blackview · Running a command"), and its usage button repeats the top bar's (agent-272's read). |
+
+Not a defect: the full page's "Agent address laptop/agent-1" beside a header that says "blackview" (agent-272 asked). The e2e harness
+enrolls its node with `--id laptop` on a host whose own name is blackview; the address carries the node's id, the header its name.
 
 What works and stays: the turn layout (avatar, name, model, time; replies as text, not bubbles), Markdown with tables and code blocks
 with Copy, the folded thought, a call that changes in place, the plan's checklist, diffs paired with their edit, the queue strip with
@@ -40,24 +45,24 @@ earlier conversation, the plugin's prepared text and its guard, the desktop drop
 |---|---|---|
 | Text box (`form textarea`, `aria-label` "What should it do?") | composer | Same element. Starts at 1 row (44 px with padding), grows to 8, then scrolls; Expand still gives 12 rows. |
 | Expand (`prompt-expand`), length count when expanded | composer, row 2 | Same place, row 2 start. |
-| Session controls: Model, Mode, Effort, More settings (`SessionBar part="controls"`) | composer, row 2 | Same chips where the composer is at least 560 px wide. Narrower (a phone, a narrow pane): one chip with the current values ("Fake 1 · Default · Medium"), opening a menu that holds the same menus. Section 5, M1. |
+| Session controls: Model, Mode, Effort, More settings (`SessionBar part="controls"`) | composer, row 2 | Same chips where the composer is at least 560 px wide (its own width). Narrower (a phone, a narrow pane): one chip, the settings icon then the current values ("Fake 1 · Default · Medium", the values cut, never the icon), named "Session settings: Fake 1, Default, Medium", opening a menu whose rows are the same menus. Section 5, M1. |
 | "Don't ask" tag (`NoAskBadge`), "asks less" chip (`AsksLessChip`) | composer, row 2 | Same place; narrower, inside the one chip's menu and as a dot on the chip. M1. |
-| Image button (t-11708, agent-272, not built) | — | Reserved: row 2, right after Expand. Thumbnails above the text, inside the frame, as docs/ux/image-paste.md section 5 says. |
-| Send / Stop turn (`[data-send]`, `[data-stop-turn]`, title "Ends this turn…") | composer, row 2 end | Same round button, same element and words; it moves into row 1 at the text's end when the composer is one row (F2), and is in row 2 when the text has grown. M2. |
+| Image button (t-11708, agent-272, not built) | — | Reserved: row 2, right after Expand, on every width including the phone. Thumbnails above the text, inside the frame, as docs/ux/image-paste.md section 5 says. |
+| Send / Stop turn (`[data-send]`, `[data-stop-turn]`, title "Ends this turn…") | composer, row 2 end | Unchanged: same round button, same place. (M2, moving it into the text row, is dropped: the one-row box already fixes F2, and a button that changes rows as the text grows moves under the pointer.) |
 | Hint "Enter sends, Shift+Enter…" (`data-prompt-hint`) | composer, row 2 | Shown when row 2 has room for it in one line (a container query on the composer, not the viewport). Otherwise it is Send's title and the text box's description (`aria-describedby`), so a screen reader still hears it. M3. |
-| "Sent." / "Queued" / failure words | composer, row 2 | "Sent." and "Queued" fade after 4 s; failures stay until the next send, as today. |
-| Machine away line, watching line, ended line | composer | Machine away: as today. Viewer and ended: the frame holds one line ("This agent has ended, so it cannot take a request." / "You are watching…") and the session chips as plain read-only words; the empty disabled box and the disabled Send go. M4. |
+| "Sent." / "Queued" / failure words | composer, row 2 | "Sent." goes after 4 s (no animation, so nothing to reduce; `role=status` as today). "Queued" stays while the queue strip shows it; failures stay until the next send, as today. |
+| Machine away line, watching line, ended line | composer | Machine away: as today. Ended: the frame holds the line "This agent has ended, so it cannot take a request." and the session chips (their menus off, as today); the empty box and the disabled Send go. A draft typed before it ended stays in the box, read-only, so it can be copied. Viewer: as today. M4. |
 | Plugin's prepared text, its line and its question | composer | Unchanged. |
 | "/" menu | above the composer | Unchanged; on a phone it keeps the composer's width and a max of 5 rows. |
 | Queue strip: "1 queued", the prompt, "Sent when this turn ends", Drop the queue | above the composer | Unchanged. |
 | Pinned requests (`[data-pinned-approvals]`) | above the composer | Unchanged. |
-| Chat bar: state, usage (`AgentQuotaButton`), History | top of the chat | State and History stay. Usage stays where the surrounding frame has no usage button of its own (the full page); in a pane and on the phone the frame's own one is it. M5. |
+| Chat bar: state, usage (`AgentQuotaButton`), History | top of the chat | State and History stay. Usage stays where the surrounding frame has no usage button of its own (the full page); in a pane the frame's own one is it. M5. On the phone the whole bar goes: the state is in the top bar's subtitle and History moves into the agent's ⋯ menu. M6. |
 | Your message: text, time, Copy, Waiting / Not sent | log, right | Time beside the bubble's foot on one line with Copy, outside the bubble; a one-line prompt is one line high. Waiting and Not sent as today. |
 | Agent turn: avatar, name, model, time; replies, thought, steps, plan, diffs, notices, permission records | log | Unchanged, apart from F9's words (a running group says "Running a command"). |
 | Files changed (`[data-files-changed]`, Review changes) | log end | Unchanged. |
 | "Working…" (`role=status`) | log end | Says the current step when there is one: "Running a command · 12 s"; else "Working…". |
 | Jump to latest / "N new" | over the log | Unchanged. |
-| Empty conversation line | log top | Centered in the log: the agent's avatar, "Tell {name} what to do", and up to three of the agent's own commands as chips that put "/command " in the box (nothing is sent). |
+| Empty conversation line | log top | Centered in the log: the agent's avatar, "Tell {name} what to do", and up to three of the commands the agent advertised (never invented ones) as chips that put "/command " in the box and focus it (nothing is sent). With none, the title alone. |
 
 New, added only: a **plan strip** (F10). While the latest plan has steps not done, one quiet line sits right above the composer:
 "Plan · 1 of 2 · fix the bug". Pressing it scrolls the log to the plan's card (opening the turn it sits in). It goes when every step is
@@ -87,19 +92,23 @@ done or the agent's turn has been over for a minute. On the phone it is the same
 
 ## 5. Before → now, for the maintainer
 
+The maintainer said yes to M1–M5 and to section 7's answers (2026-12-20, about 03:15, relayed by agent-224: "ikisine de evet"). M6 came
+after, from agent-272's read, and he said yes to it too (2026-12-20, about 03:35, relayed by agent-224: "hepsine evet"): slice 2 builds it.
+
 | | Before | Now | Still reachable? |
 |---|---|---|---|
 | M1 | Narrow composer (phone, pane under 560 px): Model, Mode, Effort and More settings as four chips on two rows | One chip "Model · Mode · Effort" opening a menu with the same four | Yes, one tap more |
-| M2 | Send on the chip row | At the end of the text row while the text is one row; on the chip row once it grows | Yes, same button |
 | M3 | Hint text always shown above md width (wrapped in a pane) | Shown when it fits in one line; else Send's title and the box's description | Yes, as a title and for screen readers |
-| M4 | Ended agent / viewer: empty disabled box and disabled Send | One line and the settings as words | Nothing usable was there |
-| M5 | Usage button in the chat bar and in the pane's meta row (and the phone's top bar) | Once per frame | Yes, the frame's one |
+| M4 | Ended agent: empty disabled box and disabled Send | One line; a draft stays readable | Nothing usable was there |
+| M5 | Usage button in the chat bar and in the pane's meta row | Once per frame | Yes, the frame's one |
+| M6 | Phone: the chat bar (state, usage, History) under the top bar | No chat bar: the state is the top bar's subtitle, usage the top bar's button, History in the agent's ⋯ menu | Yes, History one tap more |
 
 ## 6. Slices, each pushed alone
 
-1. **Composer** (F1–F6, M1–M4): `PromptBox.tsx`, a new `ComposerSettings` (the one chip), `app.css`, en/tr; the AttentionLayer banner
-   keeps clear of the composer (F5). Agreed with agent-272 first, since t-11708 adds its image button and thumbnails to the same form.
-2. **Header** (F7, M5): the chat bar takes `usage={false}` from frames that draw their own.
+1. **Composer** (F1–F6, M1, M3, M4): `PromptBox.tsx`, SessionBar's `compact` (the one chip), en/tr; the banner keeps clear of a
+   composer in its corner through one custom property, `--composer-clear`, that the composer sets (F5). agent-272's t-11708 step 2
+   rebases onto it.
+2. **Header** (F7, F15, M5, M6): the chat bar takes `usage={false}` from frames that draw their own; on the phone it goes.
 3. **Log** (F8, F9, F11, F13): `ChatEntry.tsx` bubble foot, running words, the working line, touch Copy in the reply's last row.
 4. **Plan strip and empty state** (F10, F12): added only.
 
@@ -114,8 +123,8 @@ themes go with each slice.
 
 ## 7. Questions
 
-1. **F14:** should the "Needs you" card stay closed for a request already pinned in the chat the person has open in front of them? It
-   is AttentionLayer's rule, not this view's; recommended yes, as a separate card.
-2. **M1's width:** 560 px of composer (not of the window), so a narrow pane on a wide screen gets the one chip too. Recommended.
-3. **Steps' kind strip** (the coloured line under "1 step"): keep as it is, or draw it as the status marks only? Recommended: keep;
-   it is out of scope here.
+Answered by agent-272 (2026-12-20):
+
+1. **F14:** yes, the floating card stays closed while the open chat pins that request; a card of its own for AttentionLayer.
+2. **M1's width:** yes, the composer's own width, 560 px.
+3. **Steps' kind strip:** kept as it is.

@@ -1,6 +1,6 @@
 import { NoticeWords } from './NoticeWords';
 import { registerClipboardTarget } from '../net/clipboardTarget';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { machineKey, type AgentTileModel, type SessionModel } from '../model';
@@ -15,6 +15,7 @@ import { CloseAgentContext } from './CloseAgent';
 import { closeAsk, isCloseCommand } from '../net/closeAgent';
 import { ChatActionsContext, promptFailure, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
 import { IME_GRACE_MS, sendsOnEnter } from './composer';
+import { useComposerClear } from './composerClear';
 import { Icon } from './Icon';
 import { PinnedShort, SHORT_PANE_PX, useBelow } from './ApprovalRequest';
 import { NoAskBadge } from './NoAskBadge';
@@ -58,6 +59,11 @@ const PAGE = 120;
 /** #908: how long the agent must be out of its turn before a call that never said it finished is drawn stopped: longer than the node's
  *  150 ms coalescing of a call's updates and the skew between the state and the conversation streams. */
 export const STOP_GRACE_MS = 1000;
+// t-11614: below this width of the composer its settings are one chip (SessionBar `compact`).
+const COMPOSER_NARROW_PX = 560;
+// "Sent." is said for this long and then goes (no animation, so nothing to reduce); "Queued" stays while the queue strip shows it (its
+// own rule, `queuedNote`), and a failure until the next send.
+export const SENT_NOTE_MS = 4000;
 // The composer's round Send / Stop turn button: 32 px, 44 px on a touch screen.
 const ROUND = 'grid size-8 flex-none place-items-center rounded-full transition-[filter,opacity] motion-reduce:transition-none pointer-coarse:size-11';
 
@@ -83,6 +89,13 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const canClose = !!useContext(CloseAgentContext);
   const [text, setText] = useState('');
   const [sent, setSent] = useState<'ok' | 'queued' | PromptFailure | undefined>();
+  // Counts each answer, so a second "Sent." within the note's time is said for its whole time too.
+  const [sentSeq, setSentSeq] = useState(0);
+  useEffect(() => {
+    if (sent !== 'ok') return;
+    const timer = setTimeout(() => setSent(undefined), SENT_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [sent, sentSeq]);
   // #908: the newest entry id held when the person last sent: a user entry newer than it is theirs (it has arrived).
   const [sentMark, setSentMark] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -460,6 +473,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       busyRef.current = false;
       setBusy(false);
       setSent(promptFailure(undefined));
+      setSentSeq((n) => n + 1);
       return;
     }
     if (sendGen.current !== gen) return;
@@ -467,12 +481,61 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     setBusy(false);
     const res: PromptResult = typeof r === 'boolean' ? { ok: r } : r;
     setSent(res.ok ? (res.queued ? 'queued' : 'ok') : promptFailure(res.code));
+    setSentSeq((n) => n + 1);
     // Only what was sent is cleared: text typed while the send was in flight stays.
     if (res.ok) { setExpanded(false); setText((now) => (now.trim() === body ? '' : now)); toLatest(); }
   };
   // The composer grows with what is typed, up to a limit, then scrolls.
   const [expanded, setExpanded] = useState(false);
-  const rowCount = Math.min(8, Math.max(2, text.split('\n').length));
+  // t-11614: one row at rest, as many as the text has up to 8.
+  const rowCount = Math.min(8, Math.max(1, text.split('\n').length));
+  const form = useRef<HTMLFormElement>(null);
+  const narrow = useBelow(form, COMPOSER_NARROW_PX, 'width');
+  // The hint "Enter sends, Shift+Enter…" is shown where it fits beside the controls in one line; where it would take a line of its own it
+  // is the text box's description only, so a reader still hears it. Measured: how many controls the row has varies by agent. Off, it
+  // remembers the row's width then, and is tried again once the row is wider.
+  const toolRow = useRef<HTMLDivElement>(null);
+  const hintEl = useRef<HTMLSpanElement>(null);
+  const [hintOffAt, setHintOffAt] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const row = toolRow.current;
+    if (!row) return;
+    const check = () => {
+      const hint = hintEl.current, first = row.firstElementChild as HTMLElement | null;
+      const width = row.clientWidth;
+      if (hintOffAt !== undefined) { if (width > hintOffAt) setHintOffAt(undefined); return; }
+      // Wrapped means below the first line: the items are centred on it, so a hint on that line starts above the first item's bottom.
+      if (hint && first && width > 0 && hint.offsetTop >= first.offsetTop + first.offsetHeight) setHintOffAt(width);
+    };
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    // A control that comes or goes wraps the row or unwraps it, which changes its height: the observer sees that too.
+    const ro = new ResizeObserver(check);
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, [hintOffAt]);
+  const hintId = useId();
+  useComposerClear(form);
+  // An ended agent takes no request: its box goes, unless it holds a draft, which stays readable (and can be copied) but not sent.
+  const boxShown = !!send && (!agent.closed || text !== '');
+  // The box also grows with lines the text wraps to, not only with the ones typed: a one-line text in a narrow pane is read whole, never
+  // hidden past the first row (the plugin's read-to-end hold counted on that, e2e-plugin-prepare). Its CSS max-height still caps it,
+  // and past that it scrolls. A layout without sizes (a test's) keeps the rows.
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el) return;
+    let width = el.clientWidth;
+    const fit = () => {
+      el.style.height = '';
+      if (el.scrollHeight > el.clientHeight + 1) el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    // A new width wraps the text again; a height change is the fit's own.
+    const ro = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fit(); } });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text, rowCount, expanded, boxShown]);
   // t-10753: with its machine away the session row says so, not the last state it reported ("Idle").
   const away = shownState(agent, machineAway ? { online: false } : undefined);
   const working = agent.state === 'working' && !agent.closed;
@@ -595,7 +658,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           )}
         </div>
       )}
-      <form className="relative mx-auto flex w-full max-w-240 flex-none flex-col gap-2 rounded-l border border-line bg-surface-1 p-2.5 shadow-card transition-colors focus-within:border-accent" onSubmit={(e) => { e.preventDefault(); void go(); }}>
+      <form ref={form} className="relative mx-auto flex w-full max-w-240 flex-none flex-col gap-2 rounded-l border border-line bg-surface-1 p-2.5 shadow-card transition-colors focus-within:border-accent" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         {menuOpen && (
           <ul id="slash-menu" role="listbox" aria-label={t('slash-menu')} className="absolute start-0 end-0 bottom-full z-20 m-0 mb-1.5 grid max-h-64 list-none gap-px overflow-y-auto rounded-m border border-line bg-surface-1 p-1 shadow-card">
             {matches.map((c, i) => (
@@ -633,13 +696,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             <button type="button" className="button button--primary px-3 py-1 text-xs" onClick={() => setRiskAsk(false)}>{t('plugin-draft-risk-no')}</button>
           </div>
         )}
-        {send && <textarea ref={field} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setSlashOff(false); setSlashAt(0); }}
+        {send && agent.closed && <p className="m-0 px-1 text-sm text-muted" data-closed-line>{t('prompt-closed')}</p>}
+        {boxShown && <textarea ref={field} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setSlashOff(false); setSlashAt(0); }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onFocus={() => { if (fromPlugin) setPluginArmed(true); }} onPointerDown={() => { if (fromPlugin) setPluginArmed(true); }} onScroll={readToEnd}
-          aria-label={t('prompt-label')} placeholder={t(commands.length > 0 ? 'prompt-placeholder-commands' : 'prompt-label')} rows={expanded ? 12 : rowCount}
+          aria-label={t('prompt-label')} aria-describedby={agent.closed ? undefined : hintId} placeholder={t(commands.length > 0 ? 'prompt-placeholder-commands' : 'prompt-label')} rows={expanded ? 12 : rowCount}
           {...(commands.length > 0 ? { role: 'combobox' as const, 'aria-autocomplete': 'list' as const, 'aria-haspopup': 'listbox' as const, 'aria-expanded': menuOpen, 'aria-controls': menuOpen ? 'slash-menu' : undefined, 'aria-activedescendant': menuOpen ? `slash-opt-${at}` : undefined } : {})}
           className={`w-full resize-none border-0 bg-transparent p-1 text-ink outline-none focus-visible:outline-none ${expanded ? "max-h-[36dvh]" : "max-h-[24dvh]"}`}
-          disabled={agent.closed}
+          readOnly={agent.closed}
           onCompositionEnd={() => { composedAt.current = Date.now(); }}
           onKeyDown={(e) => {
             // The menu takes the arrows, Enter or Tab (to choose) and Escape; not while an input method is composing.
@@ -654,13 +718,13 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             if (sendsOnEnter({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, Date.now() - composedAt.current)) void go();
           }} />}
         <div className="flex items-end gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div ref={toolRow} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
           {send && !agent.closed && <button type="button" className="ide-iconbtn pointer-coarse:size-11" aria-pressed={expanded}
             title={t('prompt-expand')} aria-label={t('prompt-expand')} onClick={() => { setExpanded(!expanded); if (!fromPlugin) field.current?.focus(); }}>
             <Icon name={expanded ? 'restore' : 'maximize'} className="size-4" />
           </button>}
           {expanded && <span className="text-xs text-muted tabular-nums">{t('prompt-length', { count: text.length })}</span>}
-          {agent.session && <SessionBar key={agent.id} part="controls" agentKey={agent.id} session={agent.session} disabled={agent.closed} choose={choose} setConfig={actions.setConfig} approvals={actions.approvals} launchedFree={agent.skipsPermissions} />}
+          {agent.session && <SessionBar key={agent.id} part="controls" compact={narrow} agentKey={agent.id} session={agent.session} disabled={agent.closed} choose={choose} setConfig={actions.setConfig} approvals={actions.approvals} launchedFree={agent.skipsPermissions} />}
           {/* With a session the bar draws the sign beside Mode (`launchedFree`); without one it leads the row. */}
           {!agent.session && <NoAskBadge agent={agent} look="tag" />}
           <AsksLessChip agent={agent} />
@@ -669,7 +733,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           {sentText && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentText}</span>}
           {stopFailed && <span role="status" className="text-xs text-danger">{t(stopFailed)}</span>}
           {/* `data-prompt-hint`: a short agent pane leaves the hint out (app.css, the `agent-body` container), so its chat keeps room. */}
-          {(send || agent.closed) && <span className="hidden text-xs text-muted md:inline" data-prompt-hint>{t(agent.closed ? 'prompt-closed' : 'prompt-hint')}</span>}
+          {send && !agent.closed && <span ref={hintEl} id={hintId} className={hintOffAt === undefined ? 'text-xs text-muted' : 'sr-only'} data-prompt-hint>{t('prompt-hint')}</span>}
+          {!send && agent.closed && <span className="text-xs text-muted" data-prompt-hint>{t('prompt-closed')}</span>}
         </div>
           {/* One round button at the end, as in other coding tools: an arrow up sends (while the agent works it queues), and while the agent
               works with nothing typed it is a square that stops the turn. Stop turn ends this turn only: the agent stays and can be asked
@@ -678,7 +743,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             ? <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} disabled={stopping === 'busy'} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
               <svg aria-hidden viewBox="0 0 16 16" className="size-3 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg><span className="sr-only">{t('turn-stop')}</span>
             </button>
-            : send && <button key="send" type="submit" className={`${ROUND} bg-accent text-on-accent hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={busy || !text.trim() || agent.closed || pluginHolds || machineAway} data-send>
+            : send && !agent.closed && <button key="send" type="submit" className={`${ROUND} bg-accent text-on-accent hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={busy || !text.trim() || agent.closed || pluginHolds || machineAway} data-send>
               <Icon name="arrowUp" className="size-4" /><span className="sr-only">{t('prompt-send')}</span>
             </button>}
         </div>

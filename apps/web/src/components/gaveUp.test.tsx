@@ -37,9 +37,10 @@ describe('a chat agent the node gave up on (#902)', () => {
     expect(endedWithError(a)).toBe(true);
     expect(endedWithError({ closed: true, exitCode: -9 })).toBe(false); // an ordinary agent ended by a stop is shown as before
     act(() => root.render(<PromptBox agent={a} send={async () => true} />));
-    expect(host.querySelector('textarea')?.disabled).toBe(true);
-    const sendButton = [...host.querySelectorAll('button[type=submit]')][0] as HTMLButtonElement | undefined;
-    expect(sendButton?.disabled).toBe(true);
+    // t-11614: an ended agent's composer has no box and no Send, only the line that says so.
+    expect(host.querySelector('textarea')).toBeNull();
+    expect(host.querySelector('button[type=submit]')).toBeNull();
+    expect(host.querySelector('[data-closed-line]')).not.toBeNull();
   });
 
   it('says why in its summary, with the exit code only when the node knew it', () => {
