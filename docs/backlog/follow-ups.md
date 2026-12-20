@@ -693,6 +693,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
+  (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
+  reproduced yet: next time keep the client's log and loop D1 alone under load (`docs/design/testing.md`, the CI flake recipe).
 - `scripts/e2e-preview-notice.mjs`: one timeout the cause of which is unknown (gmktec, 2026-12-19, t-10930). It came from an earlier
   form of the script (the layout seeded, a reload, `[data-layout-root]`, then the card), in 1 of 12 runs. Its output kept only
   `TimeoutError`, so the step is unknown. A node log kept since showed no back-off: the wait stays 5 s, a quiet round takes 0.4 ms,

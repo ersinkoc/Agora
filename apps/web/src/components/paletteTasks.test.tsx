@@ -5,7 +5,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { BoardEditApi } from '../net/boardEdit';
-import { taskNumberQuery, taskRefLookup, tasksByNumber } from '../net/paletteTasks';
+import { openFoundTask, taskNumberQuery, taskRefLookup, tasksByNumber } from '../net/paletteTasks';
+import { takePlaceRequest } from '../layout/requests';
 import { boardKey, type BoardModel, type BoardTaskModel } from '../net/view';
 import { BoardEditContext } from './BoardTaskDetails';
 import { BoardColumns } from './BoardView';
@@ -55,6 +56,16 @@ describe('a task number in the palette', () => {
     expect(tasksByNumber([machine], 't-1797656984306001').map(x => x.number)).toEqual(['t-1797656984306001']);
     expect(tasksByNumber([machine], '17976569843060').map(x => x.number)).toEqual(['t-1797656984306001', 't-1797656984306002']);
     expect(taskRefLookup([machine])('t-1797656984306001')?.title).toBe('Start here');
+  });
+});
+
+describe('opening a found task', () => {
+  // CI's e2e-task-numbers (2026-12-20): a request without the tab landed on the project's Overview, where no columns take the ask.
+  it('asks for its project on the Tasks tab, and for its details there', () => {
+    const b = board('p1', [task('p1', 't-7')]);
+    openFoundTask({ board: b, task: b.tasks[0]! });
+    expect(takePlaceRequest()).toEqual({ place: 'board', item: 'p1', section: 'columns' });
+    takeOpenTask();
   });
 });
 

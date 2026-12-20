@@ -47,9 +47,11 @@ export function tasksByNumber(boards: readonly BoardModel[], query: string, limi
     (twice.has(number.toLowerCase()) ? { board, task, number, project: board.project || board.projectId } : { board, task, number }));
 }
 
-/** Opens a found task: Board on its project, and its details over the columns (`askOpenTask`), from the palette or a number in text. */
+/** Opens a found task: Board on its project, and its details over the columns (`askOpenTask`), from the palette or a number in text.
+ *  The place is asked for on the Tasks tab itself: the project's page may write its address again as it opens (its own spelling of the
+ *  project's id), and a request without the tab then put Overview back over the switch to Tasks, so the details never opened. */
 export function openFoundTask({ board, task }: Pick<FoundTask, 'board' | 'task'>): void {
-  requestPlace('board', board.projectId);
+  requestPlace('board', board.projectId, { section: 'columns' });
   askOpenTask(boardKey(board), task.id);
 }
 
