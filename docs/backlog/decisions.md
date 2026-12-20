@@ -38,6 +38,12 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-20 · Images dropped on the desktop window (ADR-0048 Amendment J, t-11721)
+
+The maintainer answered "ikisine de evet" (relayed by agent-224, about 03:15). [ADR-0048 Amendment J](../adr/0048-desktop-app-is-a-thin-tauri-shell.md#amendment-j-accepted-2026-12-20-t-11721--images-dropped-on-the-desktop-window)
+is Accepted as drafted. The current hub page may claim up to six files from the latest native drop, within ten seconds. The shell
+passes only signature-checked PNG, JPEG, GIF, or WebP bytes up to 8 MiB per file. Local panes still paste paths.
+
 ### 2026-12-20 · Pasting images to agents (ADR-0199, t-11671)
 
 The maintainer answered "1 evet, 2 evet, 3 yeterli, 4 alt+v ile girişi var normalde paste olarak" (relayed by agent-224).

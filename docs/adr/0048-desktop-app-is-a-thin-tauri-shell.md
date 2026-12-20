@@ -459,7 +459,9 @@ Status of this amendment: **Accepted** 2026-12-19 as the amendment [ADR-0194](01
   origin only). Threat model: T160.
 
 
-## Amendment J (Proposed, t-11721) — images dropped on the desktop window
+## Amendment J (Accepted 2026-12-20, t-11721) — images dropped on the desktop window
+
+The maintainer accepted this amendment as drafted ("ikisine de evet", relayed by agent-224, about 03:15).
 
 [ADR-0199](0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md) accepts dropping an image on an agent pane. Tauri owns the native drop on desktop, so the page receives paths and the drop point from the shell. Keep pasting paths into panes on this machine. A pane on another machine can use the existing attachment flow once it has the selected image.
 
