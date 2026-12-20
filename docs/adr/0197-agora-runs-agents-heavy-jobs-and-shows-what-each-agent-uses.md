@@ -361,3 +361,13 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   agreeing). docs/specs/mesh-tools.md has the tool. An empty project is unknown on both sides (two agents with no project never see each
   other), and a machine reading older than 2 minutes answers `mesh.unavailable`. With it, a running agent's figures are said again every 60
   s even when nothing moved (section 1's idle rate, as a heartbeat for the window), so `at_ms` is never more than a minute old.
+- **Section 5 step 3, the runner, slice (a): the queue as plain data** (t-11275; `agora_node::job_queue`). It decides which job starts and
+  why another waits, and runs nothing yet. Beyond section 2: an exclusive job that fairness reaches first drains the queue (nothing else
+  starts until it has run), so a steady stream of builds never starves a bench; a job started after the machine's last reading is charged
+  against it (its class reserve against memory, four CPUs for a build or test and one for a browser against CPU) until a reading taken at
+  least 30 s after its start, since a build ramps over a minute and readings come 30 s apart; a machine that can be read but has no reading
+  under two minutes old holds reserving jobs (`cpu`), and one that cannot be read at all goes by slots alone; at most one job of a class
+  starts in one admission round; a class the owner's policy gives no slot, and a job id already here, are refused at submit; the default
+  slots are taken when the policy is read, never from each reading; an agent that never started a job is first in fairness; and the reason a
+  waiting job gives is the one the last admission found, from the same check. Running it, the notices, the tools and the events are slices
+  (b) to (d).
