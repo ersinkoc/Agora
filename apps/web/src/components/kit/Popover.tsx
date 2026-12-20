@@ -44,9 +44,13 @@ export function Popover({ anchor, label, onClose, align = 'end', className = '',
   useEffect(() => {
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
-    const grows = typeof ResizeObserver === 'undefined' || !panel.current ? undefined : new ResizeObserver(() => place());
+    // Placed on the next frame, never inside the observer's own call: placing sets the panel's max-height, a change of the size it
+    // observes, which within its call is a "ResizeObserver loop" page error (WebKit, e2e-reachable machines.job-output).
+    let frame = 0;
+    const grows = typeof ResizeObserver === 'undefined' || !panel.current ? undefined
+      : new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(place); });
     if (grows && panel.current) grows.observe(panel.current);
-    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); grows?.disconnect(); };
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); grows?.disconnect(); cancelAnimationFrame(frame); };
   }, [place]);
   const back = () => anchor.current?.focus();
   return createPortal(
