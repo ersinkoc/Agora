@@ -44,15 +44,27 @@ function show(target: ComposerImages | undefined, prompt: (a: AgentTileModel, te
 }
 const box = () => host.querySelector('textarea') as HTMLTextAreaElement;
 const type = (v: string) => act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box(), v); box().dispatchEvent(new Event('input', { bubbles: true })); });
-async function pick(...files: File[]) {
-  const input = host.querySelector<HTMLInputElement>('[data-composer-image-pick]') as HTMLInputElement;
-  Object.defineProperty(input, 'files', { configurable: true, value: files });
-  act(() => { input.dispatchEvent(new Event('change', { bubbles: true })); });
-  await settle();
-}
 const thumbs = () => host.querySelectorAll('[data-composer-image]').length;
 const note = () => host.querySelector('[data-composer-images-note]')?.textContent ?? '';
-async function submit() { act(() => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); }); await settle(); }
+// Waits (up to 3 s, in act) until `done`: a loaded CI runner takes longer than a fixed number of ticks to read, check and draw an image
+// (CI 50600182148 saw no thumbnail yet).
+async function until(done: () => boolean) {
+  for (let i = 0; i < 300 && !done(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+}
+async function pick(...files: File[]) {
+  const input = host.querySelector<HTMLInputElement>('[data-composer-image-pick]') as HTMLInputElement;
+  const before = `${thumbs()}|${note()}`;
+  Object.defineProperty(input, 'files', { configurable: true, value: files });
+  act(() => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  await until(() => `${thumbs()}|${note()}` !== before);
+  await settle();
+}
+async function submit() {
+  act(() => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); });
+  await settle();
+  await until(() => !/Sending/.test(note()));
+  await settle();
+}
 
 describe("a chat composer's images", () => {
   it('offers an image button only where the window has a target for the agent', () => {
