@@ -4699,7 +4699,12 @@ mod server_tests {
 
         /// The next line the node sends, or `None` when nothing comes within `wait`.
         fn next(&mut self, wait: Duration) -> Option<Value> {
-            self.r.get_ref().set_read_timeout(Some(wait)).unwrap();
+            // macOS refuses a timeout on a socket whose peer has closed it (EINVAL, CI 50605799234). The read then keeps the last
+            // timeout set on this socket; a closed connection reads nothing at once, and a line the node did send is still read. Any
+            // other refusal still fails the test.
+            if let Err(e) = self.r.get_ref().set_read_timeout(Some(wait)) {
+                assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{e}");
+            }
             let mut s = String::new();
             match self.r.read_line(&mut s) {
                 Ok(n) if n > 0 => Some(serde_json::from_str(&s).unwrap()),
