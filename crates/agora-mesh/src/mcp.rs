@@ -6,6 +6,8 @@
 //! Text in this module (tool descriptions, the standing instruction) is written for the agent's model, not for the
 //! user; it is not shown in any UI and is not localized.
 
+pub mod jobs;
+
 use agora_core::AgentId;
 use agora_protocol::jsonrpc::{parse_line, Message};
 use serde_json::{json, Map, Value};
@@ -120,6 +122,7 @@ pub struct McpConnection {
     notices: bool,
     /// ADR-0197 (t-11275): the node lists `machine_load` and answers it from its own figures.
     machine_load: bool,
+    jobs: bool,
     /// ADR-0155: the caller as its node's ledger knows it (node, agent, first run); `None` when the node cannot show it (an older
     /// ledger entry), and then the caller has no role.
     identity: Option<agora_core::team::AgentIdentity>,
@@ -1334,6 +1337,7 @@ fn board_call(
         quota: false,
         notices: false,
         machine_load: false,
+        jobs: false,
     };
     let params = json!({"name": name, "arguments": args});
     match conn.call(&Value::Null, &params, mesh, now_ms) {
@@ -1373,6 +1377,7 @@ impl McpConnection {
             quota: false,
             notices: false,
             machine_load: false,
+            jobs: false,
         }
     }
 
@@ -1428,6 +1433,11 @@ impl McpConnection {
     /// ADR-0197 (t-11275): whether `machine_load` is listed. The node sets it before each line and answers the tool itself.
     pub fn set_machine_load(&mut self, on: bool) {
         self.machine_load = on;
+    }
+
+    /// ADR-0197: set by the node only when its local runner is enabled.
+    pub fn set_jobs(&mut self, on: bool) {
+        self.jobs = on;
     }
 
     /// ADR-0131: whether `task_take_next` is listed. The node sets it before each line and answers the tool itself.
@@ -1534,6 +1544,9 @@ impl McpConnection {
                 if self.machine_load {
                     list.push(machine_load_tool());
                 }
+                if self.jobs {
+                    list.extend(jobs::tools());
+                }
                 if self.subtasks {
                     list.push(json!({
                         "name": SUBTASK_TOOL,
@@ -1632,6 +1645,17 @@ impl McpConnection {
                     ),
                 ),
             ),
+            name if self.jobs && jobs::NAMES.contains(&name) => {
+                if jobs::parse(name, &args).is_none() {
+                    return bad();
+                }
+                reply(
+                    id,
+                    protocol_error_result(&agora_protocol::Error::new(
+                        agora_protocol::ErrorCode::MeshUnavailable,
+                    )),
+                )
+            }
             // The node answers it from its own figures; one that reaches the broker found the node without them.
             MACHINE_LOAD_TOOL if self.machine_load => reply(
                 id,
@@ -2653,6 +2677,39 @@ mod tests {
             a.handle(call, &mut mesh, 0),
             Outcome::Reply(Message::ErrorResponse { .. })
         ));
+    }
+
+    #[test]
+    fn job_tools_are_opt_in_and_the_broker_never_runs_them() {
+        let (mut mesh, mut a, _) = setup();
+        for offered in [false, true, false] {
+            a.set_jobs(offered);
+            let Outcome::Reply(Message::Response { result, .. }) = a.handle(
+                r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#,
+                &mut mesh,
+                0,
+            ) else {
+                panic!("no list")
+            };
+            for name in jobs::NAMES {
+                let found = result["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|t| t["name"] == name);
+                assert_eq!(found.is_some(), offered);
+                if let Some(tool) = found {
+                    let schema = &tool["inputSchema"];
+                    assert_eq!(schema["additionalProperties"], false);
+                    assert!(schema["properties"].get("agent_id").is_none());
+                }
+            }
+            if offered {
+                let (v, err) = payload(call(&mut a, &mut mesh, 1, "job_status", json!({})));
+                assert!(err);
+                assert_eq!(v["error"]["code"], "mesh.unavailable");
+            }
+        }
     }
 
     /// ADR-0112: `machines_list` and `agents_list`'s `scope` are listed only while the node offers the hub-wide view; the broker

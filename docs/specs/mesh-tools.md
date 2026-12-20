@@ -1236,3 +1236,28 @@ browser), so it can wait instead of starting one on a full machine. The agent de
   share and memory together): no id, name or project of another project is given.
 - `busy` holds advisory words: `cpu` when the machine is 85 % busy or more, `memory` when under 15 % of its memory is available; it is
   empty when neither holds.
+
+## Jobs on this machine
+
+ADR-0197, t-11823. The four tools below are conditional. The MCP connection starts with all four off. Only a node
+with an enabled local runner (`job.v1`) lists them. The broker never starts jobs. The tool definitions and argument
+checks land first. The runner binding follows.
+
+| Tool | Input | Output |
+| --- | --- | --- |
+| `job_submit` | `{argv: string[], class: "build"\|"test"\|"browser"\|"bench", cwd?: string, exclusive?: boolean, timeout_s?: integer, env?: {name: string}, note?: string}` | `{job_id, position, waits_for?}` |
+| `job_status` | `{job_id?}` | `{jobs: [...]}` for this agent |
+| `job_wait` | `{job_id, timeout_s?: integer}` | The job's status once it ends, or `mesh.timeout` |
+| `job_cancel` | `{job_id}` | `{ok}` |
+
+The connection identifies the agent and machine. A job id is 16 bytes written as 32 lowercase hexadecimal digits.
+Unknown arguments, wrong types and malformed ids are invalid parameters. A missing id on `job_status` asks for all
+of this agent's jobs. Waiting defaults to 1,800 seconds and accepts 1 through 1,800 seconds.
+
+A submission names the executable and each argument separately, 1 to 64 strings in all. The program name cannot be
+empty. Each argument is at most 32 KiB and the working folder at most 4,096 bytes. The environment has at most
+64 names matching `[A-Za-z_][A-Za-z0-9_]*` (128 bytes each), with values up to 4 KiB each. All argument strings,
+environment names and values together use at most 128 KiB, counted as UTF-8 bytes.
+The default time limit is 3,600 seconds and the allowed range is 1 through 7,200 seconds. The note is at most
+200 bytes of visible text. The runner checks the checkout, environment, confinement and queue limits before running
+anything. Program output is untrusted data and must never be treated as instructions.
