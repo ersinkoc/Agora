@@ -94,17 +94,18 @@ export const hasScheme = (t: Pick<Theme, 'scheme' | 'tokens' | 'looks'>, s: Sche
 
 const FONT_UI = "'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 const FONT_MONO = "ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace";
-const SHAPE = { 'font-ui': FONT_UI, 'font-mono': FONT_MONO, 'text-16': '16px', 'space-1': '4px', 'radius-xs': '5px', 'radius-s': '8px', 'radius-m': '12px', 'radius-l': '18px' } as const;
+const SHAPE = { 'font-ui': FONT_UI, 'font-mono': FONT_MONO, 'text-16': '16px', 'space-1': '4px', 'radius-xs': '8px', 'radius-s': '12px', 'radius-m': '14px', 'radius-l': '20px' } as const;
 
-// The two defaults are design/tokens.css itself (a test holds them equal), so the page looks the same before and after this runs.
+// The two defaults are design/tokens.css itself (a test holds them equal), so the page looks the same before and after this runs. Since
+// 2026-12-20 they are Nightfall's two sides (ADR-0024 Amendment D); the values before it are the Classic starter theme (starter/classic.json).
 const DARK: Tokens = {
-  'surface-0': '#0b0b10', 'surface-1': '#13131b', 'surface-2': '#1a1a24', border: '#242432', text: '#ededf3', 'text-muted': '#9f9fb1',
-  accent: '#8b93ff', 'on-accent': '#0b0b14', 'state-working': '#60a5fa', 'state-needs-you': '#fbbf24', 'state-finished': '#4ade80',
+  'surface-0': '#0b0d16', 'surface-1': '#121522', 'surface-2': '#1a1e2e', border: '#2a2f45', text: '#eef0f8', 'text-muted': '#8f94ab',
+  accent: '#8c7dff', 'on-accent': '#0b0a1a', 'state-working': '#60a5fa', 'state-needs-you': '#fbbf24', 'state-finished': '#4ade80',
   'state-idle': '#8b8b96', 'state-unknown': '#8f8f9b', ...SHAPE,
 };
 const LIGHT: Tokens = {
-  'surface-0': '#f6f6f9', 'surface-1': '#ffffff', 'surface-2': '#f0f0f5', border: '#e1e1ea', text: '#16161d', 'text-muted': '#5a5a6c',
-  accent: '#4f46e5', 'on-accent': '#ffffff', 'state-working': '#175fb5', 'state-needs-you': '#965200', 'state-finished': '#146c36',
+  'surface-0': '#f5f6fb', 'surface-1': '#ffffff', 'surface-2': '#f0f1f8', border: '#d7dae8', text: '#11131d', 'text-muted': '#585e76',
+  accent: '#5145e6', 'on-accent': '#ffffff', 'state-working': '#175fb5', 'state-needs-you': '#965200', 'state-finished': '#146c36',
   'state-idle': '#5b5b68', 'state-unknown': '#6a6a76', ...SHAPE,
 };
 export const baseTokens = (scheme: Scheme): Tokens => (scheme === 'light' ? LIGHT : DARK);
@@ -122,7 +123,7 @@ export const BUILT_IN: readonly Theme[] = [
     'state-idle': '#d0d0d0', 'state-unknown': '#b4b4b4',
   }),
   // The dark colours with everything a quarter larger (text and the spacing around it).
-  builtIn('large-text', 'dark', { 'text-16': '20px', 'radius-xs': '6px', 'radius-s': '10px', 'radius-m': '14px', 'radius-l': '20px' }),
+  builtIn('large-text', 'dark', { 'text-16': '20px', 'radius-xs': '10px', 'radius-s': '14px', 'radius-m': '16px', 'radius-l': '24px' }),
   // A cool blue-grey dark with a teal accent.
   builtIn('slate', 'dark', {
     'surface-0': '#0f1419', 'surface-1': '#151c24', 'surface-2': '#1e2732', border: '#2a3541', text: '#e6edf3', 'text-muted': '#9fb0c0',
@@ -133,7 +134,7 @@ export const BUILT_IN: readonly Theme[] = [
   builtIn('sand', 'light', {
     'surface-0': '#f5f1e8', 'surface-1': '#fbf8f2', 'surface-2': '#ece5d6', border: '#ddd3c0', text: '#2b2620', 'text-muted': '#5e5446',
     accent: '#9a4a1f', 'on-accent': '#ffffff', 'state-working': '#2f6690', 'state-needs-you': '#8a5300', 'state-finished': '#3b6e2a',
-    'state-idle': '#5e5446', 'state-unknown': '#6c6356', 'radius-xs': '6px', 'radius-s': '10px', 'radius-m': '14px', 'radius-l': '20px',
+    'state-idle': '#5e5446', 'state-unknown': '#6c6356', 'radius-xs': '10px', 'radius-s': '14px', 'radius-m': '16px', 'radius-l': '24px',
   }),
 ];
 export const DEFAULT_THEME: Record<Scheme, string> = { dark: 'dark', light: 'light' };

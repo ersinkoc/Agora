@@ -29,10 +29,10 @@
   --space-4: calc(var(--space-1) * 4);
   --space-6: calc(var(--space-1) * 6);
   --space-8: calc(var(--space-1) * 8);
-  --radius-xs: 5px;
-  --radius-s: 8px;
-  --radius-m: 12px;
-  --radius-l: 18px;
+  --radius-xs: 8px;
+  --radius-s: 12px;
+  --radius-m: 14px;
+  --radius-l: 20px;
   --board-column-min: 280px;
   --tap: 44px; /* the smallest hit area of anything a finger presses (WCAG 2.2 target size, 2.5.5) */
   /* One motion vocabulary (ADR-0024 Amendment B, visual-language.md "Motion"): three durations and an enter, three easings, the spring
@@ -52,14 +52,14 @@
 
 :root,
 [data-theme='dark'] {
-  --surface-0: #0b0b10;
-  --surface-1: #13131b;
-  --surface-2: #1a1a24;
-  --border: #242432;
-  --text: #ededf3;
-  --text-muted: #9f9fb1;
-  --accent: #8b93ff;
-  --on-accent: #0b0b14;
+  --surface-0: #0b0d16;
+  --surface-1: #121522;
+  --surface-2: #1a1e2e;
+  --border: #2a2f45;
+  --text: #eef0f8;
+  --text-muted: #8f94ab;
+  --accent: #8c7dff;
+  --on-accent: #0b0a1a;
   --state-working: #60a5fa;
   --state-needs-you: #fbbf24;
   --state-finished: #4ade80;
@@ -78,24 +78,24 @@
   --agent-slate: #94a3b8;
   --agent-sky: #7dd3fc;
   --agent-mint: #86efac;
-  --ground: #060609;
-  --inset: #09090d;
-  --side: #0f0f16;
-  --brand-from: #2d6bdf;
-  --brand-to: #7951de;
+  --ground: #06070c;
+  --inset: #090a11;
+  --side: #0f111c;
+  --brand-from: #4060f1;
+  --brand-to: #893de8;
   --on-brand: #ffffff;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px rgb(0 0 0 / 0.35);
   color-scheme: dark;
 }
 
 [data-theme='light'] {
-  --surface-0: #f6f6f9;
+  --surface-0: #f5f6fb;
   --surface-1: #ffffff;
-  --surface-2: #f0f0f5;
-  --border: #e1e1ea;
-  --text: #16161d;
-  --text-muted: #5a5a6c;
-  --accent: #4f46e5;
+  --surface-2: #f0f1f8;
+  --border: #d7dae8;
+  --text: #11131d;
+  --text-muted: #585e76;
+  --accent: #5145e6;
   --on-accent: #ffffff;
   --state-working: #175fb5;
   --state-needs-you: #965200;
@@ -115,11 +115,11 @@
   --agent-slate: #475569;
   --agent-sky: #0369a1;
   --agent-mint: #15803d;
-  --ground: #ebebee;
-  --inset: #e9e9ef;
-  --side: #f1f1f3;
-  --brand-from: #0968f0;
-  --brand-to: #7945f2;
+  --ground: #eaebf0;
+  --inset: #e9eaf1;
+  --side: #f0f1f5;
+  --brand-from: #1367f0;
+  --brand-to: #7a45f1;
   --on-brand: #ffffff;
   --shadow: 0 1px 2px rgb(20 20 40 / 0.06), 0 8px 24px rgb(20 20 40 / 0.08);
   color-scheme: light;
@@ -128,13 +128,13 @@
 /* No explicit choice: follow the system. An explicit data-theme (the gallery) still wins. */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
-    --surface-0: #f6f6f9;
+    --surface-0: #f5f6fb;
     --surface-1: #ffffff;
-    --surface-2: #f0f0f5;
-    --border: #e1e1ea;
-    --text: #16161d;
-    --text-muted: #5a5a6c;
-    --accent: #4f46e5;
+    --surface-2: #f0f1f8;
+    --border: #d7dae8;
+    --text: #11131d;
+    --text-muted: #585e76;
+    --accent: #5145e6;
     --on-accent: #ffffff;
     --state-working: #175fb5;
     --state-needs-you: #965200;
@@ -154,11 +154,11 @@
     --agent-slate: #475569;
     --agent-sky: #0369a1;
     --agent-mint: #15803d;
-    --ground: #ebebee;
-    --inset: #e9e9ef;
-    --side: #f1f1f3;
-    --brand-from: #0968f0;
-    --brand-to: #7945f2;
+    --ground: #eaebf0;
+    --inset: #e9eaf1;
+    --side: #f0f1f5;
+    --brand-from: #1367f0;
+    --brand-to: #7a45f1;
     --on-brand: #ffffff;
     --shadow: 0 1px 2px rgb(20 20 40 / 0.06), 0 8px 24px rgb(20 20 40 / 0.08);
     color-scheme: light;

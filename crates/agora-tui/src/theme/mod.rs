@@ -108,7 +108,7 @@ const FONT_UI: &str =
     "'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 const FONT_MONO: &str = "ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace";
 /// The default sizes and corners, in [`SHAPE_TOKENS`] order, as the web writes them.
-pub const DEFAULT_SHAPE: [&str; 6] = ["16px", "4px", "5px", "8px", "12px", "18px"];
+pub const DEFAULT_SHAPE: [&str; 6] = ["16px", "4px", "8px", "12px", "14px", "20px"];
 pub const DEFAULT_FONTS: [&str; 2] = [FONT_UI, FONT_MONO];
 
 // ---- Regions, terminal, syntax ---------------------------------------------------------------------------------------------------
@@ -559,14 +559,14 @@ const fn rgb(v: u32) -> Rgb {
 }
 
 const DARK: [Rgb; 13] = [
-    rgb(0x0b0b10),
-    rgb(0x13131b),
-    rgb(0x1a1a24),
-    rgb(0x242432),
-    rgb(0xededf3),
-    rgb(0x9f9fb1),
-    rgb(0x8b93ff),
-    rgb(0x0b0b14),
+    rgb(0x0b0d16),
+    rgb(0x121522),
+    rgb(0x1a1e2e),
+    rgb(0x2a2f45),
+    rgb(0xeef0f8),
+    rgb(0x8f94ab),
+    rgb(0x8c7dff),
+    rgb(0x0b0a1a),
     rgb(0x60a5fa),
     rgb(0xfbbf24),
     rgb(0x4ade80),
@@ -574,13 +574,13 @@ const DARK: [Rgb; 13] = [
     rgb(0x8f8f9b),
 ];
 const LIGHT: [Rgb; 13] = [
-    rgb(0xf6f6f9),
+    rgb(0xf5f6fb),
     rgb(0xffffff),
-    rgb(0xf0f0f5),
-    rgb(0xe1e1ea),
-    rgb(0x16161d),
-    rgb(0x5a5a6c),
-    rgb(0x4f46e5),
+    rgb(0xf0f1f8),
+    rgb(0xd7dae8),
+    rgb(0x11131d),
+    rgb(0x585e76),
+    rgb(0x5145e6),
     rgb(0xffffff),
     rgb(0x175fb5),
     rgb(0x965200),
@@ -605,7 +605,7 @@ pub struct BuiltIn {
     pub theme: Theme,
 }
 
-const SOFT_CORNERS: [&str; 4] = ["6px", "10px", "14px", "20px"];
+const SOFT_CORNERS: [&str; 4] = ["10px", "14px", "16px", "24px"];
 
 fn built_in(id: &'static str, scheme: Scheme, colours: [Rgb; 13], shape: [&str; 6]) -> BuiltIn {
     let mut looks = [None, None];

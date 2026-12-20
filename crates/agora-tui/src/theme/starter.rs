@@ -16,7 +16,7 @@ pub struct StarterFile {
 }
 
 /// The files, in the web's order (`apps/web/src/themes/starter.ts` `STARTER_FILES`).
-pub const FILES: [StarterFile; 24] = [
+pub const FILES: [StarterFile; 25] = [
     StarterFile {
         id: "abyss",
         project: "Abyss",
@@ -52,6 +52,13 @@ pub const FILES: [StarterFile; 24] = [
         project: "Catppuccin",
         licence: "MIT",
         text: include_str!("../../../../apps/web/src/themes/starter/catppuccin-mocha.json"),
+    },
+    // The window's colours and corners before Nightfall, flat (ADR-0113's amendment of 2026-12-20).
+    StarterFile {
+        id: "classic",
+        project: "Classic",
+        licence: "Apache-2.0",
+        text: include_str!("../../../../apps/web/src/themes/starter/classic.json"),
     },
     StarterFile {
         id: "cobalt",

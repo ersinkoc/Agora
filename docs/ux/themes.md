@@ -313,12 +313,12 @@ on its own background), and refusing would drop such a stored theme on the next 
 
 | Theme | Scheme | What it is |
 | --- | --- | --- |
-| **Dark** | dark | the default dark (`tokens.css`) |
-| **Light** | light | the default light (`tokens.css`) |
+| **Dark** | dark | the default dark (`tokens.css`): Nightfall's dark side, ink-blue surfaces and a violet accent (ADR-0024 Amendment D) |
+| **Light** | light | the default light (`tokens.css`): Nightfall's light side |
 | **High contrast** | dark | pure black and white, visible lines, a yellow accent; text at least 15:1 |
-| **Large text** | dark | Dark with text and spacing a quarter larger, softer corners |
+| **Large text** | dark | Dark with text and spacing a quarter larger, softer corners (10, 14, 16, 24 px against Dark's 8, 12, 14, 20) |
 | **Slate** | dark | a cool blue-grey with a teal accent |
-| **Sand** | light | a warm paper tone with a terracotta accent and softer corners |
+| **Sand** | light | a warm paper tone with a terracotta accent and softer corners (as Large text's) |
 
 ![High contrast](../screenshots/adr68-theme-high-contrast-dark.png)
 ![Large text](../screenshots/adr68-theme-large-text-dark.png)
@@ -326,6 +326,10 @@ on its own background), and refusing would drop such a stored theme on the next 
 ![Sand](../screenshots/adr68-theme-sand-light.png)
 
 Built-in themes cannot be changed; a test keeps Dark and Light equal to `tokens.css` and every built-in theme readable.
+
+Since Nightfall (2026-12-20), a file that inherits Dark or Light, or leaves colours out, gets Nightfall's values for what it leaves
+out; a theme saved in the window keeps its own, since it is stored with every colour and corner. The window as it was before is the
+**Classic** starter theme.
 
 ## Starter themes
 
@@ -349,10 +353,10 @@ Built-in themes cannot be changed; a test keeps Dark and Light equal to `tokens.
 ![Mint](../screenshots/starter-theme-mint-light.png)
 ![Sepia](../screenshots/starter-theme-sepia-light.png)
 
-The six built-in themes and 24 starter themes bring the collection to 30 themes. The starter themes include 19 project-original
+The six built-in themes and 25 starter themes bring the collection to 31 themes. The starter themes include 20 project-original
 palettes and five well-known palettes (roadmap M5.2).
 Each starter theme is an ordinary format-2 file in `apps/web/src/themes/starter/` (no other field, no
-`inherits`), read by the same function as an imported file (`themes/starter.ts`), so the floor and every readability rule hold as
+`inherits`; Classic alone also sets its corners in `shape` and `layout: flat`, `glow: none` in `chrome`), read by the same function as an imported file (`themes/starter.ts`), so the floor and every readability rule hold as
 for any theme; a test asks each file for **no problem and no warning** in the web window's reader and in the terminal client's. They
 are listed in the picker under **Starter themes** and in the command palette (**Theme: ⟨name⟩**), read-only like a built-in theme
 (**Customize** makes a copy), and named after their palette. The editor says where the colours come from and under which licence.
@@ -365,6 +369,7 @@ are listed in the picker under **Starter themes** and in the command palette (**
 | **Blossom** | light | project-original (Apache-2.0) |
 | **Bonsai** | dark | project-original (Apache-2.0) |
 | **Catppuccin Mocha** | dark | `catppuccin/palette` (MIT) |
+| **Classic** | dark, light | project-original (Apache-2.0): Dark's and Light's colours and corners before Nightfall, flat and without the glow, so a person who prefers the window as it was keeps it in one click (ADR-0113's amendment of 2026-12-20) |
 | **Cobalt** | dark | project-original (Apache-2.0) |
 | **Dawn** | light | project-original (Apache-2.0) |
 | **Dracula** | dark | `dracula/dracula-theme`'s palette, its terminal colours from `dracula/alacritty` (MIT) |

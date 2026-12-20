@@ -41,16 +41,32 @@ describe('the starter theme files', () => {
     expect(BUILT_IN.length + STARTER.length).toBeGreaterThanOrEqual(30);
   });
 
-  it('are format 2, name their palette, set only colours, and read back the same when exported', () => {
+  it('are format 2, name their palette, set only colours (Classic also its corners and flat layout), and read back the same when exported', () => {
     for (const f of STARTER_FILES) {
       const value = JSON.parse(f.text) as Record<string, unknown>;
       expect(value['agora-theme'], f.id).toBe(2);
-      expect(Object.keys(value).filter((k) => !['agora-theme', 'name', 'dark', 'light'].includes(k)), f.id).toEqual([]);
+      const allowed = ['agora-theme', 'name', 'dark', 'light', ...(f.id === 'classic' ? ['shape', 'chrome'] : [])];
+      expect(Object.keys(value).filter((k) => !allowed.includes(k)), f.id).toEqual([]);
       expect(String(value.name).startsWith(f.source.project), f.id).toBe(true);
       const theme = STARTER.find((s) => s.id === `starter-${f.id}`)!;
       const again = readTheme(writeTheme(theme, theme.name));
       expect(again.ok && again.theme.looks, f.id).toEqual(theme.looks);
     }
+  });
+
+  // ADR-0113's amendment of 2026-12-20: Classic keeps the window as it was before Nightfall, in one click. Its values are frozen here,
+  // not read from the built-ins, which moved on.
+  it('Classic holds the colours and corners from before Nightfall, flat and without the glow', () => {
+    const c = STARTER.find((s) => s.id === 'starter-classic')!;
+    expect(schemesOf(c)).toEqual(['dark', 'light']);
+    const dark = c.looks!.dark!.tokens;
+    const light = c.looks!.light!.tokens;
+    expect([dark['surface-0'], dark['surface-1'], dark['surface-2'], dark.border, dark.text, dark['text-muted'], dark.accent, dark['on-accent']])
+      .toEqual(['#0b0b10', '#13131b', '#1a1a24', '#242432', '#ededf3', '#9f9fb1', '#8b93ff', '#0b0b14']);
+    expect([light['surface-0'], light['surface-1'], light['surface-2'], light.border, light.text, light['text-muted'], light.accent, light['on-accent']])
+      .toEqual(['#f6f6f9', '#ffffff', '#f0f0f5', '#e1e1ea', '#16161d', '#5a5a6c', '#4f46e5', '#ffffff']);
+    expect([dark['radius-xs'], dark['radius-s'], dark['radius-m'], dark['radius-l']]).toEqual(['5px', '8px', '12px', '18px']);
+    expect(c.chrome).toMatchObject({ layout: 'flat', glow: 'none' });
   });
 
   it('are read-only, never a built-in theme a file may inherit, and their ids do not meet the built-in ones', () => {
@@ -113,11 +129,11 @@ describe('the picker', () => {
       {
         "dark": [
           "Built-in: Dark, High contrast, Large text, Slate",
-          "Starter themes: Abyss, Aurora, Bonsai, Catppuccin Mocha, Cobalt, Dracula, Ember, Graphite, Gruvbox, Lavender, Mulberry, Rosé Pine, Tokyo Night, Ultraviolet",
+          "Starter themes: Abyss, Aurora, Bonsai, Catppuccin Mocha, Classic, Cobalt, Dracula, Ember, Graphite, Gruvbox, Lavender, Mulberry, Rosé Pine, Tokyo Night, Ultraviolet",
         ],
         "light": [
           "Built-in: Light, Sand",
-          "Starter themes: Arctic, Blossom, Dawn, Gruvbox, Lagoon, Lilac, Meadow, Mint, Parchment, Porcelain, Sepia",
+          "Starter themes: Arctic, Blossom, Classic, Dawn, Gruvbox, Lagoon, Lilac, Meadow, Mint, Parchment, Porcelain, Sepia",
         ],
       }
     `);

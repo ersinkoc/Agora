@@ -14,7 +14,7 @@ export function terminalTheme(read: (name: string) => string, light: boolean) {
   const accent = read('--accent').trim();
   // The selection is drawn at about a third of its strength (a real terminal inverts it), fainter in a terminal not in focus, and
   // text keeps its own colour on top.
-  const selection = own('selection') ?? (HEX6.test(accent) ? accent : '#8b93ff');
+  const selection = own('selection') ?? (HEX6.test(accent) ? accent : '#8c7dff');
   const palette = ANSI[light ? 'light' : 'dark'];
   return {
     background: own('background') ?? read('--surface-0').trim(),

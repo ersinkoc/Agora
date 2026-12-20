@@ -71,6 +71,7 @@
     {"id": "palette.pane-preview", "steps": [{"place": "Agents"}, {"key": "Control+K"}, {"key": "p"}, {"key": "a"}, {"key": "n"}, {"key": "e"}], "expect": ".palette [role=\"option\"]:has-text(\"Preview pane\")"},
     {"id": "palette.pane-map", "steps": [{"place": "Agents"}, {"key": "Control+K"}, {"key": "p"}, {"key": "a"}, {"key": "n"}, {"key": "e"}], "expect": ".palette [role=\"option\"]:has-text(\"Map pane\")"},
     {"id": "palette.pane-theme", "steps": [{"place": "Agents"}, {"key": "Control+K"}, {"key": "p"}, {"key": "a"}, {"key": "n"}, {"key": "e"}], "expect": ".palette [role=\"option\"]:has-text(\"Theme pane\")"},
+    {"id": "theme.starter-classic", "steps": [{"place": "Home"}, {"click": "button[aria-label=\"Choose theme\"]"}], "expect": "[data-theme-choice=\"starter-classic\"]"},
     {"id": "agent.pending-card", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='pending']"}], "expect": ".card-slot[title='Why messages are waiting']"},
     {"id": "agent.footprint-card", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='footprint']"}], "expect": "[data-card-option=featured]:has(option[value=cpu]):has(option[value=ram])"},
     {"id": "agent.card-frames", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=frame]:has(option[value=aura]):has(option[value=ring])"},

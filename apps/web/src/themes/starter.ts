@@ -8,6 +8,7 @@ import aurora from './starter/aurora.json?raw';
 import blossom from './starter/blossom.json?raw';
 import bonsai from './starter/bonsai.json?raw';
 import catppuccinMocha from './starter/catppuccin-mocha.json?raw';
+import classic from './starter/classic.json?raw';
 import cobalt from './starter/cobalt.json?raw';
 import dawn from './starter/dawn.json?raw';
 import dracula from './starter/dracula.json?raw';
@@ -40,6 +41,8 @@ export const STARTER_FILES: readonly { id: string; text: string; source: Starter
   { id: 'blossom', text: blossom, source: { project: 'Blossom', licence: 'Apache-2.0' } },
   { id: 'bonsai', text: bonsai, source: { project: 'Bonsai', licence: 'Apache-2.0' } },
   { id: 'catppuccin-mocha', text: catppuccinMocha, source: { project: 'Catppuccin', licence: 'MIT' } },
+  // The window's colours and corners before Nightfall, flat (ADR-0024 Amendment D, ADR-0113's amendment of 2026-12-20).
+  { id: 'classic', text: classic, source: { project: 'Classic', licence: 'Apache-2.0' } },
   { id: 'cobalt', text: cobalt, source: { project: 'Cobalt', licence: 'Apache-2.0' } },
   { id: 'dawn', text: dawn, source: { project: 'Dawn', licence: 'Apache-2.0' } },
   { id: 'dracula', text: dracula, source: { project: 'Dracula', licence: 'MIT' } },

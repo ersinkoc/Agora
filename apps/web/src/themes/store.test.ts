@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CHOICE_KEY, MAX_USER_THEMES, MODE_KEY, USER_KEY, createThemeStore, loadState, removedOf } from './store';
 import { BUILT_IN, baseTokens, chromeOf, looksOf, serialiseTheme, textOf, themeFile } from './tokens';
+import classicText from './starter/classic.json?raw';
 
 function memory(init: Record<string, string> = {}) {
   const m = new Map(Object.entries(init));
@@ -191,7 +192,9 @@ describe('the person\'s themes', () => {
       { name: 'Dim text', tokens: { text: '#9c9ca4' }, code: 'kit-contrast' },
       { name: 'Dim idle icon', tokens: { 'state-idle': '#66666e' }, code: 'control-contrast' },
     ];
-    const kv = memory({ [USER_KEY]: JSON.stringify(files.map((f, i) => ({ id: `user-${i}`, file: { 'agora-theme': 1, name: f.name, scheme: 'dark', tokens: f.tokens } }))) });
+    // Tuned on the colours before Nightfall (the Classic starter): a stored file names every colour, as writeTheme writes it.
+    const classic = (JSON.parse(classicText) as { dark: { tokens: Record<string, string> } }).dark.tokens;
+    const kv = memory({ [USER_KEY]: JSON.stringify(files.map((f, i) => ({ id: `user-${i}`, file: { 'agora-theme': 1, name: f.name, scheme: 'dark', tokens: { ...classic, ...f.tokens } } }))) });
     expect(loadState(kv).user.map((u) => u.name)).toEqual(files.map((f) => f.name)); // never dropped
     const s = createThemeStore({ kv });
     files.forEach((f, i) => {

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { deriveColours } from '../themes/derived';
+import classicText from '../themes/starter/classic.json?raw';
 import { MACHINE_COLOURS } from '../net/machineColour';
 import {
   AVATAR_STRENGTH, CHIP_STRENGTH, DANGER, INDICATORS as EDITOR_INDICATORS, KIND, ON_DANGER as EDITOR_ON_DANGER, RAISED_STRENGTH, ROLE_KIT_COLOUR, STEP_KINDS, TINT_ROLES, TINT_STRENGTH,
@@ -68,8 +69,10 @@ const INDICATORS: readonly [string, [string, string], (string | [string, string]
   ['primary button: fill', ['.kit-btn--primary', 'background'], ['surface-0', 'surface-1', 'surface-2']],
   ['danger button: fill', ['.kit-btn--danger', 'background'], ['surface-0', 'surface-1', 'surface-2']],
 ];
+// Built on the colours before Nightfall (the Classic starter), which this case was tuned on.
+const CLASSIC_DARK = (JSON.parse(classicText) as { dark: { tokens: Record<string, string> } }).dark.tokens;
 // A custom Dark theme that parseTheme accepts (its label reads 5.7:1 on its own white accent) but whose label colour fails on the red.
-const CUSTOM = (() => { const p = parseTheme({ 'agora-theme': 1, name: 'White accent', scheme: 'dark', tokens: { accent: '#ffffff', 'on-accent': '#666666' } }); return p.ok ? { id: 'custom-white-accent', scheme: p.scheme, tokens: p.tokens } as Theme : undefined; })();
+const CUSTOM = (() => { const p = parseTheme({ 'agora-theme': 1, name: 'White accent', scheme: 'dark', tokens: { ...CLASSIC_DARK, accent: '#ffffff', 'on-accent': '#666666' } }); return p.ok ? { id: 'custom-white-accent', scheme: p.scheme, tokens: p.tokens } as Theme : undefined; })();
 
 describe('widget kit colours (ADR-0102)', () => {
   it('mixes like the browser (the values proposal (d) measured for Dark and Light)', () => {

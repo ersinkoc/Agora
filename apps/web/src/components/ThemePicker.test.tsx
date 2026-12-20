@@ -33,10 +33,11 @@ describe('the visual theme chooser', () => {
   it('opens from one labelled icon and previews every theme in its scheme', () => {
     click(host.querySelector(`button[aria-label="${t('theme-chooser-open')}"]`));
     expect(chooser().textContent).toContain(t('theme-chooser-title'));
-    expect(chooser().querySelectorAll('[data-theme-choice]')).toHaveLength(18);
+    expect(chooser().querySelectorAll('[data-theme-choice]')).toHaveLength(19);
     expect(chooser().querySelector('[data-theme-choice="starter-ultraviolet"] [aria-hidden]')).not.toBeNull();
+    expect(chooser().querySelector('[data-theme-choice="starter-classic"]')).not.toBeNull(); // the window before Nightfall (ADR-0024 Amendment D)
     click([...chooser().querySelectorAll('[role="radio"]')].find((x) => x.textContent === t('theme-light')) ?? null);
-    expect(chooser().querySelectorAll('[data-theme-choice]')).toHaveLength(13);
+    expect(chooser().querySelectorAll('[data-theme-choice]')).toHaveLength(14);
     expect(chooser().querySelector('[data-theme-choice="starter-porcelain"]')).not.toBeNull();
   });
 

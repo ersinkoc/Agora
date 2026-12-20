@@ -5,27 +5,27 @@
 :root {
   --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
-  --surface-0: #0b0b10;
-  --surface-1: #13131b;
-  --surface-2: #1a1a24;
-  --border: #242432;
-  --text: #ededf3;
-  --text-muted: #9f9fb1;
-  --accent: #8b93ff;
-  --on-accent: #0b0b14;
+  --surface-0: #0b0d16;
+  --surface-1: #121522;
+  --surface-2: #1a1e2e;
+  --border: #2a2f45;
+  --text: #eef0f8;
+  --text-muted: #8f94ab;
+  --accent: #8c7dff;
+  --on-accent: #0b0a1a;
   --danger: #f87171;
-  --radius-s: 8px;
+  --radius-s: 12px;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
   :root {
-    --surface-0: #f6f6f9;
+    --surface-0: #f5f6fb;
     --surface-1: #ffffff;
-    --surface-2: #f0f0f5;
-    --border: #e1e1ea;
-    --text: #16161d;
-    --text-muted: #5a5a6c;
-    --accent: #4f46e5;
+    --surface-2: #f0f1f8;
+    --border: #d7dae8;
+    --text: #11131d;
+    --text-muted: #585e76;
+    --accent: #5145e6;
     --on-accent: #ffffff;
     --danger: #a82117;
     color-scheme: light;

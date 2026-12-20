@@ -1,0 +1,48 @@
+{
+  "agora-theme": 2,
+  "name": "Classic",
+  "dark": {
+    "tokens": {
+      "surface-0": "#0b0b10",
+      "surface-1": "#13131b",
+      "surface-2": "#1a1a24",
+      "border": "#242432",
+      "text": "#ededf3",
+      "text-muted": "#9f9fb1",
+      "accent": "#8b93ff",
+      "on-accent": "#0b0b14",
+      "state-working": "#60a5fa",
+      "state-needs-you": "#fbbf24",
+      "state-finished": "#4ade80",
+      "state-idle": "#8b8b96",
+      "state-unknown": "#8f8f9b"
+    }
+  },
+  "light": {
+    "tokens": {
+      "surface-0": "#f6f6f9",
+      "surface-1": "#ffffff",
+      "surface-2": "#f0f0f5",
+      "border": "#e1e1ea",
+      "text": "#16161d",
+      "text-muted": "#5a5a6c",
+      "accent": "#4f46e5",
+      "on-accent": "#ffffff",
+      "state-working": "#175fb5",
+      "state-needs-you": "#965200",
+      "state-finished": "#146c36",
+      "state-idle": "#5b5b68",
+      "state-unknown": "#6a6a76"
+    }
+  },
+  "shape": {
+    "radius-xs": "5px",
+    "radius-s": "8px",
+    "radius-m": "12px",
+    "radius-l": "18px"
+  },
+  "chrome": {
+    "layout": "flat",
+    "glow": "none"
+  }
+}

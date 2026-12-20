@@ -423,3 +423,9 @@ or from the catalog, must draw Nightfall's shape in its own colours. The Classic
 - the editor's contrast pairs, the starter and en/tr words;
 - `theme/file.rs` and its test;
 - `docs/ux/themes.md`'s format table.
+
+*Built 2026-12-20* in two steps: N1a-1 (82acc0620), the format, the derivation and the two words, with no pixel moved; and N1a-2, Dark's
+and Light's new values, Nightfall's corners (Large text and Sand one step softer, 10, 14, 16, 24 px), and Classic. A person's saved
+theme is not touched: it is stored with every colour and corner (`writeTheme`), so it keeps the look it was made with. A file read
+fresh that inherits Dark or Light (an import, a pasted file) gets Nightfall's values for what it leaves out. The terminal
+client's `ground`, and the page's `theme-color`, follow with N2, which first draws the ground.

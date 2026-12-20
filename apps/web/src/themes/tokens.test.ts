@@ -8,8 +8,14 @@ import {
 } from './tokens';
 import { CONTROLS, DANGER, INDICATORS, TINT_ROLES, kitPalette, tints, type KitColour } from './tints';
 import { DERIVED_NAMES } from './derived';
+import classicText from './starter/classic.json?raw';
 
+// The fixtures below were tuned on the window's colours before Nightfall (ADR-0024 Amendment D): they test the checks, not the palette,
+// so `tuned` fills the colours a file leaves out with those, frozen in the Classic starter theme, not today's Dark and Light.
+const CLASSIC = JSON.parse(classicText) as Record<'dark' | 'light', { tokens: Record<string, string> }>;
 const file = (tokens: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({ 'agora-theme': 1, name: 'Mine', scheme: 'dark', tokens, ...extra });
+const tuned = (tokens: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
+  file({ ...CLASSIC[extra.scheme === 'light' ? 'light' : 'dark'].tokens, ...tokens }, extra);
 
 it('does not form a hidden tag when a tab is removed from a theme name', () => {
   const plain = parseTheme(file({}, { name: 'My\tTheme' }));
@@ -164,7 +170,7 @@ describe('theme tokens', () => {
 
   it('warns, without refusing, about a theme that passes the surface pairs but not text on its own coloured background', () => {
     // Idle reads 3.8:1 on Panels (state colours need 3:1 there), but as words on the Idle background it is 3.3:1.
-    const p = parseTheme(file({ 'state-idle': '#707078' }));
+    const p = parseTheme(tuned({ 'state-idle': '#707078' }));
     expect(p.ok).toBe(true);
     if (!p.ok) return;
     expect(contrastIssues(p.tokens)).toEqual([]); // what the check said before: readable
@@ -178,13 +184,13 @@ describe('theme tokens', () => {
 
   it('checks the fixed red against the theme\'s own panels, and mixes Light at its own strength', () => {
     // Dark with navy panels: readable on its surfaces, but the red's own background is mixed from those panels, and the red reads 4.4:1 there.
-    const p = parseTheme(file({ 'surface-1': '#000088' }));
+    const p = parseTheme(tuned({ 'surface-1': '#000088' }));
     expect(p.ok).toBe(true);
     const w = p.ok ? p.warnings ?? [] : [];
     expect(w.map((i) => (i.code === 'tint-contrast' ? `${i.fg}/${i.tint}` : i.code))).toEqual(['text-muted/needs', 'text-muted/finished', 'danger/danger', 'state-idle/idle']);
     expect(issueText(w.find((i) => i.code === 'tint-contrast' && i.fg === 'danger')!)).toBe('Red (errors) on Error background is 4.4:1; it needs at least 4.5:1 to be readable.');
     // Each scheme mixes at its own strength (app.css `--tint`): 14 % in Dark, 10 % in Light.
-    expect(tints(baseTokens('dark'), 'dark').needs).toBe('#2d2824');
+    expect(tints(baseTokens('dark'), 'dark').needs).toBe('#2d2a2b');
     expect(tints(baseTokens('light'), 'light').needs).toBe('#f5ede7');
   });
 
@@ -201,7 +207,7 @@ describe('theme tokens', () => {
   it('warns about an agent\'s initial on its coloured badge (#1054)', () => {
     // Dimmer text still reads 4.5:1 on every surface, but the badge is the agent colour mixed into the panels: 4.2:1 on Mint (and, on
     // the accent-tinted panels of ADR-0024 Amendment B, just under 4.5:1 on Sky too).
-    const p = parseTheme(file({ text: '#9c9ca4' }));
+    const p = parseTheme(tuned({ text: '#9c9ca4' }));
     expect(p.ok).toBe(true);
     if (!p.ok) return;
     expect(contrastIssues(p.tokens)).toEqual([]);
@@ -214,7 +220,7 @@ describe('theme tokens', () => {
 
   it('warns about a control indicator below 3:1, naming the control (#1054)', () => {
     // Idle at 3.2:1 on the surfaces (enough for a state colour) is 2.7:1 as an icon on its own chip.
-    const p = parseTheme(file({ 'state-idle': '#66666e' }));
+    const p = parseTheme(tuned({ 'state-idle': '#66666e' }));
     expect(p.ok).toBe(true);
     if (!p.ok) return;
     const chip = kitPalette(p.tokens, 'dark', agentColours(p.tokens))['chip-idle'];
@@ -235,12 +241,12 @@ describe('theme tokens', () => {
   });
 
   it('handles a white accent with a grey label (the #1018 review): accepted with nothing to warn about in Dark, refused in Light', () => {
-    const dark = parseTheme(file({ accent: '#ffffff', 'on-accent': '#666666' }));
+    const dark = parseTheme(tuned({ accent: '#ffffff', 'on-accent': '#666666' }));
     expect(dark.ok).toBe(true);
     expect(dark.ok && dark.warnings).toBeUndefined();
     expect(dark.ok && tintIssues(dark.tokens, 'dark')).toEqual([]); // white on its own background, the label is never on a tint
     expect(dark.ok && tints(dark.tokens, 'dark').accent).toBe('#2e2e36');
-    const light = parseTheme(file({ accent: '#ffffff', 'on-accent': '#666666' }, { scheme: 'light' }));
+    const light = parseTheme(tuned({ accent: '#ffffff', 'on-accent': '#666666' }, { scheme: 'light' }));
     expect(issues(light).map((i) => (i.code === 'contrast' ? `${i.fg}/${i.bg}` : i.code))).toEqual(['accent/surface-0', 'accent/surface-1', 'accent/surface-2']);
   });
 
@@ -250,7 +256,7 @@ describe('theme tokens', () => {
     expect(vars['--surface-0']).toBe(baseTokens('dark')['surface-0']);
     expect(vars['--text-scale']).toBe('1.25');
     expect(vars['--space-1']).toBe('0.25rem');
-    expect(vars['--radius-s']).toBe('10px');
+    expect(vars['--radius-s']).toBe('14px');
     expect(Object.keys(vars).filter((k) => !TOKEN_NAMES.includes(k.slice(2) as never))).toEqual([...DERIVED_NAMES.map((n) => `--${n}`), '--text-scale', ...AGENT_COLOUR_NAMES.map((n) => `--agent-${n}`)]);
     const set = new Map<string, string>();
     const root = { style: { setProperty: (k: string, v: string) => { set.set(k, v); }, removeProperty: (k: string) => set.delete(k) }, dataset: {} as Record<string, string | undefined> };

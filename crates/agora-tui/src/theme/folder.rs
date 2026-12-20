@@ -530,6 +530,8 @@ mod tests {
                 "starter light blossom\n",
                 "starter dark bonsai\n",
                 "starter dark catppuccin-mocha\n",
+                "starter dark classic\n",
+                "starter light classic\n",
                 "starter dark cobalt\n",
                 "starter light dawn\n",
                 "starter dark dracula\n",
