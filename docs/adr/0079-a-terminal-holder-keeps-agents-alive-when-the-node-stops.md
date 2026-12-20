@@ -246,3 +246,8 @@ Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-
   power: an unconfined process of the user reaches the same runtime folder and bus at their usual paths, and a terminal agent already
   had both. A confined adapter stays outside a scope and gets neither, as a confined terminal agent does. Checked with an adapter
   started through the holder too (`hold_node_pipes`): the pid the holder reports is the one in the scope, so the stop finds it.
+  A scoped adapter start whose process failed before its session opened (`systemd-run` failing when the user manager went away
+  after the node checked it) makes the node check the scopes at once, there on the start's failure path; only when they no longer
+  work is the start tried once more outside a scope in the same call (t-11854), so the person's start does not fail where a terminal
+  agent's would have been restarted. When they work the failure was the adapter's own, and it is not started a second time (a
+  second start may repeat what it did: a prompt, a file, a token's use); a start that was never in a scope is never tried twice.

@@ -1091,6 +1091,20 @@ pub fn detached_outlives_service() -> bool {
     }
 }
 
+/// t-11854: whether [`in_own_scope`] can give agents scopes of their own here now, checked at once and waited for (at most about two
+/// seconds), not the answer kept from the last check; the answer is kept for the next starts too. For a start's failure path only,
+/// where waiting is fine: never call it under a lock others wait on. `false` where there are no such scopes.
+pub fn own_scopes_now() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::own_scopes_now()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// An agent started in its own scope ended at once, which may mean the scopes stopped working (the user manager went away): checks
 /// again, off the caller's thread, and starts agents as before until the check says yes. `true` when this call started a check.
 pub fn recheck_own_scopes() -> bool {

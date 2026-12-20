@@ -279,7 +279,8 @@ that agent, not the node with all its agents. Such an agent is therefore no long
 service (`systemctl --user stop`) does not reach it, and accounting by the service's group does not count it. The node checks once,
 off the start path and with a 2 s limit, whether scopes work; until the check answers, agents start as before. When a scoped start
 fails within 2 s, the node checks again, and the restart runs outside a scope unless the check says yes (`agora_platform::in_own_scope`;
-for an adapter, a start whose session could not open and whose process already failed). A stop ends what is left in the agent's
+for an adapter, a start whose session could not open and whose process already failed; the node then checks at once, and only when
+scopes no longer work tries that start once more outside a scope in the same call, t-11854). A stop ends what is left in the agent's
 scope after two seconds (t-11702 for terminal agents, t-11732 for adapters).
 
 ## 10. Cross-cutting concerns

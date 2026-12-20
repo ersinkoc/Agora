@@ -102,13 +102,75 @@ pub(super) fn launch_adapter(
     let mut config = adapter_config(spec, worktree, sandbox, mesh, credentials, runner)?;
     // t-11732: an adapter the node does not confine runs in a scope of its own, as a terminal agent does (`Supervisor::start`'s
     // `in_own_scope`): memory pressure then ends that agent alone, and a stop ends what is left in its scope (t-11702's ending).
+    // t-11854: the start as it was is kept, to be tried once more if the scoped one fails at once. Only an unconfined start is put in a
+    // scope, so a confined one (the node's own or the holder's, `launch_held_confined_adapter`) never has this second try.
+    let mut unscoped = None;
     if config.sandbox.is_none() {
-        in_own_scope(agent, &mut config);
+        let before = config.clone();
+        if in_own_scope(agent, &mut config) {
+            unscoped = Some(before);
+        }
     }
-    let scoped = config
-        .program
-        .to_str()
-        .is_some_and(agora_platform::is_scope_helper);
+    let start = AdapterStart {
+        agent,
+        holder,
+        checkout_root,
+        worktree,
+        resume,
+        mesh,
+        folder,
+        enforceable,
+        hold,
+        scopes_now: agora_platform::own_scopes_now,
+    };
+    launch_adapter_with(&start, config, unscoped, git_config)
+}
+
+/// How long a scoped start that failed waits for its process's end to be seen (t-11854): long enough that a process whose pipes have
+/// closed is also collected, short beside the scope check that follows.
+const EXITED_AT_ONCE_WAIT: Duration = Duration::from_millis(200);
+
+/// What [`launch_adapter`] starts an adapter with, besides its config and its Git file.
+pub(super) struct AdapterStart<'a> {
+    pub(super) agent: &'a AgentId,
+    pub(super) holder: Option<&'a Arc<HolderHub>>,
+    pub(super) checkout_root: &'a Path,
+    pub(super) worktree: &'a Path,
+    pub(super) resume: Option<&'a str>,
+    pub(super) mesh: Option<&'a agora_adapters::inject::Endpoint>,
+    pub(super) folder: Option<&'a agora_platform::HeldFolder>,
+    pub(super) enforceable: bool,
+    pub(super) hold: bool,
+    /// Whether agents can be given scopes of their own now, checked at once ([`agora_platform::own_scopes_now`]): asked only after a
+    /// scoped start failed at once, to tell the helper's failure from the adapter's own.
+    pub(super) scopes_now: fn() -> bool,
+}
+
+/// [`launch_adapter`] with its config made: `config` as it starts, and `unscoped`, the same start outside a scope, when `config` was put in
+/// one ([`in_own_scope`]). A scoped start whose session could not open and whose process already failed may be `systemd-run` failing
+/// before it ran the adapter (the user manager went away since the node checked). The scopes are then checked at once
+/// (`scopes_now`): when they no longer work the start is tried once more as `unscoped`, in this same call, as a terminal agent's start
+/// is restarted (t-11854), and the error the person sees is that start's; when they work the failure was the adapter's own, and it is
+/// not started a second time (a second start of a program that failed for its own reasons may repeat what it did: a prompt, a file,
+/// a token's use).
+pub(super) fn launch_adapter_with(
+    start: &AdapterStart<'_>,
+    config: AdapterConfig,
+    unscoped: Option<AdapterConfig>,
+    git_config: Option<crate::gitconfig::LaunchFile>,
+) -> Result<Launched, SupervisorError> {
+    let AdapterStart {
+        agent,
+        holder,
+        checkout_root,
+        worktree,
+        resume,
+        mesh,
+        folder,
+        enforceable,
+        hold,
+        scopes_now,
+    } = *start;
     let moved = || folder.is_some_and(|f| !f.in_place());
     // Codex review of F1023: checked last before the start, with everything for it made.
     if moved() {
@@ -156,19 +218,32 @@ pub(super) fn launch_adapter(
         Err(e) => {
             // t-11732: a start through systemd-run that already ended in failure may be systemd-run failing before it ran the adapter
             // (the user manager went away since the node checked): the scopes are checked again, and later starts run as before until
-            // the check says yes, as for a terminal agent. Unlike a terminal agent's, this start is not tried again outside a scope (see
-            // follow-ups). Read without waiting: a helper that fails a few ms later is missed here, and the next start that fails at once
-            // checks again.
-            if scoped
+            // the check says yes, as for a terminal agent. Read with a short wait (t-11854, agent-249's M1): a process closes its pipes
+            // before it can be collected, so the session's failure can be seen a moment before its end is; this is the failure path, and
+            // only a scoped start waits.
+            let failed_at_once = unscoped.is_some()
                 && adapter
-                    .exit_status(Duration::ZERO)
-                    .is_some_and(|status| !status.success())
-                && agora_platform::recheck_own_scopes()
-            {
+                    .exit_status(EXITED_AT_ONCE_WAIT)
+                    .is_some_and(|status| !status.success());
+            // t-11854: checked at once here, where waiting is fine (the start's step without the supervisor's lock), and kept for the
+            // next starts. When the scopes no longer work this start is tried once more outside a scope, now, rather than failing the
+            // person's start; only once, as the second start has no scope to leave. When they work, the failure was the adapter's.
+            if failed_at_once {
                 crate::log_line!(
                     "agent {} ended at once in its own scope; checking the user manager again",
                     agent.as_str()
                 );
+            }
+            if let Some(unscoped) = unscoped.filter(|_| failed_at_once && !scopes_now()) {
+                crate::log_line!("agent {} starts again outside a scope", agent.as_str());
+                // Ended and collected here, before the second start, rather than on a thread as `discard_adapter` does: its process has
+                // already ended (its status was read above), so the drop does not wait on it (`kill_and_reap` kills an ended tree; a held
+                // one's status is already there, so the holder's wait is skipped, and the reader a lingering descendant may keep open is
+                // never waited for). A held adapter is then collected in the holder, which forgets it, so the second start under the same
+                // agent id is not refused as one it still has (and if it were, `launch_held_adapter` ends that one and starts again).
+                end_processes(&processes_below(&adapter));
+                drop(adapter);
+                return launch_adapter_with(start, unscoped, None, git_config);
             }
             // t-606: an agent nobody signed in; what the bridge said of its sign-in methods (`auth/required`) came before the refusal.
             let e = match e {
@@ -213,10 +288,10 @@ pub(super) fn launch_adapter(
 /// t-11732: `cfg`'s program and arguments behind `systemd-run --user --scope` in a unit named for `agent`
 /// ([`agora_platform::in_own_scope`]), with what that helper needs of the node's environment to reach the user's manager (the adapter's
 /// own environment is a clean one: [`agora_platform::own_scope_env`]). Unchanged where there is no such scope, and for a program whose
-/// path is not UTF-8.
-fn in_own_scope(agent: &AgentId, cfg: &mut AdapterConfig) {
+/// path is not UTF-8; whether it was put in one.
+fn in_own_scope(agent: &AgentId, cfg: &mut AdapterConfig) -> bool {
     let Some(program) = cfg.program.to_str() else {
-        return;
+        return false;
     };
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -231,7 +306,7 @@ fn in_own_scope(agent: &AgentId, cfg: &mut AdapterConfig) {
         .first()
         .is_some_and(|p| agora_platform::is_scope_helper(p))
     {
-        return;
+        return false;
     }
     let mut argv = argv.into_iter();
     if let Some(helper) = argv.next() {
@@ -243,6 +318,7 @@ fn in_own_scope(agent: &AgentId, cfg: &mut AdapterConfig) {
             cfg.env.push((name, value));
         }
     }
+    true
 }
 
 /// F2460: the parameters of `agent.sign_in_confined`: only the methods the agent offers (no `how`, and no command: none of them can run

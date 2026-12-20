@@ -2937,6 +2937,67 @@ state = "idle"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-11854: a scoped adapter start that fails at once starts again outside a scope in the same call only when the scopes no longer
+    /// work (the helper failed, as `systemd-run` does when the user manager went away after the node checked it); when they work the
+    /// failure was the adapter's own, it is not started a second time, and the person sees its own error; a start that was never in a
+    /// scope is never tried again. The "scoped" start is a program that ends in failure before it answers (the fake ACP agent's
+    /// `--fail-at-start`), standing in for the helper; the scope check is given, so the process's own scope state is never touched.
+    #[test]
+    fn a_scoped_adapter_start_that_fails_at_once_starts_again_outside_a_scope_only_when_scopes_are_gone(
+    ) {
+        let (root, repo, _sup) = rig("t11854-retry");
+        let fake = crate::supervisor::fake_agent_bin::path();
+        let manifest = agora_adapters::Manifest::parse(&format!(
+            "kind = \"k\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {}\n",
+            serde_json::to_string(&[fake, "--adapter".to_string()]).unwrap()
+        ))
+        .unwrap();
+        let spec = manifest.adapter.as_ref().unwrap();
+        let unscoped =
+            crate::supervisor::launch::adapter_config(spec, &repo, None, None, Vec::new(), None)
+                .unwrap();
+        let mut failing = unscoped.clone();
+        failing.args = vec!["--acp".into(), "--fail-at-start".into()];
+        // A second start of this one could not even spawn: its error would say so.
+        let mut never = unscoped.clone();
+        never.program = root.join("no-such-adapter");
+        let agent = AgentId::new("agent-11854");
+        let start = |scopes_now: fn() -> bool| crate::supervisor::launch::AdapterStart {
+            agent: &agent,
+            holder: None,
+            checkout_root: &repo,
+            worktree: &repo,
+            resume: None,
+            mesh: None,
+            folder: None,
+            enforceable: false,
+            hold: false,
+            scopes_now,
+        };
+        let launch = crate::supervisor::launch::launch_adapter_with;
+        // (a) The helper failed (the scopes are gone): started again as it was, in the same call, and it runs.
+        let (adapter, session, ..) =
+            launch(&start(|| false), failing.clone(), Some(unscoped), None)
+                .expect("the start outside a scope runs");
+        assert!(!session.is_empty(), "the adapter's session opened");
+        crate::supervisor::launch::discard_adapter(adapter, None);
+        // (c) Never in a scope: never tried again, whatever the scopes say; its error is the adapter's own.
+        let own = launch(&start(|| false), failing.clone(), None, None)
+            .err()
+            .expect("a start that fails is not made to succeed");
+        // (b) The scopes work: the failure was the adapter's, which is not started a second time (a second start of `never` could
+        // not even spawn, and would say so), and the person sees the adapter's own error.
+        let e = launch(&start(|| true), failing, Some(never), None)
+            .err()
+            .expect("the adapter's own failure is the person's");
+        assert_eq!(
+            format!("{e:?}"),
+            format!("{own:?}"),
+            "no second start was tried"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-5903: a start between its steps holds its place among the limits until it is dropped, also when the step without the lock
     /// panics: the place is let go without the lock, and the next start goes through.
     #[test]

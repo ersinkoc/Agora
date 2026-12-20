@@ -3604,6 +3604,14 @@ pub(crate) fn recheck_own_scopes() -> bool {
     start_probe(&SCOPES, SCOPES_YES, || probe_scopes(SCOPES_PROBE_TIMEOUT))
 }
 
+/// [`crate::own_scopes_now`] on Linux: the probe, run here and waited for, its answer kept.
+pub(crate) fn own_scopes_now() -> bool {
+    use std::sync::atomic::Ordering;
+    let ok = probe_scopes(SCOPES_PROBE_TIMEOUT);
+    SCOPES.store(if ok { SCOPES_YES } else { SCOPES_NO }, Ordering::Release);
+    ok
+}
+
 /// Checks (again) with `probe`, on a thread, when `state` is still `from`; `true` when this call started the check.
 fn start_probe(state: &'static std::sync::atomic::AtomicU8, from: u8, probe: fn() -> bool) -> bool {
     use std::sync::atomic::Ordering;
