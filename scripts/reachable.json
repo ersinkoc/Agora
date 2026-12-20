@@ -1,5 +1,5 @@
 {
-  "about": "What the window must keep reachable (t-11613, the maintainer: an improvement must never break or lose something). scripts/e2e-reachable.mjs opens each entry and fails if it is gone or the page errors. A UI slice runs it before its push and adds what it adds; an entry leaves this list only with the maintainer's OK. A hash may use {project} for the scratch project's encoded id. Steps: {\"hash\": address} sets the address, {\"place\": name} clicks the icon bar, {\"click\": css} clicks the first visible match, {\"select\": css} clicks it unless it is already chosen, {\"key\": \"Alt+Shift+2\"} presses a key. \"expect\" is a css selector that must be visible after the steps; \"menuHas\" lists words that rows of a menu (opened by its css) must contain.",
+  "about": "What the window must keep reachable (t-11613, the maintainer: an improvement must never break or lose something). scripts/e2e-reachable.mjs opens each entry and fails if it is gone or the page errors. A UI slice runs it before its push and adds what it adds; an entry leaves this list only with the maintainer's OK. A hash may use {project} for the scratch project's encoded id. Steps: {\"hash\": address} sets the address, {\"place\": name} clicks the icon bar, {\"click\": css} clicks the first visible match, {\"select\": css} clicks it unless it is already chosen, {\"key\": \"Alt+Shift+2\"} presses a key. \"expect\" is a css selector that must be visible after the steps (\"wait\": how many ms it may take, 6000 if not given: a node's first readings of its agents take about 20 s); \"menuHas\" lists words that rows of a menu (opened by its css) must contain.",
   "desktop": [
     {"id": "place.home", "steps": [{"place": "Home"}], "expect": "main[data-place=\"home\"]"},
     {"id": "place.agents", "steps": [{"place": "Agents"}], "expect": "main[data-place=\"agents\"]"},
@@ -31,6 +31,7 @@
     {"id": "changes.old-address", "steps": [{"hash": "#/changes"}], "expect": "main [data-project-view=\"changes\"][aria-current=\"page\"]"},
     {"id": "machines.health", "steps": [{"hash": "#/machines"}], "expect": "main[data-place=\"machines\"]"},
     {"id": "machines.plans", "steps": [{"hash": "#/machines/plans"}], "expect": "main[data-place=\"machines\"]"},
+    {"id": "machines.agents-use", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-health-row]"}], "expect": "[data-agent-use] tbody tr", "wait": 60000},
     {"id": "machines.map", "steps": [{"hash": "#/machines/map"}], "expect": "main[data-place=\"machines\"]"},
     {"id": "settings.appearance", "steps": [{"hash": "#/settings/appearance"}], "expect": "[data-settings-section=\"appearance\"]"},
     {"id": "settings.notifications", "steps": [{"hash": "#/settings/notifications"}], "expect": "[data-settings-section=\"notifications\"]"},
@@ -80,6 +81,7 @@
     {"id": "phone.machines", "steps": [{"hash": "#/machines"}], "expect": ".page-frame main"},
     {"id": "phone.settings", "steps": [{"hash": "#/settings"}], "expect": ".page-frame main"},
     {"id": "phone.bar.chat", "steps": [{"hash": "#/messages"}], "expect": "a[data-phone-tab=\"chat\"][aria-current=\"page\"]"},
+    {"id": "phone.machines.agents-use", "steps": [{"hash": "#/machines"}, {"click": "a[aria-label^=\"Manage\"]"}], "expect": "[data-agent-use] tbody tr", "wait": 60000},
     {"id": "phone.bar.machines", "steps": [{"hash": "#/machines"}], "expect": "a[data-phone-tab=\"machines\"][aria-current=\"page\"]"},
     {"id": "phone.needs.home", "steps": [{"hash": "#/needs"}], "expect": "a[data-phone-tab=\"home\"][aria-current=\"page\"]"},
     {"id": "phone.more-from.home", "steps": [{"hash": "#/"}, {"click": "[data-phone-more-link]"}], "expect": "[data-phone-more]"},

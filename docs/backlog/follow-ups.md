@@ -953,3 +953,4 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   runs on blackview (2026-12-17, agent-248, the update-host-list tree, other agents' cargo builds running): `strace` saw no `agora-update-`
   `mkdir`, so the list was empty. Not reproduced in about 160 loop runs (alone and as the whole binary, with and without a cold build running)
   nor in 2 full runs of the tree before the change. It depends on `strace -f` timing; make it read the folder the update made instead.
+- **Each agent is listed twice on a machine's page** (t-11669 step 2, 2026-12-20, agent-272's N1): "Agents on this machine" (the per-agent table) and the "terminals open" list below it name the same agents. A later step could put the figures on the existing agent rows, so each agent is listed once; it needs the maintainer's OK to move or merge what a person uses today (AGENTS.md: a UI change never loses a feature).

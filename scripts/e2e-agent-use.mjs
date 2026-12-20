@@ -1,0 +1,82 @@
+// t-11669 (ADR-0197 window step 2) in a real browser: a machine's row lists what each of its agents uses, from the readings its node sends
+// (the node measures every running agent every 10 s, once the hub agreed on agent.resources.v1). One machine, an agent (agora-fake-agent over
+// ACP) and a shell:
+//   1. Within 60 s the Machines place draws "Agents on this machine" with a row for each agent, a CPU share and a memory figure in words.
+//   2. The table is sorted by CPU, the agent's name opens the agent, and the sort buttons say which column is sorted (aria-sort).
+//   3. Both themes pass axe on the table, and the row is still readable at a narrow width.
+// Only agora-fake-agent and a shell are used; see browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> writes agent-use-e2e-{dark,light,narrow}.png.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { checkA11y, root, startStack } from './browser-harness.mjs';
+import { goPlace } from './e2e-frame.mjs';
+
+let failed = false;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
+const shots = process.env.E2E_SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+const bin = process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN;
+const fake = join(bin ? join(bin, '..') : join(root, 'target/debug'), 'agora-fake-agent');
+const manifest = `kind = "fake-acp"\ndisplay_name = "fake-acp"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n`;
+
+let stack;
+try {
+  stack = await startStack({ hostname: 'laptop-host' });
+  const { page, run, home, proj, errors } = stack;
+  page.setDefaultTimeout(15000);
+  writeFileSync(join(home, 'manifests/fake-acp.toml'), manifest);
+  const chat = run(['agent', 'start', 'fake-acp', '--cwd', proj]).match(/agent-\d+/)?.[0];
+  const shell = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
+  check(!!chat && !!shell, `a chat agent (${chat}) and a shell (${shell}) started`);
+  await goPlace(page, 'Machines');
+  await page.locator('[data-machine-health-row="laptop"]').first().click();
+  const table = page.locator('[data-agent-use]');
+  const drawn = await table.waitFor({ state: 'visible', timeout: 60_000 }).then(() => true, () => false);
+  check(drawn, 'the machine row lists what its agents use, from the node\'s readings');
+  if (drawn) {
+    // Both agents are read in the same round, but a reading can arrive a moment apart.
+    await page.waitForFunction(() => document.querySelectorAll('[data-agent-use] tbody tr').length >= 2, null, { timeout: 30_000 }).catch(() => {});
+    const rows = await table.locator('tbody tr').count();
+    check(rows >= 1, `one row per agent with a reading (${rows})`);
+    const first = (await table.locator('tbody tr').first().locator('td').allInnerTexts()).map((s) => s.trim());
+    check(/^(\d+%|<1%)$/.test(first[1] ?? ''), `its CPU is a share in words ("${first[1]}")`);
+    check(/^\d+(\.\d)? (B|KB|MB|GB)$/.test(first[2] ?? ''), `its memory is in words ("${first[2]}")`);
+    check(/^\d+$/.test(first[3] ?? ''), `and its processes a count ("${first[3]}")`);
+    check((await table.locator('th[aria-sort="descending"]').innerText()) === 'CPU', 'sorted by CPU, most first (aria-sort)');
+    await table.getByRole('button', { name: 'Sort by Memory' }).click();
+    check((await table.locator('th[aria-sort="descending"]').innerText()) === 'Memory', 'sorting by Memory says so');
+    const rest = await table.locator('.agent-use__rest').innerText().catch(() => '');
+    check(rest === '' || /^The rest of the machine: (\d+%|<1%) CPU, .* memory$/.test(rest), `and the rest of the machine is said once the machine reports its own figures ("${rest}")`);
+    await checkA11y(page, { include: '[data-agent-use]', label: 'the machine\'s per-agent table', themes: ['dark', 'light'] });
+    if (shots) {
+      for (const theme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+        await page.screenshot({ path: join(shots, `agent-use-e2e-${theme}.png`) });
+      }
+    }
+    // The agent's name is the link: it opens the agent.
+    await table.locator('tbody tr').first().locator('td a').click();
+    check(await page.waitForURL(/#\/agent\//, { timeout: 10_000 }).then(() => true, () => false), 'the agent\'s name opens the agent');
+    // Narrow: the row becomes a list, the name above its figures.
+    await page.evaluate(() => { window.location.hash = '#/machines/laptop'; });
+    await page.setViewportSize({ width: 480, height: 900 });
+    await table.waitFor({ state: 'visible' });
+    await page.evaluate(() => document.querySelector('[data-agent-use]')?.scrollIntoView({ block: 'center' }));
+    // The container query follows the width a frame later.
+    const narrow = await page.waitForFunction(() => { const tr = document.querySelector('[data-agent-use] tbody tr'); return tr && getComputedStyle(tr).display === 'flex' ? 'flex' : false; }, null, { timeout: 10_000 }).then(() => 'flex', () => 'not a list item');
+    check(narrow === 'flex', `at a narrow width a row is a list item (${narrow})`);
+    // The sort stays at a narrow width as three visible buttons, and nothing inside the table is focusable without a box.
+    const tiny = await table.evaluate((el) => [...el.querySelectorAll('button, a, [tabindex]')].filter((n) => { const r = n.getBoundingClientRect(); return r.width < 2 || r.height < 2; }).length);
+    check(tiny === 0, `at a narrow width no control of the table is invisible (${tiny})`);
+    const sorts = await table.locator('thead .agent-use__sort').evaluateAll((els) => els.filter((n) => n.getBoundingClientRect().height >= 20).length);
+    check(sorts === 3, `and its three sort buttons are still there to press (${sorts})`);
+    if (shots) await page.screenshot({ path: join(shots, 'agent-use-e2e-narrow.png') });
+  }
+  check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
+} catch (e) {
+  check(false, e.message);
+  if (shots) await stack?.page.screenshot({ path: join(shots, 'agent-use-e2e-failed.png') }).catch(() => {});
+} finally {
+  await stack?.close();
+}
+process.exit(failed ? 1 : 0);

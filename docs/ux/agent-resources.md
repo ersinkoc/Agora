@@ -122,8 +122,8 @@ In a machine's tab, below `MachineGauges`:
 
 ## 9. Order of work (each step pushed on its own)
 
-1. `net/view.ts` data + the words module + unit tests (no UI).
-2. The Machines per-agent table (it needs no card change).
+1. `net/view.ts` data + the words module + unit tests (no UI). Pushed (919989f3f).
+2. The Machines per-agent table (it needs no card change). Built in a machine's page (Overview, "Resources and agents") and in the Machines place's machine row: `components/MachineAgentUse.tsx`; the name is the link (an address on a machine's page), the order is worked out again at most every 5 s, on a narrow width a row is a list item; reachable rows `machines.agents-use` and `phone.machines.agents-use`, e2e `scripts/e2e-agent-use.mjs`.
 3. The pane head figure and the popover.
 4. The card fields `cpu` / `ram`, the **Resources** design and the `rich` sparkline (after agent-cards.md's density step, which this
    shares; if that is not built yet, only the two fields and the design).

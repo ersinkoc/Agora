@@ -2674,7 +2674,22 @@ machine-ram-label = Memory { $percent }% used
 agent-use-cpu-percent = { $percent }%
 agent-use-cpu-under-one = <1%
 agent-use-figure = { $value } CPU · { $size }
-agent-use-cpus = = { $count } CPUs
+agent-use-cpus = about { $count ->
+    [one] { $count } CPU
+   *[other] { $count } CPUs
+  }
+agent-use-table = Agents on this machine
+agent-use-col-agent = Agent
+agent-use-col-cpu = CPU
+agent-use-col-memory = Memory
+agent-use-col-processes = Processes
+agent-use-col-left = Left running
+agent-use-col-left-title = Still running after the agent
+agent-use-sort = Sort by { $what }
+agent-use-cpu-title = { $value } of this machine's processor time
+agent-use-total = These agents
+agent-use-rest = The rest of the machine: { $value } CPU, { $size } memory
+agent-use-read = Read { $time }
 machine-disk-workspaces = workspaces { $size }
 machine-disk-free = { $free } free of { $total }
 machine-disk-low = Low: { $free } free of { $total }

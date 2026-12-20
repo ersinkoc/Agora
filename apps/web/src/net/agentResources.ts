@@ -1,4 +1,4 @@
-import { oneDecimal, t } from '../i18n';
+import { t } from '../i18n';
 import { visible } from './hidden';
 import { bytesLabel, num, type MachineFigures } from './view';
 
@@ -31,8 +31,9 @@ type Wire = {
 /** How many children a reading holds and how long a program name is kept (the hub keeps the same bounds). */
 export const CHILDREN_MAX = 3;
 export const CHILD_NAME_MAX = 64;
-/** A reading older than this is stale: drawn muted, with its age in the tooltip. */
-export const STALE_MS = 60_000;
+/** A reading older than this is stale: drawn in italics, with its age in words. The node says each running agent at least once a minute
+ *  (2bd0d4c45); two minutes leave room for a node whose clock is a little behind the window's (both compare `at_ms` with the window's own time). */
+export const STALE_MS = 120_000;
 
 /** A reading from the wire, or nothing when there is none (`null`/`undefined`) or it holds no process: a figure of nothing is not a figure. */
 export function resourcesOf(w: Wire | null | undefined): AgentResourcesV | undefined {
@@ -75,7 +76,7 @@ export const figureWords = (r: AgentResourcesV) => t('agent-use-figure', { value
 export function cpusWords(permille: number, cpuCount: number): string | undefined {
   if (!(cpuCount > 0) || !(permille > 0)) return undefined;
   const cpus = (permille / 1000) * cpuCount;
-  return t('agent-use-cpus', { count: cpus < 0.1 ? '<0.1' : oneDecimal(cpus) });
+  return t('agent-use-cpus', { count: cpus < 0.1 ? '<0.1' : Math.round(cpus * 10) / 10 });
 }
 
 export type TableSort = 'cpu' | 'memory' | 'name';

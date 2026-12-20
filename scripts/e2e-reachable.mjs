@@ -58,7 +58,7 @@ try {
         await closeOverlays();
         for (const s of e.steps) await step(s);
         if (e.expect) {
-          ok = await page.locator(e.expect).first().waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false);
+          ok = await page.locator(e.expect).first().waitFor({ state: 'visible', timeout: e.wait ?? 6000 }).then(() => true, () => false);
           if (!ok) why = `"${e.expect}" is not shown`;
         }
         if (ok && e.menuHas) {

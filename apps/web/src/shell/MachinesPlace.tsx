@@ -5,6 +5,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { MachineGauges } from '../components/MachineGauges';
+import { MachineAgentUse } from '../components/MachineAgentUse';
 import { MachineTypingLine } from '../components/MachineTyping';
 import { MachineKeptTeams } from '../components/KeptTeam';
 import { projectNames } from '../net/chatRooms';
@@ -59,6 +60,7 @@ function MachineRow({ m, agents, now, open, current, names, owner, hub }: { m: M
         <MachineTypingLine typing={m.typing} online={m.online} lastSeenMs={m.lastSeenMs} now={now} />
         <MachineKeptTeams kept={m.keptTeams} machine={m.name} names={names} />
         <MachineGauges figures={m.machine} online={m.online} now={now} />
+        {m.online && <MachineAgentUse agents={agents} figures={m.machine} now={now} open={open} />}
       </div>
       <div className="shell-machine__open">
         <div className="shell-machine__col">

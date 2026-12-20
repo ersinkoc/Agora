@@ -300,6 +300,36 @@
 .shell-machine__agent { display: flex; align-items: center; gap: var(--space-2); min-width: 0; width: 100%; padding: 2px var(--space-1); border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
 .shell-machine__agent:hover { background: var(--surface-2); }
 
+/* ADR-0197 (t-11669): what each agent of a machine uses: a quiet table, numbers in tabular figures, the agent's name the only link. At a
+   narrow width a row is a list item (the name above, then each figure with its label). Tokens only. */
+.agent-use { display: grid; gap: var(--space-1); min-width: 0; container-type: inline-size; }
+.agent-use h4 { margin: 0; font-size: var(--text-12); font-weight: 600; color: var(--text-muted); }
+.agent-use table { width: 100%; border-collapse: collapse; font-size: var(--text-12); font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.agent-use th, .agent-use td { vertical-align: middle; line-height: 24px; padding: 0 var(--space-2); text-align: end; white-space: nowrap; font-weight: 400; }
+.agent-use th:first-child, .agent-use td:first-child { text-align: start; padding-inline-start: 0; }
+.agent-use thead th { border-bottom: 1px solid var(--border); }
+.agent-use tfoot th, .agent-use tfoot td { border-top: 1px solid var(--border); }
+.agent-use__sort, .agent-use__agent { display: inline-block; min-height: 24px; line-height: 24px; vertical-align: middle; text-decoration: none; border: 0; background: transparent; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.agent-use__sort:hover { color: var(--text); }
+.agent-use th[aria-sort="ascending"] .agent-use__sort, .agent-use th[aria-sort="descending"] .agent-use__sort { color: var(--text); font-weight: 600; }
+.agent-use__agent { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.agent-use__agent:hover { text-decoration: underline; }
+.agent-use tr[data-stale] td:not(:first-child) { font-style: italic; }
+.agent-use__rest { margin: 0; font-size: var(--text-12); color: var(--text-muted); }
+@container (max-width: 30rem) {
+  /* The sort stays: the header becomes a row of its three sort buttons (the counts need no sort). */
+  .agent-use table, .agent-use thead, .agent-use tbody, .agent-use tfoot { display: block; }
+  .agent-use thead th { padding: 0; text-align: start; border: 0; }
+  .agent-use thead th:nth-child(n+4) { display: none; }
+  .agent-use tr { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); padding: var(--space-1) 0; }
+  .agent-use tbody tr > :first-child, .agent-use tfoot tr > :first-child { flex-basis: 100%; text-align: start; }
+  .agent-use td:empty { display: none; }
+  .agent-use tfoot th, .agent-use tfoot td { border-top: 0; }
+  .agent-use tfoot tr { border-top: 1px solid var(--border); }
+  .agent-use td::before { content: attr(data-label) " "; color: var(--text-muted); }
+  .agent-use td { padding: 0; }
+}
+
 /* The header's breadcrumb and the status line (live facts only, each one a way to its place). */
 .shell-crumb { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-width: 0; font-weight: 600; color: var(--text); }
 .shell-crumb button { border: 0; background: transparent; padding: 0; font: inherit; color: var(--text-muted); cursor: pointer; }

@@ -49,14 +49,15 @@ describe('the words', () => {
     expect(figureWords(read())).toBe('%12 CPU · 1,2 GB');
   });
   it('give the share in CPUs for a tooltip, and nothing without the machine\'s count', () => {
-    expect(cpusWords(190, 10)).toBe('= 1.9 CPUs');
+    expect(cpusWords(190, 10)).toBe('about 1.9 CPUs');
+    expect(cpusWords(100, 10)).toBe('about 1 CPU');
     expect(cpusWords(190, 0)).toBeUndefined();
     expect(cpusWords(0, 8)).toBeUndefined();
-    expect(cpusWords(5, 8)).toBe('= <0.1 CPUs');
+    expect(cpusWords(5, 8)).toBe('about <0.1 CPUs');
   });
-  it('call a reading stale after 60 seconds', () => {
-    expect(staleResources(read({ atMs: 1000 }), 60_999)).toBe(false);
-    expect(staleResources(read({ atMs: 1000 }), 61_001)).toBe(true);
+  it('call a reading stale after 2 minutes', () => {
+    expect(staleResources(read({ atMs: 1000 }), 120_999)).toBe(false);
+    expect(staleResources(read({ atMs: 1000 }), 121_001)).toBe(true);
     expect(staleResources(read({ atMs: 0 }), 999_999)).toBe(false);
   });
 });
