@@ -8,10 +8,11 @@ import { blocks, inlines, type Block, type Inline } from '../net/markdown';
 import { titleSays, toolView, type ToolAction } from '../net/tool';
 import { actionOf, changedFiles, stepsSummary, type GroupFlag, type TranscriptItem } from '../net/transcript';
 import { callMs, currentStep, foldReads, outputTail, pathParts, planProgress, planSteps, stepColour, type StepColour, type StepRow, type StepStatus } from '../net/chatView';
-import { preciseDuration } from '../net/time';
+import { duration, preciseDuration } from '../net/time';
 import { useHighlightedCode } from '../highlight/useHighlight';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar } from './kit';
+import { StateMark } from './StateBadge';
 import { alwaysText } from '../net/always';
 import { visible } from '../net/hidden';
 
@@ -114,23 +115,74 @@ const Reply = memo(function Reply({ text, atMs }: { text: string; atMs: number }
       <span className="sr-only">{t('chat-agent')}: </span>
       <div className="grid gap-2 leading-relaxed">{parsed.map((b, i) => <BlockView key={i} block={b} />)}</div>
       {/* On a touch screen it is always shown at full size, so it sits under the reply rather than over its top corner, where it would
-          cover a code block's own Copy or the end of the first line (#1073). */}
-      <CopyButton text={text} label="chat-copy-reply" className={`absolute end-0 top-0 pointer-coarse:static pointer-coarse:ms-auto pointer-coarse:grid ${HOVER}`} />
+          cover a code block's own Copy or the end of the first line (#1073): in the reply's own meta row, end-aligned beside its time, as
+          a message's foot (t-11614 F13). That row is as tall as the button alone was; with a mouse the reply has no row, Copy shows on hover. */}
+      <CopyButton text={text} label="chat-copy-reply" className={`absolute end-0 top-0 pointer-coarse:hidden ${HOVER}`} />
+      <div className="hidden items-center justify-end gap-2 text-xs text-muted pointer-coarse:flex" data-reply-foot>
+        {atMs > 0 && <span>{clock(atMs)}</span>}
+        <CopyButton text={text} label="chat-copy-reply" />
+      </div>
     </div>
   );
 });
 
-// What a person said: a tinted bubble on the right with its time under it.
+/** The call the agent runs now: the newest one in this turn whose node says it is in progress (ADR-0090). An older node says nothing
+ *  per call. A call before the person's last prompt that was sent belongs to an earlier turn, which ended (#908), whatever it says. */
+export function runningCall(lines: readonly ChatLine[]): ChatLine | undefined {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (!l) continue;
+    if (l.role === 'user' && !l.queued) return undefined;
+    if (l.kind === 'tool' && l.status === 'in_progress') return l;
+  }
+  return undefined;
+}
+
+// The line at the end of the log while the agent works (t-11614 F11): the call it runs now in the window's words for what an agent is
+// doing (ADR-0161), and how long since this window saw that call start ("Running a command · 12 s"); with no such call, "Working…".
+// The seconds are counted from this window's own clock (the node's start time is on another clock) and kept out of what a screen reader
+// is told, so the status speaks once per step. Its own component, so the tick redraws this line alone.
+export function WorkingLine({ lines }: { lines: readonly ChatLine[] }) {
+  const call = runningCall(lines);
+  const id = call?.id;
+  const seen = useRef<{ id?: number; at: number }>({ at: 0 });
+  if (seen.current.id !== id) seen.current = { id, at: Date.now() };
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (id === undefined) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [id]);
+  const words = call ? t(`activity-${actionOf(call, toolView(call.text).action)}-none`) : t('chat-working');
+  const ran = call ? now - seen.current.at : 0;
+  return (
+    <div className="flex min-w-0 items-center gap-2 text-xs text-muted" data-working-line>
+      <StateMark state="working" />
+      {/* Words and seconds in one run of text, so the dot has one space each side, as in every " · " line. */}
+      <span className="min-w-0 truncate">
+        <span role="status">{words}</span>
+        {ran >= 1000 && <span aria-hidden className="tabular-nums" data-working-time>{` · ${duration(ran)}`}</span>}
+      </span>
+    </div>
+  );
+}
+
+// What a person said: a tinted bubble on the right, and under it, outside the bubble, one quiet row with its time and Copy (t-11614 F8),
+// so a one-line prompt is a one-line bubble. The hover group spans both, so Copy shows while the pointer is on either.
 // ADR-0090: a prompt that waits behind the turn that runs says "Waiting", and one the node said it will not send says "Not sent"
-// (`state`); either way it is drawn quieter, as what it is.
+// (`state`), beside its time; either way the bubble is drawn quieter, as what it is.
 export const UserText = memo(function UserText({ line, state }: { line: ChatLine; state?: 'waiting' | 'not-sent' }) {
   return (
-    <div className={`group/msg relative ms-auto max-w-[88%] rounded-l rounded-ee-xs border border-personentry-line bg-personentry text-personentry-ink px-3.5 py-2.5 max-md:max-w-full ${state ? 'border-dashed opacity-80' : ''}`} title={fullStamp(line.atMs)} data-role="user" data-queued={state}>
-      <div className="break-words whitespace-pre-wrap"><span className="sr-only">{t('chat-you')}: </span>{visible(line.text)}</div>
-      <div className="mt-1 flex items-center justify-end gap-2 text-xs text-muted">
+    <div className="group/msg ms-auto flex max-w-[88%] flex-col items-end gap-1 max-md:max-w-full" data-user-message>
+      <div className={`max-w-full rounded-l rounded-ee-xs border border-personentry-line bg-personentry text-personentry-ink px-3.5 py-2.5 ${state ? 'border-dashed opacity-80' : ''}`} title={fullStamp(line.atMs)} data-role="user" data-queued={state}>
+        <div className="break-words whitespace-pre-wrap"><span className="sr-only">{t('chat-you')}: </span>{visible(line.text)}</div>
+      </div>
+      {/* Copy leads, so the time ends where the bubble ends while Copy is hidden (with a mouse, until hover). */}
+      <div className="flex items-center justify-end gap-2 text-xs text-muted" data-user-foot>
+        <CopyButton text={line.text} label="chat-copy-message" className={HOVER} />
         {state && <span className="ide-chip h-5 px-1.5">{t(state === 'waiting' ? 'chat-queued-mark' : 'chat-not-sent-mark')}</span>}
         {line.atMs > 0 && <span>{clock(line.atMs)}</span>}
-        <CopyButton text={line.text} label="chat-copy-message" className={HOVER} />
       </div>
     </div>
   );
@@ -419,7 +471,15 @@ export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended
   const rich = lines.some((l) => l.status !== undefined);
   const spinning = rich ? !ended && lines.some((l) => l.status === 'in_progress') : running;
   const failed = lines.filter((l) => l.status === 'failed').length;
-  const kinds = sum.actions.map((a) => t(`chat-act-${a.action}`, { count: a.count }));
+  // A kind's calls that still run say so in the present tense, with the window's words for what an agent is doing now (ADR-0161's
+  // activity line), and only its finished ones in the past tense: "Read 2 files · Running a command" (t-11614 F9). Without the node's
+  // per-call status only the last call can be the running one; a group whose turn is over runs nothing.
+  const runningIds = useMemo(() => new Set(ended ? [] : rich ? lines.filter((l) => l.status === 'in_progress').map((l) => l.id) : running && lines.length ? [lines[lines.length - 1]?.id] : []), [lines, rich, running, ended]);
+  const kinds = useMemo(() => sum.actions.flatMap((a) => {
+    const now = items.filter((i) => i.action === a.action && runningIds.has(i.line.id)).length;
+    const done = a.count - now;
+    return [...(done > 0 ? [t(`chat-act-${a.action}`, { count: done })] : []), ...(now > 0 ? [t(`activity-${a.action}-none`)] : [])];
+  }), [sum, items, runningIds]);
   const more = kinds.length - SHOWN_KINDS;
   // Uncontrolled after the first draw: `open` is read once, and a flag keeps the group open from the moment it is set.
   const [start] = useState(open);

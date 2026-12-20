@@ -2007,6 +2007,21 @@ body:has([data-safe-mode='bar']) [data-safe-mode='float'] { display: none; }
 /* The agent's entries in a conversation sit on the pane; a theme that colours them gives them a box. */
 .chat-agent { background: var(--agent-entries-surface, transparent); color: var(--agent-entries-text, inherit); }
 :root[data-agent-entries] .chat-agent { padding: 0.625rem 0.875rem; border: 1px solid var(--agent-entries-line, transparent); border-radius: var(--radius-l); }
+/* A message's foot row (t-11614 F8; agent-272's M1): on a touch screen the row keeps its content's height, 4 px under the bubble, and
+   Copy keeps its drawn size; its finger-sized hit area (--tap) reaches into the gap below instead, so the time stays by its bubble (the
+   next entry is a turn, whose header has nothing to press). A reply's foot keeps the button's full height: the entry under a reply can be
+   a group of steps a few pixels below, which that reach would cover. The selectors outrank the touch and phone rules that grow every
+   icon button. */
+@media (pointer: coarse) {
+  [data-role='user'] ~ [data-user-foot] > .ide-iconbtn { min-width: 0; min-height: 0; position: relative; }
+  [data-role='user'] ~ [data-user-foot] > .ide-iconbtn::before {
+    content: ''; position: absolute; inset-inline: calc((var(--tap) - 1.5rem) / -2); inset-block-start: -0.25rem; inset-block-end: calc((var(--tap) - 1.75rem) * -1);
+  }
+}
+.phone [data-role='user'] ~ [data-user-foot] > .ide-iconbtn { min-width: 0; min-height: 0; position: relative; }
+.phone [data-role='user'] ~ [data-user-foot] > .ide-iconbtn::before {
+  content: ''; position: absolute; inset-inline: calc((var(--tap) - 1.5rem) / -2); inset-block-start: -0.25rem; inset-block-end: calc((var(--tap) - 1.75rem) * -1);
+}
 
 /* The floor (ADR-0113 decision 3): what needs the person (an approval card, a "needs you" card or count) is drawn in the base tokens
    and the fixed red whatever a theme's regions say, so no theme can restyle, hide or fake it. Its buttons, cards, code and fields take

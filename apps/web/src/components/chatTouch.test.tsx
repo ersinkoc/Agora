@@ -94,11 +94,18 @@ describe('#1073: a 44 px hit area for every control in a chat entry on a touch s
     expect(link?.closest('[data-role=agent]')?.classList.contains('isolate')).toBe(true);
   });
 
-  it('a reply\'s Copy sits under the reply on touch, never over a code block\'s own Copy', () => {
+  it('a reply\'s Copy sits under the reply on touch, in its meta row beside its time, never over a code block\'s own Copy', () => {
     const host = drawn(demoConversation());
     const copy = host.querySelector<HTMLElement>('[data-role=agent] > button');
     expect(copy?.getAttribute('aria-label')).toBe('Copy reply');
     expect(copy?.classList.contains('absolute')).toBe(true); // with a mouse: over the top corner, shown on hover
-    expect(copy?.classList.contains('pointer-coarse:static')).toBe(true);
+    expect(copy?.classList.contains('pointer-coarse:hidden')).toBe(true);
+    // On touch (t-11614 F13): the reply's own row under it, end-aligned, its time then Copy; with a mouse the row is not drawn.
+    const foot = host.querySelector<HTMLElement>('[data-role=agent] > [data-reply-foot]');
+    expect(foot?.classList.contains('hidden')).toBe(true);
+    expect(foot?.classList.contains('pointer-coarse:flex')).toBe(true);
+    expect(foot?.classList.contains('justify-end')).toBe(true);
+    expect(foot?.lastElementChild?.getAttribute('aria-label')).toBe('Copy reply');
+    expect(foot?.firstElementChild?.textContent).toMatch(/\d{1,2}:\d{2}/);
   });
 });

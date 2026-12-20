@@ -1,0 +1,1 @@
+- An agent's chat reads more plainly: your message's time and Copy sit in a quiet row under it, so a short message is a one-line bubble; a group of steps that still runs says so ("Running a command"); the working line says what runs now and for how long ("Running a command · 12 s"); and on a touch screen a reply's Copy shares its row with the reply's time (t-11614).

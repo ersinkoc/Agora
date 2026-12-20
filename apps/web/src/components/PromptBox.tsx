@@ -10,7 +10,7 @@ import { atBottom, grew, jumped, keepPosition, laidOut, resized, scrolled, sizeO
 import { refusalKey, type ActionResult } from '../net/refusal';
 import { applyCommand, filterCommands, slashQuery, stepIndex, uniqueCommands } from '../net/slash';
 import { endedGroups, flagOf, transcript, windowed } from '../net/transcript';
-import { FilesChanged, Item, Turn } from './ChatEntry';
+import { FilesChanged, Item, Turn, WorkingLine } from './ChatEntry';
 import { CloseAgentContext } from './CloseAgent';
 import { closeAsk, isCloseCommand } from '../net/closeAgent';
 import { ChatActionsContext, promptFailure, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
@@ -23,7 +23,7 @@ import { AsksLessChip } from './AllowAlways';
 import { ConversationHistory } from './ConversationHistory';
 import { AgentQuotaButton } from './Quota';
 import { SessionBar } from './SessionBar';
-import { shownState, StateMark } from './StateBadge';
+import { shownState } from './StateBadge';
 import { actsFreely, type OptionKind } from './sessionChoice';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { drafts } from '../plugins/drafts';
@@ -631,7 +631,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
                 flag={item.kind === 'steps' ? flagOf(agent, item === newestSteps, item.lines, paired.items[i + 1]) : undefined} onShowRequest={showRequest} notice={drawNotice} />;
               return <Turn key={row.id} name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} model={model} atMs={row.atMs}>{paired.items.map(draw)}</Turn>;
             })}
-            {working && lines.length > 0 && <div role="status" className="flex items-center gap-2 text-xs text-muted"><StateMark state="working" />{t('chat-working')}</div>}
+            {working && lines.length > 0 && <WorkingLine lines={lines} />}
             {earlierSource && earlierOpen?.agent === agent.id && <EarlierChat downloadable={!stale} load={earlierSource} trigger={earlierOpen.trigger} close={() => setEarlierOpen(undefined)} />}
             <FilesChanged lines={lines} onGo={goTo} onReview={onReview} />
           </div>

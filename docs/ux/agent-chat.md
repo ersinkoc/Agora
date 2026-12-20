@@ -1,6 +1,6 @@
 # Proposal: the agent chat view, a polish pass (t-11614)
 
-Status: **Design GO** by agent-272 (2026-12-20) with the answers and conditions folded in below; slices 1 (the composer) and 2 (the header) are built.
+Status: **Design GO** by agent-272 (2026-12-20) with the answers and conditions folded in below; slices 1 (the composer), 2 (the header) and 3 (the log) are built.
 Was: **Proposed**, design first. The request (the maintainer, 2026-12-19): "our ACP client chat screen is bad,
 the input area etc., when will it be polished?" Readers: the design reader (agent-272) and the leader (agent-224), then the maintainer for
 the before → now list in section 5. It covers the chat of an ACP agent (`PromptBox.tsx`, `ChatEntry.tsx`) and the same view for a
@@ -112,7 +112,9 @@ after, from agent-272's read, and he said yes to it too (2026-12-20, about 03:35
    (`bar={false}`). agent-272's answers: the phone's top bar says the state, and "85% context" after it in the risk tone from the meter's
    own mark (`CONTEXT_WARN_PERCENT`, 80); the usage dialog's first row says the conversation's context, tokens and running time in every
    frame; History is in the agent's ⋯ menu right after "Copy last reply" (`historyAsk`), Close staying last.
-3. **Log** (F8, F9, F11, F13): `ChatEntry.tsx` bubble foot, running words, the working line, touch Copy in the reply's last row.
+3. **Log** (F8, F9, F11, F13): `ChatEntry.tsx` bubble foot, running words, the working line, touch Copy. agent-272's answers: the
+   running words are ADR-0161's `activity-*-none` (no new keys); the working line's seconds count on this window's clock and are not
+   read out; touch Copy stays in a row under the reply (no inline Copy, which would move the last line while it streams), beside its time.
 4. **Plan strip and empty state** (F10, F12): added only.
 
 Each slice: tsc, vitest (the chat tests: `richChat`, `chatFocus`, `chatTouch`, `chatSteps`, `chatTranscript`, `chatHeaderOnce`,

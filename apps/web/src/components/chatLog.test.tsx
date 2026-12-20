@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+// t-11614 slice 3 (docs/ux/agent-chat.md): the log. F8 your message's foot, F9 a running group's words, F11 the working line (F13, touch
+// Copy in a reply's meta row, is in chatTouch.test.tsx).
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { setLanguage } from '../i18n';
+import type { ChatLine } from '../net/chat';
+import { runningCall, ToolSteps, UserText, WorkingLine } from './ChatEntry';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const line = (id: number, text: string, over: Partial<ChatLine> = {}): ChatLine => ({ id, atMs: 0, role: 'user', kind: 'text', text, path: '', ...over });
+const dom = (html: string) => { const host = document.createElement('div'); host.innerHTML = html; return host; };
+
+describe('your message (F8)', () => {
+  beforeEach(() => setLanguage('en'));
+
+  it('keeps only the text in the bubble; its time and Copy are one row under it, inside the hover group', () => {
+    const host = dom(renderToStaticMarkup(<UserText line={line(1, 'go', { atMs: Date.UTC(2026, 11, 20, 9, 5) })} />));
+    const bubble = host.querySelector('[data-role="user"]') as HTMLElement;
+    expect(bubble.textContent).toBe('You: go');
+    expect(bubble.querySelector('button')).toBeNull();
+    const foot = host.querySelector('[data-user-foot]') as HTMLElement;
+    expect(foot.parentElement).toBe(bubble.parentElement);
+    expect(foot.previousElementSibling).toBe(bubble);
+    expect(foot.querySelector('button[aria-label="Copy message"]')).not.toBeNull();
+    expect(foot.textContent).toMatch(/\d{1,2}:\d{2}/);
+    // Copy shows on hover of either: the group is the wrapper of both.
+    expect(bubble.parentElement?.className).toContain('group/msg');
+    expect(bubble.className).not.toContain('group/msg');
+  });
+
+  it('says Waiting and Not sent beside the time in that row, and still draws the bubble quieter', () => {
+    const waiting = dom(renderToStaticMarkup(<UserText line={line(2, 'next')} state="waiting" />));
+    expect(waiting.querySelector('[data-role="user"]')?.getAttribute('data-queued')).toBe('waiting');
+    expect(waiting.querySelector('[data-role="user"]')?.className).toContain('border-dashed');
+    expect(waiting.querySelector('[data-user-foot] .ide-chip')?.textContent).toBe('Waiting');
+    // Copy leads the row, so the time is its last item and ends where the bubble ends.
+    expect(waiting.querySelector('[data-user-foot]')?.firstElementChild?.getAttribute('aria-label')).toBe('Copy message');
+    const dropped = dom(renderToStaticMarkup(<UserText line={line(3, 'next')} state="not-sent" />));
+    expect(dropped.querySelector('[data-user-foot] .ide-chip')?.textContent).toBe('Not sent');
+  });
+});
+
+const tool = (id: number, callKind: ChatLine['callKind'], status?: ChatLine['status']): ChatLine =>
+  ({ id, atMs: 0, role: 'agent', kind: 'tool', text: JSON.stringify({ tool: 'x', arguments: callKind === 'run' ? { command: 'npm test' } : { file_path: `src/f${id}.rs` } }), path: '', callId: `c${id}`, callKind, ...(status ? { status } : {}) });
+
+describe('a group that still runs (F9)', () => {
+  let host: HTMLElement;
+  let root: Root;
+  beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); });
+  const kinds = (lines: ChatLine[], over: Partial<Parameters<typeof ToolSteps>[0]> = {}) => {
+    act(() => root.render(<ToolSteps lines={lines} {...over} />));
+    return host.querySelector('[data-kinds]')?.firstChild?.textContent;
+  };
+
+  it('says the calls that run in the present tense and the finished ones in the past', () => {
+    expect(kinds([tool(1, 'run', 'in_progress')])).toBe('Running a command');
+    expect(kinds([tool(1, 'read', 'completed'), tool(2, 'read', 'completed'), tool(3, 'run', 'in_progress')])).toBe('Read 2 files · Running a command');
+    expect(kinds([tool(1, 'run', 'completed'), tool(2, 'run', 'completed'), tool(3, 'run', 'in_progress')])).toBe('Ran 2 commands · Running a command');
+    expect(kinds([tool(1, 'run', 'completed')])).toBe('Ran a command');
+  });
+
+  it('never says Running for a group whose turn is over, and with no per-call status only the last call runs', () => {
+    expect(kinds([tool(1, 'read', 'completed'), tool(2, 'run', 'in_progress')], { ended: true })).toBe('Read a file · Ran a command');
+    expect(kinds([tool(1, 'read'), tool(2, 'run')], { running: true })).toBe('Read a file · Running a command');
+    expect(kinds([tool(1, 'read'), tool(2, 'run')])).toBe('Read a file · Ran a command');
+  });
+
+  it('uses the Turkish words for what an agent is doing now', () => {
+    setLanguage('tr');
+    expect(kinds([tool(1, 'run', 'completed'), tool(2, 'run', 'in_progress')])).toBe('1 komut çalıştırdı · Komut çalışıyor');
+  });
+});
+
+describe('the working line (F11)', () => {
+  let host: HTMLElement;
+  let root: Root;
+  beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
+
+  it('names the call that runs now and counts its seconds on this window\'s clock, outside what the status says', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 11, 20, 10, 0, 0));
+    const lines = [line(1, 'test it'), tool(2, 'read', 'completed'), tool(3, 'run', 'in_progress')];
+    act(() => root.render(<WorkingLine lines={lines} />));
+    const status = host.querySelector('[role="status"]') as HTMLElement;
+    expect(status.textContent).toBe('Running a command');
+    expect(host.querySelector('[data-working-time]')).toBeNull();
+    act(() => { vi.advanceTimersByTime(12_000); });
+    const time = host.querySelector('[data-working-time]');
+    expect(time?.textContent).toBe(' · 12 s');
+    expect(time?.getAttribute('aria-hidden')).toBe('true');
+    expect(status.textContent).toBe('Running a command');
+    // The next call starts its own count.
+    act(() => root.render(<WorkingLine lines={[...lines.slice(0, 2), tool(3, 'run', 'completed'), tool(4, 'edit', 'in_progress')]} />));
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Editing files');
+    expect(host.querySelector('[data-working-time]')).toBeNull();
+  });
+
+  it('says Working… with no running call, an older node, or only a call left from a turn that ended', () => {
+    act(() => root.render(<WorkingLine lines={[line(1, 'go')]} />));
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Working…');
+    expect(runningCall([line(1, 'go'), tool(2, 'run')])).toBeUndefined();
+    expect(runningCall([tool(1, 'run', 'in_progress'), line(2, 'next')])).toBeUndefined();
+    // A prompt that waits behind this turn does not end it.
+    expect(runningCall([tool(1, 'run', 'in_progress'), line(2, 'next', { queued: true })])?.id).toBe(1);
+  });
+});

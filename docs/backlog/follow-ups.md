@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **At 300 px the phone's top bar cuts both the machine and the activity to a letter** (agent-272's N2 on t-11614 slice 3, 2026-12-20):
+  a working agent's subtitle reads "Working b.. · R...", its machine and its activity line (ADR-0161) each truncated. It predates slice 3
+  (the subtitle's machine and activity are older). Below about 340 px, drop the machine before the activity truncates.
 - **`scripts/e2e-phone-controls.mjs` stops on main** (agent-279, blackview Chromium, 2026-12-20, a0ccb32c9 and b8df5156f alike): after
   its search, keyboard, chat and start-window checks it waits 10 s for `.phone section[aria-label="Theme"] select` (the second one) in
   Settings and times out (why not checked: the section may have changed shape). The script is in no CI step, so it went unseen;
