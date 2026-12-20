@@ -8,6 +8,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { agentMenuItems } from './agentMenu';
 import { AgentBack, backFacts, giveMenu, spans } from './AgentBack';
+import { AgentSheet } from './AgentSheet';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const agent = (over: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: 'n/a', name: 'claude · amber', accent: 'var(--agent-teal)', machine: 'Laptop', machineId: 'laptop', workspace: 'proj', project: 'proj', state: 'working', preview: '', ...over });
@@ -103,5 +104,17 @@ describe('the back of a card', () => {
     expect(rows[0]!.title).toBe(long);
     expect(rows[1]).toMatchObject({ label: 'Short' });
     expect(rows[1]).not.toHaveProperty('title');
+  });
+
+  it('the phone sheet is a labelled dialog around the back and closes through its callback', () => {
+    const close = vi.fn();
+    const m = mount(<AgentSheet agent={agent()} onClose={close}><AgentBack agent={agent()} id="b" items={items(true)} onLess={close} onGone={vi.fn()} onDone={vi.fn()} /></AgentSheet>);
+    const sheet = document.querySelector('[data-agent-sheet]');
+    expect(sheet?.getAttribute('role')).toBe('dialog');
+    expect(sheet?.querySelector('[data-agent-back]')).not.toBeNull();
+    expect(document.querySelector('[data-agent-sheet] [id^=radix]')?.textContent).toContain('More for');
+    act(() => { (sheet?.querySelector('[data-agent-less]') as HTMLElement).click(); });
+    expect(close).toHaveBeenCalled();
+    m.unmount();
   });
 });

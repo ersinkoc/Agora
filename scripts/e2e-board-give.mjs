@@ -187,6 +187,25 @@ try {
   await page.keyboard.press('Escape');
   await give.waitFor({ state: 'detached' });
 
+  // The phone: More on the agent's row opens the sheet; its Give a task menu works inside it and opens the same dialog.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(500);
+  await page.locator('a[data-phone-tab="agents"]').click();
+  await page.locator(`.phone-agents [data-agent-more$="/${chat}"]`).click();
+  const sheet = page.locator('[data-agent-sheet]');
+  await sheet.waitFor();
+  await shoot('phone-sheet');
+  await sheet.locator('[data-back-give] button').click();
+  await page.getByRole('menuitem', { name: /Port the parser/ }).waitFor();
+  await shoot('phone-sheet-menu');
+  await page.getByRole('menuitem', { name: /Port the parser/ }).click();
+  await give.waitFor();
+  await give.locator('[data-give-step="confirm"]').waitFor();
+  assert.ok((await give.innerText()).includes('Port the parser to the new API'));
+  await shoot('phone-sheet-give');
+  await page.keyboard.press('Escape');
+  await give.waitFor({ state: 'detached' });
+
   assert.deepEqual(errors, []);
   console.log('PASS: a Backlog task is given to the project\'s chat agent from its card (keyboard) and found in the palette; a blocked one is refused with its sentence.');
 } finally {

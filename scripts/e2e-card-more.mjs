@@ -85,6 +85,32 @@ try {
   await back.waitFor();
   assert.ok(Number.parseFloat(await back.evaluate(el => getComputedStyle(el).animationDuration)) < 0.001, 'no turning under reduced motion');
   console.log('ok  reduced motion shows the back at once');
+
+  // The phone (390 px): each row keeps only More (a finger-size button); it opens the same actions as a bottom sheet, which Escape closes.
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en', hasTouch: true });
+  await chooseFrame(phone);
+  const small = await phone.newPage();
+  await small.goto(url);
+  await small.locator('a[data-phone-tab="agents"]').click();
+  const more = small.locator('.phone-agents [data-agent-more]').first();
+  await more.waitFor();
+  const box = await more.boundingBox();
+  assert.ok(box && box.width >= 44 && box.height >= 44, `More on the phone is ${box?.width}x${box?.height}`);
+  assert.equal(await small.locator('.phone-agents [data-agent-rename]').first().isVisible(), false, 'the row has only More, as before');
+  await more.click();
+  const sheet = small.locator('[data-agent-sheet]');
+  await sheet.waitFor();
+  await sheet.locator('[data-agent-back] [data-back-action]').first().waitFor();
+  const chip = await sheet.locator('[data-back-action]').first().boundingBox();
+  assert.ok(chip && chip.height >= 44, `a sheet action is ${chip?.height}px high`);
+  await small.waitForTimeout(300); // the sheet slides in (150 ms) unless motion is reduced
+  const edge = await sheet.boundingBox();
+  assert.ok(edge && Math.abs(edge.y + edge.height - 844) < 2 && edge.width >= 388, 'the sheet sits at the screen foot, full width');
+  if (process.env.AGORA_E2E_AXE) await checkA11y(small, { include: '[data-agent-sheet]', label: 'phone agent sheet' });
+  await small.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'hidden' });
+  await small.waitForFunction(() => document.activeElement?.hasAttribute('data-agent-more'));
+  console.log('ok  the phone: More opens the actions as a bottom sheet; Escape closes it and focus returns to More');
 } finally {
   await browser.close();
   await server.close();

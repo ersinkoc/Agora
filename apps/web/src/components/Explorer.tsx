@@ -3,6 +3,7 @@ import { foldProjectId } from '../terminal/typingGrant';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAgentMenu, useAgentPanel } from './agentMenu';
 import { AgentBack, giveMenu } from './AgentBack';
+import { AgentSheet } from './AgentSheet';
 import { GiveContext } from './GiveTask';
 import { giveAsk, useGiveSupport } from '../net/give';
 import type { MenuItem } from '../layout/Menu';
@@ -113,7 +114,7 @@ const agentId = (agent: AgentTileModel) => agent.id;
 type CardPlace = 'waiting' | 'list';
 
 // The left panel: machine → folder → agent, like a file explorer. Opening an agent puts it in a tab.
-export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching, embedded, stale }: {
+export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching, embedded, stale }: {
   /** t-5483: the window's link is not live, so an agent's state is as last known: its row says the state alone, with no age. */
   stale?: boolean;
   // How the list is grouped (one choice with the fleet console) and where each project is open (net/fleet.ts `projectSpread`).
@@ -142,6 +143,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   watching?: boolean;
   // t-3703: drawn in the window shell's second area, which has its own title, Start button and grouping tabs.
   embedded?: boolean;
+  /** The phone's list: an agent's More opens its actions as a bottom sheet over the list, not by turning the card (docs/ux/agent-cards.md). */
+  sheet?: boolean;
   // What an agent is doing, for line two of its card: what it asks you, the board task it holds, or what it is doing now (ADR-0161).
   doingOf?: (agent: AgentTileModel) => string | undefined;
 }) {
@@ -319,12 +322,14 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     const session = titles && !watching ? sessionFor(a, machine) : undefined;
     const gives = isMore(a.id, place) ? giveItems(a, place) : undefined;
     const use = !a.closed ? a.resources : undefined;
-    return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
-    <div className="group relative flex items-center">
-    {isMore(a.id, place) ? <AgentBack agent={a} id={`agent-back-${place}-${a.id}`} items={backItems(a, place, session?.action)}
+    // The back: turned in place on the desktop list; on the phone (`sheet`) it is a bottom sheet over the list, whose row stays.
+    const back = isMore(a.id, place) ? <AgentBack agent={a} id={`agent-back-${place}-${a.id}`} items={backItems(a, place, session?.action)}
       {...(a.state === 'needs-you' ? { request: visible(doing || t('state-needs-you')) } : {})}
       {...(gives ? { give: gives } : {})}
-      onLess={() => lessOf(a, place, true)} onGone={() => lessOf(a, place, false)} onDone={() => lessOf(a, place, false)} />
+      onLess={() => lessOf(a, place, true)} onGone={() => { if (!sheet) lessOf(a, place, false); }} onDone={() => lessOf(a, place, false)} /> : undefined;
+    return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
+    <div className="group relative flex items-center">
+    {back && !sheet ? back
     : isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <input type="text" autoFocus defaultValue={a.name} maxLength={MAX_AGENT_NAME * 2} placeholder={visible(a.autoName ?? a.name)}
@@ -386,7 +391,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     {/* Rename and Close agent: the target is this card's agent. Shown on hover, while the card or they have keyboard focus (t-4157: Tab goes
         card, Rename, ⋯) and while the ⋯ menu is open; always on a touch screen. Where they show only
         on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own. */}
-    {!isNaming(a.id, place) && !isMore(a.id, place) && <span data-agent-actions className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
+    {back && sheet && <AgentSheet agent={a} onClose={() => lessOf(a, place, true)}>{back}</AgentSheet>}
+    {!isNaming(a.id, place) && !(back && !sheet) && <span data-agent-actions className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
       <CloseAgentMenu agent={a} where="row" session={session?.action} onDesign={setDesignFor} />
       <button type="button" className="ide-iconbtn size-6" data-agent-more={a.id} aria-expanded="false" aria-controls={`agent-back-${place}-${a.id}`} onClick={() => setMore({ id: a.id, place })}

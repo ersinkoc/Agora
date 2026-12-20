@@ -87,6 +87,7 @@
     {"id": "phone.needs", "steps": [{"hash": "#/needs"}], "expect": "[data-phone-needs]"},
     {"id": "phone.agents", "steps": [{"hash": "#/agents"}], "expect": "a[data-phone-tab=\"agents\"][aria-current=\"page\"]"},
     {"id": "phone.agents.list-use", "steps": [{"hash": "#/agents"}], "expect": "[data-agent-row] [data-agent-use-line]", "wait": 60000},
+    {"id": "phone.agent-more", "steps": [{"hash": "#/agents"}, {"click": ".phone-agents [data-agent-more]"}], "expect": "[data-agent-sheet] [data-agent-back] [data-back-action]"},
     {"id": "phone.projects", "steps": [{"hash": "#/board"}], "expect": "a[data-phone-tab=\"projects\"][aria-current=\"page\"]"},
     {"id": "phone.chat", "steps": [{"hash": "#/messages"}], "expect": ".phone"},
     {"id": "phone.changes", "steps": [{"hash": "#/changes"}], "expect": ".phone"},
