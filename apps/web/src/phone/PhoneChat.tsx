@@ -2,10 +2,12 @@
 // (the window's second area); `#/messages/<folder>` is that folder's mailbox, whose list stacks to one message as the window's does
 // when it is narrow; `#/messages/<folder>/<message>` is that message, so the phone's back returns to the list. The phone's top bar names
 // the screen and goes back, so the mailbox leaves out its own title and Back.
-import { useContext, useMemo } from 'react';
+import { useContext, useEffect, useMemo } from 'react';
 import type { AgentTileModel } from '../model';
 import type { MessageModel } from '../net/view';
-import { messageKeys, TeamChatMailbox } from '../components/TeamChatMailbox';
+import { writeAddress } from '../shell/nav';
+import { chatHash, phoneScreen } from './nav';
+import { messageKeys, TeamChatMailbox, upgradeMessageKey } from '../components/TeamChatMailbox';
 import { ChannelNotices, fromLabel } from '../components/TeamChat';
 import { ChatFolders, chatFolderView } from '../shell/ChatPlace';
 import { useMineVersion } from '../net/teamChatPost';
@@ -44,6 +46,16 @@ export function PhoneChat({ item, message, fleet, messages, onFolder, onBack, on
   // t-6367: "To me" and "From me" follow who this window learns it is.
   const mineV = useMineVersion();
   const view = useMemo(() => (item === undefined ? undefined : chatFolderView(item, fleet, messages, notices)), [item, fleet, messages, notices, mineV]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!view || !item || !message) return;
+    const key = upgradeMessageKey(view.shown, message);
+    if (!key) return;
+    // The folder may have loaded after the person already navigated away.
+    const current = phoneScreen(window.location.hash);
+    if (current.kind === 'details' && current.tab === 'messages' && current.item === item && current.message === message) {
+      writeAddress(chatHash(item, key), true);
+    }
+  }, [view, item, message]);
   const everyone = useContext(Everyone);
   if (item === 'everyone') return everyone ? <EveryoneRoom access={everyone} phone /> : <p className="p-3 text-muted">{t('everyone-unavailable')}</p>;
   if (!view) {

@@ -11,7 +11,8 @@ import type { AgentTileModel } from '../model';
 import { demoStartApproval } from '../fixtures';
 import type { ApprovalModel } from '../net/view';
 import type { PairingUi } from '../components/Pairing';
-import { msgKey } from '../components/TeamChatMailbox';
+import { chatHash, phoneScreen } from './nav';
+import { msgKey, upgradeMessageKey } from '../components/TeamChatMailbox';
 import { DOCK_DWELL_MS, PhoneAgent, PhoneDetails, PhoneHome } from './Phone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -318,6 +319,44 @@ describe('Team chat on a phone', () => {
     expect(host.querySelectorAll('.chat-mailbox__row').length).toBe(2);
     act(() => { (host.querySelector('button[aria-label="Back to Team chat"]') as HTMLButtonElement).click(); });
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves an old ordinal against the history still available when the link first opens', () => {
+    const m = said[1]!;
+    const old = `${m.atMs}:${m.from}:${m.to}`;
+    const recent = { ...m, body: 'recent' };
+    const middle = { ...m, body: 'middle' };
+    expect(upgradeMessageKey([recent, middle, m], old)).toBe(msgKey(m));
+    expect(upgradeMessageKey([recent, middle], old)).toBe(msgKey(middle));
+    expect(upgradeMessageKey([recent, middle], `${old}~2`)).toBe(msgKey(recent));
+    expect(upgradeMessageKey([recent, middle], `${old}~3`)).toBeUndefined();
+  });
+
+  it('upgrades an old message address once and follows its body as the oldest message leaves', () => {
+    const burst = ['latest', 'middle', 'first'].map((body) => ({ ...said[1]!, body }));
+    const m = burst[1]!;
+    const legacy = chatHash('all', `${m.atMs}:${m.from}:${m.to}~2`);
+    const draw = (messages: typeof burst) => {
+      const screen = phoneScreen(window.location.hash);
+      if (screen.kind !== 'details' || !screen.message) throw new Error('expected a message address');
+      act(() => root.render(<PhoneDetails tab="messages" item="all" message={screen.message} agents={[agent]} boards={[]}
+        messages={messages} onChat={() => undefined} onOpen={() => undefined} onBack={() => undefined} />));
+    };
+    const original = window.location.href;
+    try {
+      window.history.replaceState(null, '', legacy);
+      draw([]);
+      expect(window.location.hash).toBe(legacy);
+      draw(burst);
+      expect(window.location.hash).toBe(chatHash('all', msgKey(m)));
+      draw(burst.slice(0, 2));
+      expect(host.querySelector('.chat-mailbox--reading .chat-mailbox__reader-pane')?.textContent).toContain('middle');
+      expect(host.querySelector('h1')?.textContent).toBe(m.from);
+      draw(burst.slice(0, 1));
+      expect(host.querySelector('.chat-mailbox--reading')).toBeNull();
+    } finally {
+      window.history.replaceState(null, '', original);
+    }
   });
 
   it('opens a message at an address of its own, with Back to messages', () => {

@@ -92,6 +92,7 @@
     {"id": "phone.agent-more", "steps": [{"hash": "#/agents"}, {"click": ".phone-agents [data-agent-more]"}], "expect": "[data-agent-sheet] [data-agent-back] [data-back-action]"},
     {"id": "phone.projects", "steps": [{"hash": "#/board"}], "expect": "a[data-phone-tab=\"projects\"][aria-current=\"page\"]"},
     {"id": "phone.chat", "steps": [{"hash": "#/messages"}], "expect": ".phone"},
+    {"id": "phone.chat.all", "steps": [{"hash": "#/messages/all"}], "expect": ".phone-chat[data-phone-chat=folder] .chat-mailbox"},
     {"id": "phone.changes", "steps": [{"hash": "#/changes"}], "expect": ".phone"},
     {"id": "phone.clipboard", "steps": [{"hash": "#/clipboard"}], "expect": ".phone"},
     {"id": "phone.usage", "steps": [{"hash": "#/usage"}], "expect": ".phone"},

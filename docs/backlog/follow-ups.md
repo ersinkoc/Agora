@@ -57,12 +57,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A window opened after a browser started learns of it only on the node's next renewal** (ADR-0196 D2, t-11594). The hub keeps no
   view of browsers, so the node says each running browser again every 5 minutes, a stored event each time. A field on the agent's
   snapshot (hub view) would show it at once and drop the renewals; it is a schema change and needs the maintainer's OK.
-- **A Team chat row's key can move when the oldest of a burst leaves** (8e33613a6, agent-249's read, 2026-12-19). A message carries no
-  id in the window, so `messageKeys` keys it by time, sender and recipient (`msgKey`), and a later one with the same key `~2`, `~3`,
-  counted from the oldest held. When the oldest of a burst in one millisecond leaves the held messages, its twins' keys move down one,
-  and a read or archived mark, or PhoneChat's address, moves to the next twin. A stable key adds a short hash of the body
-  (`msgKey` + body hash), keeping `~n` only for bodies that are the same too; the marks saved under today's keys are read once with the
-  old key as a fallback.
 - **Home's Overview repeats Needs you** (t-11053, agent-272's design read of S5c, 2026-12-19). The Overview's first group lists the
   agents that need the person, which Home's list already shows as its first rows. For the maintainer: should the Overview drop that
   group now that Home is the queue?

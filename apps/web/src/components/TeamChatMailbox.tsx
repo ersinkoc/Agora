@@ -58,20 +58,48 @@ export function toName(m: MessageModel, fleet: readonly AgentTileModel[], names:
   return at === undefined ? channel : t('team-chat-post-everyone', { project: visible(names.get(roomKey(at)) ?? at) });
 }
 
-export function msgKey(m: MessageModel): string {
-  return m.person?.messageId ? `p:${m.person.messageId}` : `${m.atMs}:${m.from}:${m.to}`;
+// The title and mailbox can ask for the same row. Keep its tag only as long as the row itself lives.
+const bodyTags = new WeakMap<MessageModel, string>();
+
+/** Short FNV-1a tag over UTF-16 code units. A folded agent message has no single id in the window (ADR-0074). */
+function bodyTag(m: MessageModel): string {
+  const cached = bodyTags.get(m);
+  if (cached !== undefined) return cached;
+  const body = m.body;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < body.length; i++) {
+    h ^= body.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  const tag = (h >>> 0).toString(36);
+  bodyTags.set(m, tag);
+  return tag;
 }
 
-/** Each message's own key, for its row, its read and archived marks and its address: [`msgKey`], and for a later message with the same one
- *  (an agent's two messages to one place in one millisecond) `~2`, `~3`, so no two rows share a key (CI 50530537344: twelve quick messages
- *  drew 26 rows). `messages` is newest first, as the window lists them: counted from the oldest, a message keeps its key as newer ones come.
- *  No message carries an id of its own here (a node's ids are its own, ADR-0074, and a row may stand for several copies). */
-export function messageKeys(messages: readonly MessageModel[]): Map<MessageModel, string> {
+const oldKey = (m: MessageModel) => m.person?.messageId ? `p:${m.person.messageId}` : `${m.atMs}:${m.from}:${m.to}`;
+
+export function msgKey(m: MessageModel): string {
+  return m.person?.messageId ? oldKey(m) : `m:${oldKey(m)}~${bodyTag(m)}`;
+}
+
+/** Read and archive marks live in the mailbox. Only a phone address can carry an old key across an update.
+ *  Its ordinal can only refer to the history still held on first use. Rewrite it before another eviction. */
+export function upgradeMessageKey(messages: readonly MessageModel[], address: string): string | undefined {
+  if (!/^\d+:/.test(address)) return undefined;
+  for (const [m, key] of messageKeys(messages, oldKey)) {
+    if (key === address) return messageKeys(messages).get(m);
+  }
+  return undefined;
+}
+
+/** Messages arrive newest first. Count equal keys from the oldest so a newly arrived identical copy
+ *  gets the next suffix. Different bodies keep their own keys when earlier messages leave the history. */
+export function messageKeys(messages: readonly MessageModel[], keyOf = msgKey): Map<MessageModel, string> {
   const seen = new Map<string, number>();
   const keys = new Map<MessageModel, string>();
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    const base = msgKey(m);
+    const base = keyOf(m);
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     keys.set(m, n === 1 ? base : `${base}~${n}`);

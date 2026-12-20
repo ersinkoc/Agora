@@ -98,11 +98,11 @@ describe('TeamChatMailbox', () => {
     }
     const rows = () => [...host.querySelectorAll<HTMLButtonElement>('.chat-mailbox__list .chat-mailbox__row')];
     expect(rows().map((r) => r.querySelector('.chat-mailbox__subject')?.textContent)).toEqual([...said].reverse().map((m) => m.body));
-    // Newest first, as the window lists them: the oldest of a millisecond keeps the plain key, a newer one gets the next number.
+    // Each message's key comes from its own words, not its place: twelve messages in four milliseconds keep twelve distinct keys.
     const newestFirst = [...said].reverse();
     expect(new Set(messageKeys(newestFirst).values()).size).toBe(12);
     expect(messageKeys(newestFirst).get(said[0]!)).toBe(msgKey(said[0]!));
-    expect(messageKeys(newestFirst).get(said[1]!)).toBe(`${msgKey(said[1]!)}~2`);
+    expect(messageKeys(newestFirst).get(said[1]!)).toBe(msgKey(said[1]!));
     act(() => rows()[2]!.click());
     expect(rows()[2]!.classList.contains('is-unread')).toBe(false);
     expect(rows()[3]!.classList.contains('is-unread')).toBe(true);
@@ -114,6 +114,51 @@ describe('TeamChatMailbox', () => {
     expect(rows()[0]!.classList.contains('is-unread')).toBe(true);
     expect(rows()[3]!.querySelector('.chat-mailbox__subject')?.textContent).toBe('side message 10');
     expect(rows()[3]!.classList.contains('is-unread')).toBe(false);
+  });
+
+  // The held history drops its oldest at 50 messages (net/view.ts), and windows slice it to different limits. A read mark, an archive
+  // or a phone address must still name the same message after an older one in the same millisecond leaves.
+  it("keeps a message's key when an older message in the same millisecond leaves the held history", () => {
+    const oldest: MessageModel = { from: 'a1', to: 'a2', atMs: now, crossMachine: false, body: 'first' };
+    const survivor: MessageModel = { from: 'a1', to: 'a2', atMs: now, crossMachine: false, body: 'second' };
+    const newest: MessageModel = { from: 'a1', to: 'a2', atMs: now, crossMachine: false, body: 'third' };
+    const before = messageKeys([newest, survivor, oldest]);
+    expect(new Set(before.values()).size).toBe(3);
+
+    const after = messageKeys([newest, survivor]);
+    expect(new Set(after.values()).size).toBe(2);
+    expect(after.get(survivor)).toBe(before.get(survivor));
+
+    const later: MessageModel = { from: 'a1', to: 'a2', atMs: now, crossMachine: false, body: 'fourth' };
+    expect(messageKeys([later, newest, survivor, oldest]).get(survivor)).toBe(before.get(survivor));
+
+    // Byte-identical messages still keep their own rows.
+    const twin: MessageModel = { ...survivor };
+    expect(new Set(messageKeys([twin, survivor]).values()).size).toBe(2);
+  });
+
+  it('keeps read and archived marks on the same bodies when the oldest row leaves', () => {
+    const burst = ['newest', 'archived', 'read', 'oldest'].map((body) => ({ ...messages[1]!, body }));
+    const draw = (list: MessageModel[]) => act(() => root.render(
+      <TeamChatMailbox messages={list} fleet={demoAgents} now={now} title="All messages" folderKey="all" />,
+    ));
+    const rows = () => [...host.querySelectorAll<HTMLButtonElement>('.chat-mailbox__list .chat-mailbox__row')];
+    draw(burst);
+    act(() => rows()[2]!.click());
+    act(() => rows()[1]!.click());
+    act(() => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Archive')!.click());
+    draw(burst.slice(0, -1).map((m) => ({ ...m })));
+    expect(rows().map((r) => r.querySelector('.chat-mailbox__subject')?.textContent)).toEqual(['newest', 'read']);
+    expect(rows().map((r) => r.classList.contains('is-unread'))).toEqual([true, false]);
+  });
+
+  it('keeps an existing person id and counts identical messages from the oldest', () => {
+    const first = messages[0]!;
+    const copy = { ...first };
+    const keys = messageKeys([copy, first]);
+    expect(keys.get(first)).toBe(msgKey(first));
+    expect(keys.get(copy)).toBe(`${msgKey(first)}~2`);
+    expect(msgKey({ ...first, person: { projectId: 'p', personId: 'owner', messageId: 'tcm-1', name: '', delivered: 1 } })).toBe('p:tcm-1');
   });
 
   // t-6063: the phone gives the open message from its address.
