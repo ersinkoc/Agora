@@ -1,0 +1,1 @@
+- A tool asked for from the command palette (Terminal, Changes, Files, File manager), or a terminal started from Machines, now opens the Agents place where its pane is shown, instead of opening unseen behind Settings or Machines.

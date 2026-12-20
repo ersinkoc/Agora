@@ -125,8 +125,10 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   (the palette), as the maintainer asked (t-3974), then **More ⋯**, the right sidebar's switch and Lock. More is always there:
   **Preview** (while one exists) and **Layout** (presets, Save, Save as, Rename, Delete, Import, Export, Reset, Maximize or Restore).
   The Office, Settings and Machines are places of the icon bar, so the top bar does not repeat them (t-4268). Preview, Tools and
-  Layout open the Agents place first, where the panes are. The search stays centred; when the right side does not fit (measured,
-  whatever it holds) Tools and the theme fold into More, Lock and the connection staying outside it (docs/ux/shell-chrome.md).
+  Layout open the Agents place first, where the panes are, and so does a tool the command palette asks for or a terminal started
+  from another place, once it is there (t-11999); already in Agents, the window stays as it is. The search stays centred; when the
+  right side does not fit (measured, whatever it holds) Tools and the theme fold into More, Lock and the connection staying outside it
+  (docs/ux/shell-chrome.md).
   Where you are reads place › the second area's choice › item, each part but the last a link (t-3845): Agents › the project › the
   agent (the project is the chosen agent's own, else the project the list is narrowed to; it narrows the list again, and Agents alone
   shows every project), Home › the chosen request as its card names it ("claude · amber wants to change a file"), the report's task or Overview, Machines › the

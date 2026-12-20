@@ -373,14 +373,20 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const fleetIds = useRef(new Set<string>());
   fleetIds.current = new Set(fleet.map((a) => a.id));
   const waitingTools = useRef<(ToolRequest & { at: number })[]>([]);
+  // The tool opens in the panes, and the panes are the Agents place: go there as a panel does (t-11999, the t-11453 follow-up), and not
+  // when already there, so the agent it shows and Back stay as they are. One that waits for its agent goes when it opens.
+  const placeNow = useRef(shellAt.place);
+  placeNow.current = shellAt.place;
   const runTools = useCallback(() => {
     const all = [...waitingTools.current, ...takeToolRequests().map((r) => ({ ...r, at: Date.now() }))];
     waitingTools.current = [];
     for (const r of all) {
       if (r.wait && r.agent && !fleetIds.current.has(r.agent)) { if (Date.now() - r.at < 30_000) waitingTools.current.push(r); continue; }
-      if (isToolPanel(r.panel)) toolRef.current(r.panel, r.agent);
+      if (!isToolPanel(r.panel)) continue;
+      if (placeNow.current !== 'agents') { placeNow.current = 'agents'; goPlace('agents'); }
+      toolRef.current(r.panel, r.agent);
     }
-  }, []);
+  }, [goPlace]);
   useEffect(() => { runTools(); return subscribeToolRequests(runTools); }, [runTools]);
   useEffect(() => { if (waitingTools.current.length > 0) runTools(); }, [fleet, runTools]);
   useEffect(() => { saveLayout({ pinned: shownAgents, active: current?.id, layout: 'single', touched: stored.touched, showAgents, showDetails, leftWidth, rightWidth }); },
