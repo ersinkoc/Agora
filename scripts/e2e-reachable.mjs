@@ -5,7 +5,7 @@
 // See browser-harness.mjs for prerequisites. REACH_ONLY=<id prefix> runs only the matching entries.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { root, startStack } from './browser-harness.mjs';
+import { collectPageErrors, root, startStack } from './browser-harness.mjs';
 import { goPlace } from './e2e-frame.mjs';
 
 const list = JSON.parse(readFileSync(join(root, 'scripts/reachable.json'), 'utf8'));
@@ -17,7 +17,8 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 let stack;
 try {
   stack = await startStack({ groupBy: 'project' });
-  const { page, origin, errors, proj, run } = stack;
+  const { origin, errors, proj, run } = stack;
+  let { page } = stack;
   page.setDefaultTimeout(8000);
   // Something in every list: an agent in a project (a board, a change, a workspace) and a plain shell.
   run(['agent', 'start', 'fake-adapter', '--cwd', proj]);
@@ -88,12 +89,18 @@ try {
   await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });
   await walk(list.desktop, 'desktop');
 
-  // The phone: its own frame at a phone's size with a touch screen.
-  const cdp = await page.context().newCDPSession(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  // The phone: its own frame at a phone's size with a touch screen, in a window of its own that keeps this one's sign-in and storage.
+  // Playwright's context options (`hasTouch`) instead of a CDP call, so the whole list runs under WebKit (E2E_ENGINE=webkit, the desktop
+  // app's engine on macOS) as under Chromium. Both engines then match `(pointer: coarse)` and `(hover: none)` and give touch events, which
+  // is what the app reads (not maxTouchPoints). The desktop window is closed first, so one window is open at a time, as before.
+  const desktop = page.context();
+  const phone = await desktop.browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true,
+    storageState: await desktop.storageState() });
+  await page.close();
+  page = await phone.newPage();
+  page.setDefaultTimeout(8000);
+  collectPageErrors(page, errors);
   await page.goto(`${origin}/#/`);
-  await page.reload();
   await page.locator('.phone').first().waitFor({ timeout: 30000 });
   await walk(list.phone, 'phone');
 } catch (err) {
