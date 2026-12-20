@@ -1,7 +1,8 @@
 // With apps/web's dependencies installed: PW_DIR=<dir containing node_modules/playwright-core> node scripts/e2e-card-more.mjs
 // The back of an agent's card (docs/ux/agent-cards.md section 3), keyboard only: More opens it, focus lands on its first action, one card is
 // open at a time, Escape (or Less) closes it and gives focus back to More of the same card; the row's own menus are still there. On the
-// phone the sheet also closes on a swipe down from its grab and on Back, and leaves no history entry behind (t-11990).
+// phone the sheet also closes on a swipe down from its grab and on Back, and leaves no history entry behind (t-11990); Forward past
+// the entry of a sheet whose action opened a page reaches that page (agent-272's note 2).
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -153,6 +154,25 @@ try {
   await small.waitForFunction(() => document.activeElement?.hasAttribute('data-agent-more'));
   assert.equal(await small.locator('.phone-agents [data-agent-more]').first().isVisible(), true, 'Back closing the sheet stays on Agents');
   console.log('ok  the phone: Back closes the sheet, keeps the page and its address, and focus returns to More');
+  // t-12015 (agent-272's note 2): a page opened from the open sheet (as an action that opens a page does; this agent's sheet has none)
+  // leaves the closed sheet's entry under it. Back from that page steps over it to Agents, and Forward goes to the page again instead
+  // of being sent back.
+  await more.click();
+  await sheet.locator('[data-back-action]').first().waitFor();
+  await small.evaluate(() => { location.hash = '#/machines'; });
+  await sheet.waitFor({ state: 'hidden' });
+  const opened = await small.evaluate(() => location.hash);
+  await small.waitForTimeout(50);
+  await small.goBack();
+  await small.waitForFunction((was) => location.hash === was && !history.state?.agoraSheet, here);
+  await small.locator('.phone-agents [data-agent-more]').first().waitFor();
+  await small.goForward();
+  await small.waitForTimeout(300);
+  assert.equal(await small.evaluate(() => location.hash), opened, 'Forward after Back past the closed sheet reaches the page opened from it');
+  assert.equal(await sheetEntry(), false, 'Forward does not stop on the closed sheet\'s entry');
+  await small.goBack();
+  await small.waitForFunction((was) => location.hash === was && !history.state?.agoraSheet, here);
+  console.log('ok  the phone: after a page opened from the sheet, Back returns to Agents and Forward reaches that page again');
 } finally {
   await browser.close();
   await server.close();

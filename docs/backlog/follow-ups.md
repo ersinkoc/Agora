@@ -8,11 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **Forward never gets past the entry a phone agent sheet left behind** (agent-272's note 2 on t-11990, 2026-12-20). If an action in
-  the sheet opens another page, the sheet's history entry stays under the new one. Back onto it, with no sheet open, steps over it
-  (`stepOverStale` in `components/AgentSheet.tsx`), but so does Forward, which is sent back and never reaches the page again. Rare on a
-  phone. Fix by stepping over only when the popstate came from a newer entry, e.g. a sequence number kept in the sheet's state.
-
 - **A detached WrongStack helper used by just one agent can keep running after stop** (t-11976, Linux). After
   `agora agent stop`, a populated `agora-agent-…` scope can remain indefinitely for `wrongstack` or `wrongstack-acp`.
   Both skip the final scope cleanup to preserve helpers serving other clients. Give shared helpers independent ownership

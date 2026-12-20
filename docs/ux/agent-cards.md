@@ -116,7 +116,8 @@ preview, Move to, Colour), the facts that decide whether to act, and one place i
    and an accessible-name check; the row's ⋯ and right-click menu stay (nothing is removed, t-11613). Phone sheet: it closes on a tap
    outside, Escape, its close button, a swipe down from its grab or head (64 px; a shorter drag springs back, and the list below still
    scrolls) and the phone's Back (t-11990). Opening it adds one history entry on the same address, which Back takes; any other close
-   takes it back off, so Back after a closed sheet leaves the page as before.
+   takes it back off, so Back after a closed sheet leaves the page as before. An action that opens another page leaves the closed
+   sheet's entry under that page: Back from the page steps over it, and Forward from the page below goes on to the page again (t-12015).
 4. CPU and memory facts when ADR-0197's `agent.resources.v1` is offered; `rich`'s sparkline reads the same. Built: the `cpu` and `ram`
    fields, the Agent resources design, and the default card's `12% · 1.2 GB` (t-11669 step 4, docs/ux/agent-resources.md section 3); the
    sparkline is still to come.

@@ -80,6 +80,66 @@ describe("the phone's agent sheet", () => {
     back.mockRestore();
   });
 
+  // t-12015 (agent-272's note 2): Back from a page an action of the sheet opened steps over the closed sheet's entry; Forward must not be sent back.
+  it('lets Forward reach a page an action of the sheet opened, after Back from it stepped over the closed sheet', async () => {
+    location.hash = '#/fwd-list';
+    await settled();
+    const close = () => act(() => root.render(<></>));
+    open(() => {});
+    location.hash = '#/fwd-page';
+    await settled();
+    close();
+    await settled();
+    expect(location.hash).toBe('#/fwd-page');
+    history.back();
+    await settled();
+    await settled();
+    expect(location.hash).toBe('#/fwd-list');
+    expect(onEntry()).toBe(false);
+    history.forward();
+    await settled();
+    await settled();
+    expect(location.hash).toBe('#/fwd-page');
+    expect(onEntry()).toBe(false);
+    history.back();
+    await settled();
+    await settled();
+    expect(location.hash).toBe('#/fwd-list');
+    expect(onEntry()).toBe(false);
+  });
+
+  it('lets Forward reach that page after a jump that skipped the sheet entry', async () => {
+    location.hash = '#/jump-list';
+    await settled();
+    open(() => {});
+    location.hash = '#/jump-page';
+    await settled();
+    act(() => root.render(<></>));
+    await settled();
+    history.go(-2);
+    await settled();
+    await settled();
+    expect(location.hash).toBe('#/jump-list');
+    history.forward();
+    await settled();
+    await settled();
+    expect(location.hash).toBe('#/jump-page');
+  });
+
+  it('keeps Forward onto the entry of a sheet that closed on its own where it was, with nothing new to show', async () => {
+    location.hash = '#/own-list';
+    await settled();
+    open(() => {});
+    act(() => root.render(<></>));
+    await settled();
+    expect(onEntry()).toBe(false);
+    history.forward();
+    await settled();
+    await settled();
+    expect(location.hash).toBe('#/own-list');
+    expect(onEntry()).toBe(false);
+  });
+
   it('closes on a swipe down from the grab or the head, and a short drag springs back', () => {
     const onClose = vi.fn();
     open(onClose);
