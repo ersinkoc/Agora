@@ -61,10 +61,24 @@ fn frame(kind: u8, payload: Vec<u8>) -> Frame {
 
 type Conn = agora_protocol::ws::Conn<tokio::net::TcpStream>;
 
-/// Takes one connection, welcomes it, and returns it with whether its `Hello` offered `flow.give.v1`.
+/// Takes one connection, welcomes it, and returns it with whether its `Hello` offered `flow.give.v1`. A connection that is not a
+/// WebSocket is passed over: the fake hub listens on a loopback port anything on the machine may try (a TLS hello was seen there under
+/// load, t-11732), and only the node's dial is the one the test waits for.
 async fn take(l: &tokio::net::TcpListener) -> (Conn, bool) {
-    let (s, _) = l.accept().await.unwrap();
-    let mut c = agora_protocol::ws::accept(s).await.unwrap();
+    // Bounded as a whole, so a node that never dials fails here rather than at the runner's own limit.
+    let mut c = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let (s, _) = l.accept().await.unwrap();
+            // Bounded, so a connection that says nothing does not hold the listener.
+            if let Ok(Ok(c)) =
+                tokio::time::timeout(Duration::from_secs(5), agora_protocol::ws::accept(s)).await
+            {
+                break c;
+            }
+        }
+    })
+    .await
+    .expect("the node dials the fake hub within 30 s");
     let hello = c.recv().await.unwrap().unwrap();
     assert_eq!(hello.kind, kinds::HELLO);
     let offered = v1::Hello::decode(hello.payload.as_slice())
