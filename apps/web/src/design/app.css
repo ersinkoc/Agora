@@ -1557,6 +1557,17 @@
   .kit-callout__body { @apply col-start-2 m-0 min-w-0 break-words; }
   .kit-callout__actions { @apply col-start-3 row-span-2 row-start-1 flex flex-wrap gap-2 self-center; }
   @container (max-width: 28rem) { .kit-callout__actions { @apply col-span-2 col-start-2 row-span-1 row-start-auto; } }
+  /* In a dialog a Callout is its own container and the dialog's whole width (a request is not: it sizes on its host,
+     .approval-req-host). Only there: a container takes no width from its content, so one centred on a page (Agora was updated) would
+     shrink to nothing. In a narrow one (17rem of content: a phone's dialog at 300 or 360 px, not one at 390 px), the chip shares the
+     title's line and the body and actions take the whole width, so a long refusal is not a column of 20 short lines beside the chip
+     (the 0.3.89 polish pass). */
+  [role='dialog'] .kit-callout:not(.approval-req) { container: kit-callout / inline-size; inline-size: 100%; }
+  @container kit-callout (max-width: 17rem) {
+    .kit-callout > .kit-chip { grid-row: span 1; }
+    .kit-callout > .kit-callout__title { align-self: center; }
+    .kit-callout > .kit-callout__body, .kit-callout > .kit-callout__actions { grid-column: 1 / -1; }
+  }
 
   /* Redesign PR 4: one approval request in three densities (row, card, full), on the callout: the same tint, icon chip and button
      order everywhere. The ask is never cut where it can be answered: one mono chip that wraps. */

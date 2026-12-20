@@ -222,7 +222,7 @@ across navigation and narrow layouts, and the empty parts of the bar can move th
   the first letter of its kind: identity lives here, not on a tile's edge), Card, ListRow (the current row is an accent tint, no bar),
   SettingRow, SegmentedControl (a radio group: arrows move and choose; red when its chosen item lets an agent act without asking), Toggle (a switch; red when it lets an agent act without asking),
   FilterField (the one filter field of every list and page: the search icon inside it, 32 px, the inset surface; S4),
-  StatTile (only Needs you is tinted, and only above zero), Callout (a tinted box with an icon chip, never a side bar), EmptyState
+  StatTile (only Needs you is tinted, and only above zero), Callout (a tinted box with an icon chip, never a side bar; in a dialog narrower than 17rem of content, such as on a 300 px phone, the chip shares the title's line and the body takes the whole width), EmptyState
   (a small line drawing in the icons' style from `kit/EmptyArt.tsx`, title, one line, at most one action; Home's first run, the one
   page-sized empty state, has a primary and a secondary action),
   CopyChip (a command or id in mono with Copy; where the clipboard is missing or refuses, it selects the text and says to copy it with

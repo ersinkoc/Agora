@@ -1,0 +1,1 @@
+- On a narrow phone, a notice or error in a dialog no longer squeezes its words into a thin column beside its icon: the icon shares the title's line and the words take the box's whole width.
