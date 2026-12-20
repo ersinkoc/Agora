@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **WebKit's keyboard traversal in `e2e-card-more`** (mac, 0.3.90, `c5320007f`). Chromium passes the standard CI test.
+  Playwright WebKit 2388 on macOS 27.2.1 skips the card's Rename, Actions and More buttons with plain Tab. A scratch run using
+  Option+Tab reaches More in four presses and passes the rest of the test, including focus after Escape and axe. If the suite is
+  added to the WebKit CI lane, use the engine's keyboard traversal that reaches clickable controls.
+  [Safari keyboard shortcuts](https://support.apple.com/guide/safari/keyboard-shortcuts-and-gestures-cpsh003/mac)
+
 - **The terminal client does not yet draw Nightfall's `ground`** (t-12053 N1a-1, 2026-12-20). ADR-0113's amendment has it derive
   `ground` for its outer background, held to `apps/web/src/themes/derived.vectors.json`, which it must read itself (`include_str!`),
   never a copy; then `layout` is no longer listed as not used (`list.rs`, its test, `themes.md`). It lands with N2, which first
