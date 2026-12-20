@@ -73,7 +73,7 @@ describe('the unread chip', () => {
 it('shows a wake alongside its reason and keeps the tile compact in either language', () => {
   const agent = { ...idle, unreadWakeOutcome: 2 as const, unreadWakeReason: 4 };
   act(() => root.render(<UnreadChip agent={agent} />));
-  expect(host.textContent).toBe('3 unread · Busy');
+  expect(host.textContent).toBe('3 unread · accepted, waiting (Busy)');
   expect(host.querySelector('[data-unread]')?.getAttribute('aria-label')).toContain('someone is typing. A wake-up was accepted. Its turn has not started yet');
   setLanguage('tr');
   act(() => root.render(<UnreadChip agent={agent} nested />));
@@ -81,6 +81,25 @@ it('shows a wake alongside its reason and keeps the tile compact in either langu
   expect(host.querySelector('[data-unread]')?.getAttribute('title')).toContain('Tur henüz başlamadı');
   act(() => root.render(<UnreadChip agent={{ ...idle, unreadWakeOutcome: 1 }} />));
   expect(host.querySelector('[data-unread]')?.getAttribute('data-tip')).toContain('bir tur başlattı');
+});
+
+it('says the short wake word on the chip and keeps the long sentence as its title', () => {
+  // ADR-0190 Amendment B: "started" / "accepted, waiting (reason)"; the reason alone reads as before.
+  act(() => root.render(<UnreadChip agent={{ ...idle, unreadWakeOutcome: 1 }} />));
+  expect(host.textContent).toBe('3 unread · started');
+  expect(host.querySelector('[data-unread]')?.getAttribute('data-tip')).toContain('A wake-up started a turn');
+  act(() => root.render(<UnreadChip agent={{ ...idle, unreadWakeOutcome: 2 }} />));
+  expect(host.textContent).toBe('3 unread · accepted, waiting');
+  act(() => root.render(<UnreadChip agent={{ ...idle, unreadWakeReason: 4 }} />));
+  expect(host.textContent).toBe('3 unread · Busy');
+  setLanguage('tr');
+  act(() => root.render(<UnreadChip agent={{ ...idle, unreadWakeOutcome: 1 }} />));
+  expect(host.textContent).toBe('3 okunmamış · başladı');
+  act(() => root.render(<UnreadChip agent={{ ...idle, unreadWakeOutcome: 2, unreadWakeReason: 4 }} />));
+  expect(host.textContent).toBe('3 okunmamış · kabul edildi, bekliyor (Meşgul)');
+  // A nested tile stays the count only; the sentence is its title.
+  act(() => root.render(<UnreadChip agent={{ ...idle, unreadWakeOutcome: 1 }} nested />));
+  expect(host.textContent).toBe('3 okunmamış');
 });
 
 it('explains why messages wait without losing the open action or widening a nested tile', () => {

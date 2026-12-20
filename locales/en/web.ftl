@@ -5393,13 +5393,21 @@ agent-unread-explain = { $count ->
    *[other] { $count } Team chat messages it has not read yet
 }
 # t-2314: the pane header's chip opens Team chat at the messages written to that agent.
-agent-unread-wait = { agent-unread } · { $reason ->
+agent-unread-reason-word = { $reason ->
     [1] No leader
     [2] Leader only
     [3] First turn needed
     [4] Busy
    *[5] Wake off
 }
+agent-unread-wait = { agent-unread } · { agent-unread-reason-word }
+# ADR-0190 Amendment B: the host's answer to the latest wake, as the chip's short word. The long sentence stays in the tooltip.
+agent-unread-outcome-short = { $outcome ->
+    [1] started
+   *[2] accepted, waiting
+}
+agent-unread-wake = { agent-unread } · { agent-unread-outcome-short }
+agent-unread-wake-why = { agent-unread } · { agent-unread-outcome-short } ({ agent-unread-reason-word })
 agent-unread-why = { $reason ->
     [1] No leader. Choose one from the agent menu
     [2] Only the leader can wake this agent

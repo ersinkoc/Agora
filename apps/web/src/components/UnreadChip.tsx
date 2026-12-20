@@ -45,7 +45,12 @@ export function UnreadChip({ agent, nested, onOpen }: { agent: Pick<AgentTileMod
   const details = wakeDetails(agent);
   const full = details ? `${explanation}. ${details}` : explanation;
   // Tiles have a fixed width. Their accessible name and title carry the full explanation.
-  const label = reason && !nested ? t('agent-unread-wait', { count, reason }) : t('agent-unread', { count });
+  // The chip's short words: the wake's outcome ("started" / "accepted, waiting"), with the reason beside it when there is one.
+  const outcome = agent.unreadWakeOutcome;
+  const label = nested ? t('agent-unread', { count })
+    : outcome ? t(reason ? 'agent-unread-wake-why' : 'agent-unread-wake', { count, outcome, reason: reason ?? 0 })
+    : reason ? t('agent-unread-wait', { count, reason })
+    : t('agent-unread', { count });
   if (onOpen && !nested) {
     const tip = `${full}. ${t('agent-unread-open')}`;
     return (
