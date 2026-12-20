@@ -27,14 +27,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
   The node sends the image blocks with no text block, proved with `agora-fake-agent` only. A person's run per chat kind (claude-code,
   codex, gemini, opencode, ...) records whether each answers it or refuses it (`adapter.turn_failed`); the record goes into the ADR.
-- **The Docker visual's `plugin-desktop-dark` fails now and then by exactly 10,897 px** (agent-272, blackview, 2026-12-20, twice in four
-  runs, each time green on a plain rerun; changes that touch no UI). The diff is the Agents list grouped by project: from the third group
-  down every row sits a few pixels lower, as if one row above had not finished drawing (a late font, a sparkline or a badge). Find what
-  arrives late in that baseline and wait for it, or keep its height fixed. Not reproduced since (agent-272, after 0.3.89): the plugin
-  screen alone 20 times and 10 times at a 6x CPU throttle, and the whole run in its order 4 times at 3x, all 0 px; each run's element
-  heights were the same. So it is not slowness of the page itself; both failures came with other cargo runs on the machine. Every
-  screen now leaves its page as HTML in `apps/web/visual/diff/` (`<name>.html` when it matched, `<name>.actual.html` when it did not):
-  at the next failure, diff the two files of `plugin-desktop-dark` to see the row that moved.
 - **A chat message of images with no words cannot be sent** (ADR-0199 Amendment A, 2026-12-20). The bubble now shows a message's images
   (`docs/ux/image-paste.md` section 5a), but Send still waits for words: an entry with images and no text would be an empty bubble in a
   window older than the amendment. Sending one needs a capability the window checks first, so older windows never get such an entry.

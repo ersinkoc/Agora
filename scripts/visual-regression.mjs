@@ -59,6 +59,9 @@ const pages = [
   // A plugin's panel (ADR-0114, docs/ux/plugins.md): the sample plugin, loaded for development and granted, beside Usage; the window's
   // pane bar with the plugin's name and its marker above the sandboxed frame. Captured once the plugin has drawn.
   { name: 'plugin', hash: '#/demo', ready: 'iframe[data-plugin-frame]', frameReady: 'body[data-ready]', quiet: true, only: 'desktop',
+    // At this width the login-fix counts fold after measurement. The wide chip makes the head taller and moves every row below
+    // it by 3.44 px (10,897 changed pixels in dark). The plugin frame can be ready before the sidebar finishes folding.
+    act: (page) => page.locator('[data-project-row="demo-login"] [data-group-counts-one]').waitFor(),
     storage: {
       'agora.shell.place': 'agents',
       'agora.plugins.dev.v1': JSON.stringify([{ text: pack(join(root, 'apps/web/plugins/sample')) }]),
