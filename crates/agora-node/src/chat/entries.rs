@@ -648,6 +648,15 @@ pub(super) fn seeded_entry(mut e: ChatEntry, mut side: Side) -> Option<(ChatEntr
     for p in &mut e.paths {
         p.path = tidy(&p.path, MAX_PATH_BYTES, Style::Label).0;
     }
+    // ADR-0199 Amendment A: at most 6 images, each a 16-byte id and one of the four types, and only on a person's text entry.
+    if role == ChatRole::User && kind == ChatKind::Text {
+        e.attachments.retain(|a| {
+            a.attachment_id.len() == 16 && crate::attachments::TYPES.contains(&a.mime.as_str())
+        });
+        e.attachments.truncate(crate::attachments::PER_MESSAGE);
+    } else {
+        e.attachments.clear();
+    }
     e.plan_steps.truncate(MAX_PLAN_STEPS);
     for st in &mut e.plan_steps {
         st.text = tidy(&st.text, MAX_PLAN_STEP_BYTES, Style::Step).0;

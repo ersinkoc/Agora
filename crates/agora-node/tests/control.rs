@@ -3769,3 +3769,68 @@ fn image_chunks_belong_to_one_run_and_reach_a_text_adapter_once() {
         !audit.contains("GIF89a") && !audit.contains("image/jpeg") && !audit.contains(&result.name)
     );
 }
+
+/// ADR-0199 Amendment A: a prompt's entry names its images only once the prompt was given, by upload id, the type the node decided (a
+/// GIF declared as JPEG says GIF) and the stored size; a prompt the agent refused never names them and leaves them for the retry.
+#[test]
+fn a_prompts_entry_names_its_images_only_once_the_prompt_was_given() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("atte");
+    std::fs::write(e.dir.join("manifests/fake.toml"),format!(
+        "kind = \"fake-adapter\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n",fake_agent_path()
+    )).unwrap();
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let agent = started(ok(c.call(start_cmd("fake-adapter")))).agent_id;
+    let id = vec![7u8; 16];
+    ok(c.call(Cmd::AgentAttach(v1::AgentAttach {
+        agent_id: agent.clone(),
+        attachment_id: id.clone(),
+        mime: "image/jpeg".into(),
+        index: 0,
+        total: 1,
+        size: 6,
+        data: b"GIF89a".to_vec(),
+    })));
+    ok(c.call_on(
+        3,
+        Cmd::ChatSubscribe(v1::ChatSubscribe {
+            agent_id: agent.clone(),
+        }),
+    ));
+    wait_frame(&mut c, 3, |f| f.kind == KIND_CHAT_SNAPSHOT);
+    let prompt = |text: &str| {
+        Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: agent.clone(),
+            text: text.into(),
+            attachment_ids: vec![id.clone()],
+        })
+    };
+    let mut sender = Client::connect(n.socket().unwrap()).unwrap();
+    assert!(!err_code(sender.call(prompt("prompt-error"))).is_empty());
+    ok(sender.call(prompt("sample")));
+    let named = vec![v1::ChatAttachment {
+        attachment_id: id.clone(),
+        mime: "image/gif".into(),
+        size: 6,
+    }];
+    wait_frame(&mut c, 3, |f| {
+        if f.kind != KIND_CHAT_ENTRY {
+            return false;
+        }
+        let entry = <v1::ChatEntry as prost::Message>::decode(f.payload.as_slice()).unwrap();
+        if entry.role != v1::ChatRole::User as i32 {
+            return false;
+        }
+        if entry.text == "prompt-error" {
+            assert!(
+                entry.attachments.is_empty(),
+                "a refused prompt names no image"
+            );
+        }
+        entry.text == "sample" && entry.attachments == named
+    });
+    assert_eq!(err_code(sender.call(prompt("sample"))), "attach.unknown");
+}

@@ -23,21 +23,27 @@ pub(super) fn submit_to_adapter(
     text: &str,
     on_queued: impl FnOnce(u64),
 ) -> Result<(bool, usize), Error> {
-    submit_to_adapter_inner(ctx, sup, id, text, Vec::new(), on_queued).1
+    submit_to_adapter_inner(ctx, sup, id, text, Vec::new(), Vec::new(), on_queued).1
 }
 
+/// `attachments` names `images` in the person's entry (ADR-0199 Amendment A), set only once the prompt was given: from the start for
+/// a queued prompt, and in place after the call for one sent now (never for one taken back, whose ids the caller releases).
 pub(super) fn submit_to_adapter_inner(
     ctx: &ControlContext,
     mut sup: MutexGuard<'_, Supervisor>,
     id: &AgentId,
     text: &str,
     images: Vec<crate::attachments::Image>,
+    attachments: Vec<v1::ChatAttachment>,
     on_queued: impl FnOnce(u64),
 ) -> (bool, Result<(bool, usize), Error>) {
     let now = crate::daemon::now_ms();
+    let queued_attachments = attachments.clone();
     let submitted = sup
         .adapter_submit_images(id, text, images, |_| {
-            let tag = ctx.chat.push_queued(id, text.to_string(), now);
+            let tag = ctx
+                .chat
+                .push_queued_with(id, text.to_string(), queued_attachments, now);
             on_queued(tag);
             tag
         })
@@ -55,7 +61,11 @@ pub(super) fn submit_to_adapter_inner(
             let generation = call.generation();
             let entry = ctx.chat.push_user(id, text.to_string(), now);
             match call.run() {
-                Ok(()) => (true, Ok((false, 0))),
+                Ok(()) => {
+                    ctx.chat
+                        .attach(id, entry, attachments, crate::daemon::now_ms());
+                    (true, Ok((false, 0)))
+                }
                 Err(e) => {
                     // ADR-0110 decision 6: a prompt the adapter did not answer in time may be held by it: it stays, marked as not
                     // confirmed. Any other failure takes it back.
@@ -68,6 +78,9 @@ pub(super) fn submit_to_adapter_inner(
                     {
                         ctx.chat
                             .unconfirmed(id, entry, kind, *waited_ms, crate::daemon::now_ms());
+                        // The agent may hold it: given, so its images are consumed for good and named.
+                        ctx.chat
+                            .attach(id, entry, attachments, crate::daemon::now_ms());
                         true
                     } else {
                         ctx.chat.retract(id, entry);
@@ -306,9 +319,17 @@ pub(super) fn task_dispatch_claiming(
         if run_moved(&sup, &id, pinned_run) {
             (false, Err(unknown()))
         } else {
-            submit_to_adapter_inner(ctx, sup, &id, &claim.prompt, Vec::new(), |tag| {
-                dispatches.queued(tag, given.clone());
-            })
+            submit_to_adapter_inner(
+                ctx,
+                sup,
+                &id,
+                &claim.prompt,
+                Vec::new(),
+                Vec::new(),
+                |tag| {
+                    dispatches.queued(tag, given.clone());
+                },
+            )
         }
     };
     let prompt_sha256 = crate::task_dispatch::prompt_sha256(&claim.prompt);

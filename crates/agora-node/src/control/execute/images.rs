@@ -85,7 +85,7 @@ pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::Co
     let id = AgentId::new(a.agent_id.clone());
     let mut given = false;
     if a.attachment_ids.is_empty() {
-        return deliver(ctx, &id, &a.text, Vec::new(), None, &mut given);
+        return deliver(ctx, &id, &a.text, Vec::new(), Vec::new(), None, &mut given);
     }
     if a.attachment_ids.len() > crate::attachments::PER_MESSAGE {
         return Err(failure(Failure::TooMany(crate::attachments::PER_MESSAGE)));
@@ -104,7 +104,25 @@ pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::Co
             Ok(images)
         })
         .map_err(failure)?;
-    let answer = deliver(ctx, &id, &a.text, images, Some(slot.run), &mut given);
+    // ADR-0199 Amendment A: how the person's entry names them, in the prompt's order (the type the node decided, the stored size).
+    let attachments = ids
+        .iter()
+        .zip(&images)
+        .map(|(key, image)| v1::ChatAttachment {
+            attachment_id: key.to_vec(),
+            mime: image.mime.clone(),
+            size: image.size,
+        })
+        .collect();
+    let answer = deliver(
+        ctx,
+        &id,
+        &a.text,
+        images,
+        attachments,
+        Some(slot.run),
+        &mut given,
+    );
     if answer.is_err() && !given {
         let _ = slot.with(|s| {
             s.consume(&ids, false);
@@ -119,6 +137,7 @@ fn deliver(
     id: &AgentId,
     text: &str,
     images: Vec<Image>,
+    attachments: Vec<v1::ChatAttachment>,
     run: Option<[u8; 16]>,
     given: &mut bool,
 ) -> Result<v1::CommandOk, Error> {
@@ -136,7 +155,8 @@ fn deliver(
         person_input(ctx, id);
         let sup = ctx.sup();
         check(&sup)?;
-        let (delivered, result) = submit_to_adapter_inner(ctx, sup, id, text, images, |_| {});
+        let (delivered, result) =
+            submit_to_adapter_inner(ctx, sup, id, text, images, attachments, |_| {});
         *given = delivered;
         return result.map(|(queued, len)| prompt_result(queued, len));
     }

@@ -1531,6 +1531,122 @@ mod board_tests {
         assert_eq!(b.snapshot(&a).last().unwrap().entry_id, MAX_SEEDED_ID + 1);
     }
 
+    fn image(first: u8, mime: &str) -> ChatAttachment {
+        ChatAttachment {
+            attachment_id: (first..first + 16).collect(),
+            mime: mime.into(),
+            size: 1000 + u64::from(first),
+        }
+    }
+
+    /// ADR-0199 Amendment A: a given prompt's images are set on its entry in place (same id, the text untouched), a queued prompt's from
+    /// the start, and nothing is set on an entry taken back or with no images.
+    #[test]
+    fn a_given_prompts_images_are_set_on_its_entry_in_place() {
+        let b = ChatBoard::new();
+        let a = AgentId::new("a");
+        let sent = b.push_user(&a, "look".into(), 1);
+        assert!(
+            b.snapshot(&a)[0].attachments.is_empty(),
+            "none before the call"
+        );
+        b.attach(
+            &a,
+            sent,
+            vec![image(0, "image/png"), image(16, "image/gif")],
+            2,
+        );
+        let got = b.snapshot(&a);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].entry_id, got[0].text.as_str()), (sent, "look"));
+        assert_eq!(
+            got[0].attachments,
+            vec![image(0, "image/png"), image(16, "image/gif")]
+        );
+        accounted(&b, &a);
+        // Taken back (a prompt that did not go out): there is nothing to set it on.
+        let failed = b.push_user(&a, "again".into(), 3);
+        b.retract(&a, failed);
+        b.attach(&a, failed, vec![image(32, "image/png")], 4);
+        assert_eq!(b.snapshot(&a).len(), 1);
+        // No images: the entry is left as it is.
+        let plain = b.push_user(&a, "plain".into(), 5);
+        b.attach(&a, plain, Vec::new(), 6);
+        assert!(b.snapshot(&a)[1].attachments.is_empty());
+        let queued = b.push_queued_with(&a, "later".into(), vec![image(48, "image/webp")], 7);
+        let q = b
+            .snapshot(&a)
+            .into_iter()
+            .find(|e| e.entry_id == queued)
+            .unwrap();
+        assert!(q.queued);
+        assert_eq!(q.attachments, vec![image(48, "image/webp")]);
+    }
+
+    /// ADR-0199 Amendment A: what the file says goes back as it was written (a restart and a later subscriber see the same images), and
+    /// a seeded entry keeps at most 6 images, each with a 16-byte id and one of the four types, and only on a person's text entry.
+    #[test]
+    fn a_seed_keeps_at_most_six_well_formed_images_on_a_persons_text_entry() {
+        let (_dir, s) = store("images");
+        let a = AgentId::new("agent-4");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        let sent = old.push_user(&a, "look".into(), 1);
+        old.attach(
+            &a,
+            sent,
+            vec![image(0, "image/png"), image(16, "image/jpeg")],
+            2,
+        );
+        save(&old);
+        let new = ChatBoard::saving(Arc::clone(&s));
+        assert!(new.seed_from_disk(&a, 10));
+        assert_eq!(new.snapshot(&a), old.snapshot(&a));
+
+        let b = ChatBoard::new();
+        let e =
+            |id: u64, role: ChatRole, kind: ChatKind, attachments: Vec<ChatAttachment>| ChatEntry {
+                entry_id: id,
+                role: role as i32,
+                kind: kind as i32,
+                text: "x".into(),
+                attachments,
+                ..Default::default()
+            };
+        let mut short = image(100, "image/png");
+        short.attachment_id.pop();
+        let mut many = vec![short, image(120, "image/svg+xml")];
+        many.extend((0..7).map(|n| image(n * 16, "image/gif")));
+        let seed = Seed {
+            conversation: None,
+            entries: vec![
+                (e(1, ChatRole::User, ChatKind::Text, many), Side::default()),
+                (
+                    e(
+                        2,
+                        ChatRole::Agent,
+                        ChatKind::Text,
+                        vec![image(0, "image/png")],
+                    ),
+                    Side::default(),
+                ),
+            ],
+            high: 2,
+        };
+        assert!(b.seed(&a, seed, 1));
+        let got = b.snapshot(&a);
+        assert_eq!(
+            got[0].attachments,
+            (0..6)
+                .map(|n| image(n * 16, "image/gif"))
+                .collect::<Vec<_>>(),
+            "the short id and the unknown type go, then the first six"
+        );
+        assert!(
+            got[1].attachments.is_empty(),
+            "only a person's entry names images"
+        );
+    }
+
     /// Review of #1103 (B1): a resumed session's replay is shown only to an agent whose transcript holds nothing.
     #[test]
     fn a_replay_is_shown_only_when_the_transcript_is_empty() {
@@ -3425,6 +3541,7 @@ mod every_cut {
                 ("e.paths.truncate(MAX_PATHS);", "seeding: the file's text, redacted already (or a list: whole items go)"),
                 ("p.path = tidy(&p.path, MAX_PATH_BYTES, Style::Label).0;", "seeding: the file's text, redacted already (or a list: whole items go)"),
                 ("e.plan_steps.truncate(MAX_PLAN_STEPS);", "seeding: the file's text, redacted already (or a list: whole items go)"),
+                ("e.attachments.truncate(crate::attachments::PER_MESSAGE);", "seeding: a list of images, whole items go (ADR-0199 Amendment A)"),
                 ("st.text = tidy(&st.text, MAX_PLAN_STEP_BYTES, Style::Step).0;", "seeding: the file's text, redacted already (or a list: whole items go)"),
                 ("e.approval_id = cap_end(std::mem::take(&mut e.approval_id), MAX_CALL_ID).0;", "seeding: the file's text, redacted already (or a list: whole items go)"),
                 ("tidy(&tool, MAX_PATH_BYTES, Style::Label).0,", "seeding: the file's text, redacted already (or a list: whole items go)"),

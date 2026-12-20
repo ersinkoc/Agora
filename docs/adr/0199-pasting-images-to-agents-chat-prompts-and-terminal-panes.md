@@ -202,6 +202,13 @@ conversation only after its prompt was given (item 4), when the node has consume
 comes from the node's sniffing and `size` from the bytes the node stored (never the window's declared size); neither is text a model wrote. New
 row in the build: "an attachment id seen in a conversation reads nothing and names nothing a prompt can send again".
 
+**Built.** Schema step `8f62956d4`. Node step: `submit_to_adapter_inner` sets them on the entry after the call is given (`ChatBoard::attach`,
+in place) or with a queued prompt (`push_queued_with`); `transcript.rs` writes them (`"attachments": [{"id": hex, "mime", "size"}]`) and
+`seeded_entry` bounds them on reading back (`attachments::TYPES`, held to what the sniffer decides by a test); threat model T164.
+Other windows see them as soon as the adapter has taken the prompt, not at the end of the turn: the ACP bridge answers `session/prompt` once it
+has passed the prompt on, and the node waits for any adapter at most its 10 s (a prompt given without an answer names them then); the
+sender's own window can draw its copies at once.
+
 **Build order.** (1) Schema: `ChatEntry.attachments = 22`, `ChatAttachment`, golden fixtures (the generated one, a named entry with
 attachments, and a check that the published `ChatEntry` fixture re-encodes byte-identical), `docs/specs/protocol.md`; agent-249 reads it.
 (2) Node: fill the field as item 4 says (a test that a failed prompt's entry, if kept, names no ids and that the retry carries them), keep it in

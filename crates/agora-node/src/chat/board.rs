@@ -468,10 +468,41 @@ impl ChatBoard {
     /// ADR-0090: a prompt of the user's that waits behind the agent's turn (`queued`). Returns the id of its entry, which
     /// [`Self::unqueue`] or [`Self::drop_queued`] names later.
     pub fn push_queued(&self, agent: &AgentId, text: String, at_ms: u64) -> u64 {
+        self.push_queued_with(agent, text, Vec::new(), at_ms)
+    }
+
+    /// [`Self::push_queued`] with the images the prompt carries (ADR-0199 Amendment A): a queued prompt was given (its images are
+    /// consumed for good), so its entry names them from the start.
+    pub fn push_queued_with(
+        &self,
+        agent: &AgentId,
+        text: String,
+        attachments: Vec<ChatAttachment>,
+        at_ms: u64,
+    ) -> u64 {
         let (text, end) = cut_at(text);
         let mut e = entry(ChatRole::User, ChatKind::Text, text, at_ms);
         e.queued = true;
+        e.attachments = attachments;
         self.insert_cut(agent, e, end.into_iter().collect())
+    }
+
+    /// ADR-0199 Amendment A: the images a prompt carried, set on its entry in place (a new version of it for every follower and the
+    /// file) once the prompt was given. Never called for a prompt taken back, so a conversation names an image only after its upload
+    /// was consumed for good.
+    pub fn attach(
+        &self,
+        agent: &AgentId,
+        entry_id: u64,
+        attachments: Vec<ChatAttachment>,
+        now_ms: u64,
+    ) {
+        if attachments.is_empty() {
+            return;
+        }
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        t.modify(entry_id, now_ms, false, |e| e.attachments = attachments);
     }
 
     /// Numbers an entry, keeps it within the ring's bounds and hands it to every follower, noting where its text was cut (`cuts`).

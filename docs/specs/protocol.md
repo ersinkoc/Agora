@@ -3157,7 +3157,7 @@ The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages ar
   On startup the node removes folders of ended agents and counts files kept by surviving agents against their limit.
   Upload state lives in memory. The local `attachments.log` records time, outcome, agent id and byte count. It rotates at 1 MiB
   and retains one previous file. No prompt, path, image data or client MIME hint is logged.
-- A person's chat entry names the images sent with it (ADR-0199 Amendment A; schema step built, no node fills it yet): `ChatEntry.attachments`
+- A person's chat entry names the images sent with it (ADR-0199 Amendment A; a node fills it from the node step on, 2026-12-20): `ChatEntry.attachments`
   (22, `ChatAttachment`: `attachment_id` the 16-byte upload id, `mime` the node's sniffed type `image/png`, `image/jpeg`, `image/gif` or
   `image/webp`, `size` in bytes as the node stored it), on a `CHAT_ROLE_USER` text entry or its queued form only, at most 6, in the prompt's
   order, only once the prompt was given (the entry is replaced in place with them, ADR-0090), never for a prompt taken back. No path or file

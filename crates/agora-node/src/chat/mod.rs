@@ -63,8 +63,8 @@ use std::time::Duration;
 use agora_adapters::host::{ChatItem, CutField, PlanItem, ReportedCut, ToolItem};
 use agora_core::AgentId;
 use agora_protocol::v1::{
-    ChatEntry, ChatKind, ChatRole, PermissionOutcome, PlanPriority, PlanStep, ToolKind,
-    ToolLocation, ToolStatus,
+    ChatAttachment, ChatEntry, ChatKind, ChatRole, PermissionOutcome, PlanPriority, PlanStep,
+    ToolKind, ToolLocation, ToolStatus,
 };
 
 use crate::transcript::{

@@ -130,7 +130,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use agora_core::AgentId;
-use agora_protocol::v1::{ChatEntry, PlanStep, ToolLocation};
+use agora_protocol::v1::{ChatAttachment, ChatEntry, PlanStep, ToolLocation};
 use serde_json::{json, Map, Value};
 
 use crate::credentials::SecretStore;
@@ -596,7 +596,35 @@ pub fn entry_json(e: &ChatEntry) -> Value {
     put_str(&mut m, "approval_id", &e.approval_id);
     put_i32(&mut m, "permission_outcome", e.permission_outcome);
     put_bool(&mut m, "permission_always", e.permission_always);
+    // ADR-0199 Amendment A: the images a given prompt carried, by upload id (hex), sniffed type and stored size.
+    if !e.attachments.is_empty() {
+        m.insert(
+            "attachments".into(),
+            Value::Array(
+                e.attachments
+                    .iter()
+                    .map(|a| json!({"id": hex(&a.attachment_id), "mime": a.mime, "size": a.size}))
+                    .collect(),
+            ),
+        );
+    }
     Value::Object(m)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `None` for anything but lowercase or uppercase hex digits in pairs.
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    // `from_str_radix` alone would take a leading `+`.
+    if !s.len().is_multiple_of(2) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 fn get_str(v: &Value, k: &str) -> String {
@@ -677,8 +705,23 @@ pub fn entry_from_json(v: &Value) -> Option<ChatEntry> {
         approval_id: get_str(v, "approval_id"),
         permission_outcome: get_i32(v, "permission_outcome"),
         permission_always: get_bool(v, "permission_always"),
-        // ADR-0199 Amendment A: the node step writes and reads them back (bounded); until then a file names none.
-        attachments: Vec::new(),
+        // ADR-0199 Amendment A: read as written; an id that is not hex is left out. How many, and which, a seeded entry keeps is
+        // decided where it is seeded (`chat::entries::seeded_entry`).
+        attachments: v
+            .get("attachments")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| {
+                        Some(ChatAttachment {
+                            attachment_id: unhex(x.get("id")?.as_str()?)?,
+                            mime: get_str(x, "mime"),
+                            size: get_u64(x, "size"),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -2113,8 +2156,21 @@ mod tests {
             approval_id: "ap".into(),
             permission_outcome: 3,
             permission_always: true,
-            // ADR-0199 Amendment A: the node step writes them to the file and sets one here.
-            attachments: Vec::new(),
+            attachments: vec![agora_protocol::v1::ChatAttachment {
+                attachment_id: (0u8..16).collect(),
+                mime: "image/png".into(),
+                size: 245_760,
+            }],
+        }
+    }
+
+    /// ADR-0199 Amendment A: an image's id is written as hex and read back only from hex digits in pairs.
+    #[test]
+    fn an_image_id_is_read_back_only_from_hex() {
+        assert_eq!(unhex(&hex(&[0, 0xab, 0xff])), Some(vec![0, 0xab, 0xff]));
+        assert_eq!(unhex("ABff"), Some(vec![0xab, 0xff]));
+        for bad in ["+f", "abc", "zz", "é1"] {
+            assert_eq!(unhex(bad), None, "{bad}");
         }
     }
 
@@ -2139,7 +2195,7 @@ mod tests {
         assert_eq!(s, side);
         // The proto's field count: a field added to `ChatEntry` must be added to the line (and to `full`) too.
         let fields = entry_json(&full()).as_object().unwrap().len();
-        assert_eq!(fields, 21);
+        assert_eq!(fields, 22);
     }
 
     #[test]

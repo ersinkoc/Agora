@@ -32,6 +32,9 @@ impl From<io::Error> for Error {
     }
 }
 
+/// The types [`format_of`] decides, so a chat entry read back keeps an image only of one of them (ADR-0199 Amendment A).
+pub(crate) const TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
 fn format_of(bytes: &[u8]) -> Result<(&'static str, &'static str), Error> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Ok(("image/png", "png"))
@@ -475,6 +478,23 @@ mod tests {
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
     const ID: Id = [1; 16];
+
+    /// ADR-0199 Amendment A (review N2): the read-back's list of types is exactly what the sniffer decides, so a type added to one and
+    /// not the other fails here instead of being dropped from a conversation on restart.
+    #[test]
+    fn the_read_back_types_are_exactly_the_sniffed_ones() {
+        let samples: [&[u8]; 5] = [
+            PNG,
+            b"\xff\xd8\xff\xe0",
+            b"GIF87a",
+            b"GIF89a",
+            b"RIFF\0\0\0\0WEBPVP8 ",
+        ];
+        let mut sniffed: Vec<&str> = samples.iter().map(|b| format_of(b).unwrap().0).collect();
+        sniffed.dedup();
+        assert_eq!(sniffed, TYPES);
+        assert!(matches!(format_of(b"<svg"), Err(Error::Unsupported)));
+    }
 
     fn data(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("attach-{}-{tag}", std::process::id()));

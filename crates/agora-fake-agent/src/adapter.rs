@@ -299,9 +299,12 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                     let _ = std::fs::write("hang.txt", "read");
                     std::thread::sleep(std::time::Duration::from_secs(30));
                 }
-                // ADR-0110: the prompt is not taken, with or without one of the stable reasons the node passes on.
-                if let (Some(id), "prompt-error" | "prompt-exited") = (&id, text) {
-                    let error = if text == "prompt-exited" {
+                // ADR-0110: the prompt is not taken, with or without one of the stable reasons the node passes on. The first word
+                // decides, so a prompt with images (their quoted paths after the text, ADR-0199) can be refused too.
+                if let (Some(id), "prompt-error" | "prompt-exited") =
+                    (&id, text.split(' ').next().unwrap_or(""))
+                {
+                    let error = if text.starts_with("prompt-exited") {
                         json!({"code": -32000, "message": "the agent exited", "data": exited_reason()})
                     } else {
                         json!({"code": -32000, "message": "no"})
