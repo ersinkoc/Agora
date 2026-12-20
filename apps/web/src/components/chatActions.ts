@@ -29,4 +29,5 @@ export function promptFailure(code: string | undefined): PromptFailure {
     default: return 'failed';
   }
 }
-export type PromptSend = (agent: AgentTileModel, text: string) => Promise<boolean | PromptResult>;
+/** `attachmentIds` (ADR-0199 step 2b): images already uploaded to the agent's machine (`agent.attach`), sent with the text. */
+export type PromptSend = (agent: AgentTileModel, text: string, attachmentIds?: readonly Uint8Array[]) => Promise<boolean | PromptResult>;

@@ -58,16 +58,21 @@ const AGENT_KINDS: { [key: string]: GrantKind | undefined } = {
 // What to ask the owner for, given the command the node refused: that command and nothing else (a grant for stopping an agent does
 // not let this window type into it). One agent for an agent command, one project for starting, and the
 // whole machine only for what names neither.
-export function grantFor(body: Record<string, unknown>): GrantAsk | undefined {
+export function grantFor(body: Record<string, unknown>, chatAgent?: (agentId: string) => boolean): GrantAsk | undefined {
   const key = Object.keys(body).find((k) => body[k] !== undefined && k !== 'idempotencyKey');
   if (!key) return undefined;
   const name = commandName(key);
   const inner = (body[key] ?? {}) as { agentId?: string; terminalId?: string; projectId?: string };
   if (key === 'agentPromptBoundStatus') return undefined;
   // ADR-0199 (t-11708): an image for a terminal agent is gated as typing into it on the node (agent-249, agent-258): the window asks for the
-  // typing OK the pane's own keys use, so one Allow covers both. (A chat agent's composer is asked about on its own, step 2.)
+  // typing OK the pane's own keys use, so one Allow covers both. An image for a chat agent (`chatAgent`, its node's own id) is gated by
+  // that agent's prompt right (grants.rs: an `agent.prompt` grant covers its upload and the prompt that names it), so the composer's
+  // question is the prompt's, never "Allow typing": one Allow covers the images and the message.
   if (key === 'agentAttach') {
-    return inner.agentId ? { scope: `agent:${inner.agentId}`, commands: ['terminal.input'], kind: 'typing' } : undefined;
+    if (!inner.agentId) return undefined;
+    return chatAgent?.(inner.agentId)
+      ? { scope: `agent:${inner.agentId}`, commands: ['agent.prompt'], kind: 'prompt' }
+      : { scope: `agent:${inner.agentId}`, commands: ['terminal.input'], kind: 'typing' };
   }
   if (key === 'agentPromptBound') {
     return inner.agentId ? { scope: `agent:${inner.agentId}`, commands: [name], kind: 'prompt' } : undefined;

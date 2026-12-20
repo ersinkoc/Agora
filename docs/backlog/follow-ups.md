@@ -26,6 +26,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A JPEG or WebP is decoded before its size is known** (t-11708, agent-249's N4, 2026-12-20). The window reads a PNG's width and height
   from its header and refuses one over 100 million pixels before decoding. A JPEG (its SOF marker) and a WebP (VP8/VP8L/VP8X) are
   still decoded by `createImageBitmap` first, which can stall the tab on a huge one: read their sizes too.
+- **A chat message's images are not shown in the conversation** (t-11708 step 2b, 2026-12-20). The composer sends the images with the
+  message, but the node's chat entry holds the text only: the person's bubble shows no thumbnails, another window cannot say "2 images",
+  and a message of images with no words would be an empty bubble (so Send waits for words). Needs the entry to name its attachments
+  (a schema addition, the maintainer's OK), then the bubble's thumbnails from this window's copy and the words elsewhere.
+- **A desktop-app drop of images on a chat of another machine is not taken** (t-11708 step 2b, 2026-12-20). The composer takes a
+  browser drop and a paste; inside the desktop app a drop on a chat of this machine still puts paths in the box, and one on a chat of
+  another machine gets today's note. Wire the composer's `takeImages` to `registerDropPane` as the terminal pane does (t-11721).
+- **A chat agent's unsent words and images are dropped when the window crosses the phone width** (t-11708 step 2b's e2e, 2026-12-20).
+  The conversation is drawn again at that width, and a chat agent's composer keeps nothing over it (a terminal agent's composer keeps
+  its words in `terminalDrafts`). Keep both, per agent, for the connection's life, as `terminalDrafts` does.
 - **Should the hub limit command bytes per window over time?** (decision, ADR-0199, t-11788, 2026-12-20). A frame carries up to
   1 MiB. The hub limits outstanding commands to 256 per window and queued commands to 1,024 per node. These counts do not bound
   the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Decide on a byte budget that keeps

@@ -1,0 +1,1 @@
+- A chat agent's message box takes images: add them with the image button, paste or drop them, and they are sent to the agent with your next message (ADR-0199).

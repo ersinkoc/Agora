@@ -8,6 +8,10 @@
 //   I6  a Shell's pane never takes an image, even when its manifest says `path` (agent-24's rule c): nothing is sent or typed;
 //   I7  on a phone, the agent's ⋯ has Send an image; it opens the picker from the tap, and a picked image is sent and its path typed in
 //       that terminal; a Shell's ⋯ has none.
+//   I8  (step 2b) a chat agent whose kind says `acp`: its composer's Add images opens the picker; the picked image waits as a thumbnail
+//       (a name tile when the browser cannot draw it), and Send uploads it and sends the message naming it: the fake ACP agent
+//       (agora-fake-agent --acp with AGORA_FAKE_ACP_IMAGE) answers "image-ok" only when the prompt carried exactly that image as an image
+//       block. The thumbnail goes once the message went.
 // No real agent and no account: the agent is `sh` under a kind of its own whose manifest's `[paste]` says `path`, as Claude Code's and
 // Codex's do, so the window's lookup reads it from the node's `agent.kinds` answer. Needs a node that offers agent.attach.v1 (t-11700):
 // I1–I4 say so when it does not.
@@ -16,7 +20,7 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-image-paste.mjs   (E2E_ENGINE=webkit runs it in WebKit;
 //   E2E_SHOTS=<dir> saves the pane with its note in both themes)
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
 
@@ -45,6 +49,16 @@ const give = (page, kind, b64, name, type) => page.evaluate(({ kind, b64, names,
 }, { kind, b64, names: [name].flat(), type });
 const note = (page) => page.locator('.terminal-frame').getByText(/[Ii]mages? sent to|Only PNG|Sending the image/).first().innerText().catch(() => '');
 
+// I8's chat agent: the fake ACP agent, started through a shell that sets its switch (the bridge clears the environment), beside the agora the
+// harness runs (as browser-harness.mjs takes it). Its kind says `acp`, so the window offers its composer images.
+const fakeAgent = join(dirname(process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(resolve(fileURLToPath(new URL('..', import.meta.url))), 'target/debug/agora')),
+  `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+const imagingArgv = process.platform === 'win32'
+  ? ['C:\\Windows\\System32\\cmd.exe', '/d', '/c', `set AGORA_FAKE_ACP_IMAGE=1&& ${fakeAgent} --acp`]
+  : ['/bin/sh', '-c', `AGORA_FAKE_ACP_IMAGE=1 exec '${fakeAgent}' --acp`];
+// The bytes the fake checks for: a GIF's six-byte signature (base64 "R0lGODlh"), which no browser can draw.
+const GIF = Buffer.from('GIF89a');
+
 let stack;
 try {
   stack = await startStack({ viewport: { width: 1280, height: 800 }, hostname: 'laptop',
@@ -52,6 +66,7 @@ try {
     manifests: {
       'pasting.toml': 'kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[paste]\nimage = "path"\n',
       'shell.toml': 'kind = "shell"\ndisplay_name = "Shell"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[paste]\nimage = "path"\n',
+      'imaging.toml': `kind = "imaging-agent"\ndisplay_name = "Imaging agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify(imagingArgv)} }\n[paste]\nimage = "acp"\n`,
     } });
   const { page, start } = stack;
   page.setDefaultTimeout(15000);
@@ -177,6 +192,53 @@ try {
   await page.getByRole('menuitem').first().waitFor({ timeout: 10000 }).catch(() => {});
   check(await page.getByRole('menuitem', { name: words('image-send-one') }).count() === 0, "I7 a Shell's ⋯ has no Send an image");
   await page.keyboard.press('Escape');
+
+  // I8 (step 2b): a chat agent's composer sends the image with the message, as an ACP image block.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const chatId = stack.run(['agent', 'start', 'imaging-agent', '--cwd', stack.proj]).match(/agent-\d+/)?.[0];
+  await page.evaluate((id) => { window.location.hash = `#/agent/laptop%2F${id}`; }, chatId);
+  await page.waitForSelector('form textarea', { timeout: 30000 });
+  const addImages = page.locator('[data-composer-image-add]');
+  const offeredChat = await addImages.waitFor({ timeout: 15000 }).then(() => true, () => false);
+  check(offeredChat && (await addImages.getAttribute('aria-label')) === words('image-add-label').replace('{ $count }', '6'), `I8 the chat composer offers "${words('image-add')}"`);
+  const [chatChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), addImages.click()]);
+  await chatChooser.setFiles({ name: 'screen.gif', mimeType: 'image/gif', buffer: GIF });
+  const staged = await page.locator('[data-composer-image]').waitFor({ timeout: 10000 }).then(() => true, () => false);
+  check(staged && (await page.locator('[data-composer-image]').count()) === 1, 'I8 the picked image waits in the composer (a name tile: no browser draws these bytes)');
+  for (let i = 0; i < 5; i++) {
+    await page.fill('form textarea', 'image-check');
+    await page.waitForTimeout(300);
+    if ((await page.inputValue('form textarea')) === 'image-check') break;
+  }
+  if (shots) {
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.screenshot({ path: join(shots, `image-paste-e2e-composer-${theme}.png`) });
+    }
+  }
+  await page.click('[data-send]');
+  const answered = await page.waitForFunction(() => /image-(ok|missing)/.test(document.querySelector('[role=log]')?.textContent ?? ''), null, { timeout: 20000 })
+    .then(() => page.evaluate(() => (document.querySelector('[role=log]')?.textContent ?? '').match(/image-(ok|missing)/)?.[0]), () => undefined);
+  check(answered === 'image-ok', `I8 the agent got the image as an image block with the message (${answered ?? 'no answer'})`);
+  check((await page.locator('[data-composer-image]').count()) === 0, 'I8 and the thumbnail went with it');
+  // On a phone the same composer (drawn again at that width): an image waits there too, and its remove button takes it away.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForSelector('[data-composer-image-add]', { timeout: 15000 });
+  const [phoneChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click('[data-composer-image-add]')]);
+  await phoneChooser.setFiles({ name: 'screen.gif', mimeType: 'image/gif', buffer: GIF });
+  await page.locator('[data-composer-image]').waitFor({ timeout: 10000 });
+  await page.fill('form textarea', 'what is in it?');
+  if (shots) {
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.screenshot({ path: join(shots, `image-paste-e2e-composer-phone-${theme}.png`) });
+    }
+  }
+  const removeBox = await page.locator('[data-composer-image-remove]').boundingBox();
+  await page.click('[data-composer-image-remove]');
+  check((await page.locator('[data-composer-image]').count()) === 0 && (removeBox?.width ?? 0) > 0, 'I8 on a phone, an image waits and its remove button takes it away');
   check(stack.errors.length === 0, `no page errors${stack.errors.length ? `: ${stack.errors[0]}` : ''}`);
 } catch (e) {
   check(false, e.message);

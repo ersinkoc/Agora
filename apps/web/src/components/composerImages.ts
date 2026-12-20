@@ -1,0 +1,163 @@
+// ADR-0199 step 2b (t-11708, docs/ux/image-paste.md section 5): the images a chat composer holds before they are sent, and sending them.
+//
+// Picked, pasted or dropped images are checked and shrunk at once (net/attachImage.ts, loaded only when the first image comes), and wait in
+// the composer as thumbnails. Send uploads each one to the agent's machine (`agent.attach`), then sends the message naming them
+// (`agentPrompt.attachmentIds`). The bytes stay until the message went: a message that was refused keeps its images, and sending again uses
+// the ids already uploaded (the node takes an id back when the message did not reach the agent), or uploads once more when the node no
+// longer knows them (`attach.unknown`: the agent restarted). A message is never sent without the images it was meant to carry.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AttachRefusal, AttachTarget, ImageType } from '../net/attachImage';
+import type { PromptResult } from './chatActions';
+
+/** At most this many images go with one message (ADR-0199; the node's `PER_MESSAGE`). */
+export const COMPOSER_MAX_IMAGES = 6;
+/** The thumbnail's side in CSS pixels; drawn at twice that for sharp screens. */
+const THUMB_PX = 56;
+
+export interface ComposerImage {
+  key: number;
+  /** The file's own name (the person's text, shown as the thumbnail's title), or empty for a pasted image. */
+  name: string;
+  bytes: Uint8Array;
+  type: ImageType;
+  /** A small `data:` picture of it, or undefined when the browser could not draw it (a name tile is shown). */
+  thumb?: string;
+  /** The id it was uploaded under, and to which agent (`node/agentId`), once uploaded. */
+  sent?: { to: string; id: Uint8Array };
+}
+
+/** Why images were not added or not sent, in the image words of docs/ux/image-paste.md section 3, or that the owner's OK is needed first. */
+export type ComposerImagesNote = AttachRefusal | 'grant';
+const NOTE_KEY: Record<ComposerImagesNote, string> = {
+  grant: 'image-grant-send-again',
+  type: 'image-refused-type',
+  'too-large': 'image-refused-too-large',
+  'too-many': 'image-refused-too-many',
+  'agent-full': 'image-refused-agent-full',
+  other: 'image-refused-other',
+};
+export const composerNoteKey = (n: ComposerImagesNote): string => NOTE_KEY[n];
+
+/** What sending ended in: the message's own result, or a note about its images (then nothing was sent). */
+export type ShipResult = { result: boolean | PromptResult } | { note: ComposerImagesNote };
+
+const load = () => import('../net/attachImage');
+
+async function thumbOf(bytes: Uint8Array, type: ImageType): Promise<string | undefined> {
+  if (typeof createImageBitmap !== 'function') return undefined;
+  const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type })).catch(() => undefined);
+  if (!bitmap) return undefined;
+  try {
+    const side = THUMB_PX * 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = side;
+    canvas.height = side;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+    // Cover: the middle square of the picture.
+    const s = Math.min(bitmap.width, bitmap.height);
+    ctx.drawImage(bitmap, (bitmap.width - s) / 2, (bitmap.height - s) / 2, s, s, 0, 0, side, side);
+    return canvas.toDataURL('image/jpeg', 0.8);
+  } catch {
+    return undefined;
+  } finally {
+    bitmap.close();
+  }
+}
+
+const targetKey = (t: AttachTarget) => `${t.node}/${t.agentId}`;
+const codeOf = (r: boolean | PromptResult) => (typeof r === 'object' && !r.ok ? r.code : undefined);
+
+/** The composer's images for one agent: they are dropped when the composer shows another agent. */
+export function useComposerImages(agentKey: string) {
+  const [images, setImages] = useState<readonly ComposerImage[]>([]);
+  const [note, setNote] = useState<ComposerImagesNote | undefined>(undefined);
+  const now = useRef(images);
+  now.current = images;
+  const seq = useRef(0);
+  const gen = useRef(0);
+  useEffect(() => {
+    gen.current++;
+    setImages([]);
+    setNote(undefined);
+  }, [agentKey]);
+
+  /** Checks and adds images, up to [`COMPOSER_MAX_IMAGES`] in all; a file refused says why and the others are still added. */
+  const add = useCallback(async (files: readonly Blob[]) => {
+    if (files.length === 0) return;
+    const mine = gen.current;
+    const { prepareImage } = await load();
+    let refused: ComposerImagesNote | undefined;
+    for (const file of files) {
+      if (gen.current !== mine) return;
+      if (now.current.length >= COMPOSER_MAX_IMAGES) { refused = 'too-many'; break; }
+      const ready = await prepareImage(file);
+      if (gen.current !== mine) return;
+      if ('refused' in ready) { refused ??= ready.refused; continue; }
+      const thumb = await thumbOf(ready.bytes, ready.type);
+      if (gen.current !== mine) return;
+      if (now.current.length >= COMPOSER_MAX_IMAGES) { refused = 'too-many'; break; }
+      const image: ComposerImage = { key: ++seq.current, name: file instanceof File ? file.name : '', bytes: ready.bytes, type: ready.type, ...(thumb ? { thumb } : {}) };
+      now.current = [...now.current, image];
+      setImages(now.current);
+    }
+    setNote(refused);
+  }, []);
+
+  const remove = useCallback((key: number) => {
+    now.current = now.current.filter((i) => i.key !== key);
+    setImages(now.current);
+    setNote(undefined);
+  }, []);
+
+  /**
+   * Uploads `list` to `target` (those not uploaded there yet) and sends the message with their ids through `prompt`. On success the sent
+   * images leave the composer (one added meanwhile stays). A message the node refused because it no longer knows an id is sent once more
+   * with the images uploaded again. Upload refusals and the owner's OK come back as a note, with nothing sent.
+   */
+  const ship = useCallback(async (target: AttachTarget, list: readonly ComposerImage[], prompt: (ids: readonly Uint8Array[]) => Promise<boolean | PromptResult>): Promise<ShipResult> => {
+    const { uploadImage, attachmentId } = await load();
+    const to = targetKey(target);
+    const mine = gen.current;
+    setNote(undefined);
+    const upload = async (fresh: boolean): Promise<Uint8Array[] | ComposerImagesNote> => {
+      const ids: Uint8Array[] = [];
+      for (const image of list) {
+        if (!fresh && image.sent?.to === to) { ids.push(image.sent.id); continue; }
+        const id = attachmentId();
+        const r = await uploadImage(target, image.bytes, image.type, id);
+        if ('grant' in r) return 'grant';
+        if ('refused' in r) return r.refused;
+        image.sent = { to, id };
+        ids.push(id);
+      }
+      return ids;
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ids = await upload(attempt > 0);
+      if (!Array.isArray(ids)) { if (gen.current === mine) setNote(ids); return { note: ids }; }
+      const result = await prompt(ids);
+      const code = codeOf(result);
+      if (code === 'attach.unknown' && attempt === 0) continue;
+      // The machine wants the owner's OK for the message: the question opens on its own and does not send it (net/useGrantFlow.ts), so
+      // the composer keeps it and says to send it again.
+      if (code === 'approval.grant_required') { if (gen.current === mine) setNote('grant'); return { note: 'grant' }; }
+      if (code?.startsWith('attach.')) {
+        const { refusalOf } = await load();
+        const refused = refusalOf(code);
+        if (gen.current === mine) setNote(refused);
+        return { note: refused };
+      }
+      if ((typeof result === 'boolean' ? result : result.ok) && gen.current === mine) {
+        const gone = new Set(list.map((i) => i.key));
+        now.current = now.current.filter((i) => !gone.has(i.key));
+        setImages(now.current);
+      }
+      return { result };
+    }
+    if (gen.current === mine) setNote('other');
+    return { note: 'other' };
+  }, []);
+
+  return { images, note, add, remove, ship, clearNote: useCallback(() => setNote(undefined), []) };
+}

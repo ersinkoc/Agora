@@ -1,6 +1,6 @@
 import { NoticeWords } from './NoticeWords';
 import { registerClipboardTarget } from '../net/clipboardTarget';
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { machineKey, type AgentTileModel, type SessionModel } from '../model';
@@ -33,6 +33,9 @@ import { EarlierChat } from './EarlierChat';
 import { useLinkHint } from './LinkHint';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
 import { isolated } from './pairChoice';
+import { ComposerImagesContext } from '../terminal/paneImages';
+import { COMPOSER_MAX_IMAGES, composerNoteKey, useComposerImages } from './composerImages';
+import { ComposerImageRow } from './ComposerImageRow';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
 const NO_SESSION: SessionModel = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0 };
@@ -191,6 +194,13 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   textNow.current = text;
   const sendGen = useRef(0);
   const busyRef = useRef(false);
+  // ADR-0199 step 2b (docs/ux/image-paste.md section 5): a chat agent whose machine and kind take images gets an image button; picked,
+  // pasted and dropped images wait as thumbnails and go with the next message. A viewer's window and a closed agent get none.
+  const imagesFor = useContext(ComposerImagesContext);
+  const imageTarget = send && !agent.closed ? imagesFor?.(agent) : undefined;
+  const images = useComposerImages(agent.id);
+  const imagePick = useRef<HTMLInputElement>(null);
+  const [imagesSending, setImagesSending] = useState(0);
   // A stop's own count (audit F274): a prompt sent while a stop is on its way does not strand the stop's answer.
   const stopGen = useRef(0);
   const stopBusyRef = useRef(false);
@@ -213,6 +223,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     stopBusyRef.current = false;
     textNow.current = '';
     setBusy(false);
+    setImagesSending(0);
     setSent(undefined);
     setSentMark(0);
     setText('');
@@ -469,13 +480,26 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const gen = ++sendGen.current;
     setBusy(true);
     setSentMark(lines.length ? (lines[lines.length - 1] as ChatLine).id : 0);
+    // The images go with this message: those shown at Send, to the agent shown at Send (one added while it goes waits for the next one).
+    const carried = imageTarget ? images.images : [];
     let r: boolean | PromptResult;
     try {
-      r = await send(agent, body);
+      if (imageTarget && carried.length > 0) {
+        setImagesSending(carried.length);
+        const shipped = await images.ship(imageTarget, carried, (ids) => send(agent, body, ids));
+        if (sendGen.current !== gen) return;
+        setImagesSending(0);
+        // Nothing was sent: the images' note says why, and the message and its images stay.
+        if ('note' in shipped) { busyRef.current = false; setBusy(false); setSent(undefined); return; }
+        r = shipped.result;
+      } else {
+        r = await send(agent, body);
+      }
     } catch {
       if (sendGen.current !== gen) return;
       busyRef.current = false;
       setBusy(false);
+      setImagesSending(0);
       setSent(promptFailure(undefined));
       setSentSeq((n) => n + 1);
       return;
@@ -662,7 +686,12 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           )}
         </div>
       )}
-      <form ref={form} className="relative mx-auto flex w-full max-w-240 flex-none flex-col gap-2 rounded-l border border-line bg-surface-1 p-2.5 shadow-card transition-colors focus-within:border-accent" onSubmit={(e) => { e.preventDefault(); void go(); }}>
+      <form ref={form} className="relative mx-auto flex w-full max-w-240 flex-none flex-col gap-2 rounded-l border border-line bg-surface-1 p-2.5 shadow-card transition-colors focus-within:border-accent" onSubmit={(e) => { e.preventDefault(); void go(); }}
+        {...(imageTarget ? {
+          // Files dropped on the composer (in a browser; the desktop app's own drop puts paths in the box, net/desktopDrop.ts) wait as images.
+          onDragOver: (e: ReactDragEvent) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); },
+          onDrop: (e: ReactDragEvent) => { if (e.dataTransfer.files.length === 0) return; e.preventDefault(); void images.add([...e.dataTransfer.files]); field.current?.focus(); },
+        } : {})}>
         {menuOpen && (
           <ul id="slash-menu" role="listbox" aria-label={t('slash-menu')} className="absolute start-0 end-0 bottom-full z-20 m-0 mb-1.5 grid max-h-64 list-none gap-px overflow-y-auto rounded-m border border-line bg-surface-1 p-1 shadow-card">
             {matches.map((c, i) => (
@@ -701,8 +730,18 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           </div>
         )}
         {send && agent.closed && <p className="m-0 px-1 text-sm text-muted" data-closed-line>{t('prompt-closed')}</p>}
+        {imageTarget && <ComposerImageRow images={images.images} onRemove={(key) => { images.remove(key); field.current?.focus(); }} />}
+        {imageTarget && <input ref={imagePick} type="file" hidden multiple accept="image/png,image/jpeg,image/gif,image/webp" data-composer-image-pick
+          onChange={(e) => { const picked = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; void images.add(picked); }} />}
         {boxShown && <textarea ref={field} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setSlashOff(false); setSlashAt(0); }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onPaste={imageTarget ? (e) => {
+            // A pasted image waits with the message; text pasted with it is still pasted.
+            const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+            if (files.length === 0) return;
+            if (!e.clipboardData.getData('text/plain')) e.preventDefault();
+            void images.add(files);
+          } : undefined}
           onFocus={() => { if (fromPlugin) setPluginArmed(true); }} onPointerDown={() => { if (fromPlugin) setPluginArmed(true); }} onScroll={readToEnd}
           aria-label={t('prompt-label')} aria-describedby={agent.closed ? undefined : hintId} placeholder={t(commands.length > 0 ? 'prompt-placeholder-commands' : 'prompt-label')} rows={expanded ? 12 : rowCount}
           {...(commands.length > 0 ? { role: 'combobox' as const, 'aria-autocomplete': 'list' as const, 'aria-haspopup': 'listbox' as const, 'aria-expanded': menuOpen, 'aria-controls': menuOpen ? 'slash-menu' : undefined, 'aria-activedescendant': menuOpen ? `slash-opt-${at}` : undefined } : {})}
@@ -717,6 +756,12 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
               if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); take(at); return; }
               if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSlashOff(true); return; }
             }
+            // Backspace at the very start of the box takes the last image back, as with chips.
+            if (e.key === 'Backspace' && images.images.length > 0 && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0 && !composing) {
+              e.preventDefault();
+              images.remove((images.images[images.images.length - 1] as { key: number }).key);
+              return;
+            }
             // Enter sends, Shift+Enter starts a new line; a key that only confirms an input method's candidate is not a send (Safari too).
             if (e.key === 'Enter' && !e.shiftKey && !composing) e.preventDefault();
             if (sendsOnEnter({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, Date.now() - composedAt.current)) void go();
@@ -727,6 +772,10 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             title={t('prompt-expand')} aria-label={t('prompt-expand')} onClick={() => { setExpanded(!expanded); if (!fromPlugin) field.current?.focus(); }}>
             <Icon name={expanded ? 'restore' : 'maximize'} className="size-4" />
           </button>}
+          {imageTarget && <button type="button" className="ide-iconbtn pointer-coarse:size-11" title={t('image-add')} aria-label={t('image-add-label', { count: COMPOSER_MAX_IMAGES })}
+            onClick={() => imagePick.current?.click()} data-composer-image-add>
+            <Icon name="image" className="size-4" />
+          </button>}
           {expanded && <span className="text-xs text-muted tabular-nums">{t('prompt-length', { count: text.length })}</span>}
           {agent.session && <SessionBar key={agent.id} part="controls" compact={narrow} agentKey={agent.id} session={agent.session} disabled={agent.closed} choose={choose} setConfig={actions.setConfig} approvals={actions.approvals} launchedFree={agent.skipsPermissions} />}
           {/* With a session the bar draws the sign beside Mode (`launchedFree`); without one it leads the row. */}
@@ -734,6 +783,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           <AsksLessChip agent={agent} />
           <span className="flex-1" />
           {dropNote && <span role="status" className="text-xs text-ink" data-drop-note="">{t(dropNoteKey(dropNote))}</span>}
+          {imageTarget && (imagesSending > 0
+            ? <span role="status" className="text-xs text-muted" data-composer-images-note>{t('image-sending-count', { count: imagesSending })}</span>
+            : images.note ? <span role="status" className="text-xs text-danger" data-composer-images-note>{t(composerNoteKey(images.note))}</span>
+            : images.images.length > 0 && !text.trim() ? <span className="text-xs text-muted" data-composer-images-note>{t('image-needs-words')}</span>
+            : null)}
           {sentText && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentText}</span>}
           {stopFailed && <span role="status" className="text-xs text-danger">{t(stopFailed)}</span>}
           {/* `data-prompt-hint`: a short agent pane leaves the hint out (app.css, the `agent-body` container), so its chat keeps room. */}

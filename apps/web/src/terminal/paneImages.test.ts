@@ -1,6 +1,6 @@
 // ADR-0199 (t-11708): which agent panes take a pasted or dropped image, and where it goes.
 import { describe, expect, it, vi } from 'vitest';
-import { AGENT_ATTACH_CAPABILITY, paneImagesFor, safePrefix, type PaneMachine } from './paneImages';
+import { AGENT_ATTACH_CAPABILITY, composerImagesFor, paneImagesFor, safePrefix, type PaneMachine } from './paneImages';
 import type { AgentTileModel } from '../model';
 
 const agent = (over: Partial<AgentTileModel> = {}) => ({ id: 'n1/agent-7', name: 'claude · mint', kind: 'claude-code', machine: 'laptop', machineId: 'n1', ...over }) as AgentTileModel;
@@ -61,5 +61,33 @@ describe('paneImagesFor', () => {
   it("never types a path into a Shell's pane, even one an agent runs inside, whatever the hub says of `shell` (rule c)", () => {
     expect(paneImagesFor(agent({ kind: 'shell' }), machines(), send, granted, paste())).toBeUndefined();
     expect(paneImagesFor(agent({ kind: 'claude-code', hostKind: 'shell' } as Partial<AgentTileModel>), machines(), send, granted, paste())).toBeUndefined();
+  });
+});
+
+// ADR-0199 step 2b: which chat composers take images.
+describe('composerImagesFor', () => {
+  const chat = (over: Partial<AgentTileModel> = {}) => agent({ terminal: false, kind: 'gemini-acp', ...over });
+  it("sends a chat agent's images to its machine when its kind says acp", () => {
+    expect(composerImagesFor(chat(), machines(), send, paste())).toEqual({ node: 'n1', agentId: 'agent-7', send, machine: 'laptop' });
+    // The grant question's chat-agent set is keyed by the hub-wide id: the upload's node and id name the same agent (agent-249's N1).
+    const t = composerImagesFor(chat(), machines(), send, paste());
+    expect(`${t?.node}/${t?.agentId}`).toBe(chat().id);
+  });
+  it('offers none for a terminal agent, a path or none kind, an unlisted kind, a Shell, or a closed agent', () => {
+    expect(composerImagesFor(agent(), machines(), send, paste())).toBeUndefined();
+    expect(composerImagesFor(chat({ kind: 'claude-code' }), machines(), send, paste())).toBeUndefined();
+    expect(composerImagesFor(chat({ kind: 'wrongstack' }), machines(), send, paste())).toBeUndefined();
+    expect(composerImagesFor(chat({ kind: 'old' }), machines(), send, paste())).toBeUndefined();
+    expect(composerImagesFor(chat({ kind: 'unlisted' }), machines(), send, paste())).toBeUndefined();
+    expect(composerImagesFor(chat({ kind: 'shell' }), machines(), send, paste({ shell: { image: 'acp', prefix: '' } }))).toBeUndefined();
+    expect(composerImagesFor(chat({ closed: true } as Partial<AgentTileModel>), machines(), send, paste())).toBeUndefined();
+  });
+  it('offers none on a machine without agent.attach.v1, away or unknown (never attachment ids a node would ignore)', () => {
+    expect(composerImagesFor(chat(), machines({ capabilities: ['agent.restart.v1'] }), send, paste())).toBeUndefined();
+    expect(composerImagesFor(chat(), machines({ online: false }), send, paste())).toBeUndefined();
+    expect(composerImagesFor(chat({ machineId: 'n2' }), machines(), send, paste())).toBeUndefined();
+  });
+  it("goes by the kind the agent runs in (hostKind) when it has one", () => {
+    expect(composerImagesFor(chat({ kind: 'claude-code', hostKind: 'gemini-acp' } as Partial<AgentTileModel>), machines(), send, paste())).toBeDefined();
   });
 });

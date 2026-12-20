@@ -1516,6 +1516,21 @@ image-refused-too-large = Bu görsel gönderilemeyecek kadar büyük (en çok 8 
 image-refused-too-many = Bir iletide en çok 6 görsel.
 image-refused-agent-full = Bu ajan alabileceği kadar görsel tutuyor. Ajan bitince silinir.
 image-refused-other = Görsel gönderilemedi. Yeniden deneyin.
+# ADR-0199 step 2b (t-11708): images in a chat agent's composer, sent with the next message.
+image-add = Görsel ekle
+image-add-label = Görsel ekle (en çok { $count })
+image-row = { $count ->
+    [one] Gönderilecek 1 görsel
+   *[other] Gönderilecek { $count } görsel
+}
+image-alt = Görsel { $n }
+image-remove = Görseli kaldır: { $n }
+image-sending-count = { $count ->
+    [one] Görsel gönderiliyor…
+   *[other] { $count } görsel gönderiliyor…
+}
+image-needs-words = Görsellerle birlikte gönderilecek bir ileti yazın.
+image-grant-send-again = Sorudan izin verin, sonra yeniden gönderin.
 terminal-find = Terminalde bul
 terminal-find-next = Sonraki eşleşme
 terminal-find-previous = Önceki eşleşme

@@ -2036,3 +2036,20 @@ body:has([data-safe-mode='bar']) [data-safe-mode='float'] { display: none; }
   --buttons-surface: var(--surface-2); --buttons-text: var(--text); --buttons-line: var(--border);
   --code-blocks-surface: var(--surface-1); --code-blocks-text: var(--text); --code-blocks-line: var(--border);
 }
+
+/* ADR-0199 step 2b (docs/ux/image-paste.md section 5): the images a chat composer will send, one row of 56 px squares above its text box,
+   each with a round remove button on its top corner. The row scrolls sideways when it is wider than the composer; its padding leaves room
+   for the buttons that stand out over the squares' edges. On a touch screen each remove button's hit area is a finger wide (--tap). */
+.composer-images { display: flex; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-2) 0 var(--space-1); list-style: none; overflow-x: auto; overscroll-behavior-x: contain; }
+.composer-images__item { position: relative; flex: none; inline-size: 3.5rem; block-size: 3.5rem; }
+.composer-images__thumb { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-2); }
+.composer-images__name { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); inline-size: 100%; block-size: 100%;
+  padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-12); text-align: center; }
+.composer-images__name > .truncate { max-inline-size: 100%; }
+.composer-images__remove { position: absolute; inset-block-start: -0.375rem; inset-inline-end: -0.375rem; display: grid; place-items: center; inline-size: 1.25rem; block-size: 1.25rem;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface-1); color: var(--text); box-shadow: var(--shadow); }
+.composer-images__remove:hover { background: var(--surface-2); }
+.composer-images__remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (pointer: coarse) {
+  .composer-images__remove::before { content: ''; position: absolute; inset: calc((var(--tap) - 1.25rem) / -2); }
+}

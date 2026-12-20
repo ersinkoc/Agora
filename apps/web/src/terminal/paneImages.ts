@@ -67,6 +67,33 @@ export function paneImagesFor(agent: AgentTileModel, machines: ReadonlyMap<strin
   };
 }
 
+/** Where a chat composer's images go (ADR-0199 step 2b): the agent's machine, and its name for the words. */
+export interface ComposerImages extends AttachTarget {
+  machine: string;
+}
+export type ComposerImagesLookup = (agent: AgentTileModel) => ComposerImages | undefined;
+/** The window's lookup for chat composers; undefined (no window, a demo, a viewer) means no composer offers images. */
+export const ComposerImagesContext = createContext<ComposerImagesLookup | undefined>(undefined);
+
+/**
+ * Which chat composers take images (docs/ux/image-paste.md section 2): a chat agent's (no terminal) on a machine that is online and offers
+ * `agent.attach.v1`, whose own kind says `acp` in the machine's `agent.kinds` answer. Never a Shell or a closed agent; a kind that says
+ * `path`, `none`, nothing or is not listed gets no button (a path kind's images go through its terminal pane). The node sends the images
+ * to the agent as image blocks, or as paths in the text when the agent did not say it takes images (internal to the node).
+ */
+export function composerImagesFor(agent: AgentTileModel, machines: ReadonlyMap<string, PaneMachine>, send: AttachTarget['send'],
+  pasteOf: (node: string, kind: string) => { image: string; prefix: string } | undefined): ComposerImages | undefined {
+  if (agent.terminal !== false || agent.closed) return undefined;
+  const own = agent.hostKind || agent.kind || '';
+  if (!own || own === 'shell') return undefined;
+  const node = machineKey(agent);
+  const m = machines.get(node);
+  if (!m || !m.online || !m.capabilities?.includes(AGENT_ATTACH_CAPABILITY)) return undefined;
+  if (pasteOf(node, own)?.image !== 'acp') return undefined;
+  const slash = agent.id.indexOf('/');
+  return { node, agentId: slash >= 0 ? agent.id.slice(slash + 1) : agent.id, send, machine: m.name || agent.machine };
+}
+
 // ADR-0199 step 2 (t-11708): images picked outside the pane (the phone's Send an image) go to the pane that shows that agent's terminal,
 // which sends them as a paste does: the same note, the same wait for the typing OK, the same typed path.
 const picked = new EventTarget();

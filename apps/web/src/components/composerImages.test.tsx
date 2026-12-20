@@ -1,0 +1,211 @@
+// @vitest-environment jsdom
+// ADR-0199 step 2b (t-11708, docs/ux/image-paste.md section 5): images in a chat agent's composer go with the next message.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { ChatSource } from '../net/chat';
+import { ComposerImagesContext, type ComposerImages } from '../terminal/paneImages';
+import { PromptBox } from './PromptBox';
+import type { PromptResult } from './chatActions';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+const agent = (over: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: 'n1/agent-4', name: 'gemini · teal', accent: '#fff', machine: 'laptop', workspace: '/w', state: 'idle', preview: '', terminal: false, ...over });
+const source: ChatSource = { connect(on) { on([], true); return { close() {} }; } };
+const GIF = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0, 0, 0]);
+const gif = (name: string) => new File([GIF], name, { type: 'image/gif' });
+const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });
+
+// The machine: every chunk is the whole image, answered with the file it became.
+function machine(fail?: () => unknown) {
+  const send = vi.fn(async (_node: string, body: { agentAttach?: { attachmentId: Uint8Array } }) => {
+    const f = fail?.();
+    if (f) throw f;
+    return { agentAttach: { attachmentId: body.agentAttach?.attachmentId, complete: true, path: '/data/attachments/agent-4/x.gif', name: 'x.gif' } };
+  });
+  const target: ComposerImages = { node: 'n1', agentId: 'agent-4', machine: 'laptop', send: send as unknown as ComposerImages['send'] };
+  return { send, target };
+}
+
+function show(target: ComposerImages | undefined, prompt: (a: AgentTileModel, text: string, ids?: readonly Uint8Array[]) => Promise<boolean | PromptResult>, a = agent()) {
+  act(() => root.render(<ComposerImagesContext.Provider value={() => target}><PromptBox agent={a} source={source} send={prompt} /></ComposerImagesContext.Provider>));
+}
+const box = () => host.querySelector('textarea') as HTMLTextAreaElement;
+const type = (v: string) => act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box(), v); box().dispatchEvent(new Event('input', { bubbles: true })); });
+async function pick(...files: File[]) {
+  const input = host.querySelector<HTMLInputElement>('[data-composer-image-pick]') as HTMLInputElement;
+  Object.defineProperty(input, 'files', { configurable: true, value: files });
+  act(() => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  await settle();
+}
+const thumbs = () => host.querySelectorAll('[data-composer-image]').length;
+const note = () => host.querySelector('[data-composer-images-note]')?.textContent ?? '';
+async function submit() { act(() => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); }); await settle(); }
+
+describe("a chat composer's images", () => {
+  it('offers an image button only where the window has a target for the agent', () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    const add = host.querySelector('[data-composer-image-add]');
+    expect(add?.getAttribute('aria-label')).toBe('Add images (up to 6)');
+    const input = host.querySelector<HTMLInputElement>('[data-composer-image-pick]');
+    expect(input?.accept).toBe('image/png,image/jpeg,image/gif,image/webp');
+    expect(input?.multiple).toBe(true);
+    show(undefined, vi.fn());
+    expect(host.querySelector('[data-composer-image-add]')).toBeNull();
+    // A viewer's window (no send) and a closed agent: none, whatever the lookup says.
+    act(() => root.render(<ComposerImagesContext.Provider value={() => target}><PromptBox agent={agent()} source={source} /></ComposerImagesContext.Provider>));
+    expect(host.querySelector('[data-composer-image-add]')).toBeNull();
+    show(target, vi.fn(), agent({ closed: true } as Partial<AgentTileModel>));
+    expect(host.querySelector('[data-composer-image-add]')).toBeNull();
+  });
+
+  it('uploads each image, sends the message naming them, and then lets them go', async () => {
+    const { send, target } = machine();
+    const prompt = vi.fn(async () => ({ ok: true }));
+    show(target, prompt);
+    await pick(gif('a.gif'), gif('b.gif'));
+    expect(thumbs()).toBe(2);
+    expect(host.querySelector('[data-composer-image]')?.getAttribute('title')).toBe('a.gif');
+    // Images alone are not a message: Send waits for words, and says so.
+    expect(note()).toBe('Add a message to send with the images.');
+    expect((host.querySelector('[data-send]') as HTMLButtonElement).disabled).toBe(true);
+    type('what is in these?');
+    await submit();
+    expect(send).toHaveBeenCalledTimes(2);
+    const ids = send.mock.calls.map((c) => (c[1] as { agentAttach: { attachmentId: Uint8Array; agentId: string } }).agentAttach);
+    expect(ids.every((x) => x.agentId === 'agent-4' && x.attachmentId.length === 16)).toBe(true);
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1/agent-4' }), 'what is in these?', ids.map((x) => x.attachmentId));
+    expect(thumbs()).toBe(0);
+  });
+
+  it('keeps the message and its images when it was refused, and sends the same ids again', async () => {
+    const { send, target } = machine();
+    const prompt = vi.fn<(a: AgentTileModel, text: string, ids?: readonly Uint8Array[]) => Promise<PromptResult>>(async () => ({ ok: false, code: 'agent.queue_full' }));
+    show(target, prompt);
+    await pick(gif('a.gif'));
+    type('look');
+    await submit();
+    expect(thumbs()).toBe(1);
+    expect(box().value).toBe('look');
+    prompt.mockResolvedValueOnce({ ok: true });
+    await submit();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(prompt.mock.calls[1]?.[2]).toEqual(prompt.mock.calls[0]?.[2]);
+    expect(thumbs()).toBe(0);
+  });
+
+  it('uploads once more when the machine no longer knows the ids (the agent restarted)', async () => {
+    const { send, target } = machine();
+    const prompt = vi.fn<(a: AgentTileModel, text: string, ids?: readonly Uint8Array[]) => Promise<PromptResult>>(async () => ({ ok: true }));
+    prompt.mockResolvedValueOnce({ ok: false, code: 'attach.unknown' });
+    show(target, prompt);
+    await pick(gif('a.gif'));
+    type('look');
+    await submit();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(prompt.mock.calls[1]?.[2]).not.toEqual(prompt.mock.calls[0]?.[2]);
+    expect(thumbs()).toBe(0);
+  });
+
+  it("never sends the message without its images: an upload the owner must allow first, or one refused, says so and sends nothing", async () => {
+    let refusal: unknown = { code: 'approval.grant_required' };
+    const { target } = machine(() => refusal);
+    const prompt = vi.fn(async () => ({ ok: true }));
+    show(target, prompt);
+    await pick(gif('a.gif'));
+    type('look');
+    await submit();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(note()).toBe('Allow it in the question, then send again.');
+    expect(thumbs()).toBe(1);
+    refusal = { code: 'attach.too_many', params: { limit: '6' } };
+    await submit();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(note()).toBe('Up to 6 images per message.');
+    refusal = undefined;
+    await submit();
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(thumbs()).toBe(0);
+  });
+
+  it("keeps the message when the machine wants the owner's OK for it, and says to send it again (the question never sends it)", async () => {
+    const { send, target } = machine();
+    const prompt = vi.fn<(a: AgentTileModel, text: string, ids?: readonly Uint8Array[]) => Promise<PromptResult>>(async () => ({ ok: false, code: 'approval.grant_required' }));
+    show(target, prompt);
+    await pick(gif('a.gif'));
+    type('look');
+    await submit();
+    expect(note()).toBe('Allow it in the question, then send again.');
+    expect(thumbs()).toBe(1);
+    expect(box().value).toBe('look');
+    prompt.mockResolvedValueOnce({ ok: true });
+    await submit();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(thumbs()).toBe(0);
+  });
+
+  it('refuses what is no image, and more than six, in words; the rest are kept', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    await pick(new File([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])], 'notes.txt', { type: 'text/plain' }), gif('a.gif'));
+    expect(thumbs()).toBe(1);
+    expect(note()).toBe('Only PNG, JPEG, GIF and WebP images can be sent.');
+    await pick(...Array.from({ length: 6 }, (_, i) => gif(`${i}.gif`)));
+    expect(thumbs()).toBe(6);
+    expect(note()).toBe('Up to 6 images per message.');
+  });
+
+  it('removes an image with its button, or the last one with Backspace at the start of the box', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    await pick(gif('a.gif'), gif('b.gif'), gif('c.gif'));
+    expect(host.querySelector('[data-composer-image-remove]')?.getAttribute('aria-label')).toBe('Remove image 1');
+    act(() => { (host.querySelector('[data-composer-image-remove]') as HTMLButtonElement).click(); });
+    expect(thumbs()).toBe(2);
+    expect(host.querySelector('[data-composer-image]')?.getAttribute('title')).toBe('b.gif');
+    box().setSelectionRange(0, 0);
+    act(() => { box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })); });
+    expect(thumbs()).toBe(1);
+    expect(host.querySelector('[data-composer-image]')?.getAttribute('title')).toBe('b.gif');
+  });
+
+  it('takes a pasted image, and still pastes the text that came with it', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    const paste = (files: File[], text: string) => {
+      const e = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
+      e.clipboardData = { files, getData: (k: string) => (k === 'text/plain' ? text : '') };
+      act(() => { box().dispatchEvent(e); });
+      return e;
+    };
+    expect(paste([gif('shot.gif')], '').defaultPrevented).toBe(true);
+    await settle();
+    expect(thumbs()).toBe(1);
+    expect(paste([gif('shot.gif')], 'caption').defaultPrevented).toBe(false);
+    await settle();
+    expect(thumbs()).toBe(2);
+    expect(paste([], 'just text').defaultPrevented).toBe(false);
+    await settle();
+    expect(thumbs()).toBe(2);
+  });
+
+  it("drops what one agent holds when the composer shows another", async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    await pick(gif('a.gif'));
+    expect(thumbs()).toBe(1);
+    show(target, vi.fn(), agent({ id: 'n1/agent-5' }));
+    await settle();
+    expect(thumbs()).toBe(0);
+  });
+});

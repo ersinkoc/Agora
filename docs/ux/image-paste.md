@@ -97,24 +97,42 @@ so a person learns it at once and not after an upload:
 
 ## 5. The chat composer (PromptBox)
 
-- **Image button:** a round icon button (`image`) left of Send, the same size as the expand button. Its label is **Add images**, with
+As built (step 2b). Offered for a chat agent (no terminal) whose machine offers `agent.attach.v1` and whose own kind says `acp`
+(`composerImagesFor` in `terminal/paneImages.ts`, beside the panes' rule). A path kind's images go through its terminal pane (section 4);
+a Shell, a closed agent and a viewer's window get no button. A window never sets `attachmentIds` for a machine without the capability.
+
+- **Image button:** an icon button (`image`) in the composer's tool row right after Expand, the same size, named **Add images** with
   `aria-label` "Add images (up to 6)". It opens a file input (`accept="image/png,image/jpeg,image/gif,image/webp"`, `multiple`).
-- **Thumbnails** sit in one row above the textarea, inside the composer's frame:
-  - each 56 px square, `object-fit: cover`, `--radius-s`, with a hairline border;
-  - a × in its corner (`aria-label` "Remove image 2", "Görseli kaldır: 2"), and the file's name as its title;
+- **Thumbnails** sit in one row above the text box, inside the composer's frame:
+  - each a 56 px square, `object-fit: cover`, `--radius-s`, with a hairline border, drawn small in a canvas as a `data:` image (the
+    page policy allows `img-src data:`). An image the browser cannot draw (a GIF's bare signature, say) shows its name with an image icon
+    instead; it is still sent;
+  - a round remove button on its top corner ("Remove image 2", "Görseli kaldır: 2"), a finger wide on a touch screen; the file's name is
+    the square's title;
   - the row scrolls sideways beyond its width.
-  The thumbnail is a small `data:` image drawn in a canvas (the page policy allows `img-src data:`; no `blob:` URL is needed).
-- **Paste and drop:** a paste into the textarea with an image adds it, and any text in the same paste is still pasted. A drop on the
-  composer adds images. A dropped non-image keeps today's path insert in the desktop app, and anywhere else says the type line from section 3.
-- **Send:**
-  - The button reads **Sending 2 images…** (busy, not disabled for Stop) while the chunks go. Then `agentPrompt { agentId, text,
-    attachmentIds }` is sent.
-  - A message with only images and no words is allowed.
-  - A refusal from the node keeps the message and its thumbnails in the composer, with the refusal line under them. Nothing is lost.
-- **The queue and the conversation:** a sent message shows its images as the same 56 px thumbnails in its bubble, from the window's own
-  copy. Another window shows "2 images" in words, since the bytes are not sent back.
-- **Keyboard:** each thumbnail's × is in the tab order after the textarea, and Backspace at the textarea's start removes the last
-  thumbnail, as chips do.
+- **Adding:** each image is checked and shrunk as in section 3 the moment it is added (the code is loaded with the first image). A refused
+  file says why under the box (the words of section 3); the others are still added. At most 6 wait at once.
+- **Paste and drop:** a paste into the text box with an image adds it, and any text in the same paste is still pasted. Files dropped on
+  the composer in a browser are added. Inside the desktop app a drop is the app's own (`net/desktopDrop.ts`): on a chat of this
+  machine it still puts the files' paths in the box, as before; images dropped on a chat of another machine are not taken yet.
+- **Send:** images go with words. Send stays off while there are images and no text, and the line under the box says **Add a message to
+  send with the images.** (an images-only message would show as an empty bubble: the node records the text alone). At Send:
+  - the line reads **Sending 2 images…**; each image is uploaded to the agent shown at Send, then `agentPrompt { agentId, text,
+    attachmentIds }` is sent. Images added while it goes wait for the next message;
+  - a refusal of the message keeps the text and the images; sending again uses the same ids (the node takes them back when the message did
+    not reach the agent), and once more uploads them when the node no longer knows them (`attach.unknown`: the agent restarted);
+  - an upload the node refuses says why, and nothing is sent: a message never goes without the images it was meant to carry;
+  - with `signed_commands`, an upload the machine wants the owner's OK for opens the grant question as the agent's **prompt** OK (an
+    `agent.prompt` grant covers the upload and the message, `net/grant.ts`), never "Allow typing"; the line says **Allow it in the
+    question, then send again.** and the images stay. The same holds when the message itself waits for that OK: the question never
+    sends a message that names images (`net/useGrantFlow.ts`), so it goes once, from the composer;
+  - known gap: a message whose answer was lost after the machine took it (a lost reply, or an adapter that took it without answering in
+    time) is still shown as unsent; sending it again uploads its images once more (the old ids are spent) and delivers it a second
+    time, as a text message sent again does today.
+- **The conversation:** the sent message is the node's own entry, its text only. Showing its images in the bubble, and "2 images" in
+  another window, needs the node's entry to name them; that is in `docs/backlog/follow-ups.md`.
+- **Keyboard:** each remove button is in the tab order before the text box, and Backspace at the very start of the box removes the last
+  image, as chips do.
 
 ## 6. Phone
 
@@ -126,7 +144,7 @@ so a person learns it at once and not after an upload:
   `accept` as in section 5 and `multiple`. There is no `capture` attribute, so the system offers the camera and the library both.
 - The picked files go to the terminal shown (`giveImages` in `terminal/paneImages.ts`), which sends them exactly as a paste: the same
   note, the same wait for the typing OK, the quoted path typed at the cursor with no Enter.
-- The conversation uses the composer's own image button (section 5, a later slice).
+- The conversation uses the composer's own image button (section 5).
 - The phone shrinks as the window does. A phone has no Alt+V, and paste stays as today's text paste.
 
 ## 7. Cost and code
@@ -169,9 +187,9 @@ Still open:
     the file exists under the node's attachments folder; a drop does too, a non-image is refused in words, and a text paste is as
     before;
   - a Shell whose manifest says `path` takes no image, and nothing is typed;
-  - with `AGORA_FAKE_ACP_IMAGE=1`, the composer's GIF fixture with "image-check" gets "image-ok";
-  - a 7th image and a renamed SVG are refused in words;
-  - a viewer gets no button.
+  - with `AGORA_FAKE_ACP_IMAGE=1`, the composer's GIF fixture with "image-check" gets "image-ok", and the thumbnail goes (I8);
+  - (unit, `components/composerImages.test.tsx`) a 7th image and a non-image are refused in words, the same ids go again after a refused
+    message and are uploaded again after `attach.unknown`, an upload that needs the owner's OK sends nothing, and a viewer gets no button.
 - **Also:** `reachable.json` rows for the composer's image button and the phone's Send an image; the Docker visual (the composer at rest
   does not move, since the button appears only with the capability); shots of thumbnails in both themes, at 1440 and 390; axe on the
   composer.

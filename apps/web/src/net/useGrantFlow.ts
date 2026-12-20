@@ -22,7 +22,9 @@ export function grantFailureKey(e: unknown): string {
 
 type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
 /** `sign` makes the grant (`signGrant` with this device's key); undefined when the window cannot sign (no hub link, no device key). */
-export interface GrantDeps { command?: Command; sign?: (node: string, ask: GrantAsk) => Promise<agora.v1.GrantCreate.$Properties>; device?: Device }
+export interface GrantDeps { command?: Command; sign?: (node: string, ask: GrantAsk) => Promise<agora.v1.GrantCreate.$Properties>; device?: Device;
+  /** ADR-0199 step 2b: whether `<node>/<agentId>` is a chat agent (an image for it asks the prompt OK, not typing). */
+  chatAgent?: (node: string, agentId: string) => boolean }
 
 export function useGrantFlow(deps: GrantDeps) {
   const [question, setQuestion] = useState<GrantQuestion | undefined>();
@@ -50,13 +52,17 @@ export function useGrantFlow(deps: GrantDeps) {
 
   /** A machine refused a command until the owner allows it: ask, unless another question is open. */
   const request = useCallback((node: string, body: CommandBody) => {
-    const ask = grantFor(body as Record<string, unknown>);
+    const chat = latest.current.chatAgent;
+    const ask = grantFor(body as Record<string, unknown>, chat ? (agentId) => chat(node, agentId) : undefined);
     if (!ask) return;
     if (open.current) { if (isGive(body)) declineGive(node, body); return; }
     open.current = true;
     // Reviewed feedback belongs to the Preview review and receipt UI. A grant lets the person explicitly send a new review.
-    // An image's chunk is not sent again from here (ADR-0199): its pane sends the whole image again once the grant is in.
-    setQuestion({ id: ++seq.current, node, body: body.agentPromptBound || body.agentAttach ? undefined : body, ask, busy: false, failed: false });
+    // An image's chunk is not sent again from here (ADR-0199): its pane sends the whole image again once the grant is in. Nor is a message
+    // that names images (step 2b, agent-249's M1): its composer still holds it and says to send it again, so sending it from here too
+    // would deliver it twice.
+    const held = body.agentPromptBound || body.agentAttach || (body.agentPrompt?.attachmentIds?.length ?? 0) > 0;
+    setQuestion({ id: ++seq.current, node, body: held ? undefined : body, ask, busy: false, failed: false });
   }, []);
 
   /** The owner asks for a grant themself, with no refused command to send again (ADR-0155 Amendment B: Allow typing on a refused carried

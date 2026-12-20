@@ -1583,6 +1583,21 @@ image-refused-too-large = This image is too big to send (up to 8 MB).
 image-refused-too-many = Up to 6 images per message.
 image-refused-agent-full = This agent holds as many images as it can. They are cleared when it ends.
 image-refused-other = The image could not be sent. Try again.
+# ADR-0199 step 2b (t-11708): images in a chat agent's composer, sent with the next message.
+image-add = Add images
+image-add-label = Add images (up to { $count })
+image-row = { $count ->
+    [one] 1 image to send
+   *[other] { $count } images to send
+}
+image-alt = Image { $n }
+image-remove = Remove image { $n }
+image-sending-count = { $count ->
+    [one] Sending the image…
+   *[other] Sending { $count } images…
+}
+image-needs-words = Add a message to send with the images.
+image-grant-send-again = Allow it in the question, then send again.
 terminal-find = Find in terminal
 terminal-find-next = Next match
 terminal-find-previous = Previous match

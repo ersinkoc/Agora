@@ -37,7 +37,7 @@ import { GrantDialog } from './components/GrantDialog';
 import { signGrant, type GrantAsk } from './net/grant';
 import { MachineTypingContext, TypingGrantsContext, TypingOkContext, TypingOwnerContext, type GiveTypingOk, type MachineTypingSeen, type TypingGrants } from './terminal/typingOk';
 import { GrantReads, foldProjectId, grantsChanged, onGrantsChanged, ownLost, sameProject, type LostGrant } from './terminal/typingGrant';
-import { AGENT_ATTACH_CAPABILITY, PaneImagesContext, paneImagesFor, type PaneImagesLookup } from './terminal/paneImages';
+import { AGENT_ATTACH_CAPABILITY, ComposerImagesContext, PaneImagesContext, composerImagesFor, paneImagesFor, type ComposerImagesLookup, type PaneImagesLookup } from './terminal/paneImages';
 import { pasteKinds } from './net/pasteKinds';
 import { forgetSigned, signRecorded, signedAs } from './terminal/signedHere';
 import { TypingRestoreCard } from './terminal/TypingRestoreCard';
@@ -871,7 +871,10 @@ export function App() {
   // signed before it is sent (t-5452, terminal/signedHere.ts), so Extend and the restore card offer again only what this device signed.
   const signHere = useMemo(() => (device ? (node: string, ask: GrantAsk) => signRecorded(node, () => signGrant(device, node, ask, Date.now())) : undefined), [device]);
   // The owner allowed it: sign the grant with this device's key, send it to the machine, then repeat what was refused (net/useGrantFlow.ts).
-  const grants = useGrantFlow({ command: api?.command, device, sign: signHere });
+  // ADR-0199 step 2b: an image for a chat agent asks the prompt OK, not typing (net/grant.ts); the chat agents are known further down.
+  const chatAgents = useRef<ReadonlySet<string>>(new Set());
+  const isChatAgent = useCallback((node: string, agentId: string) => chatAgents.current.has(`${node}/${agentId}`), []);
+  const grants = useGrantFlow({ command: api?.command, device, sign: signHere, chatAgent: isChatAgent });
   // t-3728: the OK a terminal's own bar asks for when its machine refused typing (terminal/TypingBar.tsx): signed and sent here, then
   // the bar types the held keys. The owner's window gives it (an older hub names no role: its one person is the owner, as for
   // forgetting a machine), and since t-3777 a member's too, for an agent in its own projects or one of those projects: the hub lets
@@ -976,6 +979,13 @@ export function App() {
     if (!api || !changes) return undefined;
     const byId = new Map(liveMachines.map((m) => [m.id, m]));
     return (a) => paneImagesFor(a, byId, api.command, onGrantsChanged, pasteKinds.of);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- pasteVersion moves whenever a machine's kinds are read
+  }, [api, changes, liveMachines, pasteVersion]);
+  // ADR-0199 step 2b: which chat composers take images (the same machines and kinds' answer; a viewer's window, with no `changes`, none).
+  const composerImages = useMemo<ComposerImagesLookup | undefined>(() => {
+    if (!api || !changes) return undefined;
+    const byId = new Map(liveMachines.map((m) => [m.id, m]));
+    return (a) => composerImagesFor(a, byId, api.command, pasteKinds.of);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- pasteVersion moves whenever a machine's kinds are read
   }, [api, changes, liveMachines, pasteVersion]);
   const projectGitHub = useMemo(() => (api ? { command: api.command, live: link === 'live', device, machines: liveMachines, owner: ownsMachines(role) } : undefined),
@@ -1242,6 +1252,11 @@ export function App() {
       return name ? plainText(name, 40) : undefined;
     }, (node, kind) => kindOf(node, kind)?.provider, (node, kind) => { const level = kindOf(node, kind)?.level; return level ? runsAs(level) : undefined; });
   }, [hub, live, knownKinds, agentNames, demo]);
+  // Keyed by the hub-wide agent id `<node>/<agent>`, the same string as `machineKey(agent)` + '/' + the node's own id that an upload names
+  // (composerImagesFor). An agent whose kind of view is not known yet counts as a terminal: the question then asks typing, and the machine
+  // still asks the prompt OK for the message itself (agent-249's read: it fails safe).
+  const chatAgentSet = useMemo(() => new Set(agents.filter((a) => a.terminal === false).map((a) => a.id)), [agents]);
+  chatAgents.current = chatAgentSet;
   const everyone = useMemo<EveryoneAccess | undefined>(() => {
     if (!live || !api || !canMessageEveryone(role, link === 'live', hubCapabilities)) return undefined;
     return { fleet: agents, machines: liveMachines, runs: live.agents, history: live.everyone ?? [], post: everyonePost(api.command) };
@@ -1515,10 +1530,13 @@ export function App() {
   // ADR-0090: an agent whose node answered a prompt in the rich form (`AgentPromptResult`, capability `chat.rich`) is remembered, so the
   // window offers Stop turn for it. A node without the capability answers with nothing and adds none.
   const [rich, setRich] = useState<ReadonlySet<string>>(() => new Set());
-  const sendPrompt = useCallback(async (a: AgentTileModel, text: string): Promise<PromptResult> => {
+  // ADR-0199 step 2b: `attachmentIds` names images the composer uploaded to this agent's machine; set only when there are some (a composer
+  // offers images only for a machine with `agent.attach.v1`, which reads the field).
+  const sendPrompt = useCallback(async (a: AgentTileModel, text: string, attachmentIds?: readonly Uint8Array[]): Promise<PromptResult> => {
     if (!api || !a.workspaceRef) return { ok: false };
     try {
-      const ok = await api.command(a.workspaceRef.node, { agentPrompt: { agentId: a.id.slice(a.id.indexOf('/') + 1), text } });
+      const ok = await api.command(a.workspaceRef.node, { agentPrompt: { agentId: a.id.slice(a.id.indexOf('/') + 1), text,
+        ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds: [...attachmentIds] } : {}) } });
       const r = ok.agentPrompt;
       if (r) setRich((s) => (s.has(a.id) ? s : new Set(s).add(a.id)));
       return { ok: true, queued: !!r?.queued };
@@ -1974,7 +1992,7 @@ export function App() {
   return (
     <WindowFrame.Provider value={ownsFrame}>
     <TypingOkContext.Provider value={giveTypingOk}>
-    <PaneImagesContext.Provider value={paneImages}>
+    <PaneImagesContext.Provider value={paneImages}><ComposerImagesContext.Provider value={composerImages}>
     <TypingOwnerContext.Provider value={owner}>
     <TypingGrantsContext.Provider value={typingGrants}>
     <MachineTypingContext.Provider value={machineTyping}>
@@ -2168,7 +2186,7 @@ export function App() {
     </MachineTypingContext.Provider>
     </TypingGrantsContext.Provider>
     </TypingOwnerContext.Provider>
-    </PaneImagesContext.Provider>
+    </ComposerImagesContext.Provider></PaneImagesContext.Provider>
     </TypingOkContext.Provider>
     </WindowFrame.Provider>
   );

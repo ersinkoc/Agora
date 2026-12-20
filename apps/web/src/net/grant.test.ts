@@ -30,6 +30,10 @@ describe('grants', () => {
     // ADR-0199 (t-11708): an image for a terminal agent asks the typing OK its keys use, so one Allow covers both.
     expect(grantFor({ agentAttach: { agentId: 'a-3', index: 0, total: 1 } } as never)).toEqual({ scope: 'agent:a-3', commands: ['terminal.input'], kind: 'typing' });
     expect(grantFor({ agentAttach: { index: 0 } } as never)).toBeUndefined();
+    // ADR-0199 step 2b: an image for a chat agent asks that agent's prompt OK (it covers the upload and the message), never typing.
+    const chat = (id: string) => id === 'a-4';
+    expect(grantFor({ agentAttach: { agentId: 'a-4', index: 0, total: 1 } } as never, chat)).toEqual({ scope: 'agent:a-4', commands: ['agent.prompt'], kind: 'prompt' });
+    expect(grantFor({ agentAttach: { agentId: 'a-3', index: 0, total: 1 } } as never, chat)).toEqual({ scope: 'agent:a-3', commands: ['terminal.input'], kind: 'typing' });
     // ADR-0058: a model switch is about one agent, like a mode switch (it was asked machine-wide: `node`).
     expect(grantFor({ agentSetModel: { agentId: 'agent-1', model: 'm' } })).toEqual({
       scope: 'agent:agent-1', commands: ['agent.set_model'], kind: 'settings',

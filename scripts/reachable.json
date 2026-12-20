@@ -72,7 +72,8 @@
     {"id": "agent.card-density", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=density]:has(option[value=compact]):has(option[value=rich])"},
     {"id": "agent.card-more", "steps": [{"place": "Agents"}, {"click": "[data-agent-more]"}], "expect": "[data-agent-back] [data-back-action]"},
     {"id": "agent.chat-composer", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}], "expect": "form textarea[aria-describedby]"},
-    {"id": "agent.chat-send", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}], "expect": "form [data-send]"}
+    {"id": "agent.chat-send", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}], "expect": "form [data-send]"},
+    {"id": "agent.chat-add-images", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}], "expect": "form [data-composer-image-add]"}
   ],
   "phone": [
     {"id": "phone.home", "steps": [{"hash": "#/"}], "expect": "a[data-phone-tab=\"home\"][aria-current=\"page\"]"},

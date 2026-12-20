@@ -4,7 +4,7 @@
 // what it adds to the list; an entry leaves the list only with the maintainer's OK.
 // See browser-harness.mjs for prerequisites. REACH_ONLY=<id prefix> runs only the matching entries.
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { collectPageErrors, root, startStack } from './browser-harness.mjs';
 import { goPlace } from './e2e-frame.mjs';
 
@@ -16,9 +16,12 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 
 let stack;
 try {
-  // A terminal agent whose kind takes images (ADR-0199): the phone's Send an image is reached on its screen.
+  // A terminal agent whose kind takes images (ADR-0199): the phone's Send an image is reached on its screen. And a chat agent whose kind
+  // says `acp` (the fake ACP agent beside the agora the harness runs): its composer's Add images is reached on its screen (step 2b).
+  const fake = join(dirname(process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
   stack = await startStack({ groupBy: 'project', manifests: {
     'pasting.toml': 'kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[paste]\nimage = "path"\n',
+    'imaging.toml': `kind = "imaging-agent"\ndisplay_name = "Imaging agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n[paste]\nimage = "acp"\n`,
   } });
   const { origin, errors, proj, run } = stack;
   let { page } = stack;
@@ -27,6 +30,8 @@ try {
   run(['agent', 'start', 'fake-adapter', '--cwd', proj]);
   run(['agent', 'start', 'shell', '--cwd', proj]);
   run(['agent', 'start', 'pasting-agent', '--cwd', proj]);
+  // Last, so the agents above keep their numbers (agent-1, agent-3).
+  run(['agent', 'start', 'imaging-agent', '--cwd', proj]);
 
   let projectId;
   const step = async (s) => {
