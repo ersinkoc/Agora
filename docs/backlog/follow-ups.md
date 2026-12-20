@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A node never says an agent's children** (agent-279, blackview, 2026-12-20, found with t-11669 step 3): `agent_resources.rs`
+  builds every `AgentResources` with `children: Vec::new()`. A shell agent running `sleep 300` reads `processes: 2` and no child, so
+  the breakdown's "Running longest" (ADR-0197 section 1, `docs/ux/agent-resources.md` section 4) never shows in use; the window draws
+  them when present (`agentUseFigure.test.tsx`). Fill them from the same reading (scope members or the table walk), at most 3, by age.
+- **The kit's Popover is not in the kit gallery** (agent-272's N3 on t-11669 step 3, 2026-12-20): `components/kit/Popover.tsx`
+  (the agent's breakdown behind its CPU/RAM figure) is exported from the kit but the gallery shows no state of it; add it open, in both
+  themes, with a long title and a list, beside Menu.
 - **The Docker visual's `plugin-desktop-dark` fails now and then by exactly 10,897 px** (agent-272, blackview, 2026-12-20, twice in four
   runs, each time green on a plain rerun; changes that touch no UI). The diff is the Agents list grouped by project: from the third group
   down every row sits a few pixels lower, as if one row above had not finished drawing (a late font, a sparkline or a badge). Find what

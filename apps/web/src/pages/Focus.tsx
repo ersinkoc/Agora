@@ -13,6 +13,7 @@ import { ThemePicker } from '../components/ThemePicker';
 import { WindowFrameStrip, WindowHeader } from '../shell/WindowButtons';
 import { PublicReach } from '../components/SignedIn';
 import { PromptBox } from '../components/PromptBox';
+import { AgentUseFigure } from '../components/AgentUse';
 import type { PromptSend } from '../components/chatActions';
 import type { ActionResult } from '../net/refusal';
 import type { ChatSource } from '../net/chat';
@@ -39,7 +40,7 @@ import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 // Focus: one agent, full size. The terminal arrives with the hub connection; until then a placeholder.
-export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, machineSeenMs, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack, previews, machines = [], onPreview }: {
+export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, machineSeenMs, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack, previews, machines = [], onPreview, cpuCount = 0 }: {
   agent: AgentTileModel | undefined;
   // What this agent waits on, answered here as in the window (an agent shown full size must not be left waiting).
   approvals?: readonly ApprovalModel[];
@@ -68,6 +69,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   previews?: { state: PreviewState; actions: PreviewActions };
   machines?: readonly { id: string; name: string; online?: boolean }[];
   onPreview?: () => void;
+  /** t-11669 step 3: how many CPUs the agent's machine has, for "about 1.9 CPUs" in its figure's title; 0 when unknown. */
+  cpuCount?: number;
 }) {
   const preview = agent?.preview ?? '';
   const demo = useMemo(() => demoSource(preview), [preview]);
@@ -109,6 +112,9 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         <AsksLessChip agent={agent} />
         <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted md:flex"><Icon name="machine" className="size-3.5" />{visible(agent.machine)}<Icon name="chevron" className="size-3 rtl:rotate-180" /><Icon name="folder" className="size-3.5" />{visible(agent.project || agent.workspace)}{agent.branch && <><Icon name="branch" className="ms-1 size-3.5" /><span className="font-mono">{visible(agent.branch)}</span></>}</span>
         <span className="flex-1" />
+        {/* ADR-0197 window step 3 (t-11669): what the agent uses, with its breakdown behind it; only with a reading. */}
+        {!agent.closed && <AgentUseFigure name={visible(agent.name)} resources={agent.resources} cpuCount={cpuCount}
+          className="ide-chip cursor-pointer tabular-nums hover:text-ink pointer-coarse:min-h-11 max-[40rem]:hidden" />}
         {agent.tokens && agent.terminal !== false && !(asChat && chatSource) ? <span className="ide-chip">{t('agent-tokens', { count: agent.tokens })}</span> : null}
         <PublicReach variant="bar" />
         <CloseAgentMenu agent={agent} />

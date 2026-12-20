@@ -2723,6 +2723,13 @@ agent-use-cpu-title = { $value } of this machine's processor time
 agent-use-total = These agents
 agent-use-rest = The rest of the machine: { $value } CPU, { $size } memory
 agent-use-read = Read { $time }
+# The pane head's figure and the breakdown behind it (t-11669 step 3, docs/ux/agent-resources.md section 4).
+agent-use-figure-title = { $value } of this machine's processor time · { $size } of memory
+agent-use-breakdown-title = What { $name } uses
+agent-use-processor = Processor
+agent-use-of-machine = { $value } of this machine
+agent-use-memory-peak = most so far { $size }
+agent-use-longest = Running longest
 machine-disk-workspaces = workspaces { $size }
 machine-disk-free = { $free } free of { $total }
 machine-disk-low = Low: { $free } free of { $total }

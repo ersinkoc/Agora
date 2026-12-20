@@ -993,6 +993,11 @@ sign: everything it says is on screen too.
   project's plan chips and routes still count machines one by one, and a machine in an owner-named group is never folded again.
   The gauge button in a running agent's pane opens Plan limits, with compact rings and the time of each observation. The figures
   are shared readings for the tool on that machine. Agents without a reading say so. Token use is shown separately.
+  Beside it, while the agent's machine measures it (ADR-0197), a quiet **12% CPU · 1.2 GB** says what the agent uses; pressing it opens
+  a small panel with its processor share, memory and the most so far, processes, those left running after it, the programs that have run
+  longest and when it was read. The agent shown full size has it in its bar too. A reading over two minutes old is drawn in italics; a
+  pane under 352 px, or a full-size window under 640 px, leaves it out (t-11669 step 3,
+  `docs/ux/agent-resources.md` section 4).
 
 ## Other screens
 `review.md`, `approvals.md`, `task-board.md`, `onboarding.md`, `settings.md`.

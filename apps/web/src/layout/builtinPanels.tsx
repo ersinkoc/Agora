@@ -27,6 +27,7 @@ import { ModelChip, SharedChip } from '../components/ModelChip';
 import { ApprovalBanners } from '../components/ApprovalBanner';
 import { CloseAgentContext, CloseConfirm } from '../components/CloseAgent';
 import { AgentQuotaButton } from '../components/Quota';
+import { AgentUseFigure } from '../components/AgentUse';
 import { AgentMenuArea } from '../components/agentMenu';
 import { LastReplyContext } from '../components/LastReply';
 import { ChatActionsContext } from '../components/chatActions';
@@ -129,6 +130,10 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
             { key: 'tokens', node: a.tokens ? <span className="ide-chip">{t('usage-total-tokens', { count: a.tokens, short: shortCount(a.tokens) })}</span> : null },
           ]} />
         </AgentMenuArea>
+        {/* ADR-0197 window step 3 (t-11669): what the agent uses, "12% CPU · 1.2 GB", with its breakdown behind it; only with a reading. */}
+        {!a.closed && <AgentUseFigure name={visible(a.name)} resources={a.resources} now={now}
+          cpuCount={ctx.state.machines.find((m) => m.id === a.machineId)?.machine?.cpuCount ?? 0}
+          className="info-cell info-cell--end flex flex-none cursor-pointer items-center tabular-nums hover:text-ink pointer-coarse:min-h-11" />}
         <AgentQuotaButton agent={a} className="info-cell info-cell--end flex flex-none cursor-pointer items-center justify-center hover:text-ink" />
         {(a.filesChanged ?? 0) > 0 && (loadDiff
           ? <button type="button" className="ide-chip info-cell--end flex-none hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}>{t('changes-files', { count: a.filesChanged ?? 0 })}</button>

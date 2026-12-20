@@ -72,6 +72,50 @@ try {
     check(sorts === 3, `and its three sort buttons are still there to press (${sorts})`);
     if (shots) await page.screenshot({ path: join(shots, 'agent-use-e2e-narrow.png') });
   }
+  // 4. Step 3: the agent's pane head says what it uses in the table's words, and its breakdown opens by keyboard (agent-272's spec).
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate((id) => { window.location.hash = `#/agent/${encodeURIComponent(`laptop/${id}`)}`; }, chat);
+  const fig = page.locator('[data-agent-use-figure]').first();
+  const headShown = await fig.waitFor({ state: 'visible', timeout: 60_000 }).then(() => true, () => false);
+  check(headShown, "the agent's pane head says what it uses");
+  if (headShown) {
+    const words = (await fig.innerText()).trim();
+    check(/^(\d+%|<1%) CPU · \d+(\.\d)? (B|KB|MB|GB)$/.test(words), `in the table's words ("${words}")`);
+    await fig.focus();
+    await page.keyboard.press('Enter');
+    const pop = page.locator('[data-agent-use-breakdown]');
+    check(await pop.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false), 'Enter on the figure opens its breakdown');
+    check(await pop.evaluate((el) => el === document.activeElement && el.getAttribute('role') === 'dialog'), 'focus moves into it, a named dialog');
+    check((await fig.getAttribute('aria-expanded')) === 'true', 'and the figure says it is open');
+    const labels = await pop.locator('dt').allInnerTexts();
+    check(labels.slice(0, 3).join('|') === 'Processor|Memory|Processes', `it lists processor, memory and processes (${labels.join(', ')})`);
+    const box = await pop.boundingBox();
+    check(!!box && box.x >= 0 && box.x + box.width <= 1440 && box.y >= 0 && box.y + box.height <= 900, 'it sits inside the window');
+    await checkA11y(page, { include: '[data-agent-use-breakdown]', label: "the agent's breakdown", themes: ['dark', 'light'] });
+    if (shots) {
+      for (const theme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+        await page.screenshot({ path: join(shots, `agent-use-e2e-head-${theme}.png`) });
+      }
+    }
+    await page.keyboard.press('Escape');
+    check(await pop.count() === 0 && await fig.evaluate((el) => el === document.activeElement), 'Escape closes it and focus is back on the figure');
+    await page.keyboard.press('Enter');
+    await pop.waitFor({ state: 'visible', timeout: 5000 });
+    await page.keyboard.press('Tab');
+    const after = await page.evaluate(() => ({ open: !!document.querySelector('[data-agent-use-breakdown]'), onFigure: !!document.activeElement?.hasAttribute('data-agent-use-figure'), inBody: document.activeElement === document.body }));
+    check(!after.open && !after.onFigure && !after.inBody, `Tab out of it closes it and goes on past the figure (${JSON.stringify(after)})`);
+    // The agent shown full size (this page): its bar keeps the figure near the threshold and leaves it out under 640 px (the machine's
+    // table still has it). A pane's head does the same by its own width (app.css, the agent-body container).
+    await page.setViewportSize({ width: 700, height: 800 });
+    await page.waitForTimeout(400);
+    if (shots) await page.screenshot({ path: join(shots, 'agent-use-e2e-head-near.png') });
+    check(await fig.isVisible(), 'at 700 px the bar keeps the figure');
+    await page.setViewportSize({ width: 600, height: 800 });
+    await page.waitForTimeout(400);
+    check(!(await fig.isVisible()), 'under 640 px it leaves the bar');
+  }
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {
   check(false, e.message);

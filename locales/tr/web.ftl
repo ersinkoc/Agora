@@ -2612,6 +2612,13 @@ agent-use-cpu-title = Bu makinenin işlemci zamanı: { $value }
 agent-use-total = Bu ajanlar
 agent-use-rest = Makinenin geri kalanı: { $value } CPU, { $size } bellek
 agent-use-read = Okunma: { $time }
+# The pane head's figure and the breakdown behind it (t-11669 step 3, docs/ux/agent-resources.md section 4).
+agent-use-figure-title = Bu makinenin işlemci zamanı: { $value } · bellek: { $size }
+agent-use-breakdown-title = { $name } ne kullanıyor
+agent-use-processor = İşlemci
+agent-use-of-machine = bu makinenin { $value } kadarı
+agent-use-memory-peak = şimdiye dek en çok { $size }
+agent-use-longest = En uzun çalışanlar
 machine-disk-workspaces = çalışma alanları { $size }
 machine-disk-free = { $total } içinde { $free } boş
 machine-disk-low = Az kaldı: { $total } içinde { $free } boş

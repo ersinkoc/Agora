@@ -48,8 +48,8 @@ The card design gets two new **fields**, `cpu` and `ram` (the agent's, named so 
 
 ## 4. The pane head and the breakdown behind the figure
 
-The pane head of an agent already shows its state, time and model. A quiet `12% CPU · 1.2 GB` follows them (hidden below the 640 px head
-width, then only in the breakdown). It is a button (`aria-expanded`, Enter and Space, a tooltip with the whole sentence) that opens a
+The pane head of an agent already shows its state, time and model. A quiet `12% CPU · 1.2 GB` follows them (hidden in a pane under 352 px,
+where 640 px hid it in every split, and in the full-size agent's bar under 640 px; then only in the Machines table). It is a button (`aria-expanded`, Enter and Space, a tooltip with the whole sentence) that opens a
 small popover, the same one from the Agents list figure:
 
 ```
@@ -124,7 +124,12 @@ In a machine's tab, below `MachineGauges`:
 
 1. `net/view.ts` data + the words module + unit tests (no UI). Pushed (919989f3f).
 2. The Machines per-agent table (it needs no card change). Built in a machine's page (Overview, "Resources and agents") and in the Machines place's machine row: `components/MachineAgentUse.tsx`; the name is the link (an address on a machine's page), the order is worked out again at most every 5 s, on a narrow width a row is a list item; reachable rows `machines.agents-use` and `phone.machines.agents-use`, e2e `scripts/e2e-agent-use.mjs`.
-3. The pane head figure and the popover.
+3. The pane head figure and the popover. Built: `components/AgentUse.tsx` in a pane's info row, before the usage button, and in the full-size
+   agent's bar (`pages/Focus.tsx`, before its tokens), and a kit
+   `Popover` (`components/kit/Popover.tsx`, agent-272's spec: non-modal, placed by `layout/placement.ts` as menus are, focus inside, Escape
+   or a second press closes it back to the figure, Tab goes on past the figure). The sparkline waits for step 4's per-agent store. A
+   reading is stale after `STALE_MS` (two minutes, step 1), not the 60 s said in section 2. reachable rows `agent.use-figure` and
+   `agent.use-breakdown`; e2e `scripts/e2e-agent-use.mjs` part 4.
 4. The card fields `cpu` / `ram`, the **Resources** design and the `rich` sparkline (after agent-cards.md's density step, which this
    shares; if that is not built yet, only the two fields and the design).
 

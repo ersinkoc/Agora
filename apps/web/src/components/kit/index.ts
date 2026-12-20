@@ -7,6 +7,7 @@ export { ConfirmDialog } from './ConfirmDialog';
 export { CopyChip } from './CopyChip';
 export { DetailTabs, type DetailTab } from './DetailTabs';
 export { FilterField } from './FilterField';
+export { Popover } from './Popover';
 export { AppliesTo, BulkBar, ListGroup, useRowChoice } from './ListParts';
 export { Pill, StatusMark, StatusPill, Tag, stateTone, type Tone } from './Pill';
 export { StateRing } from './StateRing';
