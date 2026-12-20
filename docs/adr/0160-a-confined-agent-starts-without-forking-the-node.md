@@ -473,3 +473,184 @@ note) and was not run: none was at hand.
 - **`agora doctor`:** a line for a macOS keeper that answered a confined start `NotHere` (a keeper from before step 7), as
   `confined-held-old-keeper` names an older link version today: the version check alone passes it. Its words go in `locales/`.
 - **Docs:** `docs/specs/protocol.md` (the capability), `docs/capabilities.md`, this ADR's build notes, the follow-ups line.
+
+## Amendment C (Proposed 2026-12-20, t-11636): a confined Windows agent survives its node's restart: the node makes the token from the holder's, the holder starts it
+
+Proposed by WHITE/agent-134 on agent-224's card. It takes the Windows decision that Amendment A decision 4 left open. agent-249 read it
+(the shape is sound; its points are in the text). Not accepted. Nothing here may be built before the maintainer's word, and nothing
+beyond decision 8's probe before that probe passes. The measurements are in
+[the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md).
+
+Status: Proposed.
+
+**Context.**
+
+- **Today a confined Windows agent always ends with its node** (Amendment A decision 4). The node starts it itself
+  (`CONFINED_START_THROUGH_HOLDER` is false on Windows), and `end_confined` drops its terminal at a restart or an update.
+- **Windows confinement is switched off.** `winconfine::ENABLED = false`; `AGORA_WINDOWS_CONFINEMENT=1` turns it on for one run.
+  ADR-0050's real-agent review found that it does not hold yet for Claude Code, Codex and WrongStack. So today no Windows agent is
+  confined unless that variable is set, and this amendment changes nothing a person sees until confinement is switched on.
+- **What ties the agent to its node, measured:**
+  - The pseudo-console's clients end with the process that made it (T3). So a terminal agent can outlive its node only if the
+    holder makes the console, as it does for every unconfined held agent.
+  - A token the node makes from its **own** token cannot be assigned by the holder: `ERROR_PRIVILEGE_NOT_HELD` (T1), since only a
+    restricted version of the caller's own primary token may be assigned without `SeAssignPrimaryTokenPrivilege`.
+  - A token the node makes from **the holder's** token, with its own code, can (T1d).
+  - A kill-on-close job lives as long as the holder holds a handle to it (T2).
+  - A later, unrelated process can read a confined process's restricting SIDs and integrity level (T4).
+- **The grants would be taken back under a kept agent.**
+  - The ACL ledger's `#owner` line and the hook-grant journal's holder both name the node.
+  - The next node's start (`recover_in`) and its hook sweep take back the grants of any record whose named process is gone.
+
+### Options
+
+- **(a) The node hands the holder a token it made from its own.** Refused by Windows (T1). It would need
+  `SeAssignPrimaryTokenPrivilege`, which only a service running as SYSTEM holds. That would mean an elevated install, where the node
+  today runs as the user alone. Not chosen.
+- **(b) The node starts the agent and hands the holder its process and job.**
+  - The job part works (T2).
+  - A terminal agent's pseudo-console still ends with the node (T3), and a pseudo-console cannot be handed to another process
+    (`HPCON` is that process's own).
+  - So it covers pipe agents (adapters) only. Not chosen alone.
+- **(c) The node makes the grants and the token, the holder makes the console, the job and the process (recommended).**
+  - The node opens the holder's token and makes the restricted token from it with the node's own `restricted_token`. The holder only
+    assigns it (T1d).
+  - The confinement and its code stay the node's build, as Amendment A decision 1 keeps them on Linux.
+- **(d) The holder makes the token itself, from SIDs the node sends.** It works (T1c), but the recipe would run in the holder's build,
+  which after an update is the older one: the version skew Amendment A avoided. Not chosen.
+- **(e) Keep today's behaviour.** The window already counts Windows confined agents as stopping, so it is honest.
+  - It is right while confinement is switched off.
+  - Once confinement is on, every update ends every confined agent on Windows.
+
+### Decision (proposed): option (c)
+
+1. **The start.** On Windows, with `sandbox.hold` on, a confined launch goes through the holder. Terminal agents and adapters take the
+   same start: a pseudo-console for one, pipes for the other.
+   - **The node makes the `Confinement` as today:** the preflight, the ledger written before each change, and the folder, `#wo`,
+     socket and window-station entries. The token is the one exception: the node makes it from the **holder's** primary token, opened
+     by the pid and start time the link already checked (T79).
+   - **A new link frame** carries the start (as `StartPassing`, no wider) and names the token's handle in the node. The holder takes
+     it with `DuplicateHandle` from the node, through the process handle it already holds to hand terminals to the node
+     (`winhold::OtherProcess`, opened with `PROCESS_DUP_HANDLE` and checked by its start time).
+   - **The holder makes the job first:** kill-on-close, with no breakaway, under a name of 128 random bits that must be new (a name that
+     already exists is refused, never joined).
+   - **The process is born in that job.** The holder creates it with `CreateProcessAsUserW`, the pulled token,
+     `PROC_THREAD_ATTRIBUTE_JOB_LIST` and `CREATE_SUSPENDED`. It is never outside a kill-on-close job, so a holder that dies at any
+     point takes it with it. Windows 10 1709 has the attribute, and the pseudo-console already needs 1809.
+   - **Only listed handles go to the agent.** The holder gives the process exactly the console or pipe handles, through
+     `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, and nothing else is inheritable.
+   - **The answer.** The holder duplicates one handle to the process and one to the job into the node, and answers
+     `Spawned { pid }` with them.
+2. **Fail closed, before the process runs.** The node checks the suspended process through the process handle the holder gave it. It
+   keeps that one handle from before the first check until `Keep`, and never reopens the process by its pid.
+   - **The token's restricting SIDs** are exactly the planned ones.
+   - **Its integrity is Low.**
+   - **No privilege** beyond what `DISABLE_MAX_PRIVILEGE` leaves.
+   - **The rest of the token equals the node's own:** the user SID, the logon session, the normal groups and the session id. A holder
+     started another way (a scheduled task, an elevated shell) would otherwise give a token with more groups than the node's agents
+     get today.
+   - **The token is a primary token,** and the main thread impersonates nothing.
+   - **The process is in the job the holder handed over:** tested on that handle, never on a job opened by name. The job is
+     kill-on-close, with `BREAKAWAY_OK` and `SILENT_BREAKAWAY_OK` clear, and holds this one process.
+   - **The start time is the same before and after the check,** read through that same handle.
+
+   Then the node grants the hook settings file, still while the process is suspended and alone in its job (ADR-0050 Amendment D).
+   Anything else ends the process and its job, and fails the start.
+3. **Who resumes.** The **holder** resumes the process on the node's `Keep`; the node holds no thread handle. A process nobody resumed
+   within a short timeout (the node died between its checks and `Keep`, or never answered) is ended by the holder, with its job. A
+   holder that does not know the frame (older, `NotHere`) gets no confined start: the node starts the agent itself, as today, and it
+   ends with the node. The confinement is never weaker.
+4. **The records name the process that holds the job, the holder.**
+   - **The ledger's `#owner` line** becomes the holder's pid and start time, rewritten under the ledger lock before `Keep`. If the
+     rewrite fails, the node ends the suspended process and its job, and nothing is kept.
+   - **The hook-grant record** names the holder as its job's holder, and the node closes the job handle it was given once the agent
+     runs.
+   - **The holder's end is the job's end.** The next node's start (`recover_in`) and its hook sweep read the same pid and start time,
+     so they leave the grants alone while the holder runs. They take them back once it is gone, which is exactly when the job and every
+     process in it end. The agent's main process can end before its children, which is why the owner is not the agent itself.
+   - **A node that takes the agent up takes its ledger over,** as it takes the agent. It takes the grants back when the agent ends,
+     while `line_in_use_elsewhere` keeps a shared line.
+   - **An agent that ended while no node ran** keeps its entries until the holder ends. Its SID is random and no running token holds it
+     (ADR-0050 decision 5).
+5. **Take-up.**
+   - **The record.** The session ledger records `confined_by` with a word of its own for Windows (e.g. `token`) and the job's name.
+     ADR-0197's reading takes that name from the record for these agents, since the job is made before the pid exists.
+   - **`confined_as_planned` on Windows** is decision 2's check on the running process, without the hook grant. The job is opened by its
+     recorded name, and its limits are read again through that handle.
+   - **The comparison is with what the node would make now,** not with what the ledger says. A record that does not check out counts
+     as unconfined (Amendment A decision 5). The process keeps the token it has: Windows never widens a running token.
+6. **The window is told by `node.holder.confined.v1`,** for terminals and adapters together (decision 1). There is no new message and
+   no schema change. The holder link gets one new frame and a version, with golden fixtures.
+7. **Decision 6 of Amendment A applies:** a kept agent runs under the confinement it started with.
+8. **When to build.**
+   - **Step 0 is a probe on WHITE** before anything else: one confined console program, started from the holder path (the node's
+     grants, including the window station and desktop entry for this agent's SID, and a token made from the holder's), runs and writes
+     a file inside its write set, and is refused one outside it.
+   - **The maintainer's yes on this shape is conditional on that probe.**
+   - **After the probe:** the build waits until Windows confinement is switched on, or comes with that switch, because until then no
+     agent takes this path. If the maintainer wants it ready behind the switch instead, it is built and tested with
+     `AGORA_WINDOWS_CONFINEMENT=1`, on scratch homes and synthetic SIDs.
+
+### AppContainer
+
+It changes nothing here. A process gets an AppContainer from a `SECURITY_CAPABILITIES` attribute at `CreateProcess`, which needs no
+privilege. So the holder in (c) could add the attribute just as the node does today. Who makes the console and holds the job is the
+same question either way. ADR-0050 decision 7 keeps AppContainer out for the developer tools agents run. Not measured: making a profile
+writes to the user's registry and profile, which WHITE keeps out of probes.
+
+### Threat model (proposed)
+
+- **The holder** gains one thing: a token handle the node made. With it the holder can start only processes under that token, a
+  restricted version of its own, never a wider one. It could already start any program as the user. The node opens the holder's token
+  only after the link's checks (T79's server process and token checks, ADR-0137's proof).
+- **The token is checked on the process itself** before it runs (decision 2), against the node's own user, groups and session. So a
+  holder that assigned another token, or put the process in another job, starts nothing.
+- **A squatted job name is refused.** The name is random and must be new. The check uses the job handle the holder gave, and its
+  limits are read through a handle.
+- **The agent** is the holder's child but holds no handle of it: only the listed console or pipe handles. A holder handle in the agent
+  is the whole attack, so the test reads the agent's handle table. It is not admitted on the link: it is not the lock holder, and T79
+  refuses a restricted Low token.
+- **The ledger's owner** is a pid and a start time, so a reused pid keeps no grants. The ledger folder stays closed to confined agents.
+- **The window-station entry (T100)** lives as long as the kept agent, as it does today while the node runs.
+
+### Wording this changes in other ADRs (once accepted)
+
+- **T47:** "and on Windows, every confined agent runs in the node, never in the holder" becomes "on Windows the holder starts a
+  confined agent with a token the node made from the holder's own and checked before it runs (ADR-0160 Amendment C)".
+- **ADR-0093 decision 6 and ADR-0101 decision 7:** as Amendment A changed them, with Windows added.
+- **ADR-0050 Amendment D:** the hook grant's job holder is the terminal holder for a kept agent.
+- **ADR-0197's build note:** a held confined agent's job is named at random and read by the name in its record.
+
+### Not proved yet
+
+- **No confined process ran from a holder in the probe.** Each one created ended at its first DLL load (`0xC0000142`), for want of the
+  window-station entry the real start adds. Decision 8's step 0 shows one running.
+- **The holder was started by the probe's node**, not by an earlier node. A real holder's token is expected to open the same way.
+- **Not run yet:** the node's hook grant for a process and job the holder made, and `PROC_THREAD_ATTRIBUTE_JOB_LIST` together with the
+  pseudo-console attribute.
+
+### Consequences
+
+- **The code (about 700–900 production lines, a guess):**
+  - the link frame and version;
+  - the holder's job-first, suspended start with a pulled token and a handle list;
+  - `Confinement` split into the grants and a token made from a given primary token;
+  - the ledger owner rewrite and the hook record's holder;
+  - `confined_as_planned` and the take-up on Windows;
+  - the capability.
+- **Tests,** each seen failing with its piece removed:
+  - a token from the node's own token is refused and the start falls back to the node;
+  - the check refuses a wrong restricting SID, a wrong level, other normal groups than the node's, and a process outside its job;
+  - a squatted job name is refused;
+  - a holder that dies between the creation and `Keep` leaves nothing running;
+  - a process nobody resumed is ended after the timeout;
+  - the agent's handle table holds only its console or pipe handles;
+  - an older holder means the node's own start;
+  - the grants survive a node restart and are taken back when the holder ends;
+  - a take-up checks out.
+
+  On Windows these run through `Win32_Process.Create`, outside any tool's job.
+- **Real run on WHITE,** with a scratch home and `AGORA_WINDOWS_CONFINEMENT=1`: a node stopped as a restart stops keeps its confined
+  agent, and the next node takes it up still confined.
+- **Docs:** `docs/specs/holder-link.md`, T47, ADR-0050 Amendment D's note, ADR-0197's build note, this ADR's build notes, the
+  follow-ups row.

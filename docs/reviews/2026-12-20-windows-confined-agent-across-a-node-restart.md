@@ -1,0 +1,55 @@
+# What keeping a confined Windows agent across a node restart needs (t-11636)
+
+Measured on WHITE (Windows 11 Pro 26300) on 2026-12-20 by agent-134, for
+[ADR-0160 Amendment C](../adr/0160-a-confined-agent-starts-without-forking-the-node.md).
+The probe was a scratch program outside the repository. Its roles:
+
+- **The "node":** started through `Win32_Process.Create`, so it ran outside any tool's job, with the DACL a normal start gets.
+- **The "holder":** started by the node.
+- **A later, unrelated "query" process:** started the same way after the node had ended.
+
+Only synthetic SIDs were used (`S-1-9-11636-<pid>`), with the restricted-token recipe of `winconfine::restricted_token`: the agent's
+SID, `Everyone` and `Users` restricting, `DISABLE_MAX_PRIVILEGE`, Low integrity. Nothing touched the profile, the registry, a ledger or
+a folder's ACL: no grant was made at all. Every process the probe started was ended afterwards.
+
+## Results
+
+| # | What | Result |
+|---|---|---|
+| T1 | The node makes the restricted token from **its own** token and duplicates it into the holder; the holder calls `CreateProcessAsUserW` with it | **Refused, `ERROR_PRIVILEGE_NOT_HELD` (1314)**. A primary copy the holder makes of it (`DuplicateTokenEx`) is refused the same way. Without `SeAssignPrimaryTokenPrivilege`, a token may be assigned only when it is a restricted version of the caller's own primary token. |
+| T1c | The holder makes the same recipe from its own token | Created. |
+| T1d | The node opens **the holder's** token (`TOKEN_DUPLICATE \| TOKEN_QUERY \| TOKEN_ASSIGN_PRIMARY \| TOKEN_ADJUST_DEFAULT`), makes the restricted token from it with its own code, and duplicates it into the holder; the holder calls `CreateProcessAsUserW` with it, suspended | **Created** (the third run, the one that had this step). So the node can keep making the token and the holder only assigns it. |
+| T2 | The node makes a kill-on-close job, puts a suspended process in it, duplicates the job handle into the holder, closes its own and ends | The process **outlived the node** while the holder held the job; it **ended when the holder ended**. |
+| T3 | The node makes a pseudo-console (`CreatePseudoConsole`) and starts a process on it, then ends without `ClosePseudoConsole` | The process was alive 2 s after its start and **ended with the node**: a pseudo-console's clients end with the process that made it. |
+| T4 | A confined process (suspended, so alive whatever it would do) is read by the later, unrelated process: `OpenProcess(QUERY_LIMITED)`, `OpenProcessToken(TOKEN_QUERY)`, `TokenRestrictedSids`, `TokenIntegrityLevel` | **Read**: restricting SIDs `[S-1-9-11636-…, S-1-1-0, S-1-5-32-545]`, integrity `0x1000` (Low). A node that takes the agent up can check it. |
+
+**What this does not show:**
+- **No confined process ran.** The created ones (T1 control, T1c) ended at once with `0xC0000142`
+  (DLL initialisation failed), as a Low, restricted token does without the window station and desktop entries the real start adds
+  (`#window`, ADR-0050 option (b)). T1 and T1d measure who may *assign* the token, which is decided at `CreateProcessAsUserW`. A first
+  run's unsuspended confined process (T4) ended the same way; the measured T4 is a suspended one.
+- **The holder was started by the node.** A real holder was started by an earlier node, as the same user with the same default DACL, so
+  T1d's `OpenProcessToken` is expected to pass there too; the build's real run confirms it.
+- **AppContainer was not tried.** Making a profile writes to the user's registry and profile, which this machine keeps out of
+  probes. It is reasoned in the amendment.
+
+## What the code does today (read, not run)
+
+- **The node starts every confined Windows agent itself.**
+  - `CONFINED_START_THROUGH_HOLDER` is false on Windows (`agora-platform/src/lib.rs`), so `HolderSession::confined()` is false and a
+    confined launch is `HeldConfined::NotTried`.
+  - The holder answers `StartConfined` with `NotHere` there (`crates/agora/src/hold.rs`).
+- **`conpty::start_terminal`** builds the `Confinement` (grants, ledger, token) in the calling process, makes the pseudo-console and
+  the named kill-on-close job (ADR-0197's build note, t-11529), and grants the hook settings file while the process is suspended and
+  alone in its job (ADR-0050 Amendment D).
+- **Both records that keep grants alive name the node.**
+  - The ACL ledger's first line is `#owner <pid> <start>` of the process that made it (`owner_line`). `recover_in`, run at every node
+    start (`recover_sandbox_leftovers`), takes back the grants of any ledger whose owner is gone, and `line_in_use_elsewhere` counts a
+    shared line only for ledgers whose owner lives.
+  - The hook-grant journal records `holder: (std::process::id(), start)`, the node, and `sweep_hook_grants` takes a record back once
+    that process is gone.
+  - So a confined agent kept past its node would lose its folder, window-station and hook-file entries at the next node's start, even
+    if its process were kept.
+- **Windows confinement is switched off** (`winconfine::ENABLED = false`, `AGORA_WINDOWS_CONFINEMENT=1` for one run), because the
+  real-agent review of 2026-12-01 found that it does not hold yet for Claude Code, Codex and WrongStack (ADR-0050's status line). Today
+  no Windows agent is confined unless that variable is set.
