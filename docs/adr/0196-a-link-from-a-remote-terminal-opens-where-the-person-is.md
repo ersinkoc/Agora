@@ -205,6 +205,22 @@ or fails.
     person's signed forward to that port, as any preview, and the pane says once that View controls that browser.
   - The element-selection bridge (ADR-0152) is never put into a DevTools origin.
   - The `Origin` measurement covers both paths: the browser's preview origin, and in the app a mirror's `http://127.0.0.1:<M>`.
+  - **Measured (macOS, Chrome 159, headless, a scratch profile, 2026-12-20; raw handshakes to `--remote-debugging-port`):**
+    - Without `--remote-allow-origins`, a WebSocket that carries any `Origin` is refused with 403, the page's and the browser's endpoint
+      alike, whatever the `Host`: the preview origin `https://<hub>:<port>`, the mirror's `http://127.0.0.1:<M>` and
+      `http://localhost:<N>` all fail. Only a handshake with no `Origin` is accepted. A browser page always sends one.
+    - With `--remote-allow-origins=<origin>` only that exact origin is accepted; with `=*` every one is.
+    - `Host` must be an IP address or `localhost` (else 500): the forward's `localhost:N` is right. The HTTP side (`/json/list`,
+      `/json/version`) ignores `Origin`, and Chrome serves its own `/devtools/inspector.html`, so the tab list and the frontend load
+      through a forward; it is the frontend's WebSocket that is refused.
+    - So **View works only for a browser started with `--remote-allow-origins=*`** (or the exact origin, which the program cannot
+      know). A plain `--remote-debugging-port=N` start, and any default of a program that connects from Node without an `Origin`
+      (Puppeteer) does not work, and Playwright's default (`--remote-debugging-pipe`) has no port.
+    - Not measured: Firefox and WebKit (no DevTools port of this kind), and Edge (it follows Chromium).
+  - **Consequence for the build.** The node already reads a browser's arguments, so it can say whether `--remote-allow-origins` names
+    `*`: View is offered only then, and otherwise the line says nothing about DevTools (never a button that cannot work). That is one
+    more field on `BrowserSeen` (a schema change, so the maintainer's word first). Stripping `Origin` in the forward would make every
+    such browser work but removes the browser's own protection against a page driving it from another origin: not proposed.
 - **D4. Agora takes its own screenshots or a screencast (not now).** The node would speak the DevTools protocol to the agent's browser,
   or run each agent's browsers in a virtual display (Xvfb on Linux) and stream that display through a forward (VNC). It works for
   every browser and any window, but costs a protocol client or a display server and a viewer in the node and the window, plus a
