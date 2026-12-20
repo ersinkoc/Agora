@@ -1125,6 +1125,260 @@ mod tests {
         }
     }
 
+    /// `s` with `bytes` as its flow and `nonce`, signed by `key` in the domain of a flow enabled beside the others (ADR-0169 Amendment D:
+    /// it replaces none).
+    fn added(
+        key: &EcdsaKeyPair,
+        mut s: v1::FlowStatement,
+        bytes: Vec<u8>,
+        nonce: &str,
+    ) -> v1::FlowStatement {
+        s.flow_sha256 = ring::digest::digest(&ring::digest::SHA256, &bytes)
+            .as_ref()
+            .to_vec();
+        s.flow = bytes;
+        s.nonce = nonce.into();
+        s.replaces_flow_sha256 = Vec::new();
+        s.signature = key
+            .sign(
+                &ring::rand::SystemRandom::new(),
+                &agora_protocol::flow::message_v2_of(&s),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        s
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4c, t-11855): on a node that keeps several flows of a project, a give and a check of a flow other
+    /// than the one enabled last are each held to their own flow: the give passes every check of this node and reaches the rates, and
+    /// the check runs with that flow's statement and answers. On a node that keeps only the last (a later statement replaced every
+    /// flow), the same give and check are refused `flow.stale_version`, with no rate asked.
+    #[test]
+    fn a_give_and_a_check_of_a_flow_not_enabled_last_are_held_to_their_own_flow() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        if !std::process::Command::new("sh")
+            .args(["-c", "true"])
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            crate::log_line!("skipped: no `sh` on PATH");
+            return;
+        }
+        for several in [true, false] {
+            let dir = dir_of(if several {
+                "several-flows"
+            } else {
+                "last-flow"
+            });
+            let repo = dir.join("proj");
+            std::fs::create_dir_all(&repo).unwrap();
+            for args in [
+                &["init", "-q", "-b", "main"][..],
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "maintenance.auto=false",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "init",
+                ][..],
+            ] {
+                assert!(std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+            let mut sup = supervisor();
+            sup.register(
+                agora_adapters::Manifest::parse(
+                    "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"sh\"]\n",
+                )
+                .unwrap(),
+            );
+            let n = node_with(dir, sup, repo.clone());
+            let begun = super::super::execute::execute(
+                &n.ctx,
+                &Cmd::AgentStart(v1::AgentStart {
+                    project_id: P.into(),
+                    kind: "shell".into(),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            let Some(v1::command_ok::Result::AgentStart(begun)) = begun.result else {
+                panic!("not a start");
+            };
+            let target = begun.agent_id;
+            let project = n
+                .ctx
+                .sup()
+                .list()
+                .into_iter()
+                .find(|v| v.id.as_str() == target)
+                .unwrap()
+                .project;
+            statements(&n, &project);
+            started(&n, &project, &target, 7);
+            // Two flows of one project, each with a check; they differ in the check's time limit only.
+            let bytes = |timeout_s: u32| {
+                format!(
+                    "format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
+                     [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
+                     [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"tests\"\n\n\
+                     [[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [\"sh\", \"-c\", \"exit 0\"]\ntimeout_s = {timeout_s}\nnext = \"passed\"\n\n\
+                     [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = \"take\"\n"
+                )
+                .into_bytes()
+            };
+            let first = with_flow(
+                &n.owner,
+                flow(&n.owner, &project, &target, NOW + HOUR, false),
+                bytes(60),
+            );
+            keep(&n, &target, &first);
+            let teams = n.mesh.hub_statements().unwrap();
+            // One statement makes one team version: the team moves to 4, and the later flow is enabled at it.
+            let mut moved = team(&project, &target);
+            moved.team_version = 4;
+            n.mesh.take_team_statement(&moved).unwrap();
+            let at_4 = |mut s: v1::FlowStatement| {
+                s.team_version = 4;
+                s
+            };
+            let last = if several {
+                added(
+                    &n.owner,
+                    at_4(first.clone()),
+                    bytes(61),
+                    "fedcba9876543210fedcba9876543210",
+                )
+            } else {
+                // A statement in the first domain replaces every flow kept: this node keeps the last one only.
+                let mut s = at_4(first.clone());
+                s.nonce = "fedcba9876543210fedcba9876543210".into();
+                with_flow(&n.owner, s, bytes(61))
+            };
+            teams.take_flow(&last, NOW).unwrap();
+            assert_eq!(
+                teams.shared_flow_by(&project, &first.flow_sha256).is_some(),
+                several,
+                "the first flow is kept beside the last: {several}"
+            );
+            assert!(teams.shared_flow_by(&project, &last.flow_sha256).is_some());
+            // The give names its flow and the team version kept now.
+            let mut under_first = give(&first, "developer", &target);
+            under_first.flow_give.as_mut().unwrap().team_version = 4;
+            let asked = std::cell::Cell::new(0);
+            let given = hub_flow_dispatch(&n.ctx, &under_first, NOW, true, &mut |giver, _| {
+                assert_eq!(giver, "flow:triage");
+                asked.set(asked.get() + 1);
+                false
+            });
+            if several {
+                assert_eq!(
+                    code(given),
+                    pair("mesh.rate_limited", ""),
+                    "every check passed"
+                );
+                assert_eq!(asked.get(), 1);
+            } else {
+                assert_eq!(code(given), pair("flow.stale_version", ""));
+                assert_eq!(asked.get(), 0, "no rate spent on a refused give");
+            }
+            // The check: as the hub asks for it once the give is recorded here (decision 4's holder).
+            let (mesh, grants) = (Arc::downgrade(&n.mesh), Arc::clone(&n.grants));
+            let checkout = repo.clone();
+            n.mesh
+                .set_flow_checks(Arc::new(crate::flow_checks::FlowChecks::new(
+                    crate::flow_checks::Sources {
+                        policy: Box::new(|| "give_and_check"),
+                        in_force: n.mesh.flows_in_force(),
+                        vouched: Box::new(move |s, now| grants.flow_statement_vouched(s, now)),
+                        holder: Box::new(move |agent, project, task| {
+                            let held = mesh
+                                .upgrade()
+                                .and_then(|m| m.flow_task_holder(project, task))
+                                .ok_or("checkout")?;
+                            if held.as_str() != agent {
+                                return Err("checkout");
+                            }
+                            Ok(crate::flow_checks::Holder {
+                                checkout: checkout.clone(),
+                                sandbox: None,
+                                git_file: None,
+                            })
+                        }),
+                        holds: Box::new(|_, _, _| true),
+                        spend: Box::new(|_, _| Ok(())),
+                        redact: Box::new(|t| t.to_string()),
+                        path: std::env::var_os("PATH"),
+                        home: std::env::var_os("HOME"),
+                    },
+                    crate::grants::now_ms,
+                )));
+            // Decision 4's holder: the give is recorded under the first flow where that flow is kept. Where only the last is kept the
+            // first records nothing, so the task's give is recorded under the last: the holder look would pass, and the refusal below is
+            // the flow in force, never a missing record (which is `flow.check_refused` `checkout`).
+            assert_eq!(
+                teams
+                    .record_flow_give(&project, &first.flow_sha256, "t-1", &target)
+                    .unwrap(),
+                several
+            );
+            if !several {
+                assert!(teams
+                    .record_flow_give(&project, &last.flow_sha256, "t-1", &target)
+                    .unwrap());
+            }
+            let req = v1::CommandRequest {
+                command: Some(Cmd::FlowCheckRun(v1::FlowCheckRun {
+                    project_id: project.clone(),
+                    flow_sha256: first.flow_sha256.clone(),
+                    step_id: "tests".into(),
+                    task_id: "t-1".into(),
+                    agent_id: target.clone(),
+                    run_id: vec![5; 16],
+                    statement: Some(first.clone()),
+                })),
+                ..Default::default()
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let taken = n
+                .mesh
+                .take_shared_flow_check(&req, Box::new(move |r| tx.send(r).unwrap()));
+            if several {
+                taken.unwrap();
+                let answer = rx
+                    .recv_timeout(std::time::Duration::from_secs(20))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    (answer.run_id, answer.outcome, answer.exit_status),
+                    (vec![5; 16], true, 0)
+                );
+            } else {
+                assert_eq!(taken.unwrap_err().code, ErrorCode::FlowStaleVersion);
+            }
+            let _ = super::super::execute::execute(
+                &n.ctx,
+                &Cmd::AgentStop(v1::AgentStop {
+                    agent_id: target,
+                    ..Default::default()
+                }),
+            );
+        }
+    }
+
     /// ADR-0185 step 09a: a pinned flow's give the hub carries is checked by this node in the specialist domain, with the pins the owner
     /// signed: a pinned slot is given to the agent the statement names and to no one else of its role, and only while that agent runs
     /// the pinned run; a slot without a pin is bound as for an ordinary flow. Every refusal comes before the rates, and an agent that

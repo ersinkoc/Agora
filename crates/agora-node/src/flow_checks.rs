@@ -1233,7 +1233,7 @@ mod tests {
             name: "t".into(),
             flow: flow.into_bytes(),
             flow_sha256: hash.as_ref().to_vec(),
-            team_version: 4,
+            team_version: RIG_TEAM,
             issued_at_ms: 1_000,
             expires_at_ms: 1_000_000,
             ..Default::default()
@@ -1251,6 +1251,8 @@ mod tests {
         checks: FlowChecks,
         policy: Arc<Mutex<&'static str>>,
         kept: Arc<Mutex<Option<v1::FlowStatement>>>,
+        /// t-11855: more flows of the project in force beside `kept`, each found by its hash.
+        others: Arc<Mutex<Vec<v1::FlowStatement>>>,
         vouch: Arc<AtomicBool>,
         holder: Arc<AtomicBool>,
         /// t-10412: how many of the next `holds` looks say no (whatever `holder` says), and where each look is reported.
@@ -1260,6 +1262,9 @@ mod tests {
         gate: Gate,
         dir: PathBuf,
     }
+
+    /// The team version the rig keeps every flow at (`statement`'s), as a node's `in_force` returns it beside the statement.
+    const RIG_TEAM: u64 = 4;
 
     fn rig(tag: &str, s: v1::FlowStatement) -> Rig {
         rig_at(tag, s, now)
@@ -1271,6 +1276,8 @@ mod tests {
         let held_in = s.project_id.clone();
         let holds_in = held_in.clone();
         let kept = Arc::new(Mutex::new(Some(s)));
+        let others = Arc::new(Mutex::new(Vec::<v1::FlowStatement>::new()));
+        let o = others.clone();
         let vouch = Arc::new(AtomicBool::new(true));
         let holder = Arc::new(AtomicBool::new(true));
         let gate: Gate = Arc::new(Mutex::new(None));
@@ -1290,12 +1297,25 @@ mod tests {
         let checks = FlowChecks::new(
             Sources {
                 policy: Box::new(move || *p.lock().unwrap()),
-                in_force: Box::new(move |project, _| {
+                in_force: Box::new(move |project, sha256| {
+                    // t-11855: another flow of the project kept beside, found by its hash.
+                    let beside = o
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .find(|s| {
+                            agora_core::same_project(&s.project_id, project)
+                                && s.flow_sha256 == sha256
+                        })
+                        .cloned();
+                    if let Some(s) = beside {
+                        return Some((RIG_TEAM, s));
+                    }
                     k.lock()
                         .unwrap()
                         .clone()
                         .filter(|s| agora_core::same_project(&s.project_id, project))
-                        .map(|s| (4, s))
+                        .map(|s| (RIG_TEAM, s))
                 }),
                 vouched: Box::new(move |_, _| {
                     if v.load(Ordering::SeqCst) {
@@ -1355,6 +1375,7 @@ mod tests {
             checks,
             policy,
             kept,
+            others,
             vouch,
             holder,
             misses,
@@ -2058,6 +2079,53 @@ mod tests {
         };
         let e = r.checks.start(&req, done).unwrap_err();
         assert_eq!(code(&e).0, "flow.budget_spent");
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4c, t-11855): each flow of a project counts against its own hourly allowance of checks: one flow
+    /// spending its allowance leaves another flow of the same project its whole allowance, and its own stays spent.
+    #[test]
+    fn one_flow_spending_its_hourly_checks_leaves_another_flows_whole() {
+        fn fixed() -> u64 {
+            2_000
+        }
+        let budgeted = |mut s: v1::FlowStatement| {
+            s.budget = Some(v1::FlowBudget {
+                tasks: 10,
+                steps_per_task: 50,
+                checks_per_hour: 2,
+            });
+            s.expires_at_ms = 2 * HOUR_MS;
+            s
+        };
+        let first = budgeted(statement("echo ok", 30));
+        let second = budgeted(statement("echo second", 30));
+        assert_ne!(first.flow_sha256, second.flow_sha256);
+        let r = rig_at("per-flow", first.clone(), fixed);
+        r.others.lock().unwrap().push(second.clone());
+        let passes = |s: &v1::FlowStatement, run: u8| {
+            let (done, rx) = answer();
+            r.checks.start(&request(s, run), done).unwrap();
+            assert!(
+                rx.recv_timeout(Duration::from_secs(30))
+                    .unwrap()
+                    .unwrap()
+                    .outcome
+            );
+        };
+        let spent = |s: &v1::FlowStatement, run: u8| {
+            let (done, _rx) = answer();
+            let e = r.checks.start(&request(s, run), done).unwrap_err();
+            assert_eq!(code(&e).0, "flow.budget_spent");
+        };
+        passes(&first, 40);
+        passes(&first, 41);
+        spent(&first, 42);
+        // The second flow still has both of its checks.
+        passes(&second, 43);
+        passes(&second, 44);
+        spent(&second, 45);
+        spent(&first, 46);
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 
