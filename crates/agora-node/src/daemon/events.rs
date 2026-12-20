@@ -1695,6 +1695,8 @@ impl EventSink {
             } as i32,
             headed: s.root.headed,
             devtools_port: u32::from(s.root.devtools_port),
+            // The node step reads it from the arguments; until then none is said.
+            allow_origins: String::new(),
         }));
     }
 

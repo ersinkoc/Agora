@@ -73,6 +73,7 @@ fn the_open_url_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.CommandRequest.browser-close.json",
             "agora.v1.CommandRequest.open-url-take.json",
             "agora.v1.Event.browser-gone.json",
+            "agora.v1.Event.browser-seen-allow-origins.json",
             "agora.v1.Event.browser-seen.json",
             "agora.v1.Event.open-url-offered-loopback.json",
             "agora.v1.Event.open-url-offered.json",
@@ -147,6 +148,18 @@ fn the_fixtures_read_as_the_adr_says() {
     assert_eq!(seen.kind(), v1::BrowserKind::Chromium);
     assert!(seen.headed);
     assert_eq!(seen.devtools_port, 9222);
+    assert_eq!(seen.allow_origins, "", "an older node says nothing");
+    let Some(event::Body::BrowserSeen(open)) =
+        v1::Event::decode(bin("agora.v1.Event.browser-seen-allow-origins.bin").as_slice())
+            .expect("decode")
+            .body
+    else {
+        panic!("seen with allow-origins");
+    };
+    assert_eq!(
+        (open.devtools_port, open.allow_origins.as_str()),
+        (9222, "*")
+    );
     let Some(event::Body::BrowserGone(gone)) =
         v1::Event::decode(bin("agora.v1.Event.browser-gone.bin").as_slice())
             .expect("decode")
@@ -229,7 +242,8 @@ fn the_arms_and_fields_are_the_reserved_numbers() {
             ("browser_id", 2),
             ("kind", 3),
             ("headed", 4),
-            ("devtools_port", 5)
+            ("devtools_port", 5),
+            ("allow_origins", 6)
         ])
     );
     for m in ["agora.v1.BrowserGone", "agora.v1.BrowserClose"] {
