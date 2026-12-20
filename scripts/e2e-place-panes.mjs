@@ -82,7 +82,7 @@ try {
     await checkA11y(page, { include: '#pane-p2', label: 'the Map pane', themes: ['dark', 'light'] });
     // The terminal sample draws the theme's own terminal colours as a terminal would (bright black on its background is 4.06:1 in the
     // dark theme): a preview of the palette, not the window's text. Its contrast is a follow-up of its own (docs/backlog/follow-ups.md).
-    await checkA11y(page, { include: '[data-layout-root] section[aria-label="Theme"]', exclude: ['[data-terminal-sample]'], label: 'the theme editor pane', themes: ['dark', 'light'] });
+    await checkA11y(page, { include: '[data-layout-root] section[aria-label="Theme"]', label: 'the theme editor pane', themes: ['dark', 'light'] });
   }
 
   // P3: the tab group's + lists them too.

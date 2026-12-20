@@ -53,10 +53,11 @@ export type TerminalKey = (typeof TERMINAL_KEYS)[number];
 export type TerminalColours = Partial<Record<TerminalKey, string>>;
 export const isTerminalKey = (n: string): n is TerminalKey => (TERMINAL_KEYS as readonly string[]).includes(n);
 export const terminalVar = (k: TerminalKey) => `--terminal-${k}`;
-// The palette a terminal uses when the theme gives none: one per scheme, readable on that scheme's background.
+// The palette a terminal uses when the theme gives none: one per scheme, every colour but the background's twin at 4.5:1 or more on
+// each built-in background of its scheme (ansi.test.ts, t-11733), and each bright apart from its normal one.
 export const ANSI: Readonly<Record<Scheme, readonly string[]>> = {
-  dark: ['#3b3b44', '#f87171', '#4ade80', '#fbbf24', '#60a5fa', '#c084fc', '#22d3ee', '#d4d4d8', '#71717a', '#fca5a5', '#86efac', '#fde68a', '#93c5fd', '#d8b4fe', '#67e8f9', '#fafafa'],
-  light: ['#27272a', '#b91c1c', '#15803d', '#a16207', '#1d4ed8', '#7e22ce', '#0e7490', '#52525b', '#52525b', '#dc2626', '#16a34a', '#ca8a04', '#2563eb', '#9333ea', '#0891b2', '#18181b'],
+  dark: ['#3b3b44', '#f87171', '#4ade80', '#fbbf24', '#60a5fa', '#c084fc', '#22d3ee', '#d4d4d8', '#82828c', '#fca5a5', '#86efac', '#fde68a', '#93c5fd', '#d8b4fe', '#67e8f9', '#fafafa'],
+  light: ['#27272a', '#991b1b', '#166534', '#854d0e', '#1d4ed8', '#7e22ce', '#155e75', '#52525b', '#52525b', '#c42020', '#13773a', '#975a06', '#2563eb', '#9333ea', '#0e7490', '#18181b'],
 };
 // The terminal's background stands in for one ANSI colour: black on a dark background, white on a light one. That one is never
 // asked to stand out from it.
