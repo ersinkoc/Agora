@@ -7,11 +7,36 @@ use agora_fake_agent::{play, Script};
 
 mod preview_input;
 
+/// t-11702: starts N `setsid -f sleep 60` for a `--detached-helpers N` among `rest` (each in a session and group of its own, so a kill
+/// of the agent's group misses them; at most 16).
+fn detached_helpers(rest: &[String]) {
+    let Some(n) = rest
+        .iter()
+        .position(|a| a == "--detached-helpers")
+        .and_then(|i| rest.get(i + 1))
+        .and_then(|n| n.parse::<u32>().ok())
+    else {
+        return;
+    };
+    for _ in 0..n.min(16) {
+        let _ = std::process::Command::new("setsid")
+            .args(["-f", "sleep", "60"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
 fn main() -> ExitCode {
     // ADR-0158: `--relay` / `--relay-config` carry a test's connections to this agent's mesh socket from inside its tree.
     agora_fake_agent::relay::start(&std::env::args().collect::<Vec<_>>());
     // ADR-0122 Amendment B decision 5: `--version` and `... app-server`, as the node's Codex probe asks them.
     let rest: Vec<String> = std::env::args().skip(1).collect();
+    // t-11702: `--detached-helpers N` (anywhere among the arguments) first starts N helpers that leave the agent's process group
+    // (`setsid -f sleep 60`, as a tool's background daemon does; a minute, so one a red test leaves ends by itself); the scripted
+    // run below skips the pair.
+    detached_helpers(&rest);
     // ADR-0166 (t-5518): a stand-in for a tool's own updater.
     if let Some(code) = agora_fake_agent::self_update::run(&rest) {
         return code;
@@ -186,6 +211,10 @@ fn main() -> ExitCode {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--script" => path = args.next(),
+            // t-11702: started above.
+            "--detached-helpers" => {
+                args.next();
+            }
             // The node gives Codex one TOML assignment per event. Its command groups have the same shape as Claude's.
             "-c" => {
                 let Some(entry) = args.next().filter(|s| s.starts_with("hooks.")) else {

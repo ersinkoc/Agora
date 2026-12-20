@@ -49,6 +49,10 @@ agora agent resume agent-1 --again
 - `agora agent wait AGENT_ID` ajan `--until` ile belirttiğiniz durumlardan birine (`working`, `blocked`, `idle`, `done`) ulaşır ulaşmaz döner.
   `exited` yalnızca sürecin bitmesini bekler. `--until` belirtmezseniz `idle,done,blocked` kullanılır.
 - Her iki komut da stdout üzerine `AGENT_ID<TAB>STATE` yazar. Süreç bittiğinde durum `exited` olur. Olağan dışı bir bitişin nedeni stderr üzerine yazılır.
+- `agora agent stop AGENT_ID` ajanı ve başlattığı tüm süreçleri bitirir. Linux'ta süreç grubundan ayrılan yardımcılar (bir aracın arka plan
+  hizmeti ya da ajanın `setsid` veya `nohup` ile başlattığı bir geliştirme sunucusu) da buna dahildir: ajanın kendi kapsamında kaldıkları
+  için iki saniye beklenir, sonra onlar da bitirilir. Kendi biriminde başlatılan bir sürece (`systemd-run --user`, bir konteyner)
+  dokunulmaz.
 - `agora agent resume AGENT_ID` ajanın son konuşmasını aynı klasörde sürdürür. `--again` ile orada yeni bir konuşma başlatabilirsiniz. Kendinizin durdurduğu bir ajanı da, makine onu tuttuğu sürece (14 gün) geri getirir.
 
 `prompt --wait` ve `wait` komutlarının çıkış kodları aşağıdadır.

@@ -2794,6 +2794,60 @@ state = "idle"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-11702: a stop ends what left the agent's process group but is still in its own scope (a tool's helpers that called setsid, as
+    /// WrongStack's did): the fake agent starts two such helpers, then waits; after the stop and its grace the scope holds nothing. Linux
+    /// with a user manager only (where agents get a scope of their own); skipped elsewhere.
+    #[test]
+    fn a_stop_ends_what_left_the_agents_group_in_its_own_scope() {
+        if !agora_platform::PTY_SUPPORTED || !std::path::Path::new("/proc/self/cgroup").exists() {
+            return;
+        }
+        let end = Instant::now() + Duration::from_secs(4);
+        while !agora_platform::own_scopes() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !agora_platform::own_scopes() {
+            eprintln!("t-11702: no scopes of their own here, skipped");
+            return;
+        }
+        let (root, repo, mut sup) = rig("t11702-helpers");
+        let fake = super::fake_agent_bin::path();
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"helpers\"\ndisplay_name = \"H\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\", \"-c\", \
+                 \"'{fake}' --detached-helpers 2 --no-such-flag >/dev/null 2>&1; exec sleep 600\"]\n"
+            ))
+            .unwrap(),
+        );
+        let id = sup
+            .start(&req(&repo, &root, "helpers", "h"), Instant::now())
+            .unwrap();
+        let pid = sup.terminal(&id).unwrap().pid();
+        // The agent's own scope, with its shell, `sleep` and the two helpers in it.
+        let until = Instant::now() + Duration::from_secs(20);
+        let scope = loop {
+            let scope = agora_platform::agent_scope_named(pid, id.as_str());
+            let held = scope.as_ref().map_or(0, |s| {
+                std::fs::read_to_string(s.dir.join("cgroup.procs")).map_or(0, |t| t.lines().count())
+            });
+            if held >= 3 || Instant::now() > until {
+                break scope.expect("the agent runs in a scope named for it");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let procs = || {
+            std::fs::read_to_string(scope.dir.join("cgroup.procs")).map_or(0, |t| t.lines().count())
+        };
+        assert!(procs() >= 3, "the agent and its two helpers: {}", procs());
+        sup.stop(&id).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while procs() > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(procs(), 0, "nothing is left in the stopped agent's scope");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-5903: a start between its steps holds its place among the limits until it is dropped, also when the step without the lock
     /// panics: the place is let go without the lock, and the next start goes through.
     #[test]

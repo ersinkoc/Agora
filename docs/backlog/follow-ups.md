@@ -12,6 +12,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   palette gives bright black `#71717a` on `#0b0b10`, under WCAG AA's 4.5:1 for 12 px text; axe flags it in the theme editor's terminal
   sample (`themes/TerminalSample.tsx`), and a terminal draws it the same way (comments, dim prompts). e2e-place-panes leaves the sample
   out of its check for now. Lift bright black (and check the light palette's) with the terminal's own contrast rule, and drop that exclusion.
+- Structured agents (adapters) are not started in a scope of their own (`in_own_scope` wraps the terminal launch only), so on Linux a
+  helper an adapter's agent started that left its process group survives the stop, as a terminal agent's did before t-11702. Start
+  adapters in their own scope too, then let the stop's ending end it as `EndingWhat::Terminal` does (t-11702, 2026-12-20).
 - **e2e-plugin-sandbox once missed a navigating plugin's start report** (t-11652, agent-279, blackview Chromium, 2026-12-20). In 1 of 7
   runs the check "a plugin frame navigating itself to the hub's /api/session…" failed only because the plugin's `started` report did
   not reach the window within `report`'s 6 s; the frame was empty as in every other run, so no sandbox rule broke. The line now prints

@@ -52,6 +52,10 @@ agora agent resume agent-1 --again
 - `agora agent wait AGENT_ID` returns as soon as the agent is in one of the `--until` states (`working`, `blocked`, `idle`, `done`;
   `exited` waits only for its end). Without `--until` it waits for `idle,done,blocked`.
 - Both print `AGENT_ID<TAB>STATE` on stdout (`exited` when its process ended). They say why on stderr when it is not a plain end.
+- `agora agent stop AGENT_ID` ends the agent and every process it started. On Linux this includes helpers that left its process group
+  (a tool's background daemon, or a dev server it started with `setsid` or `nohup`), which are still in the agent's own scope: they get
+  two seconds to end, then they are ended too. A process started in a unit of its own (`systemd-run --user`, a container) is not
+  touched.
 - `agora agent resume AGENT_ID` continues the agent's last conversation in the same folder. `--again` starts a new conversation
   there instead. It also brings back an agent you stopped yourself, for as long as the machine still keeps it (14 days).
 

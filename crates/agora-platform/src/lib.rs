@@ -1127,6 +1127,42 @@ pub fn agent_scope_usage(pid: u32) -> Option<ScopeUsage> {
     }
 }
 
+/// t-11702: an agent's own scope on Linux, as [`agent_scope_named`] found it: its cgroup folder and its unit name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentScope {
+    pub dir: std::path::PathBuf,
+    pub unit: String,
+}
+
+/// t-11702: the scope process `pid` runs in when it is the one a node named for `agent` under this user's own manager; read before the
+/// agent's stop, while its process lives. `None` on other systems (Windows ends an agent's whole job; macOS has no scope) and for any
+/// other scope.
+pub fn agent_scope_named(pid: u32, agent: &str) -> Option<AgentScope> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::agent_scope_named(pid, agent)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, agent);
+        None
+    }
+}
+
+/// t-11702: after an agent's stop, what is left in its own scope (helpers that left its process group) gets `grace` to end by itself and
+/// is then ended; returns how many processes were left. 0 on other systems.
+pub fn end_agent_scope(scope: &AgentScope, grace: std::time::Duration) -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        linux::end_agent_scope(scope, grace)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (scope, grace);
+        0
+    }
+}
+
 /// ADR-0197 (`machine_load`): the system's 1-minute load average, where it keeps one (Linux's `/proc/loadavg`); `None` elsewhere, and
 /// where it cannot be read.
 pub fn load_average_1m() -> Option<f64> {

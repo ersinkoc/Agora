@@ -3404,6 +3404,66 @@ pub(crate) fn agent_scope_usage(pid: u32) -> Option<crate::ScopeUsage> {
     Some(usage)
 }
 
+/// [`crate::agent_scope_named`] on Linux (t-11702): the scope `pid` runs in, only when it is the one a node named for `agent`
+/// (`agora-<agent>-<nanos>-<node pid>-<n>.scope`) under this user's own manager (`user@<uid>.service/app.slice`): never another
+/// agent's, a service or a shared unit.
+pub(crate) fn agent_scope_named(pid: u32, agent: &str) -> Option<crate::AgentScope> {
+    use std::os::unix::fs::MetadataExt;
+    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let path = scope_of(&cgroup)?;
+    let uid = std::fs::metadata("/proc/self").ok()?.uid();
+    let unit = named_for(path, agent, uid)?;
+    Some(crate::AgentScope {
+        dir: std::path::Path::new("/sys/fs/cgroup").join(path.trim_start_matches('/')),
+        unit: unit.to_owned(),
+    })
+}
+
+/// The unit name of the cgroup `path` when it is `agent`'s own scope under `uid`'s manager: its last part is
+/// `agora-<agent>-<digits>-<digits>-<digits>.scope` and its parent `user@<uid>.service/app.slice`.
+fn named_for<'a>(path: &'a str, agent: &str, uid: u32) -> Option<&'a str> {
+    let (parent, unit) = path.rsplit_once('/')?;
+    let rest = unit
+        .strip_suffix(".scope")?
+        .strip_prefix("agora-")?
+        .strip_prefix(agent)?
+        .strip_prefix('-')?;
+    let parts: Vec<&str> = rest.split('-').collect();
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let ours = parent.ends_with(&format!("/user@{uid}.service/app.slice"));
+    (!agent.is_empty() && parts.len() == 3 && parts.iter().all(|p| digits(p)) && ours)
+        .then_some(unit)
+}
+
+/// [`crate::end_agent_scope`] on Linux (t-11702): waits up to `grace` for the scope to empty by itself, then ends what is left in it at
+/// once: `1` written to its `cgroup.kill` (Linux 5.14 on), else `systemctl --user kill --signal=SIGKILL <unit>`. Returns how many
+/// processes were left after the grace (0: it emptied by itself, or was gone).
+pub(crate) fn end_agent_scope(scope: &crate::AgentScope, grace: std::time::Duration) -> usize {
+    let left = || {
+        std::fs::read_to_string(scope.dir.join("cgroup.procs"))
+            .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+            .unwrap_or(0)
+    };
+    let until = std::time::Instant::now() + grace;
+    let mut n = left();
+    while n > 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        n = left();
+    }
+    if n == 0 {
+        return 0;
+    }
+    if std::fs::write(scope.dir.join("cgroup.kill"), "1").is_err() {
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "kill", "--signal=SIGKILL", "--", &scope.unit])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    n
+}
+
 /// [`crate::load_average_1m`] on Linux: the first figure of `/proc/loadavg`.
 pub(crate) fn load_average_1m() -> Option<f64> {
     load_average_of(&std::fs::read_to_string("/proc/loadavg").ok()?)
@@ -3629,6 +3689,40 @@ mod scope_tests {
             "0::/user.slice/user-1000.slice/session-4.scope\n"
         ));
         assert!(!in_service(""));
+    }
+
+    /// t-11702: a stop ends only the scope a node named for that very agent under this user's own manager.
+    #[test]
+    fn only_the_agents_own_named_scope_is_ended() {
+        let app = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+        let own = format!("{app}/agora-agent-7-1797000000000000000-4242-3.scope");
+        assert_eq!(
+            named_for(&own, "agent-7", 1000),
+            Some("agora-agent-7-1797000000000000000-4242-3.scope")
+        );
+        assert_eq!(
+            named_for(&own, "agent-7", 1001),
+            None,
+            "another user's manager"
+        );
+        assert_eq!(named_for(&own, "agent-71", 1000), None, "another agent");
+        assert_eq!(
+            named_for(&own, "agent", 1000),
+            None,
+            "a shorter id that prefixes it"
+        );
+        assert_eq!(named_for(&own, "", 1000), None);
+        for other in [
+            format!("{app}/agora-agent-7-x-4242-3.scope"),
+            format!("{app}/agora-agent-7-1797-4242.scope"),
+            format!("{app}/agora-agent-7-1797-4242-3.service"),
+            format!("{app}/run-u123.scope"),
+            "/user.slice/user-1000.slice/user@1000.service/session.slice/agora-agent-7-1-2-3.scope"
+                .to_owned(),
+            "/system.slice/agora-agent-7-1-2-3.scope".to_owned(),
+        ] {
+            assert_eq!(named_for(&other, "agent-7", 1000), None, "{other}");
+        }
     }
 
     /// ADR-0197 (`machine_load`): the 1-minute load average is `/proc/loadavg`'s first figure; anything else is none.

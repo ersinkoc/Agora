@@ -164,3 +164,7 @@ The window calls the action **Resume**, as it does for an interrupted agent (its
 has a session of its own to continue; **Restart…** stays the existing start of a new agent from a closed agent's plan, and Start again for an
 ended agent is that, not a second button.
 
+## Note (2026-12-20, t-11702): a stop ends the agent's own scope too
+
+A person's stop ends the agent and, on Linux, what is left in the agent's own scope after two seconds (helpers that left its process
+group), as ADR-0079's note says. What the ledger records for the stop, and what resume and restart do, are unchanged.
