@@ -93,7 +93,8 @@ pinch zoom stays on.
        Tasks (the window opens on Overview: on a phone a project is opened to act on it). Changes lists this project's folders only.
      - Each tab is the window's address (`#/projects/<id>/<tab>`, `#/projects/<id>` for Overview), so a link from the window opens
        the same tab on the phone, and Back steps through the tabs chosen. `#/projects` is this place, as `#/board` is.
-     - The columns are tabs with their counts, and Add task is there where the board can be written.
+     - The columns are tabs with their counts, drawn as chips (the chosen one filled) so they read apart from the project's tab row
+       above them (t-11858), and Add task is there where the board can be written.
      - When a project has multiple boards, the machine name identifies each local board.
      - **Team** opens the window's Team page with the same permissions, and **Tasks** takes you back to the columns (t-9589).
    - **Team chat** (`#/messages`). Its list of folders is the

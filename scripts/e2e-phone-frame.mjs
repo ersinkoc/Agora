@@ -254,6 +254,18 @@ try {
         check(small.length === 0 && m.tabs.length >= 4 && !m.menu, `${tag} ${hash}: ${m.tabs.length} tabs, each a finger, none in a menu${small.length ? ` (small: ${small.join(', ')})` : ''}`);
         check(!m.scrolls || m.fade, `${tag} ${hash}: a row that scrolls shows its fade`);
         check(!m.pageWide && !m.bodyWide, `${tag} ${hash}: nothing scrolls sideways`);
+        // t-11858 (S7b's N2): under the project's underlined tab row, Tasks' column tabs are filled chips, not a second underlined row:
+        // no tab underlines, the chosen one is filled, and each still takes a finger.
+        if (view === 'columns') {
+          const lanes = await page.evaluate(() => [...document.querySelectorAll('[data-phone-board] .board-lane-tabs [role="tab"]')].map((b) => {
+            const s = getComputedStyle(b); const chip = getComputedStyle(b, '::before'); const r = b.getBoundingClientRect();
+            return { on: b.getAttribute('aria-selected') === 'true', line: parseFloat(s.borderBottomWidth) > 0 && s.borderBottomColor !== 'rgba(0, 0, 0, 0)',
+              filled: chip.content !== 'none' && chip.backgroundColor !== 'rgba(0, 0, 0, 0)', round: parseFloat(chip.borderTopLeftRadius) >= 12, h: r.height };
+          }));
+          const chosen = lanes.find((x) => x.on);
+          check(lanes.length >= 2 && lanes.every((x) => !x.line && x.round && x.h >= 43.5) && !!chosen?.filled && lanes.filter((x) => x.filled).length === 1,
+            `${tag} ${hash}: the column tabs are chips (no underline, round, the chosen one filled, each a finger) under the project's tabs`);
+        }
         if (shots) await page.screenshot({ path: join(shots, `phone-project-${view}-${w}-tr-${scheme}.png`) });
         await page.close();
       }
