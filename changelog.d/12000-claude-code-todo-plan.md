@@ -1,1 +1,0 @@
-- A Claude Code agent's todo list now shows as its plan in the agent's Chat view, each step with its status. The newest list is shown and earlier ones stay folded (t-12000).

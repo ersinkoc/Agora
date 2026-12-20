@@ -1,1 +1,0 @@
-- A chat message can now be images alone: on a machine updated to this release, Send goes with an image and no words, and the bubble shows just the images. The terminal client names them ("You: 2 images (PNG · 240 KB)"). A window tab left open across the update shows such a message as empty until it is reloaded.

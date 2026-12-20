@@ -1,1 +1,0 @@
-- On the phone, Forward after Back from a page an agent sheet's action opened reaches that page again, instead of being sent back (t-12015).

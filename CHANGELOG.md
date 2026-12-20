@@ -6,6 +6,47 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.90
+
+### Before you update
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- The window's Dark and Light themes now use the new Nightfall colours; the old look is the Classic theme in Settings › Appearance.
+
+### The look: Nightfall
+- The window's Dark and Light themes take Nightfall's colours: ink-blue surfaces, a violet accent and rounder corners. The colours from before, with their flat look, are a new starter theme, **Classic**, one click away in the theme chooser. Themes you made or copied keep their own colours; a theme file that inherits Dark or Light gets the new ones for what it leaves out.
+- Theme files: six colours the window now derives from a theme's surfaces and accent (`ground`, `inset`, `side`, `brand-from`, `brand-to`, `on-brand`) are refused when a file sets one, with what to set instead, and two new chrome words, `layout` (`canvas`, `flat`) and `glow` (`soft`, `none`), are read; a file names them only off their default, so older windows keep reading every theme. They are drawn from the Nightfall shell on.
+- The 3D Office has a layered skyline outside the windows, oak ceiling fins and more detailed workstations when you walk inside.
+
+### Agents and their chat
+- A Claude Code agent's todo list now shows as its plan in the agent's Chat view, each step with its status. The newest list is shown and earlier ones stay folded.
+- A Claude Code agent that tracks its work with the Task tools now shows its task list as its plan in the agent's Chat view, each task with its status, updated as tasks are made, changed and removed.
+- An agent's model follows a switch made inside its session (Claude Code's `/model`). Before, the window and the terminal client kept showing the model it was started with ("opus"). Now they show the model the agent last reported, by the name the agent reports ("claude-fable-5-2"), once it has reported one. The details still say what it was started with.
+- A chat message can now be images alone: on a machine updated to this release, Send goes with an image and no words, and the bubble shows just the images. The terminal client names them ("You: 2 images (PNG · 240 KB)"). A window tab left open across the update shows such a message as empty until it is reloaded.
+- An agent's unread chip now says how its machine answered the latest wake-up in a short word, "started" or "accepted, waiting", with the reason beside it when there is one; the full sentence stays in its tooltip.
+- In Team chat, read and archived marks and phone links stay with the right message when several messages arrive
+  in the same millisecond and the oldest leaves the list.
+
+### The window and the phone
+- Home's Overview no longer repeats who needs you while Home's list beside it shows them: it starts at Working, and the head's "N need you" opens the first request. Fold the list and the Needs you group is back.
+- A tool asked for from the command palette (Terminal, Changes, Files, File manager), or a terminal started from Machines, now opens the Agents place where its pane is shown, instead of opening unseen behind Settings or Machines.
+- The "N things need you" banner no longer lands on a request pinned above an open chat's composer: it stands above the request (and the queue or plan strip there), as it already stood above the composer.
+- On a machine's own board, a report in Review whose task builds on one that was returned now shows Accept waiting and names the task to accept first, as the hub's board does, instead of letting you press it and be refused.
+- On the phone, Forward after Back from a page an agent sheet's action opened reaches that page again, instead of being sent back.
+- On a narrow phone, a notice or error in a dialog no longer squeezes its words into a thin column beside its icon: the icon shares the title's line and the words take the box's whole width.
+
+### Jobs: Agora runs agents' heavy work
+- A machine's owner can let agents hand their builds, test runs, browser runs and benchmarks to Agora (`jobs = on` in the node's policy): they run one class at a time at the lowest priority, capped in memory where the machine allows it, and the agent is told when each ends. Off by default.
+- On a machine whose owner turned jobs on, the machine's page and its row in Machines list the builds, tests, browser runs and benchmarks Agora runs for its agents: what runs and for how long, what waits and why, and the last ones that ended with how they ended. A finished job's output can be read, and the owner can cancel a waiting or running job. An agent's breakdown (behind its "12% CPU") says how many jobs it has.
+- Structured agents (those Agora drives through an adapter) can hand heavy jobs to Agora too, with the same clean environment as their
+  adapter and never their sign-in secrets; an agent taken up after a node restart is told to be started again before its jobs run.
+- A heavy job no longer ends as "did not finish" with its exit code lost on some machines: its memory cap is now a whole number of
+  pages, so the node reads it back as asked.
+
+### Machines and trust
+- When a machine cannot read one of its trust files, allowing a project's leader and giving or changing what agents may start now say which machine and which file, and how to fix it, instead of "Try again". Team changes, ending those permissions and stopping a flow also use the shared error words for a refusal they have none of their own for.
+
 ## 0.3.89
 
 ### Before you update

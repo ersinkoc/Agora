@@ -1,1 +1,0 @@
-- The 3D Office has a layered skyline outside the windows, oak ceiling fins and more detailed workstations when you walk inside (ADR-0129).

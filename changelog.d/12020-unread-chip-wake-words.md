@@ -1,1 +1,0 @@
-- An agent's unread chip now says how its machine answered the latest wake-up in a short word, "started" or "accepted, waiting", with the reason beside it when there is one; the full sentence stays in its tooltip (ADR-0190 Amendment B).

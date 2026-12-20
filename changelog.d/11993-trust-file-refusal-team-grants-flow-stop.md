@@ -1,1 +1,0 @@
-- When a machine cannot read one of its trust files, allowing a project's leader and giving or changing what agents may start now say which machine and which file, and how to fix it, instead of "Try again". Team changes, ending those permissions and stopping a flow also use the shared error words for a refusal they have none of their own for (t-11993).

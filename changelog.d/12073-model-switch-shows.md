@@ -1,1 +1,0 @@
-- An agent's model follows a switch made inside its session (Claude Code's `/model`). Before, the window and the terminal client kept showing the model it was started with ("opus"). Now they show the model the agent last reported, by the name the agent reports ("claude-fable-5-2"), once it has reported one. The details still say what it was started with.
