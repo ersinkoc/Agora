@@ -356,3 +356,57 @@ for the precedence and the colour rule's fallback; (3) one starter theme with a 
 
 **Built.** Step 1, the format: `look.ts` `CARD` (the lists `cardLayouts.ts` now reads), read and written by `themes/file.ts`, kept by a
 copy, the store and sync; the terminal client reads the block alike (`theme/file.rs`) and lists "the agent cards' look" as not used.
+
+## Amendment: Nightfall's ground, brand and canvas are theme values (Proposed 2026-12-20, t-12053)
+
+Status: Proposed, with [ADR-0024 Amendment D](0024-simplicity-and-visual-quality.md#amendment-d-2026-12-20-t-12053-nightfall-a-modern-window-told-apart-by-colour-instead-of-lines),
+for the maintainer's OK. He said "evet" to the Nightfall direction on 2026-12-20 (about 21:55), and told us not to forget the theme system and
+not to change only colours. Drafted by agent-272. No schema change: a theme is the window's data, and the hub keeps it opaque.
+
+**Why.** Nightfall is the built-in look, so it is built through themes and not beside them. Every theme, built-in, starter, a person's own
+or from the catalog, must draw Nightfall's shape in its own colours. The Classic starter theme must be able to draw today's flat window.
+
+1. **Six derived colours, never set in a file.** Like `text-12` (`DERIVED` in `themes/tokens.ts`), they follow from tokens a theme already
+   has. A file that names one is refused with the existing "follows from" problem. So no theme file changes, and an older window reads every
+   theme it read before:
+   - `ground`, the window's frame behind the canvas: `surface-0` mixed 45 % toward black in a dark scheme, or 5 % toward `text` in a light
+     one;
+   - `brand-from` and `brand-to`, the gradient's ends: the accent in OKLCH at lightness 0.555, chroma 0.22 and 0.24, and its hue turned
+     −17° and +13°;
+   - `inset`, under code, diffs and the terminal: `ground` and `surface-0`, half and half;
+   - `side`, the side column: `surface-0` taken halfway to `surface-1` in a dark scheme, or halfway to `ground` in a light one;
+   - `on-brand`, the ink on the gradient: white. If white is under 4.5:1 on either end, both ends are darkened in steps of 0.02 lightness
+     until it passes. This always ends, since white passes on black.
+
+   A later amendment may make them settable. Until then a theme author shapes them through `surface-0`, `text` and the accent. The
+   contrast table gains `text` and `text-muted` on `ground`, `inset` and `side`, and white on both ends, with the thresholds of the
+   pairs already there.
+2. **Two new chrome words, written only when not at their default:**
+   - `layout`: `canvas` (the work on a raised canvas inset on the ground, Nightfall) or `flat` (today's window: one surface to the
+     edges). Absent means `canvas`.
+   - `glow`: `soft` (a wash of the brand's two hues at the canvas's top) or `none`. Absent means `soft`.
+
+   Neither is CSS. High contrast always draws `flat` and no glow, whatever it is given. Today the writer writes every chrome word. From
+   this change it **leaves out a word added after format 2's release while it holds its default**, so a theme copied from a built-in or
+   made in the editor names neither. Only a theme that turns one off (Classic, or a person's choice) names it.
+3. **Older readers.** As with `rounded` (Amendment of 2026-12-13), a window or terminal client from before this change refuses a theme
+   that names `layout` or `glow` as a whole: nothing is guessed, and a synced theme is written back as it was. By rule 2 only a theme that
+   turned one off meets this, on a device that is behind.
+4. **The radii** stay the tokens they are (`radius-xs` to `radius-l`), with Nightfall's values in the built-ins. The rule "no dividers
+   where space does the job" belongs to the kit's and the shell's own CSS, not to a theme value. No theme can bring ruled lists back,
+   except that High contrast keeps its borders.
+5. **Built-ins and the Classic starter.**
+   - Dark and Light take ADR-0024 Amendment D's values.
+   - **Classic**, a new starter theme in both schemes, holds today's values with `layout: flat` and `glow: none`. It is read-only like the
+     other starters and can be copied.
+6. **The terminal client** reads the two words, so it never refuses such a theme, and lists them as not used (decision 4). It derives
+   `ground` alike for its outer background. Its palette test follows the built-ins' new values.
+
+**Build.** This is part of ADR-0024 Amendment D's slice N1:
+- `themes/tokens.ts` (`DERIVED` and the derivations) and `tokens.css`;
+- `look.ts`'s `CHROME`;
+- `file.ts`'s writer rule, with golden tests: an old file reads the same, a default word is not written, and a derived token in a file is
+  refused;
+- the editor's contrast pairs, the starter and en/tr words;
+- `theme/file.rs` and its test;
+- `docs/ux/themes.md`'s format table.

@@ -29,6 +29,11 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
+**Nightfall (t-12053, 2026-12-20).** [ADR-0024 Amendment D](../adr/0024-simplicity-and-visual-quality.md#amendment-d-2026-12-20-t-12053-nightfall-a-modern-window-told-apart-by-colour-instead-of-lines)
+(the tokens; the five moves he said yes to with Home and the chat; Agents, Projects, Settings and the phone drawn the same way; the slices N1–N8) and its [ADR-0113 amendment](../adr/0113-deep-themes-and-community-themes-stay-data.md#amendment-nightfalls-ground-brand-and-canvas-are-theme-values-proposed-2026-12-20-t-12053)
+(six derived colours, the `layout` and `glow` words, the Classic starter theme). They block slice N1. Recommendation (agent-272):
+accept both as written.
+
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)

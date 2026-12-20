@@ -280,3 +280,122 @@ polish and you deleted features and screens." So:
   global panel is a pane again: Overview, Needs you, Projects, Team chat, Usage, Preview, Map and Theme, in Show…, the pane chooser,
   the + menu, Tools ▾ and the palette, where its row reads "<name> pane" so it stands apart from the place's own row. A saved layout that
   holds one draws it, with no "moved" note. The Overview pane of a window nobody arranged stays hidden, since Home is its place.
+
+## Amendment D (2026-12-20, t-12053): Nightfall, a modern window told apart by colour instead of lines
+
+Status: Proposed. On 2026-12-20 (relayed by agent-224) the maintainer picked "A · Nightfall" among three directions at about 21:35
+("A Nightfall olsun, ikinci tura geçin"). At about 21:50 he gave the brief: "avoid unnecessary lines etc., I won't spell everything out:
+it will be a modern UI". At about 21:55 he said "evet" to the blank-page drawings of **Home and the chat** and to the five moves in
+decision 7. Agents with panes, Projects, Settings and the two phone screens are drawn the same way and wait for his yes with this text.
+The amendment writes all of it down with the tokens and the build order, for his OK before the first slice is pushed. Drafted by
+agent-272. Mockup shots: [mockups/2026-12-nightfall](../ux/mockups/2026-12-nightfall/README.md).
+
+**Why.** Next to other agent workspaces the maintainer finds ours without appeal, in colour, icons and layout alike. Amendment B made
+the window consistent. It did not give it a character: grey on black, a plain letter for a logo, small words under the bar's icons, and
+lists ruled into boxes.
+
+**Decisions.**
+
+1. **The built-in Dark and Light themes become Nightfall's two sides.** The theme system carries the look (ADR-0113): `tokens.css` and
+   `themes/tokens.ts` take these values and stay equal.
+
+   | Token | Dark | Light |
+   | --- | --- | --- |
+   | `ground` (new, derived: the window's frame behind the canvas) | `#06070c` | `#eaebf0` |
+   | `surface-0` (the canvas) | `#0b0d16` | `#f5f6fb` |
+   | `surface-1` (cards, the chosen row) | `#121522` | `#ffffff` |
+   | `surface-2` (insets: a diff, a code line, a chip) | `#1a1e2e` | `#f0f1f8` |
+   | `border` (high contrast and the terminal client only, decision 3) | `#2a2f45` | `#d7dae8` |
+   | `text` | `#eef0f8` | `#11131d` |
+   | `text-muted` | `#8f94ab` | `#585e76` |
+   | `accent` (links, focus, a chosen word) | `#8c7dff` | `#5145e6` |
+   | `on-accent` | `#0b0a1a` | `#ffffff` |
+   | `brand-from` → `brand-to` (new, derived from the accent: the brand gradient) | `#4060f1` → `#893de8` | `#1367f0` → `#7a45f1` |
+   | `on-brand` (new, derived) | `#ffffff` | `#ffffff` |
+   | `inset` (new, derived: code, diffs, the terminal) | `#080a10` | `#eff1f7` |
+   | `side` (new, derived: the side column) | `#0e111c` | `#eff1f7` |
+
+   The new values are derived, never set (ADR-0113's amendment says how), so the table gives what the derivation yields for these two
+   themes. The state colours, the danger red, the kinds' colours and the agents' colours do not change. Every pair passes the theme editor's
+   contrast table on every surface it sits on, ground to `surface-2`: text 14.5:1 or more, muted text 5.3:1 or more, the accent 5.1:1
+   or more, `on-accent` on the accent 6:1, and white on either end of the gradient 4.9:1 or more. Today's values
+   become a starter theme, **Classic**, so a person who prefers them keeps them in one click.
+2. **One brand, used sparingly.** The gradient is drawn only on the mark, the primary button, Send, the current place's tile and a
+   progress line. It is never drawn on text, a state or a large area. A soft glow of its two hues sits at the top of the canvas (the
+   theme's new `glow` word, ADR-0113's amendment). Amber stays only for "needs you".
+3. **Separation by colour, not lines.** The maintainer, about 22:00: "fewer lines, more separation by different colours — that's the soul
+   of it". It is the principle of every slice, and of every screen that exists today:
+   - Regions are told apart by tone steps: the ground, the canvas, a card, an inset.
+   - Where a tone step is not enough, a subtle tint does the work:
+     - the request card is warm (the "needs you" hue at 7 % over a card);
+     - the chosen row and the chosen place are brand-tinted (the accent at 16 % over a card in Dark, 10 % in Light);
+     - code, diffs and the terminal sit in a darker `inset`;
+     - the side column sits one step off the canvas (`side`).
+   - There are no dividers between rows, no borders on cards, no rule under the top bar and no line beside the bar or the list.
+   - A border is drawn only where colour alone fails the contrast table, and then as a 1 px edge of the same hue, never grey.
+   - A focus ring and a chosen tab's underline are marks, not separators, and stay. The High contrast theme and `prefers-contrast: more`
+     keep today's solid borders.
+   - One elevation (ADR-0102): cards carry the theme's soft shadow; the canvas and the tints are tone steps, not a second elevation.
+4. **The window's layout.** A deep ground holds the places bar, the top and the list. The work sits on one canvas with large corners
+   (`radius-l`), inset from the window's edges. The top bar is the breadcrumb, a centred pill search and three quiet end icons. The
+   status bar is words and dots only.
+5. **Type and shape.** A page head is 34 px at weight 750 and tracking −0.03em, with its facts line under it as the summary. A list's
+   head is 22 px at 700, and a section head 15 px at 650. Body text stays 14 px Inter (Amendment B, K1). Radii are `radius-xs` 8,
+   `radius-s` 12, `radius-m` 14 and `radius-l` 20 px, and pills are round. The icon set stays the one we ship, drawn at a 1.6 line.
+6. **A mark, kind marks and state dots.**
+   - The plain "A" becomes a drawn wing-A mark on the brand gradient: one kit component, used on the top bar, the phone, sign-in and
+     the favicon. It holds no product word, so the staged rename (ADR-0188) does not touch it.
+   - An agent shows its kind's own mark in a tile tinted with its colour.
+   - Its state is a dot on the tile's corner, with a soft halo. The dot breathes while working and pulses while it needs you, and it is
+     still under reduced motion.
+   - The state's word stays wherever it is shown today. Amendment B's ring stays on heads and on tiles of 32 px and larger. Below
+     that, the corner dot replaces it (K4 drew it from 24 px). Colour, shape, motion and text stay the rule.
+7. **The five moves the maintainer approved** (2026-12-20, about 21:55, "evet"), before → now. Nothing becomes unreachable:
+   1. The places bar's names under the icons → icons only by default, the name on hover and as the accessible name. The labels stay
+      a switch in Settings → Appearance ("Show names under the place icons"), today's "icons only" setting turned around.
+   2. The right sidebar's tab strip → on Home, a quiet "Changes · Finished" column on the canvas. The other tabs (Needs you, Files,
+      Team chat, Usage) stay one click away behind the top bar's panel icon, and on the other places the sidebar keeps its tabs.
+   3. Tools ▾ and the theme button in the top bar → items of its "⋯" menu, with the same commands and the same keys.
+   4. Home's Working list → cards. Each shows the agent's tile, its machine · project, its last line (mono), a progress line where the
+      agent reports a plan (steps done of all, never invented), its model · effort and how long it has worked.
+   5. An agent's view tabs (Conversation, Terminal, Files, Changes) → one segmented pill, with the same tabs, keys and addresses.
+8. **The chat.** The log is one 760 px column. The person's message is a soft brand-tinted bubble. The agent's reply is plain text,
+   with its plan and steps as quiet insets. The composer is a floating rounded card with pill chips (images, Mode, Model, Effort) and
+   a round gradient Send. Amendment B's motion vocabulary covers what moves.
+
+9. **What the drawings leave out stays as today.** They are short on purpose, and none of these is a move:
+   - Home keeps Amendment B's group "Stopped or idle" under the Working cards. "Finished or failed" is the side column (move 2).
+   - A pane's head has today's four views, and the phone agent's head keeps today's buttons (usage, Files, the others).
+   - The phone composer keeps today's chips (expand, images, one Mode · Model chip). The desktop's also has Effort, and its image
+     button, as today.
+   - Phone Home keeps today's order: the request with Review, then Deny; agents grouped by machine, each with its state's word;
+     search, Settings and "⋯" at the top.
+   - Settings keeps today's sections and their order. The drawing's list is only an example.
+   - The phone bar keeps its five places.
+
+**What it replaces.** In Amendment B: decision 2's surface ramp and hairlines (K3), which decisions 1 and 3 replace; the radius scale,
+which decision 5 replaces; and decision 4's ring from 24 px (K4), which decision 6 narrows. In Amendment A: the bar's labelled default
+and the top bar's Tools ▾ and theme button (moves 1 and 3). In Amendment C: the right sidebar's tab strip on Home (move 2).
+
+**What it keeps.** ADR-0102 whole (one danger red, no stripes, amber only for "needs you", one elevation), the UI vocabulary, the
+tokens-only rule, the kit, the complexity budget, Amendment C's places and Amendment B's motion and font. No new font or icon package
+is added: the look is CSS and one SVG, about 3 KB gzip on the window's first load (about 739,000 of 776,000 after
+t-12050; each slice states its figure).
+
+**Consequences.**
+
+- `ux/visual-language.md` changes its colour, depth, type and shape sections. `ux/main-window.md`, `ux/shell-chrome.md` and
+  `ux/phone.md` change with the slices that build them.
+- `themes/tokens.ts` stays equal to `tokens.css`, the terminal client's palette test follows the new values, and the theme editor's
+  contrast table reads the new pairs.
+- Every visual baseline moves: each slice updates the Docker baselines it changes on purpose and says which. `e2e-reachable` stays
+  green with its rows unchanged, except the rows that decision 7's moves change, each named with the maintainer's words in its commit.
+- Build order. Each slice is pushed alone, with shots of both themes at 1440, 1024 and 390:
+  - N1: the tokens, the Classic starter theme, the new theme fields (ADR-0113's amendment) and the mark;
+  - N2: the shell (ground and canvas, the places bar, the top bar and its "⋯", the status bar, no lines);
+  - N3: the kit (tiles with kind marks and corner dots, rows, cards, insets, the segmented pill, Settings groups);
+  - N4: Home (the request card, the Working cards, the Changes · Finished column);
+  - N5: the chat (the column, the bubbles, the steps, the composer);
+  - N6: Projects (the board's lanes and cards);
+  - N7: the phone;
+  - N8: the desktop shells checked in WebView2 and WebKit.
