@@ -652,14 +652,33 @@ mod tests {
         }
     }
 
+    /// The next connection on `l` that carries an HTTP request (its first read starts with `GET ` or `POST `), with that read.
+    /// Any other connection is dropped: run from a coding agent's shell, the node's port notice (ADR-0088 Amendment B) connects
+    /// once to a port the test listens on, with a TLS ClientHello and a bare connect, and a server that answered the first
+    /// connection would answer the probe instead of its client (t-12092). The request must come in the first read, within 2 s:
+    /// `send` and `get` write it in one call. A client slower than that is taken for a stranger too, and its test then ends by the
+    /// client's own timeout, not by a panic here.
+    fn accept_client(l: &std::net::TcpListener) -> (std::net::TcpStream, Vec<u8>) {
+        loop {
+            let (mut s, _) = l.accept().unwrap();
+            // A silent connection is a stranger too; the client writes its request right after it connects.
+            s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut got = vec![0u8; 2048];
+            let n = s.read(&mut got).unwrap_or(0);
+            got.truncate(n);
+            if got.starts_with(b"GET ") || got.starts_with(b"POST ") {
+                s.set_read_timeout(None).unwrap();
+                return (s, got);
+            }
+        }
+    }
+
     fn serve_once(response: &'static [u8]) -> Url {
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0u8; 512];
-            let _ = stream.read(&mut request).unwrap();
+            let (mut stream, _) = accept_client(&listener);
             stream.write_all(response).unwrap();
         });
         Url::parse(&format!("http://127.0.0.1:{port}/catalog")).unwrap()
@@ -1078,9 +1097,7 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for _ in 0..2 {
-                let (mut s, _) = l.accept().unwrap();
-                let mut got = [0u8; 512];
-                let _ = s.read(&mut got).unwrap();
+                let (mut s, _) = accept_client(&l);
                 s.write_all(b"HTTP/1.0 200 OK\r\nX: y\r\n\r\n0123456789")
                     .unwrap();
             }
@@ -1143,12 +1160,10 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
-            let (mut s, _) = l.accept().unwrap();
-            let mut got = vec![0u8; 2048];
-            let n = s.read(&mut got).unwrap();
+            let (mut s, got) = accept_client(&l);
             s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
                 .unwrap();
-            String::from_utf8_lossy(&got[..n]).to_string()
+            String::from_utf8_lossy(&got).to_string()
         });
         let (t, _) = parse_targets(&format!("webhook http://127.0.0.1:{port}/hook"));
         let status = send(&t[0].url, &request(&t[0], "t", "hello", Priority::Normal)).unwrap();
