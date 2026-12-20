@@ -23,6 +23,12 @@ it('keeps already redacted tool output literal without exporting unrelated field
   expect(md).not.toContain(original);
 });
 
+it('says how many images a message of images with no words carried (ADR-0199 Amendment B)', async () => {
+  const images = [{ id: 'ab'.repeat(16), mime: 'image/png' as const, size: 10 }, { id: 'cd'.repeat(16), mime: 'image/gif' as const, size: 10 }];
+  const person: ChatLine = { ...line(1, ''), role: 'user', images };
+  expect(await render(async () => ({ lines: [person], more: false }))).toBe('## ' + t('chat-you') + '\n\n~~~\n' + t('chat-images', { count: 2 }) + '\n~~~\n');
+});
+
 it.each([false, true])('counts UTF-8 bytes and marks only missing history (more=%s)', async more => {
   const text = 'ü'.repeat(2 * 1024 * 1024);
   const read = vi.fn(async () => ({ lines: [line(1, text)], more }));

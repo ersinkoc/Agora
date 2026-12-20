@@ -180,15 +180,18 @@ export function WorkingLine({ lines }: { lines: readonly ChatLine[] }) {
 // (`state`), beside its time; either way the bubble is drawn quieter, as what it is.
 export const UserText = memo(function UserText({ line, state }: { line: ChatLine; state?: 'waiting' | 'not-sent' }) {
   useLanguage();
+  // ADR-0199 Amendment B: a message of images with no words draws its images alone: no empty line under them, nothing to copy.
+  const words = line.text !== '' || !line.images?.length;
   return (
     <div className="group/msg ms-auto flex max-w-[88%] flex-col items-end gap-1 max-md:max-w-full" data-user-message>
       <div className={`max-w-full rounded-l rounded-ee-xs border border-personentry-line bg-personentry text-personentry-ink px-3.5 py-2.5 ${state ? 'border-dashed opacity-80' : ''}`} title={fullStamp(line.atMs)} data-role="user" data-queued={state}>
+        {!words && <span className="sr-only">{t('chat-you')}: </span>}
         {line.images && <SentImages images={line.images} />}
-        <div className="break-words whitespace-pre-wrap"><span className="sr-only">{t('chat-you')}: </span>{visible(line.text)}</div>
+        {words && <div className="break-words whitespace-pre-wrap"><span className="sr-only">{t('chat-you')}: </span>{visible(line.text)}</div>}
       </div>
       {/* Copy leads, so the time ends where the bubble ends while Copy is hidden (with a mouse, until hover). */}
       <div className="flex items-center justify-end gap-2 text-xs text-muted" data-user-foot>
-        <CopyButton text={line.text} label="chat-copy-message" className={HOVER} />
+        {words && <CopyButton text={line.text} label="chat-copy-message" className={HOVER} />}
         {state && <span className="ide-chip h-5 px-1.5">{t(state === 'waiting' ? 'chat-queued-mark' : 'chat-not-sent-mark')}</span>}
         {line.atMs > 0 && <span>{clock(line.atMs)}</span>}
       </div>

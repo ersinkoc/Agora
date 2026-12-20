@@ -201,6 +201,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const imageTarget = send && !agent.closed ? imagesFor?.(agent) : undefined;
   const draftSource = !agent.closed && send ? source : undefined;
   const images = useComposerImages(agent.id);
+  // ADR-0199 Amendment B: on a machine that takes images with no words, an image alone is a message (Send goes without words).
+  const imagesAlone = !!imageTarget?.wordless && images.images.length > 0;
   const restoreImages = images.restore;
   const imagesNow = useRef(images.images);
   imagesNow.current = images.images;
@@ -490,7 +492,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const body = text.trim();
     // `/exit` and `/quit` end this agent (after a confirm in the page); they are never sent as text, unless the agent offers a command of that name.
     if (canClose && !agent.closed && isCloseCommand(body, commands)) { closeAsk.ask(agent.id, 'pane'); setText(''); return; }
-    if (!body || !send || busyRef.current || agent.closed || machineAway) return;
+    if ((!body && !imagesAlone) || !send || busyRef.current || agent.closed || machineAway) return;
     busyRef.current = true;
     const gen = ++sendGen.current;
     setBusy(true);
@@ -821,7 +823,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           {imageTarget && (imagesSending > 0
             ? <span role="status" className="text-xs text-muted" data-composer-images-note>{t('image-sending-count', { count: imagesSending })}</span>
             : images.note ? <span role="status" className="text-xs text-danger" data-composer-images-note>{t(composerNoteKey(images.note))}</span>
-            : images.images.length > 0 && !text.trim() ? <span className="text-xs text-muted" data-composer-images-note>{t('image-needs-words')}</span>
+            : images.images.length > 0 && !text.trim() && !imageTarget.wordless ? <span className="text-xs text-muted" data-composer-images-note>{t('image-needs-words')}</span>
             : null)}
           {sentText && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentText}</span>}
           {stopFailed && <span role="status" className="text-xs text-danger">{t(stopFailed)}</span>}
@@ -832,11 +834,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           {/* One round button at the end, as in other coding tools: an arrow up sends (while the agent works it queues), and while the agent
               works with nothing typed it is a square that stops the turn. Stop turn ends this turn only: the agent stays and can be asked
               again, not the same as stopping the agent. Their names stay in words for a screen reader and in the tooltip. */}
-          {canStop && !text.trim()
+          {canStop && !text.trim() && !imagesAlone
             ? <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} disabled={stopping === 'busy'} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
               <svg aria-hidden viewBox="0 0 16 16" className="size-3 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg><span className="sr-only">{t('turn-stop')}</span>
             </button>
-            : send && !agent.closed && <button key="send" type="submit" className={`${ROUND} bg-accent text-on-accent hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={busy || !text.trim() || agent.closed || pluginHolds || machineAway} data-send>
+            : send && !agent.closed && <button key="send" type="submit" className={`${ROUND} bg-accent text-on-accent hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>
               <Icon name="arrowUp" className="size-4" /><span className="sr-only">{t('prompt-send')}</span>
             </button>}
         </div>

@@ -13,7 +13,9 @@ function entry(line: ChatLine) {
     thought: 'tool-think', permission: 'chat-md-permission', diff: 'chat-md-diff', notice: 'chat-md-notice',
   }[line.kind];
   const body = [
-    line.path, line.kind === 'notice' ? noticeText(line, t) : line.text,
+    line.path, line.kind === 'notice' ? noticeText(line, t)
+      // ADR-0199 Amendment B: a message of images with no words says how many it carried, never an empty section.
+      : !line.text && line.images?.length ? t('chat-images', { count: line.images.length }) : line.text,
     ...(line.steps?.map(step => (step.status === 'completed' ? '[x] ' : '[ ] ') + step.text) ?? []),
     line.output, line.outputCut && t('tool-output-cut'),
   ].filter(Boolean).join('\n');

@@ -106,6 +106,26 @@ describe("a chat composer's images", () => {
     expect(ids.map((x) => sentImage(idHex(x.attachmentId))?.name)).toEqual(['a.gif', 'b.gif']);
   });
 
+  // ADR-0199 Amendment B: a machine that takes images with no words lets Send go with an image alone; words are still sent as typed.
+  it('sends an image alone where the machine takes images with no words, and asks for words nowhere', async () => {
+    const { send, target } = machine();
+    const prompt = vi.fn(async () => ({ ok: true }));
+    show({ ...target, wordless: true }, prompt);
+    const go = () => host.querySelector('[data-send]') as HTMLButtonElement;
+    expect(go().disabled).toBe(true);
+    await pick(gif('a.gif'));
+    expect(note()).toBe('');
+    expect(go().disabled).toBe(false);
+    type('   ');
+    await submit();
+    expect(send).toHaveBeenCalledTimes(1);
+    const id = (send.mock.calls[0]?.[1] as { agentAttach: { attachmentId: Uint8Array } }).agentAttach.attachmentId;
+    // Spaces are no words: the message is the image, with empty text (the machine's rule counts bytes, so none are sent).
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1/agent-4' }), '', [id]);
+    expect(thumbs()).toBe(0);
+    expect(go().disabled).toBe(true);
+  });
+
   it('keeps the message and its images when it was refused, and sends the same ids again', async () => {
     const { send, target } = machine();
     const prompt = vi.fn<(a: AgentTileModel, text: string, ids?: readonly Uint8Array[]) => Promise<PromptResult>>(async () => ({ ok: false, code: 'agent.queue_full' }));

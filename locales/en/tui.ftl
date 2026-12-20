@@ -831,6 +831,11 @@ tui-chat-output-rest = { $count ->
 tui-chat-output-fold = (/output folds it)
 tui-chat-output-cut = (the machine cut the rest of the output)
 tui-chat-queued = (waits until this turn ends)
+tui-chat-images = { $count ->
+    [one] 1 image ({ $list })
+   *[other] { $count } images ({ $list })
+}
+tui-chat-image = { $kind } · { $size }
 tui-chat-permission = asked for your permission
 tui-chat-permission-pending = asks for your permission
 tui-chat-permission-approved = was allowed

@@ -8,6 +8,8 @@ import { machineKey } from '../model';
 
 /** The capability a node offers when it takes `agent.attach` (ADR-0199 decision 1). */
 export const AGENT_ATTACH_CAPABILITY = 'agent.attach.v1';
+/** ADR-0199 Amendment B: the machine takes a chat message of images with no words. */
+export const CHAT_IMAGES_ONLY_CAPABILITY = 'chat.images_only.v1';
 
 /** Where a pane's image goes, and how its path is typed. */
 export interface PaneImages extends AttachTarget {
@@ -70,6 +72,8 @@ export function paneImagesFor(agent: AgentTileModel, machines: ReadonlyMap<strin
 /** Where a chat composer's images go (ADR-0199 step 2b): the agent's machine, and its name for the words. */
 export interface ComposerImages extends AttachTarget {
   machine: string;
+  /** ADR-0199 Amendment B: the machine takes images with no words, so Send goes with an image alone. */
+  wordless?: true;
 }
 export type ComposerImagesLookup = (agent: AgentTileModel) => ComposerImages | undefined;
 /** The window's lookup for chat composers; undefined (no window, a demo, a viewer) means no composer offers images. */
@@ -91,7 +95,8 @@ export function composerImagesFor(agent: AgentTileModel, machines: ReadonlyMap<s
   if (!m || !m.online || !m.capabilities?.includes(AGENT_ATTACH_CAPABILITY)) return undefined;
   if (pasteOf(node, own)?.image !== 'acp') return undefined;
   const slash = agent.id.indexOf('/');
-  return { node, agentId: slash >= 0 ? agent.id.slice(slash + 1) : agent.id, send, machine: m.name || agent.machine };
+  return { node, agentId: slash >= 0 ? agent.id.slice(slash + 1) : agent.id, send, machine: m.name || agent.machine,
+    ...(m.capabilities.includes(CHAT_IMAGES_ONLY_CAPABILITY) ? { wordless: true as const } : {}) };
 }
 
 // ADR-0199 step 2 (t-11708): images picked outside the pane (the phone's Send an image) go to the pane that shows that agent's terminal,

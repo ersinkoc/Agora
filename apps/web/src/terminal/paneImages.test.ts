@@ -1,6 +1,6 @@
 // ADR-0199 (t-11708): which agent panes take a pasted or dropped image, and where it goes.
 import { describe, expect, it, vi } from 'vitest';
-import { AGENT_ATTACH_CAPABILITY, composerImagesFor, paneImagesFor, safePrefix, type PaneMachine } from './paneImages';
+import { AGENT_ATTACH_CAPABILITY, CHAT_IMAGES_ONLY_CAPABILITY, composerImagesFor, paneImagesFor, safePrefix, type PaneMachine } from './paneImages';
 import type { AgentTileModel } from '../model';
 
 const agent = (over: Partial<AgentTileModel> = {}) => ({ id: 'n1/agent-7', name: 'claude · mint', kind: 'claude-code', machine: 'laptop', machineId: 'n1', ...over }) as AgentTileModel;
@@ -72,6 +72,13 @@ describe('composerImagesFor', () => {
     // The grant question's chat-agent set is keyed by the hub-wide id: the upload's node and id name the same agent (agent-249's N1).
     const t = composerImagesFor(chat(), machines(), send, paste());
     expect(`${t?.node}/${t?.agentId}`).toBe(chat().id);
+  });
+  it('says when the machine takes images with no words (ADR-0199 Amendment B)', () => {
+    const both = machines({ capabilities: [AGENT_ATTACH_CAPABILITY, CHAT_IMAGES_ONLY_CAPABILITY] });
+    expect(composerImagesFor(chat(), both, send, paste())?.wordless).toBe(true);
+    expect(composerImagesFor(chat(), machines(), send, paste())?.wordless).toBeUndefined();
+    // Without `agent.attach.v1` there are no images at all, whatever else the machine offers.
+    expect(composerImagesFor(chat(), machines({ capabilities: [CHAT_IMAGES_ONLY_CAPABILITY] }), send, paste())).toBeUndefined();
   });
   it('offers none for a terminal agent, a path or none kind, an unlisted kind, a Shell, or a closed agent', () => {
     expect(composerImagesFor(agent(), machines(), send, paste())).toBeUndefined();

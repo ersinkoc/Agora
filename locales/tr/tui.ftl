@@ -786,6 +786,11 @@ tui-chat-output-rest = { $count } satır daha gösterilmiyor
 tui-chat-output-fold = (/output daraltır)
 tui-chat-output-cut = (çıktının kalanını makine kesti)
 tui-chat-queued = (bu tur bitince gönderilir)
+tui-chat-images = { $count ->
+    [one] 1 görsel ({ $list })
+   *[other] { $count } görsel ({ $list })
+}
+tui-chat-image = { $kind } · { $size }
 tui-chat-permission = izninizi istedi
 tui-chat-permission-pending = izninizi istiyor
 tui-chat-permission-approved = izin verildi

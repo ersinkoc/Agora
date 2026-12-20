@@ -179,10 +179,13 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
   240 KB"). Nothing is ever fetched by id: an id names nothing that can be read.
 - **Elsewhere** (another window, a phone, a reload, an image the browser could not draw): a tile in the same square, an image icon and the
   size, its name "PNG image, 240 KB". The list is named "2 images sent with this message".
-- **Copy** copies the words only. A message of images with no words stays out (a capability first: older windows would draw an empty
-  bubble), so Send still waits for words.
+- **Copy** copies the words only.
+- **Images with no words (ADR-0199 Amendment B, built):** for an agent whose machine offers `chat.images_only.v1` (and `agent.attach.v1`),
+  Send goes with an image alone and the "Add a message" line is not shown; spaces alone are no words, so the message goes with empty text.
+  Such a bubble is its images only: no empty line under them, no Copy, waiting or not (`UserText`). For any other agent Send still waits
+  for words, as before. The terminal client says "You: 2 images (PNG · 240 KB, JPEG · 1.1 MB)" (`tui-chat-images`).
 - **Tests:** `net/chat.test.ts`, `net/sentImages.test.ts`, `components/chatLog.test.tsx`, `components/composerImages.test.tsx`; e2e
-  `scripts/e2e-image-paste.mjs` I12 (a GIF tile, a PNG thumbnail, tiles only after a reload).
+  `scripts/e2e-image-paste.mjs` I12 (a GIF tile, a PNG thumbnail, tiles only after a reload) and I13 (an image alone, Amendment B).
 - **Drawn again:** the composer's unsent words and waiting images stay, per agent, for the window's connection when it is drawn again:
   the window crossing the phone width, or another agent opened and this one again (t-11898). Another agent's composer starts empty.
   Nothing being sent is kept, and an image already uploaded keeps its id for the same agent. The window holds at most 6 images (each at

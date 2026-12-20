@@ -19,6 +19,8 @@
 //       is pasted; the file on the node holds no GPS, no comment and no camera data, keeps the orientation, and its scan byte for byte.
 //   I12 (ADR-0199 Amendment A) the sent message's bubble names its images: this window's thumbnail, or a tile with the size; after a
 //       reload, tiles only (the window keeps no picture).
+//   I13 (ADR-0199 Amendment B) on a node that offers chat.images_only.v1, an image alone is a message: Send goes with no words, the fake
+//       ACP agent gets the image block and no text block ("images-only:1"), and the bubble is the image only: no line of words, no Copy.
 // No real agent and no account: the agent is `sh` under a kind of its own whose manifest's `[paste]` says `path`, as Claude Code's and
 // Codex's do, so the window's lookup reads it from the node's `agent.kinds` answer. Needs a node that offers agent.attach.v1 (t-11700):
 // I1–I4 say so when it does not.
@@ -398,6 +400,28 @@ try {
   const tilesBack = await page.locator('[role=log] [data-chat-image]').nth(1).waitFor({ timeout: 15000 }).then(() => true, () => false);
   const kinds = await page.locator('[role=log] [data-chat-image]').evaluateAll((els) => els.map((e) => e.getAttribute('data-chat-image')));
   check(tilesBack && kinds.length === 2 && kinds.every((k) => k === 'tile'), `I12 after a reload both bubbles show tiles: the window keeps no picture (${kinds.join(',')})`);
+  // I13 (ADR-0199 Amendment B): an image alone, with no words, on a node that takes one.
+  const [aloneChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click('[data-composer-image-add]')]);
+  await aloneChooser.setFiles({ name: 'alone.gif', mimeType: 'image/gif', buffer: GIF });
+  await page.locator('[data-composer-image]').waitFor({ timeout: 10000 });
+  const sendable = await page.locator('[data-send]').isEnabled();
+  const asked = await page.locator('[data-composer-images-note]').count();
+  check(sendable && asked === 0, `I13 an image alone can be sent, and no line asks for words (send ${sendable ? 'on' : 'off'}, ${asked} note)`);
+  await page.click('[data-send]');
+  const alone = await page.waitForFunction(() => /images-only:1/.test(document.querySelector('[role=log]')?.textContent ?? ''), null, { timeout: 20000 }).then(() => true, () => false);
+  check(alone, 'I13 the agent got the image block alone, no text block (images-only:1)');
+  const last = page.locator('[role=log] [data-user-message]').last();
+  await last.locator('[data-chat-image]').first().waitFor({ timeout: 10000 }).catch(() => {});
+  const lone = { images: await last.locator('[data-chat-image]').count(), words: await last.locator('.whitespace-pre-wrap').count(), copy: await last.locator('[data-user-foot] button').count() };
+  check(lone.images === 1 && lone.words === 0 && lone.copy === 0, `I13 its bubble is the image only: no line of words, no Copy (${JSON.stringify(lone)})`);
+  if (shots) {
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await last.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(shots, `image-paste-e2e-alone-${theme}.png`) });
+    }
+  }
   // On a phone the same composer (drawn again at that width): an image waits there too, and its remove button takes it away.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForSelector('[data-composer-image-add]', { timeout: 15000 });

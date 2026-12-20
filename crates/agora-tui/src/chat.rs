@@ -356,6 +356,15 @@ pub struct View {
 /// An entry in words, without its speaker; rows separated by `\n`. `None`: the caller's own reading (text, a diff, a notice).
 pub fn body(e: &ChatEntry, view: View, t: Text<'_>) -> Option<String> {
     match ChatKind::try_from(e.kind).unwrap_or(ChatKind::Unspecified) {
+        // ADR-0199 Amendment B: a person's message of images with no words says what it carried, never an empty line.
+        _ if e.role == ChatRole::User as i32 && e.text.is_empty() && !e.attachments.is_empty() => {
+            let line = images_line(e, t);
+            Some(if view.rich && e.queued {
+                format!("{line}\n{}", t(key!("tui-chat-queued"), &[]))
+            } else {
+                line
+            })
+        }
         ChatKind::Thought => Some(if view.thoughts {
             let text = plain(&e.text);
             format!(
@@ -427,6 +436,60 @@ pub fn body(e: &ChatEntry, view: View, t: Text<'_>) -> Option<String> {
             ))
         }
         _ => None,
+    }
+}
+
+/// "2 images (PNG · 240 KB, JPEG · 1.1 MB)": what a person's message of images carried, as the web window's tiles say it.
+fn images_line(e: &ChatEntry, t: Text<'_>) -> String {
+    let list: Vec<String> = e
+        .attachments
+        .iter()
+        .take(16)
+        .map(|a| {
+            let kind = match a.mime.as_str() {
+                "image/png" => "PNG".to_string(),
+                "image/jpeg" => "JPEG".to_string(),
+                "image/gif" => "GIF".to_string(),
+                "image/webp" => "WebP".to_string(),
+                other => plain(other),
+            };
+            if a.size == 0 {
+                kind
+            } else {
+                t(
+                    key!("tui-chat-image"),
+                    &[
+                        ("kind", Arg::Str(kind)),
+                        ("size", Arg::Str(image_size(a.size))),
+                    ],
+                )
+            }
+        })
+        .collect();
+    t(
+        key!("tui-chat-images"),
+        &[
+            (
+                "count",
+                Arg::Num(i64::try_from(e.attachments.len()).unwrap_or(i64::MAX)),
+            ),
+            ("list", Arg::Str(list.join(", "))),
+        ],
+    )
+}
+
+/// A size as the web window's `bytesLabel` says it: whole units from 10 up, one decimal below.
+fn image_size(n: u64) -> String {
+    let units = ["B", "KB", "MB", "GB"];
+    let (mut v, mut i) = (n as f64, 0);
+    while v >= 1024.0 && i < units.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if v >= 10.0 || i == 0 {
+        format!("{} {}", v.round(), units[i])
+    } else {
+        format!("{:.1} {}", v, units[i])
     }
 }
 

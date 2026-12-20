@@ -297,4 +297,7 @@ empty line and Copy, the TUI's line (en and tr), e2e-image-paste on the fake age
 missing. Step 2, node (agent-249 read it): the node offers the capability; a prompt with neither text nor images is
 `protocol.invalid_message` (`field` `text`; empty means no bytes, as at the hub, so a prompt of spaces is still words); the ACP bridge
 sends the image blocks alone when the text is empty, and refuses a prompt that would have no block at all (`adapter.image_unavailable`);
-`agora-fake-agent --acp` with `AGORA_FAKE_ACP_IMAGE` says `images-only:N` for such a prompt. The per-kind record of real agents taking image-only prompts is owed by a person's run (follow-ups).
+`agora-fake-agent --acp` with `AGORA_FAKE_ACP_IMAGE` says `images-only:N` for such a prompt. The per-kind record of real agents taking image-only prompts is owed by a person's run (follow-ups). Step 3, the window and the terminal client: Send goes with
+an image alone for an agent whose machine offers both capabilities (`ComposerImages.wordless`); such a bubble is its images only, with
+no Copy, waiting or not; a saved conversation says "2 images sent with this message"; the TUI says "You: 2 images (PNG · 240 KB, …)"
+(`tui-chat-images`).

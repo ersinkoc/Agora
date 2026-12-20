@@ -64,6 +64,23 @@ describe('your message (F8)', () => {
     expect(dom(renderToStaticMarkup(<UserText line={line(5, 'go')} />)).querySelector('[data-chat-images]')).toBeNull();
     forgetSent();
   });
+
+  // ADR-0199 Amendment B: a message of images with no words draws its images alone, waiting or not.
+  it('draws a message of images with no words as its images alone: no empty line of words, no Copy', () => {
+    const images = [{ id: 'ab'.repeat(16), mime: 'image/png' as const, size: 245_760 }];
+    for (const state of [undefined, 'waiting'] as const) {
+      const host = dom(renderToStaticMarkup(<UserText line={line(6, '', { images })} state={state} />));
+      const bubble = host.querySelector('[data-role="user"]') as HTMLElement;
+      expect(bubble.querySelector('[data-chat-images]')).not.toBeNull();
+      expect(bubble.querySelector('.whitespace-pre-wrap')).toBeNull();
+      expect(bubble.textContent).toBe('You: 240 KB');
+      expect(host.querySelector('[data-user-foot] button')).toBeNull();
+      expect(!!host.querySelector('[data-user-foot] .ide-chip')).toBe(state === 'waiting');
+    }
+    // Words with images keep both, and Copy.
+    const worded = dom(renderToStaticMarkup(<UserText line={line(7, 'look', { images })} />));
+    expect(worded.querySelector('[data-user-foot] button')).not.toBeNull();
+  });
 });
 
 const tool = (id: number, callKind: ChatLine['callKind'], status?: ChatLine['status']): ChatLine =>

@@ -957,3 +957,41 @@ mod slash {
         }
     }
 }
+
+#[test]
+fn a_message_of_images_with_no_words_says_what_it_carried() {
+    let mut e = entry(1, ChatKind::Text, "");
+    e.role = ChatRole::User as i32;
+    e.attachments = vec![
+        agora_protocol::v1::ChatAttachment {
+            attachment_id: vec![1; 16],
+            mime: "image/png".into(),
+            size: 240 * 1024,
+        },
+        agora_protocol::v1::ChatAttachment {
+            attachment_id: vec![2; 16],
+            mime: "image/jpeg".into(),
+            size: 1_153_434,
+        },
+    ];
+    let line = "tui-chat-images[count=2,list=tui-chat-image[kind=PNG,size=240 KB], tui-chat-image[kind=JPEG,size=1.1 MB]]";
+    assert_eq!(body(&e, View::default(), &t).unwrap(), line);
+    let rich = View {
+        rich: true,
+        ..View::default()
+    };
+    e.queued = true;
+    assert_eq!(
+        body(&e, rich, &t).unwrap(),
+        format!("{line}\ntui-chat-queued")
+    );
+    // With words, the words are the message, as before; an agent's empty entry is not a person's.
+    e.queued = false;
+    e.text = "look".into();
+    assert_eq!(body(&e, rich, &t), None);
+    e.text.clear();
+    e.role = ChatRole::Agent as i32;
+    assert_eq!(body(&e, rich, &t), None);
+    assert_eq!(image_size(512), "512 B");
+    assert_eq!(image_size(9 * 1024 + 512), "9.5 KB");
+}

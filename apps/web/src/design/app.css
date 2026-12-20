@@ -2081,6 +2081,8 @@ body:has([data-safe-mode='bar']) [data-safe-mode='float'] { display: none; }
 /* ADR-0199 Amendment A (docs/ux/image-paste.md section 5a): the images a sent message carried, in its bubble above its words. The composer's
    56 px squares, without remove; one this window did not send (or no longer holds) is a tile with its size, its type in its name. */
 .chat-images { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+/* ADR-0199 Amendment B: images with no words under them end the bubble, so no gap is left for words. */
+.chat-images:last-child { margin-bottom: 0; }
 .chat-images__item { flex: none; inline-size: 3.5rem; block-size: 3.5rem; }
 .chat-images__thumb { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; border: 1px solid var(--color-personentry-line); border-radius: var(--radius-s); background: var(--surface-2); }
 .chat-images__tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); inline-size: 100%; block-size: 100%;
