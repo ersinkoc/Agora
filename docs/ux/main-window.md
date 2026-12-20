@@ -791,6 +791,11 @@ listed, after an hour, or when dismissed; the leader gives again. Screens: `docs
   ([approvals.md](approvals.md#one-request-three-sizes)): its title is the ask itself ("codex · teal wants to run a command") with the
   agent's avatar and the machine as a tag, and its buttons are Later, Deny, "Allow always" where offered, then Allow. Screens:
   `docs/ux/screens/approval-dialog-{dark,light}.png`.
+- **Not for a request already in front of the person** (t-11727, [agent-chat.md](agent-chat.md) F14): while a request is pinned above the
+  composer of an agent's chat that is on screen (at least half of it in view, or for a tall one enough for its title and buttons: not in
+  a hidden tab, not scrolled out of its column),
+  the card does not open for it and the banner does not count it; one already open keeps its place. It opens as before once that chat
+  is closed, hidden or scrolled away. The tab title, the app badge, the reminders' sound and Home still count it.
 - **It never takes the keyboard.** It opens only while the window is the one in front and the person is not typing: not with the cursor in
   a field or a terminal, and not within 1.5 s of the last key typed into one. Otherwise it waits, the banner (bottom corner at the end of the line, not modal)
   shows how many wait, and it opens when the person stops. A card that is open stays what it is; a newer request waits behind it

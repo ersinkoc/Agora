@@ -132,19 +132,25 @@ try {
   // The way to the request shows once the pinned request has arrived too (its own event, a moment after the record).
   await waited('the way to the pinned request', page.locator('[data-permission] button').first().waitFor({ timeout: 10000 }));
   check((await page.locator('[data-permission] button').count()) === 1, 'the record has only a way to the request, no Allow or Deny');
-  // The card that floats over the window for a request that needs reading: put it aside.
-  // It can open a moment after the pinned request and take the click meant for Allow (mac's runs: the record stayed pending with the card
-  // up), so wait for it briefly, put it aside, and answer again while the record still says pending. One click sends one decision, so an
-  // answer is never sent twice.
-  const later = page.getByRole('button', { name: 'Later', exact: true });
-  await page.locator('.attention-card').waitFor({ timeout: 3000 }).catch(() => {});
-  let approved = false;
-  for (let i = 0; i < 3 && !approved; i++) {
-    if (await later.count()) await later.first().click();
-    if ((await page.locator('[data-permission=pending]').count()) === 0) break;
-    await page.click('[data-pinned-approvals] >> text=Allow');
-    approved = await page.waitForSelector('[data-permission=approved]', { timeout: 8000 }).then(() => true, () => false);
+  // t-11727 (docs/ux/agent-chat.md F14): the request is pinned above the composer of the chat on screen, so the card that floats over the
+  // window does not open for it as well (before, it opened a moment after the pinned request and had to be put aside with Later).
+  await page.waitForTimeout(3000);
+  check((await page.locator('.attention-card').count()) === 0, 'the floating Needs you card stays closed for the request pinned in the chat on screen');
+  // AGORA_SCREENSHOTS=<dir>: the page with the pinned request and no card over it, in both themes (1440 x 900).
+  if (process.env.AGORA_SCREENSHOTS) {
+    const { mkdirSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    mkdirSync(process.env.AGORA_SCREENSHOTS, { recursive: true });
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(process.env.AGORA_SCREENSHOTS, `chat-pinned-no-card-${theme}.png`), animations: 'disabled' });
+    }
+    await page.emulateMedia({ colorScheme: null });
   }
+  await page.click('[data-pinned-approvals] >> text=Allow');
+  const approved = await page.waitForSelector('[data-permission=approved]', { timeout: 8000 }).then(() => true, () => false);
   check(approved || (await page.locator('[data-permission=approved]').count()) === 1, 'the record reads approved once the user allowed it');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {

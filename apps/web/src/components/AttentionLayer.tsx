@@ -15,6 +15,7 @@ import { pairTitle } from './pairChoice';
 import { AlwaysNote, alwaysNoteId } from './AllowAlways';
 import { type ApprovalModel, visible } from '../net/view';
 import { needsPanel } from '../net/needsPanel';
+import { pinnedOnScreen } from '../net/pinnedOnScreen';
 import { kindOf } from './AgentTile';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from './ApprovalRequest';
 import { AgentAvatar, Button, Tag } from './kit';
@@ -103,7 +104,14 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
   useEffect(() => { if (reviewId !== undefined && !reviewing) setReviewId(undefined); }, [reviewId, reviewing]);
   const external = useMemo(() => after ? [...before, after] : before, [before, after]);
   const externalKeys = useMemo(() => new Set(external.map((d) => d.key)), [external]);
-  const candidates = useMemo(() => items.filter((i) => modalKind(i) && !later.has(i.key) && !externalKeys.has(i.key)), [items, later, externalKeys]);
+  // t-11727 (docs/ux/agent-chat.md F14): a request pinned in a chat on screen is already in front of the person, where it is answered, so
+  // no card opens over the page for it (one already open keeps its place); it opens as before once that chat is closed, hidden or
+  // scrolled away. It still counts in the title, the badge, the reminders' sound and Home.
+  const pinnedVersion = useSyncExternalStore(pinnedOnScreen.subscribe, pinnedOnScreen.version, () => 0);
+  const candidates = useMemo(() => items.filter((i) => modalKind(i) && !later.has(i.key) && !externalKeys.has(i.key)
+    && (i.key === openKey || !pinnedOnScreen.has(i.key))),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- pinnedVersion moves whenever pinnedOnScreen changes
+  [items, later, externalKeys, openKey, pinnedVersion]);
   const modalOn = mode === 'modal' && !phone && !quiet;
   const other = external.find((d) => d.key === openKey && !later.has(d.key));
   const open = modalOn && !other && !reviewing ? candidates.find((i) => i.key === openKey) : undefined;
@@ -190,7 +198,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
     const c = latest.current;
     if (c.active) return;
     const unanswered = (key: string) => c.later.get(key) !== 'answered';
-    const all = c.items.filter((i) => modalKind(i) && !c.externalKeys.has(i.key) && unanswered(i.key));
+    const all = c.items.filter((i) => modalKind(i) && !c.externalKeys.has(i.key) && unanswered(i.key) && !pinnedOnScreen.has(i.key));
     const next = c.before.find((d) => unanswered(d.key))?.key ?? (c.modalOn ? all[0]?.key : undefined) ?? (c.after && unanswered(c.after.key) ? c.after.key : undefined);
     if (next) { setLater((l) => new Map([...l].filter(([, state]) => state === 'answered'))); setOpenKey(next); return; }
     const first = c.items.find((i) => unanswered(i.key));
@@ -236,9 +244,8 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
   // Hidden while the Needs you lists on screen show every item it counts (the side panel on that subject, a panel of the layout, or the
   // Office's list of what it draws): it would be a third copy. An item no list shows (another project's, a machine asking to join) keeps it.
   useSyncExternalStore(needsPanel.subscribe, needsPanel.version, () => 0);
-  const queuedItems = items.filter((i) => modalKind(i) && !externalKeys.has(i.key));
-  const queued = queuedItems.length;
-  const counted = mode === 'banner' ? items : queuedItems;
+  const queuedItems = items.filter((i) => modalKind(i) && !externalKeys.has(i.key) && !pinnedOnScreen.has(i.key));
+  const counted = mode === 'banner' ? items.filter((i) => !pinnedOnScreen.has(i.key)) : queuedItems;
   const listShown = counted.length > 0 && counted.every((i) => needsPanel.covers(i.key));
   const waitingKeys = new Set([...external.filter((d) => !later.has(d.key)).map((d) => d.key), ...(modalOn ? candidates.map((i) => i.key) : [])]);
   if (reviewing) waitingKeys.delete(reviewing.key);
@@ -253,12 +260,12 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
     }
     return result;
   } : undefined;
-  const showBanner = !phone && !quiet && mode !== 'off' && !active && !listShown && (mode === 'banner' ? items.length > 0 : queued > 0);
+  const showBanner = !phone && !quiet && mode !== 'off' && !active && !listShown && counted.length > 0;
   return (
     <>
       {showBanner && (
         <div role="status" aria-live="polite" className="attention-banner fixed bottom-[max(1rem,var(--composer-clear,0px))] end-4 z-30 flex max-w-[min(26rem,calc(100vw-2rem))] items-center gap-3 rounded-l border border-line bg-surface-1 px-3 py-2 shadow-card">
-          <span className="min-w-0 flex-1 text-sm font-medium text-needs-you">{t('attention-banner', { count: mode === 'banner' ? items.length : queued })}</span>
+          <span className="min-w-0 flex-1 text-sm font-medium text-needs-you">{t('attention-banner', { count: counted.length })}</span>
           <button type="button" className="button" onClick={reveal}>{t('attention-review')}</button>
         </div>
       )}

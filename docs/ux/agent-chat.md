@@ -125,6 +125,7 @@ themes go with each slice.
 
 Answered by agent-272 (2026-12-20):
 
-1. **F14:** yes, the floating card stays closed while the open chat pins that request; a card of its own for AttentionLayer.
+1. **F14:** yes, the floating card stays closed while the open chat pins that request; a card of its own for AttentionLayer. Built as
+   t-11727: the card stays closed for a request pinned in a chat on screen ([main-window.md](main-window.md#needs-you-loudly)).
 2. **M1's width:** yes, the composer's own width, 560 px.
 3. **Steps' kind strip:** kept as it is.

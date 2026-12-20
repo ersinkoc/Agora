@@ -1,0 +1,1 @@
+- The floating "Needs you" card no longer opens over an agent's chat for the request already pinned above its composer; it opens as before once that chat is closed, hidden or scrolled away, and the request still counts on Home, in the tab title and on the badge.

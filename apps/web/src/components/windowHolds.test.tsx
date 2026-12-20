@@ -198,7 +198,8 @@ describe('the attention dialog and the window\'s holds (#1048)', () => {
     dwell();
     act(() => btn('banner', 'a.rs', 'Allow').click());
     await flush();
-    draw(windowOf(one, k('a', composer(one, onResolve)), <AttentionLayer key="d" items={attentionList(one, [agent()])} onResolve={onResolve as never} onReview={() => {}} />));
+    // t-11727: while that chat is on screen with the request pinned the card does not open for it at all; the person has left it.
+    draw(windowOf(one, <AttentionLayer key="d" items={attentionList(one, [agent()])} onResolve={onResolve as never} onReview={() => {}} />));
     await later(ATTENTION_DWELL_MS * 2);
     expect(document.querySelector('.attention-card')?.textContent).toContain(t('attention-sent'));
     expect(dialogBtn('Review')).toBeTruthy();
