@@ -570,6 +570,9 @@ impl ChatBoard {
             agora_adapters::transcript::Said::Agent(item) => {
                 self.push_item_at(agent, item, &[], at_ms, Some(piece.id));
             }
+            // A change to Claude Code's task list is folded by the read into a plan before it comes here (t-12009); one that was not
+            // shows nothing.
+            agora_adapters::transcript::Said::Tasks(_) => {}
         }
     }
 
@@ -917,6 +920,23 @@ impl ChatBoard {
         let id = t.add(e, now_ms);
         t.note_cuts(id, |c| c.steps = step_cuts);
         t.plan = Some(id);
+        // t-12009: only the newest file plans stay in the ring. A window that already holds an older one keeps it (folded); a new
+        // subscriber is not sent it.
+        if pin.is_some() {
+            t.file_plans.retain(|old| *old != id);
+            t.file_plans.push_back(id);
+            while t.file_plans.len() > MAX_FILE_PLANS {
+                // Only a plan is taken out: a replaced file can put another piece at an old plan's place.
+                if let Some(i) = t
+                    .file_plans
+                    .pop_front()
+                    .and_then(|old| t.index(old))
+                    .filter(|&i| t.entries[i].kind == ChatKind::Plan as i32)
+                {
+                    t.take_out(i);
+                }
+            }
+        }
     }
 
     /// ADR-0090: sends the changes of entries that were held back to keep to one version per [`COALESCE_MS`], once that time is

@@ -283,6 +283,8 @@ impl Transcript {
         if self.plan == Some(e.entry_id) {
             self.plan = None;
         }
+        // t-12009: a file plan that left the ring by any path leaves the list of them too.
+        self.file_plans.retain(|p| *p != e.entry_id);
         self.sent_ms.remove(&e.entry_id);
         self.dirty.remove(&e.entry_id);
         self.cuts.remove(&e.entry_id);

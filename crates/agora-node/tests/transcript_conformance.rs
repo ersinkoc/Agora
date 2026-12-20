@@ -250,6 +250,7 @@ fn check(manifest: &str, session: &str, coverage: &mut BTreeSet<String>) -> Repo
                 Said::Agent(ChatItem::Diff { .. }) => "diff",
                 Said::Agent(ChatItem::Plan(_) | ChatItem::PlanSteps(_)) => "plan",
                 Said::Agent(ChatItem::Notice { .. }) => "notice",
+                Said::Tasks(_) => "tasks",
             };
             *report.pieces.entry(category).or_default() += 1;
         }

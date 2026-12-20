@@ -90,6 +90,9 @@ pub const INBOX_NOTICE: &str = "mesh.inbox_notice";
 /// Most entries and most bytes of text a transcript keeps; older entries are dropped first.
 pub const MAX_ENTRIES: usize = 500;
 pub const MAX_BYTES: usize = 256 * 1024;
+/// The most plans from a terminal agent's session file the ring keeps: the window shows the newest and folds the rest, so an older one
+/// would only push the conversation out (t-12009, agent-249's M1).
+pub const MAX_FILE_PLANS: usize = 8;
 /// Longest text of one entry; more is cut.
 pub const MAX_ENTRY_BYTES: usize = 16 * 1024;
 /// ADR-0090: a tool call's `output` (head and tail kept, `output_truncated` set) and one thought entry's text.
@@ -160,6 +163,9 @@ struct Transcript {
     calls: HashMap<String, Call>,
     /// The entry of the plan, while it is in the ring: a new plan replaces it in place.
     plan: Option<u64>,
+    /// ADR-0168: the plans from a terminal agent's session file in the ring, oldest first: each is an entry of its own, and only the
+    /// newest [`MAX_FILE_PLANS`] are kept (t-12009).
+    file_plans: VecDeque<u64>,
     /// When each entry that changes in place was last sent, and which ones hold a change not yet sent.
     sent_ms: HashMap<u64, u64>,
     dirty: BTreeSet<u64>,

@@ -193,11 +193,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     confined start on pipes is refused on Windows today (`confine_command` has no Windows arm), so the node asks the holder for kept
     terminal agents only. The holder answers mode 1 (pipes) already; the node's side waits until a confined adapter runs on Windows
     at all.
-- **Claude Code's Task tools are not a plan in its Chat view** (t-12000, 2026-12-20). A `TodoWrite` list is the agent's plan
-  (ADR-0168), but where Claude Code offers task tools at all (v2.1.268 and later, older models only) it gives `TaskCreate` and
-  `TaskUpdate` unless `CLAUDE_CODE_ENABLE_TASKS=0`. Each call changes one task, and the reader keeps nothing between lines, so they stay
-  steps. A plan from them needs the task list kept per run, or `TaskList`'s result (its keys are published as `TaskListOutput`, not seen
-  in a file). Take it when a Claude Code that uses them is run here, from a synthetic fixture in the published shape.
+- **The real-turn check of Claude Code's task plan is owed** (ADR-0168 Amendment B, t-12009, 2026-12-20): the fold that makes Claude
+  Code's `TaskCreate`/`TaskUpdate`/`TaskGet`/`TaskList` calls its plan takes their keys from Anthropic's published Agent SDK
+  reference, not from a session (t-11616: no real session files), so nobody has seen a real turn's task list become the plan in the
+  Chat view. One person with a login, once: start Claude Code in Agora on a model that offers its Task tools (the default where any
+  are offered), ask for a task of three or more steps, and look for the plan card in the agent's Chat view and its steps' ticks as the
+  work goes on. If the calls show only as steps, a record's keys differ from `task_update`/`task_result` in
+  `crates/agora-adapters/src/transcript.rs`. Known limit, not a bug: a task made before the node began reading shows only once
+  something names it.
 - **The real-turn check of Claude Code's todo plan is owed** (ADR-0168, t-12000, 2026-12-20): the reader takes a `TodoWrite` call's
   keys (`todos`, `content`, `status`) from Anthropic's published Agent SDK reference (`TodoWriteInput`), not from a session (t-11616:
   no real session files), so nobody has seen a real Claude Code turn's todo list become the plan in the Chat view. One person with a

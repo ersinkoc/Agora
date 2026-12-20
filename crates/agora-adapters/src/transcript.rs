@@ -75,6 +75,36 @@ pub enum Said {
     /// What the agent or its tools said, as an adapter reports it. A [`ChatItem::Tool`] with only a status and output is the result
     /// of an earlier call, changed in place by its `call_id`.
     Agent(ChatItem),
+    /// A change to Claude Code's task list (t-12009). Never shown as it is: a read folds its pieces in file order with [`Tasks`],
+    /// which makes each change that alters the list the agent's plan and drops the rest.
+    Tasks(TaskChange),
+}
+
+/// One change to Claude Code's task list that a line states (keys from Anthropic's published Agent SDK reference: `TaskUpdateInput`,
+/// `TaskCreateOutput`, `TaskGetOutput`, `TaskListOutput`; not seen in a session, as no session on the project's machines holds one).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskChange {
+    /// A `TaskUpdate` call: the task's new status (`deleted` removes it) and subject, when it names them.
+    Update {
+        id: String,
+        status: Option<String>,
+        subject: Option<String>,
+    },
+    /// The structured result of the call `call_id` (the record's `toolUseResult`): one task, or the whole list (`whole`). What it
+    /// means depends on which tool `call_id` called, which only [`Tasks`] knows.
+    Result {
+        call_id: String,
+        tasks: Vec<TaskInfo>,
+        whole: bool,
+    },
+}
+
+/// A task as a result names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskInfo {
+    pub id: String,
+    pub subject: Option<String>,
+    pub status: Option<String>,
 }
 
 /// One piece of a line: its id ([`position`] plus its index in the line), the line's time when the file says it, and what was said.
@@ -154,6 +184,16 @@ fn claude_code(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
         if let Some((after, diff)) = after.zip(edit_diff(record)) {
             said.push((after, Said::Agent(diff)));
         }
+        if results == 1 {
+            let count = parts(content).count() as u64;
+            said.extend(
+                parts(content)
+                    .find(|(_, p)| p.get("type").and_then(Value::as_str) == Some("tool_result"))
+                    .and_then(|(i, p)| {
+                        Some((count + i, task_result(record, &text_of(p, "tool_use_id")?)?))
+                    }),
+            );
+        }
         return said;
     }
     if role != spec.agent {
@@ -169,7 +209,306 @@ fn claude_code(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
             })
             .filter_map(|(i, p)| Some((count + i, Said::Agent(todo_plan(p.get("input")?)?)))),
     );
+    said.extend(
+        parts(content)
+            .filter(|(_, p)| {
+                p.get("type").and_then(Value::as_str) == Some("tool_use")
+                    && p.get("name").and_then(Value::as_str) == Some("TaskUpdate")
+            })
+            .filter_map(|(i, p)| Some((count + i, task_update(p.get("input")?)?))),
+    );
     said
+}
+
+/// The most tasks [`Tasks`] holds, the calls it remembers, and the longest task id and subject it takes (a longer one is skipped,
+/// never cut: a cut here would not be reported to the node, which looks for a secret value cut in two).
+const MAX_TASKS: usize = 64;
+const MAX_TASK_CALLS: usize = 64;
+const MAX_TASK_ID: usize = 64;
+/// The longest call id remembered: a longer one cannot be paired with its result.
+const MAX_CALL_ID: usize = 128;
+const MAX_SUBJECT: usize = 1024;
+
+/// A task id as the reference gives it (a string), when it fits.
+fn task_id(v: &Value, key: &str) -> Option<String> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= MAX_TASK_ID)
+        .map(str::to_string)
+}
+
+/// A task's subject, when it has text and fits.
+fn subject_of(v: &Value) -> Option<String> {
+    text_of(v, "subject").filter(|s| s.len() <= MAX_SUBJECT)
+}
+
+/// A `TaskUpdate` call's change (`input: {taskId, status?: pending | in_progress | completed | deleted, subject?}`). A status the
+/// reference does not name is no change of status; an update that changes nothing it shows gives nothing.
+fn task_update(input: &Value) -> Option<Said> {
+    let id = task_id(input, "taskId")?;
+    let status = input
+        .get("status")
+        .and_then(Value::as_str)
+        .filter(|s| matches!(*s, "pending" | "in_progress" | "completed" | "deleted"))
+        .map(str::to_string);
+    let subject = subject_of(input);
+    if status.is_none() && subject.is_none() {
+        return None;
+    }
+    Some(Said::Tasks(TaskChange::Update {
+        id,
+        status,
+        subject,
+    }))
+}
+
+/// The task a result names: `{id, subject, status?}`, its status only when the reference names it.
+fn task_info(task: &Value) -> Option<TaskInfo> {
+    Some(TaskInfo {
+        id: task_id(task, "id")?,
+        subject: subject_of(task),
+        status: task
+            .get("status")
+            .and_then(Value::as_str)
+            .filter(|s| matches!(*s, "pending" | "in_progress" | "completed"))
+            .map(str::to_string),
+    })
+}
+
+/// A result line's task change: its `toolUseResult` holds one task (`task`, from `TaskCreate` or `TaskGet`) or the list (`tasks`,
+/// from `TaskList`). Only its tasks are read, at most [`MAX_TASKS`]; a list with a task that is not one gives nothing.
+fn task_result(record: &Value, call_id: &str) -> Option<Said> {
+    let out = record.get("toolUseResult")?;
+    let (tasks, whole) = match (out.get("task"), out.get("tasks")) {
+        (Some(task), None) if task.is_object() => (vec![task_info(task)?], false),
+        (None, Some(Value::Array(list))) if list.len() <= MAX_TASKS => (
+            list.iter().map(task_info).collect::<Option<Vec<_>>>()?,
+            true,
+        ),
+        _ => return None,
+    };
+    Some(Said::Tasks(TaskChange::Result {
+        call_id: call_id.to_string(),
+        tasks,
+        whole,
+    }))
+}
+
+/// Which of Claude Code's task tools a call called, as [`Tasks`] remembers it to know what its result means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaskTool {
+    Create,
+    Get,
+    List,
+}
+
+/// One task in the list, in the order it was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Task {
+    id: String,
+    subject: String,
+    status: String,
+}
+
+/// Claude Code's task list as one read of its session file sees it (t-12009, ADR-0168): its pieces are folded in file order, each
+/// change that alters the list becomes the agent's plan, the whole list with each task's status, at the change's own id, and every
+/// other [`Said::Tasks`] piece is dropped. A result counts only when its call is known to be `TaskCreate` (the task is made, waiting),
+/// `TaskGet` (the task as it is) or `TaskList` (the whole list); one whose call came before the read began is dropped, never guessed
+/// from its shape. A `TaskUpdate` changes a known task, removes it (`deleted`), or makes an unknown one only when it names its
+/// subject. A task made before the read began therefore shows only once something names it. At most [`MAX_TASKS`] tasks (a new one
+/// takes the place of the oldest completed one, or is left out when none is) and [`MAX_TASK_CALLS`] calls; work per piece is bounded.
+#[derive(Debug, Default, Clone)]
+pub struct Tasks {
+    calls: std::collections::VecDeque<(String, TaskTool)>,
+    list: Vec<Task>,
+}
+
+impl Tasks {
+    /// Folds `pieces` (one read's, in file order). Only the newest `newest` changes that alter the list, at `build_from` and after,
+    /// become plans: the earlier ones only change the list, so a read builds no plan the ring would not keep (the node keeps the
+    /// newest few of a file's plans, and the window shows the newest).
+    pub fn fold(&mut self, pieces: Vec<Piece>, build_from: usize, newest: usize) -> Vec<Piece> {
+        // Every change builds (a tick), or there is nothing to find: no copy is made.
+        if newest == usize::MAX || !pieces.iter().any(|p| matches!(p.said, Said::Tasks(_))) {
+            return self.fold_from(pieces, build_from);
+        }
+        // Which pieces will change the list, found on a copy first (the list is at most 64 tasks).
+        let mut probe = self.clone();
+        let changes: Vec<usize> = pieces
+            .iter()
+            .enumerate()
+            .filter_map(|(k, p)| match &p.said {
+                Said::Tasks(change) => {
+                    (probe.apply(change.clone()) && !probe.list.is_empty()).then_some(k)
+                }
+                Said::Agent(ChatItem::Tool(t)) => {
+                    probe.remember(t);
+                    None
+                }
+                _ => None,
+            })
+            .collect();
+        let from = changes
+            .get(changes.len().saturating_sub(newest))
+            .copied()
+            .unwrap_or(usize::MAX)
+            .max(build_from);
+        self.fold_from(pieces, from)
+    }
+
+    /// Folds `pieces`, the changes at `from` and after becoming plans.
+    fn fold_from(&mut self, pieces: Vec<Piece>, from: usize) -> Vec<Piece> {
+        let mut out = Vec::with_capacity(pieces.len());
+        for (k, mut piece) in pieces.into_iter().enumerate() {
+            match piece.said {
+                Said::Tasks(change) => {
+                    if self.apply(change) && k >= from && !self.list.is_empty() {
+                        piece.said = Said::Agent(ChatItem::PlanSteps(self.plan()));
+                        out.push(piece);
+                    }
+                }
+                Said::Agent(ChatItem::Tool(ref t)) => {
+                    self.remember(t);
+                    out.push(piece);
+                }
+                _ => out.push(piece),
+            }
+        }
+        out
+    }
+
+    /// Remembers a call of `TaskCreate`, `TaskGet` or `TaskList`, so its result can be paired with it.
+    fn remember(&mut self, t: &ToolItem) {
+        let tool = match t.tool.as_deref() {
+            Some("TaskCreate") => TaskTool::Create,
+            Some("TaskGet") => TaskTool::Get,
+            Some("TaskList") => TaskTool::List,
+            _ => return,
+        };
+        if t.call_id.is_empty() || t.call_id.len() > MAX_CALL_ID {
+            return;
+        }
+        if self.calls.len() == MAX_TASK_CALLS {
+            self.calls.pop_front();
+        }
+        self.calls.push_back((t.call_id.clone(), tool));
+    }
+
+    /// The list as the agent's plan.
+    fn plan(&self) -> Vec<PlanItem> {
+        self.list
+            .iter()
+            .map(|t| PlanItem {
+                text: t.subject.clone(),
+                status: t.status.clone(),
+                priority: String::new(),
+            })
+            .collect()
+    }
+
+    /// Applies one change; whether the list changed.
+    fn apply(&mut self, change: TaskChange) -> bool {
+        match change {
+            TaskChange::Update {
+                id,
+                status,
+                subject,
+            } => {
+                if let Some(i) = self.list.iter().position(|t| t.id == id) {
+                    if status.as_deref() == Some("deleted") {
+                        self.list.remove(i);
+                        return true;
+                    }
+                    let t = &mut self.list[i];
+                    let before = t.clone();
+                    if let Some(s) = status {
+                        t.status = s;
+                    }
+                    if let Some(s) = subject {
+                        t.subject = s;
+                    }
+                    return *t != before;
+                }
+                match (subject, status.as_deref()) {
+                    (Some(subject), status) if status != Some("deleted") => self.add(Task {
+                        id,
+                        subject,
+                        status: status.unwrap_or("pending").to_string(),
+                    }),
+                    _ => false,
+                }
+            }
+            TaskChange::Result {
+                call_id,
+                tasks,
+                whole,
+            } => {
+                let Some(i) = self.calls.iter().position(|(c, _)| *c == call_id) else {
+                    return false;
+                };
+                let Some((_, tool)) = self.calls.remove(i) else {
+                    return false;
+                };
+                match (tool, whole) {
+                    (TaskTool::List, true) => {
+                        let list: Vec<Task> = tasks
+                            .into_iter()
+                            .filter_map(|t| {
+                                Some(Task {
+                                    id: t.id,
+                                    subject: t.subject?,
+                                    status: t.status.unwrap_or_else(|| "pending".into()),
+                                })
+                            })
+                            .collect();
+                        let changed = list != self.list;
+                        self.list = list;
+                        changed
+                    }
+                    (TaskTool::Create | TaskTool::Get, false) => {
+                        let Some(t) = tasks.into_iter().next() else {
+                            return false;
+                        };
+                        let status = match tool {
+                            TaskTool::Create => Some("pending".to_string()),
+                            _ => t.status,
+                        };
+                        if let Some(old) = self.list.iter_mut().find(|x| x.id == t.id) {
+                            let before = old.clone();
+                            if let Some(s) = t.subject {
+                                old.subject = s;
+                            }
+                            if let Some(s) = status {
+                                old.status = s;
+                            }
+                            return *old != before;
+                        }
+                        match t.subject {
+                            Some(subject) => self.add(Task {
+                                id: t.id,
+                                subject,
+                                status: status.unwrap_or_else(|| "pending".into()),
+                            }),
+                            None => false,
+                        }
+                    }
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    /// Adds a task at the end, in place of the oldest completed one when the list is full; whether it was added.
+    fn add(&mut self, task: Task) -> bool {
+        if self.list.len() >= MAX_TASKS {
+            let Some(i) = self.list.iter().position(|t| t.status == "completed") else {
+                return false;
+            };
+            self.list.remove(i);
+        }
+        self.list.push(task);
+        true
+    }
 }
 
 /// The most steps a todo list gives; the node keeps 64 of a plan.
@@ -179,7 +518,7 @@ const MAX_TODOS: usize = 64;
 /// completed, activeForm}]`; keys from Anthropic's published Agent SDK reference, `TodoWriteInput`, as no session on the project's
 /// machines holds one), as the agent's plan with each step's status: a step's text is its `content`, and a status the reference does
 /// not name is left out. A list that is not one, an empty one or a step without its text gives no plan, and the call stays a step
-/// alone. Claude Code's Task tools (`TaskCreate`, `TaskUpdate`) change one task per call and give none.
+/// alone. Claude Code's Task tools change one task per call: [`Tasks`] makes their plan.
 fn todo_plan(input: &Value) -> Option<ChatItem> {
     let todos = input.get("todos")?.as_array()?;
     if todos.is_empty() {
@@ -696,7 +1035,7 @@ fn tool_kind(name: &str) -> &'static str {
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "edit",
         "Grep" | "Glob" | "LS" => "search",
         "WebFetch" | "WebSearch" => "fetch",
-        "TodoWrite" => "think",
+        "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskGet" | "TaskList" => "think",
         _ => "other",
     }
 }
@@ -774,6 +1113,369 @@ mod tests {
         ] {
             assert!(read(notice).is_empty(), "{notice}");
         }
+    }
+
+    /// t-12009: synthetic lines in the shapes of Anthropic's published Agent SDK reference for Claude Code's task tools.
+    mod task_lines {
+        pub fn call(id: &str, name: &str, input: &str) -> String {
+            format!(
+                r#"{{"type":"assistant","userType":"external","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}]}}}}"#
+            )
+        }
+        pub fn result(id: &str, out: &str) -> String {
+            format!(
+                r#"{{"type":"user","userType":"external","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"done"}}]}},"toolUseResult":{out}}}"#
+            )
+        }
+        pub fn update(id: &str, task: &str, rest: &str) -> String {
+            call(id, "TaskUpdate", &format!(r#"{{"taskId":"{task}"{rest}}}"#))
+        }
+    }
+
+    /// t-12009: a `TaskUpdate` call is its step and its change; a result line with one result whose `toolUseResult` holds a task or
+    /// the list is its result and a change naming its call; anything else gives no change.
+    #[test]
+    fn the_task_tools_lines_give_their_steps_and_their_changes() {
+        use task_lines::*;
+        let got = read(&update("toolu_u", "1", r#","status":"completed""#));
+        assert_eq!(got.len(), 2, "{got:?}");
+        let Said::Agent(ChatItem::Tool(t)) = &got[0].said else {
+            panic!("the step: {got:?}");
+        };
+        assert_eq!(
+            (t.kind.as_str(), t.tool.as_deref()),
+            ("think", Some("TaskUpdate"))
+        );
+        assert_eq!(
+            got[1].said,
+            Said::Tasks(TaskChange::Update {
+                id: "1".into(),
+                status: Some("completed".into()),
+                subject: None
+            })
+        );
+        assert_eq!(got[1].id, got[0].id + 1);
+        let got = read(&result(
+            "toolu_c",
+            r#"{"task":{"id":"1","subject":"Run the tests"}}"#,
+        ));
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(
+            got[1].said,
+            Said::Tasks(TaskChange::Result {
+                call_id: "toolu_c".into(),
+                tasks: vec![TaskInfo {
+                    id: "1".into(),
+                    subject: Some("Run the tests".into()),
+                    status: None
+                }],
+                whole: false
+            })
+        );
+        let got = read(&result(
+            "toolu_l",
+            r#"{"tasks":[{"id":"1","subject":"A","status":"in_progress","blockedBy":[]},{"id":"2","subject":"B","status":"done","blockedBy":[]}]}"#,
+        ));
+        let Said::Tasks(TaskChange::Result { tasks, whole, .. }) = &got[1].said else {
+            panic!("the list: {got:?}");
+        };
+        assert!(*whole);
+        assert_eq!(tasks[0].status.as_deref(), Some("in_progress"));
+        assert_eq!(
+            tasks[1].status, None,
+            "a status the reference does not name"
+        );
+        // No change: an update with no status or subject it shows, a bad id, two results in one line, a task that is not one, a
+        // helper's own line.
+        for line in [
+            update("toolu_u", "1", r#","status":"blocked""#),
+            update("toolu_u", "1", r#","owner":"me""#),
+            update("toolu_u", &"9".repeat(65), r#","status":"completed""#),
+            result("toolu_c", r#"{"task":{"subject":"no id"}}"#),
+            result("toolu_c", r#"{"task":"1"}"#),
+            result("toolu_c", r#"{"tasks":[{"id":"1","subject":"A"},{"subject":"no id"}]}"#),
+            result("toolu_c", r#"{"stdout":"task"}"#),
+            r#"{"type":"user","userType":"external","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"x"},{"type":"tool_result","tool_use_id":"b","content":"y"}]},"toolUseResult":{"task":{"id":"1","subject":"A"}}}"#.to_string(),
+        ] {
+            let got = read(&line);
+            assert!(got.iter().all(|p| !matches!(p.said, Said::Tasks(_))), "{line}: {got:?}");
+        }
+        let side = update("toolu_u", "1", r#","status":"completed""#).replacen(
+            r#""type":"assistant","#,
+            r#""type":"assistant","isSidechain":true,"#,
+            1,
+        );
+        assert!(read(&side).is_empty(), "a helper's own conversation");
+    }
+
+    /// The pieces of `lines`, numbered one line apart, folded from a fresh task list.
+    fn fold_lines(tasks: &mut Tasks, lines: &[String]) -> Vec<Piece> {
+        let spec = spec();
+        let pieces: Vec<Piece> = lines
+            .iter()
+            .enumerate()
+            .flat_map(|(n, l)| {
+                read_line(
+                    Format::ClaudeCodeJsonlV1,
+                    l,
+                    position(1, n as u64 * 100).unwrap(),
+                    &spec,
+                )
+            })
+            .collect();
+        tasks.fold(pieces, 0, usize::MAX)
+    }
+
+    fn plans(pieces: &[Piece]) -> Vec<Vec<(String, String)>> {
+        pieces
+            .iter()
+            .filter_map(|p| match &p.said {
+                Said::Agent(ChatItem::PlanSteps(s)) => Some(
+                    s.iter()
+                        .map(|s| (s.text.clone(), s.status.clone()))
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn list(steps: &[(&str, &str)]) -> Vec<(String, String)> {
+        steps
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    }
+
+    /// t-12009: the fold makes each change that alters the list the whole list as a plan, at the change's id, and drops the rest:
+    /// a result counts only when its call was a task tool's, never by its shape.
+    #[test]
+    fn the_task_list_is_folded_in_file_order_into_plans() {
+        use task_lines::*;
+        let mut tasks = Tasks::default();
+        let lines = [
+            call(
+                "c1",
+                "TaskCreate",
+                r#"{"subject":"Read the parser","description":"all of it"}"#,
+            ),
+            result("c1", r#"{"task":{"id":"1","subject":"Read the parser"}}"#),
+            call(
+                "c2",
+                "TaskCreate",
+                r#"{"subject":"Fix it","description":"the off-by-one"}"#,
+            ),
+            result("c2", r#"{"task":{"id":"2","subject":"Fix it"}}"#),
+            update("u1", "1", r#","status":"completed""#),
+            update("u2", "1", r#","status":"completed""#),
+            update("u3", "2", r#","status":"in_progress""#),
+            update("u4", "9", r#","status":"completed""#),
+            update("u5", "9", r#","subject":"Ship it""#),
+            update("u6", "2", r#","status":"deleted""#),
+            // An older Claude Code's helper tool was named "Task": its result is not a task tool's, whatever it holds.
+            call(
+                "t1",
+                "Task",
+                r#"{"description":"look around","prompt":"go"}"#,
+            ),
+            result("t1", r#"{"task":{"id":"7","subject":"Sneaky"}}"#),
+            result("never", r#"{"task":{"id":"8","subject":"Unpaired"}}"#),
+        ];
+        let got = fold_lines(&mut tasks, &lines);
+        assert!(got.iter().all(|p| !matches!(p.said, Said::Tasks(_))));
+        assert_eq!(
+            plans(&got),
+            [
+                list(&[("Read the parser", "pending")]),
+                list(&[("Read the parser", "pending"), ("Fix it", "pending")]),
+                list(&[("Read the parser", "completed"), ("Fix it", "pending")]),
+                list(&[("Read the parser", "completed"), ("Fix it", "in_progress")]),
+                list(&[
+                    ("Read the parser", "completed"),
+                    ("Fix it", "in_progress"),
+                    ("Ship it", "pending")
+                ]),
+                list(&[("Read the parser", "completed"), ("Ship it", "pending")]),
+            ]
+        );
+        // Each plan is at its change's id: after its line's one part.
+        let first = got
+            .iter()
+            .find(|p| matches!(p.said, Said::Agent(ChatItem::PlanSteps(_))))
+            .unwrap();
+        assert_eq!(first.id, position(1, 100).unwrap() + 1);
+        // TaskList replaces the list; TaskGet changes one task.
+        let lines = [
+            call("l1", "TaskList", "{}"),
+            result(
+                "l1",
+                r#"{"tasks":[{"id":"5","subject":"Only this","status":"pending","blockedBy":[]}]}"#,
+            ),
+            call("g1", "TaskGet", r#"{"taskId":"5"}"#),
+            result(
+                "g1",
+                r#"{"task":{"id":"5","subject":"Only this","description":"d","status":"completed","blocks":[],"blockedBy":[]}}"#,
+            ),
+            call("g2", "TaskGet", r#"{"taskId":"6"}"#),
+            result("g2", r#"{"task":null}"#),
+        ];
+        assert_eq!(
+            plans(&fold_lines(&mut tasks, &lines)),
+            [
+                list(&[("Only this", "pending")]),
+                list(&[("Only this", "completed")])
+            ]
+        );
+        // A result's call is forgotten once paired: the same result again changes nothing.
+        let again = [result("l1", r#"{"tasks":[]}"#)];
+        assert!(plans(&fold_lines(&mut tasks, &again)).is_empty());
+    }
+
+    /// t-12009: the fold's bounds (64 tasks, 64 calls remembered) hold, and pieces before `build_from` change the list without
+    /// becoming plans.
+    #[test]
+    fn the_task_list_and_its_calls_stay_bounded() {
+        use task_lines::*;
+        let mut tasks = Tasks::default();
+        let calls: Vec<String> = (0..100_000)
+            .map(|i| {
+                call(
+                    &format!("c{i}"),
+                    "TaskCreate",
+                    r#"{"subject":"s","description":"d"}"#,
+                )
+            })
+            .collect();
+        fold_lines(&mut tasks, &calls);
+        assert_eq!(tasks.calls.len(), MAX_TASK_CALLS);
+        // The oldest calls are forgotten: their results are unpaired.
+        let old = [result("c0", r#"{"task":{"id":"1","subject":"Late"}}"#)];
+        assert!(plans(&fold_lines(&mut tasks, &old)).is_empty());
+        let mut tasks = Tasks::default();
+        let made: Vec<String> = (0..70)
+            .map(|i| {
+                update(
+                    &format!("u{i}"),
+                    &format!("t{i}"),
+                    &format!(r#","subject":"Task {i}""#),
+                )
+            })
+            .collect();
+        let got = plans(&fold_lines(&mut tasks, &made));
+        assert_eq!(got.len(), 64, "the 65th and later have no room");
+        assert_eq!(tasks.list.len(), MAX_TASKS);
+        // A completed task makes room for a new one.
+        let lines = [
+            update("d", "t3", r#","status":"completed""#),
+            update("n", "t99", r#","subject":"Task 99""#),
+        ];
+        let got = plans(&fold_lines(&mut tasks, &lines));
+        let last = got.last().unwrap();
+        assert_eq!(last.len(), 64);
+        assert!(last.iter().all(|(t, _)| t != "Task 3"));
+        assert_eq!(last.last().unwrap().0, "Task 99");
+        // A subject longer than it takes is skipped, not cut.
+        let long = update(
+            "x",
+            "t100",
+            &format!(r#","subject":"{}""#, "y".repeat(1025)),
+        );
+        assert!(plans(&fold_lines(&mut tasks, &[long])).is_empty());
+        // Pieces before `build_from` change the list and give no plan.
+        let mut tasks = Tasks::default();
+        let lines = [
+            update("a", "1", r#","subject":"One""#),
+            update("b", "2", r#","subject":"Two""#),
+        ];
+        let spec = spec();
+        let pieces: Vec<Piece> = lines
+            .iter()
+            .enumerate()
+            .flat_map(|(n, l)| {
+                read_line(
+                    Format::ClaudeCodeJsonlV1,
+                    l,
+                    position(1, n as u64 * 100).unwrap(),
+                    &spec,
+                )
+            })
+            .collect();
+        let got = tasks.fold(pieces, 2, usize::MAX);
+        assert_eq!(
+            plans(&got),
+            [list(&[("One", "pending"), ("Two", "pending")])]
+        );
+        assert_eq!(got.len(), 3, "two steps and the one plan built: {got:?}");
+        // Only the newest `newest` changes become plans; the earlier ones still change the list.
+        let mut tasks = Tasks::default();
+        let lines: Vec<String> = (0..5)
+            .map(|i| {
+                update(
+                    &format!("n{i}"),
+                    &format!("t{i}"),
+                    &format!(r#","subject":"Task {i}""#),
+                )
+            })
+            .collect();
+        let pieces: Vec<Piece> = lines
+            .iter()
+            .enumerate()
+            .flat_map(|(n, l)| {
+                read_line(
+                    Format::ClaudeCodeJsonlV1,
+                    l,
+                    position(1, n as u64 * 100).unwrap(),
+                    &spec,
+                )
+            })
+            .collect();
+        let got = plans(&tasks.fold(pieces, 0, 2));
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[1].len(), 5, "the newest list is whole");
+        // A tick builds every change (no copy is made): the same plans as a read whose `newest` reaches them all.
+        let pieces = || -> Vec<Piece> {
+            lines
+                .iter()
+                .enumerate()
+                .flat_map(|(n, l)| {
+                    read_line(
+                        Format::ClaudeCodeJsonlV1,
+                        l,
+                        position(1, n as u64 * 100).unwrap(),
+                        &spec,
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            plans(&Tasks::default().fold(pieces(), 0, usize::MAX)),
+            plans(&Tasks::default().fold(pieces(), 0, 1000))
+        );
+        assert_eq!(
+            plans(&Tasks::default().fold(pieces(), 0, usize::MAX)).len(),
+            5
+        );
+        // A call id longer than 128 bytes is not remembered, so its result is not paired.
+        let mut tasks = Tasks::default();
+        let long = "c".repeat(1024 * 1024);
+        let lines = [
+            call(&long, "TaskCreate", r#"{"subject":"s","description":"d"}"#),
+            result(&long, r#"{"task":{"id":"1","subject":"Long id"}}"#),
+        ];
+        assert!(plans(&fold_lines(&mut tasks, &lines)).is_empty());
+        assert!(tasks.calls.is_empty());
+        // A task a result gives without a status the reference names is waiting.
+        let lines = [
+            call("g", "TaskGet", r#"{"taskId":"4"}"#),
+            result(
+                "g",
+                r#"{"task":{"id":"4","subject":"No status","status":"done"}}"#,
+            ),
+        ];
+        assert_eq!(
+            plans(&fold_lines(&mut tasks, &lines)),
+            [list(&[("No status", "pending")])]
+        );
     }
 
     /// t-12000: a `TodoWrite` call is its step (a `think`, its result ends it) and its whole list the agent's plan, numbered after the
@@ -952,6 +1654,7 @@ mod tests {
                 let (o, off) = place(p.id);
                 let what = match &p.said {
                     Said::Person(t) => format!("person {t:?}"),
+                    Said::Tasks(c) => format!("tasks {c:?}"),
                     Said::Agent(ChatItem::Text(t)) => format!("text {t:?}"),
                     Said::Agent(ChatItem::Thought(t)) => format!("thought {t:?}"),
                     Said::Agent(ChatItem::Tool(t)) => format!(

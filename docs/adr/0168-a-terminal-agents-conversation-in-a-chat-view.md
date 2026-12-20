@@ -162,16 +162,15 @@ its own permissions and never writes it.
 - Claude Code's edit hunks (t-5520): a result's `toolUseResult.structuredPatch` gives the file's diff after the call's end, shown
   under the Edit's row as an ACP agent's diff is. A Write that made a file reads "Wrote <file> · N lines" from its own `content`. No
   session on gmktec uses a todo tool (Claude Code 2.1.345 offers none outside team mode).
-- Claude Code's todo list (t-12000): a `TodoWrite` call states its whole list, so it is read as the agent's plan (`CHAT_KIND_PLAN`, each
-  step's `content` and status) beside its call's step, numbered after the line's parts. Each list is a plan entry of its own at its
-  place, never replacing an earlier one as an ACP agent's plan does: which list a read sees first depends on where the read began, so
-  only this gives the same entries on every read. The window shows the newest plan and folds earlier copies; a long session leaves one
-  folded entry per list, which the ring's own caps (500 entries or 256 KiB) bound. Measured with 150 lists of 8 steps between 150 turns
-  of text: turns 26 to 149 and the newest list stay whole, and a plan entry (about 967 bytes) costs less than the `TodoWrite` step
-  beside it (about 1,087 bytes). Its keys are not seen in a real session: they are taken from Anthropic's published Agent SDK reference
-  (`TodoWriteInput`), as no session on the project's machines holds one, and the fixtures are synthetic. Claude Code's Task tools
-  (`TaskCreate`, `TaskUpdate`), its default where its todo tools are offered at all, change one task per call and stay steps
-  (`docs/backlog/follow-ups.md`).
+- Claude Code's todo list (t-12000): a `TodoWrite` call states its whole list, so it is read as the agent's plan (`CHAT_KIND_PLAN`,
+  each step's `content` and status) beside its call's step, numbered after the line's parts. Each list is a plan entry of its own at
+  its place, never replacing an earlier one as an ACP agent's plan does: which list a read sees first depends on where the read began,
+  so only this gives the same entries on every read. The window shows the newest plan and folds earlier copies, and the ring keeps
+  only the newest 8 plans from the file (t-12009), so older copies never push the conversation out. Measured with 150 lists of 8 steps
+  between 150 turns of text: the 8 plans take 7,736 bytes, and turns 25 to 149 stay (what goes is pushed out by the `TodoWrite` steps'
+  own arguments, about 1,087 bytes each). Its keys are not seen in a real session: they are taken from Anthropic's published Agent SDK
+  reference (`TodoWriteInput`), as no session on the project's machines holds one, and the fixtures are synthetic. Claude Code's Task
+  tools, its default where its todo tools are offered at all, change one task per call: Amendment B makes their plan.
 
 ## Amendment A: the first piece is numbered from the file's start (2026-12-11, t-5520)
 
@@ -180,6 +179,37 @@ of the run's first file takes `position(1, 0)`, the file's start, when its line 
 such as a usage or snapshot record, gives none). The first look, the ticks and an older page all number it so from the file's first
 bytes, before and after a node restart. A window then knows from the oldest entry that nothing comes before it and offers no **Load
 earlier messages**. No message changes. An older window keeps the button, and its first ask finds nothing.
+
+## Amendment B: Claude Code's task list is folded across lines, per read (2026-12-20, t-12009)
+
+Accepted by the maintainer (2026-12-20, through agent-224: "önerilerine evet"). Decision 1 reads each line alone. Claude Code's Task
+tools change one task per call, so one line cannot state their list: a `TaskCreate` result names the new task's id, and a `TaskUpdate`
+names a task by that id. For these tools alone, a read keeps state across lines:
+
+- The reader still reads each line alone. A `TaskUpdate` call, and a result line whose one result's `toolUseResult` holds a `task` or
+  a `tasks` list, give a change piece numbered after the line's parts. It is internal to the node and never shown as it is.
+- A fold (`agora_adapters::transcript::Tasks`) takes one read's pieces in file order. It remembers which task tool each call called
+  (at most 64 calls) and pairs a result with its call: `TaskCreate` makes the task, waiting; `TaskGet` gives it as it is; `TaskList`
+  replaces the list. A result whose call it did not see is dropped, never guessed from its shape (an older Claude Code's helper tool
+  was named `Task`). A `TaskUpdate` changes a known task, removes it (`deleted`), or makes an unknown one only when it names its
+  subject. Each change that alters the list becomes the whole list as the agent's plan, at the change's place; as for `TodoWrite`,
+  each is an entry of its own, and the window shows the newest and folds the rest. A read builds only the newest 8, and the ring keeps
+  only the newest 8 plans from the file: a window that already holds an older one keeps it, folded, and a new subscriber is not sent
+  it. A plan that leaves the ring by any path leaves that count too, and only a plan is ever taken out for it. A terminal agent's ring
+  is not saved to disk, so a node's restart brings back none of these plans. Measured with 64 tasks changed 300 times between 300
+  turns, the 8 plans take 60,920 bytes and the newest 246 turns stay, by first look and by the ticks alike (the ring's 500 entries are
+  what bound it). At most 64 tasks, ids of at most 64 bytes and subjects of at most 1 KiB (a longer one is skipped, never cut).
+- The fold begins again with each first look, which first reads the 1 MiB before its window for lines that name a task tool (for the
+  list alone), and carries on with the ticks. Each page folds its own lines, so an older page's plan can list fewer tasks than the
+  newest plan.
+- Known limit: a task made before the read began (more than 1 MiB before a first look's window, or before a page's start) shows only
+  once an update names its subject or a `TaskGet` or `TaskList` result lists it, so after a node restart or a reopened file the newest
+  plan can list fewer tasks than Claude Code has.
+- The keys are those of Anthropic's published Agent SDK reference (`TaskUpdateInput`, `TaskCreateOutput`, `TaskGetOutput`,
+  `TaskListOutput`), not seen in a session (t-11616). A record of another shape gives no change, so the calls stay steps. The fixtures
+  are synthetic. A person's real-turn check is owed (`docs/backlog/follow-ups.md`).
+
+No schema or protocol change.
 
 ## Status of the build (2026-12-13, t-6792)
 

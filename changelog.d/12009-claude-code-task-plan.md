@@ -1,0 +1,1 @@
+- A Claude Code agent that tracks its work with the Task tools now shows its task list as its plan in the agent's Chat view, each task with its status, updated as tasks are made, changed and removed (t-12009).

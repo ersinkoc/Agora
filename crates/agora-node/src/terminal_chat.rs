@@ -34,11 +34,11 @@ use std::time::Duration;
 
 use agora_adapters::host::ChatItem;
 use agora_adapters::manifest::ReplySpec;
-use agora_adapters::transcript::{place, position, read_line, Format, Piece, Said};
+use agora_adapters::transcript::{place, position, read_line, Format, Piece, Said, Tasks};
 use agora_core::AgentId;
 use agora_protocol::v1::ChatEntry;
 
-use crate::chat::{ChatBoard, MAX_ENTRIES};
+use crate::chat::{ChatBoard, MAX_ENTRIES, MAX_FILE_PLANS};
 use crate::last_reply::ReplyFiles;
 
 /// How often the files of watched agents are looked at (ADR-0168 decision 6).
@@ -51,6 +51,9 @@ pub const STEP: u64 = 8 * 1024 * 1024;
 pub const REACH: u64 = 64 * 1024 * 1024;
 /// The longest line read; a longer one is skipped (with a notice).
 pub const MAX_LINE: usize = 16 * 1024 * 1024;
+/// How far before a first look's window its lines are read only for Claude Code's task list (t-12009), so the newest plan also
+/// lists the tasks made a little before the window: only lines that name a task tool are parsed there, and nothing of them is kept.
+pub const PRIME: u64 = 1024 * 1024;
 
 /// The code of the notice shown in place of the conversation when the file cannot be read.
 const UNAVAILABLE: &str = "agent.transcript_unavailable";
@@ -95,6 +98,8 @@ struct Follow {
     /// When a subscription last opened it: a reading is not forgotten for [`FORGET_AFTER_MS`] after that, so a subscription between
     /// its first look and its follow (or an agent whose run binds its first file only later) keeps it.
     opened_ms: u64,
+    /// Claude Code's task list as this reading saw it (t-12009): begun again by each first look, and carried on by the ticks.
+    tasks: Tasks,
 }
 
 /// How long after a subscription opened it an agent's reading is kept while nobody follows it and its run binds no file.
@@ -147,6 +152,7 @@ impl TerminalChats {
                         noticed: false,
                         first: None,
                         opened_ms: now_ms,
+                        tasks: Tasks::default(),
                     }))
                 }),
         );
@@ -301,13 +307,24 @@ impl TerminalChats {
             }
             end = start;
         }
-        let mut pieces: Vec<Piece> = steps.into_iter().rev().flatten().collect();
+        let pieces: Vec<Piece> = steps.into_iter().rev().flatten().collect();
+        // The task list begins again with each first look: first from the lines just before the window, then the window's own lines,
+        // of which only those the ring keeps become plans.
+        f.tasks = Tasks::default();
+        if end > 0 {
+            let primer = prime(&mut file, end, &tail, |at, line| {
+                self.read(f, ordinal, at, line)
+            });
+            f.tasks.fold(primer, usize::MAX, 0);
+        }
+        let build_from = pieces.len().saturating_sub(MAX_ENTRIES);
+        let mut pieces = f.tasks.fold(pieces, build_from, MAX_FILE_PLANS);
         if ordinal == 1 {
             // Asked again on each first look: the file may have been replaced since the last.
             f.first = None;
             number_first(&mut pieces, &mut f.first, &path, &f.glob, f.format, &f.spec);
         }
-        let keep_from = found.saturating_sub(MAX_ENTRIES);
+        let keep_from = pieces.len().saturating_sub(MAX_ENTRIES);
         for piece in pieces.iter().skip(keep_from) {
             self.keep(agent, f, piece, now_ms);
         }
@@ -363,7 +380,8 @@ impl TerminalChats {
                 self.unavailable(agent, f, "too_long", now_ms);
                 continue;
             }
-            let mut pieces = self.read(f, ordinal, line_start, line);
+            let pieces = self.read(f, ordinal, line_start, line);
+            let mut pieces = f.tasks.fold(pieces, 0, usize::MAX);
             if ordinal == 1 {
                 number_first(&mut pieces, &mut f.first, &path, &f.glob, f.format, &f.spec);
             }
@@ -484,6 +502,8 @@ impl TerminalChats {
             ordinal -= 1;
             end = u64::MAX;
         }
+        // A page's own task list: its plans show the tasks the page saw (t-12009).
+        let mut pieces = Tasks::default().fold(pieces, 0, MAX_FILE_PLANS);
         if let Some(path) = known.first() {
             number_first(&mut pieces, &mut first, path, &glob, format, &spec);
         }
@@ -656,6 +676,51 @@ fn first_piece(
         offset += n as u64;
     }
     None
+}
+
+/// The pieces of the lines in the [`PRIME`] bytes before `end` (and the line `tail` ends, which began before `end`) that name one of
+/// Claude Code's task tools, for the task list alone; the first line, cut by the start, is left out. A read error gives none.
+fn prime(
+    file: &mut std::fs::File,
+    end: u64,
+    tail: &[u8],
+    mut read: impl FnMut(u64, &[u8]) -> Vec<Piece>,
+) -> Vec<Piece> {
+    let start = end.saturating_sub(PRIME);
+    let mut buf = Vec::new();
+    if file.seek(SeekFrom::Start(start)).is_err()
+        || file
+            .by_ref()
+            .take(end - start)
+            .read_to_end(&mut buf)
+            .is_err()
+    {
+        return Vec::new();
+    }
+    buf.extend_from_slice(tail);
+    let mut at = if start == 0 {
+        0
+    } else {
+        buf.iter()
+            .position(|&b| b == b'\n')
+            .map_or(buf.len(), |n| n + 1)
+    };
+    let mut pieces = Vec::new();
+    while let Some(n) = buf[at..].iter().position(|&b| b == b'\n') {
+        let line = &buf[at..at + n];
+        if names_a_task_tool(line) {
+            pieces.extend(read(start + at as u64, line));
+        }
+        at += n + 1;
+    }
+    pieces
+}
+
+/// Whether a line may hold a call of one of Claude Code's task tools (each one's name begins `"Task`) or a task tool's result (whose
+/// line names only its call's id, and holds a `"task"` or a `"tasks"`).
+fn names_a_task_tool(line: &[u8]) -> bool {
+    let has = |n: &[u8]| line.windows(n.len()).any(|w| w == n);
+    has(b"\"Task") || has(b"\"task\"") || has(b"\"tasks\"")
 }
 
 /// The pieces of the lines of the file `ordinal` (at `path`) that hold a place below `below`, read back from `end` (clamped to the
@@ -831,6 +896,53 @@ mod tests {
         )
     }
 
+    /// t-12009: a call of one of Claude Code's task tools, its result, and a `TaskUpdate` (synthetic, in the published SDK shapes).
+    fn task_call(id: &str, name: &str, input: &str) -> String {
+        format!(
+            r#"{{"type":"assistant","userType":"external","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}]}}}}"#
+        )
+    }
+
+    fn task_result(id: &str, out: &str) -> String {
+        format!(
+            r#"{{"type":"user","userType":"external","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"ok"}}]}},"toolUseResult":{out}}}"#
+        )
+    }
+
+    fn task_update(id: &str, task: &str, rest: &str) -> String {
+        task_call(id, "TaskUpdate", &format!(r#"{{"taskId":"{task}"{rest}}}"#))
+    }
+
+    /// A task made by `TaskCreate` (its call and its result).
+    fn task_made(n: usize, subject: &str) -> [String; 2] {
+        [
+            task_call(
+                &format!("c{n}"),
+                "TaskCreate",
+                &format!(r#"{{"subject":"{subject}","description":"d"}}"#),
+            ),
+            task_result(
+                &format!("c{n}"),
+                &format!(r#"{{"task":{{"id":"{n}","subject":"{subject}"}}}}"#),
+            ),
+        ]
+    }
+
+    /// The plans in the ring, oldest first, as (text, status) lists.
+    fn plans_of(r: &Rig) -> Vec<Vec<(String, i32)>> {
+        r.board
+            .snapshot(&r.agent)
+            .into_iter()
+            .filter(|e| e.kind == ChatKind::Plan as i32)
+            .map(|e| {
+                e.plan_steps
+                    .iter()
+                    .map(|s| (s.text.clone(), s.status))
+                    .collect()
+            })
+            .collect()
+    }
+
     fn append(r: &Rig, s: &str) {
         std::fs::OpenOptions::new()
             .append(true)
@@ -920,6 +1032,41 @@ mod tests {
         cases.push((
             "100000 results naming no call".to_string(),
             orphans.into_bytes(),
+        ));
+        // t-12009: Claude Code's task tools, folded across lines: 64 tasks changed 10000 times, and 100000 calls never answered.
+        let mut updates = String::new();
+        for i in 0..10_064 {
+            let rest = if i < 64 {
+                format!(r#","subject":"Task {i:02} {}""#, "s".repeat(1016))
+            } else {
+                format!(
+                    r#","status":"{}""#,
+                    ["pending", "in_progress", "completed"][i % 3]
+                )
+            };
+            updates.push_str(&task_update(
+                &format!("u{i}"),
+                &format!("t{}", i % 64),
+                &rest,
+            ));
+            updates.push('\n');
+        }
+        cases.push((
+            "10000 task updates of 64 tasks".to_string(),
+            updates.into_bytes(),
+        ));
+        let mut creates = String::new();
+        for i in 0..100_000 {
+            creates.push_str(&task_call(
+                &format!("c{i}"),
+                "TaskCreate",
+                r#"{"subject":"s","description":"d"}"#,
+            ));
+            creates.push('\n');
+        }
+        cases.push((
+            "100000 task calls never answered".to_string(),
+            creates.into_bytes(),
         ));
         for (name, bytes) in cases {
             let r = rig("hostile");
@@ -1239,6 +1386,208 @@ mod tests {
             .unwrap();
         assert_eq!(newest.plan_steps.len(), 8);
         assert!(newest.plan_steps[0].text.contains("list 149"));
+    }
+
+    /// t-12009: Claude Code's task tools make the agent's plan as the file is read: each change that alters the list is the whole
+    /// list at the change's place, its text cleaned as an ACP plan's is, and the ticks carry the list on.
+    #[test]
+    fn the_task_tools_make_the_plan_as_the_file_is_read() {
+        let r = rig("tasks");
+        let mut lines: Vec<String> = Vec::new();
+        lines.extend(task_made(1, "Read the parser"));
+        lines.extend(task_made(2, r"Ship\u001b[31m it\u0007"));
+        lines.push(task_update("u1", "1", r#","status":"in_progress""#));
+        append(&r, &(lines.join("\n") + "\n"));
+        open(&r);
+        assert_eq!(
+            plans_of(&r),
+            [
+                vec![("Read the parser".to_string(), ToolStatus::Pending as i32)],
+                vec![
+                    ("Read the parser".to_string(), ToolStatus::Pending as i32),
+                    ("Ship it".to_string(), ToolStatus::Pending as i32)
+                ],
+                vec![
+                    ("Read the parser".to_string(), ToolStatus::InProgress as i32),
+                    ("Ship it".to_string(), ToolStatus::Pending as i32)
+                ],
+            ]
+        );
+        // The ticks carry the list on.
+        let (_snapshot, sub) = r.board.follow(&r.agent);
+        append(
+            &r,
+            &(task_update("u2", "1", r#","status":"completed""#) + "\n"),
+        );
+        r.chats.tick(2);
+        assert_eq!(
+            plans_of(&r).last().unwrap()[0],
+            ("Read the parser".to_string(), ToolStatus::Completed as i32)
+        );
+        drop(sub);
+        // A page read back over the same lines makes the same plans at the same ids.
+        let ring = r.board.snapshot(&r.agent);
+        let (page, _) = r
+            .chats
+            .page(&r.agent, ring.last().unwrap().entry_id + 1, 200, 9)
+            .unwrap();
+        let ids = |e: &[ChatEntry]| {
+            e.iter()
+                .filter(|e| e.kind == ChatKind::Plan as i32)
+                .map(|e| (e.entry_id, e.plan_steps.len()))
+                .collect::<Vec<_>>()
+        };
+        let mut page_ids = ids(&page);
+        page_ids.reverse();
+        assert_eq!(page_ids, ids(&ring));
+    }
+
+    /// t-12009 (agent-249's M1): a first look that does not reach a task's making still lists it when it was made at most [`PRIME`]
+    /// before the window, read for the list alone; one made further back shows only once something names it (never guessed).
+    #[test]
+    fn a_first_look_finds_tasks_made_shortly_before_its_window() {
+        for (gap, listed) in [(0usize, true), (2 * PRIME as usize, false)] {
+            let r = rig(&format!("prime-{gap}"));
+            let mut all = String::new();
+            for line in task_made(1, "Made early") {
+                all.push_str(&line);
+                all.push('\n');
+            }
+            // Lines the window does not reach: `gap` bytes of them.
+            let filler = "f".repeat(16 * 1024);
+            let mut skipped = 0;
+            while skipped < gap {
+                all.push_str(&agent_text(&filler));
+                all.push('\n');
+                skipped += filler.len();
+            }
+            // Then more than the ring's worth of pieces in the last step, so the first look reads one step.
+            let small = "w".repeat(14 * 1024);
+            let mut window = String::new();
+            while window.len() < STEP as usize + 256 * 1024 {
+                window.push_str(&agent_text(&small));
+                window.push('\n');
+            }
+            all.push_str(&window);
+            all.push_str(&task_update("u1", "1", r#","status":"in_progress""#));
+            all.push('\n');
+            append(&r, &all);
+            open(&r);
+            let shown = r.board.snapshot(&r.agent);
+            assert!(
+                shown
+                    .iter()
+                    .all(|e| e.kind != ChatKind::ToolCall as i32 || e.text.contains("TaskUpdate")),
+                "the making is outside the ring"
+            );
+            let plans = plans_of(&r);
+            if listed {
+                assert_eq!(
+                    plans,
+                    [vec![(
+                        "Made early".to_string(),
+                        ToolStatus::InProgress as i32
+                    )]],
+                    "gap {gap}"
+                );
+            } else {
+                assert!(plans.is_empty(), "gap {gap}: {plans:?}");
+            }
+        }
+    }
+
+    /// t-12009 (agent-249's M1/M2 measure): a Claude Code that changes its task list between turns of text, read in one first look
+    /// and through the ticks: the ring keeps at most [`MAX_FILE_PLANS`] plans, the newest whole, and at least 70% of the turns with
+    /// the newest; what each part takes is printed (the numbers are in the commit).
+    #[test]
+    fn many_task_changes_leave_the_recent_conversation_in_the_ring() {
+        use crate::chat::MAX_BYTES;
+        for (count, changes) in [(10usize, 150usize), (30, 150), (64, 300)] {
+            for live in [false, true] {
+                let r = rig(&format!("tasks-many-{count}-{changes}-{live}"));
+                let mut made = String::new();
+                for n in 0..count {
+                    for line in task_made(
+                        n,
+                        &format!("Task {n:02}: update the parser's error positions in this module"),
+                    ) {
+                        made.push_str(&line);
+                        made.push('\n');
+                    }
+                }
+                let turns: Vec<String> = (0..changes)
+                    .map(|i| {
+                        let status = ["in_progress", "completed"][i % 2];
+                        let task = ((i / 2) % count).to_string();
+                        format!(
+                            "{}\n{}\n",
+                            task_update(
+                                &format!("u{i}"),
+                                &task,
+                                &format!(r#","status":"{status}""#)
+                            ),
+                            agent_text(&format!(
+                                "Turn {i:03}: the parser's error positions now count from one."
+                            ))
+                        )
+                    })
+                    .collect();
+                let sub = if live {
+                    append(&r, &made);
+                    open(&r);
+                    let (_snapshot, sub) = r.board.follow(&r.agent);
+                    for (k, chunk) in turns.chunks(10).enumerate() {
+                        append(&r, &chunk.concat());
+                        r.chats.tick(2 + k as u64);
+                    }
+                    Some(sub)
+                } else {
+                    append(&r, &(made + &turns.concat()));
+                    open(&r);
+                    None
+                };
+                let shown = r.board.snapshot(&r.agent);
+                let size = |e: &ChatEntry| {
+                    e.text.len()
+                        + e.call_id.len()
+                        + e.output.len()
+                        + e.plan_steps.iter().map(|s| s.text.len()).sum::<usize>()
+                };
+                let of = |kind: ChatKind| {
+                    let e: Vec<&ChatEntry> =
+                        shown.iter().filter(|e| e.kind == kind as i32).collect();
+                    (e.len(), e.iter().map(|e| size(e)).sum::<usize>())
+                };
+                let (plans, plan_bytes) = of(ChatKind::Plan);
+                let (calls, call_bytes) = of(ChatKind::ToolCall);
+                let (texts, text_bytes) = of(ChatKind::Text);
+                let kept: Vec<&str> = shown
+                    .iter()
+                    .filter(|e| e.kind == ChatKind::Text as i32)
+                    .map(|e| e.text.as_str())
+                    .collect();
+                let turns_kept = (0..changes)
+                    .filter(|i| {
+                        let turn = format!("Turn {i:03}:");
+                        kept.iter().any(|t| t.starts_with(&turn))
+                    })
+                    .count();
+                println!(
+                    "{count} tasks x {changes} changes ({}): {} entries: {plans} plans {plan_bytes} B, {calls} calls {call_bytes} B, {texts} texts {text_bytes} B (ring {MAX_BYTES} B); {turns_kept} of {changes} turns",
+                    if live { "ticks" } else { "first look" },
+                    shown.len()
+                );
+                assert!(plans <= MAX_FILE_PLANS, "{plans} plans");
+                assert!(
+                    turns_kept * 10 >= changes * 7,
+                    "{turns_kept} of {changes} turns"
+                );
+                let newest = format!("Turn {:03}:", changes - 1);
+                assert!(kept.iter().any(|t| t.starts_with(&newest)));
+                assert_eq!(plans_of(&r).last().unwrap().len(), count);
+                drop(sub);
+            }
+        }
     }
 
     #[test]

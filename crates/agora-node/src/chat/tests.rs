@@ -4938,3 +4938,108 @@ mod live {
         }
     }
 }
+
+/// t-12009 (agent-249's S1): the file plans the ring keeps are the newest [`MAX_FILE_PLANS`], and the list of them agrees with the
+/// ring whatever took an older one out (the ring's own cap here).
+#[test]
+fn file_plans_stay_the_newest_few_and_agree_with_the_ring() {
+    use agora_adapters::transcript::{position, Piece, Said};
+    let b = ChatBoard::new();
+    let a = AgentId::new("agent-plans");
+    let plan = |at: u64, text: &str| Piece {
+        id: position(1, at).unwrap_or_default(),
+        at_ms: None,
+        said: Said::Agent(ChatItem::PlanSteps(vec![PlanItem {
+            text: text.into(),
+            status: "pending".into(),
+            priority: String::new(),
+        }])),
+    };
+    let step = |at: u64| Piece {
+        id: position(1, at).unwrap_or_default(),
+        at_ms: None,
+        said: Said::Agent(ChatItem::Tool(ToolItem {
+            call_id: format!("call-{at}"),
+            tool: Some("Read".into()),
+            status: "completed".into(),
+            ..ToolItem::default()
+        })),
+    };
+    let plans_in_ring = |b: &ChatBoard| -> Vec<u64> {
+        b.snapshot(&a)
+            .into_iter()
+            .filter(|e| e.kind == ChatKind::Plan as i32)
+            .map(|e| e.entry_id)
+            .collect()
+    };
+    let mut at = 0;
+    for i in 0..12 {
+        b.push_piece(&a, &plan(at, &format!("plan {i}")), 1);
+        at += 100;
+    }
+    assert_eq!(plans_in_ring(&b).len(), MAX_FILE_PLANS);
+    let listed: Vec<u64> = b.lock()[&a].file_plans.iter().copied().collect();
+    assert_eq!(listed, plans_in_ring(&b));
+    // The ring's own cap takes the plans out with the oldest entries: the list forgets them too.
+    for _ in 0..MAX_ENTRIES {
+        b.push_piece(&a, &step(at), 1);
+        at += 100;
+    }
+    assert!(plans_in_ring(&b).is_empty());
+    let listed = b.lock()[&a].file_plans.len();
+    assert_eq!(listed, 0);
+    // New plans fill it again, and the list and the ring agree.
+    for i in 0..10 {
+        b.push_piece(&a, &plan(at, &format!("new {i}")), 1);
+        at += 100;
+    }
+    assert_eq!(plans_in_ring(&b).len(), MAX_FILE_PLANS);
+    let listed: Vec<u64> = b.lock()[&a].file_plans.iter().copied().collect();
+    assert_eq!(listed, plans_in_ring(&b));
+}
+
+/// t-12009 (agent-249's S1): the cap takes out only a plan. An id in the list of file plans whose place now holds another entry (a
+/// replaced file gives a piece an old plan's place) leaves the list, and that entry stays.
+#[test]
+fn the_file_plan_cap_takes_out_only_a_plan() {
+    use agora_adapters::transcript::{position, Piece, Said};
+    let b = ChatBoard::new();
+    let a = AgentId::new("agent-plans-guard");
+    let piece = |at: u64, item: ChatItem| Piece {
+        id: position(1, at).unwrap_or_default(),
+        at_ms: None,
+        said: Said::Agent(item),
+    };
+    let plan = |text: &str| {
+        ChatItem::PlanSteps(vec![PlanItem {
+            text: text.into(),
+            status: "pending".into(),
+            priority: String::new(),
+        }])
+    };
+    b.push_piece(&a, &piece(0, ChatItem::Text("kept words".into())), 1);
+    let words = b.snapshot(&a)[0].entry_id;
+    if let Some(t) = b.lock().get_mut(&a) {
+        t.file_plans.push_back(words);
+    }
+    for i in 0..MAX_FILE_PLANS {
+        b.push_piece(
+            &a,
+            &piece(100 * (i as u64 + 1), plan(&format!("plan {i}"))),
+            1,
+        );
+    }
+    let shown = b.snapshot(&a);
+    assert!(shown
+        .iter()
+        .any(|e| e.entry_id == words && e.text == "kept words"));
+    assert_eq!(
+        shown
+            .iter()
+            .filter(|e| e.kind == ChatKind::Plan as i32)
+            .count(),
+        MAX_FILE_PLANS
+    );
+    let listed: Vec<u64> = b.lock()[&a].file_plans.iter().copied().collect();
+    assert!(!listed.contains(&words));
+}
