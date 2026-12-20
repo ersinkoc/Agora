@@ -1127,6 +1127,19 @@ pub fn agent_scope_usage(pid: u32) -> Option<ScopeUsage> {
     }
 }
 
+/// ADR-0197 (`machine_load`): the system's 1-minute load average, where it keeps one (Linux's `/proc/loadavg`); `None` elsewhere, and
+/// where it cannot be read.
+pub fn load_average_1m() -> Option<f64> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::load_average_1m()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 /// ADR-0136: the machine's CPU counters and memory. `Unsupported` where this platform has no reader.
 pub fn machine_stats() -> io::Result<MachineStats> {
     #[cfg(target_os = "linux")]

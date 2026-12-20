@@ -353,3 +353,11 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   The table keeps no start time per process, as the old child-list walk kept none (Windows' reading does keep one per child); a caller that
   ends processes reads the table right before, and a later step may keep `pbi_start_tvsec`/`pbi_start_tvusec` from the same call.
   A list that keeps outgrowing its buffer is an error, never a short table.
+- **Section 5 step 2, `machine_load`** (t-11275; the shape agreed on 2026-12-20): a read-only mesh tool, listed for every agent and answered
+  by its own node from what the supervision tick last read (`agora_node::agent_resources::load_answer`): the machine's figures with
+  `load_avg_1m` where the system keeps one (Linux), the caller's project's agents by id, every other agent as totals only (project
+  isolation), and advisory `busy` words (`cpu` at 85 % busy or more, `memory` under 15 % available). To answer without a hub, the node now
+  reads its agents every 10 s whatever its link, and says the figures only to a hub that agreed (all of them again when a link starts
+  agreeing). docs/specs/mesh-tools.md has the tool. An empty project is unknown on both sides (two agents with no project never see each
+  other), and a machine reading older than 2 minutes answers `mesh.unavailable`. With it, a running agent's figures are said again every 60
+  s even when nothing moved (section 1's idle rate, as a heartbeat for the window), so `at_ms` is never more than a minute old.

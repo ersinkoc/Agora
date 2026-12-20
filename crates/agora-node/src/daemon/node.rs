@@ -1370,8 +1370,11 @@ impl Node {
                     let mut reported_memory = 0u64;
                     let mut memory_checked = Instant::now();
                     let mut machine = crate::machine::MachineGate::default();
-                    // ADR-0197 (t-11275): what each running agent uses, read every `READ_EVERY_MS` while the hub agreed on it.
+                    // ADR-0197 (t-11275): what each running agent uses, read every `READ_EVERY_MS`; said to the hub only while it agreed on
+                    // it, and kept for `machine_load` (with the machine's last reading) either way.
                     let mut resources = crate::agent_resources::Sampler::default();
+                    let mut machine_at_ms = 0u64;
+                    let mut told = false;
                     let mut resources_read: Option<Instant> = None;
                     let mut scope_memos = std::collections::HashMap::new();
                     let mut usage = crate::usage_files::UsageWatcher::default();
@@ -2108,6 +2111,7 @@ impl Node {
                                 workspaces_tick.used_bytes(),
                             );
                             machine_due = machine.should_say(now_i);
+                            machine_at_ms = crate::grants::now_ms();
                         }
                         let running = u32::try_from(views.iter().filter(|v| v.running).count())
                             .unwrap_or(u32::MAX);
@@ -2138,8 +2142,7 @@ impl Node {
                             );
                         }
                         // Not before the machine's first reading: a share needs its number of CPUs.
-                        if ev.resources_link()
-                            && machine.latest.cpu_count > 0
+                        if machine.latest.cpu_count > 0
                             && resources_read.is_none_or(|at| {
                                 at.elapsed()
                                     >= Duration::from_millis(crate::agent_resources::READ_EVERY_MS)
@@ -2152,16 +2155,39 @@ impl Node {
                                 .running_roots();
                             let cpus = machine.latest.cpu_count;
                             let now_ms = crate::grants::now_ms();
+                            let tell = ev.resources_link();
+                            if tell && !told {
+                                resources.unsay();
+                            }
+                            told = tell;
                             for (agent, reading) in agent_readings(&roots, &mut scope_memos) {
                                 if let Some(said) =
                                     resources.read(agent.as_str(), cpus, reading, now_ms)
                                 {
-                                    ev.agent_resources(said);
+                                    if tell {
+                                        ev.agent_resources(said);
+                                    }
                                 }
                             }
                             let running: Vec<&str> =
                                 roots.iter().map(|(a, _)| a.as_str()).collect();
                             resources.keep_only(&running);
+                            let m = &machine.latest;
+                            *mesh
+                                .machine_load()
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner()) =
+                                crate::agent_resources::LoadView {
+                                    machine: Some(crate::agent_resources::MachineLoad {
+                                        cpus: m.cpu_count,
+                                        cpu_busy_permille: m.cpu_busy_permille,
+                                        memory_total_bytes: m.memory_total_bytes,
+                                        memory_available_bytes: m.memory_available_bytes,
+                                        load_avg_1m: agora_platform::load_average_1m(),
+                                        at_ms: machine_at_ms,
+                                    }),
+                                    agents: resources.latest().cloned().collect(),
+                                };
                         }
                         ev.flush_usage();
                         ev.flush_host_values();

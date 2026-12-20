@@ -3404,6 +3404,19 @@ pub(crate) fn agent_scope_usage(pid: u32) -> Option<crate::ScopeUsage> {
     Some(usage)
 }
 
+/// [`crate::load_average_1m`] on Linux: the first figure of `/proc/loadavg`.
+pub(crate) fn load_average_1m() -> Option<f64> {
+    load_average_of(&std::fs::read_to_string("/proc/loadavg").ok()?)
+}
+
+fn load_average_of(text: &str) -> Option<f64> {
+    text.split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()
+        .filter(|l| l.is_finite() && *l >= 0.0)
+}
+
 /// The unified (`0::`) cgroup path of a `/proc/<pid>/cgroup` text when its last part is an agent scope.
 fn scope_of(cgroup: &str) -> Option<&str> {
     let path = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?.trim();
@@ -3618,7 +3631,18 @@ mod scope_tests {
         assert!(!in_service(""));
     }
 
-    /// Only an empty agent scope old enough is collected: one something runs in, one just made, and another program's scope are left.
+    /// ADR-0197 (`machine_load`): the 1-minute load average is `/proc/loadavg`'s first figure; anything else is none.
+    #[test]
+    fn the_load_average_is_the_first_figure() {
+        assert_eq!(load_average_of("2.35 1.10 0.80 3/1200 4567\n"), Some(2.35));
+        assert_eq!(load_average_of(""), None);
+        assert_eq!(load_average_of("x 1 2"), None);
+        assert_eq!(load_average_of("-1 0 0"), None);
+        if std::path::Path::new("/proc/loadavg").exists() {
+            assert!(load_average_1m().is_some(), "this Linux keeps one");
+        }
+    }
+
     /// ADR-0197: an agent scope's figures come from its cgroup files; a process in no agent scope has none.
     #[test]
     fn an_agent_scopes_figures_are_read_from_its_cgroup() {
@@ -3661,6 +3685,7 @@ mod scope_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Only an empty agent scope old enough is collected: one something runs in, one just made, and another program's scope are left.
     #[test]
     fn only_empty_settled_agent_scopes_are_collected() {
         let app = std::env::temp_dir().join(format!("agora-scopes-{}", std::process::id()));

@@ -177,6 +177,8 @@ pub(super) struct Links<'a> {
     pub(super) dispatches: &'a crate::task_dispatch::Dispatches,
     /// ADR-0190 decision 3 (slice 4): the host-mode runs' wakes, which this connection writes once each when it is past `initialize`.
     pub(super) host_notices: &'a crate::host_notice::HostNotices,
+    /// ADR-0197 (t-11275): what `machine_load` answers from.
+    pub(super) machine_load: &'a Mutex<crate::agent_resources::LoadView>,
 }
 
 impl Links<'_> {
@@ -736,6 +738,8 @@ fn route_inner(
     // ADR-0130 Amendment C (t-6547): `project_notices` is listed while messages may cross nodes, and sent only to a hub that agreed.
     let notices = allowed.load(Ordering::Acquire);
     s.conn.set_project_notices(notices);
+    // ADR-0197 (t-11275): `machine_load` is always listed; the node answers it from what its supervision tick last read.
+    s.conn.set_machine_load(true);
     let notices_agreed = links.fleet.notices.load(Ordering::Acquire);
     // Subtasks come with Review; where the project's tasks are written is its durable board, with or without Review (ADR-0155).
     let (local_review, local_durable, project) = {
@@ -1001,6 +1005,7 @@ fn route_inner(
     if let Some(msg) = status_reply(&s.conn, text, mesh, remote, shares)
         .or_else(|| list_reply(&s.conn, text, mesh, remote, shares, fleet))
         .or_else(|| machines_reply(&s.conn, text, mesh, remote, fleet))
+        .or_else(|| machine_load_reply(&s.conn, text, mesh, links.machine_load))
         .or_else(|| quota_reply(&s.conn, text, mesh, remote, quota))
         .or_else(|| {
             notices_reply(

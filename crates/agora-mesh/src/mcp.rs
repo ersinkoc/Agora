@@ -118,6 +118,8 @@ pub struct McpConnection {
     quota: bool,
     /// ADR-0130 Amendment C (t-6547): the node lists `project_notices` and answers it by asking the hub.
     notices: bool,
+    /// ADR-0197 (t-11275): the node lists `machine_load` and answers it from its own figures.
+    machine_load: bool,
     /// ADR-0155: the caller as its node's ledger knows it (node, agent, first run); `None` when the node cannot show it (an older
     /// ledger entry), and then the caller has no role.
     identity: Option<agora_core::team::AgentIdentity>,
@@ -160,6 +162,23 @@ pub const TASK_ROUTE_ADVICE_TOOL: &str = "task_route_advice";
 /// ADR-0130 Amendment C (t-6547): the project's channel notices, read through the hub (`BoardCall`, `board.project_notices.v1`). The
 /// node answers it by asking its hub; this module lists it.
 pub const PROJECT_NOTICES_TOOL: &str = "project_notices";
+
+/// ADR-0197 section 5 step 2 (t-11275): read-only, answered by the agent's own node from the figures it already holds.
+pub const MACHINE_LOAD_TOOL: &str = "machine_load";
+
+/// `machine_load` as `tools/list` names it.
+pub fn machine_load_tool() -> Value {
+    json!({
+        "name": MACHINE_LOAD_TOOL,
+        "description": "How busy this machine is, before a heavy run (a build, a test suite, a browser): its CPUs, how busy they are \
+            (cpu_busy_permille, of all CPUs), its memory total and available, load_avg_1m where the system keeps one, and at_ms (the \
+            reading's time; a reading older than two minutes is not given, mesh.unavailable). agents: your project's agents on this machine, busiest first, each with its CPU share \
+            (of all CPUs), memory, processes and outliving (processes left behind by its finished steps); you: true marks you. others: \
+            every other agent here as totals only. busy: advisory words, cpu (85 % or more busy) and memory (under 15 % available); empty \
+            when neither. It decides nothing: you choose whether to wait. Read only.",
+        "inputSchema": schema(&[], &[]),
+    })
+}
 
 /// `project_notices` as `tools/list` names it.
 pub fn project_notices_tool() -> Value {
@@ -1314,6 +1333,7 @@ fn board_call(
         specialist_run: None,
         quota: false,
         notices: false,
+        machine_load: false,
     };
     let params = json!({"name": name, "arguments": args});
     match conn.call(&Value::Null, &params, mesh, now_ms) {
@@ -1352,6 +1372,7 @@ impl McpConnection {
             specialist_run: None,
             quota: false,
             notices: false,
+            machine_load: false,
         }
     }
 
@@ -1402,6 +1423,11 @@ impl McpConnection {
     /// asking its hub.
     pub fn set_project_notices(&mut self, on: bool) {
         self.notices = on;
+    }
+
+    /// ADR-0197 (t-11275): whether `machine_load` is listed. The node sets it before each line and answers the tool itself.
+    pub fn set_machine_load(&mut self, on: bool) {
+        self.machine_load = on;
     }
 
     /// ADR-0131: whether `task_take_next` is listed. The node sets it before each line and answers the tool itself.
@@ -1505,6 +1531,9 @@ impl McpConnection {
                 if self.notices {
                     list.push(project_notices_tool());
                 }
+                if self.machine_load {
+                    list.push(machine_load_tool());
+                }
                 if self.subtasks {
                     list.push(json!({
                         "name": SUBTASK_TOOL,
@@ -1602,6 +1631,13 @@ impl McpConnection {
                         agora_protocol::handshake::BOARD_PROJECT_NOTICES_V1,
                     ),
                 ),
+            ),
+            // The node answers it from its own figures; one that reaches the broker found the node without them.
+            MACHINE_LOAD_TOOL if self.machine_load => reply(
+                id,
+                protocol_error_result(&agora_protocol::Error::new(
+                    agora_protocol::ErrorCode::MeshUnavailable,
+                )),
             ),
             QUOTA_STATUS_TOOL | TASK_ROUTE_ADVICE_TOOL if self.quota => reply(
                 id,

@@ -5613,6 +5613,87 @@ mod server_tests {
         }
     }
 
+    /// ADR-0197 section 5 step 2 (t-11275): `machine_load` is listed for every agent and answered by the node from what its tick last
+    /// wrote: `mesh.unavailable` before the machine's first reading, then the caller's project's agents by id and another project's only
+    /// in the totals.
+    #[test]
+    fn machine_load_answers_from_the_nodes_last_reading_by_project() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-ml-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let register = |id: &str, project: &str| {
+            server
+                .register(AgentInfo {
+                    id: AgentId::new(id),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: project.into(),
+                    label: id.into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap()
+        };
+        let sock = register("a1", "p");
+        let _mate = register("a2", "p");
+        let _stranger = register("b1", "q");
+        let mut c = Client::new(&sock);
+        assert!(c.names().iter().any(|n| n == "machine_load"));
+        let v = c.rpc(
+            "tools/call",
+            json!({"name": "machine_load", "arguments": {}}),
+        );
+        assert_eq!(v["result"]["isError"], true, "{v}");
+        assert!(v.to_string().contains("mesh.unavailable"), "{v}");
+        let used = |id: &str, cpu: u32| agora_protocol::v1::AgentResources {
+            agent_id: id.into(),
+            cpu_permille: cpu,
+            memory_bytes: 1 << 30,
+            processes: 2,
+            ..Default::default()
+        };
+        *server.machine_load().lock().unwrap() = crate::agent_resources::LoadView {
+            machine: Some(crate::agent_resources::MachineLoad {
+                cpus: 4,
+                cpu_busy_permille: 900,
+                memory_total_bytes: 8 << 30,
+                memory_available_bytes: 4 << 30,
+                load_avg_1m: None,
+                at_ms: crate::grants::now_ms(),
+            }),
+            agents: vec![used("a1", 100), used("a2", 300), used("b1", 500)],
+        };
+        let m = c.tool("machine_load", json!({}));
+        let ids: Vec<&str> = m["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["agent_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["a2", "a1"]);
+        assert_eq!(m["agents"][1]["you"], true);
+        assert_eq!(
+            (
+                m["others"]["agents"].as_u64(),
+                m["others"]["cpu_permille"].as_u64()
+            ),
+            (Some(1), Some(500))
+        );
+        assert!(!m.to_string().contains("b1"), "{m}");
+        assert_eq!(m["busy"], json!(["cpu"]));
+        // Arguments are refused: the tool takes none.
+        let v = c.rpc(
+            "tools/call",
+            json!({"name": "machine_load", "arguments": {"all": true}}),
+        );
+        assert!(v.get("error").is_some(), "{v}");
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_project_adopted_for_its_team_writes_its_tasks_on_the_durable_board_without_review() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {

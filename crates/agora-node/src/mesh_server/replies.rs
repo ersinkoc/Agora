@@ -1193,6 +1193,55 @@ pub(super) fn machines_reply(
     })
 }
 
+/// ADR-0197 section 5 step 2 (t-11275): `machine_load {}`, answered from what the node's supervision tick last read
+/// ([`crate::agent_resources::load_answer`]): the caller's project's agents by id, every other project's as totals. `mesh.unavailable`
+/// before the machine's first reading. `None` when the line is not that call (or the caller is not registered: the broker answers).
+pub(super) fn machine_load_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    load: &Mutex<crate::agent_resources::LoadView>,
+) -> Option<Message> {
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some(agora_mesh::mcp::MACHINE_LOAD_TOOL)
+    {
+        return None;
+    }
+    if !params
+        .get("arguments")
+        .is_none_or(|a| a.is_null() || a.as_object().is_some_and(serde_json::Map::is_empty))
+    {
+        return Some(Message::ErrorResponse {
+            id,
+            code: agora_mesh::mcp::invalid_params_error(),
+            data: None,
+        });
+    }
+    let view = load.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let answer = {
+        let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        m.agent_info(conn.agent())?;
+        crate::agent_resources::load_answer(&view, conn.agent().as_str(), now_ms(), |agent| {
+            m.agent_info(&agora_core::AgentId::new(agent))
+                .map(|a| a.project.clone())
+        })
+    };
+    let result = match answer {
+        Some(a) => agora_mesh::mcp::ok_tool_result(&a),
+        None => agora_mesh::mcp::protocol_error_result(&agora_protocol::Error::new(
+            agora_protocol::ErrorCode::MeshUnavailable,
+        )),
+    };
+    Some(Message::Response { id, result })
+}
+
 /// ADR-0155 slice 2 (t-2128): a leader's `task_give` on a project whose team this node writes (`project`: the caller's, `None` when this
 /// node does not write its team). The calling run, from the supervisor, must be the grant's bound run, and the grant must carry `give`
 /// and not have expired; the node's control layer then does the rest ([`LeaderGives`]). `None` when the line is not a `task_give`.

@@ -2196,6 +2196,8 @@ pub struct MeshServer {
     failed_dispatches: Arc<Mutex<Vec<FailedDispatch>>>,
     /// ADR-0190 decision 3 (slice 4): the host-mode runs' wakes, written by their connections and answered on the report socket.
     host_notices: Arc<crate::host_notice::HostNotices>,
+    /// ADR-0197 (t-11275): what `machine_load` answers from, written by the node's supervision tick.
+    machine_load: Arc<Mutex<crate::agent_resources::LoadView>>,
     /// ADR-0147: when an idle agent is told that messages wait for it.
     notices: Arc<crate::mesh_notice::Notices>,
     /// ADR-0169 decision 4 (t-6004 S4b-2): this machine's flow checks, set once by the node; the broker's runner and the hub's

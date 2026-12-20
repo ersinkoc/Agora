@@ -8,6 +8,7 @@ the node per MCP connection; agents cannot impersonate each other.
 | `agents_list` | `{ project?: string, scope?: "project"\|"hub" }` | `[{ agent_id, kind, node, state, worktree, label }]` (more fields: see "Awareness"; `scope` is ADR-0112's, see "The hub-wide view") |
 | `workspace_status` | `{}` | `{ workspace, project, machine, machines_online, partial, agents, same_workspace, working, blocked, idle, open_tasks, leases, summary }` (see "Awareness") |
 | `machines_list` | `{}` | `{ machines: [{ id, online, os, build, agents_running, last_seen_ms }], partial }` (ADR-0112; listed only when the node offers it, see "The hub-wide view") |
+| `machine_load` | `{}` | `{ cpus, cpu_busy_permille, memory_total_bytes, memory_available_bytes, load_avg_1m?, at_ms, busy: ["cpu"\|"memory"], agents: [{ agent_id, you, cpu_permille, memory_bytes, processes, outliving }], others: { agents, cpu_permille, memory_bytes } }` (ADR-0197; read only, answered by the agent's own node, see "How busy this machine is") |
 | `send_message` | `{ to: agent_id \| "#channel", body: string, refs?: [path\|commit\|task_id], wake_feedback?: boolean }` | `{ message_id, wake?, wake_reason? }` |
 | `ask` | `{ to, question, timeout_s?: number (default 600) }` | `{ reply, from }` or error `mesh.timeout`; an agent on another machine is `mesh.recipient_remote` |
 | `preview_suggest` | `{ port: 1..65535, note?: string (at most 200 bytes) }` | `{ suggested: true, port }`, or `mesh.rate_limited` (ADR-0088: the node raises `PreviewSuggested`, a card with Open for the person; it never opens anything; the same port is said once a minute per agent, at most 10 different an hour; listed only where the node takes it) |
@@ -1217,3 +1218,21 @@ node offers `team.v1` none of this is offered: no team tool is listed, `reviews`
   Holders are remembered by agent id, so an agent started later under the same id stays refused too (fail closed). The hub's shared
   board keeps them in its store too (t-2931); a board the hub stored before that counts every card's holders as unknown, so no agent
   may review it, as a node does with a version 1 store.
+
+## How busy this machine is
+
+`machine_load {}` (ADR-0197 section 5 step 2) tells an agent how busy its own machine is before a heavy run (a build, a test suite, a
+browser), so it can wait instead of starting one on a full machine. The agent decides: the tool runs, queues and refuses nothing.
+
+- The agent's own node answers it from what its supervision tick last read, never by reading again: the machine's figures (ADR-0136,
+  read every 30 s; `at_ms` says when, and a reading older than two minutes answers `mesh.unavailable`) and each running agent's latest reading (read every 10 s, as `AgentResources`). It is listed for
+  every agent and answers `mesh.unavailable` before the machine's first reading.
+- `cpu_busy_permille` and each agent's `cpu_permille` are shares of all the machine's CPUs (1000 = every CPU busy). `load_avg_1m` is
+  the system's 1-minute load average where it keeps one (Linux), absent elsewhere. An agent's `memory_bytes` is its scope's memory on
+  Linux with a user manager (page cache included) and its processes' resident memory elsewhere; `outliving` counts processes its
+  finished steps left behind.
+- `agents` lists the agents of the caller's own project on this machine, busiest first; `you: true` marks the caller. Every other agent
+  on the machine (another project's, or one whose project the node does not know) is counted only in `others` (how many, their CPU
+  share and memory together): no id, name or project of another project is given.
+- `busy` holds advisory words: `cpu` when the machine is 85 % busy or more, `memory` when under 15 % of its memory is available; it is
+  empty when neither holds.
