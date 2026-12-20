@@ -3,7 +3,7 @@ import { demoFlowOn, demoFlowRuns } from './flows/flowDemo';
 import type { PairingUi } from './components/Pairing';
 import type { AccountRow } from './net/accounts';
 import type { SessionRow } from './net/sessions';
-import type { Workspace } from './net/workspaces';
+import type { Workspace, WorkspaceOutcome } from './net/workspaces';
 import type { AgentTileModel } from './model';
 import type { BoardModel, BoardTaskModel } from './net/view';
 import type { MachineModel, MessageModel } from './net/view';
@@ -306,6 +306,11 @@ export const galleryWorkspaces: Workspace[] = [
   { path: '/home/dev/.agora/worktrees/codex-7f0', branch: 'agent/codex-7f0', state: 'waiting', reason: '', freeSinceMs: GALLERY_NOW - 3_600_000, untilMs: GALLERY_NOW + 20 * 3_600_000, sizeBytes: 812 * MB, sizeTruncated: false, buildOutputBytes: 0, needed: [] },
   { path: '/home/dev/.agora/worktrees/claude-9c4', branch: 'agent/claude-9c4', state: 'left-behind', reason: 'unmerged', freeSinceMs: GALLERY_NOW - 2 * 86_400_000, untilMs: 0, sizeBytes: 6.8 * 1024 ** 3, sizeTruncated: false, buildOutputBytes: 6.1 * 1024 ** 3, needed: [] },
   { path: '/home/dev/.agora/worktrees/opencode-21b', branch: 'agent/opencode-21b', state: 'in-use', reason: '', freeSinceMs: 0, untilMs: 0, sizeBytes: 1.3 * 1024 ** 3, sizeTruncated: false, buildOutputBytes: 0, needed: [] },
+];
+/** ADR-0064 Amendment B (t-10726): what blackview's dry runs answer for two selected folders agents work in, in the gallery. */
+export const galleryFolderOutcomes: WorkspaceOutcome[] = [
+  { path: '/home/dev/src/agora', action: 'would-remove', state: '', reason: '', removed: ['target', 'node_modules'], freedBytes: 18.4 * 1024 ** 3 },
+  { path: '/home/dev/src/site', action: 'kept', state: 'in-use', reason: '', removed: [], freedBytes: 0 },
 ];
 const onMachine = (id: string, machineId: string, name: string, kind: string, accent: string, rest: Partial<AgentTileModel>): AgentTileModel =>
   ({ id, name, kind, accent: `var(--agent-${accent})`, machine: machineId, machineId, workspace: 'login-fix', state: 'working', preview: '', ...rest });

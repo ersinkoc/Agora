@@ -500,6 +500,7 @@ checkpoint and retention decision.
     **Clean up workspaces** and a closed agent's **Remove workspace…** (t-325); the terminal client's "Clean up workspaces on a
     machine…" and "Remove the selected agent's workspace…" in its palette (t-617)
   - [x] The node can clean build output in a selected folder used by an agent (t-10726, node step, `8a38b0a38`).
+  - [x] The window offers it: **Folders agents work in** in a machine's **Clean up workspaces**, ticked by hand (t-10726, window step).
 - [x] **M3.8 Measure whether terminals need a direct path** (ADR-0023): measured the existing relay against the performance budgets.
   Closed 2026-12-03 as not needed for now: the relay meets the budgets on one machine (echo 1.1 ms p95) and over a LAN (3.7 ms);
   a hub across a WAN is the case to measure and build for (follow-ups; `docs/design/performance.md`, "Through the hub relay")

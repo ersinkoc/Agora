@@ -471,7 +471,8 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
         <NetworkView now={MACHINES_NOW} machines={loadedDemo().galleryMachines} agents={loadedDemo().galleryMachineAgents} hubName="localhost:7444" pairing={loadedDemo().galleryPairing}
           heldGrants={async (m) => (m === loadedDemo().galleryMachines[0]?.id ? [{ id: 'ap-7', kind: 'codex', folder: '/home/dev/code/login-fix', remaining: 4, machine: m, max: 6, from: 'agent-3 on Mac' }] : [])} revokeHeld={async () => {}}
           onForget={async (ids) => new Map(ids.map((id) => [id, undefined]))} onStart={() => {}} onNewTerminal={() => {}}
-          workspaces={{ list: async () => loadedDemo().galleryWorkspaces, clean: async (_n, paths, buildOnly) => paths.map((path) => ({ path, action: buildOnly ? 'build-output-removed' : 'removed', state: '', reason: '', removed: buildOnly ? ['target'] : [], freedBytes: loadedDemo().galleryWorkspaces.find((w) => w.path === path)?.[buildOnly ? 'buildOutputBytes' : 'sizeBytes'] ?? 0 })) }} />
+          workspaces={{ list: async () => loadedDemo().galleryWorkspaces, clean: async (_n, paths, buildOnly) => paths.map((path) => ({ path, action: buildOnly ? 'build-output-removed' : 'removed', state: '', reason: '', removed: buildOnly ? ['target'] : [], freedBytes: loadedDemo().galleryWorkspaces.find((w) => w.path === path)?.[buildOnly ? 'buildOutputBytes' : 'sizeBytes'] ?? loadedDemo().galleryFolderOutcomes.find((o) => o.path === path)?.freedBytes ?? 0 })),
+            folders: () => loadedDemo().galleryFolderOutcomes.map((o) => o.path), preview: async (_n, path) => loadedDemo().galleryFolderOutcomes.filter((o) => o.path === path) }} />
       </div>
       {/* ADR-0086 Amendment E (t-3558 S3b): automatic take-over off and on; Set up… and Turn off… open their dialogs (nothing is sent). */}
       <GalleryAutoTakeover />

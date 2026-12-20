@@ -76,6 +76,40 @@ export function agentWorkspace(list: readonly Workspace[], agent: AgentWorkspace
   return exact.length === 1 ? exact : [];
 }
 
+/** ADR-0064 Amendment B (t-10726): the machine also cleans the build output of a selected folder an agent of it works or worked in. */
+export const canCleanSelected = (m: Pick<MachineModel, 'online' | 'capabilities'>): boolean =>
+  canCleanWorkspaces(m) && !!m.capabilities?.includes('workspaces.selected.v1');
+
+/** At most this many folders are asked about in one dialog (each is a signed dry run of its own). */
+export const MAX_SELECTED_FOLDERS = 8;
+
+/**
+ * The selected folders (ADR-0052) of one machine the window knows agents work in: its workspaces that are not a worktree the machine
+ * made, each by its Git top when it has one (the machine removes from there), each once, in order. Only a hint of what to ask: the
+ * machine itself decides whether a folder is one an agent of it works or worked in.
+ */
+export function selectedFolders(workspaces: Iterable<{ nodeId: string; path: string; gitRoot: string; managed: boolean }>, node: string): string[] {
+  const out = new Set<string>();
+  for (const w of workspaces) {
+    if (w.nodeId !== node || w.managed) continue;
+    const folder = w.gitRoot || w.path;
+    if (folder) out.add(folder);
+  }
+  return [...out].sort().slice(0, MAX_SELECTED_FOLDERS);
+}
+
+/** What a selected folder's dry run offers: build output that would go (its folders and size), or why nothing may go now. */
+export interface FolderOffer { path: string; removed: string[]; bytes: number; keptKey?: string }
+
+/** A selected folder's dry-run answer as an offer; none when the machine answered nothing for it or would remove nothing. */
+export function folderOffer(path: string, outcomes: readonly WorkspaceOutcome[]): FolderOffer | undefined {
+  const o = outcomes.find((x) => x.path === path) ?? (outcomes.length === 1 ? outcomes[0] : undefined);
+  if (!o) return undefined;
+  if (o.action === 'kept') return { path: o.path, removed: [], bytes: 0, keptKey: keptKey(o.state, o.reason) };
+  if (o.action === 'would-remove' && o.removed.length > 0) return { path: o.path, removed: o.removed, bytes: o.freedBytes };
+  return undefined;
+}
+
 /** Can go at the person's word: nothing would be lost (the grace period is the machine's own pass, not a person's). */
 export const removable = (w: Workspace): boolean => w.state === 'cleanable' || w.state === 'waiting';
 /** Holds build output that may go on its own, and is not in use. */

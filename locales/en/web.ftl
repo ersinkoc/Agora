@@ -2921,6 +2921,13 @@ workspaces-remove = { $count ->
 workspaces-clean-build = Clean build output · frees { $size }
 workspaces-done = Done. { $size } freed.
 workspaces-close = Close
+workspaces-folders = { $count ->
+    [one] Folder agents work in (1)
+   *[other] Folders agents work in ({ $count })
+}
+workspaces-folders-explain = Folders you chose for agents. The folder and your files stay; only its build output can go, and only the folders you tick.
+workspaces-folder-goes = { $names } would go
+workspaces-folders-loading = Asking about the folders agents work in…
 workspaces-kept-in-use = An agent works there
 workspaces-kept-changes = Has changes that are not committed
 workspaces-kept-submodules = Has a submodule checked out

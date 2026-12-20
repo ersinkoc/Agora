@@ -338,6 +338,9 @@ jobs:
       - name: Two flows in force on one shared board, each taking its own label's cards; one stopped alone (ADR-0169 Amendment D, t-11088)
         run: node scripts/e2e-flow-many.mjs
         timeout-minutes: 10
+      - name: A machine's Clean up workspaces cleans a chosen folder's build output, never the folder or its files (ADR-0064 Amendment B, t-10726)
+        run: node scripts/e2e-workspace-folders.mjs
+        timeout-minutes: 10
       - name: The owner accepts several reports in Review together, one of them made stale on the way (t-10701)
         run: node scripts/e2e-review-accept-several.mjs
         timeout-minutes: 10

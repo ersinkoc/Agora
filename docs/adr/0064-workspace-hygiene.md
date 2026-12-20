@@ -142,3 +142,7 @@ Date: 2026-12-18. The maintainer's decision of 2026-12-13 (`docs/backlog/decisio
   - **Never while in use:** while an agent runs at or below it, or waits to be resumed there, the answer is `kept` with state `in-use`
     and nothing goes; it is asked again right before each removal, and each removal checks the folder is still the one held at its
     path. Each removal is a line in `workspaces.log` (`build-output-removed:<names>`, by `window`).
+
+  Built: the node step 8a38b0a38 (2026-12-18); the window's offer (t-10726, 2026-12-20) in a machine's **Clean up workspaces**:
+  **Folders agents work in**, the selected folders the window knows on that machine (each by its Git top, at most 8), each a signed dry
+  run of its own, unticked, their build output sent with **Clean build output** only when ticked (docs/ux/main-window.md).

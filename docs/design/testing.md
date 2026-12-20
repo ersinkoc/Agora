@@ -69,6 +69,7 @@ machine-away views, the card design editor, task numbers (Board, details, Team c
 | A flow on a machine's own board, set up and stopped from the window: it gives, checks and reviews with fake agents; a card's Stop for one task ends that task's run only (ADR-0169, t-6653) | `e2e-flow` | default | yes |
 | A shared project's flow, which the hub runs across two machines: set up and stopped from the window (ADR-0169 Amendment A) | `e2e-flow-shared` | default | yes |
 | Two flows in force on one shared board, each taking its own label's cards; the overlap said before signing, one stopped alone (ADR-0169 Amendment D) | `e2e-flow-many` | default | yes |
+| A machine's clean-up offers a chosen folder's build output: in use while an agent works there, unticked once it stopped; ticked, only `target/` goes (ADR-0064 Amendment B) | `e2e-workspace-folders` | default | yes |
 | The owner moves and adds cards on a machine's own board from the window (ADR-0163) | `e2e-machine-board-edit` | default | yes |
 | Writing in Team chat (each agent gets it as a person's message) | `e2e-team-chat-post` | shell | WebKit only |
 | Team chat's composer in a room: a typed draft keeps its room when another is chosen, and only that room's agents get it | `e2e-live-controls` | shell | yes, and WebKit |

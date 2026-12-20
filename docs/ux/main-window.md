@@ -464,6 +464,13 @@ stayed. A closed agent whose folder is a worktree Agora made (its `agent/` branc
 opens the same dialog for that workspace alone (or says the machine did not make it). `agora workspaces clean` does the same on the
 machine itself.
 
+On a machine that also takes them (`workspaces.selected.v1`, ADR-0064 Amendment B), the dialog lists **Folders agents work in**: the
+folders a person chose for this machine's agents that the window knows (each by its Git top, at most 8), each asked about alone with a
+signed dry run, so a folder the machine no longer knows is left out rather than failing the rest. A folder shows the build output that
+would go ("target, node_modules would go") and its size, unticked: it is only ever offered. One an agent works in says so and cannot be
+ticked. The ticked folders' build output goes with **Clean build output**, together with the workspaces'; a folder itself and the
+person's files never go, and the red removal never names a folder. A closed agent's **Remove workspace…** asks about no folder.
+
 **Update to X** (ADR-0019 Amendment A, t-645): under **Maintenance** on the machine's management page, for the owner, when the machine is online, takes updates
 from the hub (`node.update.v1`) and names its release target and update channel, and the hub keeps a release of that channel newer
 than what the machine runs and not newer than the hub itself. The dialog says what will happen before anything is sent: the version

@@ -45,7 +45,7 @@ import type { TerminalSource } from './terminal/source';
 import { parentPath, restartDigest, signDirectory, signWorkspacesClean, type DirectoryInfo, type DirectoryListing } from './net/directory';
 import { CloneBoard, signFolderCreate, signRepoClone, type FolderActions } from './net/repoClone';
 import { demoFolderActions, withFolderActions } from './demoClone';
-import { outcomesOf, workspacesOf } from './net/workspaces';
+import { canCleanSelected, outcomesOf, selectedFolders, workspacesOf } from './net/workspaces';
 import { packagesOf, planOf, signInstall } from './net/agentInstall';
 import { settleInstalls, startInstall } from './net/installing';
 import type { InstallActions } from './components/AgentInstall';
@@ -503,6 +503,9 @@ export function App() {
       },
     } : {}),
   } : (!hub && demoUpdate() ? (demoEverything() ? demoEverythingActions : demoUpdateActions) : undefined)), [api, device, hub, hubCapabilities]);
+  // ADR-0064 Amendment B (t-10726): the clean-up reads the view's folders when it opens, so the actions stay the same object meanwhile.
+  const liveForWorkspaces = useRef(live);
+  useEffect(() => { liveForWorkspaces.current = live; }, [live]);
   const workspaceActions = useMemo<WorkspaceActions | undefined>(() => (api && device ? {
     list: async (node) => {
       const authorization = await signDirectory(device, node, 'workspaces', '');
@@ -513,6 +516,17 @@ export function App() {
     clean: async (node, paths, buildOutputOnly) => {
       const authorization = await signWorkspacesClean(device, node, paths, buildOutputOnly, false);
       const ok = await api.command(node, { workspacesClean: { paths, buildOutputOnly, dryRun: false, authorization } });
+      if (!ok.workspacesClean) throw { code: 'protocol.capability_missing' };
+      return outcomesOf(ok.workspacesClean);
+    },
+    folders: (node) => {
+      const v = liveForWorkspaces.current;
+      const m = v && machines(v).find((x) => x.id === node);
+      return v && m && canCleanSelected(m) ? selectedFolders(v.workspaces.values(), node) : [];
+    },
+    preview: async (node, path) => {
+      const authorization = await signWorkspacesClean(device, node, [path], true, true);
+      const ok = await api.command(node, { workspacesClean: { paths: [path], buildOutputOnly: true, dryRun: true, authorization } });
       if (!ok.workspacesClean) throw { code: 'protocol.capability_missing' };
       return outcomesOf(ok.workspacesClean);
     },
