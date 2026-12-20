@@ -3565,6 +3565,66 @@ fn process_audit_token(pid: libc::pid_t) -> Option<AuditToken> {
     }
 }
 
+/// The operating system's side of [`kill_session_members`], so a test can stand in a process whose PID was reused.
+struct MemberOps {
+    session_of: fn(libc::pid_t) -> libc::pid_t,
+    token_of: fn(libc::pid_t) -> Option<AuditToken>,
+    /// `proc_signal_with_audittoken`, where the system has it.
+    by_token: Option<SignalWithAuditToken>,
+    start_of: fn(libc::pid_t) -> Option<u64>,
+    by_pid: fn(libc::pid_t),
+}
+
+/// Sends `SIGKILL` to `pid` if it is in session `sid`. Where the system signals by audit token, the identity is
+/// captured first, the session is checked again, and the signal then goes through the token only: a PID that was
+/// reused after the capture has another identity, and the kernel refuses (`ESRCH`). Once a token was captured,
+/// no signal by bare PID follows, whatever the token signal answered (t-12059). A bare-PID signal is left only
+/// where there is no token to hold: the call is missing on an older system, or the process cannot be named.
+/// Returns the answer of a token signal that was neither success nor `ESRCH` (the process was gone or is not the
+/// one captured), so a token call that stops working is reported by the caller instead of masked: that is the cost
+/// of never falling back to the PID.
+fn kill_member(pid: libc::pid_t, sid: libc::pid_t, ops: &MemberOps) -> Option<libc::c_int> {
+    if let Some(signal) = ops.by_token {
+        if (ops.session_of)(pid) != sid {
+            return None;
+        }
+        if let Some(mut token) = (ops.token_of)(pid) {
+            if (ops.session_of)(pid) != sid {
+                return None;
+            }
+            // SAFETY: the buffer holds the token returned by the kernel. If the PID now refers to a different
+            // process, its identity cannot match this token.
+            let answer = unsafe { signal(&mut token, libc::SIGKILL) };
+            return (answer != 0 && answer != libc::ESRCH).then_some(answer);
+        }
+    }
+    let before = (ops.start_of)(pid)?;
+    if (ops.session_of)(pid) != sid {
+        return None;
+    }
+    if (ops.start_of)(pid) == Some(before) {
+        // On this fallback a PID can still be reused after the last read.
+        (ops.by_pid)(pid);
+    }
+    None
+}
+
+/// The one line a cleanup leaves when members' token signals were refused: how many, and the distinct answers. No
+/// process ids.
+fn refused_line(answers: &[libc::c_int]) -> Option<String> {
+    if answers.is_empty() {
+        return None;
+    }
+    let mut distinct = answers.to_vec();
+    distinct.sort_unstable();
+    distinct.dedup();
+    Some(format!(
+        "agora-platform: {} session member(s) were not ended, the signal by audit token answered errno {:?}",
+        answers.len(),
+        distinct
+    ))
+}
+
 /// F1805: send `SIGKILL` to the members of session `sid`. The caller collects the leader.
 /// With audit-token signaling, the kernel checks the process identity again when delivering the signal.
 /// If the OS cannot signal by audit token, check start times on either side of the session lookup.
@@ -3575,6 +3635,16 @@ pub(crate) fn kill_session_members(sid: libc::pid_t) {
         let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"proc_signal_with_audittoken".as_ptr());
         (!symbol.is_null())
             .then(|| std::mem::transmute::<*mut libc::c_void, SignalWithAuditToken>(symbol))
+    };
+    let ops = MemberOps {
+        // SAFETY (all four): plain system calls on integers.
+        session_of: |pid| unsafe { libc::getsid(pid) },
+        token_of: process_audit_token,
+        by_token: signal_by_token,
+        start_of: |pid| start_time(pid as u32),
+        by_pid: |pid| unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        },
     };
     let mut pids = vec![0i32; 4096];
     let count = loop {
@@ -3590,39 +3660,17 @@ pub(crate) fn kill_session_members(sid: libc::pid_t) {
         }
         pids = vec![0i32; pids.len() * 2];
     };
+    let mut refused = Vec::new();
     for &pid in &pids[..count] {
         if pid <= 1 || pid == sid {
             continue;
         }
-        if let Some(signal) = signal_by_token {
-            // SAFETY: getsid takes an integer PID. The first call filters candidates before opening a task port.
-            if unsafe { libc::getsid(pid) } != sid {
-                continue;
-            }
-            if let Some(mut token) = process_audit_token(pid) {
-                // SAFETY: takes an integer PID. This membership check follows capture of the identity.
-                if unsafe { libc::getsid(pid) } != sid {
-                    continue;
-                }
-                // SAFETY: the buffer holds the token returned by the kernel. If the PID now refers to a different
-                // process, its identity cannot match this token.
-                let result = unsafe { signal(&mut token, libc::SIGKILL) };
-                if result == 0 || result == libc::ESRCH {
-                    continue;
-                }
-            }
+        if let Some(answer) = kill_member(pid, sid, &ops) {
+            refused.push(answer);
         }
-        let Some(before) = start_time(pid as u32) else {
-            continue;
-        };
-        // SAFETY: plain system call on an integer.
-        if unsafe { libc::getsid(pid) } != sid {
-            continue;
-        }
-        if start_time(pid as u32) == Some(before) {
-            // SAFETY: plain system call. On this fallback a PID can still be reused after the last read.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
+    }
+    if let Some(line) = refused_line(&refused) {
+        eprintln!("{line}");
     }
 }
 
@@ -3975,5 +4023,145 @@ mod job_priority_tests {
         // SAFETY: a read of this process's own nice value.
         assert_eq!(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }, before);
         assert!(!own_io_throttled());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod member_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        static PID_SIGNALS: RefCell<Vec<libc::pid_t>> = const { RefCell::new(Vec::new()) };
+        static TOKEN_SIGNALS: Cell<u32> = const { Cell::new(0) };
+        static TOKEN_ANSWER: Cell<libc::c_int> = const { Cell::new(0) };
+    }
+
+    unsafe extern "C" fn by_token(_: *mut AuditToken, signal: libc::c_int) -> libc::c_int {
+        assert_eq!(signal, libc::SIGKILL);
+        TOKEN_SIGNALS.with(|n| n.set(n.get() + 1));
+        TOKEN_ANSWER.with(Cell::get)
+    }
+
+    fn run(
+        sid: libc::pid_t,
+        have_call: bool,
+        have_token: bool,
+        answer: libc::c_int,
+    ) -> (u32, Vec<libc::pid_t>, Option<libc::c_int>) {
+        PID_SIGNALS.with(|v| v.borrow_mut().clear());
+        TOKEN_SIGNALS.with(|n| n.set(0));
+        TOKEN_ANSWER.with(|a| a.set(answer));
+        let ops = MemberOps {
+            session_of: |_| 700,
+            token_of: |_| Some([0; 8]),
+            by_token: None,
+            start_of: |_| Some(5),
+            by_pid: |pid| PID_SIGNALS.with(|v| v.borrow_mut().push(pid)),
+        };
+        let ops = MemberOps {
+            by_token: have_call.then_some(by_token as SignalWithAuditToken),
+            token_of: if have_token { ops.token_of } else { |_| None },
+            ..ops
+        };
+        let refused = kill_member(4242, sid, &ops);
+        (
+            TOKEN_SIGNALS.with(Cell::get),
+            PID_SIGNALS.with(|v| v.borrow().clone()),
+            refused,
+        )
+    }
+
+    /// t-12059: with a token in hand, whatever the signal by token answers, the PID is never signalled by number.
+    #[test]
+    fn a_captured_token_is_never_followed_by_a_signal_by_pid() {
+        for answer in [0, libc::ESRCH, libc::EPERM, libc::EINVAL] {
+            let (by_token, by_pid, refused) = run(700, true, true, answer);
+            assert_eq!(by_token, 1, "answer {answer}: one signal by token");
+            assert!(by_pid.is_empty(), "answer {answer}: no signal by PID");
+            // Success and a process that is gone are not refusals; any other answer is handed back to be counted.
+            let want = (answer != 0 && answer != libc::ESRCH).then_some(answer);
+            assert_eq!(refused, want, "answer {answer}");
+        }
+    }
+
+    #[test]
+    fn a_process_outside_the_session_is_not_signalled() {
+        for (call, token) in [(true, true), (true, false), (false, false)] {
+            let (by_token, by_pid, refused) = run(701, call, token, 0);
+            assert_eq!((by_token, refused), (0, None));
+            assert!(by_pid.is_empty(), "call {call} token {token}");
+        }
+    }
+
+    /// Where there is no token to hold (an older system, or a process that cannot be named) the start-time walk stays.
+    #[test]
+    fn without_a_token_the_start_time_walk_signals_a_member() {
+        assert_eq!(run(700, false, false, 0), (0, vec![4242], None));
+        assert_eq!(run(700, true, false, 0), (0, vec![4242], None));
+    }
+
+    #[test]
+    fn refused_signals_make_one_line_with_a_count_and_the_answers() {
+        assert_eq!(refused_line(&[]), None);
+        let line = refused_line(&[libc::EINVAL, libc::EPERM, libc::EINVAL]).unwrap();
+        assert!(line.contains("3 session member(s)"), "{line}");
+        assert!(
+            line.contains(&format!("[{}, {}]", libc::EPERM, libc::EINVAL)),
+            "{line}"
+        );
+    }
+
+    /// Kills and reaps the scratch process however the test ends.
+    struct Scratch(std::process::Child);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// The kernel side, on a scratch process: a token whose process generation no longer matches (a reused PID) is
+    /// refused and the process is untouched; the unchanged token ends it.
+    #[test]
+    fn the_kernel_refuses_a_token_of_another_generation() {
+        // SAFETY: the symbol's type matches the libproc declaration.
+        let call: Option<SignalWithAuditToken> = unsafe {
+            let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"proc_signal_with_audittoken".as_ptr());
+            (!symbol.is_null())
+                .then(|| std::mem::transmute::<*mut libc::c_void, SignalWithAuditToken>(symbol))
+        };
+        let Some(call) = call else {
+            eprintln!("skipped: this system has no proc_signal_with_audittoken");
+            return;
+        };
+        let mut scratch = Scratch(
+            std::process::Command::new("/bin/sleep")
+                .arg("60")
+                .spawn()
+                .unwrap(),
+        );
+        let child = &mut scratch.0;
+        let pid = child.id() as libc::pid_t;
+        let token = process_audit_token(pid).expect("a token for a child of ours");
+        let mut other = token;
+        // audit_token_t.val[7] is the process's pid version, which changes when its PID is given to another process.
+        other[7] = other[7].wrapping_add(1);
+        // SAFETY: both buffers hold tokens in the kernel's layout.
+        let refused = unsafe { call(&mut other, libc::SIGKILL) };
+        assert_eq!(refused, libc::ESRCH, "another generation is refused");
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the process is untouched"
+        );
+        let mut same = token;
+        // SAFETY: as above.
+        assert_eq!(unsafe { call(&mut same, libc::SIGKILL) }, 0);
+        let status = child.wait().unwrap();
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(libc::SIGKILL)
+        );
     }
 }

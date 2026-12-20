@@ -266,10 +266,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the kernel verifies the process identity when it delivers the signal. On arm64 macOS 27.2.1 (t-10558, 2026-12-19), a
   probe kept the PID of a disposable child and changed the token's process generation. The API returned `ESRCH`, and the child's
   blocked `SIGUSR1` was not pending. The unchanged token delivered it. This exercised the identity check without waiting for PID
-  wraparound. If the API is unavailable or refuses the signal for another reason, the walk checks start time before and after
-  the membership lookup. A small race remains between the last check and the PID-based signal. In the 2026-12-18
+  wraparound. Once a token was captured, the walk never signals that PID by number, whatever the token signal answered (t-12059).
+  Only where no token can be held (the API is missing on an older system, or the process cannot be named) does the walk check
+  start time before and after the membership lookup, and a small race remains between the last check and the PID-based signal. In the 2026-12-18
   measurement, the first PID reuse followed 98,446 process starts (62 s at 1,580 starts/s). An ended process also keeps
   its PID until its parent collects it. A job that calls `setsid` leaves the session and would need separate containment.
+- **On macOS, `kill_process_if_same` still ends a recorded agent by PID** (t-12059). It checks the identity (start time, boot, name) and
+  then signals the process or its group by number, so a PID reused between the check and the signal would be hit. A single process
+  could be signalled by audit token after the identity check; a process group cannot carry a token. Owner: a platform developer
+  (agora-platform, `lib.rs` and `macos.rs`).
 - **On a machine's own board, Accept is live on a Review card whose dependency was returned** (t-10995, ADR-0195, 2026-12-19). The
   window keeps Accept waiting there only on `waits_on_review`; for `waits` (a dependency open again) it would need that machine's
   `board.review_deps.v1`, which `machineBoardEditApi` does not get yet (a fourth per-node set from App). The machine still refuses the
