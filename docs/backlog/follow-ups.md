@@ -57,9 +57,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A window opened after a browser started learns of it only on the node's next renewal** (ADR-0196 D2, t-11594). The hub keeps no
   view of browsers, so the node says each running browser again every 5 minutes, a stored event each time. A field on the agent's
   snapshot (hub view) would show it at once and drop the renewals; it is a schema change and needs the maintainer's OK.
-- **Home's Overview repeats Needs you** (t-11053, agent-272's design read of S5c, 2026-12-19). The Overview's first group lists the
-  agents that need the person, which Home's list already shows as its first rows. For the maintainer: should the Overview drop that
-  group now that Home is the queue?
 - **WrongStack's desktop session hosts outlive their agents** (t-11462's second finding, agent-62 from blackview's lines, 2026-12-19).
   On blackview six `wrongstack-desktop-native --session-host` processes ran, one per past session, after their agents were stopped or
   forgotten. agent-289 (WrongStack) left the mesh on `agora agent stop` at 13:41 and joined again 21 s later with no Agora wake or

@@ -45,12 +45,12 @@ const talk: MessageModel = { from: 'sky', fromId: 'sky', to: 'rose', toId: 'rose
 
 type Go = PlaceProps['nav']['go'];
 const review = { read: vi.fn(), decide: vi.fn() };
-const draw = ({ item, approvals = [ask('r1', 'amber', 1000)], boards = [board([report])], messages = [talk], agents = fleet, go = vi.fn<Go>() }:
-  { item?: string; approvals?: ApprovalModel[]; boards?: BoardModel[]; messages?: MessageModel[]; agents?: AgentTileModel[]; go?: ReturnType<typeof vi.fn<Go>> } = {}) => {
+const draw = ({ item, approvals = [ask('r1', 'amber', 1000)], boards = [board([report])], messages = [talk], agents = fleet, go = vi.fn<Go>(), side = true }:
+  { item?: string; approvals?: ApprovalModel[]; boards?: BoardModel[]; messages?: MessageModel[]; agents?: AgentTileModel[]; go?: ReturnType<typeof vi.fn<Go>>; side?: boolean } = {}) => {
   const state: PanelState = { fleet: agents, machines: [], approvals, attention: [], changed: [], messages, boards, projects: [], now: 0, link: 'live' };
   const actions = { openAgent: vi.fn(), openFromHome: vi.fn(), resolve: vi.fn(() => true) } as unknown as HostActions;
   const props: PlaceProps = { state, sources: {}, actions, nav: { place: 'home', item, go }, host: { workspace: () => null, panel: () => null, agentList: () => null } };
-  act(() => root.render(<BoardReviewContext.Provider value={review}><Shell places={PLACES} props={props} start={null} end={null} /></BoardReviewContext.Provider>));
+  act(() => root.render(<BoardReviewContext.Provider value={review}><Shell places={PLACES} props={props} start={null} end={null} side={side} /></BoardReviewContext.Provider>));
   return { go, actions };
 };
 const list = () => host.querySelector('[data-home-queue]') as HTMLElement;
@@ -118,8 +118,26 @@ describe("Home's queue", () => {
     expect(go).not.toHaveBeenCalled();
     expect(main().querySelector('[data-home-head]')).not.toBeNull();
     expect(main().textContent).not.toContain('Allow');
-    const titles = [...main().querySelectorAll('.fleet-home-group__title')].map((h) => h.firstChild?.textContent);
-    expect(titles.slice(0, 2)).toEqual(['Needs you', 'Working']);
+    const titles = () => [...main().querySelectorAll('.fleet-home-group__title')].map((h) => h.firstChild?.textContent);
+    // The maintainer's (b), 2026-12-20: with the list open beside it, the Overview starts at Working (the list's first rows are what
+    // needs you), and the head's "1 needs you" opens the first request.
+    expect(titles()[0]).toBe('Working');
+    expect(titles()).not.toContain('Needs you');
+    const link = main().querySelector<HTMLButtonElement>('[data-home-needs-link]');
+    expect(link?.textContent).toBe('1 needs you');
+    act(() => link?.click());
+    expect(go).toHaveBeenCalledWith('home', homeNeedsItem('r1'));
+    // With the list folded, the group is back and the words are text again.
+    draw({ item: HOME_OVERVIEW, side: false });
+    expect(titles().slice(0, 2)).toEqual(['Needs you', 'Working']);
+    expect(main().querySelector('[data-home-needs-link]')).toBeNull();
+    expect(main().querySelector('[data-home-head]')?.textContent).toContain('1 needs you');
+  });
+
+  it("opens an agent that waits in its terminal from the head's link when it is first", () => {
+    const { actions } = draw({ item: HOME_OVERVIEW, approvals: [] });
+    act(() => main().querySelector<HTMLButtonElement>('[data-home-needs-link]')?.click());
+    expect(actions.openAgent).toHaveBeenCalledWith('amber');
   });
 
   it('lists under a request only the agents at work, never the one that waits', () => {

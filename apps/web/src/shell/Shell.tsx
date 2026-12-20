@@ -7,6 +7,7 @@ import { badgeText } from '../components/rail';
 import type { Crumb, Place, PlaceProps } from './place';
 import { SIDE_DEFAULT, SIDE_MIN, saveSideWidth, shownSideWidth, sideMax, useBarVariant, useSideWidth } from './nav';
 import { SideFold } from './sideHead';
+import { SideShownContext } from './sideShown';
 import { Resizer } from '../components/Resizer';
 import { useSelectionSlide } from '../components/kit/useSelectionSlide';
 import { inDesktopApp } from '../net/desktopNotify';
@@ -164,7 +165,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
         </SideFold.Provider>
         <div className="shell-side__edge"><Resizer side="start" value={sideWidth} min={SIDE_MIN} max={room} reset={SIDE_DEFAULT} onChange={saveSideWidth} /></div>
       </div>}
-      <main data-place={place.id} className={`shell-main${healthOn || Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><Main key={place.id} {...props} /></main>
+      <main data-place={place.id} className={`shell-main${healthOn || Second ? '' : ' shell-main--wide'}`} aria-label={t(place.labelKey)}><SideShownContext.Provider value={!!Second && !healthOn}><Main key={place.id} {...props} /></SideShownContext.Provider></main>
       {aside}
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
         <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${online > 0 ? 'shell-dot--on' : ''}`} />{machinesWords}</button>

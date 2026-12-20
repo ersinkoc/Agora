@@ -27,6 +27,7 @@ import { NeedsRequest } from './NeedsRequest';
 import type { PanelState } from '../layout/panels';
 import type { PlaceProps } from './place';
 import { SideHead } from './sideHead';
+import { SideShownContext } from './sideShown';
 
 /** How many working agents Home shows under a request or a report (the rest are in the Overview). */
 const WORKING_SHOWN = 5;
@@ -146,6 +147,7 @@ function ReviewDetail({ entry: { board, task } }: { entry: ReviewEntry }) {
 export function HomeMain(p: PlaceProps) {
   const { state, actions, nav } = p;
   const { needs, reviews } = useHomeLists(p);
+  const listShown = useContext(SideShownContext);
   const pick = (item: string | undefined) => {
     const at = parseHomeItem(item);
     const ask = at?.kind === 'needs' ? needs.find((x) => x.key === at.key && x.kind !== 'agent') : undefined;
@@ -196,10 +198,14 @@ export function HomeMain(p: PlaceProps) {
     </div>;
   }
   if (report) return <div className="shell-scroll">{notices}<ReviewDetail key={report.task.id} entry={report} /><WorkingNow p={p} /></div>;
-  // The Overview: today's Home, the agents by state, without its request card (the list above shows what needs you).
+  // The Overview: today's Home, the agents by state, without its request card (the list above shows what needs you). While that list is
+  // open beside it, it starts at Working and its head's "N need you" opens the first request (the maintainer's (b), 2026-12-20); with
+  // the list folded, its "Needs you" group is back, so a waiting agent is never off screen.
+  const first = needs[0];
+  const openFirst = first ? () => (first.kind === 'agent' ? actions.openAgent(first.agent.id) : nav.go('home', homeNeedsItem(first.key))) : undefined;
   return <div className="min-h-0 flex-1 overflow-y-auto">
     {notices}
     <FleetConsole fleet={state.fleet} machines={state.machines} approvals={state.approvals} usage={state.usage} link={state.link} now={state.now} onOpen={actions.openFromHome} onStart={actions.start} onResolve={actions.resolve}
-      onRetry={actions.retry} pairing={actions.pairing} guest={state.guest} watching={state.watching} framed queue={false} />
+      onRetry={actions.retry} pairing={actions.pairing} guest={state.guest} watching={state.watching} framed queue={false} listed={listShown} onNeeds={openFirst} />
   </div>;
 }

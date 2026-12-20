@@ -87,7 +87,9 @@
     {"id": "agent.list-use", "steps": [{"hash": "#/"}, {"place": "Agents"}], "expect": "[data-agent-row] [data-agent-use-line]", "wait": 60000},
     {"id": "agent.chat-add-images", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}], "expect": "form [data-composer-image-add]"},
     {"id": "agent.chat-sent-images", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"chooseImage": "form [data-composer-image-add]"}, {"fill": "form textarea", "text": "look"}, {"click": "form [data-send]"}], "expect": "[role=log] [data-chat-image]", "wait": 20000},
-    {"id": "agent.chat-images-alone", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"chooseImage": "form [data-composer-image-add]"}, {"click": "form [data-send]"}], "expect": "[role=log] [data-user-message]:not(:has([data-user-foot] button)) [data-chat-image]", "wait": 20000}
+    {"id": "agent.chat-images-alone", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"chooseImage": "form [data-composer-image-add]"}, {"click": "form [data-send]"}], "expect": "[role=log] [data-user-message]:not(:has([data-user-foot] button)) [data-chat-image]", "wait": 20000},
+    {"id": "home.overview-needs-link", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}, {"fill": "form textarea", "text": "ask"}, {"click": "form [data-send]"}, {"hash": "#/home/overview"}], "expect": "main[data-place=\"home\"] [data-home-needs-link]", "wait": 20000},
+    {"id": "home.overview-needs-link-opens", "steps": [{"hash": "#/home/overview"}, {"click": "main [data-home-needs-link]"}], "expect": "main[data-place=\"home\"] button:has-text(\"Deny\")", "wait": 20000}
   ],
   "phone": [
     {"id": "phone.home", "steps": [{"hash": "#/"}], "expect": "a[data-phone-tab=\"home\"][aria-current=\"page\"]"},

@@ -19,7 +19,8 @@ rendered page for it.
 
 **In the window shell** Home's list is the queue (ADR-0024 Amendment C, S5c, t-11053; [shell-chrome.md](shell-chrome.md#second-area)), and
 this console is its **Overview**: the same head and agents by state (Needs you first, then Working, Finished or failed, Stopped or idle),
-with no request card, since the list beside it holds them. What follows is the console where it still draws its requests (the old
+with no request card, since the list beside it holds them. While that list is open, the Needs you group is left out too and the head's
+"N need you" is a link to the first request (the maintainer's (b), 2026-12-20); with the list folded the group is back. What follows is the console where it still draws its requests (the old
 frame until S6, a pane of `fleet`), drawn as the frame drew it (t-3703; t-4241, UI round 3; `docs/ux/mockups/2026-12-shell/notes-199.md`,
 "Home"):
 - **Head:** "Home" and its facts, "7 agents on 3 machines · 1 needs you" (t-4358, round 4).

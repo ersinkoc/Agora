@@ -400,7 +400,7 @@ export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, w
 
 // Home: the fleet as a console (docs/ux/visual-language.md, "Glance"). Everything is derived from the props (render is pure): the counts,
 // the queue of what needs you and the tiles are one memoised pass over the list; the clock only moves the times.
-export function FleetConsole({ fleet, machines, approvals, usage, link, now, onOpen, onStart, onResolve, onReview, onRetry, pairing, guest, watching, onMore, framed, queue = true }: {
+export function FleetConsole({ fleet, machines, approvals, usage, link, now, onOpen, onStart, onResolve, onReview, onRetry, pairing, guest, watching, onMore, framed, queue = true, listed = false, onNeeds }: {
   fleet: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   approvals: readonly ApprovalModel[];
@@ -426,6 +426,11 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   /** t-11053 (ADR-0024 Amendment C): false where the list beside it shows what needs you (Home's Overview): no request card, no join
    *  card, and no tile says its request. */
   queue?: boolean;
+  /** Home's Overview while Home's list is open beside it (the maintainer's (b), 2026-12-20): the list shows what needs you, so the
+   *  Overview has no "Needs you" group. */
+  listed?: boolean;
+  /** With `listed`: the head's "N need you" is a link that opens the first request. */
+  onNeeds?: () => void;
 }) {  const roles = useAgentRoles();
 
   const view = useMemo(() => fleetView(fleet, approvals, machines, pairing?.cards), [fleet, approvals, machines, pairing?.cards]);
@@ -445,8 +450,8 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   // t-4358: the head's facts: "10 agents on 4 machines · 3 need you" (live agents and the machines they run on; what needs you as the
   // status bar counts it).
   const live = fleet.filter((a) => !a.closed);
-  const homeFacts = [t('home-head-facts', { agents: live.length, machines: new Set(live.map((a) => a.machineId || a.machine)).size }),
-    view.counts.needs > 0 ? t('ide-status-needs', { count: view.counts.needs }) : ''].filter(Boolean).join(' · ');
+  const homeFacts = t('home-head-facts', { agents: live.length, machines: new Set(live.map((a) => a.machineId || a.machine)).size });
+  const needsWords = view.counts.needs > 0 ? t('ide-status-needs', { count: view.counts.needs }) : '';
   const empty = emptyKind(link, fleet.length + approvals.length, machines.length);
   // ADR-0136: disks running low on online machines lead the "Needs you" area (in the window shell, one line below the agents: t-4241).
   const disks = useMemo(() => diskAlerts(machines), [machines]);
@@ -472,7 +477,8 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
       {!framed && <DiskAlertsBlock alerts={disks} />}
       {framed && <header className="fleet-home-head" data-home-head>
         <h2 className="fleet-home-head__title">{t('home-title')}</h2>
-        <span className="muted">{homeFacts}</span>
+        <span className="muted">{homeFacts}{needsWords && <> · {listed && onNeeds
+          ? <button type="button" className="link" onClick={onNeeds} data-home-needs-link="">{needsWords}</button> : needsWords}</>}</span>
       </header>}
       {queue && (!framed || view.attention.length > 0) && <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} review={framed} all={allAsks} onAll={setAllAsks} />}
       {pairing && <PairRecentList recent={pairing.recent} />}
@@ -486,7 +492,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
         {groups.length === 0 && <p className="muted m-0">{t('fleet-filter-none')}</p>}
         {/* t-4358: the frame's Home is short cards, most urgent first, each naming its machine and project; ADR-0024 Amendment B (K6)
             puts them under three headings by state: Working, Finished or failed, Stopped or idle. */}
-        {framed && groups.length > 0 && homeGroups(groups.flatMap((g) => g.agents)).map((g) => (
+        {framed && groups.length > 0 && homeGroups(groups.flatMap((g) => g.agents)).filter((g) => !(listed && g.key === 'waiting')).map((g) => (
           <section key={g.key} className="fleet-home-group" aria-labelledby={`${groupId}-${g.key}`}>
             <h3 id={`${groupId}-${g.key}`} className="fleet-home-group__title">{t(`home-group-${g.key}`)}<span className="fleet-home-group__count">{g.agents.length}</span></h3>
             <div className="fleet-grid fleet-grid--home">

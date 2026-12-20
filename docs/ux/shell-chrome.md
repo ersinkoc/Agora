@@ -116,7 +116,9 @@ have not read, the latest five, each "N unread", under Team chat's count; a row 
 when there are more), each drawn only while it holds something, and **Overview**
 last. Choosing a request shows it whole in the main area with Allow and Deny; a machine asking to join, its card; a report,
 its task with the Board's own Read report, Accept and Return to Backlog; the Overview, the agents by state (Needs you, Working, Finished or failed,
-Stopped or idle: an agent that waits is not counted as working). Under a request or a report, a quiet **Working** list (at most five)
+Stopped or idle: an agent that waits is not counted as working). While Home's list is open beside it, the Overview starts at Working: the
+list's first rows are what needs you, and the head's "N need you" is a link to the first of them; with the list folded, its Needs you
+group is back (the maintainer's (b), 2026-12-20). Under a request or a report, a quiet **Working** list (at most five)
 follows in the card's column; the list's own Overview row is the way to the rest. With nothing chosen, Home opens on what runs out first, else the first report (its address replaced, not a
 step for Back), else the Overview, written as plain `#/home` so the first request that comes still opens; the Overview the person chose
 (`#/home/overview`) stays while requests arrive. No row answers anything. The Needs you place is gone; its count is on Home's icon, and
