@@ -291,6 +291,7 @@ pub fn run(
         // A job ends with its node, however the node ends (section 2: restarts).
         end_with_parent: true,
         background: true,
+        memory_max: None,
     };
     let (mut child, tree) = match agora_platform::start_piped_tree(&piped) {
         Ok(started) => started,

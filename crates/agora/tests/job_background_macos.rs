@@ -23,6 +23,7 @@ fn run(background: bool) -> String {
         pipe_stderr: false,
         end_with_parent: false,
         background: false,
+        memory_max: None,
     };
     s.background = background;
     let mut child = start_piped_forked(&s).unwrap();

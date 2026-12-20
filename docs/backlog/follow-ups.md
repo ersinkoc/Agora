@@ -563,11 +563,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   run's; WrongStack's ids are read from file contents, not chosen by the node or named by the file, so neither the `clear` proof
   (no file of that id) nor the node-chosen id holds. `resume` could use the transcript index (`session_list::list` by id, this account
   and worktree); `clear` needs a new proof or a node-chosen id.
-- **A job's low priority on macOS and Windows** (ADR-0197 §5 step 3 slice b1, t-11275; **mac**, **win**). `PipedStart.background` lowers a
-  job's priority on Linux (nice 19 and the idle I/O class, by either start path) and on macOS (done, t-11275 b1 macOS slice:
-  `setpriority` 19 and `setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE)` in the fork path's child, tested by
-  `crates/agora/tests/job_background_macos.rs`). Windows is left: `BELOW_NORMAL_PRIORITY_CLASS` at the start, with a test of its own.
-
 ## Windows (**win**)
 
 - **`scripts/e2e-hub-restart.mjs` is close to its 3 s limit on WHITE (t-3387, t-4638, t-4652).** On an idle WHITE (release build,

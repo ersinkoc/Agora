@@ -187,6 +187,11 @@ pub struct HeldProcess {
 pub(crate) struct JobHandle(HANDLE);
 
 impl JobHandle {
+    /// The job's handle, for a query (t-11956); it stays this value's.
+    pub(crate) fn raw(&self) -> HANDLE {
+        self.0
+    }
+
     /// Ends every process in the job now.
     pub(crate) fn terminate(&self) {
         // SAFETY: a live job handle; a failure (nothing left to end) changes nothing.

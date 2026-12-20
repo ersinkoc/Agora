@@ -238,6 +238,7 @@ fn start(check: &Check, place: &Place, dir: &Path) -> Result<agora_platform::Pip
         // starting thread, so it must live as long as the check does.
         end_with_parent: true,
         background: false,
+        memory_max: None,
     })
 }
 

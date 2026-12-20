@@ -1627,6 +1627,7 @@ impl Adapter {
             pipe_stderr: false,
             end_with_parent: false,
             background: false,
+            memory_max: None,
         }
     }
 

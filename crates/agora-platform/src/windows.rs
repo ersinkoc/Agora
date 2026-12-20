@@ -45,20 +45,34 @@ use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED
 pub(crate) const NULL_DEVICE: &str = "NUL";
 
 /// Keep std's command-line, environment and pipe handling while placing the helper in its job before it can create children.
+/// ADR-0197 (t-11956): `limits` (a job's priority and memory cap) are set on the job while the child is still suspended.
 pub(crate) fn spawn_bounded_child(
     cmd: &mut std::process::Command,
-) -> io::Result<(std::process::Child, crate::winhold::JobHandle)> {
+    limits: crate::winjob::JobLimits,
+) -> io::Result<(
+    std::process::Child,
+    crate::winhold::JobHandle,
+    Option<crate::winjob::MemoryWatch>,
+)> {
     use std::os::windows::{io::AsRawHandle, process::CommandExt};
-    use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+    use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_SUSPENDED};
 
+    // A background job is created at its class too, so not even its first instruction runs higher.
+    let class = if limits.background {
+        BELOW_NORMAL_PRIORITY_CLASS
+    } else {
+        0
+    };
     let mut child = cmd
-        .creation_flags(crate::winproc::NO_WINDOW_FLAGS | CREATE_SUSPENDED)
+        .creation_flags(crate::winproc::NO_WINDOW_FLAGS | CREATE_SUSPENDED | class)
         .spawn()?;
     let process = child.as_raw_handle().cast();
-    let started = crate::winhold::kill_on_close_job(process)
-        .and_then(|job| resume_suspended_child(process, child.id()).map(|()| job));
+    let started = crate::winhold::kill_on_close_job(process).and_then(|job| {
+        let memory = crate::winjob::apply(job.raw(), process, limits)?;
+        resume_suspended_child(process, child.id()).map(|()| (job, memory))
+    });
     match started {
-        Ok(job) => Ok((child, job)),
+        Ok((job, memory)) => Ok((child, job, memory)),
         Err(error) => {
             let _ = child.kill();
             let _ = child.wait();

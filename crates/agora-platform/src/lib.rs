@@ -42,6 +42,8 @@ mod windows;
 #[cfg(windows)]
 mod winhold;
 #[cfg(windows)]
+mod winjob;
+#[cfg(windows)]
 mod winmenu;
 #[cfg(windows)]
 mod winproc;
@@ -4915,6 +4917,9 @@ pub fn kill_process_tree(child: &mut std::process::Child) {
 pub struct ChildTree {
     #[cfg(windows)]
     job: winhold::JobHandle,
+    /// t-11956: a capped tree's watch on the system's memory-limit messages.
+    #[cfg(windows)]
+    memory: Option<winjob::MemoryWatch>,
 }
 
 /// Starts a helper in its own process tree. On Windows it starts without a console window and can only run once its job is
@@ -4924,8 +4929,8 @@ pub fn spawn_bounded_child(
 ) -> io::Result<(std::process::Child, ChildTree)> {
     #[cfg(windows)]
     {
-        let (child, job) = windows::spawn_bounded_child(cmd)?;
-        Ok((child, ChildTree { job }))
+        let (child, job, memory) = windows::spawn_bounded_child(cmd, winjob::JobLimits::default())?;
+        Ok((child, ChildTree { job, memory }))
     }
     #[cfg(not(windows))]
     {
@@ -4938,6 +4943,63 @@ impl ChildTree {
     pub fn end(&self) {
         #[cfg(windows)]
         self.job.terminate();
+    }
+
+    /// ADR-0197 (t-11956): the memory cap in force on the tree, read back from its job object (Windows). `None` without one, and on
+    /// other systems, whose cap is a scope's.
+    pub fn memory_cap(&self) -> Option<u64> {
+        #[cfg(windows)]
+        {
+            winjob::memory_cap(self.job.raw())
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+
+    /// ADR-0197 (t-11956): the tree's figures from its job object (Windows): CPU of every process that was ever in it, its committed
+    /// memory now and at its peak, its processes. `None` on other systems.
+    pub fn usage(&self) -> Option<ScopeUsage> {
+        #[cfg(windows)]
+        {
+            // The port holds every message of the job (each process's start and end too) until it is read: read it at each reading,
+            // so a long build's queue stays small.
+            if let Some(memory) = &self.memory {
+                memory.heard();
+            }
+            winjob::usage(self.job.raw())
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+
+    /// ADR-0197 (t-11956): the processes in the tree's job now (Windows); empty on other systems.
+    pub fn pids(&self) -> Vec<u32> {
+        #[cfg(windows)]
+        {
+            winjob::pids(self.job.raw())
+        }
+        #[cfg(not(windows))]
+        {
+            Vec::new()
+        }
+    }
+
+    /// ADR-0197 (t-11956): whether the system said the tree reached its memory cap (Windows, a tree started with
+    /// [`PipedStart::memory_max`]). Windows ends nothing at the cap: an allocation over it fails, so a job that then ended with an error
+    /// ended at its cap. `false` without a cap and on other systems.
+    pub fn ended_by_memory(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.memory.as_ref().is_some_and(winjob::MemoryWatch::heard)
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
     }
 }
 
@@ -6930,8 +6992,13 @@ pub struct PipedStart {
     pub end_with_parent: bool,
     /// ADR-0197 (a job, t-11275): the program runs at the lowest CPU priority (nice 19) and in the idle I/O class, which all it starts
     /// inherits; on Linux, by either start path; on macOS, nice 19 and the throttled disk policy, on the fork path (the only one
-    /// there). Not yet on Windows, where it starts as before (docs/backlog/follow-ups.md).
+    /// there); on Windows, `BELOW_NORMAL_PRIORITY_CLASS` held by its job object (no process in the tree can raise it) and the very
+    /// low memory and I/O priorities, which what it starts inherits ([`start_piped_tree`] only, t-11956).
     pub background: bool,
+    /// ADR-0197 (a job, t-11956): on Windows, the job object's cap on the committed memory of the whole tree, in force from the first
+    /// instruction ([`start_piped_tree`] only); read back with [`ChildTree::memory_cap`], and an end at it told by
+    /// [`ChildTree::ended_by_memory`]. `None` is no cap. Ignored on Linux and macOS, where the cap is [`in_job_scope`]'s (or none).
+    pub memory_max: Option<u64>,
 }
 
 /// Starts `s` with its standard input and output piped ([`std::process::Child::stdin`] and `stdout` are set), keeping only its
@@ -6960,7 +7027,12 @@ pub fn start_piped_tree(s: &PipedStart) -> io::Result<(std::process::Child, Chil
     }
     #[cfg(not(unix))]
     {
-        spawn_bounded_child(&mut piped_command(s)?)
+        let limits = winjob::JobLimits {
+            background: s.background,
+            memory_max: s.memory_max,
+        };
+        let (child, job, memory) = windows::spawn_bounded_child(&mut piped_command(s)?, limits)?;
+        Ok((child, ChildTree { job, memory }))
     }
 }
 
