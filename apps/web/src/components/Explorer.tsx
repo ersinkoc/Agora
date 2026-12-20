@@ -3,6 +3,7 @@ import { foldProjectId } from '../terminal/typingGrant';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAgentMenu, useAgentPanel } from './agentMenu';
 import { AgentBack } from './AgentBack';
+import type { MenuItem } from '../layout/Menu';
 import { mergeHandlers } from '../layout/ContextMenu';
 import { t } from '../i18n';
 import { NoAskBadge } from './NoAskBadge';
@@ -180,6 +181,15 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   useEffect(() => {
     if (more !== undefined && !fleet.some((a) => !a.closed && a.id === more.id)) setMore(undefined);
   }, [fleet, more]);
+  // The back holds the menu's items and what the hover ⋯ holds besides: this agent's card design and a session's title, before Close agent.
+  const backItems = (a: AgentTileModel, place: CardPlace, sessionAction: MenuItem | undefined): MenuItem[] => {
+    const own = agentPanel(a, () => startNaming(a.id, place));
+    const more: MenuItem[] = [
+      ...(sessionAction?.run ? [sessionAction] : []),
+      ...(a.closed ? [] : [{ label: t('cards-row-design'), icon: 'idCard' as const, run: () => setDesignFor(a.id) }]),
+    ];
+    return [...own.filter(item => !item.danger), ...more, ...own.filter(item => item.danger)];
+  };
   const isMore = (id: string, place: CardPlace) => more?.id === id && more.place === place;
   const lessOf = (a: AgentTileModel, place: CardPlace, focus: boolean) => {
     setMore(undefined);
@@ -298,7 +308,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     const session = titles && !watching ? sessionFor(a, machine) : undefined;
     return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">
-    {isMore(a.id, place) ? <AgentBack agent={a} id={`agent-back-${place}-${a.id}`} items={agentPanel(a, () => startNaming(a.id, place))}
+    {isMore(a.id, place) ? <AgentBack agent={a} id={`agent-back-${place}-${a.id}`} items={backItems(a, place, session?.action)}
       {...(a.state === 'needs-you' ? { request: visible(doing || t('state-needs-you')) } : {})}
       onLess={() => lessOf(a, place, true)} onGone={() => lessOf(a, place, false)} onDone={() => lessOf(a, place, false)} />
     : isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>

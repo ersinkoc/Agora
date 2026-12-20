@@ -83,4 +83,12 @@ describe("an agent row's actions from the keyboard", () => {
     expect(document.activeElement?.closest('[data-agent-naming]')).toBeTruthy();
     expect(host.querySelector('[data-agent-back]')).toBeNull();
   });
+
+  it('the back also holds what the hover ⋯ holds: this agent\'s card design, before Close agent', () => {
+    render();
+    act(() => host.querySelector<HTMLButtonElement>('[data-agent-more="laptop/a1"]')?.click());
+    const labels = [...host.querySelectorAll('[data-agent-back] [data-back-action]')].map(b => b.textContent);
+    expect(labels).toContain('Choose card design');
+    expect(labels.at(-1)).toBe('Close agent');
+  });
 });
