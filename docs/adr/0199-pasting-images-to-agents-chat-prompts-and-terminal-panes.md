@@ -217,10 +217,13 @@ attachments, and a check that the published `ChatEntry` fixture re-encodes byte-
 the transcript file and bound it on reading (a test for each bound of item 5), the threat-model row, a node test with the fake ACP agent.
 (3) Window: the bubble's thumbnails from the composer's copies and the placeholder elsewhere (words in `locales/`); e2e on the fake agent, Docker visual in both themes, `reachable.json`.
 
-## Amendment B: a chat message of images with no words (proposed, 2026-12-20)
+## Amendment B: a chat message of images with no words (accepted, 2026-12-20)
 
-Status: Proposed (agent-272, from the follow-up "A chat message of images with no words cannot be sent", agent-224's card after 0.3.89). It
-changes what a published field promises, so it waits for the maintainer's schema answer; nothing of it is built.
+Status: Accepted. The maintainer, 2026-12-20, about 18:45, relayed by agent-224: "1 evet", yes to the question below, schema included: a
+person's chat message may be images with no words, behind the node capability `chat.images_only.v1`; the meaning of `AgentPrompt.text`
+(and of a person's `ChatEntry.text`) widens only under it; an older window shows such a message as an empty one until it is updated.
+Designed by agent-272 (from the follow-up "A chat message of images with no words cannot be sent", agent-224's card after 0.3.89); built in
+the order below, agent-249 reading each step.
 
 **The gap.** A person who pastes a screenshot and has nothing to add cannot send it: the composer's Send waits for words (Amendment A, item 2).
 The person types a word they did not need ("see", ".") so that the agent gets the image.
@@ -239,7 +242,7 @@ The person types a word they did not need ("see", ".") so that the agent gets th
 4. *Nobody between can filter it.* The hub relays a conversation's frames without decoding them (ADR-0038), so it cannot hold such an entry
    back from a window that would draw it empty; the node does not know which clients read a conversation.
 
-**The change (proposed).**
+**The change.**
 
 1. **A capability, offered by the node: `chat.images_only.v1`.** "This node takes an `AgentPrompt` with images and no text, and its person's
    entry for it has empty `text` and its `attachments`." A window lets Send go with one image or more and no words only for an agent whose node

@@ -37,9 +37,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A chat message of images with no words cannot be sent** (ADR-0199 Amendment A, 2026-12-20). The bubble now shows a message's images
   (`docs/ux/image-paste.md` section 5a), but Send still waits for words: an entry with images and no text would be an empty bubble in a
   window older than the amendment. Sending one needs a capability the window checks first, so older windows never get such an entry.
-  Designed as [ADR-0199 Amendment B](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md#amendment-b-a-chat-message-of-images-with-no-words-proposed-2026-12-20)
-  (Proposed, agent-272): a node capability and a changed promise on two fields, no new field. An out-of-date client still shows such a
-  message as an empty one, since nothing between can hold it back. It waits for the maintainer's schema answer (decisions.md).
+  Designed as [ADR-0199 Amendment B](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md#amendment-b-a-chat-message-of-images-with-no-words-accepted-2026-12-20)
+  (Accepted 2026-12-20, "1 evet"): a node capability and a changed promise on two fields, no new field. An out-of-date client still shows
+  such a message as an empty one, since nothing between can hold it back. agent-272 builds it (protocol, node, window and TUI); the row
+  goes with the last step.
 - **Should the hub limit command bytes per window over time?** (decision, ADR-0199, t-11788, 2026-12-20). A frame carries up to
   1 MiB. The hub limits outstanding commands to 256 per window and queued commands to 1,024 per node. These counts do not bound
   the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Decide on a byte budget that keeps

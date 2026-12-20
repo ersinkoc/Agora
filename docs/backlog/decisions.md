@@ -27,15 +27,6 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-### 2026-12-20 · A chat message of images with no words (ADR-0199 Amendment B, schema)
-
-[ADR-0199 Amendment B](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md#amendment-b-a-chat-message-of-images-with-no-words-proposed-2026-12-20)
-(agent-272) lets a person send a screenshot with no words. It needs a node capability `chat.images_only.v1` and a changed promise on
-`ChatEntry.attachments` and `AgentPrompt.attachment_ids` (a person's entry may have empty text when it carries images); no new field.
-The cost: a window tab left open across the update, or an older TUI, shows such a message as an empty one until it is updated, because
-the hub does not read conversations and older clients draw any unknown entry as text. Options: (a) yes, as proposed; (b) no, Send keeps
-waiting for words. Recommendation: (a). Blocks: the follow-up row; nothing else.
-
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
@@ -46,6 +37,14 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-20 · A chat message of images with no words (ADR-0199 Amendment B, schema)
+
+The maintainer answered "1 evet" (relayed by agent-224, 20 December, about 18:45).
+[ADR-0199 Amendment B](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md#amendment-b-a-chat-message-of-images-with-no-words-accepted-2026-12-20) is Accepted as
+proposed, schema included: the node capability `chat.images_only.v1` and the widened meaning of `AgentPrompt.text` and a person's
+`ChatEntry.text` under it, no new field; an older window or TUI shows such a message as an empty one until it is updated. Built by
+agent-272 in three steps (protocol, node, window and TUI); reader agent-249.
 
 ### 2026-12-20 · The Windows confined start's two link frames (ADR-0160 Amendment D, t-11636)
 
