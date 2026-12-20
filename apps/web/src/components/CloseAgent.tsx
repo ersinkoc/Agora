@@ -42,8 +42,10 @@ export const RestartAgentContext = createContext<RestartAgent | undefined>(undef
 // agent). While sounds are on in this browser it also mutes this agent's sounds (remembered here; net/sounds.ts).
 export const LeaderActionContext = createContext<((agent: AgentTileModel) => (MenuItem & { roles?: MenuItem }) | undefined) | undefined>(undefined);
 
-export function CloseAgentMenu({ agent, where = 'pane', session, onDesign, history }: { agent: AgentTileModel; session?: MenuItem; onDesign?: (id: string) => void; where?: CloseAsk['where'];
-  /** t-11614 slice 2 (M6): the frame draws the conversation with no chat bar (the phone), so its History opens from here. */ history?: boolean }) {
+export function CloseAgentMenu({ agent, where = 'pane', session, onDesign, history, images }: { agent: AgentTileModel; session?: MenuItem; onDesign?: (id: string) => void; where?: CloseAsk['where'];
+  /** t-11614 slice 2 (M6): the frame draws the conversation with no chat bar (the phone), so its History opens from here. */ history?: boolean;
+  /** ADR-0199 step 2 (t-11708): the phone's Send an image, while a terminal that takes images is shown (it opens the picker the frame holds). */
+  images?: () => void }) {
   const can = useCanClose(agent);
   const sounds = useSoundPrefs().on && canPlaySounds() && !agent.closed;
   const muted = useSyncExternalStore(soundPrefs.subscribe, () => soundPrefs.isMuted(agent.id), () => false);
@@ -53,12 +55,13 @@ export function CloseAgentMenu({ agent, where = 'pane', session, onDesign, histo
   const items: MenuItem[] = [
     ...(reply ? [{ label: t('last-reply-copy'), icon: 'copy' as const, run: () => lastReplyAsk.ask(agent.id) }] : []),
     ...(history ? [{ label: t('chat-browse'), icon: 'history' as const, run: () => historyAsk.ask(agent.id) }] : []),
+    ...(images ? [{ label: t('image-send-one'), icon: 'image' as const, run: images }] : []),
     ...(leader ? [leader] : []),
     ...(leader?.roles ? [leader.roles] : []),
     ...(session ? [session] : []),
     ...(onDesign && !agent.closed ? [{ label: t('cards-row-design'), icon: 'idCard' as const, run: () => onDesign(agent.id) }] : []),
-    ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, divider: reply || !!history, run: () => soundPrefs.setMuted(agent.id, !muted) }] : []),
-    ...(can ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: sounds || reply || !!history, run: () => closeAsk.ask(agent.id, where) }] : []),
+    ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, divider: reply || !!history || !!images, run: () => soundPrefs.setMuted(agent.id, !muted) }] : []),
+    ...(can ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: sounds || reply || !!history || !!images, run: () => closeAsk.ask(agent.id, where) }] : []),
   ];
   if (items.length === 0) return null;
   return <Menu label={t('agent-actions', { name: visible(agent.name) })} items={items}><Icon name="more" /></Menu>;

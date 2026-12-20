@@ -1502,6 +1502,7 @@ terminal-jump-bottom = En yeniye git
 drop-elsewhere = Bu ajan başka bir makinede çalışıyor. Bırakılan dosyanın yolu yalnızca bu makinedeki bir ajan için yapıştırılır.
 drop-unsafe = Bu dosyanın adı güvenle yapıştırılamıyor. Yolunu elle yazın.
 # ADR-0199 (t-11708): bir ajanın bölmesine yapıştırılan ya da bırakılan görsel, ajanın makinesine gider ve oradaki yolu yazılır.
+image-send-one = Görsel gönder
 image-sending = Görsel gönderiliyor…
 image-sent = { $count ->
     [one] Görsel { $machine } makinesine gönderildi

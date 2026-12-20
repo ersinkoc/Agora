@@ -16,13 +16,17 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 
 let stack;
 try {
-  stack = await startStack({ groupBy: 'project' });
+  // A terminal agent whose kind takes images (ADR-0199): the phone's Send an image is reached on its screen.
+  stack = await startStack({ groupBy: 'project', manifests: {
+    'pasting.toml': 'kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[paste]\nimage = "path"\n',
+  } });
   const { origin, errors, proj, run } = stack;
   let { page } = stack;
   page.setDefaultTimeout(8000);
   // Something in every list: an agent in a project (a board, a change, a workspace) and a plain shell.
   run(['agent', 'start', 'fake-adapter', '--cwd', proj]);
   run(['agent', 'start', 'shell', '--cwd', proj]);
+  run(['agent', 'start', 'pasting-agent', '--cwd', proj]);
 
   let projectId;
   const step = async (s) => {

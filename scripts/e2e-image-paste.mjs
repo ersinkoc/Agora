@@ -5,7 +5,9 @@
 //   I3  a file that is no image by its bytes (an SVG named .png) is refused in words and nothing is typed;
 //   I4  two images dropped on the pane at once (a browser drop) both go, each with its own path typed;
 //   I5  a text paste is unchanged;
-//   I6  a Shell's pane never takes an image, even when its manifest says `path` (agent-24's rule c): nothing is sent or typed.
+//   I6  a Shell's pane never takes an image, even when its manifest says `path` (agent-24's rule c): nothing is sent or typed;
+//   I7  on a phone, the agent's ⋯ has Send an image; it opens the picker from the tap, and a picked image is sent and its path typed in
+//       that terminal; a Shell's ⋯ has none.
 // No real agent and no account: the agent is `sh` under a kind of its own whose manifest's `[paste]` says `path`, as Claude Code's and
 // Codex's do, so the window's lookup reads it from the node's `agent.kinds` answer. Needs a node that offers agent.attach.v1 (t-11700):
 // I1–I4 say so when it does not.
@@ -128,6 +130,53 @@ try {
   await page.waitForTimeout(1500);
   check(!/Image sent to|Sending the image/.test(await page.locator('.terminal-frame').first().innerText().catch(() => '')), 'I6 a Shell says nothing of a pasted image');
   check(pathIn((await screen(page)).replace(shellBefore, '')) === undefined, 'I6 and no path is typed into it');
+
+  // I7 (step 2): on a phone, the pasting agent's ⋯ has Send an image; it opens the system picker from the tap itself, and the picked image
+  // is sent to its terminal and its path typed there, with the same note. The Shell's ⋯ has no such item.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => { window.location.hash = '#/agent/laptop%2Fagent-1'; });
+  await page.waitForSelector('.xterm-helper-textarea', { state: 'attached', timeout: 15000 });
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type("printf 'phone:%s\\n' ", { delay: 2 });
+  const actions = page.locator('button[aria-label^="Actions for"]').first();
+  await actions.click();
+  const sendItem = page.getByRole('menuitem', { name: words('image-send-one') });
+  const offered = await sendItem.waitFor({ timeout: 10000 }).then(() => true, () => false);
+  const itemBox = offered ? await sendItem.boundingBox() : null;
+  check(offered && !!itemBox && itemBox.height >= 44, `I7 the agent's ⋯ offers "${words('image-send-one')}" on the phone (${itemBox ? Math.round(itemBox.height) : 0} px tall)`);
+  if (shots && offered) {
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.screenshot({ path: join(shots, `image-paste-e2e-phone-menu-${theme}.png`) });
+    }
+  }
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), sendItem.click()]);
+  check(chooser.isMultiple(), 'I7 the picker opens from the tap, and takes several images');
+  await chooser.setFiles({ name: 'camera.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
+  const phoneSent = await page.waitForFunction(() => /Image sent to laptop/.test(document.body.innerText), null, { timeout: 20000 }).then(() => true, () => false);
+  check(phoneSent, 'I7 a picked image is sent, and the note says where');
+  await page.waitForTimeout(300);
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => /phone:\//.test(document.querySelector('.xterm-rows')?.innerText ?? ''), null, { timeout: 10000 }).catch(() => {});
+  // A phone's terminal is narrow: the path wraps over several rows, so the rows are joined before it is read.
+  const phonePath = (await screen(page)).replace(/\n/g, '').match(/phone:(\/\S+?\.png)/)?.[1];
+  check(!!phonePath && existsSync(phonePath) && readFileSync(phonePath).equals(Buffer.from(PNG, 'base64')), `I7 and its path is typed in that terminal (${phonePath})`);
+  if (shots) {
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.screenshot({ path: join(shots, `image-paste-e2e-phone-${theme}.png`) });
+    }
+  }
+  await page.evaluate(() => { window.location.hash = '#/agent/laptop%2Fagent-2'; });
+  await page.waitForSelector('.xterm-helper-textarea', { state: 'attached', timeout: 15000 });
+  await page.waitForTimeout(500);
+  await page.locator('button[aria-label^="Actions for"]').first().click();
+  await page.getByRole('menuitem').first().waitFor({ timeout: 10000 }).catch(() => {});
+  check(await page.getByRole('menuitem', { name: words('image-send-one') }).count() === 0, "I7 a Shell's ⋯ has no Send an image");
+  await page.keyboard.press('Escape');
   check(stack.errors.length === 0, `no page errors${stack.errors.length ? `: ${stack.errors[0]}` : ''}`);
 } catch (e) {
   check(false, e.message);

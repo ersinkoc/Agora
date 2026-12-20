@@ -118,11 +118,15 @@ so a person learns it at once and not after an upload:
 
 ## 6. Phone
 
-- **A tool button:** while the terminal is shown, the agent's tool row (`phone/Phone.tsx`, beside Clipboard and Preview) gets **Send an
-  image** (icon `image`, 44 px). The conversation uses the composer's own image button, which sits in row 2 after Expand on every width
-  (docs/ux/agent-chat.md). It opens the system picker with `accept` as above. There is no `capture` attribute, so the system offers the camera and the
-  library both.
-- It uploads the image and types its path, with the same note as a paste.
+- **In the agent's ⋯ (built, step 2):** while an agent's terminal is shown, the agent's ⋯ in the top bar (`CloseAgentMenu`, after History)
+  has **Send an image** (icon `image`). It was first drawn in the tool row beside Clipboard and Preview, but that row is one row on a
+  phone and had no room for a fourth button at 390 px. It is there only when that terminal takes images by the rules of section 2 (the
+  same `paneImages` lookup: the machine offers `agent.attach.v1`, the kind says `path`; never a Shell, a chat or a closed agent);
+  otherwise there is no item and no note. It opens the system picker from the tap itself (the input sits outside the menu), with
+  `accept` as in section 5 and `multiple`. There is no `capture` attribute, so the system offers the camera and the library both.
+- The picked files go to the terminal shown (`giveImages` in `terminal/paneImages.ts`), which sends them exactly as a paste: the same
+  note, the same wait for the typing OK, the quoted path typed at the cursor with no Enter.
+- The conversation uses the composer's own image button (section 5, a later slice).
 - The phone shrinks as the window does. A phone has no Alt+V, and paste stays as today's text paste.
 
 ## 7. Cost and code

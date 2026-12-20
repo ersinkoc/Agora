@@ -16,6 +16,7 @@ import { endedWithError, machineKey, type AgentTileModel } from '../model';
 import { boardKey, diskAlerts, visible, type ApprovalModel, type MachineModel } from '../net/view';
 import { DiskAlertsLine } from '../components/MachineGauges';
 import { demoSource, type TerminalSource } from '../terminal/source';
+import { PaneImagesContext, giveImages } from '../terminal/paneImages';
 import type { ChatSource } from '../net/chat';
 import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
 import type { UsageSummary } from '../net/usage';
@@ -631,6 +632,12 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const asChat = switchable && chatFor === agent?.id;
   const files = agent && filesOf ? filesOf(agent) : undefined;
   const changed = agent?.filesChanged ?? 0;
+  // ADR-0199 step 2 (t-11708): Send an image in the agent's ⋯, while the terminal of an agent whose machine and kind take images is shown
+  // (the tool row has no room for one more button at 390 px). The picked files go to that terminal, which sends them as a paste does. No
+  // `capture`: the system offers the camera and the library both.
+  const imagesFor = useContext(PaneImagesContext);
+  const takesImages = !!agent && !!source && !asChat && agent.terminal !== false && !agent.closed && typeof imagesFor?.(agent) === 'object';
+  const imagePick = useRef<HTMLInputElement>(null);
   // Without a hub (development) the terminal is the local stand-in, as in the full-size view.
   const preview = agent?.preview ?? '';
   const demo = useMemo(() => demoSource(preview), [preview]);
@@ -679,12 +686,16 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent && <RunsInsideChip agent={agent} />}
         {agent && <AsksLessChip agent={agent} />}
         {agent && <AgentQuotaButton agent={agent} className="phone-iconbtn" />}
-        {agent && <CloseAgentMenu agent={agent} history={!agent.closed && (agent.terminal === false || (asChat && (!!chatSource || !source)))} />}
+        {agent && <CloseAgentMenu agent={agent} history={!agent.closed && (agent.terminal === false || (asChat && (!!chatSource || !source)))}
+          {...(takesImages ? { images: () => imagePick.current?.click() } : {})} />}
         {next && <Button className="phone-next" onClick={() => onOpen(next)}>{t('phone-next', { count: elsewhere.length })}</Button>}
       </>}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
       {!agent ? <div className="grid justify-items-start gap-3 p-4"><p className="m-0">{t('focus-not-found')}</p><button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>
         <CloseConfirm agent={agent} where="pane" />
+        {/* The picker the agent's ⋯ Send an image opens: outside the menu, so it is still there once the menu has closed. */}
+        {takesImages && <input ref={imagePick} type="file" hidden multiple accept="image/png,image/jpeg,image/gif,image/webp" data-phone-image-pick
+          onChange={(e) => { const picked = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; if (picked.length > 0) giveImages(agent.id, picked); }} />}
         {!agent.closed && (changed > 0 && loadDiff || files || switchable || onClipboard || onPreview) && (
           // Beside the Terminal | Conversation switch the row stays one row on a phone: changes and files become icon buttons (the
           // changes' count kept), their words in the label and the tooltip.

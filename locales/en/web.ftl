@@ -1569,6 +1569,7 @@ terminal-jump-bottom = Jump to latest
 drop-elsewhere = This agent runs on another machine. A dropped file's path is pasted only for an agent on this one.
 drop-unsafe = This file's name can't be pasted safely. Type its path instead.
 # ADR-0199 (t-11708): an image pasted or dropped on an agent's pane goes to the agent's machine, and its path there is typed.
+image-send-one = Send an image
 image-sending = Sending the image…
 image-sent = { $count ->
     [one] Image sent to { $machine }

@@ -25,7 +25,7 @@ import { openContextMenu } from '../layout/ContextMenu';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote, type DropRefusal } from '../net/desktopDrop';
 import { inDesktopApp } from '../net/desktopShell';
 import type { AgentTileModel } from '../model';
-import { PaneImagesContext } from './paneImages';
+import { PaneImagesContext, onGivenImages } from './paneImages';
 import { droppedFiles, useImagePaste } from './useImagePaste';
 
 interface PendingPaste {
@@ -123,6 +123,9 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
   const image = useImagePaste(images, renderer);
   const takeImages = useRef(image.take);
   takeImages.current = image.take;
+  // The phone's Send an image hands its picked files to this pane (step 2).
+  const imageAgentId = imageAgent?.id;
+  useEffect(() => (imageAgentId ? onGivenImages(imageAgentId, (files) => takeImages.current(files)) : undefined), [imageAgentId]);
   const imagesOn = typeof images === 'object';
   useEffect(() => {
     const el = host.current;

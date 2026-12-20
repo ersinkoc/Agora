@@ -66,3 +66,17 @@ export function paneImagesFor(agent: AgentTileModel, machines: ReadonlyMap<strin
     onGranted: (listener) => onGranted(node, listener),
   };
 }
+
+// ADR-0199 step 2 (t-11708): images picked outside the pane (the phone's Send an image) go to the pane that shows that agent's terminal,
+// which sends them as a paste does: the same note, the same wait for the typing OK, the same typed path.
+const picked = new EventTarget();
+/** Hands `files` to the shown terminal pane of agent `agentId` (its hub-wide key); nothing happens when no pane shows it. */
+export function giveImages(agentId: string, files: readonly File[]): void {
+  picked.dispatchEvent(new CustomEvent<{ agentId: string; files: readonly File[] }>('picked', { detail: { agentId, files } }));
+}
+/** Calls `take` with the files given to agent `agentId`'s pane; returns the unsubscribe. */
+export function onGivenImages(agentId: string, take: (files: readonly File[]) => void): () => void {
+  const on = (e: Event) => { const d = (e as CustomEvent<{ agentId: string; files: readonly File[] }>).detail; if (d.agentId === agentId) take(d.files); };
+  picked.addEventListener('picked', on);
+  return () => picked.removeEventListener('picked', on);
+}
