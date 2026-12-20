@@ -19,9 +19,9 @@ use agora_i18n::key;
 use agora_node::holder_link::{
     agent_id_fits, holder_proof, key_path, proof_asked, read_frame, read_frame_beside, socket_path,
     write_frame, AgentInfo, AgentState, PipeData, Refusal, Reply, Request, StartPipeRequest,
-    StartRequest, StepMode, TerminalInfo, VtPart, LINK_VERSION, LINK_VERSION_CONFINED,
-    LINK_VERSION_PASS, LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_VT, MAX_FRAME,
-    MAX_HELD_AGENTS, PROOF_KEY_LEN, WRITE_SLICE,
+    StartRequest, StepMode, TerminalInfo, VtPart, LINK_VERSION, LINK_VERSION_PASS,
+    LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_VT, MAX_FRAME, MAX_HELD_AGENTS,
+    PROOF_KEY_LEN, WRITE_SLICE,
 };
 use agora_node::holder_note::info_path;
 pub(crate) use agora_node::holder_note::read_identity;
@@ -567,7 +567,8 @@ impl Holder {
             .node
             .as_ref()
             .map_or((0, false), |n| (n.version, n.attached));
-        if version < LINK_VERSION_CONFINED {
+        // `StartKept` needs link version 8 (ADR-0160 Amendment D), the others 7.
+        if version < request.version_needed() {
             self.refuse(Refusal::BadRequest);
         } else if !attached {
             self.refuse(Refusal::NotAttached);
@@ -932,9 +933,10 @@ impl Holder {
         match request {
             Request::Hello { .. } | Request::Challenge { .. } => self.refuse(Refusal::BadRequest),
             // `serve_node` gives these to `handle_confined`; one here is not answered as a start.
-            Request::StartStep { .. } | Request::StartConfined { .. } | Request::Keep { .. } => {
-                self.refuse(Refusal::BadRequest)
-            }
+            Request::StartStep { .. }
+            | Request::StartConfined { .. }
+            | Request::Keep { .. }
+            | Request::StartKept { .. } => self.refuse(Refusal::BadRequest),
             Request::List => {
                 let list = self
                     .agents
@@ -1455,6 +1457,7 @@ fn refuse(stream: &mut LocalStream, code: Refusal) {
 mod tests {
     use super::*;
     use agora_node::holder_link::LINK_VERSION_PROOF;
+    use agora_node::holder_link::{KeptStart, LINK_VERSION_CONFINED, LINK_VERSION_KEPT};
 
     fn agent_with_output() -> Agent {
         let config = PtyConfig {
@@ -1703,6 +1706,87 @@ mod tests {
         write_frame_beside(&mut node, &step, &three.iter().collect::<Vec<_>>()).unwrap();
         assert_eq!(answer(&mut holder, &mut node), refused(Refusal::BadRequest));
         list_is_empty(&mut holder, &mut node);
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// ADR-0160 Amendment D (t-11636 slice 2): `StartKept` needs link version 8 (`BadRequest` on 7), then `Attach` (`NotAttached`),
+    /// and until the holder's start is built (slice 3) it is answered `NotHere`, which promises that nothing ran. The link serves the
+    /// next request after each, and no build agrees version 8 yet.
+    #[test]
+    fn a_kept_start_is_refused_in_order_and_the_link_kept() {
+        use agora_node::holder_link::version_spoken;
+        assert!(!version_spoken(LINK_VERSION_KEPT), "slice 3 speaks it");
+        let home = std::env::temp_dir().join(format!("agora-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let mut holder = Holder::open(&home, Box::new(|_| None)).unwrap();
+        let mut node = agora_platform::local_connect(&socket_path(&home)).unwrap();
+        let stream = holder.listener.accept().unwrap();
+        let me = std::process::id();
+        holder.node = Some(Node {
+            stream,
+            version: LINK_VERSION_CONFINED,
+            watch: ProcessWatch::open(me, agora_platform::process_start_time(me).unwrap()).unwrap(),
+            attached: false,
+        });
+        fn answer(holder: &mut Holder, node: &mut LocalStream) -> Reply {
+            assert_eq!(holder.serve_node(), Some(false));
+            let (payload, _) = read_frame(node, Duration::from_secs(5)).unwrap().unwrap();
+            Reply::decode(&payload).unwrap()
+        }
+        let refused = |code| Reply::Refused {
+            code,
+            holder_version: LINK_VERSION,
+        };
+        let kept = |start| {
+            Request::StartKept {
+                start,
+                token: 0x1234,
+            }
+            .encode()
+        };
+        let terminal = kept(KeptStart::Terminal {
+            start: StartRequest {
+                agent: "k1".into(),
+                argv: vec!["cmd.exe".into()],
+                ..StartRequest::default()
+            },
+            pass_env: None,
+        });
+        let pipes = kept(KeptStart::Pipes(StartPipeRequest {
+            agent: "k2".into(),
+            argv: vec!["cmd.exe".into()],
+            cwd: None,
+            env: Vec::new(),
+        }));
+        let set = |holder: &mut Holder, version, attached| {
+            if let Some(n) = holder.node.as_mut() {
+                n.version = version;
+                n.attached = attached;
+            }
+        };
+        for (version, attached, code) in [
+            (LINK_VERSION_CONFINED, true, Refusal::BadRequest),
+            (LINK_VERSION_CONFINED, false, Refusal::BadRequest),
+            (LINK_VERSION_KEPT, false, Refusal::NotAttached),
+            (LINK_VERSION_KEPT, true, Refusal::NotHere),
+        ] {
+            set(&mut holder, version, attached);
+            for frame in [&terminal, &pipes] {
+                write_frame(&mut node, frame, None).unwrap();
+                assert_eq!(
+                    answer(&mut holder, &mut node),
+                    refused(code),
+                    "version {version}, attached {attached}"
+                );
+                write_frame(&mut node, &Request::List.encode(), None).unwrap();
+                assert!(
+                    matches!(answer(&mut holder, &mut node), Reply::Agents(l) if l.is_empty()),
+                    "the link serves the next request and nothing started"
+                );
+            }
+        }
         drop(holder);
         let _ = std::fs::remove_dir_all(&home);
     }

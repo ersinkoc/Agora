@@ -41,6 +41,26 @@ pub const LINK_VERSION_VT: u16 = 6;
 /// answered `Spawned`, then `Keep` once the node checked the agent (`docs/specs/holder-link.md`, "Confined start"). Spoken on every
 /// system; a holder that cannot do a start answers it [`Refusal::NotHere`], which promises that nothing ran.
 pub const LINK_VERSION_CONFINED: u16 = 7;
+/// ADR-0160 Amendment D: version 7 plus the kept confined start on Windows: `StartKept` (21), answered `SpawnedKept` (78), then `Keep`.
+/// Every handle a frame names was put in the receiver's table by the sender (`docs/specs/holder-link.md`, "Kept confined start").
+/// Slice 2 of t-11636 adds the frames and their refusals only: no build speaks this version until the holder can do the start
+/// (slice 3), so [`version_spoken`] leaves it out and a holder answers `Hello(8)` `Refused(VersionMismatch)`.
+pub const LINK_VERSION_KEPT: u16 = 8;
+
+/// The start of every kept job's name; 32 lowercase hex digits follow (`agora_platform`'s `new_kept_job`).
+pub const KEPT_JOB_PREFIX: &str = "Local\\agora-keep-";
+
+/// The length of a kept job's name: [`KEPT_JOB_PREFIX`] and 32 hex digits.
+pub const KEPT_JOB_NAME_LEN: usize = KEPT_JOB_PREFIX.len() + 32;
+
+/// Whether `name` is a kept job's name as the holder makes them: [`KEPT_JOB_PREFIX`] and exactly 32 lowercase hex digits, so a name
+/// that opens any other object is refused before anything uses it.
+pub fn kept_job_name_fits(name: &str) -> bool {
+    name.len() == KEPT_JOB_NAME_LEN
+        && name
+            .strip_prefix(KEPT_JOB_PREFIX)
+            .is_some_and(|hex| hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
 
 /// Whether this build speaks link version `v`.
 pub fn version_spoken(v: u16) -> bool {
@@ -130,6 +150,12 @@ pub const MAX_HELD_AGENTS: usize = (MAX_FRAME - 1 - 4) / MAX_LIST_ENTRY;
 
 // A `List` reply (tag, count, and every entry at its longest) for a full holder fits a frame.
 const _: () = assert!(1 + 4 + MAX_HELD_AGENTS * MAX_LIST_ENTRY <= MAX_FRAME);
+
+// A `SpawnedKept` frame (tag, the longest id, pid, two handles, the longest job name and reference) fits a frame.
+const _: () = assert!(
+    1 + 4 + MAX_AGENT_ID + 4 + 8 + 8 + 4 + KEPT_JOB_NAME_LEN + 4 + agora_platform::TERMINAL_REF_MAX
+        <= MAX_FRAME
+);
 
 // A `Terminal` frame (tag, entry, buffer-dropped flag, buffer length and the whole buffer) and a `PipeData` frame (tag, entry, dropped,
 // eof, two line counts, and everything kept, whose bound is on its encoded size) fit a frame with any id the holder takes.
@@ -439,6 +465,28 @@ impl StepMode {
     }
 }
 
+/// ADR-0160 Amendment D: the start a `StartKept` asks for, with the body of the start it mirrors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeptStart {
+    /// Mode 0: a terminal agent, the body of `StartAgent`.
+    Terminal {
+        start: StartRequest,
+        pass_env: Option<String>,
+    },
+    /// Mode 1: an agent on pipes, the body of `StartPipe`.
+    Pipes(StartPipeRequest),
+}
+
+impl KeptStart {
+    /// The agent the start is for.
+    pub fn agent(&self) -> &str {
+        match self {
+            Self::Terminal { start, .. } => &start.agent,
+            Self::Pipes(start) => &start.agent,
+        }
+    }
+}
+
 /// What a node sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -519,6 +567,12 @@ pub enum Request {
     Keep {
         agent: String,
     },
+    /// ADR-0160 Amendment D, link version 8 (Windows): start the agent suspended in a new kept job under `token`, a primary token the
+    /// node put in the holder's table. Nothing travels beside the frame. Answered `SpawnedKept`.
+    StartKept {
+        start: KeptStart,
+        token: u64,
+    },
 }
 
 impl Request {
@@ -528,16 +582,30 @@ impl Request {
         match self {
             Self::StartStep { mode, .. } => Some(mode.beside()),
             Self::StartConfined { pass_env, .. } => Some(3 + usize::from(pass_env.is_some())),
+            Self::StartKept { .. } => Some(0),
             _ => None,
         }
     }
 
-    /// Whether this request is one of link version 7's confined-start requests.
+    /// Whether this request is one of the confined-start requests (link version 7, and `StartKept` of 8).
     pub fn confined(&self) -> bool {
         matches!(
             self,
-            Self::StartStep { .. } | Self::StartConfined { .. } | Self::Keep { .. }
+            Self::StartStep { .. }
+                | Self::StartConfined { .. }
+                | Self::Keep { .. }
+                | Self::StartKept { .. }
         )
+    }
+
+    /// The link version a request needs: 8 for `StartKept`, 7 for the other confined starts, and 1 for the rest (the holder refuses
+    /// a tag of a later version than the link's `BadRequest`).
+    pub fn version_needed(&self) -> u16 {
+        match self {
+            Self::StartKept { .. } => LINK_VERSION_KEPT,
+            r if r.confined() => LINK_VERSION_CONFINED,
+            _ => LINK_VERSION,
+        }
     }
 }
 
@@ -599,6 +667,17 @@ pub enum Reply {
         agent: String,
         pid: u32,
     },
+    /// ADR-0160 Amendment D, link version 8 (Windows): a kept start's agent is created suspended in its job. `process` and `job` name
+    /// handles the holder put in the node's table; `terminal` is a terminal reference as `StartedRef`'s (mode 0) or empty (mode 1).
+    /// The agent is "starting" until `Keep`, in no list, and the holder ends it with its job if the link closes first.
+    SpawnedKept {
+        agent: String,
+        pid: u32,
+        process: u64,
+        job: u64,
+        job_name: String,
+        terminal: Vec<u8>,
+    },
 }
 
 // ----- encoding -----
@@ -623,6 +702,7 @@ const T_SAVE_VT: u8 = 17;
 const T_START_STEP: u8 = 18;
 const T_START_CONFINED: u8 = 19;
 const T_KEEP: u8 = 20;
+const T_START_KEPT: u8 = 21;
 const T_LOAD_VT: u8 = 76;
 const T_HELLO_OK: u8 = 64;
 const T_REFUSED: u8 = 65;
@@ -637,6 +717,7 @@ const T_PIPE_STARTED: u8 = 71;
 const T_PIPE_DATA: u8 = 72;
 const T_HELLO_OK_PROOF: u8 = 75;
 const T_SPAWNED: u8 = 77;
+const T_SPAWNED_KEPT: u8 = 78;
 
 #[derive(Default)]
 struct Enc(Vec<u8>);
@@ -945,6 +1026,21 @@ impl Request {
                 e.u8(T_KEEP);
                 e.str(agent);
             }
+            Self::StartKept { start, token } => {
+                e.u8(T_START_KEPT);
+                match start {
+                    KeptStart::Terminal { start, pass_env } => {
+                        e.u8(0);
+                        encode_start(&mut e, start);
+                        e.opt_str(pass_env);
+                    }
+                    KeptStart::Pipes(start) => {
+                        e.u8(1);
+                        encode_start_pipe(&mut e, start);
+                    }
+                }
+                e.u64(*token);
+            }
         }
         e.0
     }
@@ -1013,6 +1109,23 @@ impl Request {
                     return Err(LinkError::Malformed("agent id"));
                 }
                 Self::Keep { agent }
+            }
+            T_START_KEPT => {
+                let start = match d.u8()? {
+                    0 => KeptStart::Terminal {
+                        start: decode_start(&mut d)?,
+                        pass_env: d.opt_str()?,
+                    },
+                    1 => KeptStart::Pipes(decode_start_pipe(&mut d)?),
+                    _ => return Err(LinkError::Malformed("kept mode")),
+                };
+                if !agent_id_fits(start.agent()) {
+                    return Err(LinkError::Malformed("agent id"));
+                }
+                Self::StartKept {
+                    start,
+                    token: d.u64()?,
+                }
             }
             _ => return Err(LinkError::Malformed("request (unknown tag)")),
         };
@@ -1200,6 +1313,22 @@ impl Reply {
                 e.str(agent);
                 e.u32(*pid);
             }
+            Self::SpawnedKept {
+                agent,
+                pid,
+                process,
+                job,
+                job_name,
+                terminal,
+            } => {
+                e.u8(T_SPAWNED_KEPT);
+                e.str(agent);
+                e.u32(*pid);
+                e.u64(*process);
+                e.u64(*job);
+                e.str(job_name);
+                e.bytes(terminal);
+            }
         }
         e.0
     }
@@ -1270,6 +1399,33 @@ impl Reply {
                 agent: d.str()?,
                 pid: d.u32()?,
             },
+            // As `StartedRef`: its handles and reference mean something only where terminals travel inside the frame (Windows).
+            T_SPAWNED_KEPT if agora_platform::TERMINAL_IN_BAND => {
+                let agent = d.str()?;
+                if !agent_id_fits(&agent) {
+                    return Err(LinkError::Malformed("agent id"));
+                }
+                let pid = d.u32()?;
+                let process = d.u64()?;
+                let job = d.u64()?;
+                let job_name = d.str()?;
+                if !kept_job_name_fits(&job_name) {
+                    return Err(LinkError::Malformed("job name"));
+                }
+                // Empty for a start on pipes; otherwise a terminal reference within its bound.
+                let terminal = d.bytes()?;
+                if terminal.len() > agora_platform::TERMINAL_REF_MAX {
+                    return Err(LinkError::Malformed("terminal reference (size)"));
+                }
+                Self::SpawnedKept {
+                    agent,
+                    pid,
+                    process,
+                    job,
+                    job_name,
+                    terminal: terminal.to_vec(),
+                }
+            }
             _ => return Err(LinkError::Malformed("reply (unknown tag)")),
         };
         d.done()?;

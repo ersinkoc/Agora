@@ -907,3 +907,52 @@ The one switch, `sandbox.hold`, covers adapters too: a confined adapter asks the
   `List`.
 - **Negotiation:** a node of version 7 is taken by a holder of every older version through the chain, and a holder of 7 takes a node of
   every version.
+
+## Kept confined start (Windows, link version 8)
+
+A confined agent on Windows survives its node's restart when the holder starts it ([ADR-0160 Amendments C and D](../adr/0160-a-confined-agent-starts-without-forking-the-node.md),
+card t-11636). Version 8 adds the two frames for that. Slice 2 adds the frames, their encoding and the holder's refusals. No build
+speaks version 8 yet: a holder answers `Hello(8)` `Refused(VersionMismatch)`, and the node greets it with 7 as before. The holder's
+start is slice 3, and the node's use of it is slice 4.
+
+### Version negotiation
+Version 8 is version 7 plus the tags below. Nothing of 1 to 7 changes.
+- The node says `Hello(8)` with its `Challenge` (the proof is asked as for 3).
+- A holder of 1 to 7 answers `Refused(VersionMismatch, 1)`, and the node greets it again with 7, then down the chain as before.
+- `StartKept` on a link of less than 8 is `Refused(BadRequest)`, and before `Attach` it is `Refused(NotAttached)`, in that order.
+- A holder anywhere but Windows answers `StartKept` `NotHere` (nothing ran). Until slice 3, every holder does.
+
+### New frames
+
+| Tag | Direction | Name | Body | Beside the frame |
+| --- | --- | --- | --- | --- |
+| 21 | node to holder | `StartKept` | `mode: u8` (0 terminal, 1 pipes), then the body of `StartAgent` (mode 0: `Start`'s fields, then `pass_env: option<text>`) or of `StartPipe` (mode 1), then `token: u64` | none |
+| 78 | holder to node | `SpawnedKept` | `agent: text`, `pid: u32`, `process: u64`, `job: u64`, `job_name: text`, `terminal: bytes` | none |
+
+- **Every handle number names a handle in the receiver's own table**, put there by the sender with `DuplicateHandle`: the node puts
+  the token in the holder, and the holder puts the process, the job (and a terminal reference's two pipe ends) in the node. The
+  receiver checks each value's kind before it uses it; a value of the wrong kind is `Malformed`, and nothing it names is closed
+  (Amendment D decision 6).
+- **`terminal`** is a terminal reference as `StartedRef` carries (mode 0), at most `agora_platform::TERMINAL_REF_MAX` bytes, or empty
+  (mode 1). The frame does not carry the mode, so the codec cannot match them: the node, which knows the mode it asked for, refuses a
+  `SpawnedKept` whose `terminal` is empty for mode 0 or not empty for mode 1, and closes both its copies (slice 4). An agent on pipes is read and written after `Keep` through `PipeRead`, `PipeWrite`, `PipeData` and `AttachPipes`,
+  unchanged.
+- **`job_name`** is the kept job's name: exactly `Local\agora-keep-` and 32 lowercase hex digits (`kept_job_name_fits`). Any other
+  name, which might open another object, makes the frame `Malformed`.
+- **An agent id longer than a held agent's, or empty**, a mode other than 0 or 1, and (in `SpawnedKept`) a reference past its bound
+  make the frame `Malformed`.
+- **`SpawnedKept` decodes only where terminals travel inside the frame** (Windows), as `StartedRef`; elsewhere it is `Malformed`, as an
+  unknown tag is.
+- **`Keep` (20) is unchanged**: once the node's check passed, the holder resumes the agent and answers `Ok`. Until then the agent is
+  starting, in no list, and a link that closes first, or the holder's timeout, ends it with its job (`TerminateJobObject`).
+
+Golden fixtures, each a new file: `hello-v8`, `start-kept-terminal`, `start-kept-pipes`, `spawned-kept-terminal`,
+`spawned-kept-pipes`. No published fixture changes; `Spawned`'s stays as it is.
+
+### Tested (slice 2)
+- `crates/agora-node/tests/holder_link_kept_format.rs`: each fixture both ways. Each request is also composed by hand from the
+  published `start-agent` and `start-pipe` fixtures, and each reply from its fields, so the order of the fields is pinned. Every cut,
+  a trailing byte, mode 2, ids and references past their bounds, job names of any other form, and each bound itself (Windows) are
+  tested.
+- `crates/agora/src/hold.rs` (`a_kept_start_is_refused_in_order_and_the_link_kept`): `BadRequest` on link 7, `NotAttached` before
+  `Attach`, `NotHere` after it, for both modes. The link serves the next request after each, and nothing starts.
