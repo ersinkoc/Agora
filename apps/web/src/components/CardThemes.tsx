@@ -11,7 +11,7 @@ import { askKind } from './ApprovalRequest';
 import { useAgentRoles } from './useAgentRole';
 import { CardBoards, CardFace, cardEdge, cardValue, useCardWork, type Facts } from './CardFace';
 import {
-  cardFileBytes, cardLimit, cardStates, designFile, fields, fills, frames, logos, rails, maxLines, parseDesignFile, placeField,
+  cardFileBytes, cardLimit, cardStates, densities, designFile, fields, fills, frames, logos, rails, maxLines, parseDesignFile, placeField,
   presets, saveCards, showsEnd, spacing, targetKey, targetKinds, targetMatch, useCards, withLines, type Field, type Layout, type Preferences, type StateDesigns, type TargetDesigns,
 } from './cardLayouts';
 import { Icon } from './Icon';
@@ -99,7 +99,8 @@ export function CardThemes({ designFor, closeDesign, ...source }: PreviewSource 
   </Dialog.Root>;
 }
 
-const options = { frame: frames, fill: fills, logo: logos, rail: rails, spacing };
+const options = { frame: frames, fill: fills, logo: logos, rail: rails, density: densities, spacing };
+const optionDefaults: Record<string, string> = { density: 'comfortable' };
 type Draft = { name: string; layout: Layout };
 type Revision = Draft | undefined;
 type CardHistory = { past: Revision[]; future: Revision[] };
@@ -114,7 +115,7 @@ export function designMatches(query: string, name: string, layout?: Layout) {
   const words = foldName(query).trim().split(/\s+/);
   if (!words[0]) return true;
   const keys = layout ? [
-    ...layout.lines.flat(), ...(layout.lines.some(line => line.includes('permissions')) ? ['permission-terms'] : []), layout.frame, layout.fill, layout.spacing ?? 'normal',
+    ...layout.lines.flat(), ...(layout.lines.some(line => line.includes('permissions')) ? ['permission-terms'] : []), layout.frame, layout.fill, layout.density ?? 'comfortable', layout.spacing ?? 'normal',
     ...(layout.logo === 'none' ? [] : ['logo', layout.logo]),
     ...(layout.rail === 'off' ? [] : ['rail', layout.rail]),
   ] : ['name', 'number', 'role', 'parent', 'model', 'effort', 'kind', 'context', 'doing', 'logo'];
@@ -375,7 +376,7 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
               }} /></label>
             <div className="grid grid-cols-2 gap-2">
               {(Object.keys(options) as (keyof typeof options)[]).map(k => <label key={k}>{t(`cards-${k}`)}
-                <select data-card-option={k} value={draft[k] ?? 'normal'} onChange={e => update({ ...draft, [k]: e.target.value })}>
+                <select data-card-option={k} value={draft[k] ?? optionDefaults[k] ?? 'normal'} onChange={e => update({ ...draft, [k]: e.target.value })}>
                   {options[k].map(o => <option key={o} value={o}>{t(`cards-${o}`)}</option>)}
                 </select>
               </label>)}

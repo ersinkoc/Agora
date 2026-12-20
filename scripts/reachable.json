@@ -69,6 +69,7 @@
     {"id": "agent.pending-card", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='pending']"}], "expect": ".card-slot[title='Why messages are waiting']"},
     {"id": "agent.card-frames", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=frame]:has(option[value=aura]):has(option[value=ring])"},
     {"id": "agent.card-fill-agent", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=fill]:has(option[value=agent-colour])"},
+    {"id": "agent.card-density", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=density]:has(option[value=compact]):has(option[value=rich])"},
     {"id": "agent.chat-composer", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}], "expect": "form textarea[aria-describedby]"},
     {"id": "agent.chat-send", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}], "expect": "form [data-send]"}
   ],

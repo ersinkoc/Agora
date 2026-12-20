@@ -321,3 +321,15 @@
 @media (max-width: 42rem) {
   .card-compare-grid, .card-compare-options { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Density: a compact card is its first line only; a rich card adds the activity strip (cardActivity.tsx). */
+.card-copy[data-density=compact] { display: flex; align-items: center; gap: var(--space-2); }
+.card-copy[data-density=compact] > .card-line:first-child { flex: 0 1 auto; min-width: 0; }
+.card-copy[data-density=compact] > .card-line:not(:first-child):not([data-request]) { display: none; }
+.card-copy[data-density=compact] > [data-request] { flex: 1 1 0; min-width: 0; }
+.card-copy[data-density=compact] > .ide-chip { flex: none; }
+.card-activity { min-height: 0.75rem; }
+.card-activity svg { display: block; width: 100%; max-width: 7.5rem; height: 0.5rem; fill: var(--text-muted); }
+.card-activity rect[data-busy] { fill: var(--text); }
+.card-activity line[data-track] { stroke: var(--border); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+@media (forced-colors: active) { .card-activity svg, .card-activity rect[data-busy] { fill: CanvasText; } }

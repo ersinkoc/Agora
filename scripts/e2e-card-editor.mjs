@@ -222,6 +222,17 @@ try {
   await a.locator('[data-card-option=frame]').selectOption(frameBefore);
   await a.locator('[data-card-option=fill]').selectOption(fillBefore);
   console.log('ok  aura and ring frames and the agent fill are offered and drawn');
+  // t-11470 step 2: density. One line shows the first line only; rich adds the activity strip.
+  const densityBefore = await a.locator('[data-card-option=density]').inputValue();
+  await a.locator('[data-card-option=density]').selectOption('compact');
+  const oneLine = a.locator('.card-preview-area .card-preview [data-density=compact]').first();
+  await oneLine.waitFor({ timeout: 5000 });
+  assert.equal(await oneLine.locator('.card-line:visible:not([data-request])').count(), 1, 'a one-line card shows its first line only');
+  await a.locator('[data-card-option=density]').selectOption('rich');
+  await a.locator('.card-preview-area .card-preview [data-activity]').first().waitFor({ timeout: 5000 });
+  assert(await a.locator('.card-preview-area .card-preview [data-activity]').first().getAttribute('aria-label'), 'the strip says what it shows');
+  await a.locator('[data-card-option=density]').selectOption(densityBefore);
+  console.log('ok  one-line and rich densities draw');
   await a.locator('[data-card-option=spacing]').selectOption('roomy');
   await a.locator('[data-card-option=featured]').selectOption('model');
   await a.locator('[data-design-name]').fill('Portable');

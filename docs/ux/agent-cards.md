@@ -12,8 +12,8 @@ done. The flip stays the default, being his own idea; the design reader's in-pla
 
 ## 1. What a card is today (audit)
 
-- **A card is data.** `components/cardLayouts.ts`: a `Layout` is `frame` (plain, stripe, panel, ledger, ticket), `fill` (base, raised,
-  tinted, status), `rail` (off, number, role, kind, state), `logo` (none, small, large, end), `spacing` (normal, tight, roomy), a
+- **A card is data.** `components/cardLayouts.ts`: a `Layout` is `frame` (plain, stripe, panel, ledger, ticket, aura, ring), `fill` (base, raised,
+  tinted, status, agent-colour), `density` (comfortable, compact, rich; the editor says "Comfortable", "One line", "With activity"), `rail` (off, number, role, kind, state), `logo` (none, small, large, end), `spacing` (normal, tight, roomy), a
   `featured` field and up to six `lines` of fields. There are about 70 fields (name, number, role, model, context, state, time, doing,
   project, machine, branch, files, tokens, mail, task, claims, held, remaining, ...) and 40 presets. A person picks a design per state
   (`byState`), per agent, project or machine (`targets`), or one for all; designs are exported and imported as files (128 KiB, 100 cards).

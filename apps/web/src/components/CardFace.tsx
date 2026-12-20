@@ -12,6 +12,7 @@ import type { Field, Layout } from './cardLayouts';
  *  and shows its colour on the avatar only (docs/ux/agent-cards.md, the colour rule). */
 export const cardEdge = (accent: string | undefined): CSSProperties =>
   ({ '--agent-edge': !accent || /--agent-(amber|rose)\b/.test(accent) ? 'var(--border)' : accent }) as CSSProperties;
+import { ActivityStrip } from './cardActivity';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, StatusMark } from './kit';
 import { roleIcons, roleWords } from './kit/RoleBadge';
@@ -182,8 +183,9 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
   return <>
     {side && <span className="card-spine" title={visible(side)}>{visible(side)}</span>}
     {logo !== 'none' && <AgentAvatar role={role} kind={agentKind(a)} accent={a.accent} needsYou={needs} size={logo === 'large' ? 'l' : 's'} />}
-    <span className="card-copy" data-spacing={layout.spacing}>
+    <span className="card-copy" data-spacing={layout.spacing} data-density={layout.density}>
       {lines.map((line, i) => <span key={i} className="card-line">{line.map(render)}</span>)}
+      {layout.density === 'rich' && <ActivityStrip id={a.id} working={a.state === 'working'} />}
       {needs && !lines.some(line => line.includes('doing') && facts.doing) &&
         <span className="card-line" data-request><span className="truncate">{visible(facts.doing || t('state-needs-you'))}</span></span>}
       {!preview && !a.closed && <LimitChip agent={a} compact fit />}

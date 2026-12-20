@@ -14,9 +14,12 @@ export const logos = ['none', 'small', 'large', 'end'] as const;
 export const fills = ['base', 'raised', 'tinted', 'status', 'agent-colour'] as const;
 export const rails = ['off', 'number', 'role', 'kind', 'state'] as const;
 export const spacing = ['normal', 'tight', 'roomy'] as const;
+export const densities = ['comfortable', 'compact', 'rich'] as const;
 export const maxLines = 6;
 export interface Layout {
   spacing?: typeof spacing[number];
+  /** How much a card shows: `compact` is one line, `rich` adds a 60 second activity strip. Absent is `comfortable`, today's card. */
+  density?: typeof densities[number];
   featured?: Field;
   fill: typeof fills[number];
   rail: typeof rails[number];
@@ -86,7 +89,7 @@ export interface Preferences { pinned?: string[]; targets?: TargetDesigns; bySta
 const key = 'fleet.cardThemes.v1';
 function valid(layout: Layout) {
   return layout && fills.includes(layout.fill) && rails.includes(layout.rail) && frames.includes(layout.frame) && logos.includes(layout.logo) &&
-    (layout.spacing === undefined || spacing.includes(layout.spacing)) &&
+    (layout.spacing === undefined || spacing.includes(layout.spacing)) && (layout.density === undefined || densities.includes(layout.density)) &&
     Array.isArray(layout.lines) && layout.lines.length > 0 && layout.lines.length <= maxLines &&
     layout.lines.every(line => Array.isArray(line) && line.length <= 3 && line.every(field => fields.includes(field))) &&
     (layout.featured === undefined || layout.lines.some(line => line.includes(layout.featured!))) &&
@@ -99,10 +102,10 @@ type Design = Pick<Preferences['custom'][number], 'name' | 'layout'>;
 // Copy the display settings explicitly in both directions. Never serialize preview data, storage ids,
 // file metadata or unknown properties, even if an old browser profile contains extra keys.
 function portable({ name, layout }: Design): Design {
-  const { frame, logo, fill, rail, lines, featured, spacing } = layout;
+  const { frame, logo, fill, rail, lines, featured, spacing, density } = layout;
   return {
     name: replaceHidden(name).replace(/\s+/g, ' ').trim(),
-    layout: { frame, logo, fill, rail, lines: lines.map(line => [...line]), featured, spacing },
+    layout: { frame, logo, fill, rail, lines: lines.map(line => [...line]), featured, spacing, density },
   };
 }
 
@@ -293,3 +296,6 @@ export function placeField(layout: Layout, row: number, col: number, field: Fiel
   target.splice(col, 1, ...(field ? [field] : []));
   return withLines(layout, lines);
 }
+
+/** The lines a card takes in a list, for the list's row size: a one-line card is one, a rich card has its activity strip as one more. */
+export const cardLineCount = (layout: Layout | undefined) => layout && (layout.density === 'compact' ? 1 : layout.lines.length + (layout.density === 'rich' ? 1 : 0));
