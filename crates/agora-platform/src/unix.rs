@@ -930,19 +930,20 @@ static THROUGH_STEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 #[cfg(target_os = "linux")]
 const OWN_IMAGE: &str = "/proc/self/exe";
 
-/// What a program on pipes (an adapter, a flow check) has applied before its program runs, on the fork path and in the start step
-/// alike (ADR-0160 step 4): Landlock, a session of its own, bound to `parent` when given ([`crate::end_with_parent`], t-10811), then
-/// every descriptor from 3 close-on-exec (`confine_command`, then `keep_only_standard_streams`), but the one a start passes (ADR-0162
-/// (b)).
+/// What a program on pipes (an adapter, a flow check, a job) has applied before its program runs, on the fork path and in the start
+/// step alike (ADR-0160 step 4): Landlock, a session of its own, bound to `parent` when given ([`crate::end_with_parent`], t-10811),
+/// the lowest CPU and I/O priority when `background` says so (a job, ADR-0197), then every descriptor from 3 close-on-exec
+/// (`confine_command`, then `keep_only_standard_streams`), but the one a start passes (ADR-0162 (b)).
 ///
 /// # Safety
-/// Only in a process about to `exec`: async-signal-safe calls only (the Landlock calls, setsid, fcntl, close_range, getrlimit, and
-/// [`crate::linux::bind_to_parent`]'s).
+/// Only in a process about to `exec`: async-signal-safe calls only (the Landlock calls, setsid, fcntl, close_range, getrlimit,
+/// [`crate::linux::bind_to_parent`]'s and [`crate::linux::lower_priority`]'s).
 #[cfg(target_os = "linux")]
 pub(crate) unsafe fn apply_command_steps(
     ruleset: Option<&crate::linux::Ruleset>,
     pass: Option<libc::c_int>,
     parent: Option<libc::pid_t>,
+    background: bool,
 ) -> io::Result<()> {
     if let Some(r) = ruleset {
         r.enforce()?;
@@ -956,6 +957,11 @@ pub(crate) unsafe fn apply_command_steps(
     if let Some(p) = parent {
         // SAFETY: the caller's contract: a process about to `exec`.
         unsafe { crate::linux::bind_to_parent(p)? };
+    }
+    // t-11275: after the session and the binding, so the watcher keeps the node's priority; all the program starts inherits it.
+    if background {
+        // SAFETY: the caller's contract: a process about to `exec`.
+        unsafe { crate::linux::lower_priority()? };
     }
     cloexec_from(3);
     if let Some(fd) = pass {
@@ -996,8 +1002,11 @@ pub(crate) fn start_piped(
         } else {
             None
         };
+        let background = s.background;
         // SAFETY: runs between fork and exec; the ruleset was made before the fork.
-        unsafe { cmd.pre_exec(move || apply_command_steps(ruleset.as_ref(), pass_fd, parent)) };
+        unsafe {
+            cmd.pre_exec(move || apply_command_steps(ruleset.as_ref(), pass_fd, parent, background))
+        };
         git_config
     };
     #[cfg(not(target_os = "linux"))]
@@ -1110,6 +1119,7 @@ fn start_piped_through(
         ruleset_handled: ruleset.as_ref().map(|r| r.parts().1),
         pipes: true,
         pass: s.pass.as_ref().map(|p| p.env().into()),
+        background: s.background,
     };
     if let Some(ask) = holder {
         let (ours, theirs) = crate::linuxstep::socket_pair()?;
@@ -1495,6 +1505,7 @@ pub(crate) fn start_child_with(
             ruleset_handled: ruleset.as_ref().map(|r| r.parts().1),
             pipes: false,
             pass: config.pass.as_ref().map(|p| p.env().into()),
+            background: false,
         };
         if let Some(ask) = holder {
             let (ours, theirs) = crate::linuxstep::socket_pair()?;

@@ -63,6 +63,7 @@ fn start(dir: &Path, confined: bool) -> PipedStart {
         pass: None,
         pipe_stderr: false,
         end_with_parent: false,
+        background: false,
     }
 }
 
@@ -122,6 +123,75 @@ fn a_piped_program_gets_from_the_step_what_the_fork_gives_it() {
         );
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// What a program and a program it starts run at: their nice values (`/proc/<pid>/stat`'s 19th field) and the program's I/O class as
+/// `ionice` reads it ("none" where there is no `ionice`).
+const PRIORITY: &str = r#"read -r stat < /proc/$$/stat; set -- $stat; echo "nice=${19}"
+sh -c 'read -r stat < /proc/$$/stat; set -- $stat; echo "child=${19}"'
+if command -v ionice >/dev/null; then echo "io=$(ionice -p $$ | cut -d: -f1)"; else echo io=none; fi
+"#;
+
+/// t-11275 (ADR-0197): a job starts at the lowest CPU priority and in the idle I/O class by either path, and what it starts inherits
+/// both; a program that is not a job keeps its starter's. Run outside `nice`/`ionice` to see it fail without the step's priority.
+#[test]
+fn a_background_program_runs_at_the_lowest_priority_by_either_path() {
+    if !START_STEP_SUPPORTED {
+        return;
+    }
+    let dir = scratch("background");
+    let own = {
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", PRIORITY])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let field = |text: &str, key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(str::to_string)
+            .unwrap_or_default()
+    };
+    let run = |background: bool, stepped: bool| {
+        let mut s = start(&dir, false);
+        s.args = vec!["-c".into(), PRIORITY.into()];
+        s.background = background;
+        let mut child = if stepped {
+            start_piped_through_step(&s, agora()).unwrap()
+        } else {
+            start_piped_forked(&s).unwrap()
+        };
+        drop(child.stdin.take());
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        assert!(child.wait().unwrap().success(), "{out}");
+        out
+    };
+    for stepped in [false, true] {
+        let job = run(true, stepped);
+        assert_eq!(field(&job, "nice="), "19", "stepped: {stepped}: {job}");
+        assert_eq!(field(&job, "child="), "19", "stepped: {stepped}: {job}");
+        let io = field(&job, "io=");
+        assert!(io == "idle" || io == "none", "stepped: {stepped}: {job}");
+        let plain = run(false, stepped);
+        assert_eq!(
+            field(&plain, "nice="),
+            field(&own, "nice="),
+            "stepped: {stepped}: {plain}"
+        );
+        assert_eq!(
+            field(&plain, "io="),
+            field(&own, "io="),
+            "stepped: {stepped}: {plain}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

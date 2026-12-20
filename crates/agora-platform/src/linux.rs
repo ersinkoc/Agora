@@ -917,6 +917,60 @@ pub(crate) unsafe fn bind_to_parent(parent: libc::pid_t) -> io::Result<()> {
     Ok(())
 }
 
+/// `ioprio_set`'s "a process" (`IOPRIO_WHO_PROCESS`).
+const IOPRIO_WHO_PROCESS: libc::c_int = 1;
+/// The idle I/O class (`IOPRIO_CLASS_IDLE`, 3) in the class bits (`IOPRIO_CLASS_SHIFT`, 13), with no level: the disk serves it only
+/// when no one else asks.
+pub(crate) const IOPRIO_IDLE: libc::c_int = 3 << 13;
+
+/// ADR-0197 (a job, t-11275): this process at the lowest CPU priority (nice 19) and in the idle I/O class; what it starts inherits
+/// both. Lowering one's own CPU priority needs no privilege, so its failure is a real error and the start fails with it. The I/O class
+/// is tolerated when the system refuses it (a node under seccomp or in a container may refuse `ioprio_set` while `nice` works): the
+/// job runs at the CPU priority promised, and its starter reads the class back ([`io_priority_idle`]) to say the I/O one was not.
+///
+/// # Safety
+/// Only in a process about to `exec`: `setpriority` and the `ioprio_set` system call are async-signal-safe and touch no memory.
+pub(crate) unsafe fn lower_priority() -> io::Result<()> {
+    // SAFETY: the caller's contract.
+    unsafe { lower_priority_as(IOPRIO_WHO_PROCESS) }
+}
+
+/// [`lower_priority`] with the I/O call's `who` given, so a test can make that call fail.
+///
+/// # Safety
+/// As [`lower_priority`].
+unsafe fn lower_priority_as(io_who: libc::c_int) -> io::Result<()> {
+    // SAFETY: the caller's contract; `who` 0 is this process.
+    if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 19) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the caller's contract; a kind of target, a process (0: this one) and a class value, all integers, passed at the width
+    // of the system call's registers. Its failure is tolerated (above).
+    let _ = unsafe {
+        libc::syscall(
+            libc::SYS_ioprio_set,
+            libc::c_long::from(io_who),
+            libc::c_long::from(0_u8),
+            libc::c_long::from(IOPRIO_IDLE),
+        )
+    };
+    Ok(())
+}
+
+/// [`crate::io_priority_idle`] on Linux: `ioprio_get` of the process, its class compared with the idle one.
+pub(crate) fn io_priority_idle(pid: u32) -> Option<bool> {
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    // SAFETY: `ioprio_get` reads a number for a process id; it touches no memory of this process.
+    let got = unsafe {
+        libc::syscall(
+            libc::SYS_ioprio_get,
+            libc::c_long::from(IOPRIO_WHO_PROCESS),
+            libc::c_long::from(pid),
+        )
+    };
+    (got >= 0).then_some(got >> 13 == 3)
+}
+
 /// How long the watcher of [`end_with_parent`] waits, after the child ended, to learn whether this process is ending too.
 const PARENT_GRACE_MS: libc::c_int = 200;
 
@@ -3613,7 +3667,103 @@ fn child_success_before(mut child: std::process::Child, timeout: std::time::Dura
 /// start fails at once and says so.
 pub(crate) fn in_own_scope(argv: Vec<String>, name: &str) -> Vec<String> {
     let found = argv.first().is_some_and(|p| runnable(p));
-    scoped(argv, name, found && user_scopes())
+    scoped(argv, name, found && user_scopes(), None)
+}
+
+/// [`crate::in_job_scope`] on Linux: as [`in_own_scope`], with the memory cap, and kept when it fails so its end can be read; the
+/// scope's unit (`<name>.scope`, the name as systemd takes it) when it was put in one.
+pub(crate) fn in_job_scope(
+    argv: Vec<String>,
+    name: &str,
+    memory_max: Option<u64>,
+) -> (Vec<String>, Option<String>) {
+    let found = argv.first().is_some_and(|p| runnable(p));
+    let available = found && user_scopes() && !argv.is_empty() && !name.is_empty();
+    let base = job_unit_base(name);
+    let unit = available.then(|| format!("{base}.scope"));
+    (scoped(argv, &base, available, Some(memory_max)), unit)
+}
+
+/// A job scope's unit name without `.scope`: `name` in systemd's characters, `agora-job-` put before it when it does not start so (a
+/// unit the later look-ups would not take is never made), cut to 200 characters before `.scope` is added.
+fn job_unit_base(name: &str) -> String {
+    let base = scope_unit_name(name);
+    if base.starts_with("agora-job-") {
+        base
+    } else {
+        scope_unit_name(&format!("agora-job-{base}"))
+    }
+}
+
+/// Whether `unit` is a job's scope unit named in systemd's own characters only: never a glob (`*`, `?`, `[`) or an escape that
+/// `systemctl` would read as a pattern matching other units.
+fn job_unit(unit: &str) -> bool {
+    unit.starts_with("agora-job-")
+        && unit.ends_with(".scope")
+        && unit
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+}
+
+/// [`crate::job_scope_named`] on Linux: the scope `pid` runs in, only when it is exactly `unit` (as [`in_job_scope`] gave it), a
+/// job's, under this user's own manager (`user@<uid>.service/app.slice`).
+pub(crate) fn job_scope_named(pid: u32, unit: &str) -> Option<crate::AgentScope> {
+    use std::os::unix::fs::MetadataExt;
+    if !job_unit(unit) {
+        return None;
+    }
+    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let path = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?.trim();
+    let uid = std::fs::metadata("/proc/self").ok()?.uid();
+    let (parent, name) = path.rsplit_once('/')?;
+    let ours = parent.ends_with(&format!("/user@{uid}.service/app.slice"));
+    (ours && name == unit).then(|| crate::AgentScope {
+        dir: std::path::Path::new("/sys/fs/cgroup").join(path.trim_start_matches('/')),
+        unit: name.to_owned(),
+    })
+}
+
+/// [`crate::scope_usage`] on Linux.
+pub(crate) fn scope_usage(scope: &crate::AgentScope) -> Option<crate::ScopeUsage> {
+    let mut usage = scope_usage_at(&scope.dir)?;
+    usage.unit.clone_from(&scope.unit);
+    Some(usage)
+}
+
+/// [`crate::job_scope_ended_by_memory`] on Linux: the job scope's result as the user manager keeps it (a scope that failed stays
+/// loaded, since a job's is made without `--collect`), cleared after it is read. Measured on gmktec (systemd 259, 2026-12-20): a
+/// scope over its `MemoryMax` stays `failed` with `Result=oom-kill` until `reset-failed`; one that ended well is gone at once.
+pub(crate) fn job_scope_ended_by_memory(unit: &str, settle: std::time::Duration) -> bool {
+    // systemctl reads its unit arguments as patterns: a name with a glob would read, and clear, another job's record.
+    if !job_unit(unit) {
+        return false;
+    }
+    let systemctl = |args: &[&str]| {
+        std::process::Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .arg("--")
+            .arg(unit)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+    };
+    let read = || {
+        systemctl(&["show", "--property=Result", "--value"])
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default()
+    };
+    let until = std::time::Instant::now() + settle;
+    let mut result = read();
+    while result != "oom-kill" && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        result = read();
+    }
+    if !result.is_empty() && result != "success" {
+        let _ = systemctl(&["reset-failed"]);
+    }
+    result == "oom-kill"
 }
 
 /// [`crate::own_scope_env`] on Linux: the variables `systemd-run --user` reads to find the user's manager, as the node has them.
@@ -3639,16 +3789,10 @@ fn runnable(program: &str) -> bool {
             .is_some_and(|path| std::env::split_paths(&path).any(|d| exec(&d.join(program))))
 }
 
-/// `argv` behind `systemd-run --user --scope` when `available`; the unit name is kept to systemd's characters (anything else becomes
-/// `-`), `--expand-environment=no` keeps systemd-run from replacing `$NAME` in the program's arguments (measured on systemd 259: by
-/// default it does, and a prompt or a path with `$` would change; a systemd without the option fails the check above and runs agents
-/// as before), and `--` ends systemd-run's own options so the program's arguments are never read as its.
-fn scoped(argv: Vec<String>, name: &str, available: bool) -> Vec<String> {
-    if !available || argv.is_empty() || name.is_empty() {
-        return argv;
-    }
-    let unit: String = name
-        .chars()
+/// A scope's unit name from `name`, in systemd's own characters (anything else becomes `-`), at most 200 of them (before `.scope` is
+/// added): the one source of the name, so the scope is made and found by the same one.
+fn scope_unit_name(name: &str) -> String {
+    name.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':') {
                 c
@@ -3657,17 +3801,38 @@ fn scoped(argv: Vec<String>, name: &str, available: bool) -> Vec<String> {
             }
         })
         .take(200)
-        .collect();
+        .collect()
+}
+
+/// `argv` behind `systemd-run --user --scope` when `available`; the unit name is kept to systemd's characters (anything else becomes
+/// `-`), `--expand-environment=no` keeps systemd-run from replacing `$NAME` in the program's arguments (measured on systemd 259: by
+/// default it does, and a prompt or a path with `$` would change; a systemd without the option fails the check above and runs agents
+/// as before), and `--` ends systemd-run's own options so the program's arguments are never read as its. `job` is a job's scope
+/// (ADR-0197): not collected when it fails, so its result can be read, and capped at `MemoryMax` with no swap when a cap is given.
+fn scoped(argv: Vec<String>, name: &str, available: bool, job: Option<Option<u64>>) -> Vec<String> {
+    if !available || argv.is_empty() || name.is_empty() {
+        return argv;
+    }
+    let unit = scope_unit_name(name);
     let mut out = vec![
         "systemd-run".to_string(),
         "--user".into(),
         "--scope".into(),
         "--quiet".into(),
-        "--collect".into(),
+    ];
+    match job {
+        None => out.push("--collect".into()),
+        Some(Some(max)) => out.extend([
+            format!("--property=MemoryMax={max}"),
+            "--property=MemorySwapMax=0".into(),
+        ]),
+        Some(None) => {}
+    }
+    out.extend([
         "--expand-environment=no".into(),
         format!("--unit={unit}.scope"),
         "--".into(),
-    ];
+    ]);
     out.extend(argv);
     out
 }
@@ -3817,11 +3982,11 @@ mod scope_tests {
     fn an_agent_runs_in_a_scope_of_its_own_only_where_one_is_offered() {
         let argv = vec!["claude".to_string(), "--resume".into(), "x y".into()];
         assert_eq!(
-            scoped(argv.clone(), "agora-agent-1", false),
+            scoped(argv.clone(), "agora-agent-1", false, None),
             argv,
             "no user manager: unchanged"
         );
-        let s = scoped(argv.clone(), "agora/agent 1", true);
+        let s = scoped(argv.clone(), "agora/agent 1", true, None);
         assert_eq!(
             &s[..8],
             [
@@ -3840,7 +4005,196 @@ mod scope_tests {
             &argv[..],
             "the program's arguments untouched, after --"
         );
-        assert!(scoped(Vec::new(), "x", true).is_empty());
+        assert!(scoped(Vec::new(), "x", true, None).is_empty());
+    }
+
+    /// ADR-0197: a job's scope is the agent's form without `--collect` (its failure stays to be read), with its memory cap and no swap
+    /// when one is given.
+    #[test]
+    fn a_jobs_scope_keeps_its_failure_and_carries_its_cap() {
+        let argv = vec!["cargo".to_string(), "test".into()];
+        let s = scoped(
+            argv.clone(),
+            "agora-job-agent-1-ab",
+            true,
+            Some(Some(6 << 30)),
+        );
+        assert_eq!(
+            &s[..],
+            [
+                "systemd-run",
+                "--user",
+                "--scope",
+                "--quiet",
+                "--property=MemoryMax=6442450944",
+                "--property=MemorySwapMax=0",
+                "--expand-environment=no",
+                "--unit=agora-job-agent-1-ab.scope",
+                "--",
+                "cargo",
+                "test"
+            ]
+        );
+        let s = scoped(argv.clone(), "agora-job-agent-1-ab", true, Some(None));
+        assert!(
+            !s.iter()
+                .any(|a| a == "--collect" || a.starts_with("--property")),
+            "{s:?}"
+        );
+        assert_eq!(&s[s.len() - 3..], ["--", "cargo", "test"]);
+        assert_eq!(
+            scoped(argv.clone(), "agora-job-x", false, Some(Some(1))),
+            argv
+        );
+    }
+
+    /// ADR-0197, where this machine has a user manager: a job's program is in a scope found by the one unit name `in_job_scope` gives
+    /// (here from a name holding `/` and a space, which systemd's characters turn into `-`), capped as asked; one that goes over its cap
+    /// is told as ended at its memory cap (once: the record is cleared), where one that ended by itself is not; and a name with a glob
+    /// never reads or clears another job's record.
+    #[test]
+    fn a_job_over_its_cap_is_told_from_one_that_ended_by_itself() {
+        if !wait_for_probe() {
+            return;
+        }
+        let name = |tag: &str| {
+            format!(
+                "agora-job-test/{tag} {}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos())
+            )
+        };
+        let (argv, unit) = in_job_scope(
+            vec!["sh".into(), "-c".into(), "read -r _ || :".into()],
+            &name("quiet"),
+            Some(64 << 20),
+        );
+        let quiet = unit.unwrap();
+        assert!(
+            quiet.starts_with("agora-job-test-quiet-") && quiet.ends_with(".scope"),
+            "{quiet}"
+        );
+        let mut child = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let scope = loop {
+            if let Some(s) = job_scope_named(pid, &quiet) {
+                break s;
+            }
+            assert!(std::time::Instant::now() < until, "never in its scope");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(scope.unit, quiet);
+        let read = |f: &str| std::fs::read_to_string(scope.dir.join(f)).unwrap();
+        assert_eq!(read("memory.max").trim(), (64u64 << 20).to_string());
+        assert_eq!(read("memory.swap.max").trim(), "0");
+        assert!(scope_usage(&scope).unwrap().pids.contains(&pid));
+        assert!(job_scope_named(pid, "agora-job-test-other.scope").is_none());
+        assert!(job_scope_named(pid, &quiet.replace("agora-job-", "agora-agent-")).is_none());
+        assert!(job_scope_named(pid, &quiet.replace("quiet", "q*")).is_none());
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        assert!(!job_scope_ended_by_memory(
+            &quiet,
+            std::time::Duration::from_millis(300)
+        ));
+
+        // The shell keeps 200 MB of output in a variable, over a 32 MiB cap.
+        let (argv, unit) = in_job_scope(
+            vec![
+                "sh".into(),
+                "-c".into(),
+                "x=$(head -c 200000000 /dev/zero | tr '\\0' a); echo ${#x}".into(),
+            ],
+            &name("greedy"),
+            Some(32 << 20),
+        );
+        let greedy = unit.unwrap();
+        let status = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        // A pattern that matches it (`*`, `?`, `[…]`) reads nothing and clears nothing: systemctl would take it as a glob.
+        let stem = greedy.trim_end_matches(".scope");
+        for glob in [
+            format!("{}*.scope", &stem[..stem.len() - 3]),
+            format!("{}?.scope", &stem[..stem.len() - 1]),
+            format!("{}[0-9].scope", &stem[..stem.len() - 1]),
+        ] {
+            assert!(
+                !job_scope_ended_by_memory(&glob, std::time::Duration::from_millis(300)),
+                "{glob}"
+            );
+        }
+        assert!(job_scope_ended_by_memory(
+            &greedy,
+            std::time::Duration::from_secs(5)
+        ));
+        assert!(
+            !job_scope_ended_by_memory(&greedy, std::time::Duration::ZERO),
+            "the record is cleared once read"
+        );
+    }
+
+    /// ADR-0197: a job's unit is always one the look-ups take: `agora-job-` put before a name without it, cut to 200 characters before
+    /// `.scope`, in systemd's characters.
+    #[test]
+    fn a_jobs_unit_is_always_one_it_can_be_found_by() {
+        assert_eq!(job_unit_base("build-3"), "agora-job-build-3");
+        assert_eq!(job_unit_base("agora-job-a/b c"), "agora-job-a-b-c");
+        let long = job_unit_base(&"x".repeat(300));
+        assert_eq!(long.len(), 200);
+        assert!(job_unit(&format!("{long}.scope")));
+        for name in ["build-3", "agora-job-a/b c", "a*b?[c]"] {
+            assert!(
+                job_unit(&format!("{}.scope", job_unit_base(name))),
+                "{name}"
+            );
+        }
+        if wait_for_probe() {
+            let (argv, unit) = in_job_scope(vec!["sh".into()], "build-3", None);
+            assert_eq!(unit.as_deref(), Some("agora-job-build-3.scope"));
+            assert!(
+                argv.contains(&"--unit=agora-job-build-3.scope".to_string()),
+                "{argv:?}"
+            );
+        }
+    }
+
+    /// ADR-0197: a start whose I/O class the system refuses still runs, at the CPU priority promised, and the refusal can be read back.
+    #[test]
+    fn a_refused_io_class_leaves_the_job_running_at_the_lowest_cpu_priority() {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args([
+            "-c",
+            "read -r stat < /proc/$$/stat; set -- $stat; echo ${19}; read -r _ || :",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+        // SAFETY: runs between fork and exec; `lower_priority_as` makes two integer system calls. `who` -1 is no kind of target, so
+        // the I/O call fails (EINVAL).
+        unsafe {
+            cmd.pre_exec(|| lower_priority_as(-1));
+        }
+        let mut child = cmd.spawn().unwrap();
+        assert_eq!(
+            io_priority_idle(child.id()),
+            io_priority_idle(std::process::id()),
+            "the I/O class is the starter's"
+        );
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "19");
     }
 
     /// The probe's answer, waited for (it runs on a thread of its own).

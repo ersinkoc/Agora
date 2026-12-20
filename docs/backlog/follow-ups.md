@@ -569,6 +569,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   from the code, untested end to end: the ledger keeps the last `AgentSessionOptions`/`AgentSessionConfig` the node recorded for the
   run, and `announce_present` re-states them after the take-up's `AgentStarted`, so the tile keeps the last values while the run (taken
   up without host mode) cannot report new ones. A test: a version 2 fake host with values, the node restarted, the take-up's events.
+- **A job's low priority on macOS and Windows** (ADR-0197 §5 step 3 slice b1, t-11275; **mac**, **win**). `PipedStart.background` lowers a
+  job's priority on Linux only (nice 19 and the idle I/O class, by either start path). macOS: `setpriority` 19 and
+  `setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE)` in the fork path's child; Windows: `BELOW_NORMAL_PRIORITY_CLASS` at
+  the start. Each with the test in `crates/agora/tests/start_step_piped.rs` made to run there.
 
 ## Windows (**win**)
 

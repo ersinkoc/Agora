@@ -237,6 +237,7 @@ fn start(check: &Check, place: &Place, dir: &Path) -> Result<agora_platform::Pip
         // elsewhere the fork path does, as before. `run` starts and waits on the same thread: the parent-death signal follows the
         // starting thread, so it must live as long as the check does.
         end_with_parent: true,
+        background: false,
     })
 }
 

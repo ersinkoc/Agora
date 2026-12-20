@@ -371,3 +371,21 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   slots are taken when the policy is read, never from each reading; an agent that never started a job is first in fairness; and the reason a
   waiting job gives is the one the last admission found, from the same check. Running it, the notices, the tools and the events are slices
   (b) to (d).
+- **Section 5 step 3, the runner, slice (b1): the platform's part** (t-11275). `PipedStart.background` starts a job at the lowest CPU
+  priority (nice 19) and in the idle I/O class, which all it starts inherits. A refused CPU priority fails the start (it is the promise); a
+  refused I/O class is tolerated, since a node under seccomp or in a container may refuse `ioprio_set` while `nice` works, and
+  `io_priority_idle` reads it back so the job can say so; on Linux by either start path (the start step's pipes plan gains the flag
+  `BACKGROUND`, still version 1, pinned by `fixtures/start-step-plan-pipes-background-v1.bin`), after the session and the binding to the
+  node, so the node's watcher keeps the node's priority. macOS and Windows start a job as before until their step (follow-ups).
+  `in_job_scope` puts a job in a scope of its own as an agent's is made, capped at a memory size with no swap, and not collected when it
+  fails: measured on gmktec (systemd 259), a scope over its cap stays `failed` with `Result=oom-kill` until `reset-failed`, where one that
+  ended well is gone at once, so `job_scope_ended_by_memory` tells a memory end from any other signal without racing the scope's removal.
+  `in_job_scope` also gives the scope's unit, the name in systemd's characters, as the one name the job's scope is found and read by (a name
+  holding `/` or a space becomes `-` once, not again by each caller); a name with a glob (`*`, `?`, `[`) is refused before `systemctl` sees
+  it, which would read it as a pattern and clear another job's record. `job_scope_named` finds a job's scope by that exact unit only,
+  `scope_usage` reads its figures, and the t-11702 `end_agent_scope` ends what is left in it. A confined agent's job gets no scope, as a
+  confined agent gets none: its confinement keeps `systemd-run` from the user manager. Tests: the plan's fixture (and a terminal's plan
+  refused with the flag); the scope's arguments; a real scope's cap read back, found by its name only, and a job over a 32 MiB cap told from
+  one that ended by itself, by the unit made from a name with `/` and a space, and never by a glob; a refused I/O class leaving the job at
+  nice 19; through the real binary, a job and its child at nice 19 in the idle class by either path, a program that is not a job at its
+  starter's (seen failing with the step's priority left out).

@@ -61,6 +61,7 @@ fn start(dir: &Path, script: &str) -> PipedStart {
         pass: None,
         pipe_stderr: false,
         end_with_parent: false,
+        background: false,
     }
 }
 

@@ -42,6 +42,8 @@ const CWD: u32 = 1 << 7;
 const PIPES: u32 = 1 << 8;
 /// ADR-0162 (b): one more descriptor travels last, and the plan ends with the variable that names it.
 const PASS: u32 = 1 << 9;
+/// ADR-0197 (a job, t-11275): a program on pipes at the lowest CPU priority and in the idle I/O class (`linux::lower_priority`).
+const BACKGROUND: u32 = 1 << 10;
 const KNOWN: u32 = HELD
     | DIE_WITH_PARENT
     | NAMESPACES
@@ -51,7 +53,8 @@ const KNOWN: u32 = HELD
     | MEMORY
     | CWD
     | PIPES
-    | PASS;
+    | PASS
+    | BACKGROUND;
 /// What a program on pipes never has: its steps are the ruleset, close-on-exec from 3 and, when it is bound to the node
 /// (`DIE_WITH_PARENT`, t-10811), the node's watcher only.
 const TERMINAL_ONLY: u32 = HELD | NAMESPACES | NS_TERMINALS | CPU | MEMORY;
@@ -90,6 +93,8 @@ pub(crate) struct Plan {
     pub(crate) pipes: bool,
     /// ADR-0162 (b): the variable the step sets to the number of the descriptor that travels last, which stays open in the agent.
     pub(crate) pass: Option<OsString>,
+    /// ADR-0197 (a job): the program on pipes runs at the lowest CPU and I/O priority, which all it starts inherits. Pipes only.
+    pub(crate) background: bool,
 }
 
 /// Why a plan was refused. Each has an exit code of its own, so a refusal is told apart from the agent's own exit.
@@ -151,6 +156,7 @@ impl Plan {
         set(self.cwd.is_some(), CWD);
         set(self.pipes, PIPES);
         set(self.pass.is_some(), PASS);
+        set(self.background, BACKGROUND);
         let mut out = Vec::with_capacity(256);
         out.extend_from_slice(MAGIC);
         out.push(if self.pass.is_some() {
@@ -216,6 +222,7 @@ impl Plan {
             || (flags & NS_TERMINALS != 0 && flags & NAMESPACES == 0)
             || (flags & HELD != 0 && flags & CWD != 0)
             || (flags & PIPES != 0 && flags & TERMINAL_ONLY != 0)
+            || (flags & BACKGROUND != 0 && flags & PIPES == 0)
         {
             return Err(Refused::Malformed);
         }
@@ -292,6 +299,7 @@ impl Plan {
             ruleset_handled,
             pipes: on(PIPES),
             pass,
+            background: on(BACKGROUND),
         })
     }
 }
@@ -956,10 +964,11 @@ fn become_agent(socket: &OwnedFd) -> Report {
         } else {
             None
         };
+        let background = plan.background;
         // SAFETY: this process is about to `exec` and has one thread; `apply_command_steps` makes async-signal-safe calls only.
         unsafe {
             cmd.pre_exec(move || {
-                crate::unix::apply_command_steps(ruleset.as_ref(), pass_fd, parent)
+                crate::unix::apply_command_steps(ruleset.as_ref(), pass_fd, parent, background)
             });
         }
     } else {
@@ -1075,6 +1084,7 @@ impl HeldStepTest {
             ruleset_handled: None,
             pipes: !self.terminal,
             pass: None,
+            background: false,
         };
         // What went beside `StartStep` is the holder's now: this side's copies would keep the step's socket (and a pipe agent's
         // stdin) open, so the answer would never end.
@@ -1158,6 +1168,7 @@ mod tests {
             ruleset_handled: None,
             pipes: false,
             pass: None,
+            background: false,
         }
     }
 
@@ -1270,6 +1281,7 @@ mod tests {
             ruleset_handled: Some(0x1fff),
             pipes: false,
             pass: None,
+            background: false,
         }
     }
 
@@ -1286,6 +1298,7 @@ mod tests {
             ruleset_handled: None,
             pipes: false,
             pass: None,
+            background: false,
         }
     }
 
@@ -1306,6 +1319,7 @@ mod tests {
             ruleset_handled: Some(0x1fff),
             pipes: true,
             pass: None,
+            background: false,
         }
     }
 
@@ -1570,6 +1584,25 @@ mod tests {
                 "{plan:?}"
             );
         }
+    }
+
+    /// t-11275: a job (ADR-0197) is the pipes plan with `BACKGROUND`, still version 1, pinned by a fixture of its own (one flag bit more
+    /// than the pipes fixture). Never with a terminal's plan.
+    #[test]
+    fn a_background_plan_on_pipes_is_pinned_by_its_fixture_and_never_a_terminals() {
+        let fixture = include_bytes!("../fixtures/start-step-plan-pipes-background-v1.bin");
+        let mut job = piped();
+        job.background = true;
+        assert_eq!(job.encode(), fixture);
+        assert_eq!(Plan::decode(fixture), Ok(job));
+        assert_eq!(fixture[MAGIC.len()], VERSION);
+        let plain = include_bytes!("../fixtures/start-step-plan-pipes-v1.bin");
+        let flags =
+            |b: &[u8]| u32::from_le_bytes(b[MAGIC.len() + 1..MAGIC.len() + 5].try_into().unwrap());
+        assert_eq!(flags(fixture), flags(plain) | BACKGROUND);
+        let mut terminal = bare();
+        terminal.background = true;
+        assert_eq!(Plan::decode(&terminal.encode()), Err(Refused::Malformed));
     }
 
     /// t-10811: a program on pipes bound to the node (a flow check) is the pipes plan with `DIE_WITH_PARENT`, still version 1, pinned

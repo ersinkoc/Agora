@@ -660,3 +660,7 @@ writes to the user's registry and profile, which WHITE keeps out of probes.
   agent, and the next node takes it up still confined.
 - **Docs:** `docs/specs/holder-link.md`, T47, ADR-0050 Amendment D's note, ADR-0197's build note, this ADR's build notes, the
   follow-ups row.
+- **A job on pipes at the lowest priority** (ADR-0197, t-11275, 2026-12-20). The pipes plan accepts `BACKGROUND` (still version 1;
+  `fixtures/start-step-plan-pipes-background-v1.bin` pins it, one flag bit more than the pipes fixture; never with a terminal's plan): the
+  step sets nice 19 and the idle I/O class after the session and the binding to the node, as the fork path does
+  (`crates/agora/tests/start_step_piped.rs`).

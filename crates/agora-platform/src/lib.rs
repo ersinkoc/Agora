@@ -642,6 +642,83 @@ pub fn in_own_scope(argv: Vec<String>, name: &str) -> Vec<String> {
     }
 }
 
+/// ADR-0197 (a job, t-11275): `argv` in a scope of its own as [`in_own_scope`] makes one, capped at `memory_max` bytes with no swap
+/// when given, and kept by the system when it fails, so [`job_scope_ended_by_memory`] can read how it ended; with the scope's unit
+/// (`<name>.scope`, `name` in systemd's characters), the one name to find it and read its end by. `argv` unchanged and no unit where
+/// there is no such scope: the job then has no scope and no cap, and its starter says so.
+pub fn in_job_scope(
+    argv: Vec<String>,
+    name: &str,
+    memory_max: Option<u64>,
+) -> (Vec<String>, Option<String>) {
+    #[cfg(target_os = "linux")]
+    {
+        linux::in_job_scope(argv, name, memory_max)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (name, memory_max);
+        (argv, None)
+    }
+}
+
+/// ADR-0197: whether process `pid` is in the idle I/O class (a job's, [`PipedStart::background`]), for its starter to say when the
+/// system refused it. `None` where it cannot be read and on other systems.
+pub fn io_priority_idle(pid: u32) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::io_priority_idle(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// ADR-0197: the scope process `pid` runs in when it is exactly the job scope `unit` (as [`in_job_scope`] gave it) under this user's
+/// own manager; never another. `None` on other systems, and until the job's program is in its scope.
+pub fn job_scope_named(pid: u32, unit: &str) -> Option<AgentScope> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::job_scope_named(pid, unit)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, unit);
+        None
+    }
+}
+
+/// ADR-0197: [`ScopeUsage`] of a scope found by [`job_scope_named`] or [`agent_scope_named`]; `None` once it is gone.
+pub fn scope_usage(scope: &AgentScope) -> Option<ScopeUsage> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::scope_usage(scope)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = scope;
+        None
+    }
+}
+
+/// ADR-0197: after a job in its own scope ended, whether the system ended it at its memory cap, asked for up to `settle` (the manager
+/// records it a moment after the job's end); the system's record of a failed scope is cleared once read. `unit` is the one
+/// [`in_job_scope`] gave; any other name (one with a glob, which the system would read as a pattern) is `false`. Ask it only for a job
+/// a signal ended: one that ended by itself waits out `settle`. `false` on other systems.
+pub fn job_scope_ended_by_memory(unit: &str, settle: std::time::Duration) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::job_scope_ended_by_memory(unit, settle)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (unit, settle);
+        false
+    }
+}
+
 /// t-11732: what a program started through [`in_own_scope`] needs of the node's own environment to reach the user's service manager
 /// (Linux: `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, those the node has), for a start that does not inherit the node's
 /// environment (an adapter's clean one). Neither is a secret: they name the user's own runtime folder and session bus, which any
@@ -6800,6 +6877,9 @@ pub struct PipedStart {
     /// step binds it, so this process forks nothing for it. Refused for a start the holder runs ([`start_piped_through_holder`]):
     /// the holder outlives this process.
     pub end_with_parent: bool,
+    /// ADR-0197 (a job, t-11275): the program runs at the lowest CPU priority (nice 19) and in the idle I/O class, which all it starts
+    /// inherits; on Linux, by either start path. Not yet on macOS or Windows, where it starts as before (docs/backlog/follow-ups.md).
+    pub background: bool,
 }
 
 /// Starts `s` with its standard input and output piped ([`std::process::Child::stdin`] and `stdout` are set), keeping only its

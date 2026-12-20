@@ -44,6 +44,7 @@ fn check(dir: &Path) -> PipedStart {
         pass: None,
         pipe_stderr: true,
         end_with_parent: true,
+        background: false,
     }
 }
 
