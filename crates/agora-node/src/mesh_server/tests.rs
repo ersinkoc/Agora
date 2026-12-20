@@ -3933,6 +3933,92 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// t-11866 (the WrongStack follow-ups row, Agora's half): a stopped agent's endpoint is gone with it. Its socket file is removed, a
+    /// connection to the old path is refused, and the broker no longer lists it, so a process the node did not start (a tool's own
+    /// session host left running) cannot speak as the agent again: only the node's own `register`, at a start or a resume, opens an
+    /// endpoint. While it runs, ADR-0158 serves only the agent's own processes on it.
+    #[test]
+    fn a_stopped_agents_endpoint_is_gone_and_no_connection_brings_it_back() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let info = |id: &str| AgentInfo {
+            id: AgentId::new(id),
+            kind: "fixture".into(),
+            node: "n".into(),
+            project: "p".into(),
+            label: id.into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        };
+        let (id, other) = (AgentId::new("a1"), AgentId::new("a2"));
+        let sock = server.register(info("a1")).unwrap();
+        server.register(info("a2")).unwrap();
+        let message = |body: &str| {
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "send_message", "arguments": {"to": "a2", "body": body}}})
+            .to_string()
+        };
+        // The messages a1 sent that reached a2 (a2 also gets a `presence` notice when a1 leaves).
+        let delivered = || {
+            server
+                .mesh()
+                .lock()
+                .unwrap()
+                .inbox(&other, None, 100)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.kind == "message")
+                .map(|m| m.body)
+                .collect::<Vec<_>>()
+        };
+        // A connection made before the stop (a `mesh stdio` helper keeps one for its whole session) is served until then.
+        let mut held = Wire::open(&sock);
+        held.initialize("2025-06-18");
+        held.send(&message("before"));
+        assert!(held.answer()["result"].is_object());
+        assert_eq!(delivered(), ["before"]);
+        server.unregister_because(&id, "stopped");
+        assert!(!server.is_registered(&id));
+        assert!(
+            server.mesh().lock().unwrap().agent_info(&id).is_none(),
+            "the broker still lists the stopped agent"
+        );
+        assert!(
+            !sock.exists(),
+            "the stopped agent's socket file is still there"
+        );
+        // The held connection was ended with the endpoint (its threads are joined): what it writes now is not answered and delivers
+        // nothing. The write itself may already fail on the closed connection.
+        let _ = held
+            .w
+            .write_all(format!("{}\n", message("after")).as_bytes());
+        let _ = held.w.flush();
+        assert_eq!(
+            held.next(Duration::from_secs(2)),
+            None,
+            "a connection held across the stop was still answered"
+        );
+        assert_eq!(
+            delivered(),
+            ["before"],
+            "a message written after the stop was delivered"
+        );
+        // A new connection to the old path fails. This only shows the file stays absent (it cannot come back by itself); only the
+        // node's own `register` opens an endpoint again.
+        assert!(
+            agora_platform::local_connect(&sock).is_err(),
+            "a connection reached the stopped agent's endpoint"
+        );
+        assert!(!server.is_registered(&id));
+        server.unregister(&other);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// #1093: an agent that joins again right after it left (a stop, then a resume) gets its endpoint even while the lock of the one
     /// it left is still held for a moment. A process the node starts in that moment (another agent, a `git` call) holds a copy of
     /// every open descriptor from its fork until it runs its program, the lock's too; here a second holder of the lock stands in for
