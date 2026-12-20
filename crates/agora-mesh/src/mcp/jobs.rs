@@ -5,15 +5,24 @@ use serde_json::{json, Value};
 
 pub const NAMES: [&str; 4] = ["job_submit", "job_status", "job_wait", "job_cancel"];
 pub const WAIT_MAX_S: u64 = 1800;
-const TIMEOUT_MAX_S: u32 = 7200;
-const MAX_ARGV: usize = 64;
-const MAX_NOTE: usize = 200;
-const MAX_ARG: usize = 32 * 1024;
-const MAX_FIELDS: usize = 64;
-const MAX_KEY: usize = 128;
-const MAX_VALUE: usize = 4096;
-const MAX_CWD: usize = 4096;
-const MAX_BYTES: usize = 128 * 1024;
+/// Maximum execution time in seconds for a submitted job.
+pub const TIMEOUT_MAX_S: u32 = 7200;
+/// Maximum number of arguments, including the executable.
+pub const MAX_ARGV: usize = 64;
+/// Maximum UTF-8 bytes in the visible job note.
+pub const MAX_NOTE: usize = 200;
+/// Maximum UTF-8 bytes in any one argument.
+pub const MAX_ARG: usize = 32 * 1024;
+/// Maximum number of environment entries supplied by the caller.
+pub const MAX_FIELDS: usize = 64;
+/// Maximum bytes in an environment variable name.
+pub const MAX_KEY: usize = 128;
+/// Maximum UTF-8 bytes in an environment variable value.
+pub const MAX_VALUE: usize = 4096;
+/// Maximum UTF-8 bytes in the working directory path.
+pub const MAX_CWD: usize = 4096;
+/// Maximum combined UTF-8 bytes in arguments, environment names and values.
+pub const MAX_BYTES: usize = 128 * 1024;
 
 pub(super) fn tools() -> [Value; 4] {
     let id = json!({"type":"string","pattern":"^[0-9a-f]{32}$","description":"The job_id returned by job_submit"});
