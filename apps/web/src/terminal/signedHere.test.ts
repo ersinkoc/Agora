@@ -18,9 +18,9 @@ describe('what this device signed (t-5452)', () => {
     expect(await signRecorded('n1', async () => signed, NOW, s)).toBe(signed);
     expect(signedHere(listed, s)).toBe(true);
     // As the machine lists it: the typing class spelled out (ADR-0041 Amendment A), in any order.
-    expect(signedHere({ ...listed, commands: ['task.dispatch', 'terminal.input', 'agent.prompt'] }, s)).toBe(true);
+    expect(signedHere({ ...listed, commands: ['task.dispatch', 'terminal.input', 'agent.attach', 'agent.prompt'] }, s)).toBe(true);
     // What is signed again is what this device signed, never the listed spelling (agent-205's F1).
-    expect(signedAs({ ...listed, commands: ['task.dispatch', 'terminal.input', 'agent.prompt'] }, s)).toEqual(['terminal.input']);
+    expect(signedAs({ ...listed, commands: ['task.dispatch', 'terminal.input', 'agent.attach', 'agent.prompt'] }, s)).toEqual(['terminal.input']);
     expect(signedAs({ ...listed, machine: 'n2' }, s)).toBeUndefined();
     expect(signedHere({ ...listed, machine: 'n2' }, s)).toBe(false);
     expect(signedHere({ ...listed, signer: 'web-other' }, s)).toBe(false);
@@ -28,7 +28,7 @@ describe('what this device signed (t-5452)', () => {
     expect(signedHere({ ...listed, scope: 'node' }, s)).toBe(false);
     expect(signedHere({ ...listed, scope: 'project:p-9' }, s)).toBe(false);
     expect(signedHere({ ...listed, commands: ['terminal.input', 'agent.prompt'] }, s)).toBe(false);
-    expect(signedHere({ ...listed, commands: ['terminal.input', 'agent.prompt', 'task.dispatch', 'files.write'] }, s)).toBe(false);
+    expect(signedHere({ ...listed, commands: ['terminal.input', 'agent.prompt', 'task.dispatch', 'agent.attach', 'files.write'] }, s)).toBe(false);
     expect(signedHere({ ...listed, commands: ['terminal.*'] }, s)).toBe(false);
     expect(signedHere({ ...listed, commands: [] }, s)).toBe(false);
     expect(signedHere({ ...listed, expiresAtMs: listed.expiresAtMs + 1 }, s)).toBe(false);

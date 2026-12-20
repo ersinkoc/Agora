@@ -188,11 +188,11 @@ describe('the typing grants a machine lost while it was away (t-3818, ADR-0041 A
     expect(ownLost([{ machine: 'n1', lost: [mine] }], new Set(['web-me']), () => undefined)).toBeUndefined();
     // agent-205's F1: the card signs again the commands this device signed, not the ones the machine lists (the typing class spelled
     // out, `agent.prompt` among it, which signed by name would also reach chat agents).
-    const listedWide = { ...mine, commands: ['terminal.input', 'agent.prompt', 'task.dispatch'] };
+    const listedWide = { ...mine, commands: ['terminal.input', 'agent.prompt', 'task.dispatch', 'agent.attach'] };
     expect(ownLost([{ machine: 'n1', lost: [listedWide] }], new Set(['web-me']), () => ['terminal.input'])).toEqual({ machine: 'n1', lost: [{ ...listedWide, commands: ['terminal.input'] }] });
     // Once given again, the machine lists it spelled out: not still lost, so not signed twice.
     const narrow = { ...listedWide, commands: ['terminal.input'] };
-    expect(stillLost(narrow, [g('n9', 'project:p-9', ['terminal.input', 'agent.prompt', 'task.dispatch'], 60)])).toBe(false);
+    expect(stillLost(narrow, [g('n9', 'project:p-9', ['terminal.input', 'agent.prompt', 'task.dispatch', 'agent.attach'], 60)])).toBe(false);
     expect(stillLost(narrow, [g('n9', 'project:p-9', ['terminal.input', 'agent.prompt'], 60)])).toBe(true);
   });
 
@@ -274,9 +274,9 @@ describe('the typing grants a machine lost while it was away (t-3818, ADR-0041 A
 
 describe('the commands a machine lists a grant with (t-5452)', () => {
   it('spells out the typing class as the node does (SignedCommands::shown), and nothing for a grant without typing', () => {
-    expect(shownCommands(['terminal.input'])).toEqual(['terminal.input', 'agent.prompt', 'task.dispatch']);
-    expect(shownCommands(['agent.prompt', 'terminal.input'])).toEqual(['agent.prompt', 'terminal.input', 'task.dispatch']);
-    expect(shownCommands(['terminal.*'])).toEqual(['terminal.*', 'agent.prompt', 'task.dispatch']);
+    expect(shownCommands(['terminal.input'])).toEqual(['terminal.input', 'agent.prompt', 'task.dispatch', 'agent.attach']);
+    expect(shownCommands(['agent.prompt', 'terminal.input'])).toEqual(['agent.prompt', 'terminal.input', 'task.dispatch', 'agent.attach']);
+    expect(shownCommands(['terminal.*'])).toEqual(['terminal.*', 'agent.prompt', 'task.dispatch', 'agent.attach']);
     expect(shownCommands(['files.write'])).toEqual(['files.write']);
     expect(shownCommands([])).toEqual([]);
   });
@@ -290,7 +290,8 @@ describe('the commands a machine lists a grant with (t-5452)', () => {
       expect(at, head).toBeGreaterThanOrEqual(0);
       return rust.slice(at, rust.indexOf('\n}\n', rust.indexOf('{', at)) + 2).replace(/\s+/g, ' ');
     };
-    expect(rust).toContain('pub const TERMINAL_INPUT: [&str; 3] = ["terminal.input", "agent.prompt", "task.dispatch"];');
+    // ADR-0199 (t-11700): `agent.attach` joined the class.
+    expect(rust).toContain('pub const TERMINAL_INPUT: [&str; 4] = [\n    "terminal.input",\n    "agent.prompt",\n    "task.dispatch",\n    "agent.attach",\n];');
     expect(fn('pub(crate) fn matches(pattern: &str, name: &str) -> bool {')).toBe(
       'pub(crate) fn matches(pattern: &str, name: &str) -> bool { match pattern.strip_suffix(\'*\') { Some(prefix) => name.starts_with(prefix), None => pattern == name, } }');
     expect(fn('fn covers(pattern: &str, name: &str, typing: bool) -> bool {')).toBe(

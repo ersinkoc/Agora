@@ -2,7 +2,7 @@
 // (GrantList), for the chip in the agent's pane ("You can type · 52 min", End). A grant serves every window of the owner, not only the
 // one that signed it, so any live grant whose reach covers the agent counts. It mirrors the node's check (crates/agora-node/src/grants.rs
 // `gate`): a command pattern covering typing (any of the typing class: `terminal.input`, `agent.prompt`, `task.dispatch`, ADR-0041
-// Amendment A), a scope of this agent, its project or the whole machine, and an end still ahead.
+// Amendment A, and `agent.attach`, ADR-0199: an image sent to an agent is a file written for it), a scope of this agent, its project or the whole machine, and an end still ahead.
 // (`projectIds.ts` imports this file's spelling fold and this file its move table: each uses the other only when called.)
 import { foldProjectId as foldMovedProjectId } from '../net/projectIds';
 
@@ -30,7 +30,7 @@ export interface TypingGrant {
   signer: string;
 }
 
-const TYPING_CLASS = ['terminal.input', 'agent.prompt', 'task.dispatch'];
+const TYPING_CLASS = ['terminal.input', 'agent.prompt', 'task.dispatch', 'agent.attach'];
 
 /** The commands a grant signed with `signed` is listed with (crates/agora-node/src/grants.rs `SignedCommands::shown`, ADR-0041
  *  Amendment A): its own, then, when one of them covers typing, each member of the typing class none of them names. */

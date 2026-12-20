@@ -184,7 +184,7 @@ describe('Extend, offered in a grant\'s last minutes (t-3816, ADR-0041 Amendment
 
   it('never re-signs a grant the hub lists under one of the person\'s devices that this device did not sign itself, exactly so (t-5452)', async () => {
     // agora-ac's N1: a compromised hub could list a typing grant of a whole machine under the person's device id; one press would sign it.
-    const forged = { grantId: 'gx', scope: 'node', commands: ['terminal.input', 'agent.prompt', 'task.dispatch'], expiresAtMs: NOW + 3 * 60_000, signerDeviceId: 'phone' };
+    const forged = { grantId: 'gx', scope: 'node', commands: ['terminal.input', 'agent.prompt', 'task.dispatch', 'agent.attach'], expiresAtMs: NOW + 3 * 60_000, signerDeviceId: 'phone' };
     const o = await owner([forged], false);
     show({ list: (x) => o.reads.list(x), end: o.end, mine: MINE }, undefined, o.give);
     await flush();
