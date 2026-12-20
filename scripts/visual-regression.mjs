@@ -8,8 +8,10 @@
 //   node scripts/visual-regression-docker.mjs            # compare, exit 1 on a difference
 //   node scripts/visual-regression-docker.mjs --update   # rewrite the baselines
 //
-// Differences are written to apps/web/visual/diff/ (ignored by git). Run directly (PW_DIR=<dir with node_modules/playwright-core>), it
-// uses this machine's fonts and Chromium, which differ from the container's anywhere but by chance.
+// Differences are written to apps/web/visual/diff/ (ignored by git), and so is each screen's page as HTML: `<name>.html` from the last run
+// that matched, `<name>.actual.html` beside a difference, so a screen that fails now and then names what moved (follow-ups.md). Run
+// directly (PW_DIR=<dir with node_modules/playwright-core>), it uses this machine's fonts and Chromium, which differ from the container's
+// anywhere but by chance.
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -189,6 +191,8 @@ for (const p of pages) {
       if (p.frameReady) await page.frameLocator(p.ready).locator(p.frameReady).waitFor();
       if (p.act) await p.act(page);
       await settle(page);
+      // The page as it was drawn, for a difference that comes and goes: compared with the last matching run's, it says what moved.
+      const html = await page.content();
       const shot = await capture(page, cdp);
       await ctx.close();
       const file = join(visual, `${name}.png`);
@@ -202,6 +206,7 @@ for (const p of pages) {
       if (a.width !== b.width || a.height !== b.height) {
         console.log(`FAIL ${name}: size ${a.width}x${a.height} became ${b.width}x${b.height}`);
         writeFileSync(join(visual, 'diff', `${name}.actual.png`), shot);
+        writeFileSync(join(visual, 'diff', `${name}.actual.html`), html);
         failed++;
         continue;
       }
@@ -215,9 +220,11 @@ for (const p of pages) {
         console.log(`FAIL ${name}: ${n} pixels differ (${(share * 100).toFixed(2)}%, allowed ${(tolerance * 100).toFixed(2)}%)`);
         writeFileSync(join(visual, 'diff', `${name}.diff.png`), PNG.sync.write(diff));
         writeFileSync(join(visual, 'diff', `${name}.actual.png`), shot);
+        writeFileSync(join(visual, 'diff', `${name}.actual.html`), html);
         failed++;
       } else {
         console.log(`ok   ${name} (${n} pixels differ)`);
+        writeFileSync(join(visual, 'diff', `${name}.html`), html);
       }
     }
   }
