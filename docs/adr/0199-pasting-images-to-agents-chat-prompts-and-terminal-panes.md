@@ -216,3 +216,75 @@ attachments, and a check that the published `ChatEntry` fixture re-encodes byte-
 (2) Node: fill the field as item 4 says (a test that a failed prompt's entry, if kept, names no ids and that the retry carries them), keep it in
 the transcript file and bound it on reading (a test for each bound of item 5), the threat-model row, a node test with the fake ACP agent.
 (3) Window: the bubble's thumbnails from the composer's copies and the placeholder elsewhere (words in `locales/`); e2e on the fake agent, Docker visual in both themes, `reachable.json`.
+
+## Amendment B: a chat message of images with no words (proposed, 2026-12-20)
+
+Status: Proposed (agent-272, from the follow-up "A chat message of images with no words cannot be sent", agent-224's card after 0.3.89). It
+changes what a published field promises, so it waits for the maintainer's schema answer; nothing of it is built.
+
+**The gap.** A person who pastes a screenshot and has nothing to add cannot send it: the composer's Send waits for words (Amendment A, item 2).
+The person types a word they did not need ("see", ".") so that the agent gets the image.
+
+**What is in the way today (read on `88fb05eca`).**
+
+1. *The node takes it already.* `AgentPrompt` with `attachment_ids` and empty `text` passes the node's prompt path
+   (`control/execute/images.rs`: nothing refuses empty text) and the person's entry is a `CHAT_ROLE_USER` text entry with empty `text`
+   (`ChatBoard::push_user`), later replaced with its `attachments` (Amendment A, item 4). The ACP bridge always sends a text block first
+   (`acp/node.rs`: `{"type":"text","text":""}`, then the image blocks).
+2. *A published promise says it never happens.* `ChatEntry.attachments` (22) says "The text is never empty because of it (a prompt with images
+   still has words)"; `AgentPrompt.attachment_ids` (3) says the images are "sent with the text". A client may rely on that.
+3. *Out-of-date clients draw it as an empty message.* An older web window draws a user entry with empty text as an empty bubble with a Copy
+   that copies nothing (`UserText`); the TUI draws "You:" and nothing. An unknown `ChatKind` is no way out: the web maps it to `text`
+   (`KINDS[e.kind] ?? 'text'`) and the TUI to its plain text, so a new kind is the same empty message there and costs an enum value.
+4. *Nobody between can filter it.* The hub relays a conversation's frames without decoding them (ADR-0038), so it cannot hold such an entry
+   back from a window that would draw it empty; the node does not know which clients read a conversation.
+
+**The change (proposed).**
+
+1. **A capability, offered by the node: `chat.images_only.v1`.** "This node takes an `AgentPrompt` with images and no text, and its person's
+   entry for it has empty `text` and its `attachments`." A window lets Send go with one image or more and no words only for an agent whose node
+   offers it (and `agent.attach.v1`); for any other agent Send waits for words, as today. Published to windows like the other node
+   capabilities (`agora-protocol::handshake`, the hub's list).
+2. **The promise changes, the shape does not.** No new field, no new message. The comments on `ChatEntry.attachments` and
+   `AgentPrompt.attachment_ids` say: with `chat.images_only.v1`, a person's text entry may have empty `text` when it carries `attachments`
+   (and only then); a prompt may name images with no text. `docs/specs/protocol.md` the same. This is the schema question below.
+3. **The node.** Refuses an `AgentPrompt` with empty text and no images as `invalid` (today nothing in the prompt path refuses one; the
+   composer never sends one). For a chat agent the ACP bridge leaves the text block out when the text is empty, so the agent gets the image blocks
+   alone (ACP's `prompt` is a list of content blocks, and an image block is one); an agent without `promptCapabilities.image` gets the quoted
+   paths as its text (decision 4, unchanged). A terminal agent gets the quoted paths typed, as a pane paste does. The bounds are decision 2's.
+4. **The window.** Send is enabled by an image alone on such a node. The bubble draws the images and no empty line of words under them, and no
+   Copy (there are no words to copy); the queued form the same. Other windows draw the tiles of Amendment A, item 3.
+5. **The TUI** (same release): a person's entry with no words and `attachments` reads "You: 2 images (PNG · 240 KB, JPEG · 1.1 MB)" from
+   `locales/`, so the TUI that ships with the node never shows an empty line.
+
+**What an out-of-date client shows.** A web window is served by the hub, so after the update and a reload it is the new one; the desktop app
+says "Agora was updated. Reload to continue." Until then (a tab left open across the update, an older TUI or desktop app talking to a newer node), such a
+message is an empty bubble or "You:" with nothing. Nothing is lost: the agent got the images, and its answer follows. We take that, since no
+part of the path can hide the entry from an older client (item 4 above).
+
+**Alternatives considered.**
+
+- *The node puts a marker in `text`* (an image symbol, so an older client shows something). Rejected: it is user-facing text made in Rust, it
+  would reach the agent as words the person did not type unless the entry and the prompt diverge, and a newer client would need a new field to
+  know the text is not the person's.
+- *A new `ChatKind` for an images-only message.* Rejected: older clients draw an unknown kind as text, so it fixes nothing for them (item 3).
+- *The window sends a word for the person* (a translated "image"). Rejected: the agent would read words the person did not write.
+- *Keep it as it is.* The cost is a typed filler word per screenshot.
+
+**Threat model.** Nothing new: the same command, grant, bounds and untrusted-image rows as decision 2 and Amendment A. An empty prompt with no
+images is refused rather than typed (a small tightening).
+
+**Measurement the build owes.** Whether each ACP agent kind takes a prompt of image blocks only can be measured only in a session; this machine
+starts no real agent session, so the build tests it with `agora-fake-agent` (a flag that reports the blocks it got) and records per kind, from
+the agents' own documentation or a person's run, whether an image-only prompt is taken. A kind that refuses one answers with the agent's
+error, which the node already shows as a notice (`adapter.turn_failed`); the images were given and consumed (decision 1), so the person pastes
+them again with words.
+
+**Question for the maintainer.** May a person's chat message be images with no words, with the node capability `chat.images_only.v1` and the
+changed promise on `ChatEntry.attachments` and `AgentPrompt.attachment_ids` (no new field), knowing that an out-of-date window or TUI shows
+such a message as an empty one until it is updated? Recommendation: **yes**.
+
+**Build order (if yes).** (1) Protocol: the capability constant, the two comments, `docs/specs/protocol.md`, the hub's capability list and
+its test; agent-249 reads it. (2) Node: the empty-prompt refusal, the bridge's text block left out when empty, the fake agent's report flag
+and a node test of an image-only prompt end to end, the capability offered. (3) Window and TUI: Send on an image alone, the bubble without the
+empty line and Copy, the TUI's line (en and tr), e2e-image-paste on the fake agent, Docker visual in both themes, a `reachable.json` row.
