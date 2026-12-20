@@ -53,8 +53,6 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// slice 2's `usage.quota_view.v1` with t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
-    // ADR-0088 Amendment B (t-11655): named by its schema step; the node step offers it and the hub step agrees.
-    agora_protocol::handshake::PREVIEW_SUGGEST_GONE_V1,
     // ADR-0197 (t-11275): named by its schema step; a node offers them from the measurement's and the runner's node steps, the hub
     // agrees from their hub steps.
     agora_protocol::handshake::JOB_V1,
@@ -109,6 +107,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0196 (D2, t-11594): the hub relays `BrowserSeen` and `BrowserGone` of an agent to its owner and the person who started it, and
     // the owner's `BrowserClose` to a node that offers it (one that can read a process's arguments).
     agora_protocol::handshake::BROWSER_SEEN_V1,
+    // ADR-0088 Amendment B (t-11655, the hub step): the hub relays a node's `PreviewSuggestionGone` (Event 148) to the owner and the
+    // person who started the agent, as it relays `PreviewSuggested`; a node's event reaches it with its body only on a link that agreed.
+    agora_protocol::handshake::PREVIEW_SUGGEST_GONE_V1,
     // ADR-0170 (t-5861 step 3): the owner's start grants (`StartGrantSet`, `StartGrantEnd`, `StartedAgentsStop`) go to a node that keeps
     // them, from the unscoped owner only; a member's grant list never shows them; a carried start names its asker's project as the hub
     // knows it.
@@ -5410,6 +5411,16 @@ mod tests {
                 "the hub does not agree on {c}"
             );
         }
+    }
+
+    /// ADR-0088 Amendment B (t-11655): the hub agrees on a node's withdrawn suggestion from its hub step on; a node offers it from its
+    /// node step, so it is no longer held on both sides.
+    #[test]
+    fn the_hub_agrees_on_a_withdrawn_suggestion() {
+        let c = agora_protocol::handshake::PREVIEW_SUGGEST_GONE_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!NOT_YET_ON_THE_HUB.contains(&c));
     }
 
     /// ADR-0169 Amendment D (t-11088 b3c): the hub agrees on several flows a project from its window step on; a node offers it from

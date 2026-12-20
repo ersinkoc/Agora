@@ -1859,8 +1859,8 @@ either as "previews are not available here" and never assumes an open worked fro
 - **`PreviewSuggestionGone`** (`Event` 148, capability `preview.suggest_gone.v1`: `agent_id`, `port`; ADR-0088 Amendment B, t-11655): the node
   withdraws a suggestion it made itself when the port stopped listening (once; never for one an agent raised with `preview_suggest`). A
   window removes the card for that machine and port; one that is not known changes nothing. The hub relays it where it relays
-  `PreviewSuggested`: to the owner and to the person who started that agent. Named in the schema step; offered by neither side until the
-  node and hub steps.
+  `PreviewSuggested`: to the owner and to the person who started that agent. The node offers the capability and the hub agrees it; a
+  hub that did not agree gets the event without its body (`gated_events`), so an older hub never refuses it.
 - **Events** (`Event` fields): `PreviewSuggested` (80: `agent_id`, `port`, `note`) is a fact "my app is on port N". It is shown as a
   card with an Open button and is never an open and never carries authority; the note is untrusted text. `PreviewChanged` (81: a
   `PreviewForward`) is written when a forward opens or ends, for the indicator and the audit trail (the port, never the content).

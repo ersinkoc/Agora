@@ -4409,6 +4409,40 @@ mod preview_suggestion_tests {
         assert!(!commands::preview_visible(&hub, &e, false, "eda"));
     }
 
+    /// ADR-0088 Amendment B: the withdrawal of a suggestion goes exactly where the suggestion went.
+    #[test]
+    fn a_withdrawn_suggestion_goes_where_the_suggestion_went() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let gone = |node: &str, agent: &str| v1::Event {
+            producer_id: node.into(),
+            seq: 2,
+            at_ms: 2,
+            body: Some(v1::event::Body::PreviewSuggestionGone(
+                v1::PreviewSuggestionGone {
+                    agent_id: agent.into(),
+                    port: 5173,
+                },
+            )),
+        };
+        let e = gone("n", "agent-7");
+        assert!(commands::preview_visible(&hub, &e, true, "owner"));
+        assert!(!commands::preview_visible(&hub, &e, false, "eda"));
+        hub.note_starter("n", "agent-7", "eda");
+        for (event, user, owner, want) in [
+            (&e, "eda", false, true),
+            (&e, "ali", false, false),
+            (&gone("m", "agent-7"), "eda", false, false),
+            (&gone("n", ""), "eda", false, false),
+            (&gone("n", ""), "owner", true, true),
+        ] {
+            assert_eq!(
+                commands::preview_visible(&hub, event, owner, user),
+                want,
+                "{event:?} for {user}"
+            );
+        }
+    }
+
     /// A node can give a forgotten agent's id again: the starter goes with the agent, and all of a forgotten machine's with it.
     #[test]
     fn a_forgotten_agent_or_machine_forgets_its_starters() {

@@ -362,7 +362,7 @@ pub const BROWSER_SEEN_V1: &str = "browser.seen.v1";
 
 /// ADR-0088 Amendment B (t-11655): this node withdraws a suggestion it made (`Event.preview_suggestion_gone`) when the port stopped
 /// listening. A window removes the card only for a machine that says it; one that does not keeps the card until its agent ends or the
-/// person dismisses it. Named in the schema step; offered by neither side until the node and hub steps.
+/// person dismisses it. Named in the schema step; offered by the node and agreed by the hub since their steps.
 pub const PREVIEW_SUGGEST_GONE_V1: &str = "preview.suggest_gone.v1";
 
 /// ADR-0197: this node measures each of its running agents (`AgentResources` events, `AgentSnapshot.resources`). A window shows an agent's
