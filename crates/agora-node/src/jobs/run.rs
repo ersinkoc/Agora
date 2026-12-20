@@ -518,6 +518,7 @@ mod tests {
         }
     }
 
+    // Tests that execute this script require Unix. The checkout refusal test returns before spawn.
     fn job(script: &str) -> Job {
         Job {
             argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
@@ -542,6 +543,7 @@ mod tests {
         s.to_owned()
     }
 
+    #[cfg(unix)]
     fn log_in(dir: &Path) -> (PathBuf, std::fs::File) {
         log_n(dir, 0xab)
     }
@@ -554,6 +556,7 @@ mod tests {
 
     /// A job runs its words in its folder with the variables it is given and the worktree's target folder, at the lowest priority; its
     /// output is its log and its tail.
+    #[cfg(unix)]
     #[test]
     fn a_job_runs_its_words_with_its_target_folder_at_the_lowest_priority() {
         let (_d, root) = checkout();
@@ -628,6 +631,7 @@ mod tests {
     }
 
     /// Whether this machine gives jobs scopes, once its check has answered (it runs off the first caller's thread).
+    #[cfg(unix)]
     fn scopes_here() -> bool {
         agora_platform::prepare_own_scopes();
         let until = std::time::Instant::now() + Duration::from_secs(10);
@@ -646,6 +650,7 @@ mod tests {
     }
 
     /// The processes whose command line holds `mark`.
+    #[cfg(unix)]
     fn left_with(mark: &str) -> String {
         let out = std::process::Command::new("pgrep")
             .args(["-f", mark])
@@ -656,6 +661,7 @@ mod tests {
 
     /// Past its time limit a job is ended with what it started, helpers that left its group included where it has a scope; a cancel
     /// does the same.
+    #[cfg(unix)]
     #[test]
     fn a_job_past_its_limit_or_cancelled_leaves_nothing() {
         let scoped = scopes_here();
@@ -696,6 +702,7 @@ mod tests {
     }
 
     /// This process's resident memory, in KiB.
+    #[cfg(unix)]
     fn rss_kib() -> u64 {
         std::fs::read_to_string("/proc/self/status")
             .ok()
@@ -710,6 +717,7 @@ mod tests {
     /// A job that writes as fast as it can is still ended at its time limit and by a cancel, at once, and what waits of its output
     /// stays bounded. End to end only: on a fast machine it passes with an unbounded drain too (the loop keeps up), so the bound itself
     /// is pinned by `one_turn_takes_a_bounded_share_and_the_queue_never_grows` below.
+    #[cfg(unix)]
     #[test]
     fn a_flooding_job_is_still_ended_on_time() {
         let (_d, root) = checkout();
@@ -744,6 +752,7 @@ mod tests {
 
     /// A job one of whose children the cap ended is told as ended at its memory cap, even when the job itself then exits with a code
     /// of its own (a build whose compiler was ended); a job that fails far under its cap is its exit, at once.
+    #[cfg(unix)]
     #[test]
     fn a_child_ended_at_the_cap_is_told_and_a_plain_failure_is_not() {
         if !scopes_here() {
@@ -783,6 +792,7 @@ mod tests {
     }
 
     /// A job that ended by itself leaves nothing in its scope: a helper that left its process group is ended with it, and counted.
+    #[cfg(unix)]
     #[test]
     fn a_job_that_ends_by_itself_leaves_no_helper() {
         if !scopes_here() {
@@ -837,6 +847,7 @@ mod tests {
     }
 
     /// A secret is replaced before the tail is cut, also one that straddles the cut; the tail is at most 4 KiB.
+    #[cfg(unix)]
     #[test]
     fn a_secret_across_the_tails_edge_is_never_half_shown() {
         let (_d, root) = checkout();
@@ -851,7 +862,8 @@ mod tests {
             &redact,
             &AtomicBool::new(false),
         );
-        assert!(out.tail.len() <= 4096, "{}", out.tail.len());
+        assert_eq!(out.ended, Ended::Exit(0));
+        assert_eq!(out.tail.len(), 4096);
         assert!(
             !out.tail.contains("SECRET") && !out.tail.contains("VALUE"),
             "{}",
@@ -977,6 +989,7 @@ mod tests {
 
     /// Where the system offers scopes: a job gets its cap, read back, and one that goes over it is told as ended at its memory cap,
     /// with its figures.
+    #[cfg(unix)]
     #[test]
     fn a_job_over_its_cap_ends_at_its_memory_cap() {
         if !scopes_here() {
