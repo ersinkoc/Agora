@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { collectPageErrors, root, startStack } from './browser-harness.mjs';
+import { meshRelay } from './mesh-relay.mjs';
 import { goPlace } from './e2e-frame.mjs';
 
 const list = JSON.parse(readFileSync(join(root, 'scripts/reachable.json'), 'utf8'));
@@ -19,7 +20,7 @@ try {
   // A terminal agent whose kind takes images (ADR-0199): the phone's Send an image is reached on its screen. And a chat agent whose kind
   // says `acp` (the fake ACP agent beside the agora the harness runs): its composer's Add images is reached on its screen (step 2b).
   const fake = join(dirname(process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
-  stack = await startStack({ groupBy: 'project', manifests: {
+  stack = await startStack({ groupBy: 'project', meshRelay: true, manifests: {
     'pasting.toml': 'kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[paste]\nimage = "path"\n',
     'imaging.toml': `kind = "imaging-agent"\ndisplay_name = "Imaging agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n[paste]\nimage = "acp"\n`,
   } });
@@ -28,7 +29,14 @@ try {
   page.setDefaultTimeout(8000);
   // Something in every list: an agent in a project (a board, a change, a workspace) and a plain shell.
   run(['agent', 'start', 'fake-adapter', '--cwd', proj]);
-  run(['agent', 'start', 'shell', '--cwd', proj]);
+  const shellId = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
+  // One open task on the project's board, so what only shows with a task to give (an agent card's Give a task) can be reached.
+  if (shellId) {
+    const client = await meshRelay(stack.bin, stack.home, shellId, 'reachable-seed');
+    const made = await client.tool('task_create', { title: 'Write the release notes' });
+    if (made.error || made.rpcError) throw new Error('seed task: ' + JSON.stringify(made));
+    client.close();
+  }
   run(['agent', 'start', 'pasting-agent', '--cwd', proj]);
   // Last, so the agents above keep their numbers (agent-1, agent-3).
   run(['agent', 'start', 'imaging-agent', '--cwd', proj]);

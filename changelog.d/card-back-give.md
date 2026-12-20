@@ -1,0 +1,1 @@
+- The back of an agent card has a Give a task menu: pick one of its project's open tasks and the usual Give dialog opens, ready to send it to that agent.

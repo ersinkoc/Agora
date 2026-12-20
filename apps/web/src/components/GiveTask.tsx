@@ -47,6 +47,8 @@ export interface GiveApi {
   transferNodes?: ReadonlySet<string>;
   machines: readonly { id: string; name: string }[];
   send: (agent: AgentTileModel, task: GiveTask) => Promise<GiveResult>;
+  /** The open tasks this agent could be given now (its card's back offers them). */
+  tasksFor?: (agent: AgentTileModel) => GiveTask[];
   /** Starting a new agent for the task (a window that can start agents). */
   start?: StartForTask;
 }
@@ -243,7 +245,9 @@ function useAgentsInstalled(starter: StartForTask | undefined, projectId: string
 /** The dialog for one task: pick an agent of the task's project, confirm, send. */
 export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: GiveApi; onClose: () => void }) {
   useGiveSupport();
-  const [step, setStep] = useState<Step>({ at: 'pick' });
+  // A task given from an agent's card starts at the confirmation for that agent (Back goes to the picker, as ever).
+  const first = (): Step => (task.agentId ? { at: 'confirm', agentId: task.agentId } : { at: 'pick' });
+  const [step, setStep] = useState<Step>(first);
   const all = giveCandidates(give.agents, task.projectId, give.online, task.writer).filter(({ agent }) => !task.replacement || canReplaceOn(give, agent, task.replacement.ownerId));
   // ADR-0123: one provider or one model at a time, once the agents that could take it run on more than one. A helper shown without the
   // agent that started it is not indented under nothing.
@@ -253,9 +257,9 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
   useEffect(() => {
     taskGen.current++;
     sendBusy.current = false;
-    setStep({ at: 'pick' });
+    setStep(first());
     setPick(undefined);
-  }, [task.projectId, task.taskId, task.writer, task.replacement]);
+  }, [task.projectId, task.taskId, task.writer, task.replacement, task.agentId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { taskGen.current++; sendBusy.current = false; }, []);
   const picks = modelPicks(all.map((c) => c.agent));
   const candidates = pick ? all.filter((c) => matchesModelPick(c.agent, pick)).map((c) => ({ ...c, depth: 0 })) : all;

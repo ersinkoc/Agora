@@ -1,8 +1,10 @@
 import { RestartClosed } from './RestartClosed';
 import { foldProjectId } from '../terminal/typingGrant';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAgentMenu, useAgentPanel } from './agentMenu';
 import { AgentBack } from './AgentBack';
+import { GiveContext } from './GiveTask';
+import { giveAsk, useGiveSupport } from '../net/give';
 import type { MenuItem } from '../layout/Menu';
 import { mergeHandlers } from '../layout/ContextMenu';
 import { t } from '../i18n';
@@ -190,6 +192,14 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     ];
     return [...own.filter(item => !item.danger), ...more, ...own.filter(item => item.danger)];
   };
+  // Give a task, from the card's back: this agent's own project's open tasks, each opening the ordinary Give dialog at its confirmation.
+  const giveApi = useContext(GiveContext);
+  useGiveSupport();
+  const giveItems = (a: AgentTileModel, place: CardPlace): MenuItem[] | undefined => {
+    if (a.closed || !giveApi?.tasksFor) return undefined;
+    const tasks = giveApi.tasksFor(a);
+    return tasks.length ? tasks.map(task => ({ label: plain(task.title, 60) || t('board-task-untitled'), run: () => { lessOf(a, place, false); giveAsk.ask(task); } })) : undefined;
+  };
   const isMore = (id: string, place: CardPlace) => more?.id === id && more.place === place;
   const lessOf = (a: AgentTileModel, place: CardPlace, focus: boolean) => {
     setMore(undefined);
@@ -306,10 +316,12 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     const machine = machineOf.get(machineKey(a));
     const { layout, titles } = viewOf(a);
     const session = titles && !watching ? sessionFor(a, machine) : undefined;
+    const gives = isMore(a.id, place) ? giveItems(a, place) : undefined;
     return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">
     {isMore(a.id, place) ? <AgentBack agent={a} id={`agent-back-${place}-${a.id}`} items={backItems(a, place, session?.action)}
       {...(a.state === 'needs-you' ? { request: visible(doing || t('state-needs-you')) } : {})}
+      {...(gives ? { give: gives } : {})}
       onLess={() => lessOf(a, place, true)} onGone={() => lessOf(a, place, false)} onDone={() => lessOf(a, place, false)} />
     : isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />

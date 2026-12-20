@@ -116,7 +116,7 @@ import { closeAsk } from './net/closeAgent';
 import { LastReplyContext, LastReplyDialog, type LastReplyAccess } from './components/LastReply';
 import { lastReplyAsk, offersLastReply } from './net/lastReply';
 import { offersTranscript, TranscriptContext } from './net/transcriptView';
-import { canStartFor, forgetGiveSupport, forgetOffline, givableTasks, giveAsk, giveTask, noteCapabilities, useGiveAsk, useGiveSupport } from './net/give';
+import { canStartFor, forgetGiveSupport, forgetOffline, givableTasks, giveAsk, giveTask, noteCapabilities, tasksForAgent, useGiveAsk, useGiveSupport } from './net/give';
 import { GiveContext, GiveDialog, type GiveApi } from './components/GiveTask';
 import { plain } from './components/boardColumns';
 import { failure, type ActionResult } from './net/refusal';
@@ -1428,13 +1428,14 @@ export function App() {
       replacementNodes: new Set(list.filter(m => m.capabilities?.includes(BOARD_HISTORY_CAPABILITY) && m.capabilities.includes('task.dispatch_ref.v1')).map(m => m.id)),
       transferNodes: new Set(list.filter(m => m.online && TRANSFER_TARGET_CAPABILITIES.every(c => m.capabilities?.includes(c))).map(m => m.id)),
       machines: list.map((m) => ({ id: m.id, name: m.name })), send: (agent, task) => giveTask(api.command, agent, task),
+      tasksFor: (agent) => tasksForAgent(boardList, agent, new Set(list.filter((m) => m.online).map((m) => m.id))),
       start: {
         projects: projectChoices(live), machines: list, trust: device ? { id: device.id, key: device.publicKeyHex } : undefined,
         askApproval: device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined,
         loadKinds, loadAccounts, inspect: inspectDirectory, list: listDirectory, launch: launchAgent,
       },
     };
-  }, [hub, api, live, changes, agents, device, mine, askApproval, loadKinds, loadAccounts, inspectDirectory, listDirectory, launchAgent]);
+  }, [hub, api, live, changes, agents, device, mine, askApproval, loadKinds, loadAccounts, inspectDirectory, listDirectory, launchAgent, boardList]);
   // Add a project to the left list (t-2306): where this window may start agents; a viewer gets none. The development page adds demo folders.
   const projectAdding = useMemo<ProjectAdding | undefined>(() => {
     if (hub && api && live && changes) return { machines: machines(live), known: projectChoices(live), inspect: inspectDirectory, list: listDirectory, ...(role === 'owner' ? { forgetFolder } : {}) };

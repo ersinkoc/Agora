@@ -6285,3 +6285,4 @@ agent-more-for = { $name } için daha fazla
 agent-less-for = { $name } için daha az
 agent-back-branch = Dal { $name }
 agent-back-tokens = { $count } token
+agent-give-task = Görev ver

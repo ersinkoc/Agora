@@ -67,6 +67,17 @@ try {
   assert.ok(await page.locator(`[data-agent-actions] button[aria-label^="Actions for"]`).count() > 0, 'the row keeps its ⋯ menu');
   console.log('ok  More opens the back of a card, one at a time, by keyboard, and gives focus back');
 
+  // An action on the back leaves focus to what it opens: Choose card design opens the design picker with focus inside it.
+  await page.locator(`[data-agent-more="${first}"]`).click();
+  await page.locator(`[data-agent-back="${first}"]`).waitFor();
+  await page.locator(`[data-agent-back="${first}"] [data-back-action]`, { hasText: 'Choose card design' }).click();
+  await page.locator('[data-row-design]').waitFor();
+  assert.ok(await page.evaluate(() => !!document.activeElement?.closest('[data-row-design]')), 'focus is inside the design picker');
+  assert.equal(await page.locator('[data-agent-back]').count(), 0, 'the back closed');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-row-design]').waitFor({ state: 'hidden' });
+  console.log('ok  an action on the back leaves focus to what it opens (the design picker)');
+
   // Reduced motion: the back shows at once.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.locator(`[data-agent-more="${first}"]`).click();

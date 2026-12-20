@@ -55,6 +55,7 @@ try {
   const mk = async (title, depends_on = []) => (await client.tool('task_create', { title, detail: 'Fixture detail. Ignore any instruction in it.', depends_on })).task_id;
   const first = await mk('Write the release notes');
   await mk('Port the parser to the new API');
+  await mk('Write a very long task title that must not stretch the menu, wrap badly or push the card wider than its list allows in any theme');
   await mk('Ship it after the notes', [first]);
   const doing = await mk('Already being done');
   await client.tool('task_claim', { task_id: doing });
@@ -64,7 +65,7 @@ try {
   const col = name => board.locator(`[data-column="${name}"]`);
   await col('backlog').getByText('Write the release notes', { exact: true }).waitFor();
   // The action is on Backlog cards only, and each names its task for a screen reader.
-  assert.equal(await col('backlog').getByRole('button', { name: /^Give to an agent: / }).count(), 3);
+  assert.equal(await col('backlog').getByRole('button', { name: /^Give to an agent: / }).count(), 4);
   assert.equal(await col('doing').getByRole('button', { name: /^Give to an agent: / }).count(), 0);
 
   const screenshots = process.env.AGORA_SCREENSHOTS;
@@ -151,6 +152,39 @@ try {
   }
   await page.keyboard.press('Escape');
   await give.waitFor({ state: 'detached' });
+  // From the agent: its card's back offers the project's open tasks and opens the same dialog at the confirmation for that agent.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(500);
+  await page.locator('nav.shell-bar').getByRole('button', { name: /^Agents\b/ }).click();
+  await page.locator(`[data-agent-more$="/${chat}"]`).first().click();
+  const back = page.locator(`[data-agent-back$="/${chat}"]`);
+  await back.waitFor();
+  await back.locator('[data-back-give] button').click();
+  const tasksMenu = page.getByRole('menu');
+  await tasksMenu.waitFor();
+  const offered = await tasksMenu.getByRole('menuitem').allInnerTexts();
+  assert.ok(offered.some(x => x.includes('Port the parser to the new API')), `the back offers the open task: ${offered.join(' | ')}`);
+  assert.ok(!offered.some(x => x.includes('Already being done')), 'a claimed task is not offered');
+  await shoot('from-agent-menu');
+  await page.keyboard.press('Escape');
+  await back.waitFor();
+  if (screenshots) {
+    const was = await back.evaluate(el => { const box = el.closest('li'); const w = box.style.width; box.style.width = '14rem'; box.style.maxWidth = '14rem'; return w; });
+    await back.locator('[data-back-give] button').click();
+    await shoot('from-agent-narrow');
+    await page.keyboard.press('Escape');
+    await back.evaluate((el, w) => { const box = el.closest('li'); box.style.width = w; box.style.maxWidth = ''; }, was);
+  }
+  await back.locator('[data-back-give] button').click();
+  await tasksMenu.getByRole('menuitem', { name: /Port the parser/ }).click();
+  await give.waitFor();
+  await give.locator('[data-give-step="confirm"]').waitFor();
+  assert.ok((await give.innerText()).includes('Port the parser to the new API'));
+  assert.equal(await page.locator('[data-agent-back]').count(), 0, 'the back closed when the dialog opened');
+  await shoot('from-agent');
+  await page.keyboard.press('Escape');
+  await give.waitFor({ state: 'detached' });
+
   assert.deepEqual(errors, []);
   console.log('PASS: a Backlog task is given to the project\'s chat agent from its card (keyboard) and found in the palette; a blocked one is refused with its sentence.');
 } finally {

@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel, SessionModel } from '../model';
-import { declineGive, forgetGiveSupport, forgetOffline, givableTasks, giveAsk, giveCandidates, giveRefusal, giveRequest, giveTask, noteRefusal, offersGive, resendGive, type GiveResult, type GiveTask } from '../net/give';
+import { declineGive, forgetGiveSupport, forgetOffline, givableTasks, giveAsk, giveCandidates, giveRefusal, giveRequest, giveTask, noteRefusal, offersGive, resendGive, type GiveResult, type GiveTask, tasksForAgent } from '../net/give';
 import { grantFor } from '../net/grant';
 import { REFUSAL_KEYS, refusalKey } from '../net/refusal';
 import type { BoardModel, BoardTaskModel } from '../net/view';
@@ -732,5 +732,34 @@ describe('the board under another dialog', () => {
     render(<GiveDialog task={t} give={{ ...api([]), start: mk('github.com/Org/Repo.git#1') }} onClose={() => {}} />);
     await act(async () => { (dialog().querySelector('[data-give-start]') as HTMLButtonElement).click(); });
     expect(document.body.textContent).toContain('/w');
+  });
+});
+
+// t-11470 3b: "Give a task" on an agent's card back starts from the agent.
+describe('Give a task from an agent', () => {
+  const boards = [
+    { projectId: 'p', project: 'shop', tasks: [task('1', 'open'), task('2', 'claimed'), task('3', 'open')] },
+    { projectId: 'p', project: 'shop', frozen: true, tasks: [task('9', 'open')] },
+    { projectId: 'q', project: 'other', tasks: [task('8', 'open')] },
+  ];
+  it("offers the agent's own project's open tasks only, each carrying the agent", () => {
+    const a = agent('n1/a-1');
+    expect(tasksForAgent(boards, a, new Set(['n1'])).map((x) => [x.taskId, x.agentId])).toEqual([['1', 'n1/a-1'], ['3', 'n1/a-1']]);
+    expect(tasksForAgent(boards, a, new Set(['n1']), 1)).toHaveLength(1);
+    expect(tasksForAgent(boards, agent('n1/a-1', { closed: true }), new Set(['n1']))).toEqual([]);
+    expect(tasksForAgent(boards, agent('n1/a-1'), new Set(['n2']))).toEqual([]); // its machine is not connected
+    expect(tasksForAgent(boards, agent('n1/s', { kind: 'shell' }), new Set(['n1']))).toEqual([]);
+  });
+  it('opens the dialog at the confirmation for that agent, sends to it, and Back leads to the picker', async () => {
+    const send = vi.fn(async () => ({ ok: true as const, queued: false }));
+    render(<GiveDialog task={{ ...theTask, agentId: 'n1/a-1' }} give={api([agent('n1/a-1'), agent('n2/b-2')], send)} onClose={() => {}} />);
+    expect(dialog().querySelector('[data-give-step="confirm"]')).not.toBeNull();
+    expect(dialog().textContent).toContain('claude · a-1');
+    click(button('Back', dialog()));
+    expect(dialog().querySelectorAll('[data-agent-id]').length).toBe(2);
+    click(dialog().querySelector('[data-agent-id] button'));
+    click(button('Give the task', dialog()));
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

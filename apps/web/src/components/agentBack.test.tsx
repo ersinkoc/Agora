@@ -82,4 +82,16 @@ describe('the back of a card', () => {
     expect(buttons.map(b => b.classList.contains('col-span-2'))).toEqual([true, true, true]);
     unmount();
   });
+
+  it('offers Give a task only with tasks to give, and each task runs', () => {
+    const run = vi.fn();
+    const none = mount(<AgentBack agent={agent()} id="b" items={items(true)} onLess={vi.fn()} onGone={vi.fn()} onDone={vi.fn()} />);
+    expect(none.host.querySelector('[data-back-give]')).toBeNull();
+    none.unmount();
+    const some = mount(<AgentBack agent={agent()} id="b" items={items(true)} give={[{ label: 'Write the notes', run }]} onLess={vi.fn()} onGone={vi.fn()} onDone={vi.fn()} />);
+    const trigger = some.host.querySelector<HTMLButtonElement>('[data-back-give] button');
+    expect(trigger?.getAttribute('aria-haspopup')).toBe('menu');
+    expect(trigger?.getAttribute('aria-label')).toBe('Give a task');
+    some.unmount();
+  });
 });

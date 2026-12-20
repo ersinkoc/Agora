@@ -6718,3 +6718,4 @@ agent-more-for = More for { $name }
 agent-less-for = Less for { $name }
 agent-back-branch = Branch { $name }
 agent-back-tokens = { $count } tokens
+agent-give-task = Give a task

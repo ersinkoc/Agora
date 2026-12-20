@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { Menu } from '../layout/Menu';
 import { LimitChip } from './Quota';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -35,7 +36,7 @@ export const spans = (items: readonly Pick<MenuItem, 'label'>[]): boolean[] => {
   });
 };
 
-export function AgentBack({ agent, items, id, request, onLess, onGone, onDone }: { agent: AgentTileModel; items: readonly MenuItem[]; id: string; request?: string; onLess: () => void; onGone: () => void; onDone: () => void }) {
+export function AgentBack({ agent, items, id, request, give, onLess, onGone, onDone }: { agent: AgentTileModel; items: readonly MenuItem[]; id: string; request?: string; give?: readonly MenuItem[]; onLess: () => void; onGone: () => void; onDone: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const gone = useRef(onGone);
   gone.current = onGone;
@@ -68,6 +69,9 @@ export function AgentBack({ agent, items, id, request, onLess, onGone, onDone }:
     {!agent.closed && <LimitChip agent={agent} compact />}
     {facts.length > 0 && <ul className="ide-card-back-facts" data-back-facts>{facts.map(fact => <li key={fact}>{fact}</li>)}</ul>}
     <div className="ide-card-back-actions">{actions.map((item, i) => button(item, '', wide[i]))}</div>
+    {give && give.length > 0 && <div className="ide-card-back-give" data-back-give>
+      <Menu label={t('agent-give-task')} items={[...give]} className="ide-chip w-full justify-start gap-1" align="start"><Icon name="board" className="size-3.5" /><span className="min-w-0 truncate">{t('agent-give-task')}</span><Icon name="chevronDown" className="size-3" /></Menu>
+    </div>}
     {danger.length > 0 && <div className="ide-card-back-danger">{danger.map(item => button(item, 'text-danger', true))}</div>}
   </div>;
 }

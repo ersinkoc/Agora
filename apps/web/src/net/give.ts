@@ -10,7 +10,7 @@ import { actsFreely } from '../components/sessionChoice';
 import { sameProject } from '../terminal/typingGrant';
 
 /** The task a "Give to an agent" is about. `key` is the board's own key (`<project>/<task>`), `taskId` the id the node knows. */
-export interface GiveTask { key: string; projectId: string; taskId: string; project: string; title: string; writer?: string; replacement?: { ownerId: string; revision: NonNullable<agora.v1.TaskDispatch.$Properties['replaceClaimRevision']> } }
+export interface GiveTask { /** The agent the person chose first (from its card's back): the dialog opens at the confirmation for it. */ agentId?: string; key: string; projectId: string; taskId: string; project: string; title: string; writer?: string; replacement?: { ownerId: string; revision: NonNullable<agora.v1.TaskDispatch.$Properties['replaceClaimRevision']> } }
 
 /** What the window says once it tried: given now, given and waiting for the turn to end, or the locale key of the refusal. `grant`: the
  *  machine asked for the owner's permission first; it settles with the answer to the command that is sent again once it is allowed. */
@@ -212,6 +212,27 @@ export function givableTasks(
     for (const t of b.tasks) {
       if (t.status !== 'open') continue;
       out.push(giveTaskOf(b, t));
+      if (out.length >= max) return out;
+    }
+  }
+  return out;
+}
+
+/** The open tasks of the agent's own project that it could be given now, for its card's back: not on a frozen board, and only where it may take
+ *  one (`canTake`). Few on purpose: the card shows a menu, not a board. */
+export function tasksForAgent(
+  boards: readonly { projectId: string; project: string; writer?: { id: string }; frozen?: boolean; tasks: readonly { id: string; taskId?: string; title: string; status: string }[] }[],
+  agent: AgentTileModel,
+  online?: ReadonlySet<string>,
+  max = 12,
+): GiveTask[] {
+  const out: GiveTask[] = [];
+  for (const b of boards) {
+    const writer = b.writer?.id;
+    if (!b.projectId || b.frozen || (writer !== undefined && !offersLocalGive(writer)) || !canTake(agent, b.projectId, online, writer)) continue;
+    for (const t of b.tasks) {
+      if (t.status !== 'open') continue;
+      out.push({ ...giveTaskOf(b, t), agentId: agent.id });
       if (out.length >= max) return out;
     }
   }
