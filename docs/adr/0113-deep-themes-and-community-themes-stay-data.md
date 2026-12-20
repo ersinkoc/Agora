@@ -308,3 +308,48 @@ line, a changelog fragment, check-docs, and a visual run only if a screen change
 **Built.** Step 2 (hub): 3c27d05e8, with the audit words in abd616e5a. Step 3 and 4 (window): `apps/web/src/net/frameColoursSync.ts`
 and `frameColourAt.ts`, the hint under the switch naming colours in en and tr, `docs/ux/themes.md` ("Frame colours follow the same
 switch"). The follow-up in `follow-ups.md` about the switch's wording is removed: the hint names colours, the label stays.
+
+## Amendment: a theme may suggest a card look, which a person follows by choice (Accepted 2026-12-20, t-11470 step 5)
+
+Status: Accepted in substance. The maintainer, 2026-12-20, relayed by agent-224, answering (a), (b) or (c) on
+`docs/ux/agent-cards.md` section 6: "önerilerine evet" (yes to the recommendations), that is (b). Designed by agent-272; the build waits
+for the queue ahead of it, and agent-249 reads the theme-format part. No schema change: a theme is the window's data, and the hub keeps it
+opaque (decision 6).
+
+**Why.** Decision 2 lets a theme colour cards (the `cards` region) but not shape them: frame, fill, rail, logo, density and spacing are
+the person's card design (`apps/web/src/components/cardLayouts.ts`). A theme author who wants cards to match a theme cannot say so, and
+a person who likes a theme rebuilds its look by hand. The card's content stays the person's.
+
+1. **The format.** Theme format 2 gains an optional top-level `card` object, the same in both schemes (a shape, not a colour). Every
+   value is one word from the card designs' own closed lists, never CSS and never a field:
+   - `frame`: `plain`, `stripe`, `panel`, `ledger`, `ticket`, `aura`, `ring`;
+   - `fill`: `base`, `raised`, `tinted`, `status`, `agent-colour`;
+   - `rail`: `off`, `number`, `role`, `kind`, `state`;
+   - `logo`: `none`, `small`, `large`, `end`;
+   - `density`: `comfortable`, `compact`, `rich`;
+   - `spacing`: `normal`, `tight`, `roomy`.
+
+   Each key is optional; a key left out keeps the default design's value. `inherits` takes the parent's block as for every other
+   value. An unknown key or word refuses the theme whole, every problem listed (decision 1). A list that grows later gains its word
+   the way the icon sets did (Amendment of 2026-12-13): an older window reads a newer word as a bad value and does not apply the theme.
+2. **No lines.** A theme never says which fields a card shows (`lines`, `featured`): a card's content is the person's, so a theme can
+   never hide a card's state, machine or project.
+3. **The person decides.** Agent card designs gains one choice for all cards, "Follow the theme" (a reserved design id beside the
+   built-in and custom ones). It is not the default: every person keeps the design they have, and nothing on screen changes until they
+   pick it. When picked, cards use the default design's lines with the theme's `card` values; a theme with no block draws the default
+   design. A design set per agent, project, machine or state still wins over it (the order `targets`, `byState`, then the one for all).
+   The editor's preview shows the theme's look when "Follow the theme" is chosen.
+4. **The floor holds.** Decision 3 is unchanged: the state mark and its word, the Needs you treatment, the approval card and the focus
+   ring cannot be reached. The colour rule of `docs/ux/agent-cards.md` section 2 holds under any theme: an amber or rose agent's colour
+   never reaches a frame or fill (`agent-colour` falls back to the base fill for them). The theme's `motion` governs the working ring's
+   breathing and the card's turn to its back; `prefers-reduced-motion` still wins.
+5. **Every client.** The terminal client ignores the block, visibly, in its theme list (decision 4); its cards are its own.
+6. **Packs, sync and the catalog.** The block travels inside the theme: a pack, "Keep my themes the same on my devices" and the
+   community catalog's CI check (schema, no extra fields) carry it with no change of their own. A person's choice of "Follow the
+   theme" is part of their card preferences, which already sync where card designs do.
+
+**Build steps** (each pushed alone, with its gates): (1) the format: `card` in `themes/look.ts`'s validation beside the chrome lists,
+`inherits`, a golden test that a theme can never reach `lines` or `featured`, docs/ux/themes.md's format table; (2) the window: "Follow
+the theme" in `CardThemes.tsx` and `cardLayouts.ts` (the reserved id, its order under `targets` and `byState`), en/tr words, Vitests
+for the precedence and the colour rule's fallback; (3) one starter theme with a block, the Docker visual of it in both schemes at 1440 and
+390, e2e of the choice and `reachable.json` rows, a changelog fragment. Window budget: about 1 KB gzip.

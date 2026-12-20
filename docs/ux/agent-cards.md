@@ -121,7 +121,8 @@ preview, Move to, Colour), the facts that decide whether to act, and one place i
 4. CPU and memory facts when ADR-0197's `agent.resources.v1` is offered; `rich`'s sparkline reads the same. Built: the `cpu` and `ram`
    fields, the Agent resources design, and the default card's `12% · 1.2 GB` (t-11669 step 4, docs/ux/agent-resources.md section 3); the
    sparkline is still to come.
-5. After the maintainer has seen steps 1 to 3 built: whether a theme may carry a card look (ADR-0113 amendment).
+5. A theme's card look: decided (b) on 2026-12-20 (section 6); built in the steps of the ADR-0113 amendment "a theme may suggest a
+   card look".
 
 Window budget (embedded 1,800,000 now): steps 1 and 2 are CSS and a few lines; step 3 lazy-loads the panel (its own chunk).
 
@@ -166,5 +167,5 @@ the window's data, and the hub keeps them opaque). The build is about 1 KB: the 
 "Follow the theme" choice, and the built-in themes left without a block, so they draw as today. Gates: a golden test that a theme cannot
 reach `lines`, and the Docker visual of one sample theme with a block, in both themes at 1440 and 390, plus e2e of the choice.
 
-**Question for the maintainer.** (a), (b) or (c)? Recommendation: **(b)**. Answering it does not start a build: the amendment goes to you
-first.
+**Decided.** The maintainer chose (b) on 2026-12-20 ("önerilerine evet", relayed by agent-224). The ADR-0113 amendment "a theme may
+suggest a card look" holds the decision and the build steps.

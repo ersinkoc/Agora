@@ -38,6 +38,12 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-20 · A theme may suggest a card look (ADR-0113 amendment, t-11470 step 5)
+
+The maintainer answered "önerilerine evet" (relayed by agent-224, 20 December): option (b) of `docs/ux/agent-cards.md` section 6. Theme
+format 2 gains an optional `card` block of words from the card designs' closed lists (no lines, no CSS), applied only when a person
+picks "Follow the theme". No schema change. Built by agent-272 in three steps; agent-249 reads the format step.
+
 ### 2026-12-20 · A chat message of images with no words (ADR-0199 Amendment B, schema)
 
 The maintainer answered "1 evet" (relayed by agent-224, 20 December, about 18:45).
