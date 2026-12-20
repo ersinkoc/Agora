@@ -44,6 +44,8 @@ mod winhold;
 #[cfg(windows)]
 mod winjob;
 #[cfg(windows)]
+mod winkeep;
+#[cfg(windows)]
 mod winmenu;
 #[cfg(windows)]
 mod winproc;

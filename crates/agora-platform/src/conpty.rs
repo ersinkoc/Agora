@@ -57,7 +57,7 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 #[derive(Debug)]
-struct Handle(HANDLE);
+pub(crate) struct Handle(pub(crate) HANDLE);
 
 // SAFETY: a handle is an opaque id the system lets any thread use.
 unsafe impl Send for Handle {}
@@ -1405,7 +1405,7 @@ fn job_name(pid: u32, created: u64) -> Vec<u16> {
 }
 
 /// The creation time of the process behind `process` (100 ns units since 1601), read from that handle.
-fn created_of(process: HANDLE) -> Option<u64> {
+pub(crate) fn created_of(process: HANDLE) -> Option<u64> {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::GetProcessTimes;
     // SAFETY: all-zero FILETIMEs are valid out-buffers.
@@ -1421,7 +1421,7 @@ fn created_of(process: HANDLE) -> Option<u64> {
 /// A new job under `name`, whose DACL lets this user query it and nothing more (the handle made here keeps full access, and no child
 /// inherits it). `None` when the name exists already or cannot be made: a name made first by someone else is never used, so nobody can
 /// put an agent in a job of theirs.
-fn create_named_job(name: &[u16]) -> Option<Handle> {
+pub(crate) fn create_named_job(name: &[u16]) -> Option<Handle> {
     use windows_sys::Win32::Foundation::{LocalFree, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,

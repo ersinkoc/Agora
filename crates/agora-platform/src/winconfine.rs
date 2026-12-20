@@ -189,10 +189,10 @@ fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
 }
 
 /// A SID the system allocated, freed on drop.
-struct Sid(PSID);
+pub(crate) struct Sid(PSID);
 
 impl Sid {
-    fn from_string(s: &str) -> io::Result<Self> {
+    pub(crate) fn from_string(s: &str) -> io::Result<Self> {
         let w = wide(std::ffi::OsStr::new(s));
         let mut sid: PSID = null_mut();
         // SAFETY: `w` is a NUL-terminated string; `sid` receives a LocalAlloc'd SID.
@@ -216,7 +216,7 @@ impl Drop for Sid {
     }
 }
 
-struct Token(HANDLE);
+pub(crate) struct Token(pub(crate) HANDLE);
 
 impl Drop for Token {
     fn drop(&mut self) {
@@ -233,7 +233,7 @@ pub(crate) fn random_sid_string() -> io::Result<String> {
     Ok(format!("S-1-5-21-{}-{}-{}-{}", n[0], n[1], n[2], n[3]))
 }
 
-fn random_numbers() -> io::Result<[u32; 4]> {
+pub(crate) fn random_numbers() -> io::Result<[u32; 4]> {
     let mut n = [0u32; 4];
     // SAFETY: a 16-byte buffer and the system RNG.
     let status = unsafe {
@@ -2637,6 +2637,8 @@ pub(crate) struct Confinement {
     /// ADR-0050 Amendment F: the program trees this run reads through the program readers SID; never taken back at its end.
     #[cfg_attr(not(test), allow(dead_code))]
     kept_programs: Vec<PathBuf>,
+    /// The program readers SID in the token's restricting list, when this run reads a kept program tree (ADR-0050 Amendment F).
+    readers_text: Option<String>,
 }
 
 impl Confinement {
@@ -2853,6 +2855,7 @@ impl Confinement {
             token: Token(null_mut()),
             git_config: None,
             kept_programs: Vec::new(),
+            readers_text: None,
         };
         // Every path is recorded in `confinement` *before* it is changed: on failure `confinement` is dropped, which undoes whatever was
         // added so far, including a change that went half through.
@@ -2981,13 +2984,9 @@ impl Confinement {
                 return Err(refused(SandboxRefusal::WindowStationRefused));
             }
         }
-        confinement.token = restricted_token(
-            &confinement.sid,
-            readers
-                .as_ref()
-                .filter(|_| !kept.is_empty())
-                .map(|r| &r.sid),
-        )?;
+        let readers_used = readers.as_ref().filter(|_| !kept.is_empty());
+        confinement.token = restricted_token(&confinement.sid, readers_used.map(|r| &r.sid))?;
+        confinement.readers_text = readers_used.map(|r| r.sid_text.clone());
         confinement.kept_programs = kept;
         Ok(confinement)
     }
@@ -2999,6 +2998,29 @@ impl Confinement {
 
     pub(crate) fn git_config(&self) -> Option<&Path> {
         self.git_config.as_deref()
+    }
+
+    /// ADR-0160 Amendment C, decision 1: the agent's token made again from `process`'s primary token (the holder's, which assigns
+    /// it: a restricted copy of another process's token cannot be assigned by that process, T1), with the same restricting list.
+    /// `process` needs `PROCESS_QUERY_LIMITED_INFORMATION`. Dormant until the holder start is built.
+    #[allow(dead_code)]
+    pub(crate) fn token_from(&mut self, process: HANDLE) -> io::Result<()> {
+        let readers = self
+            .readers_text
+            .as_deref()
+            .map(Sid::from_string)
+            .transpose()?;
+        self.token = restricted_token_from(process, &self.sid, readers.as_ref())?;
+        Ok(())
+    }
+
+    /// The token's restricting SIDs as text, in the order [`restricted_token`] lists them: what decision 2's check expects.
+    #[allow(dead_code)]
+    pub(crate) fn restricting_sids(&self) -> Vec<String> {
+        let mut sids = vec![self.sid_text.clone()];
+        sids.extend(self.readers_text.clone());
+        sids.extend([EVERYONE.to_string(), USERS.to_string()]);
+        sids
     }
 }
 
@@ -3233,7 +3255,7 @@ fn token_facts_of(process: HANDLE) -> io::Result<TokenFacts> {
 }
 
 /// The user SID of `token` (TOKEN_QUERY), as text.
-fn token_user_sid_text(token: HANDLE) -> io::Result<String> {
+pub(crate) fn token_user_sid_text(token: HANDLE) -> io::Result<String> {
     use windows_sys::Win32::Security::{TokenUser, TOKEN_USER};
     let mut needed = 0u32;
     // SAFETY: the documented size query.
@@ -3326,7 +3348,7 @@ pub(crate) fn current_owner_sid_text() -> io::Result<String> {
 }
 
 /// `S-1-...` for a SID.
-fn sid_text(sid: PSID) -> io::Result<String> {
+pub(crate) fn sid_text(sid: PSID) -> io::Result<String> {
     let mut s: *mut u16 = null_mut();
     // SAFETY: a valid SID and an out pointer to a LocalAlloc'd string.
     if unsafe { ConvertSidToStringSidW(sid, &mut s) } == 0 {
@@ -3809,11 +3831,26 @@ fn live_ledgers(dir: &Path) -> bool {
 /// objects there. Nor `RESTRICTED` (`S-1-5-12`, ADR-0050 Amendment C as first written): the user's registry hive grants it read. The
 /// window station and desktop, which needed the logon SID, give the agent's own SID what it needs instead (`WINSTA_MASK`).
 fn restricted_token(agent: &Sid, readers: Option<&Sid>) -> io::Result<Token> {
+    // SAFETY: the pseudo handle of this process needs no closing.
+    restricted_token_from(unsafe { GetCurrentProcess() }, agent, readers)
+}
+
+/// `Everyone` and `Users`: the two restricting SIDs every confined agent's token lists after its own.
+const EVERYONE: &str = "S-1-1-0";
+const USERS: &str = "S-1-5-32-545";
+
+/// [`restricted_token`] made from `source`'s primary token (ADR-0160 Amendment C: the holder's), with the same recipe. `source`: a
+/// process handle with `PROCESS_QUERY_LIMITED_INFORMATION`, or this process's pseudo handle.
+pub(crate) fn restricted_token_from(
+    source: HANDLE,
+    agent: &Sid,
+    readers: Option<&Sid>,
+) -> io::Result<Token> {
     let mut own: HANDLE = null_mut();
-    // SAFETY: the pseudo handle of this process and an out pointer.
+    // SAFETY: a process handle as above and an out pointer.
     if unsafe {
         OpenProcessToken(
-            GetCurrentProcess(),
+            source,
             // TOKEN_ADJUST_DEFAULT (0x80): the restricted copy's integrity level is lowered below.
             TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | 0x80,
             &mut own,
@@ -3824,8 +3861,8 @@ fn restricted_token(agent: &Sid, readers: Option<&Sid>) -> io::Result<Token> {
     }
     let own = Token(own);
 
-    let everyone = Sid::from_string("S-1-1-0")?;
-    let users = Sid::from_string("S-1-5-32-545")?;
+    let everyone = Sid::from_string(EVERYONE)?;
+    let users = Sid::from_string(USERS)?;
     // ADR-0050 Amendment F: the machine's program readers SID, only for a run that reads a kept program tree.
     let mut sids = vec![agent.0];
     sids.extend(readers.map(|r| r.0));
@@ -3870,7 +3907,8 @@ fn restricted_token(agent: &Sid, readers: Option<&Sid>) -> io::Result<Token> {
     // the second; no other confined agent holds both, so none can open this agent's process (review of #273, 1: no group that every
     // confined agent holds, such as `Everyone`, is named).
     let agent_text = sid_text(agent.0)?;
-    let user_text = current_user_sid_text()?;
+    // The source's user (the same as this process's wherever the caller checked it: decision 2 compares them again on the process).
+    let user_text = token_user_sid_text(own.0)?;
     set_default_dacl(
         restricted.0,
         &format!("D:(A;;GA;;;SY)(A;;GA;;;{user_text})(A;;GA;;;{agent_text})"),
