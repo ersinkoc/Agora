@@ -664,3 +664,75 @@ writes to the user's registry and profile, which WHITE keeps out of probes.
   `fixtures/start-step-plan-pipes-background-v1.bin` pins it, one flag bit more than the pipes fixture; never with a terminal's plan): the
   step sets nice 19 and the idle I/O class after the session and the binding to the node, as the fork path does
   (`crates/agora/tests/start_step_piped.rs`).
+
+## Amendment D (Proposed 2026-12-20, t-11636): the Windows confined start takes two link frames, and every handle in them is pushed
+
+Proposed by WHITE/agent-134 while building Amendment C (its slice 1, the platform part, is
+`crates/agora-platform/src/winkeep.rs`). agent-249 read the question and asked for this amendment: it departs from Amendment C as
+accepted, and it adds holder link frames. Nothing of slice 2 (the frames) is built before the maintainer's word on it.
+
+**What departs from Amendment C.**
+
+- **Decision 6 says "one new frame". It takes two.**
+  - The holder's answer must carry the process handle, the job handle, the job's name and (for a terminal) the terminal reference.
+  - `Spawned` carries an agent and a pid only, and its golden fixture is published, so it cannot grow.
+  - So there is a new request and a new reply. `Keep` is reused as it is.
+- **Decision 1 says the holder pulls the token from the node** with `DuplicateHandle` through `winhold::OtherProcess`. Here the node
+  pushes it instead, so one rule holds for every handle on the link (below). The node can push: it opens the holder's process by the
+  pid and start time the link already checked (T79), with `PROCESS_DUP_HANDLE`, as it opens the holder's token today. It reads the
+  start time again through that same handle, the one it duplicates with, so a holder that died and whose pid came back for another
+  process is never given a token.
+
+### Decision
+
+1. **Link version 8**, version 7 plus the two frames below. A holder of 1 to 7 answers `Hello(8)` with `Refused(VersionMismatch)`,
+   and the node greets it again with 7, as for every version before. A holder not on Windows answers `StartKept` with `NotHere`. A new
+   tag on a link below 8 is `Refused(BadRequest)`, and before `Attach` it is `Refused(NotAttached)`.
+2. **`StartKept` (tag 21, node to holder):** `mode: u8` (0 terminal, 1 pipes), then the body of `StartAgent` (mode 0) or of
+   `StartPipe` (mode 1), then `token: u64`. Answered `SpawnedKept`, or a refusal (the start then never ran).
+3. **`SpawnedKept` (tag 78, holder to node):** `agent: text`, `pid: u32`, `process: u64`, `job: u64`, `job_name: text`, and
+   `terminal: bytes`: the reference `StartedRef` carries, for mode 0, and empty for mode 1. The agent is "starting" until `Keep`, in
+   no list. If the link closes first, or the holder's timeout passes (Amendment C decision 3), the holder ends the unkept start with
+   `TerminateJobObject`. That does not wait for the job's last handle: the node may still hold its copy.
+   - **Mode 1 (pipes):** the agent's three pipe ends stay the holder's, as for every held adapter. After `Keep` the node reads and
+     writes them through `PipeRead`, `PipeWrite` and `PipeData` (11, 12, 72) and takes them over with `AttachPipes`, all unchanged.
+4. **`Keep` (tag 20) is unchanged:** the node's word that decision 2's check passed and the hook grant is made. The holder resumes
+   the process and answers `Ok`.
+5. **Every handle number in a frame names a handle in the receiver's own table, which the sender put there by `DuplicateHandle` into
+   the receiver.** No frame carries a number from the sender's own table, nor one the receiver did not get by such a duplicate. So:
+   - the node duplicates the token into the holder, and `StartKept` names that copy;
+   - the holder duplicates the process and the job into the node (and the two pipe ends of the terminal reference, as `StartedRef`
+     does today), and `SpawnedKept` names those copies.
+6. **What the receiver checks before it uses a value**, as `TerminalHandle::import` does for a terminal reference:
+   - the holder: the token value is a primary token handle in its table, before `CreateProcessAsUserW`;
+   - the node: the process value is a process handle (`GetProcessId` answers the `pid` of the frame), and the job value is a job
+     handle (its limits can be read). Then decision 2's check runs on those two handles only.
+   A value that fails is refused as `Malformed`, and nothing named by it is closed: it may name a handle the receiver holds for
+   something else.
+   - `Malformed` closes the link, as it does for every frame. The holder then ends the unkept start (decision 3).
+   - The duplicates the sender pushed stay in the receiver's table until that process exits. One leaked handle per refused start
+     is accepted: only a peer at the node's own trust level (the holder, or the node) can cause it.
+7. **Who owns what.**
+   - Once a frame is out, its duplicates belong to the receiver. Until the sender knows it went out, a sender that fails closes them
+     in the receiver again (`DuplicateHandle` with `DUPLICATE_CLOSE_SOURCE`), as `ExportedTerminal` does, so a frame that never left
+     leaves nothing behind.
+   - **The holder keeps its own handles,** not the copies it gave: the job (which must outlive the node, since the job ends with its
+     last handle) and the process and thread (to resume and to watch). It closes its copy of the token once the process exists.
+   - **The node closes its job copy once the agent runs** (Amendment C decision 4), so the job ends with the holder alone. It keeps
+     its process copy only until `Keep`, then follows the agent through the holder as for any held agent.
+   - **On every refusal or failed `Keep`, the node closes both its copies,** the process and the job.
+   - A node that is not the holder holds no handle that keeps the agent alive after `Keep`.
+8. **Golden fixtures,** each a new file: `hello-v8`, `start-kept-terminal`, `start-kept-pipes`, `spawned-kept-terminal`,
+   `spawned-kept-pipes`. No published fixture changes; `Spawned`'s stays as it is. `docs/specs/holder-link.md` gets a "Kept confined start (Windows, link version 8)" section.
+
+### Threat model
+
+Nothing widens. The holder is the node's user at the node's level, and it could already start any program as that user. A pushed
+handle lands in the receiver's table only through a `DuplicateHandle` that the sender's own access allowed. The receiver checks the
+kind of every value before it uses it, so a wrong number fails closed. Neither frame reaches the agent: the agent holds no handle of
+the link or of either process (Amendment C, threat model).
+
+### Wording
+
+Amendment C decision 6 becomes "two new frames (Amendment D)", and decision 1's "the holder takes it with `DuplicateHandle` from the
+node" becomes "the node duplicates it into the holder (Amendment D)". Both are changed when this is accepted.
