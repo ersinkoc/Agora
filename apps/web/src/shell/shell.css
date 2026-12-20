@@ -263,7 +263,7 @@
 .shell-main .pane-head__btn { position: relative; }
 .shell-main .pane-head__btn[aria-pressed='true'] { background: var(--surface-raised); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
 .shell-main .pane-views[data-sliding] .pane-head__btn[aria-pressed='true'] { background: transparent; box-shadow: none; }
-.pane-views__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: var(--radius-xs); background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border); }
+.pane-views__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: var(--pill-in); background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border); }
 :root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab { border-inline-end-color: transparent; }
 :root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab[aria-selected='true'] { border-start-start-radius: var(--radius-s); border-start-end-radius: var(--radius-s); }
 @container pane-body (max-height: 30rem) {

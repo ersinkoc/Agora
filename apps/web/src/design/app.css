@@ -54,6 +54,9 @@
   --color-on-danger: var(--on-danger);
   --color-surface-raised: var(--surface-raised);
   --color-line-strong: var(--border-strong);
+  /* ADR-0024 Amendment D: the kit's hairlines (`border-edge`), none unless the window is drawn with lines (below). */
+  --color-edge: var(--edge);
+  --color-edge-strong: var(--edge-strong);
   --color-tint-accent: var(--tint-accent);
   --color-tint-working: var(--tint-working);
   --color-tint-needs: var(--tint-needs);
@@ -91,7 +94,9 @@
      on the card itself; shell.css repeats it on .shell-main for the rules that read var(--color-card) by name (cardTone.test.ts). */
   --color-card: var(--cards-surface, var(--card-base, var(--surface-1)));
   --color-card-ink: var(--cards-text, var(--text));
-  --color-card-line: var(--cards-line, var(--border));
+  --color-card-line: var(--cards-line, var(--edge));
+  --color-card-line-hover: var(--cards-line, var(--edge-strong));
+  --color-card-hover: color-mix(in oklab, var(--cards-text, var(--text)) 4%, var(--cards-surface, var(--card-base, var(--surface-1))));
   --color-input: var(--inputs-surface, var(--surface-1));
   --color-input-ink: var(--inputs-text, var(--text));
   --color-input-line: var(--inputs-line, var(--border));
@@ -185,8 +190,9 @@
   /* An agent in the Agents list is a framed card of two lines (the maintainer, 2026-12-03): a quiet frame, the one in front a tint and a ring. */
   /* The radius is written out, not `rounded-s`: Tailwind also reads `rounded-s` as its logical-start utility and adds 0.25rem on the
      start corners, so the card and the group had a smaller radius on one side and a band's corner let the list show through. */
-  .ide-card { @apply my-0.5 items-start border border-line bg-surface-1 px-2 py-1.5; border-radius: var(--radius-s); }
-  .ide-card:hover { @apply border-line-strong; }
+  .ide-card { @apply my-0.5 items-start border border-edge bg-surface-1 px-2 py-1.5; border-radius: var(--radius-s); }
+  .ide-card:hover { @apply border-edge-strong; }
+  :root:not([data-layout='flat']) .ide-card:hover { @apply bg-surface-2; }
   .ide-card[aria-current='true'] { border-color: var(--accent); }
   .ide-card > .kit-avatar { margin-top: 0.125rem; }
   .ide-card > .kit-mark, .ide-card > [data-no-ask], .ide-card > [data-finished-mark] { margin-top: 0.1875rem; }
@@ -195,10 +201,10 @@
      6 px between cards. Folded, the card is its band. The band's hover is a step darker than surface-2, so it still shows; the head's
      hidden + and ⋯ take the band's colour (bg-inherit), whichever it is. A band that is only a title (Needs you,
      Other agents) has no hover. No coloured side bar: a project's colour stays on its folder. */
-  .ide-group { @apply mb-1.5 border border-line bg-surface-1; border-radius: var(--radius-s); }
+  .ide-group { @apply mb-1.5 border border-edge bg-surface-1; border-radius: var(--radius-s); }
   .ide-group__head { @apply bg-surface-2; border-radius: calc(var(--radius-s) - 1px) calc(var(--radius-s) - 1px) 0 0; }
   .ide-group__head:last-child { border-radius: calc(var(--radius-s) - 1px); }
-  .ide-group__head:not(:last-child) { @apply border-b border-line; }
+  .ide-group__head:not(:last-child) { @apply border-b border-edge; }
   .ide-group__head:has(> button):hover { background: color-mix(in oklab, var(--text) 6%, var(--surface-2)); }
   .ide-group__head > .ide-row { border-radius: inherit; }
   .ide-group__head > .ide-row:hover { background: transparent; }
@@ -305,7 +311,7 @@
   .pane-tab[aria-selected='true'] .pane-tab__close, .pane-tab:hover .pane-tab__close, .pane-tab:focus-within .pane-tab__close { opacity: 1; }
   .tab-more { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; width: 2.75rem; gap: 0.125rem; }
   .tab-more__count { font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-  .ide-chip { @apply inline-flex items-center gap-1.5 rounded-xs border border-line bg-surface-2 px-2 py-0.5 text-xs text-muted; }
+  .ide-chip { @apply inline-flex items-center gap-1.5 border border-edge bg-surface-2 px-2 py-0.5 text-xs text-muted; border-radius: var(--pill-in); }
   button.ide-chip, a.ide-chip { min-height: 24px; }
   .ide-kbd { @apply rounded-xs border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-muted; }
   /* Tab strips scroll sideways without drawing scroll buttons or bars (WebView2 showed arrows). */
@@ -385,10 +391,13 @@
   .strip__title { @apply font-semibold whitespace-nowrap; }
 
   .fleet { @apply grid gap-4; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
-  /* An agent as a tile (ADR-0102: colour is a surface, never a stripe). A flat card with one hairline: who it is is its avatar beside the
-     name, its state a pill (tint, colour, shape and word). Hover is a stronger hairline and a one-pixel lift, never a shadow. */
-  .tile { @apply grid gap-2 rounded-m border border-card-line bg-card p-4 text-start text-card-ink transition-[border-color,transform] duration-150; }
-  .tile:hover { border-color: var(--border-strong); @apply -translate-y-px; }
+  /* An agent as a tile (ADR-0102: colour is a surface, never a stripe). A card on the theme's soft shadow, its hairline drawn only where
+     the window has lines (ADR-0024 Amendment D, `--edge`): who it is is its avatar beside the name, its state a pill (tint, colour,
+     shape and word). Hover is a stronger hairline and a one-pixel lift; a "needs you" tile keeps its amber line. */
+  .tile { @apply grid gap-2 rounded-m border border-card-line bg-card p-4 text-start text-card-ink transition-[border-color,transform] duration-150; box-shadow: var(--card-shadow); }
+  .tile:hover { @apply -translate-y-px; }
+  .tile:hover:not(.tile--needs-you) { @apply border-card-line-hover; }
+  :root:not([data-layout='flat']) .tile:hover:not(.tile--needs-you) { @apply bg-card-hover; }
   /* t-10479: where the name and the state's pill do not fit one line (a Turkish "Sizi bekliyor" in a 270 px tile), the pill goes under
      the name instead of the name breaking ("claude ·" / "amber"): the name's basis is its own width, the head wraps, and its padding
      holds the avatar (pulled into it by as much), so a wrapped pill starts under the name. A name wider than the tile still wraps. */
@@ -408,7 +417,8 @@
   .fleet-summary > * { flex: 1 1 7.5rem; }
   .fleet-summary > .fleet-stat--machines { flex-grow: 1.3; }
   a.kit-stat { @apply text-ink no-underline transition-colors duration-150; }
-  a.kit-stat:hover { border-color: var(--border-strong); }
+  a.kit-stat:hover:not(.kit-stat--tinted, [aria-pressed='true']) { @apply border-card-line-hover; }
+  :root:not([data-layout='flat']) a.kit-stat:hover:not(.kit-stat--tinted) { @apply bg-card-hover; }
   .fleet-dot { @apply inline-block size-2 flex-none rounded-full; }
   .fleet-stale { @apply m-0 flex flex-wrap items-center justify-between gap-2 rounded-m border border-line bg-surface-1 px-3 py-2 text-muted; }
 
@@ -488,6 +498,7 @@
   .fleet-map__legend-ring { @apply size-2.5 shrink-0 rounded-full border-2; border-color: var(--map-state); }
   @media (max-width: 699px) {
     .fleet-map__tools .kit-seg__item, .fleet-map__labels select, .phone-office .kit-seg__item { @apply min-h-11; }
+    .fleet-map__tools .kit-seg, .phone-office .kit-seg { --seg-row: 2.75rem; }
   }
   /* t-5807: the Map's Team tab. The owner and the leader on top, then a column per role (at least 15rem, wrapping), the lines drawn under
      the cards from their measured boxes. A stopped agent's card is dimmed, never hidden; below a narrow width the details drop first. */
@@ -835,17 +846,18 @@
   /* One choice of a few (StartCards.tsx): cards with their icon, the chosen one filled. */
   .start-cards { @apply grid grid-cols-2 gap-2; }
   .start-card { @apply flex min-w-0 items-center gap-2 rounded-m border border-card-line bg-card px-2.5 text-start text-body text-card-ink; min-height: 3.25rem; transition: border-color 120ms, background-color 120ms; }
-  .start-card:hover:not(:disabled, [aria-checked='true']) { border-color: var(--border-strong); }
+  .start-card:hover:not(:disabled, [aria-checked='true']) { @apply border-card-line-hover; }
+  :root:not([data-layout='flat']) .start-card:hover:not(:disabled, [aria-checked='true']) { @apply bg-card-hover; }
   .start-card[aria-checked='true'] { border-color: var(--accent); background: var(--tint-accent); }
   .start-card:disabled { @apply cursor-not-allowed opacity-50; }
   .start-card:nth-child(3) { grid-column: 1 / -1; }
-  .start-card__icon { @apply grid flex-none place-content-center self-stretch text-muted; margin-block: 0.625rem; padding-inline-end: 0.625rem; border-inline-end: var(--line-width, 1px) solid var(--border); }
+  .start-card__icon { @apply grid flex-none place-content-center self-stretch text-muted; margin-block: 0.625rem; padding-inline-end: 0.625rem; border-inline-end: var(--line-width, 1px) solid var(--edge); }
   .start-card[aria-checked='true'] .start-card__icon { color: var(--accent); border-color: var(--line-accent); }
   /* The agents, installed or not (StartKinds.tsx): rows of one height in a list that scrolls inside itself when it is long. */
   /* `wide`: one box, a row per choice; the chosen row's icon stands on the full colour. */
   .start-cards[data-wide] { @apply grid-cols-1 gap-0 overflow-hidden rounded-m border border-card-line bg-card; }
   .start-cards[data-wide] .start-card { @apply gap-2.5 rounded-none border-0 bg-transparent p-0 pe-2.5; min-height: 2.875rem; }
-  .start-cards[data-wide] .start-card + .start-card { border-block-start: var(--line-width, 1px) solid var(--border); }
+  .start-cards[data-wide] .start-card + .start-card { border-block-start: var(--line-width, 1px) solid var(--edge); }
   .start-cards[data-wide] .start-card > :not(.start-card__icon) { @apply py-1; }
   .start-cards[data-wide] .start-card__icon { @apply m-0 p-0; width: 2.5rem; background: var(--surface-2); }
   .start-cards[data-wide] .start-card[aria-checked='true'] { background: var(--tint-accent); }
@@ -1023,6 +1035,7 @@
   .machine-colour__swatch::before { content: ''; position: absolute; inset: calc((var(--tap) - 1.75rem) / -2); }
   /* The widget kit's controls; the switch keeps its look and grows an invisible target around it. */
   .kit-btn, .kit-row, .kit-seg__item, button.kit-stat, a.kit-stat { min-height: var(--tap); }
+  .kit-seg { --seg-row: var(--tap); }
   .signin__card .kit-btn.signin__wide { min-height: var(--tap); }
   /* The start window's own controls. */
   .start-row, .start-picker, .start-picker__list > li, .start-switch, .start-cols .start-switch > button, .start-row__main, .start-tabs [role='tab'], .folder-browser__trail button { min-height: var(--tap); }
@@ -1141,8 +1154,8 @@
   .agent-screen { margin: 0; border: 0; border-radius: 0; }
 }
 /* Keep the views’ frame as wide as its contents. The compact layouts below reduce the space the buttons need before the name is clipped. */
-.pane-views { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: var(--radius-s); background: var(--surface-0); border: var(--line-width, 1px) solid var(--border); }
-.pane-head__btn { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); height: 1.5rem; padding: 0 var(--space-2); border-radius: var(--radius-xs);
+.pane-views { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: var(--pill); background: var(--pill-track); border: var(--line-width, 1px) solid var(--edge); }
+.pane-head__btn { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); height: 1.5rem; padding: 0 var(--space-2); border-radius: var(--pill-in);
   font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; transition: color 150ms, background-color 150ms; }
 .pane-head__btn:hover { color: var(--text); background: var(--surface-2); }
 .pane-head__btn[aria-pressed='true'] { background: var(--tint-accent); color: var(--accent); font-weight: 600; }
@@ -1292,7 +1305,8 @@
      hairline is never the only sign of a control or a state. Control indicators (toggle, selected ring, focus, button fills) are 3:1.
    - `--danger` is the one red (ADR-0102): failed, errors, deletions, destructive actions, acting without asking. It is the fixed
      `--diff-removed`, never a theme colour, and its label colour `--on-danger` is fixed beside it in tokens.css (never the theme's
-     on-accent, which a theme may set to anything that reads on its own accent). `--shadow-pop` is the one elevation, for overlays only; cards and panels stay flat. */
+     on-accent, which a theme may set to anything that reads on its own accent). `--shadow-pop` is the elevation of overlays; cards carry the theme's soft `--shadow` (ADR-0024 Amendment D), which a theme's
+     `shadow: none` turns off, leaving tone steps only. */
 :root {
   --text-caption: 0.75rem;
   --text-body: 0.8125rem;
@@ -1308,6 +1322,28 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) { --tint: 10%; --shadow-pop: 0 1px 2px rgb(20 20 40 / 0.06), 0 12px 32px rgb(20 20 40 / 0.12); }
 }
+/* ADR-0024 Amendment D decision 3 (Nightfall): regions are told apart by tone, not by lines.
+   - `--edge` is the colour of every hairline the kit keeps as a 1 px box (so nothing moves when it shows), and `--edge-strong` its hover:
+     none by default; the theme's border where the window is drawn flat (Classic and High contrast set `data-layout='flat'` on the root),
+     where the person asks for more contrast, and in forced colours. A theme's own `cards-line` still wins on cards.
+   - `--tint-chosen` is the chosen row's brand tint: the accent at 16 % over a card in Dark, 10 % in Light.
+   - `--card-shadow` is the theme's soft `--shadow` under cards (decision 3's one elevation), and `--pill` / `--pill-in` round a pill
+     and what sits in it (decision 5); `--pill-track` is the view switch's track and `--chip-fill` a filter chip's fill.
+   A flat window keeps today's look in all four: Classic is "today's values" (decision 1), so there cards are flat, the chosen row is
+   `--tint-accent`, pills keep `radius-s` / `radius-xs`, and a hovered card only strengthens its line. */
+:root, [data-theme='dark'] { --tint-chosen-at: 16%; }
+[data-theme='light'] { --tint-chosen-at: 10%; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) { --tint-chosen-at: 10%; }
+}
+:root, [data-theme] { --edge: transparent; --edge-strong: transparent; --card-shadow: var(--shadow); --pill: var(--radius-full); --pill-in: var(--radius-full); --pill-track: var(--surface-2); --chip-fill: var(--surface-2); }
+:root[data-layout='flat'], :root[data-layout='flat'] [data-theme] {
+  --edge: var(--border); --edge-strong: var(--border-strong); --card-shadow: none; --pill: var(--radius-s); --pill-in: var(--radius-xs); --pill-track: var(--surface-0); --chip-fill: transparent;
+  --tint-chosen: var(--tint-accent);
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root, [data-theme] { --edge: var(--border); --edge-strong: var(--border-strong); }
+}
 :root,
 [data-theme] {
   --line: 40%;
@@ -1315,6 +1351,7 @@
   --surface-raised: color-mix(in oklab, var(--text) 4%, var(--surface-1));
   --border-strong: color-mix(in oklab, var(--text) 18%, var(--border));
   --tint-accent: color-mix(in oklab, var(--accent) var(--tint), var(--surface-1));
+  --tint-chosen: color-mix(in oklab, var(--accent) var(--tint-chosen-at), var(--surface-1));
   --tint-working: color-mix(in oklab, var(--state-working) var(--tint), var(--surface-1));
   --tint-needs: color-mix(in oklab, var(--state-needs-you) var(--tint), var(--surface-1));
   --tint-finished: color-mix(in oklab, var(--state-finished) var(--tint), var(--surface-1));
@@ -1424,16 +1461,20 @@
   @media (forced-colors: active) { .kit-avatar__lead { forced-color-adjust: none; background-color: Highlight; color: HighlightText; } }
   .kit-avatar__dot { @apply absolute rounded-full bg-needs-you; inset-block-start: -3px; inset-inline-end: -3px; width: 0.5625rem; height: 0.5625rem; box-shadow: 0 0 0 2px var(--surface-1); }
 
-  .kit-card { @apply grid gap-2 rounded-m border border-card-line bg-card p-4 text-start text-card-ink; }
+  .kit-card { @apply grid gap-2 rounded-m border border-card-line bg-card p-4 text-start text-card-ink; box-shadow: var(--card-shadow); }
   /* What a card holds wraps or truncates inside it: a long row or a wide control never makes the card (or the page) wider (issue 1082). */
   .kit-card > * { @apply min-w-0; }
   .kit-card--dense { @apply p-3; }
   .kit-card--flush { @apply gap-0 p-0; }
-  button.kit-card:hover { border-color: var(--border-strong); @apply -translate-y-px; }
+  /* Hover: the lift, and where the window has no lines a tone step on the card's own colour (a lift alone is no signal with reduced
+     motion); a selected card keeps its accent line and tint. */
+  button.kit-card:hover { @apply -translate-y-px; }
+  button.kit-card:hover:not([data-selected]) { @apply border-card-line-hover; }
+  :root:not([data-layout='flat']) button.kit-card:hover:not([data-selected]) { @apply bg-card-hover; }
   .kit-card[data-selected] { border-color: var(--accent); background: var(--tint-accent); box-shadow: 0 0 0 0.5px var(--accent); }
 
   .kit-row { @apply flex w-full min-w-0 items-center gap-2 rounded-s px-2 py-1 text-start text-ink hover:bg-surface-2; min-height: 1.875rem; }
-  .kit-row[aria-current]:not([aria-current='false']) { background: var(--tint-accent); }
+  .kit-row[aria-current]:not([aria-current='false']) { background: var(--tint-chosen); }
   .kit-row[aria-current]:not([aria-current='false']) .kit-row__label { @apply font-semibold; }
   .kit-row__label { @apply min-w-0 flex-1 truncate; }
   .kit-row__meta { @apply flex flex-none items-center gap-1.5 text-muted; font-size: var(--text-caption); }
@@ -1444,7 +1485,7 @@
   .kit-row--two { @apply py-1.5; }
   .kit-row--overview { position: relative; margin-bottom: var(--space-2); }
   .kit-row--overview .kit-row__label { @apply font-semibold; }
-  .kit-row--overview::after { content: ''; position: absolute; inset-inline: var(--space-2); bottom: calc(-1 * var(--space-1) - 0.5px); height: 1px; background: var(--border); pointer-events: none; }
+  .kit-row--overview::after { content: ''; position: absolute; inset-inline: var(--space-2); bottom: calc(-1 * var(--space-1) - 0.5px); height: 1px; background: var(--edge); pointer-events: none; }
 
   /* A group's head in a list (ListGroup): its name, then its count at the end. */
   .kit-group { @apply flex items-center gap-2 text-muted; padding: var(--space-3) var(--space-2) var(--space-1); font-size: var(--text-caption); font-weight: 600; }
@@ -1456,7 +1497,7 @@
   .kit-count--needs { background: var(--state-needs-you); color: var(--on-accent); }
 
   /* The bar of what can be done to the chosen rows (BulkBar): raised, at the list's foot or the detail's top. */
-  .kit-bulk { @apply flex flex-wrap items-center gap-2 rounded-s border border-line px-2 py-1.5; background: var(--surface-raised); }
+  .kit-bulk { @apply flex flex-wrap items-center gap-2 rounded-s border border-edge px-2 py-1.5; background: var(--surface-raised); box-shadow: var(--card-shadow); }
   .kit-bulk__count { @apply font-semibold text-ink; font-size: var(--text-caption); padding-inline-start: var(--space-1); }
   .kit-bulk__actions { @apply flex flex-wrap items-center gap-1.5; }
   .kit-bulk__clear { margin-inline-start: auto; }
@@ -1468,7 +1509,7 @@
 
   /* A detail's sections (DetailTabs): one row under its head, 14 px, the current one in ink with an accent underline; Settings at the
      row's end. The row scrolls sideways rather than fold a tab away, with a fade at an edge that has more. */
-  .kit-tabs { @apply relative flex min-w-0 gap-1 overflow-x-auto border-b border-line; scrollbar-width: none; }
+  .kit-tabs { @apply relative flex min-w-0 gap-1 overflow-x-auto border-b border-edge; scrollbar-width: none; }
   .kit-tabs::-webkit-scrollbar { display: none; }
   .kit-tabs[data-fade-end] { mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent); }
   .kit-tabs[data-fade-start] { mask-image: linear-gradient(to right, transparent, black 1.5rem); }
@@ -1488,12 +1529,12 @@
 
   /* The one choice as filter chips (SegmentedControl `chips`): round chips apart on no track, the chosen one on the accent tint. */
   .kit-seg.kit-seg--chips { @apply gap-1.5 border-0 bg-transparent p-0; }
-  .kit-seg--chips .kit-seg__item { @apply rounded-full border border-line px-2.5; height: 1.625rem; }
+  .kit-seg--chips .kit-seg__item { @apply rounded-full border border-edge px-2.5; background: var(--chip-fill); height: 1.625rem; }
   .kit-seg--chips .kit-seg__item[aria-checked='true'] { @apply border-transparent text-ink; background: var(--tint-accent); box-shadow: inset 0 0 0 1px var(--line-accent); }
   .kit-seg--chips .kit-seg__ghost { border-radius: 9999px; background: var(--tint-accent); box-shadow: inset 0 0 0 1px var(--line-accent); }
 
   .kit-setting { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3; }
-  .kit-setting + .kit-setting { @apply border-t border-line; }
+  .kit-setting + .kit-setting { @apply border-t border-edge; }
   .kit-setting__text { @apply grid min-w-0 gap-0.5; flex: 1 1 12rem; }
   .kit-setting__label { font-weight: 550; }
   .kit-setting__hint { @apply text-muted; font-size: var(--text-caption); }
@@ -1501,14 +1542,17 @@
 
   /* One segmented control: the chosen item is a raised thumb ringed in the accent (3:1 against the thumb and the track, a test checks
      it) with bolder ink text. */
-  .kit-seg { @apply relative inline-flex max-w-full flex-wrap gap-0.5 rounded-s border border-line bg-surface-2 p-0.5; }
+  /* Round as a pill on one row; wrapped onto two (a Turkish label at 300 px), the radius stays that of one row (`--seg-row`, an item's
+     height), so the track is a rounded box, not a stadium. */
+  .kit-seg { @apply relative inline-flex max-w-full flex-wrap gap-0.5 border border-edge bg-surface-2 p-0.5; --seg-row: 1.5rem;
+    border-radius: min(var(--pill), calc(var(--seg-row) / 2 + 0.125rem + var(--line-width, 1px))); }
   /* The selection slide (SegmentedControl.tsx): a ghost of the thumb moves from the old item to the new one, under the labels; the new
      item's own thumb is hidden until it lands. */
-  .kit-seg__ghost { position: absolute; z-index: 0; pointer-events: none; transform-origin: 0 0; border-radius: var(--radius-xs); background: var(--surface-raised); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .kit-seg__ghost { position: absolute; z-index: 0; pointer-events: none; transform-origin: 0 0; border-radius: var(--pill-in); background: var(--surface-raised); box-shadow: inset 0 0 0 1.5px var(--accent); }
   .kit-seg--risk .kit-seg__ghost { box-shadow: inset 0 0 0 1.5px var(--danger); }
   .kit-seg__item { position: relative; z-index: 1; }
   .kit-seg[data-sliding] .kit-seg__item[aria-checked='true'] { background: transparent; box-shadow: none; }
-  .kit-seg__item { @apply inline-flex min-w-0 items-center justify-center gap-1.5 truncate rounded-xs px-2.5 font-medium text-muted hover:text-ink; height: 1.5rem; font-size: var(--text-caption); }
+  .kit-seg__item { @apply inline-flex min-w-0 items-center justify-center gap-1.5 truncate px-2.5 font-medium text-muted hover:text-ink; border-radius: var(--pill-in); height: 1.5rem; font-size: var(--text-caption); }
   .kit-seg__item[aria-checked='true'] { @apply font-semibold text-ink; background: var(--surface-raised); box-shadow: inset 0 0 0 1.5px var(--accent); }
   .kit-seg__item:disabled { @apply cursor-not-allowed opacity-50; }
   /* A choice that lets an agent act without asking, once chosen: the track takes the red tint, the thumb a red ring and red text. */
@@ -1547,14 +1591,17 @@
   .kit-toggle--risk[aria-checked='true']::after { background: var(--on-danger); }
   .kit-toggle:disabled { @apply cursor-not-allowed opacity-50; }
 
-  .kit-stat { @apply grid min-w-30 gap-0.5 rounded-m border border-card-line bg-card text-start text-card-ink; padding: 0.625rem 0.875rem; }
+  .kit-stat { @apply grid min-w-30 gap-0.5 rounded-m border border-card-line bg-card text-start text-card-ink; padding: 0.625rem 0.875rem; box-shadow: var(--card-shadow); }
   .kit-stat__n { @apply flex items-center gap-2 font-semibold text-ink; font-size: var(--text-page); line-height: 1.1; letter-spacing: -0.02em; }
   .kit-stat__label { @apply flex items-center gap-1.5 text-muted; font-size: var(--text-caption); }
   .kit-stat--zero .kit-stat__n { @apply text-muted; }
   .kit-stat--tinted { background: var(--kit-tint); border-color: var(--kit-line); }
   .kit-stat--tinted .kit-stat__label { color: var(--kit-fg); font-weight: 550; }
   button.kit-stat { @apply transition-colors duration-150; }
-  button.kit-stat:hover { border-color: var(--border-strong); }
+  /* A tinted stat (a state's count) keeps its tint and its line on hover, and a pressed one its accent line: the neutral hover would
+     erase them. */
+  button.kit-stat:hover:not(.kit-stat--tinted, [aria-pressed='true']) { @apply border-card-line-hover; }
+  :root:not([data-layout='flat']) button.kit-stat:hover:not(.kit-stat--tinted) { @apply bg-card-hover; }
   .kit-stat[aria-pressed='true'] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
   .kit-chip { @apply grid flex-none place-items-center rounded-s; width: 1.75rem; height: 1.75rem; background: color-mix(in oklab, var(--kit-fg) 22%, var(--surface-1)); color: var(--kit-fg); }
@@ -1672,7 +1719,7 @@
   .kit-empty__action { @apply mt-2; }
 
   .kit-copy { @apply grid w-full min-w-0 gap-1; }
-  .kit-copy__box { @apply flex min-w-0 items-center gap-2 rounded-s border border-line bg-surface-2; padding-block: 0.25rem; padding-inline: 0.75rem 0.25rem; }
+  .kit-copy__box { @apply flex min-w-0 items-center gap-2 rounded-s border border-edge bg-surface-2; padding-block: 0.25rem; padding-inline: 0.75rem 0.25rem; }
   .kit-copy__text { @apply min-w-0 flex-1 font-mono text-ink select-all; font-size: var(--text-caption); overflow-wrap: anywhere; }
   .kit-copy__text--line { white-space: pre; overflow-wrap: normal; overflow-x: auto; scrollbar-width: thin; }
   .kit-copy__btn { @apply flex-none; }
@@ -1762,7 +1809,7 @@
   .kit-gallery__row { @apply flex flex-wrap items-center gap-3; }
   .kit-gallery__lists { @apply grid items-start gap-4; grid-template-columns: minmax(0, 18rem) minmax(0, 1fr); }
   @container (max-width: 40rem) { .kit-gallery__lists { grid-template-columns: minmax(0, 1fr); } }
-  .kit-gallery__list { @apply grid gap-0.5 rounded-m border border-line bg-surface-1 p-2; }
+  .kit-gallery__list { @apply grid gap-0.5 rounded-m border border-edge bg-surface-1 p-2; box-shadow: var(--card-shadow); }
   .kit-gallery__list > .kit-seg { margin-bottom: var(--space-2); }
   .kit-gallery__detail { @apply grid min-w-0 gap-3; }
   .kit-gallery__detail .shell-main-head { margin-bottom: 0; }
@@ -1806,7 +1853,7 @@
   .set-group__title { @apply m-0 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-title); }
   .set-card, .set-anchor { scroll-margin-top: 6rem; }
   /* Not clipped: a kind card's tooltip may reach past the card's edge. The last row's hover keeps the card's corners instead. */
-  .set-card { @apply min-w-0 rounded-m border border-card-line bg-card text-card-ink; container-type: inline-size; }
+  .set-card { @apply min-w-0 rounded-m border border-card-line bg-card text-card-ink; container-type: inline-size; box-shadow: var(--card-shadow); }
   .set-card > .set-list:last-child > li:last-child > a.set-item { border-end-start-radius: calc(var(--radius-m) - 1px); border-end-end-radius: calc(var(--radius-m) - 1px); }
   .set-card > * + * { @apply border-t border-card-line; }
   .set-card__head { @apply flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5; }

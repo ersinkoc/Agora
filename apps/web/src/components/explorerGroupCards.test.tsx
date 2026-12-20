@@ -85,10 +85,11 @@ describe('the left list (t-5122)', () => {
     expect(card.querySelector('.ide-group__body')).toBeNull();
   });
 
-  it('the stylesheet draws the card on surface-1 with a quiet frame and the band on surface-2', () => {
+  it('the stylesheet draws the card on surface-1 with the theme\'s edge and the band on surface-2', () => {
     const css = readFileSync(join(__dirname, '../design/app.css'), 'utf8');
     const rule = (sel: string) => css.match(new RegExp(`\\n\\s*${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
-    expect(rule('.ide-group')).toMatch(/border border-line bg-surface-1/);
+    // ADR-0024 Amendment D (N3a): the frame is `--edge`, transparent in Nightfall (colour, not lines) and the line in Classic and High contrast.
+    expect(rule('.ide-group')).toMatch(/border border-edge bg-surface-1/);
     expect(rule('.ide-group__head')).toMatch(/bg-surface-2/);
     // The radius is written out: Tailwind also reads `rounded-s` as its logical-start utility (0.25rem on the start corners), which gave
     // the card a smaller radius on one side than its band, and let the list show through at the band's start corner.

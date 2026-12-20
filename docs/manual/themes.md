@@ -83,7 +83,7 @@ A **colour** is `#rgb` or `#rrggbb`. Named colours, `rgb()` and transparency are
 | `density` | `normal` (default), `compact`, `roomy` | the height of bars, rows and cards |
 | `state-display` | `symbol` (default), `dot`, `word` | how an agent's state shows in lists and tabs |
 | `icons` | `lines` (default), `rounded` | the icon set |
-| `shadow` | `soft` (default), `none`, `strong` | menus and overlays |
+| `shadow` | `soft` (default), `none`, `strong` | cards, Settings groups, menus and overlays (`none` or `layout: flat`: cards flat) |
 | `motion` | `system` (default), `reduced`, `off` | animation |
 | `layout` | `canvas` (default), `flat` | the work on a raised canvas, or one flat surface (High contrast is always flat) |
 | `glow` | `soft` (default), `none` | a soft glow at the top of the canvas |

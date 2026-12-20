@@ -81,7 +81,7 @@ Diğer yazı boyutları ve boşluklar (`text-12`, `space-2` vb.) `text-16` ve `s
 | `density` | `normal` (varsayılan), `compact`, `roomy` | Çubuk, satır ve kartların yüksekliği |
 | `state-display` | `symbol` (varsayılan), `dot`, `word` | Ajan durumunun liste ve sekmelerde gösterimi |
 | `icons` | `lines` (varsayılan), `rounded` | Simge takımı |
-| `shadow` | `soft` (varsayılan), `none`, `strong` | Menü ve katmanların gölgeleri |
+| `shadow` | `soft` (varsayılan), `none`, `strong` | Kartların, ayar gruplarının, menü ve katmanların gölgeleri (`none` veya `layout: flat`: kartlar düz) |
 | `motion` | `system` (varsayılan), `reduced`, `off` | Animasyon |
 | `layout` | `canvas` (varsayılan), `flat` | İşin yükseltilmiş bir tuvalde ya da tek düz yüzeyde durması (Yüksek karşıtlık her zaman düzdür) |
 | `glow` | `soft` (varsayılan), `none` | Tuvalin üstündeki yumuşak ışıltı |

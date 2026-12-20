@@ -1,6 +1,7 @@
 import { useId, type DOMAttributes, type ReactNode } from 'react';
 
-// A surface for one thing (a machine, a setting group, a tile): flat, one hairline, no shadow. `onClick` makes the whole card one button;
+// A surface for one thing (a machine, a setting group, a tile): a tone step with the theme's soft shadow, no line (ADR-0024 Amendment
+// D; the line comes back where the window is drawn with lines, `--edge`). `onClick` makes the whole card one button;
 // `selected` is an accent ring on an accent tint (aria-pressed says it to assistive tech).
 export function Card({ children, density = 'normal', selected, onClick, label, className = '' }: {
   children: ReactNode; density?: 'normal' | 'dense' | 'flush'; selected?: boolean; onClick?: () => void; label?: string; className?: string;

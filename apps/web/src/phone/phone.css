@@ -159,6 +159,7 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 /* Every control in the phone window, and the ones it borrows (the theme switch, cards' buttons, the widget kit's), is big enough for a
    finger. A phone is a narrow window, not always a touch screen (`pointer: coarse` grows the kit only there), so the phone sets it here. */
 .phone .button, .phone .kit-btn, .phone .kit-row, .phone .kit-seg__item, .phone button.kit-stat, .phone a.kit-stat { min-height: var(--tap); }
+.phone .kit-seg { --seg-row: var(--tap); } /* the track's radius follows its items' height (app.css `.kit-seg`) */
 .phone .ide-iconbtn { min-width: var(--tap); min-height: var(--tap); }
 .phone .kit-toggle::before { content: ''; position: absolute; inset: calc((var(--tap) - 1.25rem) / -2) calc((var(--tap) - 2.25rem) / -2); }
 
@@ -418,6 +419,7 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
     min-height: var(--tap);
   }
   .page-frame .ide-iconbtn, [role='dialog'] .ide-iconbtn { min-width: var(--tap); min-height: var(--tap); }
+  .page-frame .kit-seg, [role='dialog'] .kit-seg { --seg-row: var(--tap); }
 }
 
 /* The fleet's five answers above the list (the same stat tiles as the desktop Home): two to a row, every one a full-size touch target. */

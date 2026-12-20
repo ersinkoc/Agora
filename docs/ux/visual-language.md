@@ -170,9 +170,18 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
 - **Spacing:** 4 px base grid.
 - **Type roles:** caption 12 (meta, tags, counts), body 13 (rows, text), strong 14 (card and section titles), title 16 (panel, dialog
   and group titles), page 20 (page titles, stat numbers), display 28 (the pairing number). Section titles are sentence case.
-- **Radius and depth:** soft radii (xs 5, s 8, m 12, l 18, and full for pills), almost no shadows; depth from surface tone, not drop
-  shadows. **One elevation** (ADR-0102): overlays only (dialogs, menus, the palette, toasts, tooltips) use the raised surface
-  (`--surface-raised`) and the one overlay shadow (`--shadow-pop`); pages, panels, cards and tiles stay flat. **Tone, not lines**
+- **Radius and depth:** soft radii (xs 8, s 12, m 14, l 20, and full for pills; ADR-0024 Amendment D), depth from surface tone.
+  **One elevation** (ADR-0102): overlays (dialogs, menus, the palette, toasts, tooltips) use the raised surface (`--surface-raised`)
+  and the overlay shadow (`--shadow-pop`). Cards, tiles, Settings groups and stat tiles carry the theme's one soft shadow (`--shadow`,
+  Amendment D decision 3), which a theme's `shadow: none` turns off; pages, panels and rows carry none.
+  **Colour, not lines** (Amendment D decision 3, the kit's slice N3a): a card, a group, a chip, the segmented track and the rows have no
+  border, and are told apart by tone. Their 1 px box stays, in `--edge`: transparent by default, the theme's border where the window
+  is drawn with lines (Classic and High contrast, `data-layout="flat"`), with more contrast asked for and in forced colours, so nothing
+  moves when the lines show. A theme's own `cards-line` still draws on cards. Pills, chips, counts and segmented controls are round.
+  The chosen row is brand-tinted (`--tint-chosen`: the accent at 16 % over a card in Dark, 10 % in Light). A window drawn with lines
+  keeps today's look whole (Classic is "today's values", decision 1): its cards stay flat, its pills keep `radius-s` and `radius-xs`,
+  its chosen row keeps `--tint-accent`, and a hovered card only strengthens its line. Selection keeps its mark:
+  a selected card's and a pressed count's accent ring, the segmented thumb's accent ring, a chosen tab's underline. **Tone, not lines**
   (Amendment B, K3): the neutrals lean toward the accent's hue, borders are faint hairlines of that hue, and no card sits inside a card;
   rows and groups inside a surface separate by tone and spacing (High contrast keeps solid borders). A raised dark surface may carry a
   1 px inner top highlight, part of the surface and not a second elevation. **The framed look** (Amendment B, the makeover mockup): the
