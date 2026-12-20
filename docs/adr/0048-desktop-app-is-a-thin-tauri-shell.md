@@ -458,3 +458,12 @@ Status of this amendment: **Accepted** 2026-12-19 as the amendment [ADR-0194](01
 - Nothing else changes: the page still gets no file, process or network command, and the mirror is not a general proxy (it carries one preview's
   origin only). Threat model: T160.
 
+
+## Amendment J (Proposed, t-11721) — images dropped on the desktop window
+
+[ADR-0199](0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md) accepts dropping an image on an agent pane. Tauri owns the native drop on desktop, so the page receives paths and the drop point from the shell. Keep pasting paths into panes on this machine. A pane on another machine can use the existing attachment flow once it has the selected image.
+
+- On a native drop into the hub page, the shell issues a drop id for up to six paths from that drop. The current hub page in the main window can call `read_dropped_image(drop_id, index)` once per slot, within ten seconds. The command accepts no path. Replacing the drop or navigating the window discards the old slots. The command's grant is scoped to the current tunnel's main page, as for the other desktop commands.
+- The shell opens the selected file without following a link, checks that the opened file is regular, and accepts only PNG, JPEG, GIF, or WebP by the header bytes. It refuses a file larger than 8 MiB, including one that grows during the read. The page gets bytes as a binary IPC response. The page retains the existing basename from the drop event and checks the bytes again in its usual attachment flow.
+- Like a drop into a browser, a drop into the desktop hub page makes the supported image available to that page (T55). The page decides which pane received the drop. The shell can attest that a file came from the native drop, while the page controls the target displayed for it. No pending slot can be used to select another file.
+- A hub page from before this amendment ignores the drop id and keeps pasting local paths. An app from before this amendment still shows the existing note when an image is dropped on a remote pane.
