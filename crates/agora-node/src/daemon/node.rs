@@ -499,8 +499,20 @@ impl Node {
             // #932: its modes, settings and commands as the supervisor holds them, judged again as a report is, so what the
             // window shows matches `skips_permissions_now`.
             events.supervisor_events(&sup.session_events(id), &views);
+            let kept_session = ledger.kept_session(id.as_str());
+            // ADR-0190 Amendment A (t-11892): a terminal run that said its provider, model and effort in host mode keeps no host mode
+            // once taken up, so it never says them again; the hub cleared them on the `AgentStarted` above, and they are said from the
+            // ledger: its kept options, config and commands (none is ever recorded for a terminal). An adapter's come from the
+            // supervisor (above).
+            if !sup.is_adapter_agent(id) {
+                for b in kept_session.bodies() {
+                    if !matches!(b, Body::AgentAlwaysAllowed(_)) {
+                        events.restate(b);
+                    }
+                }
+            }
             // ADR-0101: the kept process still holds its always answers; the hub cleared them on the `AgentStarted` above.
-            for a in ledger.kept_session(id.as_str()).always {
+            for a in kept_session.always {
                 events.restate(Body::AgentAlwaysAllowed(a));
             }
         }

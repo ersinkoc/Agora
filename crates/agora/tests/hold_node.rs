@@ -1229,6 +1229,119 @@ fn probe_args(rig: &Rig, pid: u32) -> Vec<String> {
         .collect()
 }
 
+/// ADR-0190 Amendment A (t-10413, t-11892): a host-mode run at version 2 says the provider, model and effort it runs. A run the next
+/// node takes up from the holder keeps no host mode, so it never says them again; the hub, whose view the take-up's `AgentStarted`
+/// left without them, still shows the values the run last said, from what the ledger kept.
+#[test]
+fn a_host_runs_provider_model_and_effort_are_still_shown_after_its_node_restarts() {
+    if !holder_here() || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("hostval", &[]);
+    let script = rig.root.join("host.toml");
+    std::fs::write(
+        &script,
+        "[[step]]\nreport = \"session_start\"\nprovider = \"anthropic\"\nmodel = \"opus\"\neffort = \"high\"\n",
+    )
+    .expect("script");
+    let launch = serde_json::to_string(&[
+        fake_agent().to_string_lossy().into_owned(),
+        "--host-script".into(),
+        script.to_string_lossy().into_owned(),
+    ])
+    .expect("launch");
+    std::fs::write(
+        rig.root.join("manifests/k.toml"),
+        format!(
+            "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 42\n[process]\nlaunch = {launch}\n\
+             [mcp]\nmethod = \"env\"\n[mcp.env]\nAGORA_MCP_SOCKET = \"{{socket}}\"\n\
+             [host]\nargs = [\"--from-agora\"]\nprobe = [\"--version\", \"--json\"]\n\
+             version_path = \"hostProtocol.version\"\nversions_path = \"hostProtocol.agoraVersions\"\nmin = 1\n"
+        ),
+    )
+    .expect("manifest");
+    let node = rig.node();
+    // The node probes the program when it starts; a launch before the answer runs as the screen kinds do, and is stopped.
+    let end = Instant::now() + Duration::from_secs(30);
+    let id = loop {
+        let id = rig.launch(&node);
+        let agent = AgentId::new(id.clone());
+        if node.supervisor.lock().unwrap().host_protocol(&agent) == Some(2) {
+            break id;
+        }
+        let pid = pid_of(&node, &id);
+        node.supervisor.lock().unwrap().stop(&agent).expect("stop");
+        wait_for("the screen run to end", || !alive(pid));
+        assert!(Instant::now() < end, "never started in host mode");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(held(&node, &id), "the test agent must start in the holder");
+    let key = agora_hub::projection::qualified("hold-node", &id);
+    // What a window shows of the run: its model, and its effort and provider.
+    let shown = |node: &Node| {
+        let view = hub_view(node);
+        let session = &view.agents[&key].session;
+        let model = session.options.as_ref().map(|o| o.current_model.clone());
+        let mut config: Vec<(String, String)> = session
+            .config
+            .iter()
+            .flat_map(|c| c.options.iter().map(|o| (o.id.clone(), o.current.clone())))
+            .collect();
+        config.sort();
+        (model, config)
+    };
+    let said = (
+        Some("opus".to_string()),
+        vec![
+            ("effort".to_string(), "high".to_string()),
+            ("provider".to_string(), "anthropic".to_string()),
+        ],
+    );
+    wait_for("the run's values", || shown(&node) == said);
+    let pid = pid_of(&node, &id);
+    wait_for("the holder in the ledger", || {
+        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+    });
+    // The ledger writes what it keeps on a thread of its own: the next node reads it from the file.
+    wait_for("the kept values on disk", || {
+        kept_file_in(&rig.root.join("data"), &id)
+    });
+    node.mesh.unregister(&AgentId::new(id.clone()));
+    drop(node);
+    assert!(alive(pid), "the agent ended with its node");
+
+    let node = rig.node();
+    assert_eq!(pid_of(&node, &id), pid, "the agent was not taken up");
+    assert_eq!(
+        node.supervisor
+            .lock()
+            .unwrap()
+            .host_protocol(&AgentId::new(id.clone())),
+        None,
+        "a run taken up keeps no host mode"
+    );
+    let view = hub_view(&node);
+    assert!(
+        view.agents[&key].running,
+        "the hub shows the kept run finished"
+    );
+    assert_eq!(
+        shown(&node),
+        said,
+        "the run's provider, model and effort are gone after its node restarted"
+    );
+}
+
+/// Whether a folder of `data` (the node's) holds the file of the session values the ledger kept for `id`.
+fn kept_file_in(data: &Path, id: &str) -> bool {
+    std::fs::read_dir(data)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.path().join(format!("kept-{id}.pb")).is_file())
+}
+
 /// win/agent-63 (2026-11-29): an agent taken up from the holder whose process later ends is restarted with its `[mcp]` flag, as its
 /// first launch was; before, the node kept no launch configuration for it, and the restarted agent was off the mesh. Its shared
 /// servers' file kept on disk (ADR-0133 decision 2) is given to the restarted process too, not a new one.
