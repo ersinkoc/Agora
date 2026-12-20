@@ -607,6 +607,7 @@ mod tests {
     #[test]
     fn a_folder_out_of_the_checkout_is_refused() {
         let (_d, root) = checkout();
+        #[cfg(unix)]
         let (_o, outside) = checkout();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
