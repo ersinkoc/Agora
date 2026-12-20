@@ -48,8 +48,8 @@ for (const scheme of ['dark', 'light']) {
   await page.screenshot({ path: join(out, `fleet-update-running-${scheme}.png`) });
   // t-601: a Mac that has not come back from restarting into an update (`?demo-lan`): its card says macOS may be keeping it off the
   // local network.
-  // The desktop's Machines place lists only the demo's own machines, so the Mac that has not come back is shot on the phone's Machines
-  // page, which draws the same card from the same machine props.
+  // The phone's Machines page draws the card of the Mac that has not come back; the desktop's Machines place lists the same machines
+  // since t-12064 (scripts/e2e-demo-machines.mjs).
   await ctx.close();
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: scheme, deviceScaleFactor: 2 });
   const phone = await phoneCtx.newPage();

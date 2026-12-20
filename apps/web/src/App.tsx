@@ -300,6 +300,9 @@ export function App() {
   const [hub, setHub] = useState(hubConnection);
   // t-10828: the demo data, loaded when this window has no session (demoData.ts).
   const demo = useDemo(!hub);
+  // The demo's machines as the window shows them (a `?demo-update`, `-lan`, rename or restart adds or changes some): the Machines page, the
+  // phone's Machines and the Machines place all take this one list, so the desktop place draws the Mac `?demo-lan` adds too (t-12064).
+  const shownDemoMachines: MachineModel[] = hub || !demo ? [] : demoUpdate() ? withDemoUpdates(demo.demoMachines) : demo.demoRenamed() ? demo.demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demo.demoRestart() ? demo.demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: demo.demoRestartCapabilities() } : m) : demoAgentUpdates() ? withAgentUpdates(demo.demoMachines) : demo.demoMachines;
   const activeHub = useRef(hub);
   activeHub.current = hub;
   // Whether the sign-in page follows a lock of this window (Lock, or the idle lock), so it says so (t-5395); a new sign-in clears it.
@@ -919,7 +922,7 @@ export function App() {
   } : undefined), [api, grantReads, mineSet]);
   // ADR-0041 Amendment C (t-3922): each machine's typing report (the demo machines' with no hub) for the bar's "Never ask" sheet, kept the same while no report, link or
   // offline time changes (an online machine's last-heard time moves on every event and the sheet does not show it).
-  const typingSeenKey = JSON.stringify((live ? machines(live) : hub ? [] : demo?.demoMachines ?? []).flatMap((m) => (m.typing ? [[m.id, m.typing, m.online, m.online ? 0 : m.lastSeenMs]] : [])));
+  const typingSeenKey = JSON.stringify((live ? machines(live) : shownDemoMachines).flatMap((m) => (m.typing ? [[m.id, m.typing, m.online, m.online ? 0 : m.lastSeenMs]] : [])));
   const machineTyping = useMemo<ReadonlyMap<string, MachineTypingSeen>>(() => new Map((JSON.parse(typingSeenKey) as [string, MachineTypingSeen['typing'], boolean, number][])
     .map(([id, typing, online, lastSeenMs]) => [id, { typing, online, lastSeenMs }])), [typingSeenKey]);
   const grantAsk = grants.question;
@@ -1782,7 +1785,7 @@ export function App() {
   const toWindow = useCallback(() => { if (!atWindow) go('#/'); }, [atWindow, go]);
   // The palette's searchable objects beside the commands: machines and projects by name (paletteExtras), and its three actions, which are
   // commands here (machines.allow, window.lock, go.settings) offered exactly where paletteExtras offers them.
-  const extras = paletteExtras({ machines: live ? machines(live) : hub ? [] : demo?.demoMachines ?? [], projects: projectsOf(agents), hub: !!hub, phone, passwordSet: info.passwordSet, canPair: !!pairing.ui?.onOpen, go,
+  const extras = paletteExtras({ machines: live ? machines(live) : shownDemoMachines, projects: projectsOf(agents), hub: !!hub, phone, passwordSet: info.passwordSet, canPair: !!pairing.ui?.onOpen, go,
     showProject: (id) => { go('#/'); requestProject(id); }, showPairing, lock: hub ? lockNow : undefined });
   const extra = (id: string): Handler | false => { const it = extras.find((x) => x.id === id); return it ? { run: it.run } : false; };
   // The window's commands this part runs (docs/ux/keybindings.md); the window, the side panel and plugins register theirs.
@@ -1980,7 +1983,7 @@ export function App() {
   // set of machines and actions, so the two never differ.
   const machinesProps = {
     owner: !hub || ownsMachines(role),
-    machines: live ? machines(live) : hub || !demo ? [] : demoUpdate() ? withDemoUpdates(demo.demoMachines) : demo.demoRenamed() ? demo.demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demo.demoRestart() ? demo.demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: demo.demoRestartCapabilities() } : m) : demoAgentUpdates() ? withAgentUpdates(demo.demoMachines) : demo.demoMachines,
+    machines: live ? machines(live) : shownDemoMachines,
     agents: agents,
     onForget: hub && ownsMachines(role) ? forgetMachines : undefined,
     rename: hub && ownsMachines(role) && hubCapabilities.includes('node.rename.v1') ? renameMachine : (!hub && demo?.demoRenamed() ? demo.demoRenameMachine : undefined),
@@ -2090,7 +2093,7 @@ export function App() {
     <PageBarContext.Provider value={phone && isMachinesHash(hash) ? <PhoneBar current="machines" needs={phoneNeeds} /> : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' ? <Gallery /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
-        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
+        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : shownDemoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
           {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}
           {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}
           {...(screenNow.kind === 'details' && screenNow.project !== undefined ? { project: screenNow.project } : {})}
@@ -2099,12 +2102,12 @@ export function App() {
           // t-4269, S7a (t-11055): Projects and Team chat's folders are places of the phone's bottom bar.
           bottom={phoneDetails === 'board' || (phoneDetails === 'messages' && screenNow.kind === 'details' && screenNow.item === undefined) ? <PhoneBar current={phoneDetails === 'board' ? 'projects' : 'chat'} needs={phoneNeeds} /> : undefined} />
         : phoneOffice ? <PhoneOffice onBack={() => go(backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
-          fleet: agents, machines: live ? machines(live) : hub ? [] : demo?.demoMachines ?? [], approvals: approvalsNow, boards: boardList,
+          fleet: agents, machines: live ? machines(live) : shownDemoMachines, approvals: approvalsNow, boards: boardList,
           messages: live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? [], link: hub ? link : 'live', locations, notice: noticeShown,
         }} />
-        : phonePreview ? <PhonePreview onBack={() => go(previewFrom.current.hash)} previews={previews} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} agents={agents} preferredNode={previewFrom.current.node} />
+        : phonePreview ? <PhonePreview onBack={() => go(previewFrom.current.hash)} previews={previews} machines={live ? machines(live) : shownDemoMachines} agents={agents} preferredNode={previewFrom.current.node} />
         : current !== undefined && phone
-        ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
+        ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : shownDemoMachines} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
           source={terminal} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} link={hub ? link : 'live'} onOpen={open} onBack={() => go('#/')}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
           {...(previews ? { previews, onPreview: openPhonePreview } : {})}
@@ -2114,12 +2117,12 @@ export function App() {
           cpuCount={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.machine?.cpuCount ?? 0 : 0} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
           helpers={selectedAgent ? agents.filter((c) => c.parentId === selectedAgent.id && !c.closed).length : 0} onBack={() => go('#/')}
-          {...(previews ? { previews, machines: live ? machines(live) : hub ? [] : demo?.demoMachines ?? [], onPreview: () => { toWindow(); requestPanel('preview'); } } : {})} />
+          {...(previews ? { previews, machines: live ? machines(live) : shownDemoMachines, onPreview: () => { toWindow(); requestPanel('preview'); } } : {})} />
         : phone
-        ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
+        ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : shownDemoMachines} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
           link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} previewUnseen={!!previews?.state.unseen} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)} />
-        : <Console agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
+        : <Console agents={agents} machines={live ? machines(live) : shownDemoMachines} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
           approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : !hub && import.meta.env.DEV ? demoChatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
           onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={noticeShown} link={hub ? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
@@ -2147,7 +2150,7 @@ export function App() {
           setClipboardDenied(true);
           setClipboardOpening({ owner: clipboardOwnerNow });
         }} close={() => { clipboardTarget.current = undefined; setClipboardOpening(undefined); void sharedClipboard.refresh(); }} />}
-      {cardDesigns && <CardDesignDialog fleet={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []}
+      {cardDesigns && <CardDesignDialog fleet={agents} machines={live ? machines(live) : shownDemoMachines}
         approvals={approvalsNow} close={() => setCardDesigns(false)} />}
       {palette && <CommandPalette more={needsSignIn ? undefined : paletteTasks} items={needsSignIn ? items : [...items, ...settingsPaletteEntries({
         reach: settingsHost.reach,
