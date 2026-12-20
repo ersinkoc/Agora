@@ -389,3 +389,10 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   one that ended by itself, by the unit made from a name with `/` and a space, and never by a glob; a refused I/O class leaving the job at
   nice 19; through the real binary, a job and its child at nice 19 in the idle class by either path, a program that is not a job at its
   starter's (seen failing with the step's priority left out).
+- **Section 5 step 3, the runner's interface** (t-11275). `agora_node::jobs` holds what the tools, the events and the owner's commands use
+  (ADR-0197 c and d, built beside it): `JobRequest`, `Submitted`, `SubmitRefused`, `Ended`, `JobView` (with `From<&JobView>` for
+  `JobChanged`, which never carries the command line or the output), and `Runner` with `enabled`, `submit`, `status`, `wait`, `cancel`,
+  `tail`, `snapshot` and `on_change` (called after the runner's locks are let go). The runner is off until the slice that runs jobs:
+  `enabled` is false and every submit is refused as off, so no node offers `job.v1` yet. Bounds: at most 64 jobs wait on a node in all
+  (`job.limit`, beside an agent's own 4), the last 20 ended jobs are kept to show, and the waiting jobs and those that ran when the node
+  ended come back after a restart, the latter as ended.

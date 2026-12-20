@@ -60,6 +60,7 @@ pub mod hub_notify;
 pub mod hub_record;
 mod inbox_store;
 pub mod job_queue;
+pub mod jobs;
 pub mod last_reply;
 pub mod launch_options;
 pub mod lease_renewal;
