@@ -77,9 +77,8 @@ try {
 
   // 1. Team chat: the place's message list (the reading pane beside it repeats the chosen message, so it is left out).
   await page.goto(`${origin}/#/chat`);
-  // With nothing chosen, the place opens on the first room or conversation with unread messages, here the two agents' conversation,
-  // which has no composer (a person writes to a room). All messages is chosen, as a person would, so the list and its composer are
-  // read where they stay (CI 50530537344).
+  // With nothing chosen the place opens on All messages (t-11596; it once opened on the two agents' unread conversation, which has no
+  // composer: CI 50530537344). All messages is chosen anyway, as a person would, so the click stays a no-op that guards the rule.
   await page.locator('[data-chat-list] [data-overview]').click();
   await page.locator('[data-chat-list] [data-overview][aria-current="true"]').waitFor({ timeout: 5_000 }).catch(() => {});
   const main = page.locator('main');

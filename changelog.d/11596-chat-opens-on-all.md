@@ -1,0 +1,1 @@
+- Team chat now opens on All messages, or on your project's room, so you can always write; an unread talk between two agents stays a row with its count instead of being the first screen (t-11596).

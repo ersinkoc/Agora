@@ -11,7 +11,7 @@ import { TeamChatMailbox, type ChatFilter } from '../components/TeamChatMailbox'
 import { setChatFocus } from '../components/chatFocus';
 import { teamUnread } from '../components/UnreadChip';
 import { parseMailboxMessage } from '../components/chatMailboxParse';
-import { chatRooms, chatUnread, inChat, talkPair, type ChatRoom, type ChatTalk } from '../net/chatRooms';
+import { chatRooms, chatUnread, inChat, roomKey, talkPair, type ChatRoom, type ChatTalk } from '../net/chatRooms';
 import { agentKindOf } from '../net/fleet';
 import { visible } from '../net/hidden';
 import { isOwnPost, useMineVersion } from '../net/teamChatPost';
@@ -192,19 +192,26 @@ export function chatFolderView(item: string | undefined, fleet: PanelState['flee
   };
 }
 
+/** Where Team chat opens when nothing is chosen (t-11596): the person's own last choice while it still exists (`''` is All messages picked
+ *  on purpose); else the room of the project the window is filtered to; else All messages. It never opens on an unread thread, so the
+ *  composer is always there; an unread thread is a row with its count. Only a pick is saved (`saveLast`), never this default. */
+export function chatOpensOn({ item, last, rooms, talks, projectId }: {
+  item: string | undefined; last: string | undefined; rooms: readonly ChatRoom[]; talks: readonly ChatTalk[]; projectId: string | undefined;
+}): string | undefined {
+  if (item !== undefined) return undefined;
+  if (last === '') return undefined;
+  if (last !== undefined && (rooms.some((r) => r.key === last) || talks.some((x) => x.key === last))) return last;
+  return projectId ? rooms.find((r) => r.key === roomKey(projectId))?.key : undefined;
+}
+
 function ChatMain(p: PlaceProps) {
   const { state, nav } = p;
   const messages = held(p);
   const notices = useContext(ChannelNotices);
   const { rooms, talks } = useMemo(() => chatRooms(state.fleet, messages), [state.fleet, messages]);
   const { item, go } = nav;
-  const opensOn = useMemo(() => {
-    if (item !== undefined) return undefined;
-    const last = loadLast();
-    if (last !== undefined) return last !== '' && (rooms.some((r) => r.key === last) || talks.some((x) => x.key === last)) ? last : undefined;
-    const unreadIn = chatUnread(state.fleet, messages);
-    return rooms.find((r) => (unreadIn.rooms.get(r.key) ?? 0) > 0)?.key ?? talks.find((x) => (unreadIn.talks.get(x.key) ?? 0) > 0)?.key;
-  }, [item, rooms, talks, state.fleet, messages]);
+  const projectId = p.host.project?.id;
+  const opensOn = useMemo(() => chatOpensOn({ item, last: loadLast(), rooms, talks, projectId }), [item, rooms, talks, projectId]);
   useEffect(() => { if (opensOn !== undefined) go('chat', opensOn, true); }, [opensOn, go]);
 
   const mineV = useMineVersion();
