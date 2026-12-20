@@ -14,13 +14,13 @@ counts from any place in the window with the mouse. Read from the commits on mai
 |---|---|---|---|---|---|---|
 | L1 | Right sidebar, 6 subjects beside any place: **Needs you, Changes, Projects, Team chat, Clipboard, Usage** (Alt+Shift+1…6) | Needs you and Clipboard only; Alt+Shift+3…6 open nothing | **No** | A glance at Changes, Projects, Team chat or Usage **beside** the work: the places replace the main area, and the panes are only in Agents. Changes has no place of its own any more (see L4) | Restore all six on their old keys. Each is the only beside-any-place view of its subject, so none is a pure duplicate (t-11613, this change) | C S5b (dcbdf266d), code removed in 83e2cb95f |
 | L2 | Pane subjects in Show…, the pane chooser, the + menu, Tools ▾ and the palette: **Overview, Needs you, Projects, Team chat, Usage, Map, theme editor** | Only Preview; a saved pane of one shows "moved" | **No** | Two things side by side, for example Team chat beside a terminal, and saved layouts that held such a pane | Every subject is a pane again, and saved panes draw again (agent-58, t-11609) | C S5a (325752a98) |
-| L3 | **Needs you place**: every request as a full card in one list | Home's list: Needs you, Review, Unread messages and Overview, one request shown whole at a time | Partly: one request in 1 click, as before | **All requests at once**, as full cards on one page | Open question Q1 | C S5c (b2eb572a3) |
-| L4 | **Changes place**: the projects with changed folders, then the changes | A tab: Projects → All projects (or a project) → Changes | **No**: 1 click before, 2–3 now | Nothing is gone, but it takes more clicks | With L1, the sidebar's Changes is 1 click beside any place. Open question Q2 | C S4 (8208b2d94) |
-| L5 | Team chat's list: **To me, From me, Needs a reply, Activity** rows, and the raw **#project / #team** rows | Chips above the messages (All, To me, From me, Needs a reply), a Show activity switch, and "Everyone in <project>" | Yes, 1 click (a chip) | The raw channel rows, which were the same messages as the project's room: a duplicate | None needed; open question Q3 | C t-11057 (ce51384c7) |
-| L6 | **Phone Usage**: each machine's CPU, memory and disk, three stat tiles, rows per machine and project | The window's All plans; the machine figures are under More → Machines | Yes, 2 taps, in Machines | The project rows' tokens are now under "tokens by project"; nothing is lost | None needed; open question Q4 | B S6 (a1d299f6f) |
-| L7 | Home: the right sidebar **open** | Folded to its rail when its Needs you would only say "Nothing else waits"; the person's own choice wins | 1 click more, once | Nothing is lost | Open question Q5 | B K5 (5145a4625); C S5c |
+| L3 | **Needs you place**: every request as a full card in one list | Home's list: Needs you, Review, Unread messages and Overview, one request shown whole at a time | Partly: one request in 1 click, as before | **All requests at once**, as full cards on one page | Q1 yes: Home's Needs you group opens a page of every request as a full card (t-11691) | C S5c (b2eb572a3) |
+| L4 | **Changes place**: the projects with changed folders, then the changes | A tab: Projects → All projects (or a project) → Changes | **No**: 1 click before, 2–3 now | Nothing is gone, but it takes more clicks | With L1, the sidebar's Changes is 1 click beside any place. Q2 no: stays a tab | C S4 (8208b2d94) |
+| L5 | Team chat's list: **To me, From me, Needs a reply, Activity** rows, and the raw **#project / #team** rows | Chips above the messages (All, To me, From me, Needs a reply), a Show activity switch, and "Everyone in <project>" | Yes, 1 click (a chip) | The raw channel rows, which were the same messages as the project's room: a duplicate | None needed; Q3 no | C t-11057 (ce51384c7) |
+| L6 | **Phone Usage**: each machine's CPU, memory and disk, three stat tiles, rows per machine and project | The window's All plans; the machine figures are under More → Machines | Yes, 2 taps, in Machines | The project rows' tokens are now under "tokens by project"; nothing is lost | None needed; Q4 no | B S6 (a1d299f6f) |
+| L7 | Home: the right sidebar **open** | Folded to its rail when its Needs you would only say "Nothing else waits"; the person's own choice wins | 1 click more, once | Nothing is lost | Q5 yes: Home's sidebar starts open again; the person's own choice still wins (t-11691) | B K5 (5145a4625); C S5c |
 | L8 | Board: a **Show** toggle, and a strip of project views with More ▾ | Filter chips, and tabs: Overview, Tasks, Flow, Team, Workspaces, Changes, GitHub, Project settings | Yes | **Broken:** the opt-in `e2e-specialist-picker` looked for the old strip and times out at 1280 px (a test, not the window) | t-11606: the script uses the Team tab | C S4 (8208b2d94) |
-| L9 | The **old frame** (`agora.shell=off`): the classic layout with its own rail, header menus and a theme button in the bar | Gone: the window shell only | **No**, for anyone who used `agora.shell=off` | The whole classic layout | Planned by the ADR as S6 ("the old frame gone"). Open question Q6 | S6 (83e2cb95f, t-11054) |
+| L9 | The **old frame** (`agora.shell=off`): the classic layout with its own rail, header menus and a theme button in the bar | Gone: the window shell only | **No**, for anyone who used `agora.shell=off` | The whole classic layout | Planned by the ADR as S6 ("the old frame gone"). Q6 no: it stays gone | S6 (83e2cb95f, t-11054) |
 | L10 | Phone **theme editor** screen (#/theme) | Settings → Appearance → editor row | Yes, 2–3 taps | Nothing is lost | None | S6 (83e2cb95f) |
 
 ## 2. Moved, renamed or new: nothing lost
@@ -66,7 +66,11 @@ than Home. Every row is the same or easier; the reachability e2e checks each one
 | P10 | Clipboard, Preview | More → row | Still there, and also buttons on an agent's screen | 2 → 2 (1 there) |
 | P11 | Changes, Usage, Map, Lock | More → row | Unchanged | 2 → 2 |
 
-## 4. Open questions for the maintainer
+## 4. Questions for the maintainer, answered
+
+The maintainer answered all six on 2026-12-20 (about 02:00, relayed by agent-224): "önerilerine evet", yes to every recommendation
+below. So Q1 and Q5 are built (t-11691); Q2, Q3, Q4 and Q6 stay as they are.
+
 
 - **Q1** (L3): Bring the Needs you place back beside Home's queue, as a list of every request as full cards? Recommended: yes, as Home's
   "Needs you" group opening a page of all its cards, so both ways work.

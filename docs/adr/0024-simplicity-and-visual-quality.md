@@ -269,3 +269,7 @@ polish and you deleted features and screens." So:
 - The lasting guard: `scripts/e2e-reachable.mjs` opens everything `scripts/reachable.json` lists, at 1440 wide and as a phone, and
   fails on anything missing or a page error. A UI slice runs it before its push and adds a row for what it adds; a row leaves the
   list only with the maintainer's OK.
+- The table's questions were answered (the maintainer, 2026-12-20, "önerilerine evet": yes to each recommendation). Q1: Home's
+  Needs you group opens a page of every request as a full card, beside the one-at-a-time queue. Q5: Home's right sidebar starts open
+  again. Q2, Q3, Q4 and Q6 stay as they are: Changes stays a tab, the raw channel rows and the phone's machine figures stay out, and
+  the old frame stays gone. The record is `docs/reviews/2026-12-19-amendment-bc-before-now.md`, section 4.
