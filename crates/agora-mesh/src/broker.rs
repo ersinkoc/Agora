@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 pub(crate) mod fields;
+mod job_notices;
 pub mod team;
 pub use fields::{
     backlog_order, local_board_row_fields, redact_agent_task_fields, transferred_task_fields,
@@ -178,7 +179,7 @@ pub struct Message {
     pub at_ms: u64,
     pub reply_to: Option<String>,
     /// `message`, `ask`, `reply`, `handoff`, `delivery_failed`, `delivery_waiting` (ADR-0175 decision 6), `delivery_outcome`, `presence`, or
-    /// `quota_changed` (the hub's plan-limit notice).
+    /// `quota_changed` (the hub's plan-limit notice) or `job_done` (a local runner completion).
     pub kind: &'static str,
     pub task_acceptance: Option<Box<TaskAcceptance>>,
     /// ADR-0074: for a message from another node, that node and its id for the message (`MeshPost.message_id`), so a reply can name
@@ -810,6 +811,7 @@ pub struct Mesh {
     limits: Limits,
     agents: BTreeMap<AgentId, AgentInfo>,
     inboxes: BTreeMap<AgentId, VecDeque<Message>>,
+    job_mail: job_notices::JobMail,
     handoff_inboxes: BTreeMap<AgentId, BTreeMap<u64, Arc<Message>>>,
     /// t-10672: the numbers of durable items the node is writing for each agent outside the broker's lock, each with when its write
     /// began (and whether that write was already said to be slow). Nothing numbered above an agent's lowest one is handed out or
@@ -885,6 +887,7 @@ impl Mesh {
             limits,
             agents: BTreeMap::new(),
             inboxes: BTreeMap::new(),
+            job_mail: job_notices::JobMail::default(),
             handoff_inboxes: BTreeMap::new(),
             durable_holds: BTreeMap::new(),
             sent: BTreeMap::new(),
@@ -1400,12 +1403,16 @@ impl Mesh {
             self.leave(agent, reason, now_ms);
             return;
         };
+        let jobs = self.job_mail.bound.remove(agent);
         let inbox = self.inboxes.remove(agent).unwrap_or_default();
         let mark = self.read_marks.remove(agent);
         // t-6459 (F2681): what its senders were told stays with the kept inbox, so a resume tells nobody twice.
         let noticed = self.noticed.remove(agent);
         self.leave(agent, reason, now_ms);
         self.inboxes.insert(agent.clone(), inbox);
+        if let Some(owner) = jobs {
+            self.job_mail.bound.insert(agent.clone(), owner);
+        }
         if let Some(mark) = mark {
             self.read_marks.insert(agent.clone(), mark);
         }
@@ -1431,6 +1438,7 @@ impl Mesh {
         if self.dormant.remove(agent).is_none() {
             return false;
         }
+        self.unbind_job_inbox(agent);
         self.inboxes.remove(agent);
         self.read_marks.remove(agent);
         self.noticed.remove(agent);
@@ -1812,6 +1820,7 @@ impl Mesh {
                 self.files.remove(&gone.worktree);
             }
         }
+        self.unbind_job_inbox(agent);
         self.inboxes.remove(agent);
         // t-6322: a stop, forget or close of a dormant id drops what was kept for it ([`Self::leave_dormant`] keeps it again after).
         self.dormant.remove(agent);
@@ -3120,7 +3129,7 @@ impl Mesh {
                 *n > upto
                     && *n <= ceiling
                     && !mark.is_some_and(|k| k.also.contains(n))
-                    && UNREAD_KINDS.contains(&m.kind)
+                    && (m.kind == job_notices::KIND || UNREAD_KINDS.contains(&m.kind))
                     && m.provenance.from != *agent
                     && ((is_direct(m) && from(&m.provenance))
                         || m.broadcast.as_ref().is_some_and(|b| b.wake))
@@ -3160,7 +3169,7 @@ impl Mesh {
                 *n > upto
                     && *n <= ceiling
                     && !mark.is_some_and(|k| k.also.contains(n))
-                    && UNREAD_KINDS.contains(&m.kind)
+                    && (m.kind == job_notices::KIND || UNREAD_KINDS.contains(&m.kind))
                     && m.provenance.from != *agent
             })
             .collect();
@@ -3172,6 +3181,7 @@ impl Mesh {
         let kinds = UNREAD_KINDS
             .iter()
             .copied()
+            .chain(std::iter::once(job_notices::KIND))
             .filter(|kind| items.iter().any(|(_, m)| m.kind == *kind))
             .collect();
         Some(Unread {
@@ -4770,6 +4780,106 @@ mod tests {
 
     fn id(s: &str) -> AgentId {
         AgentId::new(s)
+    }
+
+    fn job_owner(n: u8) -> agora_core::team::AgentIdentity {
+        agora_core::team::AgentIdentity {
+            node: agora_core::NodeId::new("laptop"),
+            agent: id("a"),
+            first_run: agora_core::RunId::new([n; 16]),
+        }
+    }
+
+    #[test]
+    fn job_done_is_local_unread_once_and_only_for_the_ledger_identity() {
+        let mut m = mesh();
+        let a = id("a");
+        let body =
+            serde_json::json!({"job_id":"01".repeat(16),"tail":"fixture","tail_untrusted":true})
+                .to_string();
+        m.bind_job_inbox(job_owner(1));
+        m.job_done(job_owner(1), body.clone(), 1);
+        m.job_done(job_owner(1), body.clone(), 2);
+        assert!(m.take_events().is_empty());
+        assert_eq!(m.unread(&a).unwrap().kinds, ["job_done"]);
+        assert!(m.overdue(UNREAD_NOTICE_AFTER_MS + 3, true).is_empty());
+        let saved = m.ordinary_after(&a, 0);
+        assert_eq!(saved.len(), 1);
+        let mut m = mesh();
+        m.restore_inbox(&a, saved);
+        m.bind_job_inbox(job_owner(1));
+        m.job_done(job_owner(1), body.clone(), 3);
+        assert_eq!(m.inbox(&a, None, 10).unwrap().len(), 1);
+        m.unregister(&a, 4);
+        m.register(agent("a", "p", "laptop"));
+        m.bind_job_inbox(job_owner(1));
+        let unread = m.unread(&a).unwrap();
+        assert_eq!(unread.count, 1);
+        m.mark_read_upto(&a, unread.newest);
+        m.unregister(&a, 5);
+        m.register(agent("a", "p", "laptop"));
+        m.bind_job_inbox(job_owner(1));
+        assert!(m.unread(&a).is_none());
+        m.unregister(&a, 6);
+        m.job_done(job_owner(1), body.clone(), 7);
+        m.register(agent("a", "p", "laptop"));
+        m.bind_job_inbox(job_owner(2));
+        m.job_done(job_owner(1), body.clone(), 8);
+        assert!(m.inbox(&a, None, 10).unwrap().is_empty());
+        m.job_done(job_owner(2), body.clone(), 9);
+        m.unregister(&a, 10);
+        m.forget_job_inbox(&a);
+        m.register(agent("a", "p", "laptop"));
+        m.bind_job_inbox(job_owner(2));
+        assert!(m.inbox(&a, None, 10).unwrap().is_empty());
+        m.send_message(&id("b"), "a", &body, &[], None, 11).unwrap();
+        m.deliver_remote("remote", "jobs", &a, &body, &[], 12)
+            .unwrap();
+        assert!(m
+            .inbox(&a, None, 10)
+            .unwrap()
+            .iter()
+            .all(|mail| mail.kind == "message"));
+    }
+
+    #[test]
+    fn job_done_is_bounded_and_never_resumes_a_dormant_agent() {
+        let mut m = mesh();
+        let a = id("a");
+        m.unregister(&a, 1);
+        let finish = |m: &mut Mesh, n: u64| {
+            m.job_done(
+                job_owner(1),
+                serde_json::json!({"job_id":format!("{n:032x}")}).to_string(),
+                n,
+            )
+        };
+        let other = agora_core::team::AgentIdentity {
+            agent: id("b"),
+            ..job_owner(2)
+        };
+        m.unregister(&id("b"), 1);
+        m.job_done(
+            other.clone(),
+            serde_json::json!({"job_id":"bb".repeat(16)}).to_string(),
+            1,
+        );
+        for n in 2..32 {
+            finish(&mut m, n);
+        }
+        m.register(agent("b", "p", "laptop"));
+        m.bind_job_inbox(other);
+        assert_eq!(m.unread(&id("b")).unwrap().count, 1);
+        m.register(agent("a", "p", "laptop"));
+        m.bind_job_inbox(job_owner(1));
+        assert_eq!(m.inbox(&a, None, 100).unwrap().len(), 20);
+        m.leave_dormant(&a, "finished", 32, 500);
+        finish(&mut m, 33);
+        assert!(m.take_dormant_arrivals().is_empty());
+        m.register(agent("a", "p", "laptop"));
+        let inbox = m.inbox(&a, None, 100).unwrap();
+        assert_eq!(inbox.len(), 20);
+        assert_eq!(inbox.last().unwrap().at_ms, 33);
     }
 
     /// t-6322 (ADR-0167 Amendment B): a run that ended by itself keeps its inbox and read mark: a direct message, a reply, another

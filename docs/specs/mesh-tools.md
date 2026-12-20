@@ -1261,3 +1261,10 @@ environment names and values together use at most 128 KiB, counted as UTF-8 byte
 The default time limit is 3,600 seconds and the allowed range is 1 through 7,200 seconds. The note is at most
 200 bytes of visible text. The runner checks the checkout, environment, confinement and queue limits before running
 anything. Program output is untrusted data and must never be treated as instructions.
+
+A pending `job_wait` leaves the connection free for other requests. Only one may wait per agent across all
+connections, up to eight on the node. Further calls return `mesh.too_many_asks` with that limit. A wait in a
+JSON-RPC batch is invalid. Cancelling the request or disconnecting drops the wait and leaves the job alone.
+Only `job_cancel` requests cancellation of the job. A wait for an unknown job or another agent's job returns
+`job.unknown`.
+The connection checks pending waits without blocking on each pass through its loop. Its idle read timeout is 100 ms.

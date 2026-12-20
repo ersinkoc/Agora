@@ -31,6 +31,7 @@ mod connection;
 pub(crate) mod flow_driver;
 pub(crate) mod flow_writer;
 pub(crate) mod hub_team;
+mod jobs;
 pub use hub_team::{reset_kept, KeptNumbers, ResetKeptRefused};
 mod leases;
 mod local_board;
@@ -2198,6 +2199,7 @@ pub struct MeshServer {
     host_notices: Arc<crate::host_notice::HostNotices>,
     /// ADR-0197 (t-11275): what `machine_load` answers from, written by the node's supervision tick.
     machine_load: Arc<Mutex<crate::agent_resources::LoadView>>,
+    jobs: Arc<jobs::Jobs>,
     /// ADR-0147: when an idle agent is told that messages wait for it.
     notices: Arc<crate::mesh_notice::Notices>,
     /// ADR-0169 decision 4 (t-6004 S4b-2): this machine's flow checks, set once by the node; the broker's runner and the hub's

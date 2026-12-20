@@ -5613,6 +5613,132 @@ mod server_tests {
         }
     }
 
+    #[test]
+    fn job_wait_leaves_socket_free_and_releases_capacity() {
+        use agora_mesh::mcp::jobs::{Call, NAMES};
+        use agora_protocol::{Error, ErrorCode};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        struct Fixture(AtomicBool);
+        impl jobs::Service for Fixture {
+            fn enabled(&self) -> bool {
+                true
+            }
+            fn call(&self, agent: &AgentId, call: Call) -> Result<Option<Value>, Error> {
+                if agent.as_str() != "a1" {
+                    return Err(Error::new(ErrorCode::JobUnknown));
+                }
+                Ok(Some(match call {
+                    Call::Submit(req) => {
+                        assert_eq!(req.argv, ["fake", "two words"]);
+                        json!({"job_id":"01".repeat(16),"position":1})
+                    }
+                    Call::Status(None) => json!({"jobs":[]}),
+                    Call::Wait(id, d) => {
+                        assert_eq!(id, [1; 16]);
+                        assert!(d.is_zero());
+                        if !self.0.load(Ordering::Acquire) {
+                            return Ok(None);
+                        }
+                        json!({"state":"cancelled"})
+                    }
+                    Call::Cancel(_) => {
+                        self.0.store(true, Ordering::Release);
+                        json!({"ok":true})
+                    }
+                    _ => panic!(),
+                }))
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("agora-job-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let register = |id: &str| {
+            server
+                .register(AgentInfo {
+                    id: AgentId::new(id),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: "p".into(),
+                    label: id.into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap()
+        };
+        let sock = register("a1");
+        let mut a = Client::new(&sock);
+        assert!(a.names().iter().all(|n| !NAMES.contains(&n.as_str())));
+        assert!(server
+            .jobs
+            .runner
+            .set(Arc::new(Fixture(AtomicBool::new(false))))
+            .is_ok());
+        let names = a.names();
+        assert!(NAMES.iter().all(|n| names.iter().any(|v| v == n)));
+        let invalid = a.rpc(
+            "tools/call",
+            json!({"name":"job_status","arguments":{"agent":"a2"}}),
+        );
+        assert_eq!(invalid["error"]["code"], -32602);
+        let job = a.tool(
+            "job_submit",
+            json!({"class":"test","argv":["fake","two words"]}),
+        );
+        let args = json!({"job_id":job["job_id"]});
+        let params = json!({"name":"job_wait","arguments":args});
+        let mut other = Client::new(&register("a2"));
+        assert!(other
+            .rpc("tools/call", params.clone())
+            .to_string()
+            .contains("job.unknown"));
+        let start = |c: &mut Client| {
+            send_line(
+                &mut c.w,
+                &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":params}).to_string(),
+            )
+            .unwrap();
+            assert_eq!(c.tool("job_status", json!({})), json!({"jobs":[]}));
+        };
+        start(&mut a);
+        let mut second = Client::new(&sock);
+        assert!(second
+            .rpc("tools/call", params.clone())
+            .to_string()
+            .contains("mesh.too_many_asks"));
+        send_line(
+            &mut a.w,
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":9}}"#,
+        )
+        .unwrap();
+        a.names();
+        start(&mut second);
+        drop(second);
+        let until = Instant::now() + Duration::from_secs(5);
+        while !server.jobs.waiting.lock().unwrap().is_empty() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let timeout = a.rpc(
+            "tools/call",
+            json!({"name":"job_wait","arguments":{"job_id":job["job_id"],"timeout_s":1}}),
+        );
+        assert!(timeout.to_string().contains("mesh.timeout"), "{timeout}");
+        start(&mut a);
+        assert_eq!(a.tool("job_cancel", args), json!({"ok":true}));
+        let mut line = String::new();
+        a.r.read_line(&mut line).unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["id"], 9);
+        assert_eq!(
+            agora_mesh::mcp::tool_result_value(&v["result"]).unwrap()["state"],
+            "cancelled"
+        );
+        drop((a, other, server));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// ADR-0197 section 5 step 2 (t-11275): `machine_load` is listed for every agent and answered by the node from what its tick last
     /// wrote: `mesh.unavailable` before the machine's first reading, then the caller's project's agents by id and another project's only
     /// in the totals.

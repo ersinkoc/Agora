@@ -109,6 +109,7 @@ impl MeshServer {
             failed_dispatches: Arc::default(),
             host_notices: Arc::default(),
             machine_load: Arc::default(),
+            jobs: Arc::default(),
             notices: Arc::new(crate::mesh_notice::Notices::default()),
             flow_checks: std::sync::OnceLock::new(),
             aside_claims: Mutex::new(Vec::new()),
@@ -3257,6 +3258,7 @@ impl MeshServer {
             let dispatches = Arc::clone(&self.dispatches);
             let host_notices = Arc::clone(&self.host_notices);
             let machine_load = Arc::clone(&self.machine_load);
+            let jobs = Arc::clone(&self.jobs);
             let (mesh, stop, agent, remote, allowed, shares, helpers, fleet, renewals) = (
                 Arc::clone(&self.mesh),
                 Arc::clone(&stop),
@@ -3339,6 +3341,7 @@ impl MeshServer {
                                 let dispatches = Arc::clone(&dispatches);
                                 let host_notices = Arc::clone(&host_notices);
                                 let machine_load = Arc::clone(&machine_load);
+                                let jobs = Arc::clone(&jobs);
                                 let hub_statements = statements_slot.get().cloned();
                                 let leader_gives = gives_slot
                                     .lock()
@@ -3377,6 +3380,7 @@ impl MeshServer {
                                                 dispatches: &dispatches,
                                                 host_notices: &host_notices,
                                                 machine_load: &machine_load,
+                                                jobs: &jobs,
                                             },
                                             &stop,
                                         )

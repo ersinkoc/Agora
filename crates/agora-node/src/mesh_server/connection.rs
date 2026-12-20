@@ -179,6 +179,7 @@ pub(super) struct Links<'a> {
     pub(super) host_notices: &'a crate::host_notice::HostNotices,
     /// ADR-0197 (t-11275): what `machine_load` answers from.
     pub(super) machine_load: &'a Mutex<crate::agent_resources::LoadView>,
+    pub(super) jobs: &'a Arc<jobs::Jobs>,
 }
 
 impl Links<'_> {
@@ -642,6 +643,7 @@ pub(super) struct Session<'a> {
     pub(super) spawn_waits: Vec<SpawnWait>,
     /// `inbox_wait` calls still waiting for a message (at most [`MAX_WAITS`]).
     pub(super) inbox_waits: Vec<InboxWait>,
+    pub(super) job_wait: Option<jobs::Wait>,
     /// The message being routed is one value of a batch: an `inbox_wait` there is refused, so the batch's other answers are never
     /// held for minutes.
     pub(super) in_batch: bool,
@@ -753,6 +755,13 @@ fn route_inner(
                 )
             })
     };
+    let offer_jobs = project.is_some() && links.jobs.enabled();
+    s.conn.set_jobs(offer_jobs);
+    if offer_jobs && s.conn.initialized() {
+        if let Some(step) = links.jobs.route(text, s) {
+            return step;
+        }
+    }
     // ADR-0155: the team tools (and `task_create`'s review links) for a project whose team this node writes: the node writes teams,
     // and the project is on its board and not shared (the hub writes a shared project's team). The caller is who the ledger says;
     // the hub's board proves it on its own for a shared project.
@@ -1219,6 +1228,12 @@ fn route_inner(
         }
         Outcome::Cancelled { request_id } => {
             s.inbox_waits.retain(|w| w.request_id != request_id);
+            if s.job_wait
+                .as_ref()
+                .is_some_and(|w| w.request_id == request_id)
+            {
+                s.job_wait = None;
+            }
             cancel_request(
                 &request_id,
                 &mut s.waiting,
@@ -1453,6 +1468,7 @@ pub(super) fn serve(
         },
         spawn_waits: Vec::new(),
         inbox_waits: Vec::new(),
+        job_wait: None,
         in_batch: false,
         starts: ConnectionStarts {
             helpers: links.helpers.clone(),
@@ -1559,6 +1575,11 @@ pub(super) fn serve(
         .is_err()
         {
             return;
+        }
+        if let Some(msg) = jobs::poll(&mut s.job_wait) {
+            if deliver(&mut writer, batches, &msg).is_err() {
+                return;
+            }
         }
         // ADR-0133: a server whose item was removed or changed, or whose agent ended, is told to close (once).
         if let Some(l) = s.launches.launcher.clone() {
