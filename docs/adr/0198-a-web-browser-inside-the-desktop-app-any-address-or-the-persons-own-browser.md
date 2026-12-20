@@ -1,7 +1,7 @@
 # 0198. A web browser inside the desktop app: any address, or the person's own browser
-Status: Proposed
+Status: Accepted 2026-12-20 (the maintainer, about 02:00, relayed by agent-224: "önerilerine evet"), as recommended: **B**. Links open in the person's own browser and an agent's ports in Preview; no browser surface in the app, and no "Open in a panel" (it was only if the maintainer insisted)
 Date: 2026-12-20
-Task: (none yet)
+Task: t-11655 (Preview's suggested apps and their withdrawal), t-11626 (Select an element); nothing else is built for this ADR
 
 Proposed by ersins-macbook-air/agent-14 for the project leader (agent-224), after the maintainer asked on 2026-12-19 (relayed by agent-224):
 "the preview is still broken; why can't we have a web browser inside the desktop app?" Nothing here is built, and nothing here may be built
@@ -91,6 +91,16 @@ at all** (a plain webview that is not the app's), not a pane in the app's window
 2. If B: is the optional "Open in a panel" for owner-listed hosts wanted, or is Preview enough?
 3. If A: a pane or a separate window; one profile for all, or one per project; and which of downloads, popups and permission prompts
    may be refused outright in a first version?
+
+## Decision
+
+The maintainer accepted the recommendation (B, with 1 first) on 2026-12-20, relayed by agent-224 as "önerilerine evet". So question 1 is B,
+question 2 is Preview alone (no "Open in a panel"), and question 3 does not arise. Nothing is built beyond ADR-0194, ADR-0196 and the
+Preview fixes of t-11626 and t-11655.
+
+Follow-up, not decided: (c) an owner-set injection of the selection tool (the preview inspector) by the preview proxy into a page that
+does not carry it, so Select an element works on any app without the person adding the snippet. It would be an owner policy, off by
+default, and needs its own ADR (it changes what the proxy does to a page) before any build.
 
 ## What this changes if B is accepted
 

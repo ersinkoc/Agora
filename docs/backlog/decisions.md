@@ -474,3 +474,13 @@ and “Türkçe arayüz resmi dil olsun”.
   of the Turkish locale (start with the 42 keys the English pass changed: `grep -n "t-935: changed" locales/tr/*.ftl`); **M4.4**
   first-run measured with people; **M4.5** a real Cloudflare Tunnel and a phone on mobile data; **M2.4** a two-person team run on the
   LAN; **M7.7** ACP sign-in with real agents; the catalog repositories and keys (M5.5, ADR-0114 step 4).
+
+### 2026-12-20 · No browser inside the desktop app: the person's own browser plus Preview (ADR-0198)
+
+The maintainer answered "önerilerine evet" (relayed by agent-224, 20 December, about 02:00).
+[ADR-0198](../adr/0198-a-web-browser-inside-the-desktop-app-any-address-or-the-persons-own-browser.md) is Accepted as recommended (B):
+- links open in the person's own browser, and an agent's ports in Preview (ADR-0194, ADR-0196); no browser surface in the app;
+- no "Open in a panel" for owner-listed hosts (it was only if he insisted);
+- Preview's faults are fixed as bugs: t-11626 (Select an element asks the page first) and t-11655 (suggested apps of ended agents drop,
+  five per machine, a withdrawn card when a port closes).
+Open for later: an owner-set injection of the selection tool by the preview proxy (its own ADR first).
