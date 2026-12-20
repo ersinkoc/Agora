@@ -702,27 +702,14 @@ mod tests {
         }
     }
 
-    /// This process's resident memory, in KiB.
-    #[cfg(unix)]
-    fn rss_kib() -> u64 {
-        std::fs::read_to_string("/proc/self/status")
-            .ok()
-            .and_then(|t| {
-                t.lines()
-                    .find_map(|l| l.strip_prefix("VmRSS:"))
-                    .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
-            })
-            .unwrap_or(0)
-    }
-
-    /// A job that writes as fast as it can is still ended at its time limit and by a cancel, at once, and what waits of its output
-    /// stays bounded. End to end only: on a fast machine it passes with an unbounded drain too (the loop keeps up), so the bound itself
-    /// is pinned by `one_turn_takes_a_bounded_share_and_the_queue_never_grows` below.
+    /// A job that writes as fast as it can is still ended at its time limit and by a cancel, at once. End to end only: on a fast machine
+    /// it passes with an unbounded drain too (the loop keeps up), so the bound on what waits of its output is pinned by
+    /// `one_turn_takes_a_bounded_share_and_the_queue_never_grows` below, never by this process's memory, which every test running beside
+    /// it moves (t-11892's full lib run saw it pass 64 MiB).
     #[cfg(unix)]
     #[test]
     fn a_flooding_job_is_still_ended_on_time() {
         let (_d, root) = checkout();
-        let before = rss_kib();
         let mut j = job("yes 0123456789012345678901234567890123456789");
         j.timeout = Duration::from_secs(1);
         let (_p, file) = log_in(&root);
@@ -747,8 +734,6 @@ mod tests {
         });
         assert_eq!(out.ended, Ended::Cancelled);
         assert!(at.elapsed() < Duration::from_secs(4), "{:?}", at.elapsed());
-        let grew = rss_kib().saturating_sub(before);
-        assert!(grew < 64 * 1024, "grew {grew} KiB");
     }
 
     /// A job one of whose children the cap ended is told as ended at its memory cap, even when the job itself then exits with a code
