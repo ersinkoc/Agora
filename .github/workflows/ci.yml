@@ -440,6 +440,9 @@ jobs:
       - name: Every agent card design fits 320 px, in English, Turkish and forced colours (t-10761)
         run: node scripts/e2e-card-fit.mjs
         timeout-minutes: 10
+      - name: The demo's machines are one list on the desktop's Machines place and the phone's Machines page (t-12064)
+        run: node scripts/e2e-demo-machines.mjs
+        timeout-minutes: 5
       # t-10920: the card editor had an end-to-end script (0.3.86/0.3.87's card designs and fields) that no CI step ran.
       - name: The agent card editor and design gallery work end to end (t-10920)
         run: node scripts/e2e-card-editor.mjs
