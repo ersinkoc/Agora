@@ -4,6 +4,7 @@
 import type { agora } from '../gen/agora.js';
 import type { CommandBody } from './live';
 import { quotePath } from './desktopDrop';
+import { imagePixels, stripImageMeta } from './imageMeta';
 
 /** The four image types the node takes, by their leading bytes (never by the declared type or the name; never SVG). */
 export type ImageType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
@@ -11,8 +12,11 @@ export type ImageType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 export const ATTACH_MAX_BYTES = 8 * 1024 * 1024;
 /** The largest file the window reads at all, to shrink it under ATTACH_MAX_BYTES (a large PNG may shrink that far; a video never). */
 export const ATTACH_READ_MAX_BYTES = 64 * 1024 * 1024;
-/** The most pixels the window decodes (a small PNG may say 30000 × 30000 and freeze the tab). Only a PNG's size is read before decoding. */
+/** The most pixels the window decodes (a small PNG may say 30000 × 30000 and freeze the tab). A PNG's, a JPEG's and a WebP's size is read
+ *  from its header first (imageMeta.ts); a GIF is never decoded. */
 export const ATTACH_MAX_PIXELS = 100_000_000;
+/** How much of a file is read to find its pixel size: a JPEG's frame header may follow large EXIF, XMP and ICC segments (64 KiB each). */
+export const ATTACH_HEAD_BYTES = 1024 * 1024;
 
 /** A PNG's width × height from its IHDR (bytes 16–23, big-endian), or 0 when the head is too short to say. */
 export function pngPixels(head: Uint8Array): number {
@@ -80,31 +84,45 @@ export const REFUSAL_KEY: Record<AttachRefusal, string> = {
 
 /**
  * A pasted, dropped or picked image, ready to upload: shrunk to a longest side of 2048 px when it is larger (keeping its type; a GIF is
- * never redrawn, it may be animated), else as it is. A redrawn image loses its EXIF; one sent as it is keeps it.
+ * never redrawn, it may be animated), else as it is; either way without its metadata (EXIF, XMP, IPTC, comments, thumbnails: where and
+ * when a photo was taken), keeping only the orientation a photo needs to show upright (imageMeta.ts). One whose metadata cannot be read
+ * is redrawn, which keeps none; one that cannot be redrawn either is refused.
  */
 export async function prepareImage(file: Blob): Promise<{ bytes: Uint8Array; type: ImageType } | { refused: AttachRefusal }> {
   // Refused before the whole file is read (agent-249): a file that is no image by its first bytes, one far too big to shrink under the
-  // bound, and a PNG with more pixels than a tab can decode safely. A 4 GB video dropped on a pane is never read into memory.
-  const head = new Uint8Array(await file.slice(0, 24).arrayBuffer());
+  // bound, and an image with more pixels than a tab can decode safely. A 4 GB video dropped on a pane is never read into memory.
+  const head = new Uint8Array(await file.slice(0, Math.min(file.size, ATTACH_HEAD_BYTES)).arrayBuffer());
   const type = sniffImage(head.subarray(0, 12));
   if (!type) return { refused: 'type' };
-  if (file.size > ATTACH_READ_MAX_BYTES || (type === 'image/png' && pngPixels(head) > ATTACH_MAX_PIXELS)) return { refused: 'too-large' };
+  if (file.size > ATTACH_READ_MAX_BYTES) return { refused: 'too-large' };
+  let pixels = type === 'image/gif' ? 0 : imagePixels(head, type);
+  if (pixels !== undefined && pixels > ATTACH_MAX_PIXELS) return { refused: 'too-large' };
   const original = new Uint8Array(await file.arrayBuffer());
-  let bytes = original;
-  if (type !== 'image/gif' && typeof createImageBitmap === 'function') {
+  // A JPEG's frame header may lie past the head (many large segments before it): the whole file, at most ATTACH_READ_MAX_BYTES, says it.
+  // A JPEG or WebP that still does not say its size is not decoded (a PNG's always says it, in its first 24 bytes).
+  if (pixels === undefined && file.size > head.length) pixels = imagePixels(original, type as 'image/jpeg' | 'image/webp');
+  if (pixels === undefined ? type !== 'image/png' : pixels > ATTACH_MAX_PIXELS) return { refused: pixels === undefined ? 'other' : 'too-large' };
+  if (type === 'image/gif') return original.length > ATTACH_MAX_BYTES ? { refused: 'too-large' } : { bytes: original, type };
+  let bytes: Uint8Array | undefined = stripImageMeta(original, type);
+  if (typeof createImageBitmap === 'function') {
     const bitmap = await createImageBitmap(file).catch(() => undefined);
-    const fit = bitmap && fitLongestSide(bitmap.width, bitmap.height);
+    // Redrawn when it is larger than the bound, or when its metadata could not be read (a canvas writes none).
+    const fit = bitmap && (fitLongestSide(bitmap.width, bitmap.height) ?? (bytes ? undefined : { width: bitmap.width, height: bitmap.height }));
     if (bitmap && fit) {
       const canvas = document.createElement('canvas');
       canvas.width = fit.width;
       canvas.height = fit.height;
       canvas.getContext('2d')?.drawImage(bitmap, 0, 0, fit.width, fit.height);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, type === 'image/jpeg' ? 0.9 : undefined));
-      // A browser that cannot write the type (WebP in an old Safari) gives PNG or nothing: then the original goes, unshrunk.
-      if (blob && sniffImage(new Uint8Array(await blob.slice(0, 12).arrayBuffer())) === type) bytes = new Uint8Array(await blob.arrayBuffer());
+      // A browser that cannot write the type (WebP in an old Safari) gives PNG or nothing: then the original goes, unshrunk, without its
+      // metadata. What a canvas wrote is cleaned too, in case a browser adds any.
+      if (blob && sniffImage(new Uint8Array(await blob.slice(0, 12).arrayBuffer())) === type) {
+        bytes = stripImageMeta(new Uint8Array(await blob.arrayBuffer()), type) ?? bytes;
+      }
     }
     bitmap?.close();
   }
+  if (!bytes) return { refused: 'other' };
   if (bytes.length > ATTACH_MAX_BYTES) return { refused: 'too-large' };
   return { bytes, type };
 }

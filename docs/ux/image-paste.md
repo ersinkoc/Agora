@@ -63,8 +63,23 @@ so a person learns it at once and not after an upload:
 | `attach.unknown` / other | anything else | The image could not be sent. Try again. | Görsel gönderilemedi. Yeniden deneyin. |
 
 - **Shrinking:** a PNG, JPEG or WebP with a longest side over 2048 px is redrawn at 2048 in a canvas, keeping its type (JPEG at quality
-  0.9). A GIF is sent as it is, since it may be animated. A redrawn image loses its EXIF; one sent as it is keeps it. So the
-  first time a person adds a JPEG, the composer says once (remembered per device): **A photo's location data, if it has any, is sent with it.**
+  0.9). A GIF is sent as it is, since it may be animated.
+- **What a photo says besides its pixels never goes** (`net/imageMeta.ts`). A PNG, JPEG or WebP is sent without its EXIF, XMP, IPTC,
+  comments and thumbnails: where and when it was taken, on what camera, and a thumbnail that can show what a crop removed. The bytes are
+  cut, not redrawn, so the pixels go byte for byte:
+  - JPEG: JFIF stays without its thumbnail, an ICC profile and Adobe's colour segment stay; every other APPn segment and comment goes,
+    also between the scans of a progressive JPEG, and so does anything after the image's end (a phone's motion-photo video, the other
+    pictures of a multi-picture file);
+  - PNG: only the chunks it needs to show stay (the image, colour, transparency, pixel density, an animated PNG's frames, and an unknown
+    critical chunk); text, time, `eXIf` and private chunks go, and anything after `IEND`;
+  - WebP: `EXIF`, `XMP ` and unknown chunks go, and its header's flags say so;
+  - the orientation alone is kept, as a one-entry EXIF (an `eXIf` chunk in a PNG), so a phone photo still shows upright; none when it
+    is upright already. A WebP keeps none: browsers show a WebP as stored, so only a viewer that honours its EXIF would turn it;
+  - a kept ICC colour profile may name the device or program that made it (never a place);
+  - an image whose metadata cannot be read is redrawn at its own size, which keeps none; one that cannot be redrawn either is refused
+    (**The image could not be sent. Try again.**). It never goes with its metadata.
+
+  A GIF is sent as it is: it carries no camera data, though its comments and XMP, if any, go with it.
 - **Upload:** the window sends 512 KiB chunks in order, with one random 16-byte `attachment_id`. A failed chunk is retried once with the
   same id (the node writes one file per id). Input outranks output: the chunks go one at a time, after a pane's own typing.
 
@@ -101,10 +116,12 @@ so a person learns it at once and not after an upload:
   The image waits for up to 2 minutes for the OK, then goes once (as held keys do). A change of grants that gives none (another agent's,
   an end) leaves it waiting within the same 2 minutes. The note meanwhile says **Allow typing into this agent, and the image goes.**
 - **Before reading a file** the window looks at its first bytes and its size. A file that is no image, one over 64 MiB (a video, never
-  a photo that may still shrink under 8 MiB), or a PNG of more than 100 million pixels is refused without being read or decoded.
-- **Location data:** an image that already fits in 2048 px goes as it is, with its EXIF, and the agent may pass it on to its model
-  provider. The pane does not yet say so, as the composer's one-time notice does (section 3); that, or always removing the metadata, is a
-  follow-up.
+  a photo that may still shrink under 8 MiB), or a PNG, JPEG or WebP of more than 100 million pixels is refused without being read or
+  decoded. The size is read from the header (a PNG's IHDR, a JPEG's frame header, a WebP's first chunk) in the first 1 MiB; a JPEG
+  whose frame header lies further on (many large segments before it) is looked at whole, as read for sending (at most 64 MiB), before
+  anything is decoded. A JPEG or WebP whose header does not say its size is refused as **The image could not be sent. Try again.**
+  (such a file is broken), never decoded to find out.
+- **Location data:** never sent: see section 3.
 - **The path** is typed with `quotePath` (file-drop "Quoting, as built"), followed by a space and no Enter, through `r.paste`. The paste
   guard and the typing gate therefore apply as for any paste. The node chooses the name, so it always quotes.
 - **The note** under the pane: **Image sent to laptop** (the machine's name), for 4 s. While uploading it says **Sending the image…**, and
@@ -200,12 +217,16 @@ Still open:
 - **Unit:** sniffing by bytes (an SVG and a renamed text file are refused), shrinking keeps type and longest side ≤ 2048, chunking (sizes,
   order, one id, one retry), the path's quoting and prefix, the pane's note for each end (sent, refused, more than 6, held for the OK),
   which panes take images (capability, kind, chat agent, away), the desktop drop's id and the shell's reading, the composer's add,
-  remove, Backspace and the 7th refused.
+  remove, Backspace and the 7th refused; what an image says besides its pixels (`net/imageMeta.test.ts`: a JPEG, PNG and WebP built with
+  a camera's EXIF, GPS, XMP, IPTC, comments, thumbnails and trailing data come out without any of it, their pixel bytes untouched and the
+  orientation kept; a JPEG's and a WebP's size from the header; a cut file refused when it cannot be redrawn).
 - **e2e** (`scripts/e2e-image-paste.mjs`, a real hub and node with `agora-fake-agent`):
   - a PNG pasted into the pane of a terminal kind whose `[paste]` says `path` (`sh` under a kind of its own) types a quoted path, and
     the file exists under the node's attachments folder; a drop does too, a non-image is refused in words, and a text paste is as
     before;
   - a Shell whose manifest says `path` takes no image, and nothing is typed;
+  - a JPEG the browser drew, with a camera's EXIF (GPS, orientation 6) and a comment added, reaches the node without them, its scan byte
+    for byte and its orientation kept (I11);
   - with `AGORA_FAKE_ACP_IMAGE=1`, the composer's GIF fixture with "image-check" gets "image-ok", and the thumbnail goes (I8);
   - (unit, `components/composerImages.test.tsx`) a 7th image and a non-image are refused in words, the same ids go again after a refused
     message and are uploaded again after `attach.unknown`, an upload that needs the owner's OK sends nothing, and a viewer gets no button.

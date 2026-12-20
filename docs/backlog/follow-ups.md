@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The Docker visual's `plugin-desktop-dark` fails now and then by exactly 10,897 px** (agent-272, blackview, 2026-12-20, twice in four
+  runs, each time green on a plain rerun; changes that touch no UI). The diff is the Agents list grouped by project: from the third group
+  down every row sits a few pixels lower, as if one row above had not finished drawing (a late font, a sparkline or a badge). Find what
+  arrives late in that baseline and wait for it, or keep its height fixed.
 - **At 300 px the phone's top bar cuts both the machine and the activity to a letter** (agent-272's N2 on t-11614 slice 3, 2026-12-20):
   a working agent's subtitle reads "Working b.. · R...", its machine and its activity line (ADR-0161) each truncated. It predates slice 3
   (the subtitle's machine and activity are older). Below about 340 px, drop the machine before the activity truncates.
@@ -20,12 +24,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   own failure; the real start also names its unit and passes properties. If one of those is what fails (a unit name refused, a
   controller not delegated), the check says yes, and that start fails every time with no second try outside a scope, as before
   t-11854. Check with the start's own unit name and properties, or tell systemd-run's own failure apart by its output.
-- **An image pasted on an agent's pane keeps its location data** (t-11708, agent-249's N2, 2026-12-20). An image that fits in 2048 px
-  goes as it is, with its EXIF, and the agent may pass it on to its model provider. Either say so once, as the composer will
-  (docs/ux/image-paste.md section 3), or always redraw a JPEG and PNG, or remove their metadata bytes, before sending.
-- **A JPEG or WebP is decoded before its size is known** (t-11708, agent-249's N4, 2026-12-20). The window reads a PNG's width and height
-  from its header and refuses one over 100 million pixels before decoding. A JPEG (its SOF marker) and a WebP (VP8/VP8L/VP8X) are
-  still decoded by `createImageBitmap` first, which can stall the tab on a huge one: read their sizes too.
 - **A chat message's images are not shown in the conversation** (t-11708 step 2b, 2026-12-20). The composer sends the images with the
   message, but the node's chat entry holds the text only: the person's bubble shows no thumbnails, another window cannot say "2 images",
   and a message of images with no words would be an empty bubble (so Send waits for words). Needs the entry to name its attachments

@@ -2,7 +2,7 @@
 // ADR-0199 step 2b (t-11708, docs/ux/image-paste.md section 5): images in a chat agent's composer go with the next message.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ChatSource } from '../net/chat';
@@ -15,6 +15,9 @@ import type { PromptResult } from './chatActions';
 
 let host: HTMLElement;
 let root: Root;
+// The composer loads the image code on the first image a person adds. Loaded here first, so a busy test run's slow first import never
+// outlasts a test's settle (seen once under the full suite's load).
+beforeAll(async () => { await import('../net/attachImage'); });
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); source = { connect(on) { on([], true); return { close() {} }; } }; });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 

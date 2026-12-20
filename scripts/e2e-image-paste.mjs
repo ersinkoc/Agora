@@ -15,6 +15,8 @@
 //   I9  (step 4, Chromium off a Mac) Alt+V with an image on the clipboard types its path, as a paste does; with text there the program
 //       gets Alt+V itself (ESC v, which the terminal echoes as ^[v).
 //   I10 (local Linux, t-11900) a scripted fake reads the quoted path. Check permissions, bytes, the 32 MiB cap and cleanup on exit.
+//   I11 a photo's metadata never reaches the agent: a JPEG the browser drew, with a camera's EXIF (GPS, orientation 6) and a comment added,
+//       is pasted; the file on the node holds no GPS, no comment and no camera data, keeps the orientation, and its scan byte for byte.
 // No real agent and no account: the agent is `sh` under a kind of its own whose manifest's `[paste]` says `path`, as Claude Code's and
 // Codex's do, so the window's lookup reads it from the node's `agent.kinds` answer. Needs a node that offers agent.attach.v1 (t-11700):
 // I1–I4 say so when it does not.
@@ -241,6 +243,42 @@ try {
     const passed = await page.waitForFunction(() => /\^\[v\s*$/.test((document.querySelector('.xterm-rows')?.innerText ?? '').trimEnd().split('\n').pop() ?? ''), null, { timeout: 10000 }).then(() => true, () => false);
     check(passed && !(await lastLine()).includes('plain words'), `I9 with text on the clipboard, the program gets Alt+V itself (${await lastLine()})`);
     await page.keyboard.press('Control+U');
+  }
+
+  // I11: a photo's metadata stays behind. The browser draws a small JPEG; a camera's EXIF (orientation 6 and a GPS IFD naming a datum) and
+  // a comment go in after its JFIF segment, as a phone writes them.
+  {
+    const drawn = Buffer.from(await page.evaluate(async () => {
+      const c = document.createElement('canvas');
+      c.width = 8; c.height = 8;
+      const g = c.getContext('2d');
+      g.fillStyle = '#3a7'; g.fillRect(0, 0, 8, 8); g.fillStyle = '#e52'; g.fillRect(0, 0, 4, 4);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+      return btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+    }), 'base64');
+    const seg = (marker, body) => Buffer.concat([Buffer.from([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 0xff]), body]);
+    const be16 = (n) => [n >> 8, n & 0xff];
+    const be32 = (n) => [(n >>> 24) & 0xff, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
+    const tiff = Buffer.concat([Buffer.from([0x4d, 0x4d, 0, 42, ...be32(8), ...be16(2),
+      0x01, 0x12, ...be16(3), ...be32(1), ...be16(6), 0, 0,
+      0x88, 0x25, ...be16(4), ...be32(1), ...be32(38), ...be32(0),
+      ...be16(1), 0x00, 0x12, ...be16(2), ...be32(18), ...be32(56), ...be32(0)]), Buffer.from('SECRET-GPS-DATUM\0\0')]);
+    const app0End = 4 + drawn.readUInt16BE(4);
+    const photo = Buffer.concat([drawn.subarray(0, app0End), seg(0xe1, Buffer.concat([Buffer.from('Exif\0\0'), tiff])),
+      seg(0xfe, Buffer.from('SECRET-COMMENT')), drawn.subarray(app0End)]);
+    await page.focus('.xterm-helper-textarea');
+    await page.keyboard.type("printf 'exif:%s\\n' ", { delay: 2 });
+    await give(page, 'paste', photo.toString('base64'), 'photo.jpg', 'image/jpeg');
+    await page.waitForFunction(() => /exif:.*\/attachments\//.test((document.querySelector('.xterm-rows')?.innerText ?? '').trimEnd().split('\n').pop() ?? ''), null, { timeout: 20000 }).catch(() => {});
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /exif:\//.test(document.querySelector('.xterm-rows')?.innerText ?? ''), null, { timeout: 10000 }).catch(() => {});
+    const exifPath = (await screen(page)).match(/exif:(\/\S+)/)?.[1];
+    const got = exifPath && existsSync(exifPath) ? readFileSync(exifPath) : Buffer.alloc(0);
+    const sos = (b) => b.indexOf(Buffer.from([0xff, 0xda]));
+    check(got.length > 0 && !got.includes('SECRET') && !got.includes(Buffer.from([0x88, 0x25])), `I11 the photo reached the agent without its GPS, comment or camera data (${exifPath})`);
+    check(got.length > 0 && got.subarray(sos(got)).equals(drawn.subarray(sos(drawn))), 'I11 and its pixels are the same bytes (not redrawn)');
+    const at = got.indexOf('Exif\0\0');
+    check(at > 0 && got.readUInt16BE(at + 6 + 18) === 6, 'I11 and it still says how to turn it upright (orientation 6)');
   }
 
   // I6: a Shell, whose manifest says `path` here, takes no image: the paste does nothing, as before.
