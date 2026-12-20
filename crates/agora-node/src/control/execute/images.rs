@@ -84,6 +84,10 @@ pub(super) fn upload(ctx: &ControlContext, a: &v1::AgentAttach) -> Result<v1::Co
 pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::CommandOk, Error> {
     let id = AgentId::new(a.agent_id.clone());
     let mut given = false;
+    // ADR-0199 Amendment B: a prompt is words, images, or both (`chat.images_only.v1`); one with neither is never typed or sent.
+    if a.text.is_empty() && a.attachment_ids.is_empty() {
+        return Err(invalid("text"));
+    }
     if a.attachment_ids.is_empty() {
         return deliver(ctx, &id, &a.text, Vec::new(), Vec::new(), None, &mut given);
     }

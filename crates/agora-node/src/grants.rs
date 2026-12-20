@@ -3702,6 +3702,9 @@ mod tests {
     fn attaching_uses_the_targets_prompt_grant() {
         assert!(crate::uplink_client::CAPABILITIES
             .contains(&agora_protocol::handshake::AGENT_ATTACH_V1));
+        // ADR-0199 Amendment B: the hub sends a prompt of images alone only to a node that offers both.
+        assert!(crate::uplink_client::CAPABILITIES
+            .contains(&agora_protocol::handshake::CHAT_IMAGES_ONLY_V1));
         let attach = |agent: &str| {
             Cmd::AgentAttach(v1::AgentAttach {
                 agent_id: agent.into(),

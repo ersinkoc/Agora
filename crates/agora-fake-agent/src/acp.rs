@@ -2,6 +2,8 @@
 //!
 //! Prompts (the text of `session/prompt`):
 //! - `image-check`: with AGORA_FAKE_ACP_IMAGE, advertise image input and confirm the test GIF reached the agent.
+//! - A prompt of image blocks only, no text block (ADR-0199 Amendment B): with AGORA_FAKE_ACP_IMAGE, says `images-only:N`, N the
+//!   number of blocks, and finishes.
 //! - `ask`: sends `session/request_permission`, waits for the client's answer, says `allowed` or `denied`, and finishes the turn.
 //! - `ask-kinds K1,K2,...` (ADR-0101): asks with one option per kind (id = the kind as written, so `allow_always2` is a second
 //!   `allow_always`; name `Name of K`), says `selected:<optionId>` or `cancelled`, and finishes.
@@ -523,11 +525,21 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                     .and_then(Value::as_str)
                     .unwrap_or("acp-s1")
                     .to_string();
-                let text = params
+                let mut text = params
                     .pointer("/prompt/0/text")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
+                // ADR-0199 Amendment B: a prompt of image blocks alone (no text block) is answered with how many came, echoed below.
+                if std::env::var_os("AGORA_FAKE_ACP_IMAGE").is_some() {
+                    let blocks = params["prompt"]
+                        .as_array()
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    if !blocks.is_empty() && blocks.iter().all(|b| b["type"] == "image") {
+                        text = format!("images-only:{}", blocks.len());
+                    }
+                }
                 let mut stop = "end_turn";
                 match text.as_str() {
                     "image-check" if std::env::var_os("AGORA_FAKE_ACP_IMAGE").is_some() => {

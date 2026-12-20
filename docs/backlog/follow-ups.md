@@ -24,6 +24,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   copies was left out because the machine's swap was full. The two disconnects should collapse in `notify::Router` (same trigger and subject inside
   `DEDUPE_MS`), and `deliver::send` does not retry, so a second connection under load is unexplained: check whether the event's
   `at_ms` or the subscription's start position can let the first disconnect be seen twice.
+- **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
+  The node sends the image blocks with no text block, proved with `agora-fake-agent` only. A person's run per chat kind (claude-code,
+  codex, gemini, opencode, ...) records whether each answers it or refuses it (`adapter.turn_failed`); the record goes into the ADR.
 - **The Docker visual's `plugin-desktop-dark` fails now and then by exactly 10,897 px** (agent-272, blackview, 2026-12-20, twice in four
   runs, each time green on a plain rerun; changes that touch no UI). The diff is the Agents list grouped by project: from the third group
   down every row sits a few pixels lower, as if one row above had not finished drawing (a late font, a sparkline or a badge). Find what

@@ -163,8 +163,13 @@ impl<W: Write> Bridge<W> {
                     }
                     Ok::<_, io::Error>(ControlFlow::Continue(()))
                 };
-                let mut prompt = vec![json!({"type":"text","text":text})];
                 let image = params.get("images").is_some();
+                // ADR-0199 Amendment B: a message of images with no words goes as the image blocks alone, never an empty text block.
+                let mut prompt = if text.is_empty() && image {
+                    Vec::new()
+                } else {
+                    vec![json!({"type":"text","text":text})]
+                };
                 if let Some(images) = params.get("images") {
                     // File reads and encoding run here on the dispatcher. Refuse before doing that
                     // bounded work when the writer already has a line waiting.
@@ -176,6 +181,11 @@ impl<W: Write> Bridge<W> {
                         return refuse(self, -32602, "adapter.image_unavailable");
                     };
                     prompt.extend(blocks);
+                }
+                // A prompt of nothing (no words and an empty list of images) never reaches the agent: the node refuses one before,
+                // and this process is the adapter's boundary, so it does too.
+                if prompt.is_empty() {
+                    return refuse(self, -32602, "adapter.image_unavailable");
                 }
                 let mut request = json!({"sessionId":sid});
                 request["prompt"] = Value::Array(prompt);

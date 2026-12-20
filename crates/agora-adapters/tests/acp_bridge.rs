@@ -2159,3 +2159,39 @@ fn image_prompt_crosses_the_bridge_as_an_acp_block() {
     n.wait(|m| m["method"] == "chat/append" && m["params"]["text"]["text"] == "image-ok");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// ADR-0199 Amendment B: a message of images with no words reaches the agent as the image blocks alone, with no empty text block
+/// before them (the fake agent says `images-only:N` only for a prompt made of image blocks).
+#[test]
+fn an_image_only_prompt_crosses_the_bridge_without_a_text_block() {
+    let mut n = Node::start_with("acp_image_child");
+    n.call("initialize", json!({"protocolGeneration":1}));
+    n.call("session/start", json!({"projectRoot":".","worktree":"."}));
+    let dir = std::env::temp_dir().join(format!("fake-acp-image-only-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let dir = agora_platform::ConfinedDir::open_root(&dir)
+        .unwrap()
+        .real_path()
+        .unwrap();
+    let image = |name: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, b"GIF89a").unwrap();
+        json!({"path":path,"mime":"image/gif","size":6,"digest":ring::digest::digest(&ring::digest::SHA256,b"GIF89a").as_ref()})
+    };
+    let result = n.call(
+        "session/prompt",
+        json!({"sessionId":"acp-s1","text":"","source":"INPUT_SOURCE_USER","images":[image("one.gif"), image("two.gif")]}),
+    );
+    assert!(result.get("result").is_some(), "{result}");
+    n.wait(|m| m["method"] == "chat/append" && m["params"]["text"]["text"] == "images-only:2");
+    // No words and an empty list of images is a prompt of nothing: refused, never sent to the agent as an empty prompt.
+    let nothing = n.call(
+        "session/prompt",
+        json!({"sessionId":"acp-s1","text":"","source":"INPUT_SOURCE_USER","images":[]}),
+    );
+    assert_eq!(
+        nothing["error"]["data"]["code"], "adapter.image_unavailable",
+        "{nothing}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

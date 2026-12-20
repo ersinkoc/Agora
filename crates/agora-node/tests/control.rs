@@ -3834,3 +3834,80 @@ fn a_prompts_entry_names_its_images_only_once_the_prompt_was_given() {
     });
     assert_eq!(err_code(sender.call(prompt("sample"))), "attach.unknown");
 }
+
+/// ADR-0199 Amendment B: a prompt of images with no words is taken; its entry has empty text and names the image, and an agent that
+/// takes no image blocks gets the quoted path alone as its text. A prompt with neither words nor images is refused, nothing sent.
+#[test]
+fn a_prompt_of_images_with_no_words_is_taken_and_one_of_nothing_is_refused() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("atto");
+    std::fs::write(e.dir.join("manifests/fake.toml"),format!(
+        "kind = \"fake-adapter\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n",fake_agent_path()
+    )).unwrap();
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let agent = started(ok(c.call(start_cmd("fake-adapter")))).agent_id;
+    let prompt = |text: &str, ids: Vec<Vec<u8>>| {
+        Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: agent.clone(),
+            text: text.into(),
+            attachment_ids: ids,
+        })
+    };
+    let id = vec![9u8; 16];
+    let Some(Ok_::AgentAttach(image)) = ok(c.call(Cmd::AgentAttach(v1::AgentAttach {
+        agent_id: agent.clone(),
+        attachment_id: id.clone(),
+        mime: "image/gif".into(),
+        index: 0,
+        total: 1,
+        size: 6,
+        data: b"GIF89a".to_vec(),
+    })))
+    .result
+    else {
+        panic!("no image result")
+    };
+    ok(c.call_on(
+        3,
+        Cmd::ChatSubscribe(v1::ChatSubscribe {
+            agent_id: agent.clone(),
+        }),
+    ));
+    wait_frame(&mut c, 3, |f| f.kind == KIND_CHAT_SNAPSHOT);
+    let mut sender = Client::connect(n.socket().unwrap()).unwrap();
+    // Refused before anything is sent: no entry of its own appears in the conversation (counted below by entry id).
+    assert_eq!(
+        err_code(sender.call(prompt("", Vec::new()))),
+        "protocol.invalid_message"
+    );
+    ok(sender.call(prompt("", vec![id.clone()])));
+    let named = vec![v1::ChatAttachment {
+        attachment_id: id.clone(),
+        mime: "image/gif".into(),
+        size: 6,
+    }];
+    let expected = format!("\"{}\"", image.path);
+    // The two entries in either order: the person's is replaced in place once the prompt was given.
+    let (mut person, mut answer) = (false, false);
+    let mut people = std::collections::BTreeSet::new();
+    wait_frame(&mut c, 3, |f| {
+        if f.kind != KIND_CHAT_ENTRY {
+            return false;
+        }
+        let entry = <v1::ChatEntry as prost::Message>::decode(f.payload.as_slice()).unwrap();
+        if entry.role == v1::ChatRole::User as i32 {
+            people.insert(entry.entry_id);
+        }
+        if entry.role == v1::ChatRole::User as i32 && entry.attachments == named {
+            assert_eq!(entry.text, "", "the person typed no words");
+            person = true;
+        }
+        answer |= entry.role == v1::ChatRole::Agent as i32 && entry.text == expected;
+        person && answer
+    });
+    // One person's entry only: the image prompt's (replaced in place once given), none for the refused prompt.
+    assert_eq!(people.len(), 1, "{people:?}");
+}

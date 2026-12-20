@@ -291,3 +291,10 @@ such a message as an empty one until it is updated? Recommendation: **yes**.
 its test; agent-249 reads it. (2) Node: the empty-prompt refusal, the bridge's text block left out when empty, the fake agent's report flag
 and a node test of an image-only prompt end to end, the capability offered. (3) Window and TUI: Send on an image alone, the bubble without the
 empty line and Copy, the TUI's line (en and tr), e2e-image-paste on the fake agent, Docker visual in both themes, a `reachable.json` row.
+
+**Built.** Step 1, protocol (2bdd21e1a, agent-249 read it): the capability, the two comments, and the hub requiring both
+`agent.attach.v1` and `chat.images_only.v1` for a prompt of images alone, each refused as `protocol.capability_missing` naming the one
+missing. Step 2, node (agent-249 read it): the node offers the capability; a prompt with neither text nor images is
+`protocol.invalid_message` (`field` `text`; empty means no bytes, as at the hub, so a prompt of spaces is still words); the ACP bridge
+sends the image blocks alone when the text is empty, and refuses a prompt that would have no block at all (`adapter.image_unavailable`);
+`agora-fake-agent --acp` with `AGORA_FAKE_ACP_IMAGE` says `images-only:N` for such a prompt. The per-kind record of real agents taking image-only prompts is owed by a person's run (follow-ups).

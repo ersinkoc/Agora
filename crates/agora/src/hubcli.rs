@@ -247,8 +247,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::JOB_V1,
     // ADR-0199: relay chunks and prompts with images only to a node that can receive both.
     agora_protocol::handshake::AGENT_ATTACH_V1,
-    // ADR-0199 Amendment B: a prompt of images with no words goes only to a node that takes one. A node offers it from its node step on;
-    // until then `agent_images_only_prompts_go_only_to_a_node_that_takes_them` (the hub's tests) covers it.
+    // ADR-0199 Amendment B: a prompt of images with no words goes only to a node that takes one (a node offers it from its node step on;
+    // `agent_images_only_prompts_go_only_to_a_node_that_takes_them` in the hub's tests).
     agora_protocol::handshake::CHAT_IMAGES_ONLY_V1,
     // ADR-0176 (t-6467, the hub step): a board's writer's count of its flow's use, kept in `FlowInForce.use` only for the flow in force
     // named by its exact hash, never making one (`agora_hub::projection`), and scoped as the flow (`scope`). A node offers it from its
