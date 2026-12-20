@@ -48,7 +48,7 @@ export function giveMenu(tasks: readonly GiveTask[], pick: (task: GiveTask) => v
   });
 }
 
-export function AgentBack({ agent, items, id, request, give, onLess, onGone, onDone }: { agent: AgentTileModel; items: readonly MenuItem[]; id: string; request?: string; give?: readonly MenuItem[]; onLess: () => void; onGone: () => void; onDone: () => void }) {
+export function AgentBack({ agent, items, id, request, give, sheet, onLess, onGone, onDone }: { agent: AgentTileModel; items: readonly MenuItem[]; id: string; request?: string; give?: readonly MenuItem[]; sheet?: boolean; onLess: () => void; onGone: () => void; onDone: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const gone = useRef(onGone);
   gone.current = onGone;
@@ -74,8 +74,11 @@ export function AgentBack({ agent, items, id, request, give, onLess, onGone, onD
     onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onLess(); } }}>
     <div className="ide-card-back-head">
       <span className="min-w-0 flex-1 truncate font-semibold">{visible(agent.name)}</span>
-      <button type="button" className="ide-iconbtn size-6" data-agent-less={agent.id} aria-expanded="true" aria-controls={id}
-        aria-label={t('agent-less-for', { name: visible(agent.name) })} title={t('agent-less')} onClick={onLess}><Icon name="chevronDown" className="size-3.5 rotate-180" /></button>
+      {/* On the card, Less turns it back (chevron up); in the phone's bottom sheet, up points away from where it goes: the phone's usual close. */}
+      {sheet
+        ? <button type="button" className="ide-iconbtn size-6" data-agent-less={agent.id} aria-label={t('agent-sheet-close', { name: visible(agent.name) })} title={t('agent-sheet-close-short')} onClick={onLess}><Icon name="close" className="size-3.5" /></button>
+        : <button type="button" className="ide-iconbtn size-6" data-agent-less={agent.id} aria-expanded="true" aria-controls={id}
+          aria-label={t('agent-less-for', { name: visible(agent.name) })} title={t('agent-less')} onClick={onLess}><Icon name="chevronDown" className="size-3.5 rotate-180" /></button>}
     </div>
     {(request) && <p className="ide-card-back-request" data-back-request>{request}</p>}
     {!agent.closed && <LimitChip agent={agent} compact />}

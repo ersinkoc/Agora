@@ -6739,3 +6739,5 @@ agent-less-for = Less for { $name }
 agent-back-branch = Branch { $name }
 agent-back-tokens = { $count } tokens
 agent-give-task = Give a task
+agent-sheet-close = Close the actions of { $name }
+agent-sheet-close-short = Close

@@ -325,7 +325,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     // The back: turned in place on the desktop list; on the phone (`sheet`) it is a bottom sheet over the list, whose row stays.
     const back = isMore(a.id, place) ? <AgentBack agent={a} id={`agent-back-${place}-${a.id}`} items={backItems(a, place, session?.action)}
       {...(a.state === 'needs-you' ? { request: visible(doing || t('state-needs-you')) } : {})}
-      {...(gives ? { give: gives } : {})}
+      {...(gives ? { give: gives } : {})} {...(sheet ? { sheet: true } : {})}
       onLess={() => lessOf(a, place, true)} onGone={() => { if (!sheet) lessOf(a, place, false); }} onDone={() => lessOf(a, place, false)} /> : undefined;
     return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">

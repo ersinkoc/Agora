@@ -6306,3 +6306,5 @@ agent-less-for = { $name } için daha az
 agent-back-branch = Dal { $name }
 agent-back-tokens = { $count } token
 agent-give-task = Görev ver
+agent-sheet-close = { $name } işlemlerini kapat
+agent-sheet-close-short = Kapat

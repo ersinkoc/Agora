@@ -108,12 +108,16 @@ describe('the back of a card', () => {
 
   it('the phone sheet is a labelled dialog around the back and closes through its callback', () => {
     const close = vi.fn();
-    const m = mount(<AgentSheet agent={agent()} onClose={close}><AgentBack agent={agent()} id="b" items={items(true)} onLess={close} onGone={vi.fn()} onDone={vi.fn()} /></AgentSheet>);
+    const m = mount(<AgentSheet agent={agent()} onClose={close}><AgentBack agent={agent()} id="b" items={items(true)} sheet onLess={close} onGone={vi.fn()} onDone={vi.fn()} /></AgentSheet>);
     const sheet = document.querySelector('[data-agent-sheet]');
     expect(sheet?.getAttribute('role')).toBe('dialog');
     expect(sheet?.querySelector('[data-agent-back]')).not.toBeNull();
     expect(document.querySelector('[data-agent-sheet] [id^=radix]')?.textContent).toContain('More for');
-    act(() => { (sheet?.querySelector('[data-agent-less]') as HTMLElement).click(); });
+    // In the sheet the head's button is the phone's close (a cross, not the card's chevron-up Less); it keeps the hook the e2e finds.
+    const less = sheet?.querySelector('[data-agent-less]') as HTMLElement;
+    expect(less.getAttribute('aria-label')).toContain('Close');
+    expect(less.hasAttribute('aria-expanded')).toBe(false);
+    act(() => { less.click(); });
     expect(close).toHaveBeenCalled();
     m.unmount();
   });
