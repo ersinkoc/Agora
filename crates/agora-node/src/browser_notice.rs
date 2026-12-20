@@ -33,6 +33,47 @@ pub struct Found {
     pub root: BrowserRoot,
 }
 
+/// ADR-0196 D3: gives a browser that chose its own DevTools port (`--remote-debugging-port=0`) the one port its own process listens on,
+/// from `listening`; a process that listens on none or on several gets none (never a guess).
+pub fn fill_chosen_ports(found: &mut [Found], listening: &[agora_platform::Listener]) {
+    for f in found
+        .iter_mut()
+        .filter(|f| f.root.auto_port && f.root.devtools_port == 0)
+    {
+        let mut mine = listening.iter().filter(|l| l.pid == f.pid).map(|l| l.port);
+        if let (Some(port), None) = (mine.next(), mine.next()) {
+            f.root.devtools_port = port;
+        }
+    }
+}
+
+/// Rounds the node asks for one browser's chosen port before it stops: a process that listens on several ports, or none, never
+/// resolves, and the scan reads its descriptors each time (about a minute at [`EVERY`]).
+pub const PORT_ASKS: u32 = 12;
+
+/// How many rounds each browser process has been asked about for its chosen port.
+#[derive(Debug, Default)]
+pub struct PortAsks {
+    tries: HashMap<u32, u32>,
+}
+
+impl PortAsks {
+    /// The processes of `wanted` still worth asking about this round (each [`PORT_ASKS`] times at most), counting the ask; a process no
+    /// longer wanted (it has its port, or ended) is forgotten, so a pid the system reuses starts again.
+    pub fn pids(&mut self, wanted: &[u32]) -> Vec<u32> {
+        self.tries.retain(|pid, _| wanted.contains(pid));
+        wanted
+            .iter()
+            .copied()
+            .filter(|pid| {
+                let n = self.tries.entry(*pid).or_default();
+                *n += 1;
+                *n <= PORT_ASKS
+            })
+            .collect()
+    }
+}
+
 /// A browser to say: new, or one whose arguments' reading changed (the same `browser_id`, sent again).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
@@ -95,12 +136,12 @@ impl Browsers {
             match self.live.get_mut(&key) {
                 Some(t) if t.root == f.root && now.duration_since(t.said) < RENEW => {}
                 Some(t) => {
-                    t.root = f.root;
+                    t.root = f.root.clone();
                     t.said = now;
                     out.seen.push(Seen {
                         agent: f.agent,
                         browser_id: t.id.clone(),
-                        root: f.root,
+                        root: f.root.clone(),
                     });
                 }
                 None => {
@@ -109,13 +150,13 @@ impl Browsers {
                     out.seen.push(Seen {
                         agent: f.agent,
                         browser_id: id.clone(),
-                        root: f.root,
+                        root: f.root.clone(),
                     });
                     self.live.insert(
                         key,
                         Tracked {
                             id,
-                            root: f.root,
+                            root: f.root.clone(),
                             said: now,
                         },
                     );
@@ -184,11 +225,11 @@ impl Scanner {
             let Some(started) = start(*pid) else { continue };
             seen_now.insert((*pid, started));
             let classified = match self.known.get(&(*pid, started)) {
-                Some(c) => *c,
+                Some(c) => c.clone(),
                 None => match args(*pid) {
                     Ok(a) => {
                         let c = classify(name, &a);
-                        self.known.insert((*pid, started), c);
+                        self.known.insert((*pid, started), c.clone());
                         c
                     }
                     Err(e) if e.kind() == io::ErrorKind::Unsupported => return Err(e),
@@ -208,7 +249,7 @@ impl Scanner {
                 agent: agent.clone(),
                 pid: *pid,
                 started: *started,
-                root: *root,
+                root: root.clone(),
             })
             .collect();
         out.sort_by(|a, b| (&a.agent, a.started, a.pid).cmp(&(&b.agent, b.started, b.pid)));
@@ -284,7 +325,54 @@ mod tests {
             kind: BrowserKind::Chromium,
             headed: true,
             devtools_port: port,
+            auto_port: false,
+            allow_origins: String::new(),
         }
+    }
+
+    #[test]
+    fn a_browser_that_never_resolves_is_asked_a_bounded_number_of_times() {
+        let mut asks = PortAsks::default();
+        for _ in 0..PORT_ASKS {
+            assert_eq!(asks.pids(&[10, 11]), [10, 11]);
+        }
+        assert_eq!(asks.pids(&[10, 11]), [] as [u32; 0], "stopped asking");
+        // One that resolved (no longer wanted) is forgotten, so a reused pid is asked again; another is not cut short.
+        assert_eq!(asks.pids(&[]), [] as [u32; 0]);
+        assert_eq!(asks.pids(&[11, 12]), [11, 12]);
+    }
+
+    #[test]
+    fn a_chosen_port_is_the_one_port_the_browser_listens_on() {
+        use agora_platform::Listener;
+        let chosen = |pid| {
+            let mut f = found(1, pid, 1);
+            f.root.auto_port = true;
+            f
+        };
+        let mut all = vec![chosen(10), chosen(11), chosen(12), found(1, 13, 1)];
+        let listening = [
+            Listener {
+                pid: 10,
+                port: 41000,
+            },
+            Listener {
+                pid: 11,
+                port: 41001,
+            },
+            Listener {
+                pid: 11,
+                port: 41002,
+            },
+            Listener {
+                pid: 13,
+                port: 41003,
+            },
+        ];
+        fill_chosen_ports(&mut all, &listening);
+        let ports: Vec<u16> = all.iter().map(|f| f.root.devtools_port).collect();
+        // 10: its one port; 11: two ports, none; 12: none; 13: asked no port (it did not choose one).
+        assert_eq!(ports, [41000, 0, 0, 0]);
     }
 
     fn found(agent: u32, pid: u32, started: u64) -> Found {

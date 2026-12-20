@@ -417,8 +417,15 @@ From the D2 node step (t-11594, the window's pane is the next step):
   start time is the one read before. On macOS a live headless Chrome and its helpers ended this way, and the agent's shell stayed.
   A browser that is not the one named, or is no longer in the agent's tree, is `browser.gone`.
 - **`devtools_port`** is the port of `--remote-debugging-port=<N>` when N is a port. Puppeteer's default `=0` asks the system to
-  choose, so it is 0 here: finding the port the browser then listens on belongs to D3, with its `Origin` measurement. A browser whose
-  port shows later is sent again with the same `browser_id`.
+  choose: the node then takes the one port the browser's own process listens on (a process that listens on none or on several gets
+  0, never a guess, and is asked about for 12 rounds only). Measured only on macOS (Chrome 159 listens on exactly its DevTools port);
+  Linux and Windows are not, and a single other listener would be taken for it, so the port is a hint: View connects to it, reads
+  `/json/version`, and shows nothing on any other answer. A browser whose port shows later is sent again with the
+  same `browser_id`.
+- **`allow_origins`** (D3) is the value of `--remote-allow-origins=<list>` as given, from the arguments only; the last flag wins; 1 to
+  256 visible ASCII characters, else empty (never cut). A window offers View only when the list holds `*` or its own origin, comparing
+  whole comma-separated tokens. `*` lets any web page the person visits drive that browser's DevTools port: a window may offer View
+  for it but never suggests that an agent start a browser that way.
 - **Windows** reads the command line alone (`NtQueryInformationProcess` with `ProcessCommandLineInformation`, through a handle
   that may only query), split as a C program reads it (`CommandLineToArgvW`); the process environment block is never read (t-11594).
   A program named `chrome`, `msedge` or `firefox` is matched by its file name without `.exe`, case ignored.

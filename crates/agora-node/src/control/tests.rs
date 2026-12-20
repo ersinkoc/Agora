@@ -484,6 +484,8 @@ mod idempotency_tests {
                     kind: agora_platform::browsers::BrowserKind::Chromium,
                     headed: true,
                     devtools_port: 0,
+                    auto_port: false,
+                    allow_origins: String::new(),
                 },
             }],
             std::time::Instant::now(),

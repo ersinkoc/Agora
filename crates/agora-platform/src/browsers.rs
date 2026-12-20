@@ -24,7 +24,7 @@ pub enum BrowserKind {
 }
 
 /// What the arguments of a browser's root process say.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserRoot {
     pub kind: BrowserKind,
     /// It draws a window: no `--headless`, and not a program that only ever runs headless.
@@ -32,7 +32,17 @@ pub struct BrowserRoot {
     /// The port of `--remote-debugging-port=<N>`; 0 when the flag is not there, or asks the system to choose (`=0`, which Puppeteer
     /// does: the port is then the one the process listens on, which the arguments do not say).
     pub devtools_port: u16,
+    /// `--remote-debugging-port=0` was given: the browser chose its port, which the node finds among the ports the browser's process
+    /// listens on (ADR-0196 D3), and which the arguments do not say.
+    pub auto_port: bool,
+    /// The value of `--remote-allow-origins=<list>` as given (the last one if repeated); empty when the flag is absent, or when its value
+    /// is longer than [`MAX_ALLOW_ORIGINS`] or holds anything but visible ASCII (it is then not sent, never cut). Data only: a browser
+    /// refuses a DevTools WebSocket whose `Origin` is not on this list.
+    pub allow_origins: String,
 }
+
+/// The longest `--remote-allow-origins` value kept.
+pub const MAX_ALLOW_ORIGINS: usize = 256;
 
 /// The most arguments and the most bytes of one that [`arguments`] returns: a browser's command line is a few dozen short flags, and
 /// a bound keeps a process that sets a huge one from costing the node's round.
@@ -87,6 +97,8 @@ pub fn classify(name: &str, args: &[String]) -> Option<BrowserRoot> {
     let rest = args.iter().skip(1);
     let mut headless = always_headless(name);
     let mut port: u16 = 0;
+    let mut auto_port = false;
+    let mut allow_origins = String::new();
     let mut want_port = false;
     for a in rest {
         let a = a.as_str();
@@ -98,6 +110,7 @@ pub fn classify(name: &str, args: &[String]) -> Option<BrowserRoot> {
         if want_port {
             want_port = false;
             port = parse_port(a);
+            auto_port = a == "0";
             continue;
         }
         if a == "--headless"
@@ -107,15 +120,31 @@ pub fn classify(name: &str, args: &[String]) -> Option<BrowserRoot> {
             headless = true;
         } else if let Some(v) = a.strip_prefix("--remote-debugging-port=") {
             port = parse_port(v);
+            auto_port = v == "0";
         } else if a == "--remote-debugging-port" {
             want_port = true;
+        } else if kind == BrowserKind::Chromium {
+            if let Some(v) = a.strip_prefix("--remote-allow-origins=") {
+                allow_origins = visible_origins(v);
+            }
         }
     }
     Some(BrowserRoot {
         kind,
         headed: !headless,
         devtools_port: port,
+        auto_port,
+        allow_origins,
     })
+}
+
+/// `v` when it is 1 to [`MAX_ALLOW_ORIGINS`] visible ASCII characters, else empty.
+fn visible_origins(v: &str) -> String {
+    if v.len() <= MAX_ALLOW_ORIGINS && v.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+        v.to_string()
+    } else {
+        String::new()
+    }
 }
 
 /// A decimal port 1..=65535; anything else (a name, `0`, a number out of range) is no port.
@@ -225,6 +254,59 @@ mod tests {
         ] {
             assert_eq!(kind_of_name(n), None, "{n}");
         }
+    }
+
+    /// ADR-0196 D3: `--remote-allow-origins` is read as data (the last one wins, a bounded visible-ASCII value or nothing), and a port
+    /// the browser chose (`=0`) is marked, not guessed.
+    #[test]
+    fn the_allowed_origins_and_a_chosen_port_are_read_from_the_arguments() {
+        let r = classify(
+            "chrome",
+            &v(&[
+                "chrome",
+                "--remote-debugging-port=0",
+                "--remote-allow-origins=*",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            (r.devtools_port, r.auto_port, r.allow_origins.as_str()),
+            (0, true, "*")
+        );
+        let r = classify(
+            "chrome",
+            &v(&[
+                "chrome",
+                "--remote-debugging-port",
+                "9222",
+                "--remote-allow-origins=http://a.test",
+                "--remote-allow-origins=https://hub:44100,http://localhost:3000",
+            ]),
+        )
+        .unwrap();
+        assert_eq!((r.devtools_port, r.auto_port), (9222, false));
+        assert_eq!(r.allow_origins, "https://hub:44100,http://localhost:3000");
+        // Absent, too long, a control character, a space or a non-ASCII character: nothing is said, never a cut value.
+        let long = format!(
+            "--remote-allow-origins={}",
+            "a".repeat(MAX_ALLOW_ORIGINS + 1)
+        );
+        let ok = format!("--remote-allow-origins={}", "a".repeat(MAX_ALLOW_ORIGINS));
+        for (arg, want) in [
+            ("--headless", ""),
+            (long.as_str(), ""),
+            (ok.as_str(), &ok["--remote-allow-origins=".len()..]),
+            ("--remote-allow-origins=http://a\u{7}b", ""),
+            ("--remote-allow-origins=http://a b", ""),
+            ("--remote-allow-origins=http://é.test", ""),
+            ("--remote-allow-origins=", ""),
+        ] {
+            let r = classify("chrome", &v(&["chrome", arg])).unwrap();
+            assert_eq!(r.allow_origins, want, "{arg}");
+        }
+        // Only Chromium takes the flag.
+        let r = classify("firefox", &v(&["firefox", "--remote-allow-origins=*"])).unwrap();
+        assert_eq!(r.allow_origins, "");
     }
 
     #[test]
