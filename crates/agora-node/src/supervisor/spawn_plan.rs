@@ -210,6 +210,14 @@ impl SpawnPlan {
             .unwrap_or_default()
     }
 
+    /// Whether the launch goes through its own scope's helper, and the program it starts (a test reads them).
+    #[cfg(test)]
+    pub(super) fn scoped_start(&self) -> Option<(bool, String)> {
+        self.planned
+            .as_ref()
+            .map(|p| (p.scoped, p.cfg.argv.first().cloned().unwrap_or_default()))
+    }
+
     /// The terminal records when its process started ([`TerminalHandle::started_after`], taken right before the spawn).
     pub(super) fn stamped(mut self) -> Self {
         if let Some(p) = &mut self.planned {

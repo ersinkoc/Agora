@@ -26,12 +26,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **At 300 px the phone's top bar cuts both the machine and the activity to a letter** (agent-272's N2 on t-11614 slice 3, 2026-12-20):
   a working agent's subtitle reads "Working b.. · R...", its machine and its activity line (ADR-0161) each truncated. It predates slice 3
   (the subtitle's machine and activity are older). Below about 340 px, drop the machine before the activity truncates.
-- **A terminal agent whose own environment names the user manager's way is still put in a scope** (t-11894, 2026-12-20). An adapter
-  that sets `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS` in its own environment is no longer scoped (the node's check of the scopes
-  goes the node's way, so a start that fails the agent's way is taken for the agent's own failure). A terminal agent's start puts it
-  in a scope (`Supervisor::start`'s `in_own_scope`, `crates/agora-node/src/supervisor/lifecycle.rs:239`) before its environment is
-  made (`cfg.env`, from the kind's and the start's variables), so the same rule there means checking the variables first. No shipped
-  kind sets either.
 - **A chat message's images are not shown in the conversation** (t-11708 step 2b, 2026-12-20). The composer sends the images with the
   message, but the node's chat entry holds the text only: the person's bubble shows no thumbnails, another window cannot say "2 images",
   and a message of images with no words would be an empty bubble (so Send waits for words). The entry names its attachments from ADR-0199

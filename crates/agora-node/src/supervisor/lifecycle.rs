@@ -230,21 +230,6 @@ impl Supervisor {
         // ADR-0118: a report token is this run's only; one the node itself inherited is never handed on.
         cfg.env_remove
             .extend(super::host_launch::HOST_ENV.map(String::from));
-        // Memory pressure ends this agent alone, never the node and the others (its own scope where the system offers one). Not for a
-        // confined agent: its confinement would keep the scope's helper from the user manager it needs.
-        if cfg.sandbox.is_none() {
-            let nanos = SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos());
-            cfg.argv = agora_platform::in_own_scope(
-                std::mem::take(&mut cfg.argv),
-                &own_scope_name(id.as_str(), nanos),
-            );
-        }
-        let scoped = cfg
-            .argv
-            .first()
-            .is_some_and(|p| agora_platform::is_scope_helper(p));
         if let Some(profile) = &mut cfg.sandbox {
             self.grant_attachments(id, profile);
             profile.read.extend(extras.read.iter().cloned());
@@ -408,6 +393,28 @@ impl Supervisor {
         ) {
             self.host_probes.warm(&program, spec);
         }
+        // Memory pressure ends this agent alone, never the node and the others (its own scope where the system offers one). Not for a
+        // confined agent: its confinement would keep the scope's helper from the user manager it needs. Decided last, with the
+        // environment made (t-11894's terminal half): an agent whose own environment (its kind's, its start's, its logins) already names
+        // the way to the user's manager is not put in one either, since whether that way reaches the manager is not known and the
+        // node's check of the scopes goes its own way, so a start failing there would be restarted in a scope again and again.
+        let own_way = cfg
+            .env
+            .iter()
+            .any(|(k, _)| agora_platform::OWN_SCOPE_VARIABLES.contains(&k.as_str()));
+        if cfg.sandbox.is_none() && !own_way {
+            let nanos = SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            cfg.argv = agora_platform::in_own_scope(
+                std::mem::take(&mut cfg.argv),
+                &own_scope_name(id.as_str(), nanos),
+            );
+        }
+        let scoped = cfg
+            .argv
+            .first()
+            .is_some_and(|p| agora_platform::is_scope_helper(p));
         // t-10581 S3: the arguments a run whose hooks file cannot be granted starts without.
         let hook_fallback = cfg
             .sandbox

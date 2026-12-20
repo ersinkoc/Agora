@@ -256,4 +256,7 @@ Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-
   does not replace; the unit name is always valid and new (agent ids are `agent-N`, and the name carries the time, the node's pid and
   a count), and an adapter's scope has no properties. So such an adapter is not put in a scope at all
   (`agora_platform::OWN_SCOPE_VARIABLES`): whether its way reaches the manager is not known, and a check made the node's way would
-  take its failure for the adapter's own at every start. No shipped kind sets either variable.
+  take its failure for the adapter's own at every start. No shipped kind sets either variable. A terminal agent follows the same
+  rule (t-11894's terminal half): its scope is decided last in its launch (`plan_terminal_once`), once its environment (its kind's,
+  its start's, its logins) is made, and one that sets either variable is not put in a scope, else a start failing there would be
+  restarted in a scope again and again, the check saying yes each time.

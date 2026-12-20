@@ -3067,6 +3067,51 @@ state = "idle"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-11894's terminal half: a terminal agent whose own environment (here its kind's) already names the way to the user's manager is
+    /// not put in a scope, as an adapter is not: the node's check of the scopes goes its own way, so a start failing in its scope would
+    /// be restarted in one again and again. The same kind without those variables is put in one here, so the check is not one that never
+    /// wraps. Only where this machine gives agents scopes of their own (else the test says it did not run).
+    #[test]
+    fn a_terminal_agent_whose_own_environment_names_the_user_managers_way_is_not_put_in_a_scope() {
+        if !agora_platform::own_scopes_now() {
+            eprintln!("skipped: no scopes of their own for agents on this machine");
+            return;
+        }
+        let (root, repo, mut sup) = rig("t11894-terminal");
+        let kind = |name: &str, env: &str| {
+            Manifest::parse(&format!(
+                "kind = \"{name}\"\ndisplay_name = \"T\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\"]\n{env}"
+            ))
+            .unwrap()
+        };
+        sup.register(kind("plain", ""));
+        sup.register(kind(
+            "elsewhere",
+            "env = { XDG_RUNTIME_DIR = \"/nonexistent-agora-t11894\", DBUS_SESSION_BUS_ADDRESS = \"unix:path=/nonexistent-agora-t11894/bus\" }\n",
+        ));
+        let id = AgentId::new("agent-11894");
+        let extras = Extras::default();
+        // The launch as the start hands it on (the kind's, resolved before the plan).
+        let argv = ["sh".to_string(), "-c".to_string(), "sleep 60".to_string()];
+        let started = |kind: &str| {
+            sup.plan_terminal(&id, "p", kind, &argv, &repo, &extras)
+                .unwrap()
+                .scoped_start()
+                .unwrap()
+        };
+        let (plain, helper) = started("plain");
+        assert!(
+            plain && agora_platform::is_scope_helper(&helper),
+            "{helper}"
+        );
+        let (own, program) = started("elsewhere");
+        assert!(
+            !own && !agora_platform::is_scope_helper(&program),
+            "started as it is: {program}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-5903: a start between its steps holds its place among the limits until it is dropped, also when the step without the lock
     /// panics: the place is let go without the lock, and the next start goes through.
     #[test]
