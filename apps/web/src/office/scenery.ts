@@ -377,8 +377,15 @@ export function officeFloor(
     stripBlock(bx, 1.05, -4.814, 0.86, 0.11, 0.042, strip);
     block(bx + 0.477, 1.42, -4.786, 0.073, 1.47, 0.112, facade);
     if (selected) {
+      // A shallow skyline behind the transom, clear of the live status strip.
+      for (let i = 0; i < 3; i++) {
+        const height = 0.21 + ((bay + 5 + i * 3) % 5) * 0.083;
+        const dx = bx + (i - 1) * 0.29;
+        block(dx, 1.11 + height / 2, -4.822, 0.29, height, 0.012, i === 1 ? p.lane : facade);
+        block(dx, 1.025 + height, -4.811, 0.14, 0.025, 0.012, online ? p.litGlass : p.stone, online);
+      }
       block(bx, 1.69, -4.817, 0.84, 0.021, 0.028, p.stone);
-      block(bx - 0.28, 1.46, -4.817, 0.07, 0.83, 0.018, online ? p.litGlass : facade);
+      block(bx - 0.28, 1.828, -4.817, 0.045, 0.21, 0.018, online ? p.litGlass : facade);
     }
   }
 
@@ -604,8 +611,40 @@ function roomDetails(
   }
 }
 
+// Only the walk camera sees beyond the cutaway. Two rows of rooftops move at
+// different rates as the visitor walks. The screen material takes the scene light
+// without casting shadows into the room. Only the window lights are unlit.
+function skyline(b: Blocks, p: Palette) {
+  const haze = p.litGlass.clone().lerp(p.back, p.daylight ? 0.28 : 0.74);
+  const wall = p.lane.clone().lerp(p.shadow, p.daylight ? 0.74 : 0.46);
+  const cool = wall.clone().lerp(p.litGlass, 0.38);
+  const warm = wall.clone().lerp(p.lamp, 0.58);
+  for (const side of [-1, 0, 1]) {
+    // Side windows face ±X, the open front faces +Z.
+    const add = (distance: number, along: number, y: number, w: number, h: number, depth: number, color: Color, glow = false) =>
+      side ? b.add(side * distance, y, along, depth, h, w, color, glow, 'screen')
+        : b.add(along, y, distance, w, h, depth, color, glow, 'screen');
+    for (let i = 0; i < 17; i++) {
+      const seed = i * 7 + side + 1;
+      const farTop = 2.2 + ((seed * 3 + i * i) % 11) * 0.32;
+      add(26, (i - 8) * 3.2, farTop / 2 - 4, 3.23, farTop + 8, 1 + (seed % 3) * 0.3, haze);
+      const z = (i - 8) * 1.94;
+      const top = 0.55 + (seed % 4) * 0.78;
+      const distance = 15 + seed % 3;
+      add(distance, z, top / 2 - 4, 1.86, top + 8, 1.5, wall);
+      if (seed % 3 === 0) add(distance, z - 0.21, top + 0.16, 0.76, 0.32, 0.82, wall);
+      for (let row = 0; row < 3; row++) {
+        const offset = (seed + row) % 3;
+        add(distance - 0.76, z + (offset - 1) * 0.38, top - 0.36 - row * 0.48,
+          offset === 1 ? 1.24 : 0.52, 0.11, 0.03, (seed + row) % 5 ? cool : warm, true);
+      }
+    }
+  }
+}
+
 /** The cutaway closes overhead only when the visitor is inside it. */
 export function roomInterior(b: Blocks, p: Palette) {
+  skyline(b, p);
   const ceiling = p.stone.clone().lerp(p.porcelain, p.daylight ? 0.54 : 0.30);
   const frame = p.stone.clone().lerp(p.lane, 0.31);
   const y = BASE_FLOOR_Y;
@@ -613,6 +652,11 @@ export function roomInterior(b: Blocks, p: Palette) {
   b.add(0, y + 2.54, -4.92, FLOOR_W - 0.08, 0.70, 0.16, frame, false, 'metal');
   for (const z of [-3.88, -2.02, -0.16, 1.70, 3.56]) {
     b.add(0, y + 2.787, z, FLOOR_W - 0.21, 0.022, 0.035, frame, false, 'metal');
+  }
+  // Oak acoustic fins flank the aisle, above the light diffusers.
+  const oak = p.wood.clone().lerp(p.lamp, 0.18);
+  for (const center of [-2.04, 2.52]) {
+    for (let i = -3; i <= 3; i++) b.add(center + i * 0.16, y + 2.743, 0, 0.075, 0.09, 9.46, oak);
   }
   for (const x of [-4.56, 0.90, 4.12]) {
     b.add(x, y + 2.77, -0.02, 0.33, 0.14, 8.92, frame, false, 'metal');
@@ -623,7 +667,8 @@ export function roomInterior(b: Blocks, p: Palette) {
   for (const { x, z, width, depth, side } of sideWalls) {
     b.add(x, y + 0.31, z, 0.15, 0.55, depth, frame, false, 'metal');
     b.add(x, y + 2.48, 0, width, 0.74, FLOOR_D - 0.14, frame, false, 'metal');
-    b.add(x, y + 1.36, z, 0.09, 1.52, depth - 0.06, p.back.clone().lerp(p.lane, 0.38));
+    b.add(x - side * 0.043, y + 0.603, z, 0.24, 0.055, depth, p.wood);
+    b.add(x, y + 1.92, z, width, 0.042, depth, frame, false, 'metal');
     for (const z of [-4.77, -2.35, 0.02, 2.37, side < 0 ? 3.78 : 4.76]) b.add(x, y + 1.38, z, 0.16, 1.65, 0.12, frame, false, 'metal');
   }
   b.add(0, y + 2.65, 4.87, FLOOR_W - 0.19, 0.24, 0.21, frame, false, 'metal');
@@ -651,21 +696,30 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   showTick(agent.state);
   b.add(x - 0.11, y + 0.806, z - 0.33, 0.56, 0.047, 0.171, p.line, false, 'satin');
   b.add(x + 0.34, y + 0.81, z - 0.335, 0.108, 0.056, 0.14, p.porcelain, false, 'satin');
-  b.roundProp(x + 0.64, y + 0.895, z - 0.63, 0.14, 0.19, 0.14, p.porcelain);
-  b.roundProp(x + 0.64, y + 0.995, z - 0.63, 0.12, 0.022, 0.12, p.wood);
+  if (detail) b.roundProp(x + 0.64, y + 0.791, z - 0.63, 0.20, 0.018, 0.20, p.lane);
+  b.roundProp(x + 0.64, y + 0.886, z - 0.63, 0.14, 0.208, 0.14, p.porcelain);
+  b.roundProp(x + 0.64, y + 0.991, z - 0.63, 0.112, 0.004, 0.112, p.wood.clone().lerp(p.line, 0.68));
   // A low stool tucks under the standing desk and leaves its approach free.
   b.roundProp(x - 0.19, y + 0.386, z - 0.535, 0.53, 0.12, 0.53, p.lane);
   b.roundProp(x - 0.19, y + 0.225, z - 0.535, 0.12, 0.29, 0.12, p.muted);
   b.roundProp(x - 0.19, y + 0.113, z - 0.535, 0.47, 0.062, 0.47, p.line);
   if (detail) {
+    // A squared mug handle, a split mouse and a space bar face the visitor.
+    for (const h of [0.85, 0.95]) b.add(x + 0.732, y + h, z - 0.63, 0.058, 0.018, 0.027, p.porcelain);
+    b.add(x + 0.759, y + 0.90, z - 0.63, 0.018, 0.108, 0.027, p.porcelain);
+    b.add(x + 0.34, y + 0.84, z - 0.365, 0.012, 0.009, 0.062, p.muted);
+    b.add(x - 0.11, y + 0.835, z - 0.27, 0.21, 0.016, 0.024, p.muted);
     for (let i = 0; i < 7; i++) {
       b.add(x - 0.32 + i * 0.069, y + 0.835, z - 0.366, 0.043, 0.016, 0.039, p.muted);
       b.add(x - 0.32 + i * 0.069, y + 0.835, z - 0.305, 0.043, 0.016, 0.039, p.muted);
     }
     for (const row of [0.26, 0.38, 0.59])
       b.add(x + 0.61, y + row, z - 0.356, 0.37, 0.017, 0.024, p.muted);
-    b.add(x + 0.65, y + 0.797, z - 0.866, 0.19, 0.033, 0.37, p.litGlass);
-    b.add(x + 0.64, y + 0.819, z - 0.873, 0.166, 0.022, 0.31, p.porcelain);
+    // Keep the notebook clear of the lamp base and the shell's computer.
+    b.add(x - 0.65, y + 0.797, z - 0.51, 0.25, 0.033, 0.34, p.litGlass);
+    b.add(x - 0.65, y + 0.819, z - 0.51, 0.23, 0.022, 0.31, p.porcelain);
+    b.add(x - 0.723, y + 0.831, z - 0.51, 0.014, 0.006, 0.32, p.lane);
+    b.add(x - 0.485, y + 0.798, z - 0.51, 0.024, 0.03, 0.28, p.muted);
   }
   return (state) => {
     if (!online) return;

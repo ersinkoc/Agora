@@ -9,6 +9,7 @@
     {"id": "place.usage", "steps": [{"place": "Usage"}], "expect": "main[data-place=\"usage\"]"},
     {"id": "place.machines", "steps": [{"place": "Machines"}], "expect": "main[data-place=\"machines\"]"},
     {"id": "place.map", "steps": [{"place": "Map"}], "expect": "main[data-place=\"office\"]"},
+    {"id": "place.map.3d", "steps": [{"hash": "#/office"}], "expect": ".office-viewport canvas", "wait": 20000},
     {"id": "place.settings", "steps": [{"place": "Settings"}], "expect": "main[data-place=\"settings\"]"},
     {"id": "home.overview", "steps": [{"hash": "#/home/overview"}], "expect": "main[data-place=\"home\"]"},
     {"id": "home.needs-address", "steps": [{"hash": "#/needs"}], "expect": "main[data-place=\"home\"]"},
