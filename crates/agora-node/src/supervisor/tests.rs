@@ -5359,6 +5359,79 @@ mod host_launch_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// ADR-0197 (t-11275): a job of an agent gets, by provenance, only the kind's own variables on top of the node's environment;
+    /// whatever the node set for the agent's run (here the open-url pair and the browser it names) is taken out, inherited or not.
+    /// Composed from this process's environment, every name a job gets, its agent got too.
+    #[test]
+    fn a_jobs_environment_is_the_kinds_own_and_never_more_than_its_agents() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup, program) = rig_with(
+            "jobenv",
+            r#"{"version":"1.0"}"#,
+            "[process.env]\nKIND_VAR = \"from-manifest\"\n",
+        );
+        sup.browser = Some(agora_platform::BrowserLauncher::install(&root, &program).unwrap());
+        let a = sup
+            .start(&start_request(&repo, &root), Instant::now())
+            .unwrap();
+        let text = wrote(&root);
+        assert_eq!(var(&text, "KIND_VAR"), Some("from-manifest"));
+        let recipe = sup.job_env(&a).unwrap();
+        // The kind's own variable, and of what the launch set only PATH and HOME, with the agent's own values.
+        assert!(recipe
+            .add
+            .contains(&("KIND_VAR".to_string(), "from-manifest".to_string())));
+        for (k, v) in &recipe.add {
+            assert!(
+                k == "KIND_VAR"
+                    || ((k == "PATH" || k == "HOME") && var(&text, k) == Some(v.as_str())),
+                "{k} added"
+            );
+        }
+        for name in [
+            crate::supervisor::OPEN_URL_SOCKET_ENV,
+            crate::supervisor::OPEN_URL_TOKEN_ENV,
+            "BROWSER",
+        ] {
+            assert!(var(&text, name).is_some(), "the agent got {name}");
+            assert!(recipe.remove.iter().any(|r| r == name), "{name}");
+        }
+        let agent: std::collections::BTreeSet<&str> = text
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k))
+            .collect();
+        let job = recipe.compose(std::env::vars_os());
+        for (k, _) in &job {
+            assert!(
+                agent.contains(k.as_str()),
+                "a job never gets {k}, which its agent did not"
+            );
+        }
+        assert!(job
+            .iter()
+            .any(|(k, v)| k == "KIND_VAR" && v == "from-manifest"));
+        // What the agent needs to run at all reaches its job as the agent got it: the launch's PATH (the open-url launcher's folder
+        // first), and HOME.
+        let path = job
+            .iter()
+            .find(|(k, _)| k == "PATH")
+            .map(|(_, v)| v.as_str());
+        assert_eq!(path, var(&text, "PATH"), "the agent's own PATH");
+        if std::env::var_os("HOME").is_some() {
+            let home = job
+                .iter()
+                .find(|(k, _)| k == "HOME")
+                .map(|(_, v)| v.as_str());
+            assert_eq!(home, var(&text, "HOME"));
+        }
+        // A structured agent (an adapter, started from a clean environment) has no recipe: its jobs are refused, never given the
+        // node's environment, which is more than it got.
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn open_url_only_run_cannot_report_or_stand() {
         if !agora_platform::PTY_SUPPORTED {
@@ -5818,6 +5891,43 @@ mod account_dir_tests {
         assert_eq!(sup.run_account_dir(&taken), Err(()));
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// ADR-0197 (t-11275): a confined agent may read its own jobs' logs folder and nothing beside it (another agent's, the node's kept
+/// queue); none while the node runs no jobs, and none for a name that is not an agent's.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn job_log_read_grant_is_the_agents_own_folder_only() {
+    let data = std::env::temp_dir().join(format!("job-log-read-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir(&data).unwrap();
+    let mut sup = Supervisor::new(SupervisorConfig {
+        node: NodeId::new("n"),
+        restart: RestartPolicy::default(),
+        terminal: TerminalOptions::default(),
+        limits: NodeLimits::default(),
+    });
+    let mut profile = agora_platform::Sandbox::default();
+    sup.grant_job_logs(&AgentId::new("agent-1"), &mut profile);
+    assert!(profile.read.is_empty(), "no jobs here: no grant");
+    sup.jobs_data = Some(data.clone());
+    sup.grant_job_logs(&AgentId::new("agent-1"), &mut profile);
+    let own = crate::jobs::run::agent_folder(&data, "agent-1")
+        .unwrap()
+        .real_path()
+        .unwrap();
+    assert_eq!(profile.read, vec![own.clone()]);
+    assert_eq!(profile.node_reads, profile.read);
+    assert!(profile.write.is_empty());
+    assert!(!data.join("jobs/agent-2").exists());
+    assert!(!profile
+        .read
+        .iter()
+        .any(|p| p == &data.join("jobs") || p.ends_with("queue.json")));
+    let mut other = agora_platform::Sandbox::default();
+    sup.grant_job_logs(&AgentId::new("../agent-2"), &mut other);
+    assert!(other.read.is_empty());
+    std::fs::remove_dir_all(data).unwrap();
 }
 
 #[test]

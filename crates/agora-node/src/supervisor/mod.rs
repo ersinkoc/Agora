@@ -1853,6 +1853,8 @@ pub struct Supervisor {
     account_status: std::sync::Arc<crate::accounts::StatusCache>,
     /// t-577: the confinement level each agent's current launch got, as [`Self::note_level`] records it; read into [`AgentView`].
     launched_levels: std::sync::Mutex<BTreeMap<AgentId, &'static str>>,
+    /// ADR-0197 (t-11275): how a job of each agent's current launch gets its environment ([`crate::jobs::env::Recipe`]); in memory only.
+    job_env: std::sync::Mutex<BTreeMap<AgentId, crate::jobs::env::Recipe>>,
     adapters: BTreeMap<AgentId, AdapterEntry>,
     /// ADR-0090: the outcome of sends of queued prompts, made on threads of their own (a hung adapter must not stall the tick): `(agent,
     /// tag, sent)`. The next poll reads them.
@@ -1924,6 +1926,9 @@ pub struct Supervisor {
     /// ADR-0118 step 4: the folder of the agents' hooks files (`<data>/hooks`); `None` writes none (tests).
     hooks_root: Option<PathBuf>,
     pub(crate) attachments_data: Option<PathBuf>,
+    /// ADR-0197 (t-11275): the data folder whose `jobs/<agent>/` a confined agent may read (its jobs' logs); `None` while this node
+    /// runs no jobs.
+    pub(crate) jobs_data: Option<PathBuf>,
     /// ADR-0091 step 4: plan windows the agents' status line reporters said, with each agent's kind, waiting for the node's tick
     /// (at most [`MAX_QUOTA_REPORTS`]; the oldest go).
     quota_reports: Vec<QuotaReport>,
@@ -1971,6 +1976,7 @@ impl Supervisor {
             next_prompt: None,
             account_status: std::sync::Arc::default(),
             launched_levels: std::sync::Mutex::default(),
+            job_env: std::sync::Mutex::default(),
             adapters: BTreeMap::new(),
             sent: Arc::default(),
             parents: BTreeMap::new(),
@@ -2004,6 +2010,7 @@ impl Supervisor {
             host_probes: Arc::default(),
             hooks_root: None,
             attachments_data: None,
+            jobs_data: None,
             quota_reports: Vec::new(),
         }
     }

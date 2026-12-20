@@ -1580,6 +1580,25 @@ impl Supervisor {
             .insert(id.clone(), level.name());
     }
 
+    /// ADR-0197 (t-11275): how a job of `id`'s current launch gets its environment, as that launch was made.
+    pub(super) fn note_job_env(&self, id: &AgentId, recipe: crate::jobs::env::Recipe) {
+        self.job_env
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.clone(), recipe);
+    }
+
+    /// ADR-0197 (t-11275): the recipe of `id`'s current launch; `None` for an agent this node has not launched.
+    // Read by the job runner's wiring (ADR-0197 b3c ii), which lands next.
+    #[allow(dead_code)]
+    pub(crate) fn job_env(&self, id: &AgentId) -> Option<crate::jobs::env::Recipe> {
+        self.job_env
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .cloned()
+    }
+
     /// ADR-0134 decisions 4 and 5 (M3.10): which account a launch of `id` uses (`None`: an agent that has no id yet, the checks
     /// before a start). An agent that ran before keeps the account its run used (also an empty one: its ordinary configuration), so a
     /// restart after a crash or a resume never switches identity; a new start takes the one its request named
@@ -2308,6 +2327,7 @@ impl Supervisor {
             grant_account(p, account);
             if let Some(id) = id {
                 self.grant_attachments(id, p);
+                self.grant_job_logs(id, p);
             }
             // M8.4: the shared skills folder, read only, as a terminal agent's (the node's own choice, reopened below its closed
             // folders on macOS); checked with every other grant below.
@@ -2393,6 +2413,21 @@ impl Supervisor {
             .clone()
             .map(crate::gitconfig::LaunchFile::new);
         CheckConfinement::Confined(Box::new(profile), file)
+    }
+
+    /// ADR-0197 (t-11275): a confined agent reads its own jobs' logs: `<data>/jobs/<agent>/` only, made by the node as its
+    /// attachments' folder is (`0700`, never through a link), never another agent's or the node's kept queue. Nothing while this node
+    /// runs no jobs; a folder that cannot be made is no grant (the agent then reads its jobs' tails only).
+    pub(crate) fn grant_job_logs(&self, id: &AgentId, profile: &mut agora_platform::Sandbox) {
+        let Some(data) = &self.jobs_data else {
+            return;
+        };
+        if let Ok(dir) =
+            crate::jobs::run::agent_folder(data, id.as_str()).and_then(|d| d.real_path())
+        {
+            profile.read.push(dir.clone());
+            profile.node_reads.push(dir);
+        }
     }
 
     pub(super) fn grant_attachments(&self, id: &AgentId, profile: &mut agora_platform::Sandbox) {

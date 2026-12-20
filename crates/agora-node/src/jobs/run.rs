@@ -485,6 +485,19 @@ pub fn open_log(
     agent: &str,
     id: &super::JobId,
 ) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let folder = agent_folder(data, agent)?;
+    let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    let name = format!("{hex}.log");
+    let file = folder.create_new(std::ffi::OsStr::new(&name), 0o600)?;
+    Ok((folder.real_path()?.join(name), file))
+}
+
+/// `data`'s `jobs/<agent>/`, made by the node and kept to its owner (`0700`), never through a link; the folder a confined agent is
+/// granted to read. `agent` must be an agent id (`agent-<digits>`); any other name is refused.
+pub(crate) fn agent_folder(
+    data: &Path,
+    agent: &str,
+) -> std::io::Result<agora_platform::ConfinedDir> {
     let agent_ok = agent
         .strip_prefix("agent-")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
@@ -492,11 +505,7 @@ pub fn open_log(
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     }
     let jobs = private_folder(&agora_platform::ConfinedDir::open_root(data)?, "jobs")?;
-    let folder = private_folder(&jobs, agent)?;
-    let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
-    let name = format!("{hex}.log");
-    let file = folder.create_new(std::ffi::OsStr::new(&name), 0o600)?;
-    Ok((folder.real_path()?.join(name), file))
+    private_folder(&jobs, agent)
 }
 
 /// `name` below `parent`, made by the node and kept to its owner (an existing folder is restricted only when others could read it).

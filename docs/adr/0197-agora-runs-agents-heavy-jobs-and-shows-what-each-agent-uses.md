@@ -459,3 +459,12 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   from section 2's `<checkout>/.agora/jobs/<id>.log`: nothing is written into an agent's checkout (no `.agora/` there, nothing in its git
   status); a job's whole log stays in `<data>/jobs/<agent>/<id>.log`, its path is given in `job_status`, and a confined agent is granted
   read of its own folder there.
+- **Section 5 step 3, the runner, slice (b3c i): a job's environment and a confined agent's grant** (t-11275; dormant: nothing consumes them
+  until the wiring). Each launch records, in memory only, how a job of that run gets its environment, by provenance
+  (`agora_node::jobs::env::Recipe`): the node's own environment less what the launch took away and less every name the node set for the run
+  (the kind's credentials, an account's folder, the report and open-url sockets and tokens, the host's variables, the mesh's, any name added
+  later the same way), then the kind's own `[process.env]` and, for a confined run, its own temp folder; never `AGORA_*`. The launch's own
+  PATH and HOME are kept as it set them (the open-url launcher puts its folder first in PATH). A structured agent (an adapter, started from
+  a clean environment) records no recipe yet, so its jobs are refused (follow-ups). So a job never gets more than its agent did (tested
+  against what a launched agent really got). A confined agent is granted read of its own `<data>/jobs/<agent>/` only, made by the node as
+  its attachments' folder is, once the node runs jobs.

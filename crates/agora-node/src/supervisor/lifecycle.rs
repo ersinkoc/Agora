@@ -232,6 +232,7 @@ impl Supervisor {
             .extend(super::host_launch::HOST_ENV.map(String::from));
         if let Some(profile) = &mut cfg.sandbox {
             self.grant_attachments(id, profile);
+            self.grant_job_logs(id, profile);
             profile.read.extend(extras.read.iter().cloned());
             // Only the node's executable and its own launcher files, never the home or bin directory.
             if let Some(browser) = self.browser.as_ref().filter(|_| extras.socket.is_some()) {
@@ -369,6 +370,29 @@ impl Supervisor {
             cfg.env.push(("TEMP".into(), temp.clone()));
             cfg.env.push(("TMP".into(), temp));
         }
+        // ADR-0197 (t-11275): what a job of this run gets, by provenance: the kind's own variables and a confined run's own temp, never
+        // what the node set for the run (its credentials, an account, the report and open-url tokens, the host's variables, the mesh's).
+        let manifest: Vec<(String, String)> = self
+            .kinds
+            .get(kind)
+            .map(|k| {
+                k.manifest
+                    .process
+                    .env
+                    .iter()
+                    .map(|(a, b)| (a.clone(), b.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.note_job_env(
+            id,
+            crate::jobs::env::Recipe::of_launch(
+                &manifest,
+                cfg.sandbox.is_some(),
+                &cfg.env,
+                &cfg.env_remove,
+            ),
+        );
         // ADR-0079: an agent the node does not confine is started through the holder when this node has one, and run here when it
         // cannot be (no holder built, it cannot start, the link fails): exactly as before.
         let holder = if cfg.sandbox.is_none() && !extras.not_held {

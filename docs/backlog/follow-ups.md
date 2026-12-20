@@ -561,6 +561,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   run's; WrongStack's ids are read from file contents, not chosen by the node or named by the file, so neither the `clear` proof
   (no file of that id) nor the node-chosen id holds. `resume` could use the transcript index (`session_list::list` by id, this account
   and worktree); `clear` needs a new proof or a node-chosen id.
+- **A structured agent's jobs** (ADR-0197 §5 step 3 b3c, t-11275). Only a terminal agent's launch records how its jobs get their environment
+  (`jobs::env::Recipe`); an adapter starts from a clean environment and records none, so its `job_submit` is refused `agent_not_running`,
+  which reads as if the agent were not running. The fix: a recipe with a clean base (a short allow-list of the node's variables, PATH and
+  HOME among them, plus the adapter's own `[adapter] env`) recorded where the adapter plan is made (its four sites), and an honest refusal
+  until then.
+
 ## Windows (**win**)
 
 - **`scripts/e2e-hub-restart.mjs` is close to its 3 s limit on WHITE (t-3387, t-4638, t-4652).** On an idle WHITE (release build,

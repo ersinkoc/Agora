@@ -13,6 +13,7 @@ use agora_protocol::v1;
 
 pub use crate::job_queue::{Class, JobId, WaitsFor};
 
+pub mod env;
 pub mod run;
 pub mod runner;
 pub mod store;
