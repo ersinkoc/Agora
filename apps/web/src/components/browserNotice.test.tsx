@@ -5,7 +5,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { PreviewActions, PreviewState } from '../layout/panels';
-import { applyBrowserSeen, type OpenBrowser } from '../net/browsers';
+import { applyBrowserGone, applyBrowserSeen, devtoolsViewable, visibleOrigins, type OpenBrowser } from '../net/browsers';
+import { withBrowserPorts } from '../net/preview';
 import { BrowserNotice, browserNoticeOf } from './BrowserNotice';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -79,5 +80,60 @@ describe('the line', () => {
     expect(host.querySelector('[data-browser-notice]')).toBeNull();
     draw(state([browser('b-1', 10, { agentId: 'a9' })]), actions());
     expect(host.querySelector('[data-browser-notice]')).toBeNull();
+  });
+});
+
+describe('looking at a browser (ADR-0196 D3)', () => {
+  const own = 'https://hub.test:44100';
+  const b = (extra: Record<string, unknown>) => browser('b-1', 10, extra);
+  it('is offered only for a Chromium with a port whose allowed origins hold the word *, whole words only', () => {
+    for (const a of ['*', 'http://x.test,*', '*,http://x.test']) expect(devtoolsViewable(b({ devtoolsPort: 9222, allowOrigins: a })), a).toBe(true);
+    // An exact origin is never offered: the origin the forward carries is the preview's, not this window's.
+    const no = ['', 'http://x.test', own, `http://x.test,${own}`, 'x*', '**', '* ', '.*', '*.test'];
+    for (const a of no) expect(devtoolsViewable(b({ devtoolsPort: 9222, allowOrigins: a })), a).toBe(false);
+    expect(devtoolsViewable(b({ devtoolsPort: 0, allowOrigins: '*' }))).toBe(false);
+    expect(devtoolsViewable(b({ devtoolsPort: 9222, allowOrigins: '*', kind: 'BROWSER_KIND_FIREFOX' }))).toBe(false);
+  });
+  it('keeps the machine\'s words as data: long or odd ones are none', () => {
+    expect(visibleOrigins('*')).toBe('*');
+    expect(visibleOrigins('a'.repeat(257))).toBe('');
+    expect(visibleOrigins('a b')).toBe('');
+    expect(visibleOrigins('é')).toBe('');
+    expect(visibleOrigins(5)).toBe('');
+    expect(b({ devtoolsPort: 9222, allowOrigins: '*' }).allowOrigins).toBe('*');
+    expect(b({ devtoolsPort: 9222 }).allowOrigins).toBe('');
+  });
+  const sug = (port: number) => ({ node: 'laptop', agentId: 'laptop/a1', port, note: '', atMs: 1 });
+  it('marks the port\'s card as the browser\'s, makes one when there is none, and never takes a card away', () => {
+    const ok = b({ devtoolsPort: 9222, allowOrigins: '*' });
+    expect(withBrowserPorts([sug(3000)], [ok]).map((s) => [s.port, !!s.browser])).toEqual([[3000, false], [9222, true]]);
+    // The machine also noticed the port by itself: one card, marked.
+    expect(withBrowserPorts([sug(9222)], [ok]).map((s) => [s.port, !!s.browser])).toEqual([[9222, true]]);
+    // Not viewable: every card stays, unmarked (before → now: nothing leaves).
+    const closed = b({ devtoolsPort: 9222, allowOrigins: own });
+    expect(withBrowserPorts([sug(9222), sug(3000)], [closed]).map((s) => [s.port, !!s.browser])).toEqual([[9222, false], [3000, false]]);
+    expect(withBrowserPorts([sug(3000)], [])).toEqual([sug(3000)]);
+    // The browser ended (the list the window keeps drops it): its own card goes, the marker with it.
+    const gone = applyBrowserGone([ok], 'laptop', { agentId: 'a1', browserId: 'b-1' });
+    expect(withBrowserPorts([], gone)).toEqual([]);
+  });
+  it('the line says View only then, and View opens the Preview pane', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    setLanguage('en');
+    const onPreview = vi.fn();
+    const a = { closeBrowser: vi.fn(async () => ({ ok: true as const })) } as unknown as PreviewActions;
+    const draw = (extra: Record<string, unknown>) => act(() => root.render(
+      <BrowserNotice agentId="laptop/a1" state={state([b(extra)])} actions={a} machineName={(n) => n} onPreview={onPreview} />));
+    const view = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((x) => x.textContent === 'View');
+    draw({ devtoolsPort: 9222, allowOrigins: '' });
+    expect(view()).toBeUndefined();
+    expect(host.textContent).not.toMatch(/DevTools/i);
+    draw({ devtoolsPort: 9222, allowOrigins: '*' });
+    act(() => view()?.click());
+    expect(onPreview).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    host.remove();
   });
 });

@@ -13,6 +13,8 @@ export interface OpenBrowser {
   headed: boolean;
   /** The loopback port of its `--remote-debugging-port`; 0 when it has none. */
   devtoolsPort: number;
+  /** The machine's reading of its `--remote-allow-origins` (the origins, separated by commas; `*` for all); empty when absent. Data. */
+  allowOrigins: string;
   atMs: number;
 }
 
@@ -21,7 +23,7 @@ export const MAX_BROWSERS = 64;
 
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0) || 0);
 
-type SeenWire = { agentId?: string | null; browserId?: string | null; kind?: unknown; headed?: boolean | null; devtoolsPort?: unknown };
+type SeenWire = { agentId?: string | null; browserId?: string | null; kind?: unknown; headed?: boolean | null; devtoolsPort?: unknown; allowOrigins?: unknown };
 type GoneWire = { agentId?: string | null; browserId?: string | null };
 
 // `kind` arrives as the enum's name (protobuf JSON) or its number; anything else is no browser kind this window knows.
@@ -29,6 +31,24 @@ const KINDS: Record<string, OpenBrowser['kind']> = { BROWSER_KIND_CHROMIUM: 'chr
 
 const sameBrowser = (b: OpenBrowser, node: string, agent: string, id: string) => b.node === node && b.agentId === `${node}/${agent}` && b.browserId === id;
 const wellFormed = (agent: string, id: string) => !!agent && !agent.includes('/') && !!id && id.length <= 64;
+
+/** A machine's `--remote-allow-origins` words kept as data: 1 to 256 visible ASCII characters, else nothing (the machine says none of
+ *  anything else; a longer or odder one is not its word). */
+export function visibleOrigins(v: unknown): string {
+  return typeof v === 'string' && v.length <= 256 && /^[\x21-\x7e]*$/.test(v) ? v : '';
+}
+
+/**
+ * Whether Preview may offer to look at this browser's DevTools (ADR-0196 D3): a Chromium with a DevTools port whose allowed origins
+ * hold `*`, as a whole comma-separated word. A browser refuses a DevTools WebSocket whose `Origin` is not on that list, and the origin
+ * the forward carries is the preview's own (another port of the hub, or the desktop app's loopback mirror, known only after opening),
+ * so only `*` is certain to work; an exact origin waits until it can be measured (follow-ups). The words are only compared, never built
+ * into an address or a pattern. `*` lets any page the person visits drive that browser: View may be offered for it, never suggested.
+ */
+export function devtoolsViewable(b: OpenBrowser): boolean {
+  if (b.kind !== 'chromium' || b.devtoolsPort < 1) return false;
+  return b.allowOrigins.split(',').some((w) => w === '*');
+}
 
 /** `list` with the browser a machine said; the same machine, agent and id replaces what it held (a repeat, or a port that showed up
  *  later). A shape that is not a browser is dropped: a machine's words are shown, so an unknown kind or a bad port is no browser. */
@@ -38,7 +58,7 @@ export function applyBrowserSeen(list: readonly OpenBrowser[], producer: string,
   const kind = KINDS[String(wire?.kind ?? '')];
   if (!kind || !wellFormed(agent, id)) return [...list];
   const port = num(wire?.devtoolsPort);
-  const b: OpenBrowser = { node: producer, agentId: `${producer}/${agent}`, browserId: id, kind, headed: !!wire?.headed, devtoolsPort: port >= 1 && port <= 65535 ? port : 0, atMs };
+  const b: OpenBrowser = { node: producer, agentId: `${producer}/${agent}`, browserId: id, kind, headed: !!wire?.headed, devtoolsPort: port >= 1 && port <= 65535 ? port : 0, allowOrigins: visibleOrigins(wire?.allowOrigins), atMs };
   return [...list.filter((x) => !sameBrowser(x, producer, agent, id)), b].slice(-MAX_BROWSERS);
 }
 

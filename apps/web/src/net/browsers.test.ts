@@ -6,7 +6,7 @@ const seen = (extra: Record<string, unknown> = {}) => ({ agentId: 'a1', browserI
 describe('the browsers a machine says', () => {
   it('are kept by machine, agent and id, and a repeat replaces', () => {
     let list = applyBrowserSeen([], 'laptop', seen(), 10);
-    expect(list).toEqual([{ node: 'laptop', agentId: 'laptop/a1', browserId: 'b-1', kind: 'chromium', headed: true, devtoolsPort: 9222, atMs: 10 }]);
+    expect(list).toEqual([{ node: 'laptop', agentId: 'laptop/a1', browserId: 'b-1', kind: 'chromium', headed: true, devtoolsPort: 9222, allowOrigins: '', atMs: 10 }]);
     list = applyBrowserSeen(list, 'laptop', seen({ devtoolsPort: 0, headed: false }), 20);
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ devtoolsPort: 0, headed: false, atMs: 20 });

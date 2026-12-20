@@ -1,6 +1,7 @@
 // ADR-0088: previews of an agent's local web server, as the window sees them. A forward is opened on a machine with this device's
 // signature (`preview-action-v1`, vectors in schema/fixtures/signing/preview-action-v1.json); the hub gives its opener an entry ticket
 // for the forward's own origin (a port of the hub's: ADR-0088 Amendment A), and the frame trades it for a cookie there.
+import { devtoolsViewable, type OpenBrowser } from './browsers';
 import { toHex, type Device } from './approval';
 
 const enc = new TextEncoder();
@@ -38,6 +39,26 @@ export interface PreviewSuggestion {
   /** ADR-0196 (B): a card for an agent's loopback open, whose own line (with Preview) is in the agent's pane: the "Started a server"
    *  line leaves it out. */
   fromOpen?: boolean;
+  /** ADR-0196 (D3): the port is an agent's browser's DevTools port that this window can look at (View on the agent's browser line). The
+   *  card says it controls that browser. */
+  browser?: boolean;
+}
+
+/**
+ * ADR-0196 (D3): an agent's browser's DevTools port among the suggestions. A port of a browser this window can look at
+ * (`devtoolsViewable`) gets the card's "controls that browser" marker, with a card of its own when the machine suggested none. Any other
+ * card stays as it was: nothing the person could open is taken away. The list is the window's live browsers, so a browser that ended
+ * (`BrowserGone`) takes its card with it.
+ */
+export function withBrowserPorts(list: readonly PreviewSuggestion[], browsers: readonly OpenBrowser[]): PreviewSuggestion[] {
+  const ports = browsers.filter(devtoolsViewable);
+  if (ports.length === 0) return [...list];
+  const isPort = (s: { node: string; port: number }, b: OpenBrowser) => s.node === b.node && s.port === b.devtoolsPort;
+  const out = list.map((s) => (ports.some((b) => isPort(s, b)) ? { ...s, browser: true } : s));
+  for (const b of ports) {
+    if (!out.some((s) => isPort(s, b))) out.push({ node: b.node, agentId: b.agentId, port: b.devtoolsPort, note: '', atMs: b.atMs, browser: true });
+  }
+  return out;
 }
 
 /** How many suggestions a machine shows before "N more" (t-11655: a machine whose agents ran many test servers showed a wall of them). */

@@ -146,7 +146,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
       {/* ADR-0196 (D2): a real browser in the agent's tree on its machine: one line, with Close. */}
       {!a.closed && <BrowserNotice agentId={a.id} state={ctx.state.previews} actions={ctx.actions.previews}
         machineName={(node) => ctx.state.machines.find((m) => m.id === node)?.name ?? node}
-        machineOnline={(node) => ctx.state.machines.find((m) => m.id === node)?.online !== false} />}
+        onPreview={ctx.actions.showPreview} machineOnline={(node) => ctx.state.machines.find((m) => m.id === node)?.online !== false} />}
       {/* ADR-0119 (review of d37ac8c9): a live grant is shown whether or not helpers are listed: it is what acts next. A viewer's
           window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
       {helperGrants && revokeGrant && !a.closed &&

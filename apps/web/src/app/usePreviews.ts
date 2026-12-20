@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPreviewReviewSession } from '../components/previewReviewSession';
-import { askEntry, forwardOf, ofRunningAgents, signPreviewOpen, type Forward, type PreviewSuggestion } from '../net/preview';
+import { askEntry, forwardOf, ofRunningAgents, signPreviewOpen, withBrowserPorts, type Forward, type PreviewSuggestion } from '../net/preview';
 import { takenLink, type OpenUrlOffer } from '../net/openUrl';
 import type { OpenBrowser } from '../net/browsers';
 import { LINK_FEATURES } from '../terminal/links';
@@ -93,7 +93,7 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
     const offers = (live.openUrlOffers ?? []).filter((o) => o.expiresAtMs > now && !offersDismissed.has(offerKey(o)));
     // A loopback offer is a port of the agent's machine: the Preview pane shows its card (A1), and its line in the pane says Preview.
     const fromOpen = offers.filter((o) => o.loopback).map((o): PreviewSuggestion => ({ node: o.node, agentId: o.agentId, port: o.port, note: '', atMs: o.atMs, fromOpen: true }));
-    const suggestions = ofRunningAgents([...(live.previewSuggestions ?? []), ...fromOpen.filter((s) => !(live.previewSuggestions ?? []).some((x) => x.node === s.node && x.port === s.port))],
+    const suggestions = ofRunningAgents(withBrowserPorts([...(live.previewSuggestions ?? []), ...fromOpen.filter((s) => !(live.previewSuggestions ?? []).some((x) => x.node === s.node && x.port === s.port))], live.browsers ?? []),
       (agentId) => live.agents?.get(agentId)?.running)
       .filter((s) => !dismissed.has(suggestionKey(s)));
     return {

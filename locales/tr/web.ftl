@@ -1724,6 +1724,7 @@ preview-suggestions = Önerilen uygulamalar
 preview-suggested = { $agent }, uygulamasının { $port } portunda olduğunu söylüyor ({ $machine })
 preview-suggested-machine = { $machine } üzerinde { $port } portu bildirildi
 preview-suggested-started = { $agent }, { $port } portunda bir sunucu başlattı ({ $machine })
+preview-suggested-browser = { $agent }, { $port } portunda bir tarayıcı çalıştırıyor ({ $machine }). Açarsanız o tarayıcıyı denetleyebilirsiniz
 preview-suggested-open = { $agent }, { $port } portunu açmak istiyor ({ $machine })
 preview-suggestion-dismiss = Kapat
 preview-suggestions-more = { $machine } makinesinde { $count } tane daha
@@ -1751,6 +1752,8 @@ browser-notice-headless = { $machine } makinesinde { $count ->
     [one] penceresiz bir tarayıcı
    *[other] { $count } penceresiz tarayıcı
 } çalışıyor
+browser-notice-view = Görüntüle
+browser-notice-view-hint = Önizleme'de açar; bu tarayıcıyı oradan denetleyebilirsiniz
 browser-notice-close = Kapat
 browser-notice-close-newest = En yeni tarayıcıyı kapat
 browser-notice-close-failed = Tarayıcı kapatılamadı. Yeniden deneyin.

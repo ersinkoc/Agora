@@ -1800,6 +1800,7 @@ preview-suggested = { $agent } says its app is on port { $port } ({ $machine })
 preview-suggested-machine = Port { $port } was reported on { $machine }
 preview-suggested-started = { $agent } started a server on port { $port } ({ $machine })
 # ADR-0196 (B): a program of the agent asked to open an address on its machine's own loopback.
+preview-suggested-browser = { $agent } runs a browser on port { $port } ({ $machine }). Opening it lets you control that browser
 preview-suggested-open = { $agent } wants to open port { $port } ({ $machine })
 preview-suggestion-dismiss = Dismiss
 preview-suggestions-more = { $count } more on { $machine }
@@ -1830,6 +1831,8 @@ browser-notice-headless = { $count ->
     [one] A browser with no window is running on { $machine }
    *[other] { $count } browsers with no window are running on { $machine }
 }
+browser-notice-view = View
+browser-notice-view-hint = Opens it in Preview, where you can control this browser
 browser-notice-close = Close
 browser-notice-close-newest = Close the newest browser
 browser-notice-close-failed = The browser could not be closed. Try again.

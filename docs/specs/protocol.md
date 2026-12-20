@@ -1961,7 +1961,7 @@ nothing published changed.
   for a loopback one. The hub relays the answer and never logs or stores it. Until the hub step checks the person who started the
   agent, the hub takes it from the unscoped owner only.
 - **`BrowserSeen`** (`Event` 144, capability `browser.seen.v1`: `agent_id`, `browser_id`, `kind`
-  `BROWSER_KIND_CHROMIUM`/`FIREFOX`/`WEBKIT`, `headed`, `devtools_port`, 0 when none) and **`BrowserGone`** (`Event` 145: `agent_id`,
+  `BROWSER_KIND_CHROMIUM`/`FIREFOX`/`WEBKIT`, `headed`, `devtools_port`, 0 when none, `allow_origins`: the value of its `--remote-allow-origins`, empty when the flag is absent, as an older node says; a browser refuses a DevTools WebSocket whose `Origin` is not on it, so a window offers View only for `*`; an exact origin waits until the `Origin` a forward sends is measured) and **`BrowserGone`** (`Event` 145: `agent_id`,
   `browser_id`): a browser's root process appeared in an agent's tree, and ended. The node tells it from the program's name and
   arguments only, never its environment. These events reach the same people as an offer. The hub keeps no view of them, so the node says
   each browser still running again with the same `browser_id` every 5 minutes (a stored event each time: 288 a day for one browser, at

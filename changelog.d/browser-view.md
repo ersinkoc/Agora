@@ -1,0 +1,1 @@
+- An agent's browser started with `--remote-allow-origins=*` now has a View button next to Close, and its DevTools port gets a Preview card that says it controls that browser. A browser started with `--remote-debugging-port=0` is found by the port it listens on.

@@ -127,7 +127,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         {/* ADR-0196 (D2): a real browser in the agent's tree on its machine: one line, with Close. */}
         {!agent.closed && <BrowserNotice agentId={agent.id} state={previews?.state} actions={previews?.actions}
           machineName={(node) => machines.find((m) => m.id === node)?.name ?? node}
-          machineOnline={(node) => machines.find((m) => m.id === node)?.online !== false} />}
+          onPreview={onPreview} machineOnline={(node) => machines.find((m) => m.id === node)?.online !== false} />}
         {/* t-6434 (RM-21): a live "more like this" permission, with Revoke, wherever the agent is opened, as in its pane; a viewer's
             window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
         {helperGrants && revokeGrant && !agent.closed &&
