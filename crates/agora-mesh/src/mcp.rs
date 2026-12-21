@@ -443,14 +443,14 @@ pub fn tools() -> Vec<Value> {
                    ("task_id", string("Only this task (an empty list when there is none)")),
                    ("before", string("Pass next_before from a previous page, or a task_id to list older tasks"))], &[])),
         t("task_create", "Add a task to the project's board: a short title that says the outcome, and in detail what done means \
-           (files, checks). It starts open; any agent of the project may take it once what it depends on is done.",
+           (files, checks). It starts open; any agent of the project may take it once each dependency is done or waiting in Review.",
           schema(&[("title", string("Short title")), ("detail", string("What needs doing")),
-                   ("depends_on", strings("task_ids that must be done first")),
+                   ("depends_on", strings("task_ids that must be done or wait in Review before this one starts")),
                    ("priority", task_priority_schema()), ("labels", strings("Up to 8 labels, each at most 32 bytes")),
                    ("reviews", string("The task_id this task reviews; no agent that worked on that task can take this one"))], &["title"])),
         t(TASK_RELEASE_TOOL, "Give back a task you hold, with a short reason.",
           schema(&[("task_id", string("The claimed task ID")), ("reason", string("Why you are giving the task back (at most 512 bytes)"))], &["task_id", "reason"])),
-        t("task_claim", "Claim an open task whose dependencies are done, before you start working on it. Claim only what you will \
+        t("task_claim", "Claim an open task when each dependency is done or waiting in Review. Claim only what you will \
            work on now.",
           schema(&[("task_id", string("The task"))], &["task_id"])),
         t("task_complete", "Report a task you claimed as finished, with a summary of what you did and refs (commits, paths, \
@@ -1556,7 +1556,7 @@ impl McpConnection {
                                 ("parent_task_id", string("The parent task")),
                                 ("title", string("Short title")),
                                 ("detail", string("What needs doing")),
-                                ("depends_on", strings("task_ids that must be done first")),
+                                ("depends_on", strings("task_ids that must be done or wait in Review before this one starts")),
                                 ("priority", task_priority_schema()),
                                 ("labels", strings("Up to 8 labels, each at most 32 bytes")),
                             ],
