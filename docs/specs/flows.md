@@ -193,7 +193,8 @@ of a finished or open card is refused (`checkout`). The check sees that checkout
 there since its report is part of it (agent-224). The run is written as having sent the check, under a fresh `run_id`, before the
 check leaves, so a restart never sends it twice: a check out when the node stopped pauses its run (lost). The answer comes back on the
 check's own thread and the next step takes it, only for the check the run waits on, once: its outcome picks the `branch`'s way, and
-an edge with `tail = true` keeps the output tail for the next give's prompt. A check this machine refuses or that runs past its time
+an edge with `tail = true` keeps the output tail for the next give's prompt. If the board write fails, the next pass tries the same
+answer again only if the run still waits for it, without running the check again. A check this machine refuses or that runs past its time
 (`flow.policy_off`, `flow.check_refused`, `flow.check_timeout`, `flow.budget_spent`) pauses the run (refused, t-6003 Q5) at the check's step, so
 enabling the same flow again sends the check again (t-6269); the code is in the node's log. Stop, another flow in its place, the expiry and a run paused or ended otherwise end the check still running, and its
 answer is dropped (ADR-0169 decision 7); the same flow enabled again sends the check again, with a new id (t-6451).

@@ -3852,6 +3852,68 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert_eq!(gives.prompts.lock().unwrap().len(), 2);
     }
 
+    // docs/specs/flows.md: a refused check pauses its run. A failed board write
+    // must not lose the answer and leave the run waiting for a second one.
+    #[test]
+    fn a_check_answer_survives_a_temporary_board_write_failure() {
+        let (n, _, checks, on, _) = checking("flow-answer-write", "exit 0");
+        on.store(false, std::sync::atomic::Ordering::SeqCst);
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        // The refusal is queued synchronously when the check is sent.
+        drive_until(&n, &mut cache, |f| {
+            f["run"]["phase"]["kind"] == "check_sent"
+        });
+        fail_one_answer_write(&n, &mut cache);
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        let flow = stored_flow(&n);
+        assert_eq!(flow["run"]["paused"], "refused", "{flow}");
+        assert_eq!(flow["run"]["phase"]["kind"], "at");
+        assert_eq!(checks.running(), 0);
+        assert_eq!(n.mesh.drive_flows(crate::grants::now_ms(), &mut cache), 0);
+    }
+
+    fn fail_one_answer_write(n: &Node, cache: &mut crate::mesh_server::flow_driver::FlowCache) {
+        let path = n.dir.join("data").join("local-task-boards.json");
+        let saved = path.with_extension("saved");
+        std::fs::rename(&path, &saved).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(n.mesh.drive_flows(crate::grants::now_ms(), cache), 0);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&saved, &path).unwrap();
+        assert_eq!(stored_flow(n)["run"]["phase"]["kind"], "check_sent");
+    }
+
+    #[test]
+    fn a_passing_check_survives_a_temporary_board_write_failure_without_running_twice() {
+        let (n, _, checks, _, _) = checking("flow-pass-write", "echo ran >> runs");
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        drive_until(&n, &mut cache, |f| {
+            f["run"]["phase"]["kind"] == "check_sent"
+        });
+        for _ in 0..200 {
+            if n.mesh.has_check_answer() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(n.mesh.has_check_answer());
+        assert_eq!(checks.running(), 0);
+        fail_one_answer_write(&n, &mut cache);
+        drive_until(&n, &mut cache, |f| f["task"].is_null());
+        assert_eq!(
+            flow_notices(&n, "a"),
+            vec!["[flow checked] Passed.".to_string()]
+        );
+        let runs = std::fs::read_to_string(n.dir.join("checkout").join("runs")).unwrap();
+        assert_eq!(runs.lines().count(), 1);
+    }
+
     /// t-6003 Q5: a check this machine will not run (its policy is `give` only) pauses the run (refused); the run never waits forever.
     /// t-6269: the run stands at the check's step again, so the owner's enabling the same flow again sends the check once more.
     #[test]

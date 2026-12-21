@@ -763,6 +763,15 @@ impl MeshServer {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_check_answer(&self) -> bool {
+        !self
+            .flow_answers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
     /// The checks' answers since the last pass, each taken by its run under the board's lock and written alone: only for the check the
     /// run waits on, once. An outcome moves the run along its branch; a refusal or a timeout pauses it (refused). Returns how many it
     /// wrote.
@@ -825,6 +834,21 @@ impl MeshServer {
                 crate::log_line!("flow: {project}: a check's answer no run waits on, dropped");
                 continue;
             };
+            let steps = StepsTaken {
+                flow: &name,
+                taken: &taken,
+                now_ms: super::now_ms(),
+            };
+            if let Err(error) = board.write_flow_taken(&self.mesh, project, rt, None, Some(&steps))
+            {
+                // A failed write rolled the run back to CheckSent. Recheck the
+                // same answer against the live run on the next pass.
+                if error.code == agora_protocol::ErrorCode::BoardUnavailable {
+                    later.push(a);
+                }
+                continue;
+            }
+            written += 1;
             match a.result {
                 Ok(r) => crate::log_line!(
                     "flow: {project} {name}: check answered ({})",
@@ -836,17 +860,6 @@ impl MeshServer {
                     error.code,
                     error.params
                 ),
-            }
-            let steps = StepsTaken {
-                flow: &name,
-                taken: &taken,
-                now_ms: super::now_ms(),
-            };
-            if board
-                .write_flow_taken(&self.mesh, project, rt, None, Some(&steps))
-                .is_ok()
-            {
-                written += 1;
             }
         }
         if !later.is_empty() {
