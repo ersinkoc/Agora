@@ -30,6 +30,9 @@ pub struct AgentPlace {
     pub checkout: PathBuf,
     /// Its confinement, when it runs confined.
     pub sandbox: Option<agora_platform::Sandbox>,
+    /// Its confinement cannot be put on a job here (the level it was launched with is not known, or is not the node's now): its jobs
+    /// are refused `confinement`, never run unconfined in its place.
+    pub sandbox_refused: bool,
     /// The names its confinement takes away (exact, or a prefix ending in `*`).
     pub scrubbed: Vec<String>,
     /// Its own environment, as its launch made it, without the node's control, account and login variables; `None` for a run whose
@@ -465,6 +468,9 @@ impl Inner {
         check(&req)?;
         let place = (self.sources.agent)(agent).ok_or(SubmitRefused::AgentNotRunning)?;
         let first_run = place.first_run.ok_or(SubmitRefused::AgentNotRunning)?;
+        if place.sandbox_refused {
+            return Err(SubmitRefused::Confinement);
+        }
         let Some(agent_env) = place.env else {
             return Err(SubmitRefused::AgentRestartNeeded);
         };
@@ -1159,8 +1165,9 @@ mod tests {
         let runs: Runs = Arc::new(Mutex::new(BTreeMap::new()));
         runs.lock().unwrap().insert("agent-1".into(), [1; 16]);
         runs.lock().unwrap().insert("agent-2".into(), [2; 16]);
-        // agent-7 runs, but taken up after a node restart: no recipe for its jobs.
+        // agent-7 runs, but taken up after a node restart: no recipe for its jobs; agent-8's confinement cannot be put on a job.
         runs.lock().unwrap().insert("agent-7".into(), [7; 16]);
+        runs.lock().unwrap().insert("agent-8".into(), [8; 16]);
         let release = Arc::new(AtomicBool::new(false));
         let refuse_spawn = Arc::new(AtomicBool::new(false));
         let (threads, real_run) = Sources::threads();
@@ -1178,6 +1185,7 @@ mod tests {
             agent: Box::new(move |a: &AgentId| {
                 let run = known.lock().unwrap().get(a.as_str()).copied()?;
                 Some(AgentPlace {
+                    sandbox_refused: a.as_str() == "agent-8",
                     checkout: checkout.clone(),
                     sandbox: confining
                         .load(Ordering::SeqCst)
@@ -1354,6 +1362,11 @@ mod tests {
         assert_eq!(
             r.runner.submit(&a(7), req("ok")),
             Err(SubmitRefused::AgentRestartNeeded)
+        );
+        // Running, but its confinement cannot be put on a job: refused as that, never "not running", never run unconfined.
+        assert_eq!(
+            r.runner.submit(&a(8), req("ok")),
+            Err(SubmitRefused::Confinement)
         );
         for cwd in ["..", "/tmp", "missing"] {
             let mut q = req("ok");
@@ -1555,6 +1568,7 @@ mod tests {
                 Sources {
                     agent: Box::new(move |_| {
                         Some(AgentPlace {
+                            sandbox_refused: false,
                             checkout: dir.0.join("checkout"),
                             sandbox: None,
                             scrubbed: Vec::new(),
@@ -1649,6 +1663,7 @@ mod tests {
             Sources {
                 agent: Box::new(move |_| {
                     Some(AgentPlace {
+                        sandbox_refused: false,
                         checkout: checkout.clone(),
                         sandbox: None,
                         scrubbed: Vec::new(),
@@ -1707,6 +1722,7 @@ mod tests {
             Sources {
                 agent: Box::new(move |_| {
                     Some(AgentPlace {
+                        sandbox_refused: false,
                         checkout: checkout.clone(),
                         sandbox: None,
                         scrubbed: Vec::new(),
@@ -1989,6 +2005,7 @@ mod tests {
             Sources {
                 agent: Box::new(move |_| {
                     Some(AgentPlace {
+                        sandbox_refused: false,
                         checkout: checkout.clone(),
                         sandbox: None,
                         scrubbed: Vec::new(),

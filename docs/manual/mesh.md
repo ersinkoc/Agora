@@ -169,8 +169,8 @@ jobs.uncapped = on
   the agent's checkout.
 - A job gets its agent's environment, never more: a terminal agent's as its launch made it, a structured agent's from the same clean
   base as its adapter. Neither gets the agent's sign-in secrets or account.
-- A node restart, an update's included, takes jobs from the agents it takes up until each is started again: their jobs are refused
-  with `agent_restart_needed`, because the node did not see how they were launched.
+- An agent the node takes up after a restart, an update's included, keeps its jobs: the node kept how it was launched. One started
+  while jobs were off, or by an older Agora, has its jobs refused with `agent_restart_needed` until it is started again.
 
 ## Limits
 

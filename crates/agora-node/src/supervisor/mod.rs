@@ -1626,9 +1626,11 @@ impl AdapterEntry {
 }
 
 /// ADR-0197 (t-11275): how each agent's jobs get their environment, by the run it belongs to. A launch notes its recipe (`pending`);
-/// the run it starts takes it once the node tells that run (`notify_run`); a run told without one (an agent taken up after a node
-/// restart, a path that records none) drops any recipe of an earlier run, and a run's end drops its own. So a recipe never serves a
-/// run it was not made for.
+/// the run it starts takes it once the node tells that run (`notify_run`), and, while jobs are on, keeps it in the node's data. A run
+/// told without one (an agent taken up after a node restart) takes the one kept for that very run, if any, and drops an earlier run's;
+/// a run's end drops its own from memory (never from the data: a node that stops lets its held agents go, and the next one takes them
+/// up). So a recipe never serves a run it was not made for: a held run's id is its process's birth (ADR-0109), the same at its launch
+/// and at every take-up, and never another process's.
 #[derive(Default)]
 pub(super) struct JobEnvs {
     pending: BTreeMap<AgentId, crate::jobs::env::Recipe>,
@@ -1643,19 +1645,57 @@ impl JobEnvs {
     /// A launch that failed after noting leaves its recipe pending; it is never bound to a run it was not made for: the next launch of
     /// the agent notes its own over it, and a run told without a launch (a take-up) happens only at a node's start, when nothing is
     /// pending yet.
-    pub(super) fn told(&mut self, id: &AgentId, run: Option<[u8; 16]>) {
-        match run {
-            None => {
-                self.bound.remove(id);
-            }
-            Some(run) => {
-                if let Some(recipe) = self.pending.remove(id) {
-                    self.bound.insert(id.clone(), (run, recipe));
-                } else if self.bound.get(id).is_some_and(|(r, _)| *r != run) {
-                    self.bound.remove(id);
+    /// `store`: the node's data while jobs are on (the recipe kept there and taken from there); `logins`: the node's current login
+    /// names for the agent's kind, asked only when a kept recipe is read.
+    pub(super) fn told(
+        &mut self,
+        id: &AgentId,
+        run: Option<[u8; 16]>,
+        store: Option<&std::path::Path>,
+        logins: &dyn Fn() -> Vec<String>,
+    ) {
+        let Some(run) = run else {
+            self.bound.remove(id);
+            return;
+        };
+        if let Some(recipe) = self.pending.remove(id) {
+            if let Some(data) = store {
+                if let Err(e) = crate::jobs::env::keep(data, id.as_str(), &run, &recipe) {
+                    crate::log_line!(
+                        "jobs: the recipe of {}'s run was not kept: {:?}",
+                        id.as_str(),
+                        e.kind()
+                    );
                 }
             }
+            self.bound.insert(id.clone(), (run, recipe));
+            return;
         }
+        match self.bound.get(id) {
+            Some((r, _)) if *r == run => return,
+            Some(_) => {
+                self.bound.remove(id);
+            }
+            None => {}
+        }
+        let Some(data) = store else {
+            return;
+        };
+        match crate::jobs::env::kept(data, id.as_str(), &run, &logins()) {
+            Ok(Some(recipe)) => {
+                self.bound.insert(id.clone(), (run, recipe));
+            }
+            Ok(None) => {}
+            Err(why) => {
+                crate::log_line!("jobs: {}'s kept recipe was not taken: {why:?}", id.as_str());
+                crate::jobs::env::forget_kept(data, id.as_str());
+            }
+        }
+    }
+
+    /// The agents whose run has a recipe now.
+    pub(super) fn bound_agents(&self) -> Vec<String> {
+        self.bound.keys().map(|a| a.as_str().to_string()).collect()
     }
 
     pub(super) fn of(&self, id: &AgentId) -> Option<&crate::jobs::env::Recipe> {

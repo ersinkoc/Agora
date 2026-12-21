@@ -3657,27 +3657,136 @@ state = "idle"
             add: vec![("V".into(), v.into())],
             ..Default::default()
         };
+        let no_logins = Vec::new;
         let mut j = super::JobEnvs::default();
         j.note(&id, r("1"));
         assert!(j.of(&id).is_none(), "noted, not yet a run's");
-        j.told(&id, Some([1; 16]));
+        j.told(&id, Some([1; 16]), None, &no_logins);
         assert_eq!(j.of(&id), Some(&r("1")));
-        j.told(&id, Some([1; 16]));
+        j.told(&id, Some([1; 16]), None, &no_logins);
         assert_eq!(j.of(&id), Some(&r("1")), "the same run told again keeps it");
-        j.told(&id, Some([2; 16]));
+        j.told(&id, Some([2; 16]), None, &no_logins);
         assert!(j.of(&id).is_none(), "a run told without a launch drops it");
         j.note(&id, r("3"));
-        j.told(&id, Some([3; 16]));
+        j.told(&id, Some([3; 16]), None, &no_logins);
         assert_eq!(j.of(&id), Some(&r("3")));
-        j.told(&id, None);
+        j.told(&id, None, None, &no_logins);
         assert!(j.of(&id).is_none(), "an end drops it");
         j.note(&id, r("4"));
-        j.told(&id, Some([4; 16]));
+        j.told(&id, Some([4; 16]), None, &no_logins);
         assert_eq!(
             j.of(&id),
             Some(&r("4")),
             "a note without a run yet, then its run"
         );
+    }
+
+    /// ADR-0197 (agent-249's M1, M5): a run's recipe is kept in the node's data while jobs are on, and the next node, told the same run
+    /// without a launch (the holder kept it), takes it; another run never does (and its stale file goes); an end never removes it (a
+    /// node that stops lets its held agents go); the start's sweep keeps only the runs taken up.
+    #[test]
+    fn a_runs_recipe_outlives_its_node_for_that_run_only() {
+        let data = std::env::temp_dir().join(format!("agora-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let (a, b) = (AgentId::new("agent-1"), AgentId::new("agent-2"));
+        let r = |v: &str| crate::jobs::env::Recipe {
+            add: vec![("V".into(), v.into())],
+            ..Default::default()
+        };
+        let no_logins = Vec::new;
+        let mut first = super::JobEnvs::default();
+        first.note(&a, r("a"));
+        first.told(&a, Some([1; 16]), Some(&data), &no_logins);
+        first.note(&b, r("b"));
+        first.told(&b, Some([2; 16]), Some(&data), &no_logins);
+        // The node stops: its runs end in its memory, never in its data.
+        first.told(&a, None, Some(&data), &no_logins);
+        assert!(data.join("jobs/env/agent-1").exists());
+        // The next node takes up agent-1's run (the same run) and agent-2 as another process.
+        let mut next = super::JobEnvs::default();
+        next.told(&a, Some([1; 16]), Some(&data), &no_logins);
+        assert_eq!(
+            next.of(&a),
+            Some(&r("a")),
+            "the same run takes its kept recipe"
+        );
+        next.told(&b, Some([9; 16]), Some(&data), &no_logins);
+        assert!(next.of(&b).is_none(), "another run never does");
+        assert!(
+            !data.join("jobs/env/agent-2").exists(),
+            "and its stale file goes"
+        );
+        // Jobs off: nothing is written or read.
+        let mut off = super::JobEnvs::default();
+        off.note(&b, r("b"));
+        off.told(&b, Some([3; 16]), None, &no_logins);
+        assert!(!data.join("jobs/env/agent-2").exists());
+        // The start's sweep keeps only the runs taken up with their recipe, and a crash's leftover goes.
+        std::fs::write(data.join("jobs/env/.agent-5.tmp"), b"x").unwrap();
+        crate::jobs::env::sweep_kept(&data, &next.bound_agents());
+        let left: Vec<String> = std::fs::read_dir(data.join("jobs/env"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(left, vec!["agent-1".to_string()]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// ADR-0197 (agent-249's (C)): a job of a run taken up from the holder (no level recorded by this node) is confined as the session
+    /// ledger says that very run was launched, under the same rule as a flow check: the ledger's level for this run and the node's now
+    /// agree, or it is refused; another run's entry, an unknown level or none at all are refused; flow checks of that run stay refused.
+    /// The confined arm (a ledger `worktree` under a node at `worktree`, giving the profile) is `check_confinement_as`, the code flow
+    /// checks share and their own tests cover; here the node runs agents unconfined.
+    #[test]
+    fn a_taken_up_runs_job_is_confined_as_the_ledger_says_its_run_was_launched() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("jobs-taken-up-level");
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let id = sup
+            .start(&req(&repo, &root, "shell", "s"), Instant::now())
+            .unwrap();
+        let v = sup.list().into_iter().find(|v| v.id == id).unwrap();
+        let run = sup.agents.get(&id).unwrap().run_id.unwrap();
+        // As a run the holder kept: this node recorded no level for it.
+        sup.launched_levels.lock().unwrap().remove(&id);
+        let job = |ledger: Option<([u8; 16], &str)>| {
+            sup.job_check_confinement(
+                &id,
+                &v.project,
+                &v.kind,
+                &v.worktree,
+                ledger.map(|(r, l)| (r, l.to_string())),
+            )
+        };
+        let refused = |c: CheckConfinement| matches!(c, CheckConfinement::Refused);
+        assert!(
+            matches!(job(Some((run, "off"))), CheckConfinement::Unconfined),
+            "the ledger's level for this run is the node's now"
+        );
+        assert!(
+            refused(job(Some((run, "worktree")))),
+            "launched otherwise than the node confines now"
+        );
+        assert!(refused(job(None)), "no level recorded");
+        assert!(refused(job(Some(([9; 16], "off")))), "another run's entry");
+        assert!(
+            refused(job(Some((run, "OFF")))),
+            "a level this node does not know"
+        );
+        assert!(
+            refused(sup.flow_check_confinement(&id, &v.project, &v.kind, &v.worktree)),
+            "flow checks of a taken-up run stay refused (ADR-0169 decision 4)"
+        );
+        sup.stop(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// ADR-0197 (agent-249's S1 b): a terminal agent's every launch gives its run a recipe too: a start, a restart after it ended, a

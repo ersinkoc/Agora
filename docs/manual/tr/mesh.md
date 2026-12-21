@@ -179,8 +179,9 @@ jobs.uncapped = on
   çalışma kopyasına hiçbir şey yazılmaz.
 - Bir iş ajanının ortamını alır, fazlasını asla: terminal ajanı başlatılırken neyi aldıysa onu, yapılandırılmış ajan ise adaptörüyle
   aynı temiz tabandan. İkisi de ajanın oturum açma sırlarını ya da hesabını almaz.
-- Yerel hizmetin yeniden başlaması, bir güncellemeninki de, devraldığı ajanların işlerini her biri yeniden başlatılana kadar durdurur:
-  işleri `agent_restart_needed` ile geri çevrilir, çünkü yerel hizmet onların nasıl başlatıldığını görmedi.
+- Yerel hizmetin yeniden başladıktan sonra devraldığı bir ajan, bir güncellemeden sonra da, işlerini sürdürür: yerel hizmet onun nasıl
+  başlatıldığını sakladı. İşler kapalıyken ya da daha eski bir Agora ile başlatılmış bir ajanın işleri ise yeniden başlatılana kadar
+  `agent_restart_needed` ile geri çevrilir.
 
 ## Sınırlar
 

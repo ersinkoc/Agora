@@ -1274,7 +1274,8 @@ A waiting job includes its position and, when known, `waits_for` (`slot`, `cpu`,
 The answer includes `started_ms`, `exit`, `duration_ms`, `memory_peak_bytes`, `cpu_ms`, `tail` and `log` when
 available. A status query for another agent's job returns an empty list. Cancellation is limited to the submitting
 agent. Errors use `job.unknown`, `job.not_yours`, `job.limit` or `job.refused` with a fixed reason code (error-codes.md lists them).
-An agent refused `agent_restart_needed` runs, but its node took it up after a restart and did not see how it was launched;
+An agent refused `agent_restart_needed` runs, but its node took it up after a restart without a kept record of how it was launched
+(it was started while jobs were off, or by an older node);
 its jobs run once it is started again (stopped and resumed, or restarted).
 
 A completion enters only its agent's local inbox as `job_done`. Its body is JSON with status fields excluding the

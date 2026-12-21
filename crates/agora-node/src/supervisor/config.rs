@@ -1617,6 +1617,36 @@ impl Supervisor {
             .cloned()
     }
 
+    /// ADR-0197: the login names of `kind` as this node knows them now: its declared credential variables and the names it scrubs for it.
+    pub(super) fn kind_logins(&self, kind: &str) -> Vec<String> {
+        let mut logins = self.declared_credentials().remove(kind).unwrap_or_default();
+        logins.extend(self.credential_plan(kind).scrub);
+        logins
+    }
+
+    /// [`Self::kind_logins`] of `id`'s kind (none for an agent this node does not hold).
+    pub(super) fn job_logins(&self, id: &AgentId) -> Vec<String> {
+        let kind = self
+            .agents
+            .get(id)
+            .map(|e| e.agent.kind.clone())
+            .or_else(|| self.adapters.get(id).map(|e| e.agent.kind.clone()));
+        kind.map(|k| self.kind_logins(&k)).unwrap_or_default()
+    }
+
+    /// ADR-0197: at a node's start, once the runs the holder kept are taken up: the kept recipes of every other agent go.
+    pub fn sweep_job_envs(&self) {
+        let Some(data) = self.jobs_data.as_deref() else {
+            return;
+        };
+        let keep = self
+            .job_env
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .bound_agents();
+        crate::jobs::env::sweep_kept(data, &keep);
+    }
+
     /// ADR-0197: an adapter's plan, its jobs' recipe noted first (every adapter launch is planned here: a start, a restart, a resume).
     pub(super) fn adapter_plan(
         &self,
@@ -1635,12 +1665,7 @@ impl Supervisor {
         planned: &super::AdapterPlanned,
     ) -> crate::jobs::env::Recipe {
         let mut logins: Vec<String> = planned.credentials.iter().map(|(n, _)| n.clone()).collect();
-        logins.extend(
-            self.declared_credentials()
-                .remove(&planned.kind)
-                .unwrap_or_default(),
-        );
-        logins.extend(self.credential_plan(&planned.kind).scrub);
+        logins.extend(self.kind_logins(&planned.kind));
         let confined = planned.sandbox.is_some();
         let kind_env: Vec<(String, String)> = planned
             .spec
@@ -2061,10 +2086,11 @@ impl Supervisor {
     }
 
     pub(super) fn notify_run(&self, id: &AgentId, project: &str, run: Option<[u8; 16]>) {
+        let logins = || self.job_logins(id);
         self.job_env
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .told(id, run);
+            .told(id, run, self.jobs_data.as_deref(), &logins);
         if let Some(hook) = &self.run_hook {
             hook(id, project, run);
         }
@@ -2428,6 +2454,54 @@ impl Supervisor {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(id)
             .copied();
+        self.check_confinement_as(launched, project, kind, worktree)
+    }
+
+    /// ADR-0197 (agent-249): [`Self::flow_check_confinement`] for a job, the one difference being where a run taken up from the holder
+    /// finds the level it was launched with: the node's session ledger (`ledger`: the run and the level it names), only when that entry
+    /// is of this very run and names a level this node knows. The rule is the same (refused unless that level is the node's now; `off`
+    /// unconfined; else the profile now). Flow checks of such a run stay refused (ADR-0169 decision 4); the jobs' recipe file never
+    /// says anything here.
+    pub(crate) fn job_check_confinement(
+        &self,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+        worktree: &Path,
+        ledger: Option<([u8; 16], String)>,
+    ) -> CheckConfinement {
+        let launched = self
+            .launched_levels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .copied()
+            .or_else(|| {
+                let (run, level) = ledger?;
+                (self.run_of(id)? == run).then_some(())?;
+                ["off", "worktree", "worktree-offline"]
+                    .into_iter()
+                    .find(|n| *n == level)
+            });
+        self.check_confinement_as(launched, project, kind, worktree)
+    }
+
+    /// The run `id` runs now, as this node told it.
+    fn run_of(&self, id: &AgentId) -> Option<[u8; 16]> {
+        self.agents
+            .get(id)
+            .and_then(|e| e.run_id)
+            .or_else(|| self.adapters.get(id).and_then(|e| e.run_id))
+    }
+
+    /// The confinement check for a run launched at `launched` (`None`: not known, refused).
+    fn check_confinement_as(
+        &self,
+        launched: Option<&str>,
+        project: &str,
+        kind: &str,
+        worktree: &Path,
+    ) -> CheckConfinement {
         let Some(launched) = launched else {
             return CheckConfinement::Refused;
         };

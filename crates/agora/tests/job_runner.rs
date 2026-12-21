@@ -10,6 +10,8 @@
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+const AGORA: &str = env!("CARGO_BIN_EXE_agora");
+
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
 
@@ -20,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use agora_node::control::Client;
 use agora_node::daemon::{Node, NodeConfig};
+use agora_node::holder::HolderSetup;
 use agora_protocol::v1::{self, command_request::Command as Cmd};
 use serde_json::{json, Value};
 
@@ -46,18 +49,38 @@ struct Rig {
     relays: PathBuf,
     socket: PathBuf,
     data: PathBuf,
+    cfg: NodeConfig,
+    /// The terminal holder the node starts its agents through, so they outlive it (ADR-0079); `None`: the node runs them itself.
+    holder: Option<HolderSetup>,
     node: Option<Node>,
 }
 
 impl Drop for Rig {
     fn drop(&mut self) {
         drop(self.node.take());
+        // What the test left running: the holder named in its file, ended with its agents (never by name or pattern).
+        if let Some(h) = &self.holder {
+            if let Ok(text) = std::fs::read_to_string(h.home.join("run/hold.pid")) {
+                if let Some(pid) = text
+                    .split_whitespace()
+                    .next()
+                    .and_then(|p| p.parse::<u32>().ok())
+                {
+                    let _ = agora_platform::terminate_process(pid);
+                }
+            }
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 impl Rig {
     fn new(tag: &str, jobs: &str) -> Self {
+        Self::with(tag, jobs, false)
+    }
+
+    /// `held`: the node starts its agents through the terminal holder, so a node restart takes them up.
+    fn with(tag: &str, jobs: &str, held: bool) -> Self {
         // The runner gives a build or a test its own target folder only when the agent names none (`jobs::run`), and the agents
         // here inherit this process's environment: a `CARGO_TARGET_DIR` of the cargo that runs the test would be theirs. Taken out
         // once, before any node of this file starts.
@@ -133,7 +156,7 @@ impl Rig {
         )
         .unwrap();
         let socket = sockets.join("c.sock");
-        let node = Node::start(&NodeConfig {
+        let cfg = NodeConfig {
             resume_all: false,
             node_id: "laptop".into(),
             socket: socket.clone(),
@@ -142,15 +165,35 @@ impl Rig {
             manifests_dir: home.join("manifests"),
             projects: vec![repo],
             limits: Default::default(),
-        })
-        .expect("start node");
-        Self {
+        };
+        let holder = held.then(|| {
+            // The node's role lock names this process, as a node's supervisor is named by the front door's.
+            agora_platform::ensure_private_dir(&home.join("run")).unwrap();
+            let me = std::process::id();
+            let start = agora_platform::process_start_time(me).unwrap();
+            std::fs::write(home.join("run/node.lock"), format!("{me} {start} test\n")).unwrap();
+            HolderSetup {
+                home: home.clone(),
+                exe: AGORA.into(),
+            }
+        });
+        let mut rig = Self {
             dir,
             relays,
             socket,
             data: home.join("data"),
-            node: Some(node),
-        }
+            cfg,
+            holder,
+            node: None,
+        };
+        rig.boot();
+        rig
+    }
+
+    /// Starts the node (again): through the holder when the rig has one.
+    fn boot(&mut self) {
+        self.node =
+            Some(Node::start_with_holder(&self.cfg, self.holder.clone()).expect("start node"));
     }
 
     /// Starts an agent of `kind`; its id and its process id (from its probe report, the one that was not there before).
@@ -396,6 +439,93 @@ fn a_jobs_environment_is_never_more_than_its_agents_and_a_confined_agents_job_is
             assert!(!outside.exists(), "a confined agent's job wrote outside");
         }
     }
+}
+
+/// The names of `pid`'s own environment and of a job's (its `env -0` log), and the job's names its agent was not started with (the
+/// runner's own `CARGO_TARGET_DIR` aside).
+fn more_than_its_agent(
+    status: &Value,
+    pid: u32,
+) -> (
+    BTreeMap<String, String>,
+    BTreeMap<String, String>,
+    Vec<String>,
+) {
+    let job = vars(&std::fs::read(status["log"].as_str().unwrap()).unwrap());
+    let theirs = vars(&std::fs::read(format!("/proc/{pid}/environ")).unwrap());
+    let more = job
+        .keys()
+        .filter(|n| !theirs.contains_key(*n) && *n != "CARGO_TARGET_DIR")
+        .cloned()
+        .collect();
+    (job, theirs, more)
+}
+
+/// ADR-0197: an agent the holder kept through a node restart keeps its jobs. The node that launched it kept its run's recipe in its
+/// data; the next node takes up the same run (a held run's id is its process's) with that recipe, so the agent's `job_submit` runs
+/// rather than being refused `agent_restart_needed`, and its job's environment is still within the agent's own. The node "restart"
+/// is this process's node dropped (which lets its held agents go) and started again on the same folders, as `hold_node.rs` does.
+#[test]
+fn an_agent_the_holder_kept_through_a_node_restart_keeps_its_jobs() {
+    if !agora_platform::PTY_SUPPORTED
+        || !agora_platform::LOCAL_SOCKETS_SUPPORTED
+        || !agora_platform::HOLDER_BUILT
+    {
+        return;
+    }
+    let mut rig = Rig::with("held", "jobs = on\njobs.uncapped = on\n", true);
+    let (agent, pid) = rig.start("open");
+    let id = agora_core::AgentId::new(agent.clone());
+    {
+        let node = rig.node.as_ref().unwrap();
+        assert!(
+            node.supervisor
+                .lock()
+                .unwrap()
+                .held_agents()
+                .0
+                .contains(&id),
+            "the agent was not started through the holder"
+        );
+        wait("the holder in the ledger", || {
+            node.ledger
+                .get(id.as_str())
+                .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+                .then_some(())
+        });
+    }
+    let mut m = with_jobs(&rig, &agent);
+    assert_eq!(
+        m.run(&["/usr/bin/env", "-0"])["exit"],
+        0,
+        "before the restart"
+    );
+    drop(m);
+    // The node goes; the agent does not.
+    rig.node = None;
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        Path::new(&format!("/proc/{pid}")).exists(),
+        "the agent ended with its node"
+    );
+    rig.boot();
+    {
+        let node = rig.node.as_ref().unwrap();
+        let running = node.supervisor.lock().unwrap().list();
+        assert!(
+            running.iter().any(|v| v.id == id && v.running),
+            "the next node took the agent up"
+        );
+    }
+    // Its jobs run again, as they did, never refused `agent_restart_needed`.
+    let mut m = with_jobs(&rig, &agent);
+    let status = m.run(&["/usr/bin/env", "-0"]);
+    assert_eq!(status["state"], "done", "{status}");
+    assert_eq!(status["exit"], 0, "{status}");
+    let (job, theirs, more) = more_than_its_agent(&status, pid);
+    assert!(more.is_empty(), "after the restart the job got {more:?}");
+    assert_eq!(job.get("PATH"), theirs.get("PATH"));
+    assert!(job.contains_key("CARGO_TARGET_DIR"), "{job:?}");
 }
 
 #[test]

@@ -447,6 +447,9 @@ impl Node {
             // ADR-0118 step 4: a hooks file left by a node that ended without its agents' ends (a crash, a kill) goes now; the agents
             // taken up keep theirs (they were started naming it).
             sweep_hooks_files(&cfg.data_dir.join("hooks"), &keep);
+            // ADR-0197: the runs taken up above (the holder's take-up is the only path that gives the supervisor a run at a start; the
+            // t-6465 adoption only records a process in the ledger) have their kept job recipes; every other agent's kept recipe goes.
+            sup.sweep_job_envs();
         }
         // t-6322 (ADR-0167 Amendment B): runs that ended by itself are dormant for mail again, their kept inboxes put back first; before
         // the board settles orphaned claims, so a task held for a dormant agent (step 2b-2a) stays its own.
@@ -707,16 +710,22 @@ impl Node {
                         // launch, as a flow check's), its launch's recipe and its run in the ledger. The supervisor's lock is let go
                         // before the ledger is asked.
                         agent: Box::new(move |id: &AgentId| {
-                            let (checkout, sandbox, recipe) = {
+                            // A run taken up from the holder: the level it was launched with, as the session ledger keeps it, asked before
+                            // the supervisor's lock is taken.
+                            let ledger_level = identities
+                                .ledger
+                                .get(id.as_str())
+                                .and_then(|e| Some((e.run?, e.confinement?)));
+                            let (checkout, sandbox, sandbox_refused, recipe) = {
                                 let s = sup.lock().unwrap_or_else(|e| e.into_inner());
                                 let v = s.list().into_iter().find(|v| &v.id == id && v.running)?;
-                                let sandbox =
-                                    match s.flow_check_confinement(&v.id, &v.project, &v.kind, &v.worktree) {
-                                        crate::supervisor::CheckConfinement::Confined(profile, _) => Some(*profile),
-                                        crate::supervisor::CheckConfinement::Unconfined => None,
-                                        crate::supervisor::CheckConfinement::Refused => return None,
+                                let (sandbox, refused) =
+                                    match s.job_check_confinement(&v.id, &v.project, &v.kind, &v.worktree, ledger_level) {
+                                        crate::supervisor::CheckConfinement::Confined(profile, _) => (Some(*profile), false),
+                                        crate::supervisor::CheckConfinement::Unconfined => (None, false),
+                                        crate::supervisor::CheckConfinement::Refused => (None, true),
                                     };
-                                (v.worktree, sandbox, s.job_env(&v.id))
+                                (v.worktree, sandbox, refused, s.job_env(&v.id))
                             };
                             let first_run = crate::mesh_server::AgentIdentities::identity(&identities, id)
                                 .filter(|i| &i.agent == id)
@@ -724,6 +733,7 @@ impl Node {
                             Some(crate::jobs::runner::AgentPlace {
                                 checkout,
                                 sandbox,
+                                sandbox_refused,
                                 env: recipe.as_ref().map(|r| r.compose(std::env::vars_os())),
                                 scrubbed: recipe.map(|r| r.remove).unwrap_or_default(),
                                 first_run,

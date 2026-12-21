@@ -527,14 +527,25 @@ pub(crate) fn agent_folder(
     data: &Path,
     agent: &str,
 ) -> std::io::Result<agora_platform::ConfinedDir> {
-    let agent_ok = agent
-        .strip_prefix("agent-")
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    if !agent_ok {
+    if !agent_name_ok(agent) {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     }
     let jobs = private_folder(&agora_platform::ConfinedDir::open_root(data)?, "jobs")?;
     private_folder(&jobs, agent)
+}
+
+/// ADR-0197: `<data>/jobs/env`, where each run's job recipe is kept across a node restart ([`super::env::keep`]), made by the node and
+/// kept to its owner as the jobs' own folders are.
+pub(crate) fn kept_folder(data: &Path) -> std::io::Result<PathBuf> {
+    let jobs = private_folder(&agora_platform::ConfinedDir::open_root(data)?, "jobs")?;
+    private_folder(&jobs, "env")?.real_path()
+}
+
+/// Whether `agent` is an agent's id as the node makes them (`agent-<digits>`): the only names a jobs folder or a kept recipe takes.
+pub(crate) fn agent_name_ok(agent: &str) -> bool {
+    agent
+        .strip_prefix("agent-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// `name` below `parent`, made by the node and kept to its owner (an existing folder is restricted only when others could read it).

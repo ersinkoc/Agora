@@ -523,3 +523,16 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   share, `total / 10 * 8 / slots`, usually is not) read back smaller and the job was ended as uncapped, its exit lost, depending on the
   memory free at the node's start. Every cap, the machine's share and the owner's `jobs.memory.*`, is now rounded down to 1 MiB
   (`probe::CAP_GRAIN`), which every page size divides.
+- **Section 5 step 3, the runner: a node restart keeps jobs** (after a structured agent's jobs). While jobs are on, a run's recipe is also
+  kept in `<data>/jobs/env/<agent>` (the owner's alone, written aside and renamed; a versioned format of its own) when the run takes it. The
+  next node, taking up the same run the holder kept (a held run's id is its process's birth, ADR-0109, the same at the launch and at the
+  take-up), reads it back for that very run only, as untrusted input: at most 64 KiB, version 1, its own run, names without `=` or NUL and
+  values without NUL, at most 512 of each, and the node's current login names for the kind always added to what it takes out. Anything else
+  is removed and logged. A run's end drops its recipe from memory only (a node that stops lets its held agents go), and once a node has
+  taken up what the holder kept it sweeps every other kept recipe, so at a start the folder holds no more than the agents running (an agent
+  that ends while the node runs leaves its file until the next start: a follow-ups row). An agent started while jobs were off, or by an
+  older node, is still refused `agent_restart_needed` until it is started again. A job of a taken-up run is confined as the session ledger
+  says that very run was launched (its `confinement`, for the same run id, a level this node knows), by the same rule as a flow check:
+  refused unless that level is the node's now; the recipe file never says anything about it. Flow checks of such a run stay refused
+  (ADR-0169 decision 4; a follow-ups row). A job whose agent's confinement cannot be put on it is refused `confinement`, never
+  `agent_not_running`. Tested end to end by a real node restart with the holder (`job_runner.rs`).

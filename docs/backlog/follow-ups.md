@@ -631,18 +631,20 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   load shown (no figure says it), and since a job runs in its own scope under the node, an agent's figure leaves its jobs out while "the rest
   of the machine" counts them (the breakdown's jobs line says so). Closing it needs a schema field (a running job's figures, at the agent
   figures' pace), so the maintainer's OK.
-- **A node restart takes jobs from the agents it takes up** (ADR-0197, owner: gmktec agent-42). How an agent's jobs get their environment
-  (`jobs::env::Recipe`) is kept in memory for the run the node launched; an agent the node takes up after a restart (the holder kept it) has
-  none, so its `job_submit` is refused `agent_restart_needed` until it is started again. Node updates restart nodes often, so an owner who
-  turned jobs on loses them on every running agent at each update. The fix: keep each run's recipe in the node's data
-  (`<data>/jobs/env/<agent>`, 0600, no secrets: the kind's variables, PATH, HOME, a confined run's temp), tied to its run (the process's
-  birth identity, as a held run's id is) and read at the take-up.
 - **The embedded dist budget is raised for a while and must come back down** (t-12096, 2026-12-20). The maintainer approved
   1,860,000 bytes (from 1,800,000, which was itself 40,000 over the 1,760,000 before ADR-0024 Amendment C's build) until old screens'
   parts are removed: S5 and S6's old frame and moved panels, and the screens Nightfall replaces. When those land, lower `distDeflate` in
   `scripts/check-web-size.mjs` and the table in `docs/design/performance.md` to about 5 % over what the build then measures. The dead
   Fluent messages that lead pointed at are gone (t-12101: 23, about 0.65 kB in both locales), and `i18nDeadKeys.test.ts` keeps a
   message no code can name out.
+- **Flow checks of a run taken up from the holder are still refused** (ADR-0169 decision 4, ADR-0197). A node that takes a run up records no
+  launch level for it, so `flow_check_confinement` refuses its checks. Its jobs now take that level from the session ledger (the entry's
+  `confinement` for the same run, `Supervisor::job_check_confinement`); flow checks could do the same, but decision 4 lists a taken-up run
+  as refused on purpose, so enabling them is an ADR change for the maintainer.
+- **A kept job recipe outlives its ended agent until the next start** (ADR-0197, owner: gmktec agent-42). `told(None)` drops a run's recipe
+  from memory only, since a run's end and a node letting its held agents go look alike there; the start's sweep removes the files of agents
+  not taken up. A node that runs long and churns agents holds one file (at most 64 KiB) per ended agent until it restarts. The supervisor
+  knows a real end (an exit, a stop, a forget): deleting the file there, or a count bound on the folder, would make it explicit.
 
 ## Windows (**win**)
 
