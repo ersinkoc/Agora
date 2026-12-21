@@ -111,10 +111,9 @@ the switch, even though its usage lines already named the new model (`message.mo
    would otherwise stand for the model the agent runs on. The Usage report's estimate prices an agent's tokens by that same model
    (`Hub::usage_report`), so a `<synthetic>` line also no longer leaves an agent without an estimate until its next real line.
 3. **What it was started with stays visible.** The launch setting stays in `AgentSnapshot.launch_settings`. The terminal client's
-   details list a launch `model` with the other settings when it is not the model shown. The window's session bar says "Started
-   with" only for an agent this browser started (its own launch memory, `launchMemory.ts`), and names the model there only when the
-   agent's session offers no list of models; for an agent started elsewhere the window shows only the model it runs on (a follow-up,
-   `docs/backlog/follow-ups.md`). Corrected after the build: the first text said the session bar "still says" it, without these limits.
+   details list a launch `model` with the other settings when it is not the model shown. The window's session bar (t-12430) reads
+   the machine's launch settings even for starts from another device. With older nodes it falls back to this browser's launch
+   memory. The bar shows the launch model only when the agent offers no model picker.
 4. **Start and take-up.** A new start begins again from its launch setting: the hub clears the reported model, and the window
    starts a new record. The same process said again (`same_process`, ADR-0104) keeps the model it reported, in the hub and in the window.
 5. No schema change. `AgentSnapshot.model` keeps its shape and its meaning ("the model the agent runs on"). The comment in

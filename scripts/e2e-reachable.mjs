@@ -26,7 +26,7 @@ try {
   // machine's Jobs, a job's Output and an agent's jobs line can be reached.
   stack = await startStack({ groupBy: 'project', meshRelay: true, nodePolicy: 'jobs = on\njobs.uncapped = on\n', manifests: {
     'pasting.toml': 'kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[paste]\nimage = "path"\n',
-    'imaging.toml': `kind = "imaging-agent"\ndisplay_name = "Imaging agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n[paste]\nimage = "acp"\n`,
+    'imaging.toml': `kind = "imaging-agent"\ndisplay_name = "Imaging agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n[paste]\nimage = "acp"\n[[launch.setting]]\nid = "effort"\nlabel = "setting-effort"\nargs = ["--effort", "{value}"]\nvalues = ["low", "high"]\n`,
   } });
   const { origin, errors, proj, run } = stack;
   let { page } = stack;
@@ -61,7 +61,7 @@ try {
   }
   run(['agent', 'start', 'pasting-agent', '--cwd', proj]);
   // Last, so the agents above keep their numbers (agent-1, agent-3).
-  run(['agent', 'start', 'imaging-agent', '--cwd', proj]);
+  run(['agent', 'start', 'imaging-agent', '--setting', 'effort=high', '--cwd', proj]);
 
   let projectId;
   let machineId;

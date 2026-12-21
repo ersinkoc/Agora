@@ -65,7 +65,9 @@ export function ContextBar({ session, compact }: { session?: SessionModel; compa
   );
 }
 
-export function SessionBar({ agentKey, session, choose, setConfig, disabled, startedMs, state, stateWord, tokens, approvals, launchedFree, part = 'all', compact = false }: { part?: 'all' | 'controls' | 'status';
+export function SessionBar({ agentKey, launchSettings, session, choose, setConfig, disabled, startedMs, state, stateWord, tokens, approvals, launchedFree, part = 'all', compact = false }: { part?: 'all' | 'controls' | 'status';
+  /** Launch choices the machine applied, including starts from other devices. */
+  launchSettings?: readonly [string, string][];
   /** t-11614: a narrow composer draws the controls as one chip naming the current values, whose menu holds the same menus. */
   compact?: boolean; agentKey: string; session: SessionModel; startedMs?: number; state?: UiState; /** The state's own words where they differ from its name (t-10753: "Machine away"). */ stateWord?: string; tokens?: number; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; setConfig?: (agentKey: string, configId: string, value: string) => Promise<ActionResult>; disabled?: boolean; approvals?: ReadonlySet<string>; launchedFree?: boolean }) {
   const [waits, setWaits] = useState<Wait[]>([]);
@@ -232,10 +234,14 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     </Menu>
   );
   const moreItems: MenuItem[] = groups.more.map((o) => ({ label: `${configWord(o)}: ${configShown(o)}`, items: configItems(o) }));
-  // What this device chose when it started the agent (an effort, say): the agent does not report it, so it is shown read-only and only
-  // when known. A model, mode or effort that the agent offers has its own menu.
+  // An absent list means an older node or no settings chosen. Only then consult this browser’s memory.
+  // Keep the live pickers in charge of any setting the agent reports.
   const hasEffort = groups.chips.some((o) => o.category === 'thought_level');
-  const started = useMemo(() => startedWith(agentKey).filter(([id]) => !(id === 'model' && (session.models.length > 0 || groups.replaces.model)) && !(id === 'mode' && (session.modes.length > 0 || groups.replaces.mode)) && !(id === 'effort' && hasEffort)), [agentKey, session.models.length, session.modes.length, groups, hasEffort]);
+  const started = useMemo(() => (launchSettings ?? startedWith(agentKey))
+    .filter(([id]) => !(id === 'model' && (session.models.length > 0 || groups.replaces.model))
+      && !(id === 'mode' && (session.modes.length > 0 || groups.replaces.mode)) && !(id === 'effort' && hasEffort))
+    .map(([id, value]) => [visible(id), visible(value)] as const),
+  [agentKey, launchSettings, session.models.length, session.modes.length, groups, hasEffort]);
   // What makes it act without asking now, in the agent's own words ("Mode: YOLO"), for the sign's tooltip.
   const freeCause = skippingNow(session).map(({ option, value }) => {
     if (option === 'mode') return `${t('session-mode')}: ${visible(session.modes.find((o) => o.id === value)?.name || value)}`;

@@ -1,0 +1,1 @@
+- The session bar now shows launch settings even when you started the agent on another device. Settings with a live picker still show the current choice (t-12430).

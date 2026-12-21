@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage } from '../i18n';
 import type { ConfigOptionModel, SessionModel } from '../model';
@@ -11,6 +11,27 @@ const opt = (id: string, name: string, skips = false) => ({ id, name, descriptio
 const session: SessionModel = { modes: [opt('build', 'Build'), opt('yolo', 'Bypass', true)], models: [opt('m1', 'Model Large')], currentMode: 'build', currentModel: 'm1', contextTokens: 50_000, contextWindow: 200_000 };
 
 describe('the agent header', () => {
+  it('uses the machine’s launch settings before local memory, falling back on old nodes', () => {
+    const noPicker = { ...session, models: [], currentModel: '' };
+    const bar = (launchSettings?: [string, string][]) => renderToStaticMarkup(
+      <SessionBar part="controls" agentKey="n/a" session={noPicker} launchSettings={launchSettings} />);
+    expect(bar([['model', 'other-browser']])).toContain('Model: other-browser');
+    vi.stubGlobal('window', { localStorage: { getItem: () => JSON.stringify({ 'n/a': { model: 'remembered' } }) } });
+    try {
+      expect(bar([['model', 'from-node']])).toContain('Model: from-node');
+      expect(bar([['model', 'from-node']])).not.toContain('remembered');
+      expect(bar()).toContain('Model: remembered');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('keeps the reported model picker and makes launch values safe to display', () => {
+    const html = renderToStaticMarkup(<SessionBar agentKey="n/a" session={session}
+      launchSettings={[['model', 'launch-model'], ['effort', 'hi\u202egh']]} />);
+    expect(html).toContain('Model: Model Large');
+    expect(html).not.toContain('launch-model');
+    expect(html).toContain('hi\\u{202e}gh');
+  });
+
   it('is one row of menus (not native selects) for what the agent reported, with context, elapsed time and cost', () => {
     const html = renderToStaticMarkup(<SessionBar agentKey="n/a" session={session} startedMs={Date.now() - 125_000} choose={async () => true} />);
     expect(html).not.toContain('<select');

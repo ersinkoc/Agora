@@ -814,7 +814,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             <Icon name="image" className="size-4" />
           </button>}
           {expanded && <span className="text-xs text-muted tabular-nums">{t('prompt-length', { count: text.length })}</span>}
-          {agent.session && <SessionBar key={agent.id} part="controls" compact={narrow} agentKey={agent.id} session={agent.session} disabled={agent.closed} choose={choose} setConfig={actions.setConfig} approvals={actions.approvals} launchedFree={agent.skipsPermissions} />}
+          {agent.session && <SessionBar key={agent.id} part="controls" compact={narrow} agentKey={agent.id} launchSettings={agent.launchSettings} session={agent.session} disabled={agent.closed} choose={choose} setConfig={actions.setConfig} approvals={actions.approvals} launchedFree={agent.skipsPermissions} />}
           {/* With a session the bar draws the sign beside Mode (`launchedFree`); without one it leads the row. */}
           {!agent.session && <NoAskBadge agent={agent} look="tag" />}
           <AsksLessChip agent={agent} />

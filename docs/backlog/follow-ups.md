@@ -56,11 +56,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   are unchanged, so only the comment is stale. It waits for the next schema edit with the maintainer's OK. Also left from t-12073:
   one recent WrongStack session file on blackview names two models in its `llm_response` lines. Whether that is a switch or a helper
   writing into the same file was not checked (content was not read). If it is a helper, the chip would show its model while it works.
-- **The window names a launch `model` only for an agent this browser started** (t-12073, 2026-12-21). Its session bar's "Started
-  with" reads the browser's own launch memory (`launchMemory.ts` `startedWith`), so an agent started from another browser, the
-  terminal client or another agent shows only the model it runs on, even though `AgentSnapshot.launch_settings` (the window's
-  `launchSettings`) carries what it was started with. The terminal client already lists it (ADR-0123 Amendment A, point 3). Reading
-  `launchSettings` there is a small window change with a design read.
 - **Home's Working cards have no progress line yet** (t-12121, ADR-0024 Amendment D decision 7.4, 2026-12-21). The mockup shows "steps
   done of all" where the agent reports a plan, but a plan's steps reach the window only through an open chat's own stream
   (`chat.subscribe`, chat agents only), and ADR-0161's activity line carries the step's words, not a count. Drawing it needs the count
