@@ -418,8 +418,8 @@ From the D2 node step (t-11594, the window's pane is the next step):
   A browser that is not the one named, or is no longer in the agent's tree, is `browser.gone`.
 - **`devtools_port`** is the port of `--remote-debugging-port=<N>` when N is a port. Puppeteer's default `=0` asks the system to
   choose: the node then takes the one port the browser's own process listens on (a process that listens on none or on several gets
-  0, never a guess, and is asked about for 12 rounds only). Measured only on macOS (Chrome 159 listens on exactly its DevTools port);
-  Linux and Windows are not, and a single other listener would be taken for it, so the port is a hint: View connects to it, reads
+  0, never a guess, and is asked about for 12 rounds only). Measured on macOS (Chrome 159 listens on exactly its DevTools port) and
+  on Linux (t-12128, below); Windows is not, and a single other listener would be taken for it, so the port is a hint: View connects to it, reads
   `/json/version`, and shows nothing on any other answer. A browser whose port shows later is sent again with the
   same `browser_id`.
 - **`allow_origins`** (D3) is the value of `--remote-allow-origins=<list>` as given, from the arguments only; the last flag wins; 1 to
@@ -429,6 +429,29 @@ From the D2 node step (t-11594, the window's pane is the next step):
 - **Windows** reads the command line alone (`NtQueryInformationProcess` with `ProcessCommandLineInformation`, through a handle
   that may only query), split as a C program reads it (`CommandLineToArgvW`); the process environment block is never read (t-11594).
   A program named `chrome`, `msedge` or `firefox` is matched by its file name without `.exe`, case ignored.
+- **Measured on Linux** (t-12128, gmktec, Ubuntu, 2026-12-21): Chrome for Testing 159.0.8154.6 and its headless shell of the same
+  build (Playwright's chromium 1255), each started by an agent's shell with `--headless=new --remote-debugging-port=0
+  --remote-allow-origins=*`, a temp profile and `about:blank`, 3 runs each. The measurement found two bugs, fixed in the same card:
+  - Chrome's browser process rewrites `/proc/<pid>/cmdline` into one string, its arguments joined by spaces (one NUL), when it starts
+    in a desktop session's environment (`DISPLAY`, `WAYLAND_DISPLAY`), adding switches of its own; with a bare environment it keeps them
+    apart. The node read that one string as one argument, so it saw no flag: the browser was said as headed with no DevTools port and
+    no allowed origins, and View was never offered. `classify` now splits that form, a Chromium program's single argument holding a
+    space, for its flags.
+  - Linux cuts a short name at 15 bytes, so the headless shell runs as `chrome-headless`; the name table had only a 16-byte form and
+    the shell was never seen. Each name longer than 15 bytes is now listed with its 15-byte cut, and a test holds the table to it.
+    The 16-character forms it had (`chrome-headless-`, `microsoft-edge-s`, and `google-chrome-sta`) stay: they are the comm macOS
+    gives when `proc_name` falls back to it, for a process with no longer name.
+  - A joined command line is one argument, cut at `MAX_ARG_BYTES`: the token that cut falls in may be a flag cut short
+    (`--remote-debugging-port=92` of 9222), so it is dropped.
+
+  With the fixes, every run said the browser once, headless, within 4.7 s, with the port Chrome wrote to its profile's
+  `DevToolsActivePort` (the browser's own process listens on exactly that port), and Close ended it while the agent ran on. Chrome's
+  sandbox cannot run there (Ubuntu's AppArmor refuses unprivileged user namespaces, "No usable sandbox!"), so these runs used
+  `--no-sandbox`, as the repository's browser e2e does. The run is `crates/agora-node/tests/browser_notice.rs` with
+  `AGORA_TEST_CHROME=<chrome>` (and `AGORA_TEST_CHROME_NO_SANDBOX=1` where the sandbox cannot run); without it that test is skipped.
+  macOS is as it was: it names a process by `proc_name` and reads `KERN_PROCARGS2`, from which the macOS measurement above read
+  Chrome 159's flags apart; the split applies only to a single argument holding a space (agent-12 reruns the platform tests there).
+  Whether an explicit port is checked against a listener as well is a follow-up.
 
 ## Open questions for the maintainer (answered)
 

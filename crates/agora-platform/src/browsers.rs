@@ -6,7 +6,8 @@
 //! `--headless`), and the loopback port of its `--remote-debugging-port`. Nothing else is kept, and nothing of the arguments is logged.
 //!
 //! A process's environment is never read: in an agent's tree it holds that agent's tokens (the refusal recorded for t-10984).
-//! - Linux reads `/proc/<pid>/cmdline`, which is the arguments alone.
+//! - Linux reads `/proc/<pid>/cmdline`, which is the arguments alone. Chromium may rewrite it into one string, its arguments joined by
+//!   spaces ([`classify`] splits that form for its flags).
 //! - macOS's `KERN_PROCARGS2` returns the arguments and then the environment, so the reader takes exactly `argc` strings and stops,
 //!   and wipes the rest of its buffer before it lets it go.
 //! - Windows asks for the command line alone (`ProcessCommandLineInformation`); not built yet, so it answers `Unsupported`.
@@ -56,37 +57,80 @@ pub const MAX_ARG_BYTES: usize = 4096;
 pub fn kind_of_name(name: &str) -> Option<BrowserKind> {
     let lower = name.to_ascii_lowercase();
     let n = lower.strip_suffix(".exe").unwrap_or(&lower);
-    match n {
-        "chrome"
-        | "chromium"
-        | "chromium-browser"
-        | "chromium-browse" // Linux cuts a name at 15 bytes
-        | "google-chrome"
-        | "google-chrome-stable"
-        | "google-chrome-sta" // 15 bytes of it
-        | "google chrome"
-        | "microsoft edge"
-        | "msedge"
-        | "microsoft-edge"
-        | "microsoft-edge-stable"
-        | "microsoft-edge-s" // 15 bytes of it
-        | "headless_shell"
-        | "chrome-headless-shell"
-        | "chrome-headless-" => Some(BrowserKind::Chromium),
-        "firefox" | "firefox-bin" | "firefox-esr" => Some(BrowserKind::Firefox),
-        "minibrowser" => Some(BrowserKind::Webkit),
-        _ => None,
+    if CHROMIUM_NAMES.contains(&n) {
+        Some(BrowserKind::Chromium)
+    } else if FIREFOX_NAMES.contains(&n) {
+        Some(BrowserKind::Firefox)
+    } else if n == "minibrowser" {
+        Some(BrowserKind::Webkit)
+    } else {
+        None
     }
 }
 
-/// Whether a browser of this name never draws a window, whatever its arguments say.
+/// The Chromium family's program names, lower case. Linux cuts a process's short name at 15 bytes (`TASK_COMM_LEN` is 16 with its
+/// NUL), so each longer name is listed with its cut after it (t-12128: Playwright's `chrome-headless-shell` runs as `chrome-headless`).
+/// The 16-character forms are the comm macOS gives (`proc_name` falls back to it when a process has no longer name).
+const CHROMIUM_NAMES: &[&str] = &[
+    "chrome",
+    "chromium",
+    "chromium-browser",
+    "chromium-browse",
+    "google-chrome",
+    "google-chrome-stable",
+    "google-chrome-sta",
+    "google-chrome-s",
+    "google chrome",
+    "microsoft edge",
+    "msedge",
+    "microsoft-edge",
+    "microsoft-edge-stable",
+    "microsoft-edge-s",
+    "microsoft-edge-",
+    "headless_shell",
+    "chrome-headless-shell",
+    "chrome-headless-",
+    "chrome-headless",
+];
+
+/// Firefox's program names, lower case.
+const FIREFOX_NAMES: &[&str] = &["firefox", "firefox-bin", "firefox-esr"];
+
+/// Programs that only ever run headless, lower case, with their Linux cuts.
+const ALWAYS_HEADLESS: &[&str] = &[
+    "headless_shell",
+    "chrome-headless-shell",
+    "chrome-headless-",
+    "chrome-headless",
+];
+
 fn always_headless(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     let n = lower.strip_suffix(".exe").unwrap_or(&lower);
-    matches!(
-        n,
-        "headless_shell" | "chrome-headless-shell" | "chrome-headless-"
-    )
+    ALWAYS_HEADLESS.contains(&n)
+}
+
+/// Chromium on Linux rewrites its own command line once it starts (as `setproctitle` does): `/proc/<pid>/cmdline` then holds one
+/// string, the arguments joined by spaces, where the system had kept them apart (t-12128, measured with Chrome 159). That form, and only
+/// that one (a single argument after which nothing follows, holding a space), is split on spaces for the flags [`classify`] reads; a
+/// value that held a space is then in pieces, which no flag here reads. A joined command line is one argument, so only its first
+/// [`MAX_ARG_BYTES`] are there to read, and the token the bound cut is dropped.
+fn joined_arguments(kind: BrowserKind, args: &[String]) -> Option<Vec<String>> {
+    match args {
+        [one] if kind == BrowserKind::Chromium && one.contains(' ') => {
+            let mut tokens: Vec<String> = one
+                .split(' ')
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+                .collect();
+            // Cut at the bound, its last token may be a flag cut short (`--remote-debugging-port=92` of 9222): it is not read.
+            if one.len() >= MAX_ARG_BYTES {
+                tokens.pop();
+            }
+            Some(tokens)
+        }
+        _ => None,
+    }
 }
 
 /// Reads one browser process's arguments: `None` when it is a helper the browser started (a Chromium process with `--type=`, a
@@ -94,7 +138,8 @@ fn always_headless(name: &str) -> bool {
 /// from [`arguments`] (the program's own path first, as the system gives them).
 pub fn classify(name: &str, args: &[String]) -> Option<BrowserRoot> {
     let kind = kind_of_name(name)?;
-    let rest = args.iter().skip(1);
+    let joined = joined_arguments(kind, args);
+    let rest = joined.as_deref().unwrap_or(args).iter().skip(1);
     let mut headless = always_headless(name);
     let mut port: u16 = 0;
     let mut auto_port = false;
@@ -254,6 +299,118 @@ mod tests {
         ] {
             assert_eq!(kind_of_name(n), None, "{n}");
         }
+    }
+
+    /// Linux's cut of a process's short name.
+    const LINUX_NAME_BYTES: usize = 15;
+
+    /// t-12128: every name longer than Linux's 15-byte cut is listed with its cut too, so a program Linux names by its first 15 bytes
+    /// is still matched, and in the same family.
+    #[test]
+    fn every_long_name_is_listed_with_its_linux_cut() {
+        for list in [CHROMIUM_NAMES, FIREFOX_NAMES, ALWAYS_HEADLESS] {
+            for n in list.iter().filter(|n| n.len() > LINUX_NAME_BYTES) {
+                let cut = &n[..LINUX_NAME_BYTES];
+                assert!(
+                    list.contains(&cut),
+                    "{n}: its Linux cut {cut:?} is not listed"
+                );
+                assert_eq!(kind_of_name(cut), kind_of_name(n), "{n}");
+            }
+            assert!(list.iter().all(|n| *n == n.to_ascii_lowercase()));
+        }
+        assert!(always_headless("chrome-headless"));
+        assert_eq!(kind_of_name("chrome-headless"), Some(BrowserKind::Chromium));
+    }
+
+    /// t-12128: a real Chrome 159 on Linux (Chrome for Testing 159.0.8154.6, the browser's own process) as `/proc/<pid>/cmdline` gave it
+    /// once it had started in a desktop session's environment (`DISPLAY`, `WAYLAND_DISPLAY`): one string, its arguments joined by spaces,
+    /// with the switches it added itself. With a bare environment it kept them apart, the plain form. Only its program and profile paths
+    /// are replaced.
+    const CHROME_159_LINUX: &[u8] =
+        include_bytes!("../tests/fixtures/chrome-159-linux-cmdline.bin");
+    /// The same for Playwright's headless shell of that build, whose short name Linux cuts to `chrome-headless`.
+    const HEADLESS_SHELL_159_LINUX: &[u8] =
+        include_bytes!("../tests/fixtures/chrome-headless-shell-159-linux-cmdline.bin");
+
+    #[test]
+    fn a_real_chromes_joined_command_line_on_linux_gives_its_flags() {
+        let args = split_cmdline(CHROME_159_LINUX);
+        assert_eq!(args.len(), 1, "the fixture is the joined form: {args:?}");
+        assert_eq!(
+            classify("chrome", &args),
+            Some(BrowserRoot {
+                kind: BrowserKind::Chromium,
+                headed: false,
+                devtools_port: 0,
+                auto_port: true,
+                allow_origins: "*".into(),
+            })
+        );
+        let args = split_cmdline(HEADLESS_SHELL_159_LINUX);
+        let root = classify("chrome-headless", &args).expect("the headless shell is a browser");
+        assert_eq!(
+            (root.headed, root.auto_port, root.allow_origins.as_str()),
+            (false, true, "*")
+        );
+    }
+
+    /// The joined form is split for the Chromium family alone, and only when it is the one argument; a helper's joined command line is
+    /// still a helper; a profile path holding a space is in pieces no flag reads; and the last flag wins as in a plain command line.
+    #[test]
+    fn only_a_chromium_single_joined_argument_is_split() {
+        let joined = |s: &str| vec![s.to_string()];
+        assert_eq!(
+            classify(
+                "chrome",
+                &joined("/opt/c/chrome --type=renderer --headless=new")
+            ),
+            None
+        );
+        let r = classify("chrome", &joined("/opt/My Chrome/chrome --user-data-dir=/tmp/a b --headless=new --remote-debugging-port=9222")).unwrap();
+        assert_eq!(
+            (r.headed, r.devtools_port, r.auto_port),
+            (false, 9222, false)
+        );
+        let r = classify(
+            "chrome",
+            &joined("/opt/c/chrome --remote-debugging-port=9 --remote-debugging-port=0"),
+        )
+        .unwrap();
+        assert_eq!((r.devtools_port, r.auto_port), (0, true));
+        // A joined command line cut at the bound: its last token, perhaps a flag cut short, is not read.
+        let at_bound = format!(
+            "/opt/c/chrome --headless=new {} --remote-debugging-port=9222",
+            "x".repeat(MAX_ARG_BYTES)
+        );
+        let at_bound = cut(&format!(
+            "{} --remote-debugging-port=9222",
+            &at_bound[..MAX_ARG_BYTES - 27]
+        ));
+        assert!(
+            at_bound.len() == MAX_ARG_BYTES && at_bound.ends_with(" --remote-debugging-port=92"),
+            "{}",
+            &at_bound[MAX_ARG_BYTES - 30..]
+        );
+        let r = classify("chrome", &joined(&at_bound)).unwrap();
+        assert_eq!(
+            (r.headed, r.devtools_port, r.auto_port),
+            (false, 0, false),
+            "a cut last token is never read"
+        );
+        // Not split: a Firefox, or a plain command line whose program path holds a space.
+        assert!(
+            classify("firefox", &joined("firefox -headless"))
+                .unwrap()
+                .headed
+        );
+        let r = classify(
+            "chrome",
+            &v(&["/opt/My Chrome/chrome", "--remote-debugging-port=9222"]),
+        )
+        .unwrap();
+        assert_eq!(r.devtools_port, 9222);
+        assert!(r.headed);
     }
 
     /// ADR-0196 D3: `--remote-allow-origins` is read as data (the last one wins, a bounded visible-ASCII value or nothing), and a port
