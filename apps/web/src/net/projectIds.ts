@@ -1,5 +1,5 @@
 import knownMoves from '../../../../fixtures/project-moves.json';
-import { foldProjectId as foldRemoteSpelling } from '../terminal/typingGrant';
+import { foldProjectSpelling as foldRemoteSpelling } from './projectSpelling';
 
 const moves = new Map(Object.entries(knownMoves));
 

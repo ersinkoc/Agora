@@ -302,7 +302,14 @@ describe('the commands a machine lists a grant with (t-5452)', () => {
   });
 });
 
-describe('the two project-id modules call each other only when used', () => {
+describe('the project-id modules', () => {
+  it('form no import cycle: projectIds folds spelling through projectSpelling, never through typingGrant (t-11601)', () => {
+    const ids = readFileSync('src/net/projectIds.ts', 'utf8');
+    const spelling = readFileSync('src/net/projectSpelling.ts', 'utf8');
+    expect(ids).not.toMatch(/from '\.\.\/terminal\/typingGrant'/);
+    expect(spelling).not.toMatch(/^import /m);
+  });
+
   it('reads the move table whichever of them loads first', async () => {
     vi.resetModules();
     const ids = await import('../net/projectIds');

@@ -3,8 +3,12 @@
 // one that signed it, so any live grant whose reach covers the agent counts. It mirrors the node's check (crates/agora-node/src/grants.rs
 // `gate`): a command pattern covering typing (any of the typing class: `terminal.input`, `agent.prompt`, `task.dispatch`, ADR-0041
 // Amendment A, and `agent.attach`, ADR-0199: an image sent to an agent is a file written for it), a scope of this agent, its project or the whole machine, and an end still ahead.
-// (`projectIds.ts` imports this file's spelling fold and this file its move table: each uses the other only when called.)
+// A project id is compared through net/projectIds (the spelling fold of net/projectSpelling, then the move table): no import cycle.
 import { foldProjectId as foldMovedProjectId } from '../net/projectIds';
+import { foldProjectSpelling } from '../net/projectSpelling';
+
+/** The spelling fold alone (net/projectSpelling), under the name its many users import from here. */
+export const foldProjectId = foldProjectSpelling;
 
 /** What the machine says of one grant (agora.v1.GrantInfo). */
 export interface ListedGrant {
@@ -100,25 +104,6 @@ export function wideTypingGrants(grants: readonly ListedGrant[], now: number): W
     else if (scope.startsWith('project:') && scope.length > 'project:'.length) out.push({ ...base, reach: 'project', projectId: scope.slice('project:'.length) });
   }
   return out;
-}
-
-// ADR-0115: a project id on a host that ignores case (crates/agora-core/src/project.rs `CASE_INSENSITIVE_HOSTS`) may be signed in
-// another case, or with a `.git` the machine drops; the machine folds those before it compares (`fold_project_id`), and any other id
-// is compared as it is.
-const CASE_INSENSITIVE_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org', 'codeberg.org'];
-
-export function foldProjectId(id: string): string {
-  const hash = id.lastIndexOf('#');
-  if (hash < 0) return id;
-  const remote = id.slice(0, hash);
-  const slash = remote.indexOf('/');
-  if (slash < 0) return id;
-  const host = remote.slice(0, slash);
-  if (!CASE_INSENSITIVE_HOSTS.includes(host)) return id;
-  // ASCII only, as the machine's `to_ascii_lowercase`: another letter keeps its case there, so it keeps it here.
-  let path = remote.slice(slash + 1).replace(/[A-Z]/g, (c) => c.toLowerCase());
-  if (path.endsWith('.git')) path = path.slice(0, -4);
-  return `${host}/${path}${id.slice(hash)}`;
 }
 
 /** Whether two project ids name one project, as the machine compares them: the spelling folds above, and a repository that moved
