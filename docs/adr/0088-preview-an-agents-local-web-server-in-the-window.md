@@ -140,8 +140,10 @@ approval. No schema change: `PreviewSuggested` already carries an agent's id and
    by hand) is an agent here too, under the same rules, and its card goes to the person who opened it. It must listen on an address the forward can reach: `127.0.0.1`, `::1`
    or every address (`0.0.0.0`, `::`). A server bound only to another address is not suggested, because a forward could not reach
    it. UDP is not considered. Containers an agent starts (Docker) are not its descendants and are not seen. It must still listen,
-   held by the same process, at the node's next look, about 5 s later (t-12092): a server that lives shorter than that, like a
-   test's, is neither connected to nor suggested, and a real server's card comes one look later than before.
+   held by the same process through the same socket, at the node's next look, about 5 s later (t-12092, t-12344): a server that
+   lives shorter than that, like a test's, is neither connected to nor suggested, even when its process opens the same port again
+   before the next look, and a real server's card comes one look later than before. The socket is its inode on Linux, its creation
+   time on Windows (about 16 ms a tick) and the kernel's socket on macOS (which may give a later socket a freed one's number).
 2. **The same port rules as an open, checked before the card.** The suggestion uses the checks `PreviewOpen` runs, in the same order:
    1024 or more unless the owner's `preview.privileged_ports` names it, never one in `preview.denied_ports`, never one of the
    node's own ports, never a port that shows a known hub's certificate, and it must answer on `127.0.0.1` or `::1`. A port refused

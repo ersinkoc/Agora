@@ -79,16 +79,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   quiet (counted, no Windows terminal would be quiet and a take-up could write over the file it needs). Telling a program's own 1004
   from the pseudo console's needs to know what ConPTY does with a program's `?1004h`: passes it on, or keeps it itself (agent-134 is
   capturing it on WHITE). If ConPTY keeps it, there is nothing to tell apart and the row goes. Harmless (a missed focus event).
-- **The node's port notice tells listeners apart by process and port, not by socket** (t-12092, agent-62, 2026-12-20). A port is
-  suggested once it still listens at the node's next look, held by the same process, so a test's short-lived servers are neither
-  connected to nor suggested. `agora_platform::Listener` has no socket identity (Linux knows the inode inside the scan; Windows the
-  socket's creation time; the macOS walk neither), so one process that closes a port and opens the same port again between two looks
-  counts as one listener and is suggested. A test server that lives longer than a look (about 5 s) is still connected to once and
-  suggested, within the limit of 10 ports an hour per agent; a test that accepts a fixed number of connections there still needs to
-  match its client's request, as the notifier and `deliver` tests do. This row replaces t-12058's on purpose: its open question,
-  whether a person sees anything, had its answer in a window (yes, a "Started a server" notice that a test run's short-lived server
-  raised and the next look withdrew; 72 servers of 0.4 s, 11 connected to, 1 notice), and the rule above ends it for servers that
-  live less than one look.
+- **The macOS run of t-12344's socket numbers is owed** (2026-12-21, pushed with agent-249's OK, fix forward). On a Mac:
+  `cargo test -p agora-platform --lib listeners -- --nocapture` (its line "macOS: socket … then …" says whether the kernel gave the
+  reopened socket another `soi_so`), `cargo test -p agora-platform --lib listening_ports_tests` (each listening socket nonzero and its
+  own) and `cargo test -p agora-node --lib preview_notice`. A red there means `sockinfo::SO` (macos.rs) is at the wrong offset; the
+  product then reads every socket as unknown (0), which is the behaviour before t-12344, never a false card. Asked of agent-24 and
+  agent-30.
 - **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
   The node sends the image blocks with no text block, proved with `agora-fake-agent` only. A person's run per chat kind (claude-code,
   codex, gemini, opencode, ...) records whether each answers it or refuses it (`adapter.turn_failed`); the record goes into the ADR.

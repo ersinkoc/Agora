@@ -17,15 +17,56 @@
 //!   started no later than the socket was made, so a pid the system gave to another program since never names that program's
 //!   listener.
 //! - Elsewhere: unsupported (`Unsupported`).
+//!
+//! Each [`Listener`] names its sockets too (`socket`, t-12344), so a caller can tell a server that closed its port and opened it
+//! again from one that kept listening: Linux the socket's inode, Windows when its latest socket was made (the system clock's, about
+//! 16 ms a tick, so two sockets made within one tick look the same), macOS the kernel's socket (`soi_so`, which the kernel may give a
+//! later socket once this one is gone). A port held by several sockets (IPv4 and IPv6) gets
+//! one number for all of them ([`sockets_id`]).
 
 use std::collections::HashMap;
 use std::io;
 
-/// A TCP port in the listening state, held by process `pid`.
+/// A TCP port in the listening state, held by process `pid`, one per (pid, port).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Listener {
     pub pid: u32,
     pub port: u16,
+    /// Which sockets hold the port (see the module's notes): a server that closes the port and opens it again gets another number,
+    /// one that keeps listening keeps it. 0 when the system did not say.
+    pub socket: u64,
+}
+
+/// One number for the sockets that hold one (pid, port): the socket's own when there is one, else a mix of them all in order, so a
+/// change of any of them changes it (so one of two sockets closing makes it start over: a later card, never a false one). Unknown
+/// sockets (0) are left out; none known gives 0.
+fn sockets_id(mut ids: Vec<u64>) -> u64 {
+    ids.retain(|&id| id != 0);
+    ids.sort_unstable();
+    ids.dedup();
+    match ids.as_slice() {
+        [] => 0,
+        [one] => *one,
+        many => many.iter().fold(0xcbf2_9ce4_8422_2325, |h: u64, id| {
+            (h ^ id).wrapping_mul(0x0000_0100_0000_01b3)
+        }),
+    }
+}
+
+/// The listeners of (pid, port, socket) rows: one per (pid, port), sorted, with [`sockets_id`] of its sockets.
+fn by_port(rows: impl IntoIterator<Item = (u32, u16, u64)>) -> Vec<Listener> {
+    let mut by: std::collections::BTreeMap<(u32, u16), Vec<u64>> =
+        std::collections::BTreeMap::new();
+    for (pid, port, socket) in rows {
+        by.entry((pid, port)).or_default().push(socket);
+    }
+    by.into_iter()
+        .map(|((pid, port), sockets)| Listener {
+            pid,
+            port,
+            socket: sockets_id(sockets),
+        })
+        .collect()
 }
 
 /// What one round learns, kept for the next ([`ListenerScan::round`]).
@@ -69,22 +110,18 @@ impl ListenerScan {
                 Ok(table) => table,
                 Err(_) => proc_listening()?,
             };
-            Ok(self.settle(table, pids, linux_owners))
+            // The inode is the socket.
+            Ok(self.settle(table, |inode| inode, pids, linux_owners))
         }
         #[cfg(target_os = "macos")]
         {
             self.looked = false;
-            let mut out: Vec<Listener> = crate::macos::listening(&pids())
-                .into_iter()
-                .filter(|(_, addr)| reachable_ip(addr.ip()))
-                .map(|(pid, addr)| Listener {
-                    pid,
-                    port: addr.port(),
-                })
-                .collect();
-            out.sort();
-            out.dedup();
-            Ok(out)
+            Ok(by_port(
+                crate::macos::listening(&pids())
+                    .into_iter()
+                    .filter(|(_, addr, _)| reachable_ip(addr.ip()))
+                    .map(|(pid, addr, so)| (pid, addr.port(), so)),
+            ))
         }
         #[cfg(windows)]
         {
@@ -100,7 +137,8 @@ impl ListenerScan {
                 *latest = (*latest).max(at);
                 table.push((key, addr.port()));
             }
-            Ok(self.settle(table, pids, |pids, new| {
+            let socket_of = |key: u64| made.get(&key).copied().unwrap_or(0);
+            Ok(self.settle(table, socket_of, pids, |pids, new| {
                 new.iter()
                     .filter_map(|&key| {
                         let pid = (key >> 16) as u32;
@@ -124,11 +162,13 @@ impl ListenerScan {
     }
 
     /// One round over a socket table (`(inode, port)` of every reachable listening socket): what is no longer listening is
-    /// forgotten; what is new is given an owner by `owners(pids, new inodes)`; the answer is every known socket with an owner.
+    /// forgotten; what is new is given an owner by `owners(pids, new inodes)`; the answer is every known socket with an owner, with
+    /// `socket_of(inode)` as its socket.
     #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))] // macOS walks every round
     fn settle(
         &mut self,
         table: Vec<(u64, u16)>,
+        socket_of: impl Fn(u64) -> u64,
         pids: impl FnOnce() -> Vec<u32>,
         owners: impl FnOnce(&[u32], &[u64]) -> HashMap<u64, u32>,
     ) -> Vec<Listener> {
@@ -147,14 +187,11 @@ impl ListenerScan {
                     .insert(inode, (now[&inode], found.get(&inode).copied()));
             }
         }
-        let mut out: Vec<Listener> = self
-            .known
-            .values()
-            .filter_map(|(port, pid)| pid.map(|pid| Listener { pid, port: *port }))
-            .collect();
-        out.sort();
-        out.dedup();
-        out
+        by_port(
+            self.known
+                .iter()
+                .filter_map(|(inode, (port, pid))| pid.map(|pid| (pid, *port, socket_of(*inode)))),
+        )
     }
 }
 
@@ -528,6 +565,7 @@ mod tests {
         let mut round = |table: Vec<(u64, u16)>, owners: HashMap<u64, u32>| {
             scan.settle(
                 table,
+                |inode| inode,
                 || {
                     asked.set(asked.get() + 1);
                     vec![7, 8]
@@ -541,32 +579,32 @@ mod tests {
                 },
             )
         };
-        let l = |pid, port| Listener { pid, port };
+        let l = |pid, port, socket| Listener { pid, port, socket };
         assert_eq!(
             round(vec![(1, 3000), (2, 22)], HashMap::from([(1, 7)])),
-            [l(7, 3000)]
+            [l(7, 3000, 1)]
         );
         assert_eq!(asked.get(), 1);
         // Nothing new: no process is asked about, and what was found stays.
         assert_eq!(
             round(vec![(1, 3000), (2, 22)], HashMap::new()),
-            [l(7, 3000)]
+            [l(7, 3000, 1)]
         );
         assert_eq!(asked.get(), 1);
         // A new socket of process 8.
         assert_eq!(
             round(vec![(1, 3000), (2, 22), (3, 5173)], HashMap::from([(3, 8)])),
-            [l(7, 3000), l(8, 5173)]
+            [l(7, 3000, 1), l(8, 5173, 3)]
         );
         assert_eq!(asked.get(), 2);
-        // 3000 stopped; when it listens again (a new inode) it is looked for again.
+        // 3000 stopped; when it listens again (a new inode) it is looked for again, and is another socket (t-12344).
         assert_eq!(
             round(vec![(2, 22), (3, 5173)], HashMap::new()),
-            [l(8, 5173)]
+            [l(8, 5173, 3)]
         );
         assert_eq!(
             round(vec![(2, 22), (3, 5173), (4, 3000)], HashMap::from([(4, 7)])),
-            [l(7, 3000), l(8, 5173)]
+            [l(7, 3000, 4), l(8, 5173, 3)]
         );
         assert_eq!(asked.get(), 3);
     }
@@ -628,21 +666,23 @@ mod tests {
                 .collect::<HashMap<u64, u32>>()
         };
         // The agent is not known yet: the socket is no-one's, and is not looked at again.
-        assert!(scan.settle(table(), Vec::new, owners).is_empty());
-        assert!(scan.settle(table(), || vec![42], owners).is_empty());
+        let id = |inode| inode;
+        assert!(scan.settle(table(), id, Vec::new, owners).is_empty());
+        assert!(scan.settle(table(), id, || vec![42], owners).is_empty());
         assert_eq!(asked.get(), 1);
         scan.forget_unowned();
         assert_eq!(
-            scan.settle(table(), || vec![42], owners),
+            scan.settle(table(), id, || vec![42], owners),
             [Listener {
                 pid: 42,
-                port: 5173
+                port: 5173,
+                socket: 7
             }]
         );
         assert!(scan.looked());
         // An owned socket is kept: forgetting the unowned ones asks nothing again.
         scan.forget_unowned();
-        assert_eq!(scan.settle(table(), || vec![42], owners).len(), 1);
+        assert_eq!(scan.settle(table(), id, || vec![42], owners).len(), 1);
         assert_eq!(asked.get(), 2);
     }
 
@@ -672,6 +712,50 @@ mod tests {
         }
     }
 
+    /// t-12344, on this machine: a port this process closes and opens again is held through another socket, and a port that keeps
+    /// listening keeps its number. On macOS the kernel may give the new socket the freed one's number, so there it is only shown.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_port_opened_again_is_held_through_another_socket() {
+        let me = std::process::id();
+        let mut scan = ListenerScan::new();
+        let socket = |scan: &mut ListenerScan, port: u16| {
+            let found = scan.round(|| vec![me]).unwrap();
+            found
+                .iter()
+                .find(|l| l.pid == me && l.port == port)
+                .unwrap_or_else(|| panic!("port {port} not in {found:?}"))
+                .socket
+        };
+        let first = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = first.local_addr().unwrap().port();
+        let before = socket(&mut scan, port);
+        assert_eq!(
+            socket(&mut scan, port),
+            before,
+            "the same socket keeps its number"
+        );
+        drop(first);
+        // Past a tick of Windows' clock (about 16 ms), whose time names its sockets there.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Another test of this binary may take the freed port first: then this one says so and checks nothing more.
+        let Ok(again) = std::net::TcpListener::bind(("127.0.0.1", port)) else {
+            eprintln!("port {port} was taken before it could be opened again");
+            return;
+        };
+        let after = socket(&mut scan, port);
+        drop(again);
+        if cfg!(windows) && before == 0 {
+            // As in the table test: a row without its creation time names no socket (said so a run on Windows shows it).
+            eprintln!("the system gave no creation time for port {port}");
+        } else if cfg!(target_os = "macos") {
+            eprintln!("macOS: socket {before:#x} then {after:#x} on port {port}");
+            assert!(before != 0 && after != 0, "{before} {after}");
+        } else {
+            assert!(before != 0 && after != before, "{before} then {after}");
+        }
+    }
+
     /// On this machine: a listener this test makes is found for this process, and not for another.
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
@@ -681,7 +765,10 @@ mod tests {
         let me = std::process::id();
         let mut scan = ListenerScan::new();
         let found = scan.round(|| vec![me]).unwrap();
-        assert!(found.contains(&Listener { pid: me, port }), "{found:?}");
+        assert!(
+            found.iter().any(|l| l.pid == me && l.port == port),
+            "{found:?}"
+        );
         let mut other = ListenerScan::new();
         assert!(!other
             .round(|| vec![1])
@@ -739,7 +826,7 @@ mod tests {
                 let t = std::time::Instant::now();
                 let found = scan.round(|| me.clone()).unwrap();
                 let took = t.elapsed();
-                assert!(found.contains(&Listener { pid: me[0], port }));
+                assert!(found.iter().any(|l| l.pid == me[0] && l.port == port));
                 drop(l);
                 took
             })

@@ -3739,6 +3739,9 @@ mod sockinfo {
     pub const SIZE: usize = 792;
     /// `PROC_PIDFDSOCKETINFO`.
     pub const FLAVOR: libc::c_int = 3;
+    /// `psi.soi_so`: the kernel's socket, as an opaque number (`struct socket_info` begins with its `vinfo_stat`, 136 bytes). It stays
+    /// the same while the socket lives; the kernel may give a later socket the same one once this one is gone.
+    pub const SO: usize = 24 + 136;
     /// `psi.soi_kind` and its values `SOCKINFO_IN` and `SOCKINFO_TCP`.
     pub const KIND: usize = 24 + 232;
     pub const SOCKINFO_TCP: i32 = 2;
@@ -3755,10 +3758,11 @@ mod sockinfo {
     pub const INI_IPV6: u8 = 2;
 }
 
-/// See [`crate::ListenerScan`]: the TCP sockets in the `LISTEN` state that each of `pids` holds, as (pid, local address). One
+/// See [`crate::ListenerScan`]: the TCP sockets in the `LISTEN` state that each of `pids` holds, as (pid, local address, the socket's
+/// `soi_so`, 0 when the system gave none). One
 /// `proc_pidinfo(PROC_PIDLISTFDS)` per process and one `proc_pidfdinfo(PROC_PIDFDSOCKETINFO)` per socket descriptor; a process that has
 /// ended or cannot be read (not the caller's) adds nothing. The wildcard address is reported as it is (`0.0.0.0`, `::`).
-pub(crate) fn listening(pids: &[u32]) -> Vec<(u32, std::net::SocketAddr)> {
+pub(crate) fn listening(pids: &[u32]) -> Vec<(u32, std::net::SocketAddr, u64)> {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
     let mut out = Vec::new();
     for &pid in pids {
@@ -3828,7 +3832,9 @@ pub(crate) fn listening(pids: &[u32]) -> Vec<(u32, std::net::SocketAddr)> {
                 }
                 _ => continue,
             };
-            out.push((pid, SocketAddr::new(ip, port)));
+            let mut so = [0u8; 8];
+            so.copy_from_slice(&buf[sockinfo::SO..sockinfo::SO + 8]);
+            out.push((pid, SocketAddr::new(ip, port), u64::from_ne_bytes(so)));
         }
     }
     out
@@ -3848,10 +3854,14 @@ mod listening_ports_tests {
         let b = TcpListener::bind("0.0.0.0:0").unwrap();
         let c = TcpListener::bind("[::1]:0").ok();
         let _conn = std::net::TcpStream::connect(a.local_addr().unwrap()).unwrap();
-        let found: Vec<SocketAddr> = super::listening(&[me])
-            .into_iter()
-            .map(|(_, s)| s)
-            .collect();
+        let all = super::listening(&[me]);
+        let found: Vec<SocketAddr> = all.iter().map(|(_, s, _)| *s).collect();
+        // Each listening socket is its own kernel socket.
+        let mut sockets: Vec<u64> = all.iter().map(|(_, _, so)| *so).collect();
+        sockets.sort_unstable();
+        sockets.dedup();
+        assert_eq!(sockets.len(), all.len(), "{all:?}");
+        assert!(sockets.iter().all(|&so| so != 0), "{all:?}");
         assert!(found.contains(&a.local_addr().unwrap()), "{found:?}");
         assert!(
             found

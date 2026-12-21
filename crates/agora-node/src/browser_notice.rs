@@ -355,18 +355,22 @@ mod tests {
             Listener {
                 pid: 10,
                 port: 41000,
+                socket: 0,
             },
             Listener {
                 pid: 11,
                 port: 41001,
+                socket: 0,
             },
             Listener {
                 pid: 11,
                 port: 41002,
+                socket: 0,
             },
             Listener {
                 pid: 13,
                 port: 41003,
+                socket: 0,
             },
         ];
         fill_chosen_ports(&mut all, &listening);

@@ -5,10 +5,12 @@
 //! (`PreviewSuggested`, through the same limits as the mesh tool `preview_suggest`) once its port passes the checks an open runs
 //! ([`crate::preview::Previews::refusal`]). [`Notice`] is the plain part: which (agent, port) pairs are new.
 //!
-//! A listener is handed out only once it listened at two rounds in a row, held by the same process (t-12092): a server that lives
-//! shorter than the wait between rounds, such as one a test starts and stops, is never connected to nor suggested. A first sighting
-//! is only remembered, within [`PENDING_PER_AGENT`] and [`PENDING`]; the scan gives no socket identity on every system, so the same
-//! process opening the same port again between two rounds counts as one listener.
+//! A listener is handed out only once it listened at two rounds in a row, held by the same process through the same sockets (t-12092,
+//! t-12344: [`Listener::socket`]): a server that lives shorter than the wait between rounds, such as one a test starts and stops, is
+//! never connected to nor suggested, even when the same process opens the same port again before the next round. A first sighting
+//! is only remembered, within [`PENDING_PER_AGENT`] and [`PENDING`]. On macOS the kernel may give a new socket the number of one
+//! that is gone, Windows' clock may give two sockets made within one tick (about 16 ms) the same time, and a socket the system did
+//! not name (0, at either round) leaves the process and port to tell listeners apart.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io;
@@ -52,9 +54,9 @@ pub struct Notice {
     handled: BTreeSet<(AgentId, u16)>,
     /// The pairs handled at the round before that no longer listen (or whose agent is no longer running), for [`Notice::take_gone`].
     gone: Vec<(AgentId, u16)>,
-    /// Listeners first seen at the last round and not handled yet: (agent, port, the process that held it). One still held by the
-    /// same process at the next round is handed out; the others are dropped.
-    pending: BTreeSet<(AgentId, u16, u32)>,
+    /// Listeners first seen at the last round and not handled yet: (agent, port, the process that held it, its sockets). One still
+    /// held by the same process through the same sockets at the next round is handed out; the others are dropped.
+    pending: BTreeSet<(AgentId, u16, u32, u64)>,
 }
 
 impl Notice {
@@ -69,7 +71,7 @@ impl Notice {
     /// `trees(roots)` is every process at or below each of `roots`, in their order, all from one reading of the process table
     /// (t-11228). The answer is the (agent, port) pairs that listen now and did not at the
     /// last round. The trees are walked again when the running agents changed, and whenever `scan` asks. A pair is new only once it
-    /// listened at two rounds in a row, held by the same process; a failed scan forgets every first sighting.
+    /// listened at two rounds in a row, held by the same process through the same sockets; a failed scan forgets every first sighting.
     pub fn round(
         &mut self,
         roots: Vec<(AgentId, u32)>,
@@ -97,30 +99,32 @@ impl Notice {
                 return Err(e);
             }
         };
-        let held: BTreeSet<(AgentId, u16, u32)> = listening
+        let held: BTreeSet<(AgentId, u16, u32, u64)> = listening
             .iter()
             .filter_map(|l| {
                 self.owners
                     .get(&l.pid)
                     .and_then(Option::as_ref)
-                    .map(|a| (a.clone(), l.port, l.pid))
+                    .map(|a| (a.clone(), l.port, l.pid, l.socket))
             })
             .collect();
-        let now: BTreeSet<(AgentId, u16)> =
-            held.iter().map(|(a, port, _)| (a.clone(), *port)).collect();
+        let now: BTreeSet<(AgentId, u16)> = held
+            .iter()
+            .map(|(a, port, _, _)| (a.clone(), *port))
+            .collect();
         self.gone = self.handled.difference(&now).cloned().collect();
         self.handled.retain(|k| now.contains(k));
-        // Not handled yet: new when the last round saw it held by the same process, else a first sighting.
+        // Not handled yet: new when the last round saw it held by the same process through the same sockets, else a first sighting.
         let mut new: Vec<(AgentId, u16)> = Vec::new();
-        let mut first: BTreeSet<(AgentId, u16, u32)> = BTreeSet::new();
+        let mut first: BTreeSet<(AgentId, u16, u32, u64)> = BTreeSet::new();
         let mut per_agent: HashMap<AgentId, usize> = HashMap::new();
-        for (agent, port, pid) in held {
+        for (agent, port, pid, socket) in held {
             let pair = (agent, port);
             if self.handled.contains(&pair) || new.contains(&pair) {
                 continue;
             }
-            let key = (pair.0, pair.1, pid);
-            if self.pending.contains(&key) {
+            let key = (pair.0, pair.1, pid, socket);
+            if self.seen_last_round(&key) {
                 new.push((key.0, key.1));
                 continue;
             }
@@ -133,6 +137,18 @@ impl Notice {
         self.pending = first;
         self.handled.extend(new.iter().cloned());
         Ok(new)
+    }
+}
+
+impl Notice {
+    /// Whether the last round saw this listener first: the same agent, port and process, through the same sockets. A socket of 0 (the
+    /// system named none, at either round) is unknown, never a change, so a row that only sometimes has it still comes out.
+    fn seen_last_round(&self, (agent, port, pid, socket): &(AgentId, u16, u32, u64)) -> bool {
+        let from = (agent.clone(), *port, *pid, 0);
+        let to = (agent.clone(), *port, *pid, u64::MAX);
+        self.pending
+            .range(from..=to)
+            .any(|(_, _, _, was)| *was == *socket || *was == 0 || *socket == 0)
     }
 }
 
@@ -167,7 +183,11 @@ mod tests {
     }
 
     fn l(pid: u32, port: u16) -> Listener {
-        Listener { pid, port }
+        Listener {
+            pid,
+            port,
+            socket: 1,
+        }
     }
 
     /// The trees of two agents: agent-1 (10 → 11, 12), agent-2 (20 → 21); 99 is no agent's.
@@ -378,6 +398,38 @@ mod tests {
         assert_eq!(n.take_gone(), []);
     }
 
+    /// t-12344: a process that closes its port and opens it again between two rounds holds it through another socket, so it starts
+    /// over, as another process would; the same socket at the next round is handed out, and so is one whose system names no socket.
+    #[test]
+    fn a_port_opened_again_by_the_same_process_starts_over() {
+        let mut n = Notice::default();
+        let ok = |found: Vec<Listener>| move |_: &mut dyn FnMut() -> Vec<u32>| Ok(found);
+        let at = |socket| Listener {
+            pid: 11,
+            port: 3000,
+            socket,
+        };
+        assert_eq!(n.round(roots(), ok(vec![at(7)]), trees).unwrap(), []);
+        // A test's short-lived servers on one fixed port: a new socket at every round, never handed out.
+        for socket in [8, 9, 10] {
+            assert_eq!(n.round(roots(), ok(vec![at(socket)]), trees).unwrap(), []);
+        }
+        assert_eq!(
+            n.round(roots(), ok(vec![at(10)]), trees).unwrap(),
+            [(a(1), 3000)]
+        );
+        // No socket named: the process and the port decide, as before; a 0 at either round is unknown, never a change.
+        for (first, second) in [(0, 0), (0, 5), (5, 0)] {
+            let mut m = Notice::default();
+            assert_eq!(m.round(roots(), ok(vec![at(first)]), trees).unwrap(), []);
+            assert_eq!(
+                m.round(roots(), ok(vec![at(second)]), trees).unwrap(),
+                [(a(1), 3000)],
+                "{first} then {second}"
+            );
+        }
+    }
+
     /// t-12092: first sightings are bounded per agent and in all; the ones left out wait for a later round, a handed-out pair is
     /// never dropped for them, and an ended agent's first sightings go.
     #[test]
@@ -393,7 +445,7 @@ mod tests {
         assert_eq!(n.round(nine.clone(), ok(all.clone()), own).unwrap(), []);
         assert_eq!(n.pending.len(), PENDING);
         for (agent, _) in &nine {
-            let mine = n.pending.iter().filter(|(x, _, _)| x == agent).count();
+            let mine = n.pending.iter().filter(|(x, _, _, _)| x == agent).count();
             assert!(mine <= PENDING_PER_AGENT, "{agent:?}: {mine}");
         }
         let second = n.round(nine.clone(), ok(all.clone()), own).unwrap();
