@@ -4,12 +4,15 @@
 // refused switch is said; notices for an empty, a failed and an exited turn carry no secret; context is shown and money is not; desktop in
 // both themes and a phone fit. Only agora-fake-agent is used. See browser-harness.mjs for prerequisites.
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { startStack, root } from './browser-harness.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
-const fake = join(root, `target/debug/agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+// The fake agent sits beside the agora under test, as browser-harness.mjs takes it: AGORA_TEST_BINARY, else AGORA_PERF_BIN, else this
+// tree's debug build (t-12169's sweep: with another build named, this tree's target/debug has no fake agent and the agent never started).
+const fake = join(dirname(process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')),
+  `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
 // The bridge starts the agent with a cleared environment, so the fake's switches go through a shell that sets them.
 const acp = (kind, vars) => {
   const set = Object.entries(vars).map(([k, v]) => process.platform === 'win32' ? `set ${k}=${v}&&` : `${k}=${v}`).join(' ');

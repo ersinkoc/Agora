@@ -32,9 +32,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `24563df8b`). Defence in depth: stop flipping `edges.overflowing` after a few changes in one task and keep the last answer, so the next
   unknown oscillation leaves a slightly wrong strip instead of a dead page. A third case: `e2e-language-choice`'s one-off #185 (t-12196)
   was the same loop; under a 4x CPU throttle it is red 3/3 without `24563df8b`'s change and green with it.
-- **`e2e-session-options` finds the fake agent only under the tree's own `target/debug`** (t-12169's sweep): the fake ACP agent's
-  manifest execs `<tree>/target/debug/agora-fake-agent` and ignores AGORA_TEST_BINARY's folder, so a run with another build fails with
-  "not found". CI builds there, so it passes in CI; take the fake agent from beside the binary under test, as the harness does.
 - **WebKit's keyboard traversal in `e2e-card-more`** (mac, 0.3.90, `c5320007f`). Chromium passes the standard CI test.
   Playwright WebKit 2388 on macOS 27.2.1 skips the card's Rename, Actions and More buttons with plain Tab. A scratch run using
   Option+Tab reaches More in four presses and passes the rest of the test, including focus after Escape and axe. If the suite is

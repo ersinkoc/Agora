@@ -5,14 +5,15 @@
 // Screenshots of the list in both themes go to E2E_SHOTS (when set).
 // Only agora-fake-agent is used. See browser-harness.mjs for prerequisites.
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { startStack, root } from './browser-harness.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
-const fake = process.env.AGORA_PERF_BIN
-  ? join(process.env.AGORA_PERF_BIN, '..', `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`)
-  : join(root, `target/debug/agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+// The fake agent sits beside the agora under test, as browser-harness.mjs takes it: AGORA_TEST_BINARY, else AGORA_PERF_BIN, else this
+// tree's debug build (t-12169's sweep: with another build named, this tree's target/debug has no fake agent and the agent never started).
+const fake = join(dirname(process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')),
+  `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
 const argv = [fake, '--acp'];
 const manifest = `kind = "fake-acp"\ndisplay_name = "fake-acp"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = ${JSON.stringify(argv)} }\n`;
 const WORDS = 'Running a command';
