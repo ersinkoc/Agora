@@ -5,6 +5,7 @@ import { plainText } from '../net/agentKinds';
 import { actsFreelyNow } from '../net/give';
 import { visible, type ApprovalModel } from '../net/view';
 import type { AgentTileModel } from '../model';
+import { Tipped } from './Tip';
 
 // ADR-0101: what goes with "Allow always" on every card that offers it. The id ties the note to the button(s) it explains; one request
 // can be on several surfaces of one page at once (its card, its banner, the attention dialog), so each surface has its own.
@@ -41,10 +42,9 @@ export function AsksLessChip({ agent, compact, nested }: { agent: Pick<AgentTile
   if (held.length === 0 || actsFreelyNow(agent as AgentTileModel)) return null;
   const actions = held.slice(-ALWAYS_LIST_MAX).map((a) => visible(plainText(a, 48))).filter(Boolean);
   const full = `${t('agent-always-allowed-short')}: ${t(alwaysText('agent-always-allowed-explain'), { count: held.length })}${actions.length ? ` ${actions.join(' · ')}` : ''}`;
-  const props = nested ? { title: full } : { tabIndex: 0, 'data-tip': full };
   return (
-    <span role="img" aria-label={full} data-asks-less className={`tip ide-chip w-fit flex-none self-center justify-self-start ${compact ? 'text-xs' : ''}`} {...props}>
+    <Tipped text={full} nested={nested} role="img" aria-label={full} data-asks-less className={`tip ide-chip w-fit flex-none self-center justify-self-start ${compact ? 'text-xs' : ''}`}>
       <span aria-hidden>{t('agent-always-allowed-short')}</span>
-    </span>
+    </Tipped>
   );
 }

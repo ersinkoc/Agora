@@ -3,6 +3,7 @@
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { confinesMoreOnRestart, kindWords, visible } from '../net/view';
+import { Tipped } from './Tip';
 
 const words = (c: AgentTileModel['confinement']) => (c === 'worktree' ? 'agent-confined-worktree' : c === 'worktree-offline' ? 'agent-confined-offline' : undefined);
 
@@ -14,11 +15,10 @@ export function ConfinedChip({ agent, nested }: { agent: Pick<AgentTileModel, 'c
   const note = more ? t('agent-confined-restart', { kind: visible(kindWords(agent.kind ?? '')) }) : '';
   const label = key ? t(key) : t('agent-confined-none');
   const full = note ? `${label}. ${note}` : label;
-  const props = nested ? { title: full } : { tabIndex: 0, 'data-tip': full };
   return (
-    <span role="img" aria-label={full} data-confined={agent.confinement} data-confines-more={more || undefined}
-      className="tip ide-chip w-fit flex-none self-center justify-self-start" {...props}>
+    <Tipped text={full} nested={nested} role="img" aria-label={full} data-confined={agent.confinement} data-confines-more={more || undefined}
+      className="tip ide-chip w-fit flex-none self-center justify-self-start">
       <span aria-hidden>{label}{more ? ' · ' : ''}{more && <span className="text-muted">{t('agent-confined-restart-short')}</span>}</span>
-    </span>
+    </Tipped>
   );
 }

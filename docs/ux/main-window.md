@@ -721,6 +721,12 @@ words in the head's tooltip; under the Fleet console's group a line). Folders th
   if it has not seen that one; until then it says **An account of this machine**). Members and viewers never get which account an agent
   uses. Screens: `screens/agent-account-chip-{dark,light}.png`.
 - **Asks less chip (ADR-0101):** an agent that holds at least one "always" answer shows a quiet **Asks less** chip (neutral chrome) on its tile, pane header and chat controls; the tooltip and accessible name list what it remembers. It never shows beside Acts freely. See `docs/ux/approvals.md`.
+- **A chip's tooltip (t-12188):** a chip whose words are cut short (Runs inside, Account, Model, Shared, Unread, Confined, Asks less,
+  Can't receive mail, Wakes on mail) has its whole meaning as its accessible name and as the same tooltip the acts-without-asking sign
+  draws (`components/Tip.tsx`): on hover, on keyboard focus and on a tap, drawn over the page and kept inside the window, open while the
+  pointer rests on it, closed by Esc, blur, a press elsewhere or a scroll, shown at once with no motion. A chip inside another control (a
+  tile, a button) takes no focus of its own and keeps the browser's tooltip. Checked by `scripts/e2e-chip-tip.mjs` in Chromium and WebKit
+  (screens: `chip-tip-{dark,light,classic,high-contrast}.png` with `AGORA_SCREENSHOTS`).
 - **Unread chip (ADR-0147 Amendment A):** an agent that has Team chat messages waiting unread shows a quiet **2 unread** chip (neutral
   chrome, never the needs-you colour: it waits on the agent, not on you) on its tile and in its pane header; its tooltip and accessible
   name say "2 Team chat messages it has not read yet", and the tile's own name says it too. A count only, never who sent them or what

@@ -67,11 +67,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **On a 320 px phone an agent's name is cut to a few letters** (agent-272, measured with the phone head fix, 2026-12-21): Next and the
   icon buttons keep their 44 px, so at 320 the demo's names get 24–62 px ("codex · teal" 30, "claude-code · sky" 24); at 390 they
   fit. Keeping the name needs a move: Next as a count alone below about 360 px, or the quota button into the menu. None is built.
-- **A chip's `data-tip` is drawn by nothing** (agent-272, found with the phone head fix, 2026-12-21): RunsInside, AllowAlways,
-  AccountChip, ModelChip and UnreadChip set `tabIndex 0` and `data-tip` when not nested, but only `.rail__btn::after` draws a
-  `data-tip`, so a sighted person never sees the explanation (a screen reader reads it as the chip's name). Needs a shared tip (the
-  `.tip-bubble` NoAskBadge already draws, on focus, hover and tap). On the phone's agent screen the Runs-inside chip is its icon alone
-  since the fix; its words show in the Agents list row.
+- **Esc closes a chip's tooltip and the dialog under it at once** (t-12188, agent-249's S2, 2026-12-21): the kit tooltip
+  (`components/Tip.tsx`) closes on Esc from a capture listener but lets the key through, so with a chip focused inside a dialog or the
+  phone's sheet one Esc closes both (true of the acts-without-asking sign alone before, now of every chip). Esc should dismiss the tooltip
+  first and the dialog on the next press; scripts that press Esc once to close an overlay (e2e-reachable's closeOverlays) then need a
+  second. Also (S3): a chip held open by keyboard focus and another under the resting pointer show two tooltips, as each chip owns its
+  state; one open tooltip at a time (agent-272: B's hover hides A's, and A's comes back on B's leave while A keeps focus) would need a
+  shared owner. Left alone in the 0.3.91 freeze.
 - **A program that sets only focus reporting loses it after an unclean take-up** (t-12031, agent-249's read, 2026-12-21). The node's
   kept terminal modes count 1004 alone as quiet, as a Windows pseudo console turns it on for every program at its start (counted, no
   Windows terminal was ever quiet and a take-up could write over the file it needs). So a program on Linux or macOS that set focus

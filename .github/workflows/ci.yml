@@ -363,6 +363,9 @@ jobs:
       - name: Board cards move by real pointer drags, refused moves say so, and a narrow board drags onto its tabs (t-5512, t-12166)
         run: node scripts/e2e-board-drag.mjs
         timeout-minutes: 10
+      - name: A chip's whole meaning shows as its tooltip on hover, keyboard focus and a tap, inside the window, in every look (t-12188)
+        run: node scripts/e2e-chip-tip.mjs
+        timeout-minutes: 10
       - name: An image pasted or dropped on an agent's terminal goes to its machine and its path is typed; a Shell takes none (ADR-0199, t-11708)
         run: node scripts/e2e-image-paste.mjs
         timeout-minutes: 10
@@ -474,6 +477,11 @@ jobs:
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 5
+      - name: A chip's tooltip on hover, keyboard focus and a tap, inside the window, under WebKit (t-12188)
+        run: node scripts/e2e-chip-tip.mjs
+        env:
+          E2E_ENGINE: webkit
+        timeout-minutes: 10
       - name: A window narrowed to a phone's width with an agent's chat open draws the phone, with no update loop (t-12201)
         run: node scripts/e2e-phone-switch.mjs
         timeout-minutes: 5

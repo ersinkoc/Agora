@@ -2,6 +2,7 @@ import type { AgentTileModel } from '../model';
 import { t } from '../i18n';
 import { visible } from '../net/view';
 import { Icon } from './Icon';
+import { Tipped } from './Tip';
 
 /** ADR-0094: "Claude Code in Shell" while a person runs an agent by hand in this Shell. Found by the machine from the program in front of the
  * terminal, never from its screen; quiet chrome colours, never a state colour (the state pill says how it is). Its tooltip and accessible
@@ -12,11 +13,10 @@ export function RunsInsideChip({ agent, nested }: { agent: Pick<AgentTileModel, 
   if (!inside) return null;
   const words = t('agent-runs-inside', { name: visible(inside.name) });
   const full = `${words}: ${t('agent-runs-inside-explain')}`;
-  const props = nested ? { title: full } : { tabIndex: 0, 'data-tip': full };
   return (
-    <span role="img" aria-label={full} data-runs-inside className="tip ide-chip w-fit flex-none self-center justify-self-start" {...props}>
+    <Tipped text={full} nested={nested} role="img" aria-label={full} data-runs-inside className="tip ide-chip w-fit flex-none self-center justify-self-start">
       <Icon name="terminal" className="size-3" />
       <span aria-hidden className="truncate">{words}</span>
-    </span>
+    </Tipped>
   );
 }

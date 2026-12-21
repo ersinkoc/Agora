@@ -4,6 +4,7 @@ import { refusalWords } from '../net/share';
 import { visible } from '../net/view';
 import { Icon } from './Icon';
 import { plain } from './boardColumns';
+import { Tipped } from './Tip';
 
 /** A provider's name in the UI's words (`provider-<id>` in the locale files), else its id as the manifest wrote it. */
 export function providerName(id: string): string {
@@ -32,11 +33,10 @@ export function modelWords(agent: Pick<AgentTileModel, 'model' | 'effort' | 'pro
 export function ModelChip({ agent, nested }: { agent: Pick<AgentTileModel, 'model' | 'effort' | 'provider'>; nested?: boolean }) {
   const words = modelWords(agent);
   if (!words) return null;
-  const props = nested ? { title: words.full } : { tabIndex: 0, 'data-tip': words.full };
   return (
-    <span role="img" aria-label={words.full} data-model-chip className="tip ide-chip w-fit max-w-[24ch] flex-none self-center justify-self-start" {...props}>
+    <Tipped text={words.full} nested={nested} role="img" aria-label={words.full} data-model-chip className="tip ide-chip w-fit max-w-[24ch] flex-none self-center justify-self-start">
       <span aria-hidden className="truncate">{words.short}</span>
-    </span>
+    </Tipped>
   );
 }
 
@@ -59,10 +59,9 @@ export function SharedChip({ agent, nested }: { agent: Pick<AgentTileModel, 'sha
     ...(names.length ? [t('agent-shared-chip', { count: names.length })] : []),
     ...(held.length ? [t('agent-not-given-chip', { count: held.length })] : []),
   ].join(' · ');
-  const props = nested ? { title: full } : { tabIndex: 0, 'data-tip': full };
   return (
-    <span role="img" aria-label={full} data-shared-chip className="tip ide-chip w-fit flex-none items-center gap-1 self-center" {...props}>
+    <Tipped text={full} nested={nested} role="img" aria-label={full} data-shared-chip className="tip ide-chip w-fit flex-none items-center gap-1 self-center">
       <Icon name="puzzle" className="size-3.5" /><span aria-hidden>{short}</span>
-    </span>
+    </Tipped>
   );
 }

@@ -4,6 +4,7 @@
 // `nested`: inside a button (the agent's tile), so not a stop of its own; its meaning is its title there.
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
+import { Tipped } from './Tip';
 
 /** Whether the chip shows for `agent`. */
 export function showsNoMail(agent: Pick<AgentTileModel, 'meshReach' | 'closed'>): boolean {
@@ -18,11 +19,10 @@ export function noMailWhy(agent: Pick<AgentTileModel, 'meshReach'>): string {
 export function NoMailChip({ agent, nested }: { agent: Pick<AgentTileModel, 'meshReach' | 'closed'>; nested?: boolean }) {
   if (!showsNoMail(agent)) return null;
   const why = noMailWhy(agent);
-  const props = nested ? { title: why } : { tabIndex: 0, 'data-tip': why };
   return (
-    <span role="img" aria-label={`${t('agent-no-mail')}. ${why}`} data-no-mail="" className="tip ide-chip w-fit flex-none self-center justify-self-start" {...props}>
+    <Tipped text={`${t('agent-no-mail')}. ${why}`} nested={nested} role="img" aria-label={`${t('agent-no-mail')}. ${why}`} data-no-mail="" className="tip ide-chip w-fit flex-none self-center justify-self-start">
       <span aria-hidden>{t('agent-no-mail')}</span>
-    </span>
+    </Tipped>
   );
 }
 
@@ -36,11 +36,10 @@ export function showsWakesOnMail(agent: Pick<AgentTileModel, 'meshReach' | 'clos
 export function WakesOnMailChip({ agent, nested }: { agent: Pick<AgentTileModel, 'meshReach' | 'closed'>; nested?: boolean }) {
   if (!showsWakesOnMail(agent)) return null;
   const why = t('agent-wakes-on-mail-explain');
-  const props = nested ? { title: why } : { tabIndex: 0, 'data-tip': why };
   return (
-    <span role="img" aria-label={`${t('agent-wakes-on-mail')}. ${why}`} data-wakes-on-mail="" className="tip ide-chip w-fit flex-none self-center justify-self-start" {...props}>
+    <Tipped text={`${t('agent-wakes-on-mail')}. ${why}`} nested={nested} role="img" aria-label={`${t('agent-wakes-on-mail')}. ${why}`} data-wakes-on-mail="" className="tip ide-chip w-fit flex-none self-center justify-self-start">
       <span aria-hidden>{t('agent-wakes-on-mail')}</span>
-    </span>
+    </Tipped>
   );
 }
 

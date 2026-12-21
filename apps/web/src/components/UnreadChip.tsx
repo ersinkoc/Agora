@@ -6,6 +6,7 @@
 // (t-2314).
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
+import { Tipped } from './Tip';
 
 /** Whether the chip shows for `agent`. */
 export function showsUnread(agent: Pick<AgentTileModel, 'unreadMessages' | 'closed'>): boolean {
@@ -54,16 +55,15 @@ export function UnreadChip({ agent, nested, onOpen }: { agent: Pick<AgentTileMod
   if (onOpen && !nested) {
     const tip = `${full}. ${t('agent-unread-open')}`;
     return (
-      <button type="button" aria-label={tip} data-tip={tip} data-unread={count} onClick={onOpen}
+      <Tipped as="button" text={tip} type="button" aria-label={tip} data-unread={count} onClick={onOpen}
         className="tip ide-chip w-fit flex-none self-center justify-self-start hover:text-ink">
         <span aria-hidden>{label}</span>
-      </button>
+      </Tipped>
     );
   }
-  const props = nested ? { title: full } : { tabIndex: 0, 'data-tip': full };
   return (
-    <span role="img" aria-label={full} data-unread={count} className="tip ide-chip w-fit flex-none self-center justify-self-start" {...props}>
+    <Tipped text={full} nested={nested} role="img" aria-label={full} data-unread={count} className="tip ide-chip w-fit flex-none self-center justify-self-start">
       <span aria-hidden>{label}</span>
-    </span>
+    </Tipped>
   );
 }

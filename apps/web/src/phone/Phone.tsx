@@ -126,7 +126,7 @@ function PhoneShell({ top, bottom, dock, children, label }: { top: ReactNode; bo
   const { height, top: offset } = useVisibleHeight();
   return (
     <div className="phone" style={height ? { height, top: offset } : undefined}>
-      <WindowHeader className="phone__top" {...topDrag()}>{top}</WindowHeader>
+      <WindowHeader className="phone__top" data-tip-below="" {...topDrag()}>{top}</WindowHeader>
       <main className="phone__main" aria-label={label}><PublicReach variant="row" />
         {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}
         {SAFE && <div className="border-b border-line bg-surface-1 px-3 py-1.5 text-xs text-muted"><SafeModeNote bar /></div>}
