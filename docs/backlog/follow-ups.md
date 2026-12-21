@@ -8,6 +8,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **ADR-0200's real-version checks, before its layer 1** (t-12267). With a real Claude Code and Codex, as ADR-0118 decision 9's checks
+  were run: (1) while a `PermissionRequest` hook waits, does Claude Code's dialog show and does a keypress win; does an empty print or a
+  timeout leave the dialog to decide (if the dialog is hidden, layer 1 becomes y/n keys under a typing grant, Question 5); (2)
+  `AskUserQuestion` answered by `PreToolUse` `allow` + `updatedInput.answers` (field names, multi-select, free text); (3)
+  `ExitPlanMode`'s plan field and whether a `deny` reason reaches the model; (4) the `permission_suggestions` / `updatedPermissions`
+  entry shapes; (5) Codex's `PermissionRequestDecision`, MCP tool approvals, and the hook-review cost of a changed command.
+- **ADR-0168's context says a terminal agent's approvals already show as request cards** (`docs/adr/0168-…:30`); they do not: Needs you
+  shows such an agent only as a row that opens it (`HomeQueue.tsx:98-101`, found by t-12267). Correct the line (an Accepted ADR: a
+  one-line note pointing at ADR-0200) when ADR-0200's layer 1 lands.
 - **An update loop once in `e2e-language-choice`** (blackview, `eb77f0571`, Chromium, found by t-12169's sweep; card t-12196). One run
   logged React error #185 (maximum update depth) as a page error during its language changes; the rerun passed. Not reproduced yet:
   loop the script (or run it under a CPU throttle) and find the looping component in a non-minified build.
