@@ -72,11 +72,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   second. Also (S3): a chip held open by keyboard focus and another under the resting pointer show two tooltips, as each chip owns its
   state; one open tooltip at a time (agent-272: B's hover hides A's, and A's comes back on B's leave while A keeps focus) would need a
   shared owner. Left alone in the 0.3.91 freeze.
-- **A program that sets only focus reporting loses it after an unclean take-up** (t-12031, agent-249's read, 2026-12-21). The node's
-  kept terminal modes count 1004 alone as quiet, as a Windows pseudo console turns it on for every program at its start (counted, no
-  Windows terminal was ever quiet and a take-up could write over the file it needs). So a program on Linux or macOS that set focus
-  reporting and nothing else (no alternate screen, mouse, bracketed paste or cursor keys) has no file, and after a killed node gets focus
-  events again only once it asks again. With any other mode it is kept and replayed. Harmless (a missed focus event), so not built.
+- **On Windows a program that sets only focus reporting loses it after an unclean take-up** (t-12031, agent-249's read; Linux and
+  macOS fixed by t-12310). A Windows pseudo console turns 1004 on for every program at its start, so there 1004 alone still counts as
+  quiet (counted, no Windows terminal would be quiet and a take-up could write over the file it needs). Telling a program's own 1004
+  from the pseudo console's needs to know what ConPTY does with a program's `?1004h`: passes it on, or keeps it itself (agent-134 is
+  capturing it on WHITE). If ConPTY keeps it, there is nothing to tell apart and the row goes. Harmless (a missed focus event).
 - **The node's port notice tells listeners apart by process and port, not by socket** (t-12092, agent-62, 2026-12-20). A port is
   suggested once it still listens at the node's next look, held by the same process, so a test's short-lived servers are neither
   connected to nor suggested. `agora_platform::Listener` has no socket identity (Linux knows the inode inside the scan; Windows the

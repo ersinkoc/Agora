@@ -2782,6 +2782,63 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-12310: a program that set only focus reporting keeps it for a take-up where the PTY does not turn it on itself (Linux,
+    /// macOS), and its file goes when it turns it off; where a pseudo console turns it on for every program (Windows) 1004 alone stays
+    /// quiet, so it never writes a file over one a take-up needs.
+    #[test]
+    fn the_tick_keeps_focus_reporting_alone_where_the_program_set_it() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("modes-focus");
+        let data = root.join("data");
+        sup.set_account_ledger(data.clone());
+        let launch = serde_json::to_string(&[fake_agent_bin::path()]).unwrap();
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"modes\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n"
+            ))
+            .unwrap(),
+        );
+        let id = sup
+            .start(&req(&repo, &root, "modes", "m"), Instant::now())
+            .unwrap();
+        let pid = held_with(&mut sup, &id, b"\x1b[?1004h");
+        let run = process_run_id(pid, true).unwrap();
+        let focus = crate::terminal_modes::Kept {
+            alternate_scroll: true,
+            focus: true,
+            ..Default::default()
+        };
+        let t0 = Instant::now();
+        sup.keep_terminal_modes(t0);
+        if agora_platform::PTY_SETS_FOCUS_REPORTING {
+            assert_eq!(
+                crate::terminal_modes::read(&data, id.as_str(), &run),
+                None,
+                "the pseudo console's own 1004 writes no file"
+            );
+        } else {
+            assert_eq!(
+                crate::terminal_modes::read(&data, id.as_str(), &run),
+                Some(focus),
+                "the program's own 1004 is kept"
+            );
+            assert_eq!(sup.kept_for_take_up(&id, pid, false), Some(focus));
+            assert!(focus.preamble().contains("\x1b[?1004h"), "and replayed");
+            // The program turns it off: its file goes.
+            let term = sup.agents.get(&id).unwrap().terminal.as_ref().unwrap();
+            term.feed_for_test(b"\x1b[?1004l");
+            sup.keep_terminal_modes(t0 + Duration::from_secs(2));
+            assert_eq!(
+                crate::terminal_modes::read(&data, id.as_str(), &run),
+                None,
+                "turned off before the kill"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_verified_switch_keeps_the_old_id_when_the_report_or_owner_does_not_match() {

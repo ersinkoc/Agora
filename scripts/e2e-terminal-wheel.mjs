@@ -13,6 +13,8 @@
 //       supervisor starting it again (the holder keeps the program and hands over nothing), and a clean restart after that; and
 //       after each of those, what the program prints next shows in the window (t-12083: a clean restart told the window the program
 //       had ended, and it kept its last screen with nothing new);
+//   W6  a program on that machine that asked only for focus reports (1004) still gets one when the window loses and regains the
+//       keyboard, with the window open and after 1.2 MiB of output and that node killed (t-12310: only its kept modes say so);
 //   and no event ever sends more reports or arrows than the terminal has rows.
 //
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run build)
@@ -248,23 +250,23 @@ try {
     };
     const w5 = [];
     const live = [];
+    const clean = async () => {
+      execFileSync(bin, ['down'], { env: farEnv, stdio: 'ignore', timeout: 60000 });
+      await up();
+      await open();
+    };
+    const kill = async () => {
+      const pid = Number(readFileSync(version, 'utf8').trim().split(/\s+/)[1]);
+      process.kill(pid, 'SIGKILL');
+      // The node ended uncleanly, so it handed nothing over; its supervisor would wait 30 s to start it again, so it is ended and a
+      // fresh one started at once (the holder keeps the program either way).
+      await sleep(1000);
+      execFileSync(bin, ['down'], { env: farEnv, stdio: 'ignore', timeout: 60000 });
+      await up();
+      await open();
+    };
     for (const [label, args] of [['alternate screen', '--alt --modes 1000,1002,1006'], ['main screen', '--modes 1000,1002,1006']]) {
       const p = await probe(args);
-      const clean = async () => {
-        execFileSync(bin, ['down'], { env: farEnv, stdio: 'ignore', timeout: 60000 });
-        await up();
-        await open();
-      };
-      const kill = async () => {
-        const pid = Number(readFileSync(version, 'utf8').trim().split(/\s+/)[1]);
-        process.kill(pid, 'SIGKILL');
-        // The node ended uncleanly, so it handed nothing over; its supervisor would wait 30 s to start it again, so it is ended and a
-        // fresh one started at once (the holder keeps the program either way).
-        await sleep(1000);
-        execFileSync(bin, ['down'], { env: farEnv, stdio: 'ignore', timeout: 60000 });
-        await up();
-        await open();
-      };
       // In agent-249's order: each restart takes up the terminal the one before handed over. The holder's replay of the screen is
       // bounded (1 MiB, ADR-0183), so a program that printed more since it set its modes (WrongStack ran for hours before blackview's
       // node restarted for 0.3.89) leans on the live modes; a node that was killed hands over nothing.
@@ -292,7 +294,31 @@ try {
       }
       await p.quit();
     }
+    // W6 (t-12310): focus reports alone. 1.2 MiB of output first, past the holder's replay, so after the kill only the node's kept modes
+    // can say the program asked for them.
+    const w6 = [];
+    {
+      const p = await probe('--modes 1004');
+      const away = async () => (await p.measure(async () => {
+        await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+        await sleep(300);
+        await page.focus('.xterm-helper-textarea');
+        await sleep(300);
+      })).bytes;
+      for (const [how, step] of [['with the window open', async () => {}], ['after 1.2 MiB of output and the far node killed', async () => { await p.flood(1200); await kill(); }]]) {
+        await step();
+        // Only a note when the screen stays blank (as in W5): the focus reports are the check, and `away` fails on its own without them.
+        const shown = await until(`the terminal to show the probe ${how}`, async () => /PROBE READY|x{40}/.test(await visible(page)), 15000).catch(() => false);
+        if (!shown) console.log(`note W6 ${how}: the terminal shows none of the probe's rows`);
+        const got = await away();
+        const ok = got === '\x1b[O\x1b[I';
+        w6.push(ok);
+        console.log(`${ok ? 'ok  ' : 'FAIL'} W6 far machine, focus reports only, ${how}: ${ok ? 'the program is told the keyboard left and came back' : `got ${JSON.stringify(got)}, not ESC[O ESC[I`}`);
+      }
+      await p.quit();
+    }
     assert.ok(w5.every(Boolean), `W5: ${w5.filter((x) => !x).length} of ${w5.length} far-machine steps lost the wheel (FAIL lines above)`);
+    assert.ok(w6.every(Boolean), `W6: ${w6.filter((x) => !x).length} of ${w6.length} far-machine steps lost focus reports (FAIL lines above)`);
     assert.ok(live.every(Boolean), `W5: after ${live.filter((x) => !x).length} of ${live.length} far-machine steps the window stopped following the program (FAIL lines above)`);
   }
   console.log(`PASS: in ${engine}, a trackpad swipe reaches a program with the mouse on as one report per row it covers, and the alternate screen still gets arrows.`);

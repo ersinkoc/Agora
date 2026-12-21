@@ -59,16 +59,24 @@ impl Kept {
         }
     }
 
-    /// Whether a program that sets none of these needs no file at all: the alternate screen, a mouse, bracketed paste or application
-    /// cursor keys. (1007 alone is the emulator's own default and says nothing; 1004 alone neither, as a Windows pseudo console turns
-    /// focus reporting on for every program at its start: counted, no held terminal there would ever be quiet, and a take-up's
-    /// emulator that saw only that would write over the file it needs (t-12031, WHITE). Kept with the others, it is replayed.)
+    /// Whether a program that sets none of these needs no file at all: the alternate screen, a mouse, bracketed paste, application
+    /// cursor keys, or focus reporting where the PTY does not turn it on itself. (1007 alone is the emulator's own default and says
+    /// nothing.)
     pub fn is_quiet(&self) -> bool {
+        self.is_quiet_where(agora_platform::PTY_SETS_FOCUS_REPORTING)
+    }
+
+    /// [`Self::is_quiet`] where the PTY does (`pty_sets_focus`) or does not turn focus reporting on for every program. Where it does
+    /// (a Windows pseudo console, t-12031, WHITE), 1004 alone says nothing: counted, no held terminal there would ever be quiet, and a
+    /// take-up's emulator that saw only that would write over the file it needs; kept with the others, it is replayed. Elsewhere it is
+    /// the program's own and is kept alone too, so a program that asked only for focus events gets them after a take-up (t-12310).
+    fn is_quiet_where(&self, pty_sets_focus: bool) -> bool {
         !(self.alt_screen
             || self.mouse != 0
             || self.encoding != 0
             || self.paste
-            || self.cursor_keys)
+            || self.cursor_keys
+            || (self.focus && !pty_sets_focus))
     }
 
     /// The bytes that put a blank emulator in these modes, from a fixed table: the alternate screen first (it saves the cursor and
@@ -251,17 +259,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Focus reporting alone is quiet (a Windows pseudo console sets it for every program); with another mode it is kept and replayed.
+    /// Focus reporting alone is quiet where the PTY turns it on for every program (a Windows pseudo console) and kept elsewhere, where
+    /// it is the program's own (t-12310); with another mode it is kept and replayed everywhere.
     #[test]
-    fn focus_alone_is_quiet() {
+    fn focus_alone_is_kept_unless_the_pty_sets_it() {
         let focus = Kept {
             focus: true,
             ..Default::default()
         };
-        assert!(focus.is_quiet());
-        assert!(Kept::default().is_quiet());
+        assert!(!focus.is_quiet_where(false), "the program's own 1004");
+        assert!(focus.is_quiet_where(true), "the pseudo console's 1004");
+        assert_eq!(focus.is_quiet(), agora_platform::PTY_SETS_FOCUS_REPORTING);
+        assert!(focus.preamble().contains("\x1b[?1004h"));
+        for pty_sets_focus in [false, true] {
+            assert!(Kept::default().is_quiet_where(pty_sets_focus));
+            let with_mouse = Kept { mouse: 2, ..focus };
+            assert!(!with_mouse.is_quiet_where(pty_sets_focus));
+        }
         let with_mouse = Kept { mouse: 2, ..focus };
-        assert!(!with_mouse.is_quiet());
         assert!(with_mouse.preamble().contains("\x1b[?1004h"));
     }
 

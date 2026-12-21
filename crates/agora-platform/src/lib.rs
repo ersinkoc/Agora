@@ -85,6 +85,11 @@ pub const LOCAL_SOCKETS_SUPPORTED: bool = cfg!(any(unix, windows));
 /// True where [`spawn`] can start a PTY.
 pub const PTY_SUPPORTED: bool = cfg!(any(unix, windows));
 
+/// True where the PTY itself turns focus reporting (DECSET 1004) on for every program at its start: a Windows pseudo console says
+/// `ESC[?1004h` before the program writes anything. Elsewhere nothing stands between the program and the node, so a 1004 the node
+/// sees is the program's own (t-12310).
+pub const PTY_SETS_FOCUS_REPORTING: bool = cfg!(windows);
+
 /// True where [`confine_command`] can confine a plain process (not a PTY): Linux (Landlock) and macOS (Seatbelt), when
 /// [`sandbox_supported`] also holds. Windows confines PTY processes only (its restricted token is given at process creation, which
 /// `std::process::Command` cannot do), so adapter and ACP agents are refused there before they start (#897).

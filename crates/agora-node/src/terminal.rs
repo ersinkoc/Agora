@@ -1199,6 +1199,12 @@ impl TerminalHandle {
         crate::terminal_modes::Kept::of(&self.inner.lock().term.modes())
     }
 
+    /// Bytes for the emulator as if the program wrote them (the supervisor's tests of what the tick reads).
+    #[cfg(test)]
+    pub(crate) fn feed_for_test(&self, bytes: &[u8]) {
+        bump(&self.inner, |s| s.term.feed(bytes));
+    }
+
     pub(crate) fn vt_size(&self) -> Size {
         self.inner.lock().term.size()
     }

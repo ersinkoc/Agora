@@ -38,8 +38,9 @@ the next node's emulator: the wheel then scrolls the window's own history instea
   it on). A program's bytes are never kept or replayed through it, and a program can set these modes itself, so it is no new
   capability. What the program changed in the last second before the kill is in the holder's bytes, which come after, unless the holder's
   ring wrapped past it (more output than the ring holds in that second). A program that turned only 1007 off is not kept (a shell at
-  its prompt leaves no file), nor one that set only 1004: a Windows pseudo console turns focus reporting on for every program at its
-  start, so counted alone no held terminal there would be quiet, and a take-up's emulator that saw only that would write over the file
-  it needs. With another mode it is kept and replayed.
+  its prompt leaves no file), nor, on Windows, one that set only 1004: a Windows pseudo console turns focus reporting on for every
+  program at its start, so counted alone no held terminal there would be quiet, and a take-up's emulator that saw only that would write
+  over the file it needs. With another mode it is kept and replayed. On Linux and macOS nothing stands between the program and the node,
+  so a 1004 the node sees is the program's own and is kept alone too (t-12310).
 - **A snapshot that did arrive wins**: the file is not fed on top of it.
 - **Measured** (debug build, Apple M-series): `modes()` plus the closed set 65 ns; 50 terminals' files at once 5.3 ms.
