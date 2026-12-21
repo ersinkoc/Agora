@@ -411,9 +411,9 @@ Answered 2026-12-21: yes to all six, as recommended.
 
 ## Consequences
 
-- A terminal agent's permission, question or plan is answered from Home, the side panel, the attention dialog or the phone, with the
-  same card and signature as an ACP request. The terminal stays the fallback, and nothing is ever typed for the person (unless
-  Question 5 says otherwise).
+- A Claude Code agent's permission, question or plan is answered from Home, the side panel, the attention dialog or the phone, with
+  the same card and signature as an ACP request. The terminal stays the fallback, and nothing is ever typed for the person.
+- Codex's questions are not answered from the window by this record: see Amendment A, item 2.
 - Screen-only questions are named and shown, and answered at the terminal.
 - The node gains one request line, one subcommand and a bounded blocking hook. The window gains a feedback field and question and plan
   layouts. Locales gain the new card strings.
@@ -491,3 +491,39 @@ Claude Code 2.1.353 and Codex 0.179.0, Linux.
   is not yet checked on a real version.
 - The deny reason reached both models, but Claude Code's model doubted its source when the wording did not read as the person's. The
   card's feedback goes back as the person's own words, prefixed by the node with one fixed line naming the person.
+
+## Amendment A: what the checks change (t-12280, agent-249's read of the build notes)
+
+These narrow the decision above; they widen nothing. Items 1(b) and 2 wait for the maintainer.
+
+1. **Allow always lasts longer than a session in Claude Code.** The suggestion's `destination` is `localSettings`: allowing it
+   wrote the project's `.claude/settings.local.json`, which outlives the run, the agent and the node's policy.
+   - (a) **The node does not copy `destination` from the stored entry.** It writes the entry itself, with
+     `destination: "session"`, and the card says "for this session". The signed rule text and its hash cover exactly what the node
+     writes.
+   - The session shape is documented but not yet checked on a real version. The first build step checks it. Until it holds, layer 1
+     offers no Allow always at all.
+   - (b) **A lasting rule needs a separate decision.** It would be written to the person's project and outlive the agent. If the
+     maintainer ever wants it, it is a separate, louder answer with its own words on the card.
+   - (c) **The card shows the rule the node will write.** That is the suggestion's `ruleContent`, which was the exact command
+     (`python3 -c "open('b1.txt','w')"`). The dialog's own row reads "don't ask again for: python3 *". The node writes the
+     suggestion's `ruleContent` as given and never a wider one, and the card never repeats the dialog's wording.
+2. **Layer 1 is for Claude Code only.**
+   - Codex shows no dialog while its hook waits, so a Codex hook must not wait at all, and no Codex answer path is promised here.
+   - For Codex permissions the choice is the maintainer's: E (show the question and open the terminal) or A limited to y/n
+     dialogs under a typing grant (Question 5's limits).
+   - Until then, Codex's hook prints nothing at once, as today.
+3. **Scope.** Claude Code 2.1.353 starts in auto mode, where its own classifier approves and no `PermissionRequest` fires. Layer 1
+   therefore fires only in modes that ask: `default`, plan approval, and what auto mode escalates to the person. This changes how
+   often the card appears, not its safety.
+4. **Observed shapes**, which make "Allow always" (a) concrete:
+
+   | `type` | Fields seen | Node |
+   |---|---|---|
+   | `addRules` | `rules[{toolName, ruleContent}]`, `behavior: "allow"`, `destination: "localSettings"` | accepted for the same tool only, written with `destination: "session"` |
+   | `addDirectories` | `directories[]`, `destination: "session"` | refused: not offered |
+   | `setMode` | `mode: "acceptEdits"`, `destination: "session"` | refused: not offered |
+
+   `touch` and `mkdir` came with no `addRules`, so their card has no Allow always. The window shows none at all, not a disabled one.
+5. **A terminal keypress wins.** It ends the hook, so a late answer cannot reach Claude Code in that case. The node's print-time
+   check ("Races") stays as the second line of defence.
