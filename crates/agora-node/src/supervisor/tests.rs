@@ -3824,6 +3824,104 @@ state = "idle"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-12146: a run's kept job recipe goes at the run's real end, a stop or its process's own end seen by a tick, and only that run's:
+    /// the file is named by the agent, so the recipe a restart's launch keeps for the next run stays, even when the old run's end is
+    /// told after it. A node that stops removes none (the runs of the agents it lets go go on in the holder).
+    #[test]
+    fn a_runs_kept_recipe_goes_at_its_real_end_only() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("jobs-kept-end");
+        let data = root.join("node-data");
+        std::fs::create_dir_all(&data).unwrap();
+        sup.jobs_data = Some(data.clone());
+        // A fake agent that stays, and one that ends at once (`--write-args` with no file), so it is restarted.
+        for (kind, arg) in [("stays", "--linger"), ("quits", "--write-args")] {
+            let launch = serde_json::to_string(&[
+                crate::supervisor::fake_agent_bin::path(),
+                arg.to_string(),
+            ])
+            .unwrap();
+            sup.register(
+                agora_adapters::Manifest::parse(&format!(
+                    "kind = \"{kind}\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n"
+                ))
+                .unwrap(),
+            );
+        }
+        let kept_run = |sup: &Supervisor, id: &AgentId| {
+            let run = sup.agents.get(id).and_then(|e| e.run_id).unwrap();
+            crate::jobs::env::kept(&data, id.as_str(), &run, &[]).map(|r| r.is_some())
+        };
+        let file = |id: &AgentId| data.join("jobs").join("env").join(id.as_str());
+        // A stop.
+        let stopped = sup
+            .start(&req(&repo, &root, "stays", "s"), Instant::now())
+            .unwrap();
+        assert_eq!(
+            kept_run(&sup, &stopped),
+            Ok(true),
+            "a launch keeps its run's recipe"
+        );
+        sup.stop(&stopped).unwrap();
+        assert!(!file(&stopped).exists(), "a stop is its run's end");
+        // Its process's own end, then the restart's new run.
+        let quits = sup
+            .start(&req(&repo, &root, "quits", "q"), Instant::now())
+            .unwrap();
+        let first = sup.agents.get(&quits).and_then(|e| e.run_id).unwrap();
+        let mut seen = Vec::new();
+        let until = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < until && sup.agents.get(&quits).and_then(|e| e.run_id) == Some(first)
+        {
+            let events = sup.tick(Instant::now());
+            if events
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::Exited { .. }))
+            {
+                assert!(
+                    !file(&quits).exists(),
+                    "its process's own end is its run's end"
+                );
+            }
+            seen.extend(events);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            seen.iter()
+                .any(|e| matches!(e, SupervisorEvent::Exited { .. })),
+            "{seen:?}"
+        );
+        assert_eq!(
+            kept_run(&sup, &quits),
+            Ok(true),
+            "the restart's run keeps its own: {seen:?}"
+        );
+        // The old run's end told after the new run's launch takes nothing of the new run's.
+        sup.job_env
+            .lock()
+            .unwrap()
+            .ended(&quits, &first, Some(&data));
+        assert_eq!(
+            kept_run(&sup, &quits),
+            Ok(true),
+            "a late end of an earlier run"
+        );
+        assert!(sup.job_env(&quits).is_some());
+        sup.stop(&quits).unwrap();
+        // A node that stops.
+        let held = sup
+            .start(&req(&repo, &root, "stays", "h"), Instant::now())
+            .unwrap();
+        sup.shutdown();
+        assert!(
+            file(&held).exists(),
+            "a node's stop is no run's end: the next node takes it up"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// ADR-0197 (t-11275, agent-249's M2-M4): every way an adapter agent is launched (a start in a checkout, a start in a selected
     /// folder, a restart, a resume) gives the run it starts how its jobs get their environment, and only that run: one told without a
     /// launch (as one taken up after a node restart) has none. The jobs' variables are the adapter's own clean environment (its exact

@@ -2096,6 +2096,19 @@ impl Supervisor {
         }
     }
 
+    /// t-12146: `id`'s run really ended, by a stop or by its process's own end: its job recipe goes, the kept file included
+    /// ([`JobEnvs::ended`]). Never called while a node lets its held agents go (their runs go on in the holder).
+    /// The run that ends is the agent's current one, read here: the file is named by the agent, so only that run's goes.
+    pub(super) fn end_job_env(&self, id: &AgentId) {
+        let Some(run) = self.run_of(id) else {
+            return;
+        };
+        self.job_env
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ended(id, &run, self.jobs_data.as_deref());
+    }
+
     pub(super) fn publish_run(&self, id: &AgentId) {
         if let Some(e) = self.agents.get(id).filter(|e| e.terminal.is_some()) {
             self.notify_run(id, &e.agent.project.to_string(), e.run_id);

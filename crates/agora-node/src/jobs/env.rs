@@ -267,10 +267,25 @@ pub fn forget_kept(data: &Path, agent: &str) {
     }
 }
 
+/// t-12146: at the real end of `agent`'s run `run` (a stop, its process's own end), removes its kept recipe if it is that run's: the
+/// file is named by the agent, so one a later run of it wrote (a restart's launch) stays. One look first, so an agent with none (jobs
+/// off at its launch) makes no folder and opens nothing; a file this node did not write goes, as at a take-up.
+pub fn forget_kept_of(data: &Path, agent: &str, run: &[u8; 16]) {
+    if !super::run::agent_name_ok(agent)
+        || std::fs::symlink_metadata(data.join("jobs").join("env").join(agent)).is_err()
+    {
+        return;
+    }
+    match kept(data, agent, run, &[]) {
+        Ok(None) | Err(KeptRefused::OtherRun) => {}
+        Ok(Some(_)) | Err(KeptRefused::File | KeptRefused::Content) => forget_kept(data, agent),
+    }
+}
+
 /// At a node's start, once it has taken up the runs the holder kept: every kept file but those of `keep` (the runs it took up with
-/// their recipe) goes, a temporary one a crash left included. So at a start the folder holds no more than the agents running; an agent
-/// that ends while the node runs leaves its file (at most 64 KiB) until the next start, since a run's end and a node letting its held
-/// agents go look alike where the run is told (a follow-ups row).
+/// their recipe) goes, a temporary one a crash left included. So at a start the folder holds no more than the agents running. While the
+/// node runs, a run's real end (a stop, its process's own end) removes its file ([`forget_kept_of`]); a node that stops removes
+/// none, since the runs of the agents it lets go go on in the holder.
 pub fn sweep_kept(data: &Path, keep: &[String]) {
     let Ok(folder) = super::run::kept_folder(data) else {
         return;

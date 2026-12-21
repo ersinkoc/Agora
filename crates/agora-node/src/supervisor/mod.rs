@@ -1693,6 +1693,18 @@ impl JobEnvs {
         }
     }
 
+    /// t-12146: `id`'s run `run` really ended (a stop, its process's own end; never a node letting its held agents go, which
+    /// [`Self::told`] sees alike): its recipe goes from memory and, while jobs are on (`store`), from the node's data; a later run's
+    /// recipe stays in both.
+    pub(super) fn ended(&mut self, id: &AgentId, run: &[u8; 16], store: Option<&std::path::Path>) {
+        if self.bound.get(id).is_some_and(|(r, _)| r == run) {
+            self.bound.remove(id);
+        }
+        if let Some(data) = store {
+            crate::jobs::env::forget_kept_of(data, id.as_str(), run);
+        }
+    }
+
     /// The agents whose run has a recipe now.
     pub(super) fn bound_agents(&self) -> Vec<String> {
         self.bound.keys().map(|a| a.as_str().to_string()).collect()

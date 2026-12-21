@@ -362,6 +362,10 @@ impl Supervisor {
             }
         }
         for id in ended {
+            // t-12146: an adapter refused while the node runs ends its run for good; while it lets go, the start's sweep decides.
+            if !letting_go {
+                self.end_job_env(&id);
+            }
             self.notify_run(&id, "", None);
         }
         // P2-16: a held prompt goes once its settle has passed, after this tick's reports were judged; one whose agent was refused, stopped

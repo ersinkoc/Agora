@@ -528,9 +528,11 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   next node, taking up the same run the holder kept (a held run's id is its process's birth, ADR-0109, the same at the launch and at the
   take-up), reads it back for that very run only, as untrusted input: at most 64 KiB, version 1, its own run, names without `=` or NUL and
   values without NUL, at most 512 of each, and the node's current login names for the kind always added to what it takes out. Anything else
-  is removed and logged. A run's end drops its recipe from memory only (a node that stops lets its held agents go), and once a node has
-  taken up what the holder kept it sweeps every other kept recipe, so at a start the folder holds no more than the agents running (an agent
-  that ends while the node runs leaves its file until the next start: a follow-ups row). An agent started while jobs were off, or by an
+  is removed and logged. A run's real end, a stop or its process's own end seen while the node runs, removes its file if the file is that
+  run's (a restart's launch has kept the next run's by then); a node that stops removes none (the runs of the agents it lets go go on in
+  the holder; an adapter refused while it lets go keeps its file for the sweep), and once a node has taken up what the holder kept it sweeps every
+  other kept recipe, so the folder holds no more than the agents running, and at most the agents of a node that stopped, until the next
+  node takes them up. An agent started while jobs were off, or by an
   older node, is still refused `agent_restart_needed` until it is started again. A job of a taken-up run is confined as the session ledger
   says that very run was launched (its `confinement`, for the same run id, a level this node knows), by the same rule as a flow check:
   refused unless that level is the node's now; the recipe file never says anything about it. Flow checks of such a run stay refused

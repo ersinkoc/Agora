@@ -641,10 +641,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   launch level for it, so `flow_check_confinement` refuses its checks. Its jobs now take that level from the session ledger (the entry's
   `confinement` for the same run, `Supervisor::job_check_confinement`); flow checks could do the same, but decision 4 lists a taken-up run
   as refused on purpose, so enabling them is an ADR change for the maintainer.
-- **A kept job recipe outlives its ended agent until the next start** (ADR-0197, owner: gmktec agent-42). `told(None)` drops a run's recipe
-  from memory only, since a run's end and a node letting its held agents go look alike there; the start's sweep removes the files of agents
-  not taken up. A node that runs long and churns agents holds one file (at most 64 KiB) per ended agent until it restarts. The supervisor
-  knows a real end (an exit, a stop, a forget): deleting the file there, or a count bound on the folder, would make it explicit.
 
 ## Windows (**win**)
 

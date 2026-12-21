@@ -806,6 +806,13 @@ impl Supervisor {
             super::kept::drop_away(gone);
         }
         for event in &events {
+            // t-12146: a process seen ended by itself ends its run for good (a restart's launch keeps its own run's recipe). Not while
+            // the node stops: its held agents' runs go on in the holder.
+            if let SupervisorEvent::Exited { agent, .. } = event {
+                if !self.shut_down && !crate::stop_or_shutdown() {
+                    self.end_job_env(agent);
+                }
+            }
             if let SupervisorEvent::Exited { agent, .. }
             | SupervisorEvent::Restarting { agent, .. } = event
             {
@@ -1547,6 +1554,8 @@ impl Supervisor {
         }
         // Counted and marked for each ending taken below (an open ending: see `Self::still_ending`, `Self::shutdown`).
         let (endings, ending_agents) = (Arc::clone(&self.endings), Arc::clone(&self.ending_agents));
+        // t-12146: a stop is a run's real end (a node letting its held agents go never stops them).
+        self.end_job_env(id);
         self.notify_run(id, "", None);
         if let Some(e) = self.adapters.get_mut(id) {
             let mut events = Vec::new();
