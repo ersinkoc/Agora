@@ -70,4 +70,7 @@ done
 sh "$(dirname "$0")/check-manual-twins.sh" | tail -1
 # Names that differ only in letter case break checkouts and the web build on Windows and macOS (t-3144): run on every push from here.
 sh "$(dirname "$0")/check-case.sh" || fail=1
+# Every scripts/e2e-*.mjs is run by a CI step or named, with why, in scripts/e2e-outside-ci.txt (t-12169: three board scripts went red
+# unseen while nothing ran them, t-12166).
+sh "$(dirname "$0")/check-e2e-listed.sh" || fail=1
 exit $fail

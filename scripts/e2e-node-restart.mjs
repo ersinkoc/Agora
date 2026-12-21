@@ -14,11 +14,12 @@ import { spawn, execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkA11y, settleHubRecord } from './browser-harness.mjs';
 import { launch } from './e2e-engine.mjs';
+import { childHome, scratchHomeEnv } from './scratch-home.mjs';
 import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -48,6 +49,17 @@ const listening = (port) => new Promise((ok) => { const s = connect(port, '127.0
 for (const f of [BASE, FAKE, join(WEB, 'index.html')]) if (!existsSync(f)) throw new Error(`missing ${f}: build first`);
 
 const work = mkdtempSync(join(tmpdir(), 'agr-')); // short: Unix socket paths are limited to about 100 bytes
+// t-12169: every process this drill starts copies this one's environment, so it gets a scratch home here, never the person's own
+// (scratch-home.mjs, t-10891): a node there would read the person's agent session files. The browser path below still reads theirs.
+const personHome = homedir();
+// Playwright finds its browsers from the home folder when it loads, after this: keep it on the person's (Windows reads LOCALAPPDATA,
+// which a scratch home does not change).
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH && process.platform !== 'win32') {
+  const cache = process.platform === 'darwin' ? join(personHome, 'Library', 'Caches') : process.env.XDG_CACHE_HOME || join(personHome, '.cache');
+  process.env.PLAYWRIGHT_BROWSERS_PATH = join(cache, 'ms-playwright');
+}
+Object.assign(process.env, scratchHomeEnv(join(work, 'home')));
+if (childHome(process.env) === personHome) throw new Error(`a drill's processes would run in the person's own home (${personHome})`);
 const children = [];
 const homes = [];
 let browser;
@@ -101,7 +113,7 @@ try {
 
   // The window: the owner signed in, this browser's device trusted by the node.
   const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
-  browser = await launch(pw, { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] });
+  browser = await launch(pw, { executablePath: process.env.CHROME ?? `${personHome}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] });
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
   await chooseFrame(context);
   const page = await context.newPage();

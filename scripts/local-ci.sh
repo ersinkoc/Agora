@@ -158,10 +158,14 @@ else
       skip "$name" "WebKit cannot start here (its system libraries are missing; the by-hand CI runs it)"
       continue
     fi
+    # As ci.yml: only the specialist picker runs with its opt-in (without it the script only says SKIP, a green that checked nothing,
+    # t-12169); every other script runs without it.
+    optin=AGORA_E2E_SPECIALISTS=0
+    [ "$script" = scripts/e2e-specialist-picker.mjs ] && optin=AGORA_E2E_SPECIALISTS=1
     # shellcheck disable=SC2086 # the engine flag and its value are two words on purpose
     case "${how:-}" in
-      env) step "$name" env TMPDIR="$e2e_tmp" E2E_ENGINE="$engine" timeout 900 node "$script" ;;
-      *) step "$name" env TMPDIR="$e2e_tmp" timeout 900 node "$script" ${how:+$how $engine} ;;
+      env) step "$name" env TMPDIR="$e2e_tmp" "$optin" E2E_ENGINE="$engine" timeout 900 node "$script" ;;
+      *) step "$name" env TMPDIR="$e2e_tmp" "$optin" timeout 900 node "$script" ${how:+$how $engine} ;;
     esac
   done <"$logs/browser-list"
 fi

@@ -8,6 +8,22 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **An update loop once in `e2e-language-choice`** (blackview, `eb77f0571`, Chromium, found by t-12169's sweep; card t-12196). One run
+  logged React error #185 (maximum update depth) as a page error during its language changes; the rerun passed. Not reproduced yet:
+  loop the script (or run it under a CPU throttle) and find the looping component in a non-minified build.
+- **`e2e-preview-mirror` leaves its hub and node running when it fails early** (blackview, `4c3c1585e`, agent-59, t-12169's sweep).
+  Without the desktop tunnel's `mirror_harness` example built it dies with ENOENT, and its scratch hub and node stay up until stopped by
+  hand. Stop them on every exit path, as browser-harness.mjs's stacks do.
+- **`e2e-terminal-links` timed out once at "spoofing links drawn"** (blackview, `4c3c1585e`, agent-59, t-12169's sweep; card
+  t-12202): after the viewport goes to 760 px, in 1 of 2 runs; every step before it passed. It runs in CI's web-e2e job; find whether the product or the
+  wait is slow there.
+- **The update drills' scratch home is not yet run on Windows or macOS** (t-12169). `e2e-node-restart`, `-node-update` and
+  `-update-everything` now set a scratch HOME (and USERPROFILE, HOMEDRIVE and HOMEPATH on Windows) on their own process and pin
+  PLAYWRIGHT_BROWSERS_PATH to the person's cache on macOS; only Linux ran it (node-restart, 17 checks). WHITE and the Mac: run
+  `node scripts/e2e-node-restart.mjs` once.
+- **`e2e-session-options` finds the fake agent only under the tree's own `target/debug`** (t-12169's sweep): the fake ACP agent's
+  manifest execs `<tree>/target/debug/agora-fake-agent` and ignores AGORA_TEST_BINARY's folder, so a run with another build fails with
+  "not found". CI builds there, so it passes in CI; take the fake agent from beside the binary under test, as the harness does.
 - **WebKit's keyboard traversal in `e2e-card-more`** (mac, 0.3.90, `c5320007f`). Chromium passes the standard CI test.
   Playwright WebKit 2388 on macOS 27.2.1 skips the card's Rename, Actions and More buttons with plain Tab. A scratch run using
   Option+Tab reaches More in four presses and passes the rest of the test, including focus after Escape and axe. If the suite is

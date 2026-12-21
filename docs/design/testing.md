@@ -26,7 +26,11 @@ Each script starts a throw-away hub and node with `agora-fake-agent` only (`scri
 USERPROFILE, HOMEDRIVE and HOMEPATH on Windows: `scripts/scratch-home.mjs`), never the person's, whose `~/.claude` a Windows run once
 showed in its screenshots (t-10891); `startStack` checks it at start, and `scripts/check-scratch-home.mjs` (ci.yml's rust job, all three
 systems) proves the helper does. The browser harness opens the shell on Agents (`scripts/e2e-frame.mjs`). The web job in ci.yml runs the scripts marked CI (CI runs by hand), and `scripts/local-ci.sh` reads
-that list from ci.yml; the others are run by hand when their area changes. "WebKit" in the CI column: ci.yml runs it again
+that list from ci.yml. Its web-e2e job, beside web with the same setup, runs every other script that passes on main (t-12169: three
+board scripts had gone red unseen while no step ran them, t-12166). A script no workflow runs is named in `scripts/e2e-outside-ci.txt`
+with why (a helper module, a drill that needs a second build, or a failure on main with its card); `scripts/check-e2e-listed.sh`, which
+`scripts/check-docs.sh` runs, fails on a script that is neither. Those are run by hand when their area changes. A drill that starts
+nodes itself gives its own process a scratch home first, so the copies of its environment never carry the person's. "WebKit" in the CI column: ci.yml runs it again
 in WebKit (`E2E_ENGINE=webkit`, the desktop app's engine on macOS) (t-4513): 2.9 minutes of the job for these steps, 5.2 for all of its WebKit steps (run 48171450921).
 
 Accessibility (t-10983): scripts that show a view call `checkA11y` (browser-harness.mjs), which runs axe-core over that view in the dark

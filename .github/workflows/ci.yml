@@ -531,6 +531,316 @@ jobs:
           path: apps/web/visual/diff
           if-no-files-found: ignore
 
+  # t-12169: the end-to-end scripts no step ran (scripts/check-e2e-listed.sh keeps every scripts/e2e-*.mjs run here, in `web`, or named in
+  # scripts/e2e-outside-ci.txt with why). Its own job, beside `web`, with the same setup, so `web` does not grow by about half an hour.
+  # Each script runs even after one fails (`!cancelled()`), so one red does not hide the rest; the job still fails.
+  web-e2e:
+    runs-on: ubuntu-latest
+    # A hung runner ends here; the 68 take about 35 minutes.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: apps/web
+      - run: npm run gen
+        working-directory: apps/web
+      - run: npm run build
+        working-directory: apps/web
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build the hub, node and fake agent for Chromium
+        env:
+          AGORA_NO_EMBED_WEB: "1"
+        run: cargo build --locked -p agora -p agora-fake-agent
+      - name: Install Chromium
+        env:
+          PW_DIR: ${{ runner.temp }}/agora-playwright
+        run: |
+          npm install --prefix "$PW_DIR" --no-save --no-package-lock playwright-core@1.64.0 axe-core@4.14.1
+          "$PW_DIR/node_modules/.bin/playwright-core" install --with-deps --no-shell chromium
+          chrome=$(node -p 'require(process.env.PW_DIR + "/node_modules/playwright-core").chromium.executablePath()')
+          echo "PW_DIR=$PW_DIR" >> "$GITHUB_ENV"
+          echo "AGORA_E2E_AXE=1" >> "$GITHUB_ENV"
+          echo "CHROME=$chrome" >> "$GITHUB_ENV"
+      - name: 'ADR-0161 in a real browser: a chat agent''s one-line activity goes from the fake ACP agent …'
+        run: node scripts/e2e-activity-line.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Real-browser check for naming an agent from the agent list (net/agentNames.ts, docs/ux/main-window.md), on …'
+        run: node scripts/e2e-agent-rename.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-6789 (ADR-0166): an agent''s own updater from the owner''s window, against a real hub and node, with …'
+        run: node scripts/e2e-agent-self-update.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-11669 (ADR-0197 window step 2) in a real browser: a machine''s row lists what each of its agents uses, …'
+        run: node scripts/e2e-agent-use.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-6194 (#1276): answering an approval from an untrusted browser shows the trust message, command and …'
+        run: node scripts/e2e-approval-untrusted.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Approve once, always, and deny through the real web client and node, using only the fake chat agent'
+        run: node scripts/e2e-audit-approval-decisions.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0095 step 2: "Give to an agent" from the board view and the command palette, against a real hub and …'
+        run: node scripts/e2e-board-give.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: '#286 / LAN L15: real shared boards for two same-named projects, with two disposable nodes and shell sessions'
+        run: node scripts/e2e-board-identity.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0095 step 3: "Start a new agent for this task" from the board, against a real hub and node with the …'
+        run: node scripts/e2e-board-start.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'The review screen and the file browser on changes larger than the node''s 512 KiB diff (docs/ux/review.md) …'
+        run: node scripts/e2e-changes-large.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'The review screen (docs/ux/review.md) on a real node: a workspace with a changed, a deleted, a renamed, a …'
+        run: node scripts/e2e-changes.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: '#1017 on a real node: two agents started one after the other in one folder (no separate workspace)'
+        run: node scripts/e2e-changes-shared-folder.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0089 decision 4: a real browser reads older ACP chat entries from the node in pages'
+        run: node scripts/e2e-chat-history.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0090 in a real browser: the fake ACP agent (agora-fake-agent --acp with config options and commands) …'
+        run: node scripts/e2e-chat-rich.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-6188 step 5: the Clipboard tab across two devices of one person (two independent browser profiles, the …'
+        run: node scripts/e2e-clipboard-tab.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'The packaged desktop connection form with its Tauri commands stubbed'
+        run: node scripts/e2e-desktop-certificate-discovery.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'A file dropped on the desktop app''s window (docs/design/file-drop.md, option (a)), from the page''s side: …'
+        run: node scripts/e2e-desktop-drop.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-9756, t-9774'
+        run: node scripts/e2e-desktop-long-names.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0052: selected/non-Git folders, explicit identity, shared sessions and opt-in isolation in a real browser'
+        run: node scripts/e2e-directories.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Regression for #257: filtering a project must not resurrect tabs the user closed'
+        run: node scripts/e2e-directory-filters.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: '#289: projects selected after both nodes start share tasks and exclude conflicting path leases'
+        run: node scripts/e2e-dynamic-projects.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'The file browser (docs/ux/main-window.md, Files) on a real node, in its window and in a pane: the folder …'
+        run: node scripts/e2e-files.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Real-DOM check for the fleet console''s attention rows (a decision is never taken on cut text): the longest …'
+        run: node scripts/e2e-fleet-rows.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-11010 end to end: Set up a flow offers the templates in `manifests/flows/` as cards, and one chosen …'
+        run: node scripts/e2e-flow-templates.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0057 end to end (t-6434, RM-21): an agent''s "more like this" helper permission is shown, with Revoke, …'
+        run: node scripts/e2e-helper-grant-revoke.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0096: Helper, a ready agent, against a real hub and node with the fake chat agent (agora-fake-agent)'
+        run: node scripts/e2e-helper.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-5959: run against the production web build and a disposable hub, node and fake adapter'
+        run: node scripts/e2e-hub-update-notice.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Everything at once, in a real browser: two machines, two projects (one of them on both machines), an agent …'
+        run: node scripts/e2e-integration.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-9913'
+        run: node scripts/e2e-key-import.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: '#284 / LAN L19: change language in a real browser without losing a terminal, form or connection'
+        run: node scripts/e2e-language-choice.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'End-to-end check of the layouts (ADR-0068) in a real browser: four shell agents in a 2 × 2 grid, a divider …'
+        run: node scripts/e2e-layout.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-3451: a lease an agent holds on a shared project survives (a) a hub restart and (b) a restart of the …'
+        run: node scripts/e2e-lease-restart.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'The hub stops, the command palette offers Reconnect only while the link is down, and running it reconnects …'
+        run: node scripts/e2e-link-reconnect.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'The hub goes away and comes back, in a real browser: two machines, a shell and a chat agent on the first'
+        run: node scripts/e2e-link-resilience.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-12005 (ADR-0197 section 3, docs/ux/machine-jobs.md) in a real browser: a machine''s Jobs'
+        run: node scripts/e2e-machine-jobs.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Middle widths (700–1023 px, issue #1069): the Agents list stacks above the panes there, and its Group by …'
+        run: node scripts/e2e-midwidth.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0157 Amendment A: a node given a project folder it cannot open (not a git repository, or gone) runs …'
+        run: node scripts/e2e-missing-projects.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Same portable project on separately enrolled nodes with identical host names'
+        run: node scripts/e2e-multiple-machines.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-10062'
+        run: node scripts/e2e-nav-access.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Rehearsal of restarting a machine''s Agora from the window without an update (ADR-0019 Amendment D, …'
+        run: node scripts/e2e-node-restart.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Real-DOM check for the 3D Office''s tags and rows (t-4242, UI round 3, R3-5)'
+        run: node scripts/e2e-office-fit.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-5500 (UI round 10, findings 1 and 6) in a real browser: a chat agent says something, the hub stops, and …'
+        run: node scripts/e2e-offline-conversation.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0196 (B, C, step 3b): a plain Shell with no hooks asks to open its local server through BROWSER and a …'
+        run: node scripts/e2e-open-url.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-5501: measure the real agent pane in a signed-in window with a fake chat agent'
+        run: node scripts/e2e-pane-header-fit.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'The phone window (#484, docs/ux/phone.md) on a real node: a running agent''s screen offers what it changed …'
+        run: node scripts/e2e-phone-changes.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'End-to-end check of the phone-sized window (ADR-0067 rung 2) in a real browser: a shell agent and a chat …'
+        run: node scripts/e2e-phone.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'The demo in e2e-phone-frame has no team provider'
+        run: node scripts/e2e-phone-team.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Real plugin loader and window, under the hub''s headers'
+        run: node scripts/e2e-plugin-presentation.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Measures the follow-up "a click soon after a plugin frame stops being inert can be lost" (t-2754): in the …'
+        run: node scripts/e2e-plugin-second-click.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'The development SDK on two disposable HTTP origins'
+        run: node scripts/e2e-preview-inspection-gestures.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Synthetic Preview app served through the disposable hub and node'
+        run: node scripts/e2e-preview-inspection.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0164: two independent browser profiles, the production hub, and one fake chat agent'
+        run: node scripts/e2e-private-clipboard.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Real-browser check that every place''s name on the window''s icon bar shows whole, in English and in Turkish …'
+        run: node scripts/e2e-rail-labels.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'A two-node browser check through a disposable hub restart'
+        run: node scripts/e2e-remote-terminal-reconnect.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-959 / macOS F2: the real request components share one floating slot'
+        run: node scripts/e2e-request-cards.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0058 in a real browser: an ACP agent (agora-fake-agent --acp through the bridge) offers modes and …'
+        run: node scripts/e2e-session-options.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Settings → Agents against a real hub and node: the section is linked and routed, lists installed and not …'
+        run: node scripts/e2e-settings-agents.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'End-to-end check of a terminal watched from two windows (docs/specs/protocol.md "Shared terminal size") in …'
+        run: node scripts/e2e-shared-size.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'End-to-end check of closing many tabs at once (t-3729) in a real browser: four shell agents as tabs of one …'
+        run: node scripts/e2e-tab-close.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0109 and ADR-0121: a pending handoff survives a hub process restart and reaches the web board and …'
+        run: node scripts/e2e-task-handoff-status.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0168 (t-5520 S3) in a real browser: a terminal agent''s conversation, read by its node from the session …'
+        run: node scripts/e2e-terminal-chat.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Real browser, disposable hub/two node identities, and a synthetic raw PTY'
+        run: node scripts/e2e-terminal-links.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 't-1125: real TerminalView + xterm with an in-memory source'
+        run: node scripts/e2e-terminal-paste.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'A fresh terminal has no native gutter'
+        run: node scripts/e2e-terminal-scrollbar.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'A trackpad swipe in a terminal program, measured in the bytes the program gets (t-395)'
+        run: node scripts/e2e-terminal-wheel.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'ADR-0113 decision 6 in a real browser on a real hub: the owner fetches a catalog served on this machine …'
+        run: node scripts/e2e-theme-catalog.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'A trusted copy gesture on a non-loopback HTTP origin, then a native paste'
+        run: node scripts/e2e-window-clipboard.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'The owner window''s specialist picker, its opt-in acceptance on (t-9493)'
+        env:
+          AGORA_E2E_SPECIALISTS: "1"
+        run: node scripts/e2e-specialist-picker.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
   schema-breaking:
     # A published message never changes (ADR-0006): compare schema/ with the latest release tag (scripts/check-schema.sh, which every
     # machine runs against origin/main before pushing a schema change).
