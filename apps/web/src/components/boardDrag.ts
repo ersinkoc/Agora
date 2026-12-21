@@ -49,6 +49,13 @@ function scrollAt(root: HTMLElement, at: Point) {
     const frame = row.getBoundingClientRect();
     row.scrollLeft += edgeStep(at.x, frame.left, frame.right);
   }
+  // t-12166: a board narrower than one column shows its columns as tabs (t-11729), and their row is wider than the board, so the last
+  // tabs are out of view; held at the row's end, a dragged card scrolls it, as it scrolls the columns' row, to reach a tab there.
+  const tabs = atPoint.closest<HTMLElement>('.board-lane-tabs');
+  if (tabs && tabs.scrollWidth > tabs.clientWidth) {
+    const frame = tabs.getBoundingClientRect();
+    tabs.scrollLeft += edgeStep(at.x, frame.left, frame.right);
+  }
 }
 
 /** Pointer events survive the source column being replaced by a tab. Only a completed drag consumes its click. */

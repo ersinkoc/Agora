@@ -1,0 +1,1 @@
+- On a board too narrow for one column, a card dragged to the end of the column tabs now scrolls them, so it can reach a column whose tab was out of view.

@@ -8,12 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **Three board e2e scripts fail on main** (blackview, `a390d750e`, found by t-12147's gate; the same in Chromium and WebKit, and the
-  same with and without t-12147's change). `e2e-board-scroll`: 6 failures, "blocked's cards do not scroll (overflow-y )" at 1440 and
-  1024, and "a 551 px board shows no tabs (due below 596 px)" at 1024. `e2e-board-view`: "1440 px: blocked is 44 px, under 280 px".
-  `e2e-board-drag`: a timeout waiting for `[data-lane-tab="backlog"]`. A Blocked column that starts folded (t-11729) and the board in
-  Projects' Tasks tab (ADR-0024 Amendment C) are the likely causes: the scripts were not moved with them. `e2e-board-fit`, `-give`
-  and `-start` pass.
 - **WebKit's keyboard traversal in `e2e-card-more`** (mac, 0.3.90, `c5320007f`). Chromium passes the standard CI test.
   Playwright WebKit 2388 on macOS 27.2.1 skips the card's Rename, Actions and More buttons with plain Tab. A scratch run using
   Option+Tab reaches More in four presses and passes the rest of the test, including focus after Escape and axe. If the suite is

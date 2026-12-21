@@ -353,6 +353,16 @@ jobs:
       - name: The Tasks board's columns fit, scroll sideways, fold and widen (t-4304, t-11729)
         run: node scripts/e2e-board-fit.mjs
         timeout-minutes: 10
+      # t-12166: these three went red unseen with t-11729 (tabs below one column, an empty column folded) while no CI step ran them.
+      - name: The Tasks board never scrolls as a page; its columns scroll their own cards, page by 50 and are tabs only below one column (t-5499, t-12166)
+        run: node scripts/e2e-board-scroll.mjs
+        timeout-minutes: 15
+      - name: The Tasks board view over real mesh tasks, its columns' widths and tabs by the board's own width (ADR-0095, t-12166)
+        run: node scripts/e2e-board-view.mjs
+        timeout-minutes: 10
+      - name: Board cards move by real pointer drags, refused moves say so, and a narrow board drags onto its tabs (t-5512, t-12166)
+        run: node scripts/e2e-board-drag.mjs
+        timeout-minutes: 10
       - name: An image pasted or dropped on an agent's terminal goes to its machine and its path is typed; a Shell takes none (ADR-0199, t-11708)
         run: node scripts/e2e-image-paste.mjs
         timeout-minutes: 10

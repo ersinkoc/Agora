@@ -7,8 +7,11 @@
 //   2. Each column is inside the window, and a column with more cards than it shows scrolls them itself.
 //   3. The wheel over Backlog scrolls Backlog alone: the title, the filter and the column heads (or the tabs) keep their place.
 //   4. Backlog shows 50 cards and "Show more (50 of 100)" at the end of its scroll; Show more adds 50, then the rest.
-//   5. Tabs exactly where two columns do not fit side by side (two column minima and 2.25rem, ADR-0163); none at 1440, where the columns are one row that
-//      scrolls sideways; tabs on the phone.
+//   5. Tabs exactly where one column and the row's 1.5rem padding do not fit (a column's minimum: `--board-column-min` or 20rem,
+//      ADR-0163, t-11729), and on a phone-narrow window (under 700 px); none at 1440 and 1024, where the columns are one row that
+//      scrolls sideways.
+//   7. A column the whole board has nothing in (Blocked here) starts folded: a 2.75rem strip saying its count, 0 (t-11729,
+//      docs/ux/task-board.md); unfolded, it is a column as wide as the others whose cards scroll by themselves.
 //   6. Grouped by agent (1440): the lanes are one row that scrolls sideways if it must, and the page still does not scroll.
 //
 //   cd apps/web && npm ci && npm run gen && npm run build
@@ -73,6 +76,8 @@ const MEASURE = () => {
   return {
     board: frame ? Math.round(r(frame).width) : 0,
     rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
+    columnMin: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--board-column-min')) || 0,
+    narrow: matchMedia('(max-width: 699px)').matches,
     tabs: frame ? [...frame.querySelectorAll('[role=tablist] [role=tab]')].map((t) => t.textContent) : [],
     scrolls,
     clipped: around.filter(([, e]) => over(e) > 1 && !canScroll(e)).map(([name, e]) => `${name} ${over(e)} px (${getComputedStyle(e).overflowY})`),
@@ -82,6 +87,7 @@ const MEASURE = () => {
       const last = sc?.lastElementChild;
       return {
         id: s.dataset.column ?? s.dataset.lane, top: Math.round(r(s).top), bottom: Math.round(r(s).bottom), left: Math.round(r(s).left),
+        width: Math.round(r(s).width), folded: s.hasAttribute('data-folded'), strip: s.querySelector('.board-lane-strip__count')?.textContent ?? '',
         cards: sc ? sc.querySelectorAll('[data-task-id]').length : -1, over: sc ? over(sc) : -1, overflowY: sc ? getComputedStyle(sc).overflowY : '',
         more: last?.tagName === 'BUTTON' ? last.textContent : '',
       };
@@ -133,6 +139,8 @@ try {
     await page.setViewportSize(viewport);
     await page.goto(`${origin}/#/${phone ? 'board' : ''}`);
     // A new page each time: the same address with a hash would keep the last size's Show more.
+    // t-11729: folds and widths are kept on this device; each size starts from the board's own (an empty column folded).
+    await page.evaluate(() => localStorage.removeItem('agora.board.lanes.v1'));
     await page.reload();
     if (!phone) {
       await page.waitForSelector('nav.shell-bar', { timeout: 30000 });
@@ -157,18 +165,24 @@ try {
       await page.waitForTimeout(400);
       const where = `${size} ${theme}`;
       const m = await page.evaluate(MEASURE);
-      const pair = 2 * Math.max(280, 15 * m.rem) + 2.25 * m.rem;
-      const tabsDue = m.board < pair;
+      const one = Math.max(m.columnMin, 20 * m.rem) + 1.5 * m.rem;
+      const tabsDue = m.narrow || m.board < one;
       console.log(`${where}: board ${m.board} px, ${m.tabs.length ? `tabs ${m.tabs.join(' · ')}` : `${m.lanes.length} columns`}, lanes ${JSON.stringify(m.lanes.map((l) => [l.id, l.cards, l.over]))}${m.clipped.length ? `, clipped (no scroll): ${m.clipped.join(', ')}` : ''}`);
       // 1.
       check(m.scrolls.length === 0, `${where}: something around the board scrolls: ${m.scrolls.join(', ')}`);
       // 2.
       for (const l of m.lanes) {
         check(l.top >= 0 && l.bottom <= m.height + 0.5, `${where}: ${l.id} lies ${l.top}–${l.bottom} px, outside the ${m.height} px window`);
-        check(l.overflowY === 'auto', `${where}: ${l.id}'s cards do not scroll (overflow-y ${l.overflowY})`);
+        // 7. The folded column is the one the board has nothing in, a 2.75rem strip saying 0; every other column scrolls its cards.
+        if (l.folded) check(l.id === 'blocked' && l.strip === '0' && Math.abs(l.width - 2.75 * m.rem) <= 1, `${where}: ${l.id} is folded (${l.width} px, count ${l.strip})`);
+        else check(l.overflowY === 'auto', `${where}: ${l.id}'s cards do not scroll (overflow-y ${l.overflowY})`);
+      }
+      if (!m.tabs.length) {
+        const folded = m.lanes.filter((l) => l.folded).map((l) => l.id).join(',');
+        check(folded === 'blocked', `${where}: the folded columns are "${folded}", not the empty Blocked`);
       }
       // 5.
-      check(!!m.tabs.length === tabsDue, `${where}: a ${m.board} px board ${m.tabs.length ? 'shows tabs' : 'shows no tabs'} (${tabsDue ? 'due' : 'not due'} below ${pair} px)`);
+      check(!!m.tabs.length === tabsDue, `${where}: a ${m.board} px board ${m.tabs.length ? 'shows tabs' : 'shows no tabs'} (${tabsDue ? 'due' : 'not due'}: below ${one} px or a phone-narrow window)`);
       if (size === '1440') check(m.lanes.length >= 4 && new Set(m.lanes.map((l) => l.left)).size === m.lanes.length && new Set(m.lanes.map((l) => l.top)).size === 1, `${where}: the columns are not one row`);
       if (phone) check(m.tabs.length >= 4, `${where}: the phone shows no column tabs`);
       // To do shows where the hub keeps the stage (board.stage.v1); nothing here puts a task there.
@@ -200,6 +214,17 @@ try {
     // 100 open tasks: the second page is the last, so Show more is gone.
     check(await scroller.locator(':scope > button').count() === 0, `${size}: Show more is still offered with every card shown`);
     check((await page.evaluate(MEASURE)).scrolls.length === 0, `${size}: something around the board scrolls after Show more`);
+
+    // 7., once per size with columns, after 3. and 4. (unfolding scrolls the row to Blocked): the folded Blocked unfolds into a column like the others, whose cards scroll by themselves.
+    if (!(await page.evaluate(MEASURE)).tabs.length) {
+      await page.locator('[data-board-lanes] > section[data-column=blocked] [data-lane-unfold]').click();
+      await page.waitForFunction(() => !document.querySelector('[data-board-lanes] > section[data-column=blocked]')?.hasAttribute('data-folded'));
+      const m = await page.evaluate(MEASURE);
+      const blocked = m.lanes.find((l) => l.id === 'blocked');
+      check(!!blocked && !blocked.folded && blocked.overflowY === 'auto' && blocked.width >= m.columnMin - 1,
+        `${size}: Blocked unfolded is ${JSON.stringify(blocked)}, not a column at least ${m.columnMin} px whose cards scroll`);
+      check(m.scrolls.length === 0, `${size}: something around the board scrolls with Blocked unfolded: ${m.scrolls.join(', ')}`);
+    }
   }
 
   // 6. Grouped by agent, at 1440: one row of lanes as tall as the board.

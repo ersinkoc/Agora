@@ -136,7 +136,8 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   **Add task** is the second area's head, and the main bar keeps only the search. They hold for the shown board while it stays shown,
   also across its other pages (the views under its title, t-10507).
 - **Moving a card** (ADR-0163, t-5512): drag its body with a mouse or pen. Hover over another column's tab to open that column, and
-  near the side of the row it scrolls. The outline shows where a drop is available, and Escape cancels the drag. Moving to Doing opens
+  near the side of the row (of columns, or of tabs where they are more than the board shows, t-12166) it scrolls: hold there until
+  the tab is in view, then move onto it. The outline shows where a drop is available, and Escape cancels the drag. Moving to Doing opens
   Give. Backlog ↔ To do moves the task between them, and so does moving a Blocked task to the one it is not in (it stays in Blocked
   until its wait ends). A claimed task moved to Backlog or To do opens Take back, and after it the task goes there. A Review task moved
   to Backlog or To do opens its report and focuses Return (after it, the task goes there); to Done, Accept. A Done task moved to

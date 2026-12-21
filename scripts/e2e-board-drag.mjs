@@ -50,7 +50,7 @@ const give = { agents:[{id:'n/a',name:'Fixture agent',kind:'codex',machine:'Mac'
 function Fixture() {
   const asking = useGiveAsk();
   return <GiveContext.Provider value={give}><BoardReviewContext.Provider value={review}><BoardEditContext.Provider value={edit}>
-    <div className="mx-auto flex h-dvh max-w-[74rem] flex-col bg-surface-0 p-4" style={{maxWidth: new URLSearchParams(location.search).has('tabs') ? 430 : undefined}}><BoardColumns board={board}/></div>
+    <div className="mx-auto flex h-dvh max-w-[74rem] flex-col bg-surface-0 p-4" style={{maxWidth: new URLSearchParams(location.search).has('tabs') ? 360 : undefined}}><BoardColumns board={board}/></div>
     <ContextMenuHost />
     {asking && <GiveDialog key={asking.key} task={asking} give={give} onClose={giveAsk.cancel} />}
   </BoardEditContext.Provider></BoardReviewContext.Provider></GiveContext.Provider>;
@@ -73,11 +73,15 @@ let browser;
 try {
   await server.listen();
   const port = server.httpServer.address().port;
-  browser = await playwright[engine].launch({ ...(process.env.CHROME && engine === 'chromium' ? { executablePath: process.env.CHROME } : {}) });
+  // WEBKIT names WebKit's executable, as in browser-harness.mjs and e2e-engine.mjs (t-12166: it was read for Chromium only).
+  browser = await playwright[engine].launch({ ...(process.env.CHROME && engine === 'chromium' ? { executablePath: process.env.CHROME } : {}), ...(process.env.WEBKIT && engine === 'webkit' ? { executablePath: process.env.WEBKIT } : {}) });
   const page = await browser.newPage();
   page.setDefaultTimeout(6000);
   const commands = () => page.evaluate(() => window.boardDragCommands);
+  // `?tabs` (the 1024 case): a desktop window whose board is narrower than one column and the row's 1.5rem padding (ADR-0163, t-11729:
+  // tabs below one column, two before): 360 px less the frame's 2rem padding is 328 px, under max(280 px, 20rem) + 1.5rem = 344 px.
   let compact = false;
+  let holds = 0;
   const reset = async () => {
     await page.goto(`http://127.0.0.1:${port}/__board_drag${compact ? "?tabs" : ""}`);
     await page.locator('[data-task-id="one"]').waitFor();
@@ -97,9 +101,18 @@ try {
     // ADR-0163: six columns scroll sideways at these widths; the drag starts and ends where the person can see both columns.
     if (!tabs) { await lane(to).scrollIntoViewIfNeeded(); await card(id).scrollIntoViewIfNeeded(); }
     const first = await point(card(id));
-    const end = await point(before ? card(before) : tabs ? tab(to) : lane(to), before ? 0.25 : 0.5);
     await page.mouse.move(first.x, first.y);
     await page.mouse.down();
+    // t-12166: a board narrower than one column has more tabs than its row shows. Like a person, the drag holds at the row's end until
+    // the tab is in view (the drag scrolls the row there), then goes onto it.
+    const hidden = tabs && !before && await tab(to).evaluate((t) => { const a = t.getBoundingClientRect(), l = t.parentElement.getBoundingClientRect(); return a.left < l.left || a.right > l.right; });
+    if (hidden) {
+      holds += 1;
+      const row = await tab(to).evaluate((t) => { const a = t.getBoundingClientRect(), l = t.parentElement.getBoundingClientRect(); return { x: a.left < l.left ? l.left + 6 : l.right - 6, y: l.top + l.height / 2 }; });
+      await page.mouse.move(row.x, row.y, { steps: 10 });
+      await page.waitForFunction(column => { const t = document.querySelector(`[data-lane-tab="${column}"]`), a = t.getBoundingClientRect(), l = t.parentElement.getBoundingClientRect(); return a.left >= l.left - 0.5 && a.right <= l.right + 0.5; }, to);
+    }
+    const end = await point(before ? card(before) : tabs ? tab(to) : lane(to), before ? 0.25 : 0.5);
     await page.mouse.move(end.x, end.y, { steps: 10 });
     if (screenshot) {
       await page.locator('[data-board-drag-ghost]').waitFor();
@@ -188,6 +201,9 @@ try {
         await page.getByText('Move down', { exact: true }).click();
         assert.deepEqual(await commands(), [['edit', { place: { taskId: 'one', beforeTaskId: 'three' } }]]);
       }
+      // The 1024 board shows fewer tabs than it has: at least one drag held at the row's end to bring its tab into view.
+      if (size === '1024') assert.ok(holds > 0, `${size} ${colorScheme}: no drag needed a tab out of view, so the tab row's scroll went unchecked`);
+      holds = 0;
       console.log(`${size} ${colorScheme}: passed`);
     }
   }

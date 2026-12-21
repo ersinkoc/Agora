@@ -120,16 +120,19 @@ try {
   assert.equal(await title.getAttribute('aria-pressed'), 'false');
   assert.equal(await col('backlog').locator('[data-task-id][data-selected]').count(), 1);
 
-  // ADR-0163: the columns are one row, each at least 280px or 15rem wide, that scrolls sideways inside the board when they do not all fit; only
-  // where two do not fit side by side is each column a tab, whose cards scroll by themselves. The page never
-  // scrolls sideways. Checked by the board's own width: at the window's size here, then at 800 px, where the window takes its narrower
-  // layout and the board is its own page (the Projects tab's dialog belongs to the wide one, from 1024 px): beside the page's list of
-  // projects it is too narrow for two columns, and with that list hidden its columns scroll sideways.
+  // ADR-0163: the columns are one row, each at least `--board-column-min` (280 px) wide, that scrolls sideways inside the board when they do
+  // not all fit; only where one column and the row's 1.5rem padding do not fit (t-11729: two, before), or on a phone-narrow window, is each
+  // column a tab, whose cards scroll by themselves. A column the whole board has nothing in starts folded, a 2.75rem strip saying 0. The page never
+  // scrolls sideways. Checked by the board's own width: at the window's size here, then at 720 and 800 px, where the window takes its
+  // narrower layout and the board is its own page (the Projects tab's dialog belongs to the wide one, from 1024 px). At 720 px, beside
+  // the page's list of projects, the board is narrower than one column, so its columns are tabs (a desktop window, not a phone-narrow
+  // one); at 800 px, beside the list and without it, its columns are one row that scrolls sideways (t-11729).
   const measure = (lanes) => page.evaluate((selector) => {
     const el = document.querySelector(selector);
     if (!el) return undefined;
     const box = (e) => e.getBoundingClientRect();
     const cols = [...el.querySelectorAll(':scope > section')].filter((c) => box(c).height > 1);
+    const root = getComputedStyle(document.documentElement);
     const start = el.scrollLeft;
     el.scrollLeft = el.scrollWidth;
     const last = cols.length ? box(cols[cols.length - 1]) : undefined;
@@ -139,7 +142,9 @@ try {
     const cards = cols[0]?.querySelector(':scope > [data-lane-scroll]');
     return {
       rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
-      columns: cols.map((c) => [c.dataset.column, Math.round(box(c).width)]),
+      columns: cols.map((c) => [c.dataset.column, Math.round(box(c).width), c.hasAttribute('data-folded') ? c.querySelector('.board-lane-strip__count')?.textContent ?? '?' : '', c.querySelectorAll('[data-task-id]').length]),
+      columnMin: parseFloat(root.getPropertyValue('--board-column-min')) || 0,
+      narrow: matchMedia('(max-width: 699px)').matches,
       overflowX: getComputedStyle(el).overflowX,
       scrollbar: getComputedStyle(el).scrollbarColor,
       scrollbarWidth: getComputedStyle(el).scrollbarWidth,
@@ -154,15 +159,21 @@ try {
   const checkBoard = (m, where) => {
     assert.ok(m, `${where}: no board columns`);
     assert.equal(m.pageSideways, false, `${where}: the page scrolls sideways`);
-    const minimum = Math.max(280, 15 * m.rem);
-    const tabsDue = m.board < 2 * minimum + 2.25 * m.rem;
+    const minimum = m.columnMin;
+    const tabsDue = m.narrow || m.board < Math.max(minimum, 20 * m.rem) + 1.5 * m.rem;
     if (tabsDue) {
       assert.ok(m.tabs >= 4 && m.columns.length === 1, `${where}: a ${m.board} px board shows ${m.tabs} tabs and ${m.columns.length} columns`);
       assert.equal(m.cardsScroll, 'auto', `${where}: the column's cards do not scroll`);
     } else {
       assert.equal(m.tabs, 0, `${where}: a ${m.board} px board shows tabs`);
       assert.ok(m.columns.length >= 3, `${where}: ${JSON.stringify(m.columns)}`);
-      for (const [id, width] of m.columns) assert.ok(width >= minimum - 1, `${where}: ${id} is ${width} px, under ${minimum} px`);
+      for (const [id, width, folded, cards] of m.columns) {
+        // And one the board has nothing in starts folded (a fresh browser: no fold kept), except To do.
+        assert.ok(folded || cards > 0 || id === 'todo', `${where}: ${id} has no cards but is not folded`);
+        // A folded column is one the board has nothing in (never To do), a 2.75rem strip saying 0; every other column keeps its minimum.
+        if (folded) assert.ok(folded === '0' && id !== 'todo' && Math.abs(width - 2.75 * m.rem) <= 1, `${where}: ${id} is folded, ${width} px saying ${folded}`);
+        else assert.ok(width >= minimum - 1, `${where}: ${id} is ${width} px, under ${minimum} px`);
+      }
       assert.ok(/^(auto|scroll)$/.test(m.overflowX), `${where}: the columns' row does not scroll sideways (overflow-x ${m.overflowX})`);
       assert.notEqual(m.scrollbarWidth, 'none', where);
       if (m.scrollbar) assert.notEqual(m.scrollbar, 'auto', where);
@@ -180,6 +191,26 @@ try {
   await openProjectTab(page, 'columns');
   const lanes = '[data-board-frame] [data-board-lanes]';
   await page.waitForFunction((l) => document.querySelector(`${l} [data-task-id]`), lanes);
+  // A new window width: wait for the board's frame to take it (its width moves, then two frames pass), not for tabs to come or go, so a
+  // wrong tab rule fails on checkBoard's named assert below rather than on a wait.
+  const resize = async (width) => {
+    const frame = () => page.evaluate((l) => document.querySelector(l)?.closest('[data-board-frame]')?.getBoundingClientRect().width ?? 0, lanes);
+    const before = await frame();
+    await page.setViewportSize({ width, height: 844 });
+    await page.waitForFunction(([l, b]) => (document.querySelector(l)?.closest('[data-board-frame]')?.getBoundingClientRect().width ?? 0) !== b, [lanes, before]);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.waitForFunction((l) => document.querySelector(`${l} [data-task-id]`), lanes);
+  };
+  // 720 px beside the list: the desktop's tabs, by the board's width alone.
+  await resize(720);
+  for (const theme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+    const m = await measure(lanes);
+    assert.equal(m.narrow, false, '720 px is a desktop window, not a phone-narrow one');
+    assert.equal(checkBoard(m, `720 px beside the list ${theme}`), true, `720 px beside the list ${theme}: a ${m.board} px board shows its row`);
+  }
+  await resize(800);
   for (const listed of [true, false]) {
     if (!listed) {
       const before = (await measure(lanes)).board;
@@ -192,8 +223,8 @@ try {
       const where = `800 px ${listed ? 'beside the list' : 'without the list'} ${theme}`;
       const m = await measure(lanes);
       const tabs = checkBoard(m, where);
-      assert.equal(tabs, listed, `${where}: a ${m.board} px board ${tabs ? 'shows tabs' : 'shows its row'}`);
-      if (!listed) assert.equal(m.fits, false, `${where}: ${m.columns.length} columns fit, so nothing here scrolls sideways`);
+      assert.equal(tabs, false, `${where}: a ${m.board} px board shows tabs`);
+      assert.equal(m.fits, false, `${where}: ${m.columns.length} columns fit, so nothing here scrolls sideways`);
       if (screenshots) await page.screenshot({ path: join(screenshots, `board-view-narrow${listed ? '' : '-unlisted'}-${theme}.png`), animations: 'disabled' });
     }
   }
@@ -206,7 +237,7 @@ try {
     await page.evaluate(() => { document.documentElement.style.zoom = ''; });
   }
   assert.deepEqual(errors, []);
-  console.log('PASS: the board view shows Backlog, Doing and Done over real tasks, with inert task text, selectable cards, keyboard actions and a held-files disclosure; at 800 px its columns are tabs beside the list of projects and scroll sideways without it.');
+  console.log('PASS: the board view shows Backlog, Doing and Done over real tasks, with inert task text, selectable cards, keyboard actions and a held-files disclosure; at 720 px beside the list of projects its columns are tabs, and at 800 px, beside the list or without it, they scroll sideways.');
 } finally {
   for (const c of clients) c.close();
   await stack?.close();
