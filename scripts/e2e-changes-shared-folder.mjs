@@ -3,8 +3,8 @@
 // (a reload reads the hub's snapshot, where the second agent's registration of the folder once left a count of 0: "All clean").
 // Uses only a throw-away project and two shells. See browser-harness.mjs for prerequisites. AGORA_SCREENSHOTS=<dir> saves both themes.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { hostname } from 'node:os';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { devNull, hostname, tmpdir } from 'node:os';
 import { basename, join, sep } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 
@@ -12,10 +12,22 @@ let stack;
 let failed = false;
 const check = (ok, message) => { if (!ok) throw new Error(message); console.log(`ok   ${message}`); };
 const shotDir = process.env.AGORA_SCREENSHOTS;
+// The shared folder lies deep, so the panel has to shorten what leads to it on any machine. Beside a long machine name the path takes
+// a line of its own, where a short one such as the harness's /tmp/agt-XXXXXX/proj fits whole and is not shortened (CI's runnervm…
+// host, t-12169's web-e2e, 0.3.91).
+const deep = mkdtempSync(join(tmpdir(), 'agt-'));
+const proj = join(deep, 'the-way-to-the-shared-folder-is-long-on-every-machine', 'so-the-changes-panel-has-to-shorten-it', 'proj');
 try {
   const machine = hostname();
-  stack = await startStack({ hostname: machine });
-  const { page, origin, proj, env, errors, run } = stack;
+  mkdirSync(proj, { recursive: true });
+  // Before the stack, so not in its scratch home: none of the person's git settings, hooks or templates (`-b` needs git 2.28).
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_SYSTEM: devNull, GIT_TEMPLATE_DIR: '',
+    GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+  for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) {
+    execFileSync('git', ['-C', proj, ...a], { env: gitEnv });
+  }
+  stack = await startStack({ hostname: machine, projects: [proj] });
+  const { page, origin, env, errors, run } = stack;
   page.setDefaultTimeout(15_000);
   const git = (...args) => execFileSync('git', ['-C', proj, ...args], { env }).toString();
 
@@ -59,7 +71,7 @@ try {
   check(await panel.getByText('All clean').count() === 0, 'the panel does not say All clean');
   // The machine names the folder by its real path: on macOS the temporary folder under /var is /private/var.
   check(await row.getAttribute('title') === `${realpathSync(proj)} · ${machine}`, 'the row\'s tooltip gives the whole path and the machine');
-  // The throw-away project's path is long: what leads to the folder gives way, the folder's name is shown whole inside the panel.
+  // The folder's path is long: what leads to it gives way, the folder's name is shown whole inside the panel.
   const name = row.getByText(sep + basename(proj), { exact: true });
   if (shotDir) mkdirSync(shotDir, { recursive: true });
   for (const theme of ['dark', 'light']) {
@@ -94,5 +106,6 @@ try {
   console.log(`FAIL ${e.message.split('\n')[0]}`);
 } finally {
   await stack?.close();
+  rmSync(deep, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);
