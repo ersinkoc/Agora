@@ -5,7 +5,6 @@
 helper e2e-engine.mjs launches Chromium or WebKit (E2E_ENGINE, CHROME, WEBKIT) for the browser scripts
 helper e2e-frame.mjs the window's places, frames and panes, for browser-harness.mjs and the browser scripts
 by-hand e2e-node-update.mjs a drill of updating machines from their hub: it needs AGORA_NEW_BINARY, a second build whose workspace version is raised two patches
-by-hand e2e-frame-colours-sync.mjs fails on main (the machine colour swatch is replaced on every click): t-12192
 by-hand e2e-helper-rows.mjs fails on main (the row's ask-free control never takes a hover): t-12193
 by-hand e2e-home-no-stripes.mjs fails on main (the demo Home has no .fleet-groups): t-12194
 by-hand e2e-office-project-walk.mjs fails on main (too little robot animation in the project view): t-12195

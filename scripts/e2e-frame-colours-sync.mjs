@@ -32,6 +32,10 @@ try {
     } else {
       await page.goto(`${origin}/#/machines`);
       await page.getByRole('link', { name: /^Manage/ }).first().click().catch(shot);
+      // t-12192: Manage opens the machine's page, whose frame colour is under its Settings tab (docs/ux/main-window.md, Machines), as
+      // on the wide window; the list card's own swatches leave with the list, so waiting on them clicked a detached one.
+      await page.locator('[data-machine-part=settings]').click().catch(shot);
+      await page.waitForFunction(() => /^#\/machines\/[^/]+\/settings$/.test(location.hash)).catch(shot);
     }
     await page.locator('.machine-colour').first().waitFor().catch(async (e) => { if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT }); throw e; });
   };
@@ -62,17 +66,11 @@ try {
   await phone.goto(`${origin}/#/`);
   await phone.waitForSelector('.ide, .phone', { timeout: 15000 }).catch(() => {});
   await phone.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
-  await openMachines(phone).catch(() => {});
-  if (await swatch(phone, 'sky').count()) await swatch(phone, 'sky').click();
-  else {
-    // The phone frame has no machine card here: the same choice through its own storage, as another tab of it would make.
-    await phone.evaluate((m) => {
-      const at = Date.now();
-      localStorage.setItem('agora.frameColours.at.v1', JSON.stringify({ v: 1, machines: { [m]: at }, projects: {} }));
-      localStorage.setItem('agora.machineColours.v1', JSON.stringify({ v: 1, machines: { [m]: 'sky' } }));
-      window.dispatchEvent(new StorageEvent('storage', { key: 'agora.machineColours.v1', newValue: localStorage.getItem('agora.machineColours.v1') }));
-    }, machine);
-  }
+  // The phone chooses on its machine page's Settings tab, as the doc says (docs/ux/main-window.md, Machines), in the phone frame too
+  // (t-12192: it was written into storage when the swatch was not found, so the phone's own choice went unchecked; the phone frame's
+  // machine page has the same tabs as the wide window's).
+  await openMachines(phone);
+  await swatch(phone, 'sky').click();
   await phone.waitForTimeout(3000);
   const later = Object.entries(await chosen(phone)).find(([, c]) => c === 'sky')?.[0];
   assert.ok(later, 'the phone chose sky for a machine');

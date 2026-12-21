@@ -552,7 +552,7 @@ jobs:
   # Each script runs even after one fails (`!cancelled()`), so one red does not hide the rest; the job still fails.
   web-e2e:
     runs-on: ubuntu-latest
-    # A hung runner ends here; the 68 take about 35 minutes.
+    # A hung runner ends here; its scripts take about 35 minutes.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -673,6 +673,10 @@ jobs:
         if: ${{ !cancelled() }}
       - name: 'Real-DOM check for the fleet console''s attention rows (a decision is never taken on cut text): the longest …'
         run: node scripts/e2e-fleet-rows.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+      - name: 'Frame colours follow a person to their other devices, chosen on each one''s machine page (ADR-0113, t-12192)'
+        run: node scripts/e2e-frame-colours-sync.mjs
         timeout-minutes: 10
         if: ${{ !cancelled() }}
       - name: 't-11010 end to end: Set up a flow offers the templates in `manifests/flows/` as cards, and one chosen …'
