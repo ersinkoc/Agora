@@ -1,0 +1,1 @@
+- A window narrowed to a phone's width while an agent's pane was open in the Agents place no longer goes blank: the pane's tab row, drawn with no room for a moment, kept showing and hiding its "more" button until the page stopped (t-12201).

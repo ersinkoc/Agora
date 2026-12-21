@@ -31,6 +31,14 @@ export function stripOverflow(s: Scroll, view: { left: number; right: number }, 
   return { hidden: hiddenTabs(view, tabs), overflowing, start: overflowing && at > 1, end: overflowing && at + s.clientWidth < s.scrollWidth - 1 };
 }
 
+// The room the "more" button takes from the strip, and gives back when it goes: its width, but no more than the strip would have without
+// it. `row`: the row's width; `others`: what else the row holds besides the strip and the button. A row too narrow for the strip at all
+// (0 px for a moment while a window turns into the phone layout) gives the strip nothing back when the button goes (t-12201: counted as
+// room, the button came and went on every render until React's #185 left the page blank).
+export function moreRoom(row: number, others: number, more: number): number {
+  return Math.max(0, row - others) - Math.max(0, row - others - more);
+}
+
 export type TabSignal = 'needs-you' | 'failed' | 'working';
 // The one thing worth showing on the "more" button about the tabs that are out of sight: a tab that needs you first, then one that ended in
 // an error, then one that works. Nothing for the rest.

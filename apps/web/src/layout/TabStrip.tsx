@@ -4,7 +4,7 @@ import { Icon } from '../components/Icon';
 import { Menu, type MenuItem } from './Menu';
 import { StateMark } from '../components/StateBadge';
 import type { UiState } from '../model';
-import { squeezeLevel, stripOverflow, tabSignal } from './overflow';
+import { moreRoom, squeezeLevel, stripOverflow, tabSignal } from './overflow';
 import { onFontsLoaded } from '../design/fontsLoaded';
 
 // `word`: the state's own words where they differ from its name (an agent stopped with its machine, `shownState`).
@@ -43,7 +43,12 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
     const box = el.getBoundingClientRect();
     const spans = tabsRef.current.map((x) => { const r = document.getElementById(`tab-${x.id}`)?.getBoundingClientRect(); return { id: x.id, left: r?.left ?? 0, right: r?.right ?? 0 }; });
     // The "more" button's own width counts as room: measured on the strip it narrows, it would keep itself after the row got wider (t-4664).
-    const { hidden: ids, ...next } = stripOverflow(el, box, spans, moreBox.current?.getBoundingClientRect().width ?? 0);
+    // Only the room it really took from the strip counts: in a row too narrow for the strip it took none (t-12201).
+    const more = moreBox.current;
+    const row = el.parentElement;
+    const others = row ? [...row.children].reduce((sum, c) => (c === el || c === more ? sum : sum + c.getBoundingClientRect().width), 0) : 0;
+    const moreWidth = more?.getBoundingClientRect().width ?? 0;
+    const { hidden: ids, ...next } = stripOverflow(el, box, spans, row ? moreRoom(row.getBoundingClientRect().width, others, moreWidth) : moreWidth);
     setHiddenIds((cur) => (cur.join('\n') === ids.join('\n') ? cur : ids));
     // A tab that is only partly in view would show a fragment of its title: it is not drawn (the "more" menu lists it) until scrolled whole into view.
     for (const x of tabsRef.current) { const n = document.getElementById(`tab-${x.id}`); if (n) n.toggleAttribute('data-cut', ids.includes(x.id) && !x.active); }

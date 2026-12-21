@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hiddenTabs, scrollEdges, squeezeLevel, stripOverflow, tabSignal } from './overflow';
+import { hiddenTabs, moreRoom, scrollEdges, squeezeLevel, stripOverflow, tabSignal } from './overflow';
 
 describe('scrollEdges', () => {
   it('has nothing to scroll when the tabs fit', () => {
@@ -57,6 +57,17 @@ describe('stripOverflow (t-5159 follow-up)', () => {
       expect(o.overflowing, `${spill} px past the row without the button`).toBe(hiddenTabs(view, row(spill)).length > 0);
     }
   });
+});
+
+describe('moreRoom (t-12201)', () => {
+  it('is the button\'s width in a row with room for it', () => expect(moreRoom(202, 0, 28)).toBe(28));
+  it('counts what else the row holds', () => expect(moreRoom(202, 180, 28)).toBe(22));
+  it('is no more than the strip would have without the button', () => expect(moreRoom(30, 0, 44)).toBe(30));
+  it('is nothing in a row with no room at all', () => {
+    expect(moreRoom(0, 0, 44)).toBe(0);
+    expect(moreRoom(40, 60, 44)).toBe(0);
+  });
+  it('is nothing without a button', () => expect(moreRoom(202, 0, 0)).toBe(0));
 });
 
 describe('tabSignal', () => {

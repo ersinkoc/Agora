@@ -474,6 +474,14 @@ jobs:
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 5
+      - name: A window narrowed to a phone's width with an agent's chat open draws the phone, with no update loop (t-12201)
+        run: node scripts/e2e-phone-switch.mjs
+        timeout-minutes: 5
+      - name: The same switch to the phone layout, under WebKit (t-12201)
+        run: node scripts/e2e-phone-switch.mjs
+        env:
+          E2E_ENGINE: webkit
+        timeout-minutes: 5
       - name: The phone's controls fit and are easy to tap at 360 and 390 px (t-9692; fixed for the settings shell in 088497705)
         run: node scripts/e2e-phone-controls.mjs
         timeout-minutes: 5
