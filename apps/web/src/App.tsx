@@ -160,7 +160,7 @@ import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
 import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, usePhone } from './phone/Phone';
 import { PageBarContext } from './pages/PageFrame';
-import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, needsYou, phoneScreen } from './phone/nav';
+import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, followHash, needsYou, phoneScreen, type Trail } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
 import { CopyRefusedNotice } from './components/CopyRefusedNotice';
@@ -1116,6 +1116,8 @@ export function App() {
   const previewFrom = useRef<{ hash: string; node?: string }>({ hash: '#/' });
   // S7a (t-11055): the agent's screen the phone's Clipboard was opened from, where its Back returns (none after a reload: the list).
   const clipboardFrom = useRef<string | undefined>(undefined);
+  const trail = useRef<Trail>({ at: hash });
+  trail.current = followHash(trail.current, hash);
   const [consoleProject, selectConsoleProject] = useState<ConsoleProject>();
   useLayoutEffect(() => { selectConsoleProject(undefined); }, [hub?.url, hub?.token, role, device?.id]);
   // The phone's Preview route inherits the launch context. Resizing keeps it, navigating elsewhere replaces it.
@@ -1725,7 +1727,9 @@ export function App() {
   };
   const phoneDetails = phone && screenNow.kind === 'details' ? screenNow.tab : undefined;
   // The 3D Office from the phone's Tools (option (b)): a screen of its own whose Answer opens the agent's screen.
-  const phoneOffice = phone && screenNow.kind === 'office';
+  // `#/machines/map` is its flat map (t-12473), unless a machine has that very id.
+  const phoneOffice = phone && screenNow.kind === 'office' && !(screenNow.flat && (live ? machines(live) : shownDemoMachines).some((m) => m.id === 'map'));
+  const phoneFlatMap = phoneOffice && !!screenNow.flat;
   // ADR-0172 (t-6009): the GitHub tab's connect on demo data, the review surface for its screenshots; treated as the Settings demo is.
   const githubDemo = hash === '#/gallery/github';
   const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/') || githubDemo;
@@ -1767,7 +1771,7 @@ export function App() {
     requestPlace(place, item);
   }, [address, hash, shellDrawn]);
   // S3: in the window `#/machines…` is the Machines place's address; the Machines page is the phone's.
-  const machinesPage = isMachinesHash(hash) && !shellDrawn;
+  const machinesPage = isMachinesHash(hash) && !shellDrawn && !phoneOffice;
   const showsHome = current === undefined && hash !== '#/gallery' && !settingsDemo && !settingsPage && !machinesPage && !phoneDetails && !phonePreview && !phoneOffice;
   // Away from Home and My machines, requests to join share the floating card slot (below).
   const floatingPairs = floatingPairsOf(pairing.ui?.cards, showsHome, machinesPage);
@@ -2103,7 +2107,7 @@ export function App() {
           heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []}
           // t-4269, S7a (t-11055): Projects and Team chat's folders are places of the phone's bottom bar.
           bottom={phoneDetails === 'board' || (phoneDetails === 'messages' && screenNow.kind === 'details' && screenNow.item === undefined) ? <PhoneBar current={phoneDetails === 'board' ? 'projects' : 'chat'} needs={phoneNeeds} /> : undefined} />
-        : phoneOffice ? <PhoneOffice onBack={() => go(backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
+        : phoneOffice ? <PhoneOffice key={phoneFlatMap ? 'flat' : 'office'} flat={phoneFlatMap} onBack={() => go(phoneFlatMap ? trail.current.mapFrom ?? '#/machines' : backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
           fleet: agents, machines: live ? machines(live) : shownDemoMachines, approvals: approvalsNow, boards: boardList,
           messages: live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? [], link: hub ? link : 'live', locations, notice: noticeShown,
         }} />

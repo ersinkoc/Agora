@@ -38,14 +38,15 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
     page.setDefaultTimeout(10000);
     await page.goto(`${base}?demo-update&demo-lan#/machines/map`);
-    await page.getByText('Studio Mac').first().waitFor({ state: 'attached' });
-    await page.keyboard.press('Escape');
     if (phone) {
-      // The phone's list has no All machines tabs. The map address must still open the list.
+      // t-12473: on a phone the map's address opens the flat map in the Office's place; it has no All machines tabs.
+      await page.locator('.phone-office .fleet-map-frame').waitFor();
       assert.equal(await page.locator('.shell-machines-mapped').count(), 0);
       await page.close();
       continue;
     }
+    await page.getByText('Studio Mac').first().waitFor({ state: 'attached' });
+    await page.keyboard.press('Escape');
     const add = page.locator('main .shell-main-head button[aria-expanded]');
     for (const open of [false, true]) {
       for (const lines of [true, false]) {

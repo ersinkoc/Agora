@@ -18,7 +18,7 @@ The window writes `#/home`, `#/home/needs` (every request as a card, t-11691), `
 A project opens on Overview at `#/projects/<project>`. Its other tabs add a part such as `/tasks` or `/changes`.
 All projects has the address `#/projects/*`. The old `#/changes` link opens `#/projects/*/changes`.
 All machines' Plans and Map tabs are `#/machines/plans` and `#/machines/map`, and a machine's id is one encoded part.
-On a phone the same address opens the Machines page on that machine.
+On a phone the same address opens the Machines page on that machine, and `#/machines/map` opens the Map screen on its flat map.
 Usage and the Map keep `#/usage` and `#/office` until their icons go.
 A person's move adds a step to Back. An automatic first choice (the first project, the first unread room or
 Home's first request) replaces the address instead, as does the first place shown on load. Back, Forward, a reload

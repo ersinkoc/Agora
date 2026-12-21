@@ -166,6 +166,9 @@ pinch zoom stays on.
    ([phone audit](../reviews/2026-12-06-office-phone-audit.md); screens
    [Office](screens/office-audit/2026-12-06-phone-office-dark.png), [Tools](screens/office-audit/2026-12-06-phone-office-tools-light.png),
    [after Answer](screens/office-audit/2026-12-06-phone-office-answer-light.png)).
+   The switch at the top changes between the campus (**3D**) and the flat **Map**, with the window's names. The window's address of the
+   flat map (`#/machines/map`) opens this screen on the flat map for that visit; no choice of view is saved, and Back goes where the
+   person came from, or to Machines when the visit began there (t-12473).
    With more than three machines its campus tags only the two that matter most (someone waiting first, then the busiest), and leaves
    out the hub's and GitHub's tags (GitHub stays in the list below); the hint says how many more machines there are, with **Show in
    Places**, and a machine without a tag is still a tap on the map (t-6313 O3).

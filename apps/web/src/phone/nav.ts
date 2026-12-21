@@ -10,7 +10,7 @@ export const PHONE_QUERY = '(max-width: 699px), (max-height: 500px) and (pointer
 
 // The phone's screens: the list (what needs you, then the machines and their agents) and one agent. Anything else in the address is
 // a page the window already has (machines, this device, audit, the gallery).
-export type PhoneScreen = { kind: 'home' } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'preview' } | { kind: 'office' } | { kind: 'more' } | { kind: 'details'; tab: PhoneDetailsTab; item?: string; message?: string; project?: string; page?: BoardPage } | { kind: 'page' };
+export type PhoneScreen = { kind: 'home' } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'preview' } | { kind: 'office'; flat?: true } | { kind: 'more' } | { kind: 'details'; tab: PhoneDetailsTab; item?: string; message?: string; project?: string; page?: BoardPage } | { kind: 'page' };
 
 // The side panel's deep subjects (the board, Team chat, Changes, Clipboard, Usage) as screens of their own: a phone has no side panel (visual pass
 // 2026-11; Changes from t-4421, More's second row).
@@ -28,6 +28,8 @@ export const PHONE_AGENTS = '#/agents';
 // The 3D Office as a screen of its own (the maintainer's option (b), 2026-12-06): it shows where agents work and who needs you, and its
 // Answer opens the agent's own screen, whose cards and bar answer. It is no second place to answer.
 export const PHONE_OFFICE = '#/office';
+// t-12473: the window's address of the flat map (Machines' Map tab) is the same screen on its flat half.
+export const PHONE_FLAT_MAP = '#/machines/map';
 // t-4421 (the frame `phoneMore`): More is a page of its own; S7a (t-11055) reaches it from Home's header until S7d removes it.
 export const PHONE_MORE = '#/more';
 
@@ -61,6 +63,7 @@ export function phoneScreen(hash: string): PhoneScreen {
   if (hash === PHONE_NEEDS) return { kind: 'needs' };
   if (hash === PHONE_AGENTS) return { kind: 'agents' };
   if (hash === PHONE_OFFICE) return { kind: 'office' };
+  if (hash === PHONE_FLAT_MAP) return { kind: 'office', flat: true };
   if (hash === PHONE_MORE) return { kind: 'more' };
   if (hash.startsWith(`${PHONE_DETAILS.messages}/`)) {
     const [rawItem = '', rawMessage, ...rest] = hash.slice(PHONE_DETAILS.messages.length + 1).split('/');
@@ -84,6 +87,16 @@ export function backOf(screen: PhoneScreen): string | undefined {
     return screen.message !== undefined ? chatHash(screen.item) : PHONE_DETAILS.messages;
   }
   return screen.kind === 'office' || (screen.kind === 'details' && (screen.tab === 'changes' || screen.tab === 'usage')) ? PHONE_MORE : '#/';
+}
+
+/** The addresses of this visit, as far as the flat map's Back needs them: where the person was before they opened it. */
+export interface Trail { at: string; before?: string; mapFrom?: string }
+/** The trail after the window went to `hash`. A return to the map from an agent opened on it keeps where the map was opened from. */
+export function followHash(trail: Trail, hash: string): Trail {
+  if (trail.at === hash) return trail;
+  const back = trail.before === PHONE_FLAT_MAP && trail.at.startsWith('#/agent/');
+  const mapFrom = hash === PHONE_FLAT_MAP && !back ? trail.at || '#/' : trail.mapFrom;
+  return { at: hash, before: trail.at, mapFrom };
 }
 
 export const agentHash = (id: string) => `#/agent/${encodeURIComponent(id)}`;

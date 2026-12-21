@@ -133,6 +133,8 @@
     {"id": "phone.more.changes", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/changes\"]"},
     {"id": "phone.more.clipboard", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/clipboard\"]"},
     {"id": "phone.more.usage", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/usage\"]"},
+    {"id": "phone.map.switch", "steps": [{"hash": "#/office"}, {"click": ".phone-office [role=radio]:has-text(\"3D\") + [role=radio]:has-text(\"Map\")"}], "expect": ".phone-office .fleet-map-frame"},
+    {"id": "phone.map-flat", "steps": [{"hash": "#/machines/map"}], "expect": ".phone-office .fleet-map-frame"},
     {"id": "phone.more.map", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/office\"]"},
     {"id": "phone.more.settings", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/device\"]"},
     {"id": "phone.more.start", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] button[data-more-row]:has-text(\"Start an agent\")"},
