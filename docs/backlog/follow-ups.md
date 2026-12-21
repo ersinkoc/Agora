@@ -124,7 +124,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a stop therefore needs the node to open an endpoint again (a start or resume, whatever asked for it), never a connection to the old
   one. One such resume is by design: a dormant agent (`go_dormant`, ADR-0167 Amendment B) is resumed for mail when `mesh.wake_resume`
   is on, so that is the first thing to rule out when a stopped agent comes back (here no wake or resume was logged).
-- **The real-turn check of an image path is owed for Claude Code and Codex** (ADR-0199, t-11671, 2026-12-20): their manifests say `[paste] image = "path"` from the tools' documented behaviour (and `codex --image` at launch), but nobody has typed a PNG path into a running Claude Code or Codex prompt and seen the model describe it. One person with a login, once per kind: type the path, send, ask what is in the image; if the tool ignores it, set the kind's `[paste]` to `none`. WrongStack stays `none` until its next release (typed or pasted absolute paths attach, per its developer) is published and confirmed. The window types the path as plain text, so a kind that ignores it fails in plain sight.
+- **The real-turn check of an image path is owed for Claude Code, Codex and WrongStack** (ADR-0199, t-11671, 2026-12-20; WrongStack
+  t-12335, 2026-12-21): their manifests say `[paste] image = "path"` from the tools' documented behaviour (and `codex --image` at
+  launch), and for WrongStack 1.8.18 from a reading of its source (white/agent-167), but nobody has pasted an image into a running
+  Claude Code, Codex or WrongStack pane and seen the model describe it. One person with a login, once per kind: paste an image into the
+  pane, send, ask what is in it; if the tool ignores the path, set the kind's `[paste]` back to `none`. For WrongStack also on macOS,
+  where the node's data folder may lie under a linked folder (`/var` → `/private/var`): WrongStack refuses a path that is a link
+  itself (lstat), which a linked parent folder should not trip. The window types the path as plain text, so a kind that ignores it
+  fails in plain sight.
 - **A stand before the first report after a forked take-up is refused** (t-10311, agent-249, 2026-12-18). A run taken up under the id
   its launch wrote down (ADR-0118 Amendment D's t-10311 note) moves the held id at its first report; a Stop-hook stand that names
   that id before any report is still refused (`session`). One refused stand, since state reports come with every turn. If a capture

@@ -1,6 +1,6 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.20.3"
+version = "2026.12.21.1"
 # Engine 46: [host] features_path (ADR-0190 Amendment B); 45: `[[launch.option]] off_args` (t-11427); 42: `[host]` (ADR-0190).
 min_engine = 48
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
@@ -242,6 +242,13 @@ check_current = "You are on the latest version: v{version}"
 check_available = "Update available: v{version} → v{latest}"
 version_regex = '^(?:WrongStack )?v?([0-9]+\.[0-9]+\.[0-9]+)\s*$'
 
-# ADR-0199: how an image the person pastes or drops reaches this kind. WrongStack takes an image by its own clipboard key (Alt+V) today, which Agora does not drive. Its developer says the next release attaches an image from a typed or pasted absolute path; this stays `none` until that release is confirmed (ADR-0199, the maintainer's answer 4).
+# ADR-0199: how an image the person pastes or drops reaches this kind. `path`, no prefix (the maintainer, 2026-12-21, t-12335):
+# from 1.8.18 (bfb14db1b7) WrongStack attaches an image whose absolute path stands in the submitted line, read from its source by
+# white/agent-167 (packages/tui/src/prompt-images.ts, called at Enter from submit-controller.ts:229-237). Each path is its own token,
+# quoted with "…" or '…', or bare. Its name ends in .png, .jpg, .jpeg, .gif or .webp, and its bytes must be that image: a regular
+# non-empty file, no link. At most 8 paths and 10 MiB in all per prompt; one over that stays as text. A single-line paste under 2000
+# characters stays text in the line (a longer or multi-line one becomes a [pasted #N] chip, which is not scanned), and Agora types the
+# quoted paths on one line with no Enter. A version before 1.8.18 leaves the path as text. Alt+V stays WrongStack's own clipboard read
+# when the window's clipboard holds no image; with one, the window uploads it and types its path (docs/ux/image-paste.md section 4).
 [paste]
-image = "none"
+image = "path"

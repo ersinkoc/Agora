@@ -77,8 +77,8 @@ fn the_shipped_kinds_say_how_they_take_an_image() {
     for (kind, image) in [
         ("claude-code", "path"),
         ("codex", "path"),
-        // Its next release takes a typed path; `none` until that release is confirmed (the maintainer, 2026-12-20).
-        ("wrongstack", "none"),
+        // From 1.8.18 it attaches an image whose path is typed into its prompt (read from its source; the maintainer, 2026-12-21).
+        ("wrongstack", "path"),
         ("antigravity", "none"),
         ("opencode-acp", "acp"),
         ("wrongstack-acp", "acp"),

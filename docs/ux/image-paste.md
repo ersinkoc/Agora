@@ -33,8 +33,10 @@ A text paste, a drop of any other file, and a drop on a pane of this machine sta
   - `acp`: the composer sends image blocks. Its terminal, if it has one, takes no path.
   - `none`, an empty value, or a kind the machine doesn't list: the note says **This agent takes no images**, and nothing is uploaded.
     Empty is never read as `path`.
-  - As shipped: Claude Code and Codex `path`, WrongStack and Antigravity `none`, the ACP kinds `acp`, no prefix yet. WrongStack stays
-    `none` until a person has seen a typed path attached (the maintainer's answer 4).
+  - As shipped: Claude Code, Codex and WrongStack `path` (WrongStack from 1.8.18, which attaches a typed path at Enter, t-12335),
+    Antigravity `none`, the ACP kinds `acp`, no prefix yet. An older WrongStack leaves the path as text. WrongStack takes at most
+    8 paths and 10 MiB of images a prompt: a ninth image, or the second of two large ones (8 MiB each), stays as text. The pane's
+    "images sent" note counts what reached the machine, not what WrongStack attached.
 - **A Shell never** takes a path, whatever its manifest or the hub says, and nor does a Shell with an agent running inside it: a typed
   path there would be a command line. Its paste stays today's (a paste with no text does nothing), and there is no note, since a Shell
   is not an agent's terminal. Until a machine's kinds are read (a moment after it connects), its panes also stay as today, without a

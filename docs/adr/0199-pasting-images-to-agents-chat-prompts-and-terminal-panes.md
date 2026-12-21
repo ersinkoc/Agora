@@ -122,6 +122,9 @@ only one that needs no file on disk. It does nothing for a terminal pane.
 - Manifest step (t-11671): `[paste]` (engine 47) with `image` = `path`, `acp` or `none` and `image_prefix`; `AgentKind.paste_image = 17` and
   `paste_image_prefix = 18`; shipped values: Claude Code and Codex `path` (documented behaviour; the real-turn check is still to do), WrongStack
   `none` (until its next release, which takes typed paths, is confirmed), Antigravity `none`, the ACP kinds `acp`.
+- WrongStack `path` (t-12335, the maintainer's yes, 2026-12-21): from 1.8.18 it attaches an image whose absolute path stands in the
+  submitted line (read from its source by white/agent-167: each path its own token, quoted or bare, an image by name and bytes, at most
+  8 paths and 10 MiB a prompt). `e2e-image-paste` I14 reads a fake's submitted line with that rule; a real turn on WHITE is still to do.
 
 ## Build order (after the decision)
 

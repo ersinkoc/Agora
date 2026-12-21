@@ -21,6 +21,8 @@
 //       reload, tiles only (the window keeps no picture).
 //   I13 (ADR-0199 Amendment B) on a node that offers chat.images_only.v1, an image alone is a message: Send goes with no words, the fake
 //       ACP agent gets the image block and no text block ("images-only:1"), and the bubble is the image only: no line of words, no Copy.
+//   I14 (local Linux, t-12335) a WrongStack-shaped prompt: a kind with the shipped wrongstack.toml's own `[paste]`, its submitted line read
+//       with WrongStack's scan (below). Two images pasted at once, then words and Enter: both paths attach, in order.
 // No real agent and no account: the agent is `sh` under a kind of its own whose manifest's `[paste]` says `path`, as Claude Code's and
 // Codex's do, so the window's lookup reads it from the node's `agent.kinds` answer. Needs a node that offers agent.attach.v1 (t-11700):
 // I1–I4 say so when it does not.
@@ -28,9 +30,9 @@
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run build)
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-image-paste.mjs   (E2E_ENGINE=webkit runs it in WebKit;
 //   E2E_SHOTS=<dir> saves the pane with its note in both themes)
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
 
@@ -142,8 +144,75 @@ image = "path"
   }
 }
 
+// I14: which paths in a submitted line WrongStack attaches, as white/agent-167 read its source for t-12335 (1.8.18,
+// packages/tui/src/prompt-images.ts at Enter). Each candidate is its own token ("…", '…' or bare), an absolute path whose name ends in
+// .png, .jpg, .jpeg, .gif or .webp and whose bytes are that image; a regular non-empty file (no link); at most 8 candidates and 10 MiB
+// in all. A model of that rule for this check, not WrongStack's code.
+const wrongstackAttaches = (line) => {
+  const taken = [];
+  let total = 0;
+  let candidates = 0;
+  for (const [, dq, sq, bare] of line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) {
+    const token = dq ?? sq ?? bare;
+    if (!isAbsolute(token) || !/\.(png|jpe?g|gif|webp)$/i.test(token)) continue;
+    if (++candidates > 8) break;
+    let st;
+    try { st = lstatSync(token); } catch { continue; }
+    if (!st.isFile() || st.size === 0 || total + st.size > 10 * 1024 * 1024) continue;
+    const b = readFileSync(token);
+    const image = b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+      || (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || /^GIF8[79]a/.test(b.subarray(0, 6).toString('latin1'))
+      || (b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP');
+    if (!image) continue;
+    total += st.size;
+    taken.push(token);
+  }
+  return taken;
+};
+
+// I14 (Linux, local only): the kind takes `[paste]` from the shipped wrongstack.toml, so a manifest that says `none` sends nothing. The
+// node's home lies under a folder with a space, so the paths are typed quoted, as on Windows.
+async function wrongstackShaped() {
+  const parent = mkdtempSync(join(tmpdir(), 'ws img '));
+  const previous = process.env.TMPDIR;
+  let local;
+  try {
+    const shipped = readFileSync(resolve(fileURLToPath(new URL('../manifests/agents/wrongstack.toml', import.meta.url))), 'utf8');
+    const paste = shipped.match(/^\[paste\]\n(?:[a-z_]+ = .*\n)+/m)?.[0];
+    if (!paste) throw new Error('wrongstack.toml has no [paste]');
+    const script = join(parent, 'prompt.toml');
+    writeFileSync(script, '[[frame]]\ntext = "PROMPT-HERE"\ninput = true\n[[frame]]\ntext = "SENT"\nclear = false\ninput = true\n');
+    process.env.TMPDIR = parent;
+    local = await startStack({ hostname: 'laptop', viewport: { width: 1920, height: 900 }, manifests: {
+      'ws-shaped.toml': `kind = "wrongstack-shaped"\ndisplay_name = "WrongStack shaped"\nversion = "1"\nmin_engine = 47\n[process]\n`
+        + `launch = ${JSON.stringify([fakeAgent, '--script', script])}\n${paste}`,
+    } });
+    const { page } = local;
+    await local.start('WrongStack shaped');
+    const terminal = page.locator('.xterm-rows');
+    await terminal.getByText('PROMPT-HERE').waitFor();
+    await page.focus('.xterm-helper-textarea');
+    await give(page, 'paste', PNG, ['one.png', 'two.png'], 'image/png');
+    await page.locator('.terminal-frame').getByText('2 images sent to').first().waitFor({ timeout: 30000 });
+    await page.keyboard.type('what changed?');
+    await page.keyboard.press('Enter');
+    await terminal.getByText('SENT').waitFor();
+    const line = (await screen(page)).match(/SUBMITTED: (.*)/)?.[1] ?? '';
+    const taken = wrongstackAttaches(line);
+    check(taken.length === 2 && taken.every((p) => p.endsWith('.png') && line.includes(`"${p}"`)) && line.endsWith('what changed?'),
+      `I14 WrongStack's scan attaches both quoted paths of one paste, and the words stay (${line.slice(0, 160)})`);
+    check(!local.errors.length, 'I14 no page errors');
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    await local?.close();
+    rmSync(parent, { recursive: true, force: true });
+  }
+}
+
 if (process.platform === 'linux' && !process.env.AGORA_REMOTE_ORIGIN) {
   try { await terminalLifetime(); } catch (e) { check(false, `I10 terminal lifetime: ${e.message}`); }
+  try { await wrongstackShaped(); } catch (e) { check(false, `I14 WrongStack-shaped prompt: ${e.message}`); }
 }
 
 let stack;
