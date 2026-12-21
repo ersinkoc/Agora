@@ -48,9 +48,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   added to the WebKit CI lane, use the engine's keyboard traversal that reaches clickable controls.
   [Safari keyboard shortcuts](https://support.apple.com/guide/safari/keyboard-shortcuts-and-gestures-cpsh003/mac)
 
-- **The desktop app's icons still show the old letter mark** (t-12053 N1b, 2026-12-21). The window, `apps/web/public/icon.svg` and its
-  PNGs draw the wing-A (`kit/BrandMark.tsx`'s `MARK_PATHS` on Dark's brand pair); `apps/desktop/src-tauri/icons/` (PNG, `.ico`, and the
-  macOS and Windows sizes) are redrawn from the same paths with slice N8, which owns the desktop app and checks them on each OS.
+- **The desktop icon's strokes soften at 16 px** (t-12286, agent-272). The wing is recognisable, but its strokes are only
+  1.07 px wide and run together. Try a dedicated 16 px drawing for the PNG and the matching ICO entry with a smaller inset
+  and a stroke near 3.4 on the 24-unit grid. Compare it at native size on the taskbar before changing the other sizes.
 - **`AgentSnapshot.model`'s comment in `schema/agora/v1/client.proto` still lists ADR-0123's old order** (t-12073, 2026-12-20). The
   model reported since the start now comes before the launch setting `model` (ADR-0123 Amendment A). The field's shape and meaning
   are unchanged, so only the comment is stale. It waits for the next schema edit with the maintainer's OK. Also left from t-12073:
