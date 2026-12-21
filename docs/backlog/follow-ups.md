@@ -37,11 +37,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **ADR-0168's context says a terminal agent's approvals already show as request cards** (`docs/adr/0168-…:30`); they do not: Needs you
   shows such an agent only as a row that opens it (`HomeQueue.tsx:98-101`, found by t-12267). Correct the line (an Accepted ADR: a
   one-line note pointing at ADR-0200) when ADR-0200's layer 1 lands.
-- **A measure loop in the tab strip still blanks the whole window** (t-12201, agent-249's review). TabStrip measures itself after every
-  render, and a "more" button that comes and goes has twice ended in React's #185 and a blank page (t-2276; t-12201, fixed in
-  `24563df8b`). Defence in depth: stop flipping `edges.overflowing` after a few changes in one task and keep the last answer, so the next
-  unknown oscillation leaves a slightly wrong strip instead of a dead page. A third case: `e2e-language-choice`'s one-off #185 (t-12196)
-  was the same loop; under a 4x CPU throttle it is red 3/3 without `24563df8b`'s change and green with it.
 - **The desktop icon's strokes soften at 16 px** (t-12286, agent-272). The wing is recognisable, but its strokes are only
   1.07 px wide and run together. Try a dedicated 16 px drawing for the PNG and the matching ICO entry with a smaller inset
   and a stroke near 3.4 on the 24-unit grid. Compare it at native size on the taskbar before changing the other sizes.

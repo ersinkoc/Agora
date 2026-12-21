@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { TabStrip, type StripTab } from './TabStrip';
 
@@ -94,6 +94,54 @@ function Strip() {
   );
 }
 
+it('accepts a third measurement change when the tabs then settle', () => {
+  const rect = proto.getBoundingClientRect;
+  let measures = 0;
+  proto.getBoundingClientRect = function () {
+    const box = rect.call(this);
+    if (this.id === 'tab-b' && ++measures === 2) return { ...box, right: stripWidth() };
+    return box;
+  };
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    act(() => root.render(<Strip />));
+    expect(more()).toBe(true);
+    expect(host.querySelector('#tab-b')?.hasAttribute('data-cut')).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('leaves every tab scrollable when the button flips on every measure, then recovers on a later resize', async () => {
+  const rect = proto.getBoundingClientRect;
+  let oscillate = true;
+  proto.getBoundingClientRect = function () {
+    const box = rect.call(this);
+    // The second tab fits only while the button is present. Every change asks React to undo it.
+    // Give the later resize an observable change even with More absent.
+    if (!oscillate && this.classList.contains('tab-strip')) return { ...box, width: box.width + 10, right: box.right + 10 };
+    if (this.id === 'tab-b' && oscillate && more()) return { ...box, right: stripWidth() };
+    return box;
+  };
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    for (let i = 0; i < 2; i++) {
+      act(() => root.render(<Strip />));
+      expect(more()).toBe(false);
+      expect(host.querySelectorAll('[role=tab]:not([data-cut])')).toHaveLength(2);
+      await Promise.resolve();
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    oscillate = false;
+    act(() => root.render(<Strip />));
+    expect(more()).toBe(true);
+    expect(host.querySelector('#tab-b')?.hasAttribute('data-cut')).toBe(true);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 describe('the tab strip at a width where its "more" button decides whether the tabs fit', () => {
   it('measures itself to one answer and keeps the tabs on screen', () => {
     expect(containerSelector, 'app.css names the tab-strip size container').not.toBe('');
@@ -157,19 +205,22 @@ describe('the tab strip in a row with no room at all', () => {
 describe('the tab strip in a row that has room for its tabs once the "more" button goes', () => {
   let ROW_W = 202;
   let TRAIL = 0;
+  let shrink = 0;
+  const trail = () => TRAIL - (more() ? shrink : 0);
   const BUTTON = 28;
   const rect = (left: number, width: number) => ({ left, right: left + width, top: 0, bottom: 36, width, height: 36, x: left, y: 0, toJSON() {} }) as DOMRect;
   let widthsOf: Record<string, number> = {};
   const shown = () => [...document.querySelectorAll<HTMLElement>('.tab-strip [role=tab]')].map((n) => n.id);
-  const stripW = () => Math.max(0, ROW_W - TRAIL - (more() ? BUTTON : 0));
+  const stripW = () => Math.max(0, ROW_W - trail() - (more() ? BUTTON : 0));
   const total = () => shown().reduce((sum, id) => sum + (widthsOf[id] ?? 0), 0);
   beforeEach(() => {
     ROW_W = 202;
     TRAIL = 0;
+    shrink = 0;
     widthsOf = { 'tab-p': 90, 'tab-q': 100, 'tab-r': 120 };
     proto.getBoundingClientRect = function (this: HTMLElement) {
       if (this.classList.contains('tab-row')) return rect(0, ROW_W);
-      if (this.id === 'trail') return rect(ROW_W - TRAIL, TRAIL);
+      if (this.id === 'trail') return rect(ROW_W - trail(), trail());
       if (this.classList.contains('tab-strip')) return rect(0, stripW());
       const at = shown().indexOf(this.id);
       if (at >= 0) return rect(shown().slice(0, at).reduce((sum, id) => sum + (widthsOf[id] ?? 0), 0), widthsOf[this.id] ?? 0);
@@ -179,10 +230,50 @@ describe('the tab strip in a row that has room for its tabs once the "more" butt
     Object.defineProperty(Element.prototype, 'clientWidth', { configurable: true, get(this: Element) { return this.classList.contains('tab-strip') ? stripW() : 0; } });
     Object.defineProperty(Element.prototype, 'scrollWidth', { configurable: true, get(this: Element) { return this.classList.contains('tab-strip') ? Math.max(stripW(), total()) : 0; } });
   });
-  function Row({ ids }: { ids: string[] }) {
-    const list: StripTab[] = ids.map((id, i) => ({ id, label: id, active: i === 0 }));
+  function Row({ ids, state }: { ids: string[]; state?: StripTab['state'] }) {
+    const list: StripTab[] = ids.map((id, i) => ({ id, label: id, active: i === 0, state }));
     return <TabStrip tabs={list} onPick={() => {}} trailing={TRAIL ? <span id="trail" /> : undefined}>{list.map((x) => <div key={x.id} id={`tab-${x.id}`} role="tab" aria-selected={x.active} className="ide-tab">{x.label}</div>)}</TabStrip>;
   }
+  // t-12431: even the room left by a trailing control can change when More appears.
+  it.each([[0, 100], [10, 100], [0.4, 100], [0, 70]])(
+    'keeps the row scrollable when More shrinks the trailing control by %s px and the second tab to %s px',
+    async (delta, narrow) => {
+      ROW_W = 222;
+      TRAIL = 20;
+      shrink = delta;
+      let sawMore = false;
+      widthsOf = { 'tab-p': 90, get 'tab-q'() {
+        if (more()) sawMore = true;
+        return more() ? narrow : 120;
+      } };
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        act(() => root.render(<Row ids={['p', 'q']} />));
+        expect(sawMore).toBe(true);
+        expect(more()).toBe(false);
+        expect(host.querySelectorAll('[role=tab]:not([data-cut])')).toHaveLength(2);
+        await Promise.resolve();
+        sawMore = false;
+        act(() => root.render(<Row ids={['p', 'q']} state="working" />));
+        expect(more()).toBe(false);
+        expect(host.querySelector('[data-cut]')).toBeNull();
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(sawMore).toBe(false);
+        await Promise.resolve();
+        ROW_W = 260;
+        act(() => root.render(<Row ids={['p', 'q']} />));
+        expect(more()).toBe(false);
+        ROW_W = 160;
+        act(() => root.render(<Row ids={['p', 'q']} />));
+        expect(more()).toBe(true);
+        expect(host.querySelector('#tab-q')?.hasAttribute('data-cut')).toBe(true);
+        act(() => root.render(<Row ids={['p']} />));
+        expect(more()).toBe(false);
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 
   it('keeps the button while a tab is out of view, and drops it when the tabs fit the row without it', () => {
     act(() => root.render(<Row ids={['p', 'q', 'r']} />));

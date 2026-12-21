@@ -3,6 +3,7 @@
   "desktop": [
     {"id": "place.home", "steps": [{"place": "Home"}], "expect": "main[data-place=\"home\"]"},
     {"id": "place.agents", "steps": [{"place": "Agents"}], "expect": "main[data-place=\"agents\"]"},
+    {"id": "agents.tab-strip", "steps": [{"place": "Agents"}], "expect": ".tab-strip [role=tab][aria-selected=true]:not([data-cut])"},
     {"id": "place.projects", "steps": [{"place": "Projects"}], "expect": "main[data-place=\"board\"]"},
     {"id": "chat.opens-with-composer", "steps": [{"hash": "#/chat"}], "expect": ".chat-mailbox__compose textarea"},
     {"id": "place.chat", "steps": [{"place": "Team chat"}], "expect": "main[data-place=\"chat\"]"},

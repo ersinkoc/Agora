@@ -10,14 +10,22 @@ import { onFontsLoaded } from '../design/fontsLoaded';
 // `word`: the state's own words where they differ from its name (an agent stopped with its machine, `shownState`).
 export interface StripTab { id: string; label: string; active: boolean; state?: UiState; word?: string; failed?: boolean }
 
+const MAX_MEASURE_CHANGES = 8;
+type Measurement = ReturnType<typeof stripOverflow>;
+const scrollOnly: Measurement = { start: false, end: false, overflowing: false, hidden: [] };
+Object.freeze(scrollOnly.hidden);
+Object.freeze(scrollOnly);
+
 // The tab row of a group. When the tabs are wider than the space they scroll sideways, the edge that has more fades, the tab in front is
 // always brought into view, and a "more" menu lists the tabs that are cut off so none is out of reach (also on a touch screen). The tabs
 // themselves (drag, close, keys) are the caller's; this only owns the strip around them.
 export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly StripTab[]; onPick: (id: string) => void; children: ReactNode; trailing?: ReactNode }) {
   const strip = useRef<HTMLDivElement>(null);
   const moreBox = useRef<HTMLSpanElement>(null);
-  const [edges, setEdges] = useState({ start: false, end: false, overflowing: false });
-  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [edges, setEdges] = useState(scrollOnly);
+  const hiddenIds = edges.hidden;
+  const pass = useRef({ last: scrollOnly, changes: 0, warned: false });
+  const held = useRef<{ width: number; tabs: readonly StripTab[]; spans: { left: number; right: number }[] } | null>(null);
   const front = tabs.find((x) => x.active)?.id;
   const frontRef = useRef(front);
   frontRef.current = front;
@@ -48,11 +56,38 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
     const row = el.parentElement;
     const others = row ? [...row.children].reduce((sum, c) => (c === el || c === more ? sum : sum + c.getBoundingClientRect().width), 0) : 0;
     const moreWidth = more?.getBoundingClientRect().width ?? 0;
-    const { hidden: ids, ...next } = stripOverflow(el, box, spans, row ? moreRoom(row.getBoundingClientRect().width, others, moreWidth) : moreWidth);
-    setHiddenIds((cur) => (cur.join('\n') === ids.join('\n') ? cur : ids));
+    let next = stripOverflow(el, box, spans, row ? moreRoom(row.getBoundingClientRect().width, others, moreWidth) : moreWidth);
+    // Layout effects run synchronously through nested renders. Bound changes to the whole measurement (even a
+    // changing list of cut tabs can loop), then leave every tab in the scrollable row until the next task.
+    const run = pass.current;
+    const prev = run.last; // Only measure writes edges. Compare with the last requested state even before React commits it.
+    // t-12431: remember the unbuttoned layout once it settles. A status tick alone must not restart eight renders.
+    // Only compare in a later task. The button itself may resize the row, the trailing controls and the tabs.
+    const last = held.current;
+    const tabs = tabsRef.current;
+    if (last && run.changes === 0 && (Math.abs(last.width - box.width) > 1 || last.tabs.length !== tabs.length
+      || tabs.some((tab, i) => tab.id !== last.tabs[i]?.id || tab.label !== last.tabs[i]?.label || tab.active !== last.tabs[i]?.active)
+      || spans.some((s, i) => {
+        const old = last.spans[i];
+        return !old || Math.abs((s.right - s.left) - (old.right - old.left)) > 1;
+      }))) held.current = null;
+    if (!more && run.changes >= MAX_MEASURE_CHANGES) held.current = { width: box.width, tabs, spans };
+    if (held.current || run.changes >= MAX_MEASURE_CHANGES) next = scrollOnly;
+    if (prev.start !== next.start || prev.end !== next.end || prev.overflowing !== next.overflowing ||
+        prev.hidden.length !== next.hidden.length || prev.hidden.some((id, i) => id !== next.hidden[i])) {
+      if (++run.changes === 1) queueMicrotask(() => { run.changes = 0; });
+      if (run.changes === MAX_MEASURE_CHANGES) {
+        next = scrollOnly;
+        if (!run.warned) {
+          run.warned = true;
+          console.warn('TabStrip: unstable layout, using horizontal scrolling');
+        }
+      }
+      run.last = next;
+      setEdges(next);
+    }
     // A tab that is only partly in view would show a fragment of its title: it is not drawn (the "more" menu lists it) until scrolled whole into view.
-    for (const x of tabsRef.current) { const n = document.getElementById(`tab-${x.id}`); if (n) n.toggleAttribute('data-cut', ids.includes(x.id) && !x.active); }
-    setEdges((cur) => (cur.start === next.start && cur.end === next.end && cur.overflowing === next.overflowing ? cur : next));
+    for (const x of tabsRef.current) { const n = document.getElementById(`tab-${x.id}`); if (n) n.toggleAttribute('data-cut', next.hidden.includes(x.id) && !x.active); }
   }, []);
   useLayoutEffect(measure);
   useEffect(() => {
