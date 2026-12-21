@@ -22,7 +22,12 @@ try {
   if (!task?.task_id) throw new Error('The scratch project task was not created');
   await page.goto(`${origin}/#/`);
   await goPlace(page, 'Home');
-  const here = () => page.locator('nav.shell-bar [aria-current="page"]').first().innerText().then((s) => s.split('\n')[0].trim(), () => '');
+  // With icons only (ADR-0024 Amendment D), innerText is empty or just the badge. The button's label includes the place in both modes.
+  const current = page.locator('nav.shell-bar button[aria-current="page"]').first();
+  const here = async () => (await current.getAttribute('aria-label', { timeout: 3000 }).catch(() => '')) ?? '';
+  const waitHere = (place, timeout) => page.waitForFunction(
+    (name) => document.querySelector('nav.shell-bar button[aria-current="page"]')?.getAttribute('aria-label')?.startsWith(name),
+    place, { timeout });
   const hashNow = () => page.evaluate(() => window.location.hash);
   // Old and new addresses, each from Home: the place it names is the one marked, and the address is the place's new one.
   const table = [['#/board', 'Projects', '#/projects'], ['#/projects', 'Projects', '#/projects'], ['#/changes', 'Projects', '#/projects/*/changes'],
@@ -31,7 +36,7 @@ try {
   for (const [address, place, written] of table) {
     await goPlace(page, 'Home');
     await page.evaluate((a) => { window.location.hash = a; }, address);
-    await page.waitForFunction((p) => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith(p), place).catch(() => {});
+    await waitHere(place).catch(() => {});
     const at = await here();
     check(at.startsWith(place), `${address} opens ${place} (the icon bar marks "${at}")`);
     // Projects opens on a project of its own choosing and Home on what waits first, else its Overview (t-11053), so their address gains
@@ -45,7 +50,7 @@ try {
   // t-11532: a click on a place and an address set in the same moment are two changes, and the window goes where the last one says, even
   // back to the address it had (both hashchange events then read the location after the second change).
   await page.evaluate(() => { window.location.hash = '#/chat'; });
-  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat')).catch(() => {});
+  await waitHere('Team chat').catch(() => {});
   const clicked = await page.evaluate(() => {
     const home = [...document.querySelectorAll('nav.shell-bar button')].find((b) => /^Home\b/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''));
     home?.click();
@@ -53,7 +58,7 @@ try {
     return home !== undefined;
   });
   check(clicked, 'the icon bar has Home to click');
-  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat'), undefined, { timeout: 3000 }).catch(() => {});
+  await waitHere('Team chat', 3000).catch(() => {});
   check((await here()).startsWith('Team chat') && (await hashNow()) === '#/chat', `a click on Home and #/chat in one moment end on Team chat (${await here()}, ${await hashNow()})`);
   // S2: a move through the icon bar writes the place's address, and Back and Forward walk them, the place following.
   await goPlace(page, 'Home');
@@ -63,13 +68,13 @@ try {
   await page.locator('nav.shell-bar').getByRole('button', { name: /^Projects\b/ }).click();
   check((await hashNow()).startsWith('#/projects'), `Projects writes #/projects (${await hashNow()})`);
   await page.goBack();
-  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat')).catch(() => {});
+  await waitHere('Team chat').catch(() => {});
   check((await here()).startsWith('Team chat') && (await hashNow()) === '#/chat', `Back returns to Team chat (${await here()}, ${await hashNow()})`);
   await page.goBack();
-  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Home')).catch(() => {});
+  await waitHere('Home').catch(() => {});
   check((await here()).startsWith('Home') && (await hashNow()) === '#/home', `Back again returns Home (${await here()}, ${await hashNow()})`);
   await page.goForward();
-  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat')).catch(() => {});
+  await waitHere('Team chat').catch(() => {});
   check((await here()).startsWith('Team chat'), `Forward goes to Team chat again (${await here()})`);
   // A project's tabs are history entries. A copied Tasks URL opens Tasks again, including after reload.
   await goPlace(page, 'Home');
@@ -123,7 +128,7 @@ try {
   check(await tabIs('flow') === 1, 'A cold reload of the project’s Flow link opens Flow as its data arrives');
   await page.goBack();
   await page.waitForURL(`**/${settingsAddress}`);
-  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Settings'));
+  await waitHere('Settings');
   check((await here()).startsWith('Settings') && (await hashNow()) === settingsAddress, 'Back from the Settings Flows button returns to Settings');
   // S3: Machines writes its machine and the tab chosen (`#/machines/<id>/updates`), the id as one part; a reload opens that tab again.
   await goPlace(page, 'Machines');
@@ -143,9 +148,9 @@ try {
   check((await here()).startsWith('Machines') && tabNow.startsWith('Updates'), `a reload opens the machine on Updates again (${await here()}, "${tabNow}")`);
   // A reload keeps the place its address names.
   await page.evaluate(() => { window.location.hash = '#/projects'; });
-  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Projects')).catch(() => {});
+  await waitHere('Projects').catch(() => {});
   await page.reload();
-  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Projects')).catch(() => {});
+  await waitHere('Projects').catch(() => {});
   check((await here()).startsWith('Projects') && (await hashNow()).startsWith('#/projects'), `a reload stays in Projects (${await here()}, ${await hashNow()})`);
   // The phone: Settings' Flows row used to land on a blank #/device/flows.
   await page.setViewportSize({ width: 390, height: 800 });
@@ -163,7 +168,7 @@ try {
   await page.waitForTimeout(800);
   check((await hashNow()) === '#/messages', `the phone keeps its own address (${await hashNow()})`);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat')).catch(() => {});
+  await waitHere('Team chat').catch(() => {});
   await page.waitForFunction(() => window.location.hash.startsWith('#/chat'), null, { timeout: 3000 }).catch(() => {});
   check((await here()).startsWith('Team chat') && (await hashNow()).startsWith('#/chat'), `widened, it opens Team chat at #/chat (${await here()}, ${await hashNow()})`);
   // The retired preference cannot take a person out of the shell on reload.

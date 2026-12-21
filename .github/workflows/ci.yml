@@ -755,6 +755,10 @@ jobs:
         run: node scripts/e2e-phone-team.mjs
         timeout-minutes: 10
         if: ${{ !cancelled() }}
+      - name: 'Place addresses, Back and Forward, reloads and phone navigation'
+        run: node scripts/e2e-place-addresses.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
       - name: 'Real plugin loader and window, under the hub''s headers'
         run: node scripts/e2e-plugin-presentation.mjs
         timeout-minutes: 10
