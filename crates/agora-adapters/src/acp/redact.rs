@@ -1,6 +1,7 @@
 //! The agent's stderr: kept, cut to a short tail, and stripped of anything that looks like a secret or a home folder.
 
 use super::*;
+use agora_platform::{PipeEnd, QuietPipe, Taken};
 
 /// A notice's parameters: a reason's parameters with every value as a string.
 pub(super) fn notice_params(params: &Value) -> Value {
@@ -383,43 +384,113 @@ pub(super) fn replace_ignoring_ascii_case(text: &str, needle: &str, with: &str) 
     out
 }
 
-/// Copies the agent's stderr to the bridge's own (diagnostics for whoever runs the node, as before) and keeps its last bytes. The
-/// receiver hears when the stream ended.
 /// The last bytes of the agent's stderr and how many it wrote in all (so a turn can take what was written during it).
 #[derive(Default)]
 pub(super) struct Kept {
     pub(super) buf: Vec<u8>,
     pub(super) total: u64,
+    /// The agent's stderr itself, read only under the lock that guards this (t-12371), so no byte is ever between the pipe and `buf`:
+    /// whoever holds the lock and takes what waits has everything the agent wrote until then. `None` once it ended (and in tests).
+    pipe: Option<QuietPipe<Box<dyn PipeEnd + Send>>>,
 }
 
 impl Kept {
+    /// A `Kept` that owns `r` with no thread reading it, for tests of what a turn takes by itself.
+    #[cfg(test)]
+    pub(super) fn with_pipe(r: impl PipeEnd + Send + 'static) -> io::Result<Self> {
+        Ok(Self {
+            pipe: Some(QuietPipe::new(Box::new(r) as Box<dyn PipeEnd + Send>)?),
+            ..Self::default()
+        })
+    }
+
     /// What was written since `mark` (a `total` taken earlier), as far as it is still kept.
     pub(super) fn since(&self, mark: u64) -> &[u8] {
         let new = usize::try_from(self.total.saturating_sub(mark)).unwrap_or(usize::MAX);
         &self.buf[self.buf.len().saturating_sub(new)..]
     }
+
+    /// Takes what already waits in the agent's stderr, at most `limit` bytes (so a flood holds the lock only that long), keeps its
+    /// last bytes and adds all it took to `echo`, for the caller to copy to the bridge's own stderr once the lock is let go. Never
+    /// waits for more. True once the stream ended (or failed).
+    pub(super) fn take_waiting(&mut self, limit: usize, echo: &mut Vec<u8>) -> bool {
+        let Some(pipe) = self.pipe.as_mut() else {
+            return true;
+        };
+        let mut chunk = [0u8; 1024];
+        let start = echo.len();
+        while echo.len() - start < limit {
+            let room = (limit - (echo.len() - start)).min(chunk.len());
+            match pipe.take(&mut chunk[..room]) {
+                Ok(Taken::Bytes(n)) => {
+                    echo.extend_from_slice(&chunk[..n]);
+                    self.buf.extend_from_slice(&chunk[..n]);
+                    self.total = self.total.saturating_add(n as u64);
+                    let over = self.buf.len().saturating_sub(STDERR_KEEP);
+                    self.buf.drain(..over);
+                }
+                Ok(Taken::Nothing) => return false,
+                Ok(Taken::Closed) | Err(_) => {
+                    self.pipe = None;
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
-pub(super) fn keep_stderr(r: ChildStderr, kept: Arc<Mutex<Kept>>) -> Receiver<()> {
+/// Copies the agent's stderr to the bridge's own (diagnostics for whoever runs the node, as before) and keeps its last bytes in
+/// `kept`, which then owns the stream. The thread waits for bytes on a watcher of its own, outside the lock, and takes them under it.
+/// The receiver hears when the stream ended.
+///
+/// Each taker copies what it took to the bridge's own stderr after letting the lock go, so two chunks (this thread's and a turn's) may
+/// reach it in either order: that copy is for whoever reads the node's log; the kept bytes are always in order.
+pub(super) fn keep_stderr(r: ChildStderr, kept: Arc<Mutex<Kept>>) -> io::Result<Receiver<()>> {
+    let pipe = QuietPipe::new(Box::new(r) as Box<dyn PipeEnd + Send>)?;
+    let watch = pipe.watch()?;
+    kept.lock().unwrap_or_else(|e| e.into_inner()).pipe = Some(pipe);
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let mut r = r;
-        let mut buf = [0u8; 1024];
+        let mut echo = Vec::new();
         loop {
-            let n = match r.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => n,
+            let ended = watch.wait().is_err() || {
+                let mut k = kept.lock().unwrap_or_else(|e| e.into_inner());
+                k.take_waiting(STDERR_ROUND, &mut echo)
             };
-            let _ = io::stderr().write_all(&buf[..n]);
-            let mut k = kept.lock().unwrap_or_else(|e| e.into_inner());
-            k.buf.extend_from_slice(&buf[..n]);
-            k.total = k.total.saturating_add(n as u64);
-            let over = k.buf.len().saturating_sub(STDERR_KEEP);
-            k.buf.drain(..over);
+            let _ = io::stderr().write_all(&echo);
+            echo.clear();
+            if ended {
+                break;
+            }
         }
+        kept.lock().unwrap_or_else(|e| e.into_inner()).pipe = None;
         let _ = tx.send(());
     });
-    rx
+    Ok(rx)
+}
+
+/// Takes everything that waits in the agent's stderr, in rounds of at most `round` bytes with the lock let go between them, at most
+/// [`STDERR_ROUNDS`] rounds (so the newest lines of a flood larger than one round are not left in the pipe), then gives `then` the
+/// `Kept` under the same lock as the last round: nothing the agent wrote before it is outside it. A flood past all the rounds reports
+/// what was taken by then.
+pub(super) fn take_all<T>(kept: &Mutex<Kept>, round: usize, then: impl FnOnce(&Kept) -> T) -> T {
+    let mut echo = Vec::new();
+    let mut rounds = 1;
+    loop {
+        let mut k = kept.lock().unwrap_or_else(|e| e.into_inner());
+        let ended = k.take_waiting(round, &mut echo);
+        if ended || echo.len() < round || rounds >= STDERR_ROUNDS {
+            let out = then(&k);
+            drop(k);
+            let _ = io::stderr().write_all(&echo);
+            return out;
+        }
+        drop(k);
+        let _ = io::stderr().write_all(&echo);
+        echo.clear();
+        rounds += 1;
+    }
 }
 
 /// Waits a little for an agent whose output ended to exit, then kills it. Its exit code when it exited on its own with one.
@@ -441,6 +512,19 @@ pub(super) fn wait_briefly(child: &mut Child) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// t-12371: a flood larger than one round is taken in rounds, so the newest bytes are kept, not left in the pipe.
+    #[test]
+    fn a_take_of_all_that_waits_goes_round_after_round() -> io::Result<()> {
+        let (r, mut w) = std::io::pipe()?;
+        let kept = Mutex::new(Kept::with_pipe(r)?);
+        w.write_all(b"0123456789abcdefghijklmnopqrstuvwxy")?;
+        let (total, kept_bytes) = take_all(&kept, 10, |k| (k.total, k.since(0).to_vec()));
+        assert_eq!(total, 35);
+        assert_eq!(kept_bytes, b"0123456789abcdefghijklmnopqrstuvwxy");
+        drop(w);
+        Ok(())
+    }
 
     #[test]
     fn stderr_tail_keeps_lines_after_unterminated_escapes_f517136() {

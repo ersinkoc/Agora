@@ -334,8 +334,10 @@ The bridge never writes text for people. When something went wrong it gives a st
 | `adapter.no_answer` | `kind`, `call` (`prompt`), `waited_ms`, `entries` | ADR-0110 decision 6: a prompt's adapter did not answer `session/prompt` within the node's wait; it may hold the prompt, so its entry (`entries`, its id) stays, marked as not confirmed (the node's own notice; an adapter does not send it) | a `CHAT_KIND_NOTICE` entry |
 | `adapter.queue_dropped` | `count` | Prompts that waited behind a turn will not be sent: `AgentCancelTurn` with `drop_queue`, or the adapter ended (the node's own notice, ADR-0090; an adapter does not send it) | a `CHAT_KIND_NOTICE` entry; the dropped prompts' entries leave the transcript |
 
-For `turn_empty` and `turn_failed` the bridge waits 100 ms for the last lines and adds what the agent wrote to stderr during that turn,
-scrubbed and limited like an exit's tail. A `log` line's `message` is the JSON `{"code": ..., "params": {...}}`. `stderr_tail` is at most the last 5 non-empty lines and 400
+For `turn_empty` and `turn_failed` the bridge adds what the agent wrote to stderr during that turn, scrubbed and limited like an
+exit's tail. It does not wait for the last lines: the agent's stderr is read only under one lock, and the turn's end takes what still
+waits in the pipe under it, so every line written before the answer is there (t-12371). The turn starts before the prompt is sent.
+A `log` line's `message` is the JSON `{"code": ..., "params": {...}}`. `stderr_tail` is at most the last 5 non-empty lines and 400
 bytes of the agent's stderr (cut at the front, marked `…`). Escape sequences and control characters are removed, OSC, DCS, APC and
 PM sequences with their whole payload (a hyperlink's address, a window title). The home folder is written `~` (every spelling of it): the bridge's own `HOME` when it has one, and in any case any user's home folder (`/Users/<name>`, `/home/<name>`, `/root`, `C:\Users\<name>`, `C:/Users/<name>`, `/c/Users/<name>`, drive and `Users` in any case, names with dots or spaces), since under a node the bridge runs without `HOME`.
 Replaced by `[redacted]`: the user and password of a URL (`https://user:pass@host` → `https://[redacted]@host`); any unbroken run of

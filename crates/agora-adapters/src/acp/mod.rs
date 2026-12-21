@@ -94,8 +94,11 @@ const EXIT_WAIT: Duration = Duration::from_secs(2);
 /// agent started still holds the stream (t-6564: 500 ms before, which a loaded machine's late reader could miss, cutting the tail a
 /// person reads).
 const STDERR_END_WAIT: Duration = Duration::from_secs(2);
-/// How long a failed or empty turn waits for the stderr lines the agent wrote just before it answered.
-const STDERR_SETTLE: Duration = Duration::from_millis(100);
+/// The most of the agent's stderr taken in one hold of its lock (t-12371): a flood holds the lock only that long. A pipe holds 64 KiB
+/// on Linux, so a turn's end takes all that waits.
+const STDERR_ROUND: usize = 64 * 1024;
+/// The most rounds a turn's end (or start) takes of what waits, with the lock let go between them: 1 MiB in all.
+const STDERR_ROUNDS: usize = 16;
 /// How long the bridge waits for a late request after its agent dies before opening a session.
 const LATE_REQUEST_WAIT: Duration = Duration::from_secs(2);
 /// ADR-0101 (Codex review of PR #1007): how long a person's answer may wait for the writer's report before the agent is ended (as for
@@ -747,12 +750,19 @@ struct Bridge<W: Write> {
 }
 
 impl<W: Write> Bridge<W> {
-    /// What the agent wrote to stderr during the current turn, as a report (scrubbed and size-limited like an exit's tail). Its
-    /// stderr is read by another thread, so a moment is given for the lines written just before the answer.
+    /// What the agent wrote to stderr during the current turn, as a report (scrubbed and size-limited like an exit's tail). What it
+    /// wrote before it answered is either kept already or still waits in the pipe, which is taken here under the same lock (t-12371:
+    /// no wait for the reading thread, which never holds bytes outside the lock).
     fn turn_stderr(&self) -> (String, Vec<usize>) {
-        std::thread::sleep(STDERR_SETTLE);
-        let k = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
-        stderr_tail_at(k.since(self.turn_mark), self.home.as_deref())
+        take_all(&self.stderr, STDERR_ROUND, |k| {
+            stderr_tail_at(k.since(self.turn_mark), self.home.as_deref())
+        })
+    }
+
+    /// How much the agent has written to stderr until now, all of what already waits in the pipe included (t-12371), for a turn's
+    /// `turn_mark`. A read of the pipe that never waits: a normal turn's start only gains a system call.
+    fn stderr_mark(&self) -> u64 {
+        take_all(&self.stderr, STDERR_ROUND, |k| k.total)
     }
 
     fn send_node(&mut self, v: &Value) -> io::Result<()> {
@@ -1493,7 +1503,14 @@ where
             }
         };
     let kept = Arc::new(Mutex::new(Kept::default()));
-    let stderr_done = keep_stderr(stderr, Arc::clone(&kept));
+    let stderr_done = match keep_stderr(stderr, Arc::clone(&kept)) {
+        Ok(done) => done,
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
+    };
     let (tx, rx) = sync_channel(INPUT_QUEUE);
     lines(input, Ev::Node, tx.clone());
     lines(stdout, Ev::Agent, tx.clone());

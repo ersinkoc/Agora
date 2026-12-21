@@ -2107,3 +2107,24 @@ fn image_metadata_bounds_are_checked_before_opening_files() {
     image["mime"] = json!("image/svg+xml");
     assert!(checked_images(&json!([image])).is_none());
 }
+
+/// t-12371: a turn's report has what the agent wrote before it answered even when no thread has read it yet (it waits in the pipe),
+/// and what it wrote before the turn began is not in it (taken when the turn's mark is).
+#[test]
+fn a_turn_takes_its_stderr_from_the_pipe_and_not_what_came_before() -> std::io::Result<()> {
+    use super::*;
+    use std::io::Write;
+
+    let (r, mut w) = std::io::pipe()?;
+    let mut b = bridge_with_buffered_chat()?;
+    b.stderr = Arc::new(Mutex::new(Kept::with_pipe(r)?));
+    // A problem line too, so the tail would keep it (it keeps only such lines when there are any).
+    w.write_all(b"ERROR an older line\n")?;
+    b.turn_mark = b.stderr_mark();
+    w.write_all(b"ERROR provider refused the key\n")?;
+    let (tail, _) = b.turn_stderr();
+    assert!(tail.contains("provider refused the key"), "{tail:?}");
+    assert!(!tail.contains("older line"), "{tail:?}");
+    drop(w);
+    Ok(())
+}

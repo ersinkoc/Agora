@@ -189,6 +189,9 @@ impl<W: Write> Bridge<W> {
                 }
                 let mut request = json!({"sessionId":sid});
                 request["prompt"] = Value::Array(prompt);
+                // This turn's stderr starts here, before the agent can have the prompt: taken after, a loaded bridge counted what the
+                // agent wrote on receiving it as before the turn (t-12371). Kept only once the prompt is on its way.
+                let mark = self.stderr_mark();
                 // A failed enqueue never counts as delivery. A broken pipe also reports the
                 // agent exit separately through the normal exit path.
                 if !self.try_ask_agent(
@@ -204,7 +207,7 @@ impl<W: Write> Bridge<W> {
                 }
                 done(self)?;
                 self.said = false;
-                self.turn_mark = self.stderr.lock().unwrap_or_else(|e| e.into_inner()).total;
+                self.turn_mark = mark;
                 // A permission still pending keeps the agent waiting for the user, whatever else it is sent.
                 self.state(if self.perms.is_empty() {
                     "WORKING"

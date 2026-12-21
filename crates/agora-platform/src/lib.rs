@@ -31,6 +31,7 @@ mod listeners;
 mod nohold;
 #[cfg(not(windows))]
 mod nokeep;
+mod quiet_pipe;
 #[cfg(any(windows, test))]
 mod session_hook;
 #[cfg(unix)]
@@ -52,6 +53,7 @@ mod winmenu;
 #[cfg(windows)]
 mod winproc;
 pub use listeners::{Listener, ListenerScan};
+pub use quiet_pipe::{PipeEnd, PipeWatch, QuietPipe, Taken};
 #[cfg(windows)]
 mod winservice;
 #[cfg(windows)]

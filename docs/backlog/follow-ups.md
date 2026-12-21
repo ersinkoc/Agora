@@ -856,11 +856,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   t-12291 step 3): `agora agent start hooky` exited non-zero in the rig (`self_report.rs:295`). The run's output was not kept. The test
   alone passed 3 of 3, and three whole-suite runs straight after passed 19 of 19. Next time keep the `{out}{err}` it prints and loop
   the confined rig under load (`docs/design/testing.md`).
-- `agora-adapters` `acp_bridge::an_empty_turn_carries_what_the_agent_wrote_to_stderr_during_it` failed once on gmktec (2026-12-21,
-  agent-59, the whole `cargo test -p agora-adapters` at `-j4`, nice 19, on 9a5f810c1 with a manifest-only change): the second
-  `adapter.turn_empty` notice had no `stderr_tail` (`acp_bridge.rs:1105`). Five runs of `--test acp_bridge` straight after passed
-  69 of 69. Likely the 100 ms `STDERR_SETTLE` (`acp/mod.rs`) under load: the turn ended before the reader had the agent's last
-  stderr lines. Next time loop that test alone under load (`docs/design/testing.md`) before changing the wait.
 - `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
   (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
   reproduced yet: next time keep the client's log and loop D1 alone under load (`docs/design/testing.md`, the CI flake recipe).
