@@ -634,6 +634,9 @@ pub struct TerminalHandle {
     /// t-11636 slice 4b (ADR-0160 Amendments C and D): the holder keeps this process under the node's token (Windows); its grants wait
     /// for its job's end when this handle goes ([`crate::kept::KeptAgent`]). `None`: not a kept start.
     kept: Option<Box<crate::kept::KeptAgent>>,
+    /// t-11636 slice 5c: a kept agent whose take-up check failed runs on in its kept job and counts as unconfined: only the job's name,
+    /// for the session ledger, so the next node start's sweep keeps its grants while the job holds its SID. Never read as confined.
+    unconfined_kept: Option<crate::kept::KeptJobName>,
     /// When the process was started through `systemd-run` in a scope of its own (`agora_platform::in_own_scope`); `None` otherwise.
     scoped_at: Option<Instant>,
     /// ADR-0117: how many writes of input reached the process (a person's keys, a paste, a typed prompt), so detection can tell that
@@ -1044,6 +1047,7 @@ impl TerminalHandle {
             launch_file: None,
             held_confined: None,
             kept: None,
+            unconfined_kept: None,
             scoped_at: None,
             inputs: Arc::default(),
             line: Arc::default(),
@@ -1077,6 +1081,18 @@ impl TerminalHandle {
         self.held_confined = Some(false);
         self.kept = Some(Box::new(kept));
         self
+    }
+
+    /// t-11636 slice 5c: this taken-up kept agent did not check out: it counts as unconfined, its job's name kept for the session
+    /// ledger only ([`Self::unconfined_kept_job`]). Nothing about how it is confined changes: `held_confined` and `kept` stay `None`.
+    pub(crate) fn in_unconfined_kept_job(mut self, job: crate::kept::KeptJobName) -> Self {
+        self.unconfined_kept = Some(job);
+        self
+    }
+
+    /// t-11636 slice 5c: the kept job's name of a kept agent that counts as unconfined, for the session ledger's sweep only.
+    pub(crate) fn unconfined_kept_job(&self) -> Option<&crate::kept::KeptJobName> {
+        self.unconfined_kept.as_ref()
     }
 
     /// t-11636 slice 4b: the kept job's name of a kept start, for the session ledger. `None`: not a kept start.
@@ -2651,6 +2667,7 @@ mod tests {
             launch_file: None,
             held_confined: None,
             kept: None,
+            unconfined_kept: None,
             scoped_at: None,
             inputs: Arc::default(),
             line: Arc::default(),
@@ -2700,6 +2717,7 @@ mod tests {
             launch_file: None,
             held_confined: None,
             kept: None,
+            unconfined_kept: None,
             scoped_at: None,
             inputs: Arc::default(),
             line: Arc::default(),

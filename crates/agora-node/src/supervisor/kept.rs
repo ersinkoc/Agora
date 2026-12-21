@@ -585,6 +585,14 @@ impl Supervisor {
         profile.ok().flatten()
     }
 
+    /// t-11636 slice 5c: a taken-up kept agent whose check failed counts as unconfined; its terminal keeps only its kept job's name,
+    /// for the session ledger's record that the next node start's sweep reads (`TerminalHandle::in_unconfined_kept_job`).
+    pub(crate) fn note_unconfined_kept(&mut self, id: &AgentId, job: KeptJobName) {
+        if let Some(e) = self.agents.get_mut(id) {
+            e.terminal = e.terminal.take().map(|t| t.in_unconfined_kept_job(job));
+        }
+    }
+
     /// A taken-up agent whose check passed: its terminal holds its kept end (`KeptEnd::TakenUp`), parked in this node's holder hub when
     /// the terminal goes, so the tick takes its ledgers back once its job is over. Without a holder hub (none here) it is left as it is:
     /// `false`, and the caller counts it unconfined.

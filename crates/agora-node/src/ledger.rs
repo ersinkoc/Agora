@@ -749,9 +749,10 @@ impl Entry {
             if !self.git_config.is_empty() {
                 o.insert("git_config".into(), json!(self.git_config));
             }
-            if !self.kept_job.is_empty() {
-                o.insert("kept_job".into(), json!(self.kept_job.as_str()));
-            }
+        }
+        // t-11636 slice 4b: a kept start's job; slice 5c: also one that counts as unconfined, without the word, for the sweep.
+        if let (false, Some(o)) = (self.kept_job.is_empty(), v.as_object_mut()) {
+            o.insert("kept_job".into(), json!(self.kept_job.as_str()));
         }
         // t-9709: only for a kept adapter session, for the same reason. One that did not read stays one that does not read.
         if let Some(o) = v.as_object_mut() {
@@ -1736,6 +1737,66 @@ impl Ledger {
         e.confinement = Some("off".to_string());
         (e.confined_by, e.namespaced, e.git_config) = (String::new(), false, String::new());
         e.kept_job = crate::kept::KeptJobName::default();
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// t-11636 slice 5c (agent-249's condition 2 of the 5c plan): [`Self::set_unconfined`] for a kept agent whose take-up check failed:
+    /// its level is `off` and its record goes as there, but its kept job's name stays, so the next node start's sweep of the holder's
+    /// ACL ledgers knows the job still holds its SID (`daemon::workers`'s `sweep_kept_ledgers`). Without the word, no take-up checks
+    /// the run as confined again.
+    pub fn set_unconfined_kept(
+        &self,
+        agent_id: &str,
+        job: &crate::kept::KeptJobName,
+        now_ms: u64,
+    ) -> bool {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        e.confinement = Some("off".to_string());
+        (e.confined_by, e.namespaced, e.git_config) = (String::new(), false, String::new());
+        e.kept_job = job.clone();
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// t-11636 slice 5c: the tick's record of a run that counts as unconfined but runs in a kept job (a kept agent whose take-up
+    /// check failed: `TerminalHandle::unconfined_kept_job`): no word, no Git file, the job's name kept for the sweep. Written for the
+    /// run `run` only, as [`Self::set_held_confinement_in`], which this replaces for such a run; nothing is written when it is so
+    /// already.
+    pub fn set_kept_job_unconfined_in(
+        &self,
+        agent_id: &str,
+        run: Option<[u8; 16]>,
+        job: &crate::kept::KeptJobName,
+        now_ms: u64,
+    ) -> bool {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        if !in_run(e, run) {
+            return true;
+        }
+        if (
+            e.confined_by.as_str(),
+            e.namespaced,
+            e.git_config.as_str(),
+            &e.kept_job,
+        ) == ("", false, "", job)
+        {
+            return true;
+        }
+        (e.confined_by, e.namespaced, e.git_config) = (String::new(), false, String::new());
+        e.kept_job = job.clone();
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -2943,6 +3004,41 @@ mod tests {
         assert!(l.set_unconfined("agent-1", 32));
         let e = l.get("agent-1").unwrap();
         assert!(e.kept_job.is_empty() && e.confined_by.is_empty());
+    }
+
+    /// t-11636 slice 5c (agent-249's condition 2): a kept agent whose take-up check failed counts as unconfined (no word, level `off`)
+    /// and keeps its kept job's name for the sweep, through a restart and the tick's own write; the old path still clears it.
+    #[test]
+    fn a_failed_kept_take_up_keeps_its_job_name_and_nothing_else() {
+        let name = "Local\\agora-keep-0123456789abcdef0123456789abcdef";
+        let job = crate::kept::KeptJobName::new(name).unwrap();
+        let dir = temp("kept-unconfined");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        assert!(l.set_confinement("agent-1", Some("worktree"), "worktree", 2));
+        assert!(l.set_held_confinement_in("agent-1", None, Some((false, None)), Some(&job), 3));
+        assert!(l.set_unconfined_kept("agent-1", &job, 4));
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(
+            (
+                e.confinement.as_deref(),
+                e.confined_by.as_str(),
+                e.kept_job.as_str()
+            ),
+            (Some("off"), "", name)
+        );
+        // The tick's write keeps it so, and writes nothing when it is so already.
+        let before = l.get("agent-1").unwrap().updated_at_ms;
+        assert!(l.set_kept_job_unconfined_in("agent-1", None, &job, 21));
+        assert_eq!(l.get("agent-1").unwrap().updated_at_ms, before);
+        assert_eq!(l.get("agent-1").unwrap().kept_job.as_str(), name);
+        // The old path (a run that was never kept) still clears the name.
+        assert!(l.set_unconfined("agent-1", 22));
+        assert!(l.get("agent-1").unwrap().kept_job.is_empty());
+        // The tick's write for another run changes nothing.
+        assert!(l.set_kept_job_unconfined_in("agent-1", Some([9; 16]), &job, 23));
     }
 
     /// t-6584 step 5: how the holder confined a run is kept through a restart; an entry from before (none of the keys) reads as

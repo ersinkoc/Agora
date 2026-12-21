@@ -1011,6 +1011,11 @@ impl Supervisor {
                     .and_then(|t| t.held_confinement())
                     .map(|(ns, git)| (ns, git.map(Path::to_path_buf))),
                 kept_job: e.terminal.as_ref().and_then(|t| t.kept_job()).cloned(),
+                unconfined_kept_job: e
+                    .terminal
+                    .as_ref()
+                    .and_then(|t| t.unconfined_kept_job())
+                    .cloned(),
                 picked: e.picked,
                 fork: e
                     .fork_of()
@@ -1056,6 +1061,7 @@ impl Supervisor {
                     && e.adapter.as_ref().is_some_and(Adapter::is_held))
                 .then(|| (false, e.git_config.as_ref().map(|g| g.path().to_path_buf()))),
                 kept_job: None,
+                unconfined_kept_job: None,
                 picked: false,
                 fork: None,
                 mesh_tools: true,

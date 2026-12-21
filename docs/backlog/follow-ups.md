@@ -253,8 +253,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **What the kept start leaves to slice 5** (t-11636 slice 4b, 2026-12-21, agent-249's read):
     - The take-up of a kept agent's record (`confined_by: token`, the job's name) is built (slice 5b, behind the same switch): the
       SID read from its token, the endpoint made again for it, decision 5's check after the take-up, and its ledgers taken back once its
-      job is over. Left for 5c: revoking a ledger the live holder owns for an agent it no longer lists (M3: a node that died between
-      naming the holder and `Keep`).
+      job is over. A node start also takes back a ledger the live holder owns whose SID no process in its kept jobs holds (slice 5c,
+      M3: a node that died between naming the holder and `Keep`, or a kept agent that ended while no node ran).
     - **A taken-up kept agent's hook settings grant is not taken over** (slice 5b, agent-249's S3 of the slice 5 plan): its journal
       record names the holder, and the sweep at the holder's end takes it back. Until then it grants the live agent's own random SID,
       and after the agent ends a SID no running token holds and none is given again (ADR-0050 decision 5).
@@ -265,9 +265,20 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     - **A taken-up kept agent's Git launch file is not taken over** (slice 5b): the node's look names it only when it is this node's
       own launch file, so the check can match its grant, but `LaunchFile::take_over` is Unix only, so the file stays when the agent
       ends, as a held agent's does on Windows today.
-    - **`set_unconfined` clears a kept agent's job name** (slice 5b, for 5c): a kept agent whose take-up check fails runs on, still in
-      its job, while its record no longer names the job. 5c's sweep keeps a ledger whose SID it finds in a recorded kept job, so it
-      must keep that name for such an agent (or read the holder's list) before it takes any ledger back.
+    - **A kept agent whose take-up check failed keeps its grants until the next node start** (slice 5c, agent-249's condition 3): it
+      runs on unconfined in its kept job, its record names only that job, and no node holds a taken-up end for it, so its ACL ledger
+      is taken back by the sweep of the next node start after it ends (or the sweep at the holder's end), not when it ends. Its grants
+      name a random SID no other token holds (ADR-0050 decision 5).
+    - **Owed: a real staging of a kept start that ends while its child runs on** (slice 5c, agent-249's S1): the Windows test proves the
+      SIDs are read from every process in a kept job, child included, but cmd's `start` starts nothing under the test's restricted
+      token, so "the parent ended first" is covered by the node's table only. Stage it with a child the test's own helper binary
+      starts by `CreateProcess`, not cmd.
+    - **The sweep has one caller, the node start's `take_up_held`** (slice 5c, agent-249's S3): it runs before the node has a holder of
+      its own, so no kept start of this node runs meanwhile. A second caller (a session reopen, a later sweep) needs agent-249's
+      review of the sweep again.
+    - **The sweep takes nothing back while the holder lists an agent the node does not take up** (slice 5c, agent-249's (a)): such an
+      agent may be a kept start whose record was never written, so its ledger's SID cannot be told apart. Those ledgers wait for a
+      later node start with no such agent, or the sweep at the holder's end.
     - A node that dies between `Keep` and its ledger record: the next session ends the agent it does not track
       (`end_unadopted_all`), and its grants wait for the sweep at the holder's end.
     - The node's list of kept agents' grants waiting for their job's end is memory only (64 at most; a full list refuses new kept

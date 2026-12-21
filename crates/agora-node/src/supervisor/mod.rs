@@ -995,6 +995,9 @@ pub struct AgentView {
     pub held_confined: Option<(bool, Option<PathBuf>)>,
     /// t-11636 slice 4b: the kept job's name of a kept start (Windows), recorded with `held_confined`. Never printed.
     pub kept_job: Option<crate::kept::KeptJobName>,
+    /// t-11636 slice 5c: the kept job's name of a kept agent that counts as unconfined (its take-up check failed), recorded without
+    /// a word so the next node start's sweep keeps its grants. `held_confined` and `kept_job` are `None` for it. Never printed.
+    pub unconfined_kept_job: Option<crate::kept::KeptJobName>,
     /// ADR-0154: it runs a conversation the person picked (kept in the session ledger for a later resume).
     pub picked: bool,
     /// ADR-0118 Amendment D: its session is one the node forked, `(session, from)` (kept in the session ledger for a later resume).

@@ -1649,16 +1649,29 @@ impl Node {
                             }
                             // t-6584 step 5: how the holder confined it, as this node checked (none: not through the holder), so the
                             // next node checks the run it takes up against it.
+                            // t-11636 slice 5c: a kept agent that counts as unconfined keeps only its job's name, for the sweep.
                             if run_known {
-                                ledger_tick.set_held_confinement_in(
-                                    v.id.as_str(),
-                                    run,
-                                    v.held_confined
-                                        .as_ref()
-                                        .map(|(ns, git)| (*ns, git.as_deref())),
-                                    v.kept_job.as_ref(),
-                                    now_ms(),
-                                );
+                                match (&v.held_confined, &v.unconfined_kept_job) {
+                                    (None, Some(job)) => {
+                                        ledger_tick.set_kept_job_unconfined_in(
+                                            v.id.as_str(),
+                                            run,
+                                            job,
+                                            now_ms(),
+                                        );
+                                    }
+                                    _ => {
+                                        ledger_tick.set_held_confinement_in(
+                                            v.id.as_str(),
+                                            run,
+                                            v.held_confined
+                                                .as_ref()
+                                                .map(|(ns, git)| (*ns, git.as_deref())),
+                                            v.kept_job.as_ref(),
+                                            now_ms(),
+                                        );
+                                    }
+                                }
                             }
                         }
                         // ADR-0170 (t-6180 F1): the project of the start grant each agent was started under, so the stop of what a

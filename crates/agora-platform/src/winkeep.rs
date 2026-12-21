@@ -2118,6 +2118,75 @@ mod tests {
         assert_eq!(status.code, Some(5));
     }
 
+    /// t-11636 slice 5c (agent-249's M3 of the slice 5 plan, and condition 7 of the 5c plan): a kept job's SIDs are read from every
+    /// process in it, not from its first one: the kept start runs a child, both are listed, and the agent's SID is read; once the job
+    /// is over (its last handle closed, kill-on-close), its name is gone and nothing is read for it. A synthetic agent SID in a token
+    /// this test makes and a real job; no ACL changes. Not staged here: a start that ends while its child runs on (cmd's `start`
+    /// starts nothing under this test's token); the reading does not depend on which process of the job ended.
+    #[test]
+    fn a_kept_jobs_sids_are_read_from_every_process_in_it_until_it_ends() {
+        use windows_sys::Win32::System::JobObjects::OpenJobObjectW;
+        let (token, plan) = kept_token();
+        let s = SuspendedStart::pipes(
+            &[
+                "cmd.exe".into(),
+                "/d".into(),
+                "/c".into(),
+                "cmd.exe /d /c for /l %i in (1,1,29999999) do @rem".into(),
+            ],
+            None,
+            &env(),
+            token,
+        )
+        .unwrap();
+        let name = s.job_name().to_string();
+        let Resumed::Process(p) = s.resume().unwrap() else {
+            panic!("pipes resume as a process");
+        };
+        let agent = crate::winconfine::sid_key(&plan[0]);
+        let pids = || {
+            // SAFETY: a NUL-terminated name; closed by `Handle`.
+            let job = unsafe { OpenJobObjectW(0x0004, 0, wide(&name).as_ptr()) };
+            (!job.is_null())
+                .then(|| crate::conpty::job_pids(Handle(job).0))
+                .flatten()
+                .unwrap_or_default()
+        };
+        // The start and its child, both `cmd.exe` in the job (a console host may be there too); the SID is read from them.
+        let cmds = || {
+            pids()
+                .into_iter()
+                .filter(|pid| {
+                    crate::winproc::image_path(*pid).is_ok_and(|i| {
+                        i.file_name()
+                            .is_some_and(|n| n.eq_ignore_ascii_case("cmd.exe"))
+                    })
+                })
+                .count()
+        };
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !pids().contains(&p.pid()) || cmds() < 2 {
+            assert!(
+                std::time::Instant::now() < end,
+                "the child starts in the job"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let sids = kept_jobs_sids(&[&name]).expect("a kept job with its processes is read");
+        assert!(sids.contains(&agent), "{sids:?}");
+        // The job's last handle goes with the kept process: its processes end with it and the name is gone.
+        drop(p);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let now = kept_jobs_sids(&[&name]).expect("a gone job reads as over");
+            if !now.contains(&agent) {
+                break;
+            }
+            assert!(std::time::Instant::now() < end, "the job ends");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
     /// N5 (agent-249): a kept terminal agent on a real pseudo-console: nothing is written before it is resumed, its output comes
     /// through the console after, and its exit code is read.
     #[test]

@@ -2674,6 +2674,35 @@ mod split_start_tests {
         (root, repo, sup)
     }
 
+    /// t-11636 slice 5c (agent-249's condition 3 of the 5c plan): a taken-up kept agent whose check failed reads as unconfined in the
+    /// list the tick writes the ledger from: no held confinement, no kept start's job, only the job's name the sweep reads.
+    #[test]
+    fn an_unconfined_kept_agent_is_listed_with_no_confinement_and_only_its_job_name() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("unconfined-kept");
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let id = sup
+            .start(&req(&repo, &root, "shell", "s"), Instant::now())
+            .unwrap();
+        let job =
+            crate::kept::KeptJobName::new("Local\\agora-keep-0123456789abcdef0123456789abcdef")
+                .unwrap();
+        sup.note_unconfined_kept(&id, job.clone());
+        let v = sup.list().into_iter().find(|v| v.id == id).unwrap();
+        assert!(v.held_confined.is_none());
+        assert!(v.kept_job.is_none());
+        assert_eq!(v.unconfined_kept_job.as_ref(), Some(&job));
+        let _ = sup.stop(&id);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn req(repo: &std::path::Path, root: &std::path::Path, kind: &str, name: &str) -> StartRequest {
         StartRequest {
             kind: kind.into(),

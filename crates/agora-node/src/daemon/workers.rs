@@ -1775,8 +1775,38 @@ fn take_up_confinement(
             }
         }
     }
+    // t-11636 slice 5c: a run in a kept job that does not check out (or was taken up as unconfined before) while the arm is on runs on
+    // in that job: it counts as unconfined, and its job's name is kept (terminal and ledger) for the next node start's sweep
+    // (agent-249's condition 2), also through later restarts, whose ticks would otherwise write it away.
+    if let Some(job) = unconfined_kept_name(kept_arm_on(), entry) {
+        if is_kept_record(entry) {
+            crate::log_line!(
+                "holder: {} is taken up as unconfined: its confinement does not check out",
+                entry.agent_id
+            );
+        }
+        sup.note_unconfined_kept(&id, job.clone());
+        ledger.set_unconfined_kept(&entry.agent_id, job, now_ms());
+        return false;
+    }
     counted_unconfined(ledger, entry);
     false
+}
+
+/// t-11636 slice 5c: the kept job a taken-up run that counts as unconfined still runs in, while the arm is on (`on`): any record naming
+/// one, a kept start's that failed its check and one an earlier node already took up as unconfined (no word, the name only) alike.
+fn unconfined_kept_name(
+    on: bool,
+    entry: &crate::ledger::Entry,
+) -> Option<&crate::kept::KeptJobName> {
+    (on && !entry.kept_job.is_empty()).then_some(&entry.kept_job)
+}
+
+/// t-11636 slice 5: whether `entry` records a kept start (Windows): its word, a level other than `off`, and its kept job's name.
+fn is_kept_record(entry: &crate::ledger::Entry) -> bool {
+    entry.confined_by == agora_platform::CONFINED_BY_TOKEN
+        && entry.confinement.as_deref().is_some_and(|l| l != "off")
+        && !entry.kept_job.is_empty()
 }
 
 /// t-11636 slice 5b: whether the kept take-up's arm runs: kept starts are on ([`crate::supervisor::kept_start_on`]) and this system's
@@ -1794,10 +1824,7 @@ fn kept_sid_to_read(
     recorded: impl FnOnce() -> bool,
     read: impl FnOnce() -> Option<String>,
 ) -> Option<String> {
-    let kept = entry.confined_by == agora_platform::CONFINED_BY_TOKEN
-        && entry.confinement.as_deref().is_some_and(|l| l != "off")
-        && !entry.kept_job.is_empty();
-    if !(on && kept && recorded()) {
+    if !(on && is_kept_record(entry) && recorded()) {
         return None;
     }
     read()
@@ -1816,6 +1843,86 @@ fn kept_take_up(
     }
     let got = check().ok()?;
     (got.sid == sid && recorded()).then_some(got.ledgers)
+}
+
+/// t-11636 slice 5c (agent-249's M3 of the slice 5 plan): the ACL ledgers of the live holder to take back at a node start: those whose
+/// agent SID no process in any of the holder's kept jobs holds (`live`). Nothing when `refused` (the node cannot tell every kept agent
+/// and its job: see [`sweep_kept_ledgers`]) or when `live` could not be read.
+///
+/// Why a SID that no kept job holds is held by no process at all (agent-249's condition 1 of the 5c plan): an agent SID is random per
+/// run and only ever put in the restricted token the node makes for that run (ADR-0050 decision 5), and a kept start runs in its own
+/// kept job, made kill-on-close with neither `JOB_OBJECT_LIMIT_BREAKAWAY_OK` nor `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`
+/// (`winkeep::kept_job_named`; decision 2's check refuses a job with either, and so does `kept_take_up_check`), so a child it starts
+/// stays in the job: `CREATE_BREAKAWAY_FROM_JOB` is refused there. The job lets the user only query it, so the agent cannot change its
+/// limits. A restart of a taken-up agent under the same SID is a kept start again (its new job's name recorded by the tick), or the
+/// node's own start, which ends with the node before any later node start can sweep. Not stopped: the node's own user, who can build a
+/// token with any SID and could act as the node anyway (the build note of slice 5b).
+fn sweep_choice(
+    owned: Vec<(String, PathBuf)>,
+    refused: bool,
+    live: Option<&std::collections::BTreeSet<String>>,
+) -> Vec<PathBuf> {
+    let Some(live) = live.filter(|_| !refused) else {
+        return Vec::new();
+    };
+    owned
+        .into_iter()
+        .filter(|(sid, _)| !live.contains(sid))
+        .map(|(_, path)| path)
+        .collect()
+}
+
+/// What [`sweep_kept_ledgers`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Swept {
+    /// Ledgers taken back (or found gone or another owner's: nothing of them was left for this node).
+    taken: usize,
+    /// Why the sweep took nothing back, when it did not run.
+    refused: Option<&'static str>,
+    /// The first error a take-back gave (the others are counted with it, never retried).
+    failed: Option<(std::io::ErrorKind, usize)>,
+}
+
+/// t-11636 slice 5c: the sweep of the live holder's ACL ledgers at a node start ([`take_up_held`], its only caller: a session reopen
+/// never sweeps). Nothing is read while the arm is off (`on`). `refusal` says why the node cannot tell every kept agent of the holder
+/// (agent-249's (a) and (b)), and then nothing is read either. Otherwise `owned` lists the holder's ledgers, `sids` reads the SIDs of
+/// every process in the jobs `protect` names (`None`: one could not be read, so nothing is taken back), and each ledger
+/// [`sweep_choice`] picks is taken back once through `take_back`. Errors are counted, never retried in this run.
+fn sweep_kept_ledgers(
+    on: bool,
+    refusal: Option<&'static str>,
+    protect: &[String],
+    owned: impl FnOnce() -> Vec<(String, PathBuf)>,
+    sids: impl FnOnce(&[&str]) -> Option<std::collections::BTreeSet<String>>,
+    mut take_back: impl FnMut(&Path) -> std::io::Result<bool>,
+) -> Swept {
+    let mut swept = Swept::default();
+    if !on {
+        return swept;
+    }
+    if let Some(why) = refusal {
+        swept.refused = Some(why);
+        return swept;
+    }
+    let owned = owned();
+    if owned.is_empty() {
+        return swept;
+    }
+    let names: Vec<&str> = protect.iter().map(String::as_str).collect();
+    let live = sids(&names);
+    if live.is_none() {
+        swept.refused = Some("unreadable");
+    }
+    for path in sweep_choice(owned, false, live.as_ref()) {
+        match take_back(&path) {
+            Ok(_) => swept.taken += 1,
+            Err(e) => match &mut swept.failed {
+                Some((_, n)) => *n += 1,
+                None => swept.failed = Some((e.kind(), 1)),
+            },
+        }
+    }
+    swept
 }
 
 /// t-6584 step 5: whether the run the holder reports as `pid` is the very process the ledger recorded for `entry` (pid, start time,
@@ -1938,6 +2045,9 @@ fn test_take_up_unconfined() -> bool {
 /// too when the node's spawn record (`spawned`) or the ledger's process names the very process the holder reports for it
 /// ([`crate::spawn_record::spawned_as`]); the holder is written then.
 /// Returns the agents taken up, each with the session id the ledger knew, for the events that say them up again.
+/// t-11636 slice 5c: the only caller of the sweep of the holder's ACL ledgers (`sweep_kept_ledgers`), at a node start, before this
+/// node has a holder of its own (`Supervisor::set_holder` comes after), so no kept start of its own can run meanwhile. A second caller
+/// needs agent-249's review of the sweep again (follow-ups).
 pub(super) fn take_up_held(
     hub: &crate::holder::HolderHub,
     sup: &mut Supervisor,
@@ -1951,6 +2061,9 @@ pub(super) fn take_up_held(
     };
     let mut taken_up = Vec::new();
     let mut ended = Vec::new();
+    // t-11636 slice 5c: a taken-up agent whose record says it was kept but names no job (a name that did not read): the sweep cannot
+    // tell what holds its SID, so it takes nothing back (agent-249's (b)).
+    let mut kept_unnamed = false;
     for h in held {
         let id = h.info.info.agent.clone();
         let running = matches!(h.info.info.state, Held::Running);
@@ -2060,6 +2173,8 @@ pub(super) fn take_up_held(
         }
         // ADR-0160 Amendment B decision 2: a confined terminal agent taken up after its fresh check is evidence that this keeper keeps
         // them (`holder_confined_terminals_offered`).
+        kept_unnamed |=
+            entry.confined_by == agora_platform::CONFINED_BY_TOKEN && entry.kept_job.is_empty();
         if take_up_confinement(
             sup,
             ledger,
@@ -2230,6 +2345,42 @@ pub(super) fn take_up_held(
         ledger.reclaim(&id, (session.pid, session.start), now_ms());
         let known = (!entry.session_id.is_empty()).then(|| entry.session_id.clone());
         taken_up.push((AgentId::new(id), known));
+    }
+    // t-11636 slice 5c: the holder's ACL ledgers of agents it no longer runs, before the agents this node does not take up are ended.
+    let refusal = if !ended.is_empty() || !ended_pipes.is_empty() {
+        Some("unadopted")
+    } else if kept_unnamed {
+        Some("unnamed")
+    } else {
+        None
+    };
+    let holder = (session.pid, session.start);
+    let protect: Vec<String> = if kept_arm_on() {
+        ledger
+            .entries()
+            .into_iter()
+            .filter(|e| (e.holder_pid, e.holder_started) == holder && !e.kept_job.is_empty())
+            .map(|e| e.kept_job.as_str().to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let swept = sweep_kept_ledgers(
+        kept_arm_on(),
+        refusal,
+        &protect,
+        || agora_platform::kept_ledgers_owned_by(holder),
+        agora_platform::kept_jobs_sids,
+        |path| agora_platform::take_back_kept_ledger(path, holder),
+    );
+    if swept != Swept::default() {
+        // Operational log, not UI text; never a job's name or a path.
+        crate::log_line!(
+            "holder: kept ledgers swept: {} taken back, refused: {:?}, failed: {:?}",
+            swept.taken,
+            swept.refused,
+            swept.failed
+        );
     }
     if !crate::holder::HolderHub::end_unadopted_all(&session, ended, ended_pipes) {
         hub.retire_session();
@@ -2583,6 +2734,135 @@ mod kept_take_up_tests {
         assert_eq!(kept_sid_to_read(true, &kept, || true, || None), None);
         // Dormant today: the arm is off on every system while KEPT_START is false.
         assert!(!kept_arm_on());
+    }
+
+    /// t-11636 slice 5c (agent-249's Q3): a run in a kept job keeps its job's name while the arm is on, whether its record still has
+    /// the word (its check failed now) or only the name (an earlier node took it up as unconfined); a record with no name keeps none.
+    #[test]
+    fn a_run_in_a_kept_job_keeps_its_name_through_later_take_ups() {
+        let kept = kept_entry();
+        assert_eq!(unconfined_kept_name(true, &kept), Some(&kept.kept_job));
+        let name_only = Entry {
+            confined_by: String::new(),
+            confinement: Some("off".into()),
+            ..kept_entry()
+        };
+        assert_eq!(unconfined_kept_name(true, &name_only), Some(&kept.kept_job));
+        assert!(
+            !is_kept_record(&name_only),
+            "never checked as confined again"
+        );
+        let none = Entry {
+            kept_job: crate::kept::KeptJobName::default(),
+            ..kept_entry()
+        };
+        assert_eq!(unconfined_kept_name(true, &none), None);
+        assert_eq!(unconfined_kept_name(false, &kept), None, "dormant");
+    }
+
+    fn set(sids: &[&str]) -> std::collections::BTreeSet<String> {
+        sids.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn owned() -> Vec<(String, PathBuf)> {
+        vec![
+            ("S-1-5-21-1-1-1-1".into(), PathBuf::from("in-a-job.acl")),
+            ("S-1-5-21-2-2-2-2".into(), PathBuf::from("in-no-job.acl")),
+        ]
+    }
+
+    /// t-11636 slice 5c (agent-249's condition 5): only a ledger whose SID no kept job holds is taken back; a job whose processes all
+    /// ended holds none (its SID is not read), one with a child left holds it (M3); nothing is taken back when refused or unreadable.
+    #[test]
+    fn the_sweep_takes_back_only_ledgers_whose_sid_no_kept_job_holds() {
+        let in_job = set(&["S-1-5-21-1-1-1-1"]);
+        assert_eq!(
+            sweep_choice(owned(), false, Some(&in_job)),
+            vec![PathBuf::from("in-no-job.acl")]
+        );
+        // Both jobs over (or their names gone): every SID read is none, so both go.
+        assert_eq!(sweep_choice(owned(), false, Some(&set(&[]))).len(), 2);
+        // A child left in the job of the second, its parent gone: both SIDs are read, so nothing goes (M3).
+        let both = set(&["S-1-5-21-1-1-1-1", "S-1-5-21-2-2-2-2"]);
+        assert!(sweep_choice(owned(), false, Some(&both)).is_empty());
+        assert!(sweep_choice(owned(), false, None).is_empty(), "unreadable");
+        assert!(
+            sweep_choice(owned(), true, Some(&set(&[]))).is_empty(),
+            "refused"
+        );
+    }
+
+    /// t-11636 slice 5c (conditions 4, 6 and 8): off, nothing is read; refused (an agent the node does not take up, a kept record
+    /// with no job name), the ledger folder is not read; unreadable SIDs take nothing back; a failed take-back is counted once, never
+    /// retried, and the rest goes on; one already gone (`Ok(false)`) is no error.
+    #[test]
+    fn the_sweep_reads_nothing_off_or_refused_and_never_retries() {
+        let read = Cell::new(0);
+        let owned_counted = || {
+            read.set(read.get() + 1);
+            owned()
+        };
+        let protect = vec!["Local\\agora-keep-0123456789abcdef0123456789abcdef".to_string()];
+        let none = |_: &[&str]| Some(set(&[]));
+        let ok = |_: &Path| Ok(true);
+        assert_eq!(
+            sweep_kept_ledgers(false, None, &protect, owned_counted, none, ok),
+            Swept::default()
+        );
+        for why in ["unadopted", "unnamed"] {
+            let got = sweep_kept_ledgers(true, Some(why), &protect, owned_counted, none, ok);
+            assert_eq!(got.refused, Some(why));
+            assert_eq!(got.taken, 0);
+        }
+        assert_eq!(
+            read.get(),
+            0,
+            "the ledger folder is never read off or refused"
+        );
+        // The protected names are what the SIDs are read for.
+        let names = std::cell::RefCell::new(Vec::new());
+        let got = sweep_kept_ledgers(
+            true,
+            None,
+            &protect,
+            owned,
+            |n: &[&str]| {
+                names.borrow_mut().extend(n.iter().map(|s| s.to_string()));
+                None
+            },
+            |_: &Path| -> std::io::Result<bool> { panic!("nothing is taken back unreadable") },
+        );
+        assert_eq!((got.taken, got.refused), (0, Some("unreadable")));
+        assert_eq!(*names.borrow(), protect);
+        // Errors: counted once each, never retried; Ok(false) is taken (nothing left for this node).
+        let calls = Cell::new(0);
+        let got = sweep_kept_ledgers(true, None, &protect, owned, none, |p: &Path| {
+            calls.set(calls.get() + 1);
+            if p == Path::new("in-a-job.acl") {
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            } else {
+                Ok(false)
+            }
+        });
+        assert_eq!(calls.get(), 2);
+        assert_eq!(
+            got,
+            Swept {
+                taken: 1,
+                refused: None,
+                failed: Some((std::io::ErrorKind::PermissionDenied, 1)),
+            }
+        );
+        // An empty ledger folder reads no SID.
+        let got = sweep_kept_ledgers(
+            true,
+            None,
+            &protect,
+            Vec::new,
+            |_: &[&str]| -> Option<_> { panic!("no SID read without a ledger") },
+            ok,
+        );
+        assert_eq!(got, Swept::default());
     }
 
     /// A pass is a check that holds for the SID read before, with the recorded process before and after it; anything else counts as

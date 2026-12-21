@@ -689,6 +689,13 @@ writes to the user's registry and profile, which WHITE keeps out of probes.
   not stop the node's own user, who can build a restricted token with any SID and could act as the node anyway. A kind the node no
   longer confines (its policy lowered to `off` across the restart) gets no SID read: its endpoint admits none of the kept agent's, so
   that agent is off the mesh until its next restart, which runs unconfined (a lost function, never a wider one).
+- **The sweep of the holder's ledgers at a node start (slice 5c, agent-249's M3).** After it takes up what the holder runs, a node
+  takes back each ACL ledger the live holder owns whose agent SID no process in the holder's kept jobs holds (each job named in the
+  session ledger, its processes' tokens read now). It takes nothing back when any job, process or token cannot be read, when the
+  holder lists an agent the node does not take up, or when a kept agent's record names no job. A SID held by no process in a kept job
+  is held by none: the agent SID is random per run and only in the token the node made for it, and a kept job allows no breakaway, so
+  a child of the agent stays in it. A kept agent whose check failed keeps its job's name in the session ledger, without the word, for
+  this sweep. A session reopen does not sweep.
 - **Not asked of a running process.** Decision 2's one thread, its job holding only this process, and no impersonating thread are
   checks of a suspended start; a running agent has threads and children, and the process's own token is what is checked.
 
