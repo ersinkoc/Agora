@@ -507,15 +507,33 @@ mod tests {
         let other = parse(&args(&["--hook", "b1", "--event", "PreToolUse"])).unwrap();
         assert_eq!(ask_on(&socket, "tok", &other, input, wait), None);
         assert!(only_report.join().unwrap().contains("\"PreToolUse\""));
-        // A node that never answers: the command gives up at its wait.
+        // A node that never answers: the command gives up at its wait. The node takes each connection on a thread of its own
+        // (as the node's endpoint does) and holds it without a word; a listener that never accepts would instead hold the one
+        // Windows pipe instance busy, which a node never does (agent-134's Windows run of 9a5f810c1).
         let quiet = dir.join("q.sock");
-        let _listener = agora_platform::local_listen(&quiet).unwrap();
+        let listener = agora_platform::local_listen(&quiet).unwrap();
+        let (done, finish) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for _ in 0..2 {
+                let stream = listener.accept().unwrap();
+                let mut got = String::new();
+                BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut got)
+                    .unwrap();
+                held.push(stream);
+            }
+            let _ = finish.recv();
+        });
         let start = Instant::now();
         assert_eq!(
             ask_on(&quiet, "tok", &flags, input, Duration::from_millis(300)),
             None
         );
+        // The report's own budget (2 s) and the question's wait (300 ms).
         assert!(start.elapsed() < Duration::from_secs(5));
+        let _ = done.send(());
+        holder.join().unwrap();
         // No socket at all: nothing, at once.
         assert_eq!(
             ask_on(&dir.join("none.sock"), "tok", &flags, input, MAX_WAIT),
