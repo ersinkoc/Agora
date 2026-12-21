@@ -655,6 +655,15 @@ impl HubTeams {
         })
     }
 
+    /// The signed flow behind a shared give, ordinary or pinned, even
+    /// when a different flow was enabled more recently.
+    pub(crate) fn give_statement(&self, project: &str, sha256: &[u8]) -> Option<v1::FlowStatement> {
+        kept_records(&self.kept(project)?)
+            .into_iter()
+            .map(|(_, statement)| statement)
+            .find(|statement| statement.flow_sha256.as_slice() == sha256)
+    }
+
     /// ADR-0169 Amendment D (t-11088 b4c): the ordinary flow of hash `sha256` among the flows `project` keeps, with the team version and
     /// the team it keeps (`None`: not kept, or a pinned one).
     pub(crate) fn shared_flow_by(&self, project: &str, sha256: &[u8]) -> Option<SharedFlow> {
@@ -1496,6 +1505,154 @@ mod tests {
             .as_ref()
             .to_vec();
         s
+    }
+
+    // docs/specs/flows.md: every shared give carries the note and requested output
+    // of its own flow, including a branch that asks for output alone.
+    fn shared_prompt(tag: &str, second: bool, known: bool, reply: serde_json::Value) -> String {
+        use crate::mesh_server::{BoardError, BoardReply, MeshServer, RemoteLink};
+        use agora_mesh::broker::{AgentInfo, Limits};
+        use serde_json::json;
+        struct Hub(serde_json::Value);
+        impl RemoteLink for Hub {
+            fn post(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[String],
+                _: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                unreachable!()
+            }
+            fn board(
+                &self,
+                _: &str,
+                _: &str,
+                tool: &str,
+                _: &str,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+            ) {
+                let body = match tool {
+                    "task_list" => {
+                        json!([{"task_id":"t-1","status":"open","title":"Review","detail":""}])
+                    }
+                    "task_claim" => self.0.clone(),
+                    _ => unreachable!(),
+                };
+                done(Ok(BoardReply {
+                    shared: true,
+                    result_json: agora_mesh::mcp::ok_tool_result(&body).to_string(),
+                }));
+            }
+        }
+        let d = dir(tag);
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        t.take(&statement(6, None), NOW).unwrap();
+        let bytes = br#"format = 1
+name = "lead-dev"
+slots = ["developer"]
+[[steps]]
+id = "take"
+kind = "take"
+next = { to = "give", note = "Check the parser." }
+[[steps]]
+id = "give"
+kind = "give"
+slot = "developer"
+next = "tests"
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["true"]
+next = "passed"
+[[steps]]
+id = "passed"
+kind = "branch"
+if_true = "take"
+if_false = { to = "give", tail = true, max = 1 }
+"#;
+        agora_core::flow::parse(bytes).unwrap();
+        let hour = NOW + 60 * 60 * 1000;
+        let first = flow_statement(&owner, "d1", 2, bytes, hour);
+        t.take_flow(&first, NOW).unwrap();
+        if second {
+            let other = String::from_utf8_lossy(bytes).replace("parser", "lexer");
+            t.take_flow(
+                &flow_statement_v2(&owner, 3, other.as_bytes(), hour, &[]),
+                NOW,
+            )
+            .unwrap();
+        }
+        let mesh = MeshServer::new(&d.0.join("m"), Limits::default()).unwrap();
+        mesh.set_hub_statements(Arc::new(t));
+        mesh.set_remote(Arc::new(Hub(reply)));
+        let agent = agora_core::AgentId::new("w");
+        mesh.mesh().lock().unwrap().register(AgentInfo {
+            id: agent.clone(),
+            kind: "fixture".into(),
+            node: "n".into(),
+            project: "p".into(),
+            label: String::new(),
+            worktree: String::new(),
+            state: "idle".into(),
+        });
+        mesh.dispatch_claim_at(
+            "p",
+            &agent,
+            "t-1",
+            Some((&[1; 24], [7; 16])),
+            0,
+            Some(if known {
+                first.flow_sha256.try_into().unwrap()
+            } else {
+                [0; 32]
+            }),
+        )
+        .unwrap()
+        .prompt
+    }
+
+    #[test]
+    fn shared_give_keeps_the_note_of_an_earlier_active_flow() {
+        let prompt = shared_prompt(
+            "give-earlier",
+            true,
+            true,
+            serde_json::json!({"ok":true,"flow_note":"Check the parser."}),
+        );
+        assert!(prompt.contains("Check the parser."), "{prompt}");
+    }
+
+    #[test]
+    fn shared_give_keeps_check_output_without_a_note() {
+        let prompt = shared_prompt(
+            "give-output",
+            false,
+            true,
+            serde_json::json!({"ok":true,"flow_note":null,"flow_check_tail":"parser failed"}),
+        );
+        assert!(
+            prompt.contains("untrusted-check-output") && prompt.contains("parser failed"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
+    fn shared_give_omits_check_output_for_an_unknown_flow() {
+        let prompt = shared_prompt(
+            "give-unknown",
+            false,
+            false,
+            serde_json::json!({"ok":true,"flow_check_tail":"parser failed"}),
+        );
+        assert!(prompt.contains("Review"), "{prompt}");
+        assert!(
+            !prompt.contains("untrusted-check-output") && !prompt.contains("parser failed"),
+            "{prompt}"
+        );
     }
 
     /// ADR-0169 Amendment D (t-11088 b4c, agent-249's rules): a node keeps every flow the hub relays, each as the owner signed it. A

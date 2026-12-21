@@ -1,0 +1,1 @@
+- When several flows are active, agents now receive the note from the flow that gave them their card. They also receive requested check output even when there is no note (t-12412).

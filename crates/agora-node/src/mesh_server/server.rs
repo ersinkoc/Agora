@@ -3074,21 +3074,20 @@ impl MeshServer {
                 agora_mesh::dispatch::TransferLines::default(),
                 limits.max_body_bytes,
             ),
-            // A card a signed flow gave (a reopened one, or a give after an edge whose note the hub names in its reply, t-10570).
-            None if retry || (flow.is_some() && reply["flow_note"].is_string()) => {
+            // A signed flow can request just the check output, without a note.
+            None if retry
+                || (flow.is_some()
+                    && (reply["flow_note"].is_string()
+                        || reply["flow_check_tail"].is_string())) =>
+            {
                 flow_give_prompt(
                     project,
                     task_id,
                     (&title, &detail),
                     &reply,
-                    self.hub_statements()
-                        .and_then(|teams| teams.shared_flow(project))
-                        .as_ref()
-                        .filter(|kept| {
-                            Some(kept.statement.flow_sha256.as_slice())
-                                == flow.as_ref().map(|hash| hash.as_slice())
-                        })
-                        .and_then(|kept| agora_core::flow::parse(&kept.statement.flow).ok())
+                    flow.as_ref()
+                        .and_then(|hash| self.hub_statements()?.give_statement(project, hash))
+                        .and_then(|statement| agora_core::flow::parse(&statement.flow).ok())
                         .as_ref(),
                     limits.max_body_bytes,
                 )
