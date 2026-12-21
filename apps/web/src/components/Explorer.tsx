@@ -43,7 +43,7 @@ import { AgentNumber } from './AgentNumber';
 import { saveFixedOrder, useFixedOrder } from '../net/fleetPrefs';
 import { CardThemes } from './CardThemes';
 import { CardFace, CardNoAsk, cardEdge, useCardWork } from './CardFace';
-import { cardLineCount, cardViews, layoutOf, showsEnd, useCards } from './cardLayouts';
+import { cardLineCount, cardViews, layoutOf, showsEnd, useCardLook, useCards } from './cardLayouts';
 import { useCardSessions } from './CardSession';
 import { GroupTabs, ProjectPicker } from './AgentListHead';
 import { onFontsLoaded } from '../design/fontsLoaded';
@@ -155,7 +155,8 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const roles = useAgentRoles();
   const [designFor, setDesignFor] = useState<string>();
   const cards = useCards();
-  const { viewOf, layouts } = useMemo(() => cardViews(cards), [cards]);
+  const look = useCardLook();
+  const { viewOf, layouts } = useMemo(() => cardViews(cards, look), [cards, look]);
   const work = useCardWork(...layouts);
   const sessionFor = useCardSessions();
   const machineOf = useMemo(() => new Map(machines.map(m => [m.id, m])), [machines]);
@@ -497,7 +498,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         their text (min-width 0 on every row, the offline time and Resume at most part of a row), and nothing wider can still scroll
         sideways. A classic scrollbar takes its room only while the list scrolls: a room kept always cut every row by its width
         (a helper's name below its floor, t-4097). */}
-    <nav ref={setViewport} data-agent-count={fleet.length} data-card-lines={cardLineCount(layoutOf(cards))} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
+    <nav ref={setViewport} data-agent-count={fleet.length} data-card-lines={cardLineCount(layoutOf(cards, undefined, look))} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
       {removal.line}
       {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>

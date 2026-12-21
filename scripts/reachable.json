@@ -82,6 +82,7 @@
     {"id": "agent.card-frames", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=frame]:has(option[value=aura]):has(option[value=ring])"},
     {"id": "agent.card-fill-agent", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=fill]:has(option[value=agent-colour])"},
     {"id": "agent.card-density", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=density]:has(option[value=compact]):has(option[value=rich])"},
+    {"id": "agent.card-follow-theme", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-design-theme]"}], "expect": "[data-theme-design]"},
     {"id": "agent.card-more", "steps": [{"place": "Agents"}, {"click": "[data-agent-more]"}], "expect": "[data-agent-back] [data-back-action]"},
     {"id": "agent.back.give-task", "steps": [{"place": "Projects"}, {"place": "Agents"}, {"click": "[data-agent-more$=\"/agent-1\"]"}], "expect": "[data-agent-back] [data-back-give] button"},
     {"id": "agent.chat-composer", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}], "expect": "form textarea[aria-describedby]"},

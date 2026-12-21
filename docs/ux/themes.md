@@ -203,7 +203,8 @@ ADR-0113 amendment of 2026-12-20 (t-11470 step 5). A theme may suggest how agent
 (`look.ts` `CARD`, which `components/cardLayouts.ts` reads): each key optional, a key left out keeps the default design's word. It is
 never what a card shows: a card's lines and featured field are no keys here, so a file that names one is refused, as is a word off a
 list. The window applies it only when a person picks "Follow the theme" in Agent card designs (not the default); a design set per
-agent, project, machine or state still wins. No built-in theme has one.
+agent, project, machine or state still wins. A followed theme's cards show each agent's name, number and role, and its model, effort
+and context, in the shape the block suggests; a theme without a block draws Classic's row. No built-in theme has one.
 
 | Key | Values | What it suggests |
 | --- | --- | --- |

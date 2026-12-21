@@ -356,6 +356,22 @@ for the precedence and the colour rule's fallback; (3) one starter theme with a 
 
 **Built.** Step 1, the format: `look.ts` `CARD` (the lists `cardLayouts.ts` now reads), read and written by `themes/file.ts`, kept by a
 copy, the store and sync; the terminal client reads the block alike (`theme/file.rs`) and lists "the agent cards' look" as not used.
+Step 2, the window: "Follow the theme" is the reserved design id `theme` (`cardLayouts.ts` `THEME_DESIGN`), kept only as the one for all
+cards: a state, target or pin naming it is dropped when read, and a pin of it is refused when saved. Two points the text above left open,
+settled in the build:
+- *The default design's lines.* The default design is Classic, a row with no lines, so a followed theme's cards show Classic's facts as
+  lines, `name · number · role` and `model · effort · context` (`themeLines`; a design line holds three facts, and two lines keep the
+  row's height), in the block's frame, fill, rail, logo, density and spacing; a word the block leaves out is its list's default. What
+  else the row shows stays the row's and the designs': a helper's "started by" note (`parent`), the agent's use (`cpu`, `ram`), its
+  avatar (a card's picture is the block's `logo`) and its kind in place of an unknown model. Requests, limits and state show on every
+  card, as on every design. A theme with no block, an empty one, or (somehow) a word off a list draws
+  Classic's row.
+- *The order.* A design set for the card's state comes first, then one set for its agent, project or machine, then the one for all cards,
+  which may be the theme's; that is the order the window always had and its editor's hints name, so "the order `targets`, `byState`" in
+  decision 3 reads as the list of what wins over the theme, not their order between them.
+
+A window from before step 2 reads the selection `theme` as unknown and draws Classic; if it saves card designs it writes Classic back,
+so a person with an older window open beside a new one can lose the choice (and picks it again).
 
 ## Amendment: Nightfall's ground, brand and canvas are theme values (Accepted 2026-12-20, t-12053)
 

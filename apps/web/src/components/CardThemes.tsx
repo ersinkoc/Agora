@@ -12,7 +12,7 @@ import { useAgentRoles } from './useAgentRole';
 import { CardBoards, CardFace, cardEdge, cardValue, useCardWork, type Facts } from './CardFace';
 import {
   cardFileBytes, cardLimit, cardStates, densities, designFile, fields, fills, frames, logos, rails, maxLines, parseDesignFile, placeField,
-  presets, saveCards, showsEnd, spacing, targetKey, targetKinds, targetMatch, useCards, withLines, type Field, type Layout, type Preferences, type StateDesigns, type TargetDesigns,
+  presets, saveCards, showsEnd, spacing, targetKey, targetKinds, targetMatch, THEME_DESIGN, themeLayout, useCardLook, useCards, withLines, type Field, type Layout, type Preferences, type StateDesigns, type TargetDesigns,
 } from './cardLayouts';
 import { Icon } from './Icon';
 import { Button, FilterField, StatusMark } from './kit';
@@ -166,6 +166,8 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   const edit = edits.get(id);
   const name = edit?.name ?? user?.name ?? '';
   const draft = edit?.layout ?? user?.layout ?? presets[id];
+  // "Follow the theme" is not a design to edit: it shows the active theme's suggestion, or Classic where the theme has none.
+  const themed = themeLayout(useCardLook());
   const facts = example();
   // The picker lists board data even when the design does not use any yet.
   const work = useCardWork(presets.board);
@@ -260,6 +262,7 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   const choices = designChoices(custom);
   const gallery: GalleryItem[] = [
     { id: 'classic', name: t('cards-classic') },
+    { id: THEME_DESIGN, name: t('cards-theme'), layout: themed },
     ...choices.map(c => {
       const edit = edits.get(c.id);
       return { id: c.id, name: visible(edit?.name.trim() || c.name), layout: edit?.layout ?? c.layout, pending: !!edit || imports.includes(c) };
@@ -297,9 +300,9 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
           <CompareCards gallery={gallery} pinned={pinned} current={id} fleet={sources} initialAgent={agent?.id}
             factsOf={previewFacts}
             choose={(design, source) => { clearSearch(); setId(design); setAgentId(source); }} />
-          <StateCards rules={rules} change={setRules} fallback={id} choices={choices} edits={edits} />
+          <StateCards rules={rules} change={setRules} fallback={id} choices={choices} edits={edits} themed={themed} />
           <TargetCards agents={agents} current={agentId} rules={rules} targets={targets} change={setTargets}
-            fallback={id} choices={choices} edits={edits} factsOf={previewFacts} />
+            fallback={id} choices={choices} edits={edits} factsOf={previewFacts} themed={themed} />
         </div>
       </div>
       <div className="card-studio">
@@ -322,7 +325,8 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
               const pinned = rank.has(c.id);
               const label = t(pinned ? 'cards-unpin' : 'cards-pin', { name: c.name });
               return <div key={c.id} className="card-choice">
-                <button type="button" className="card-choice-main" data-preset={c.layout ? c.id : undefined}
+                <button type="button" className="card-choice-main" data-preset={c.layout && c.id !== THEME_DESIGN ? c.id : undefined}
+                  data-design-theme={c.id === THEME_DESIGN ? '' : undefined}
                   aria-pressed={id === c.id} onClick={() => setId(c.id)}>
                   <span className="card-choice-name">
                     <span className="truncate">{c.name}{c.pending && ' •'}</span>
@@ -330,15 +334,19 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
                   </span>
                   {c.layout && <Preview layout={c.layout} facts={showsEnd(c.layout) ? closedSample(facts) : facts} />}
                 </button>
-                <button type="button" className="ide-iconbtn card-choice-pin" data-design-pin={c.id} data-pinned={pinned}
-                  aria-label={label} title={label} onClick={e => togglePin(c.id, e.currentTarget)}><Icon name="pin" /></button>
+                {/* Following the theme is a choice for all cards, not a design to keep at hand: it has no pin. */}
+                {c.id !== THEME_DESIGN && <button type="button" className="ide-iconbtn card-choice-pin" data-design-pin={c.id} data-pinned={pinned}
+                  aria-label={label} title={label} onClick={e => togglePin(c.id, e.currentTarget)}><Icon name="pin" /></button>}
               </div>;
             })}
           </div>
         </div>
         <div className="grid min-w-0 content-start gap-3 overflow-auto pe-1">
           {fromFile && <p role="status" className="m-0 text-muted">{t('cards-import-pending', { count: imports.length })}</p>}
-          {!draft ? <>
+          {id === THEME_DESIGN ? <div className="grid gap-2" data-theme-design="">
+            <p className="m-0">{t('cards-theme-hint')}</p>
+            {themed ? <Preview layout={themed} facts={facts} /> : <p className="m-0 text-muted">{t('cards-theme-none')}</p>}
+          </div> : !draft ? <>
             <p>{t('cards-classic-hint')}</p>
             {['spine', 'board', 'full'].map(key => <button key={key} type="button" className="grid gap-1 text-start" onClick={() => setId(key)}>
               <strong>{t(`cards-preset-${key}`)}</strong>
@@ -445,7 +453,8 @@ function CompareCards({ gallery, current, pinned, fleet, initialAgent, factsOf, 
   const [source, setSource] = useState('');
   const [width, setWidth] = useState(288);
   function open() {
-    const first = current !== 'classic' ? current : pinned.find(id => id !== 'classic') ?? 'minimal';
+    // A choice drawn as Classic (Classic itself, or following a theme with no card look) has no card to compare.
+    const first = gallery.some(c => c.id === current && c.layout) ? current : pinned.find(id => id !== 'classic') ?? 'minimal';
     const second = pinned.find(id => id !== first && id !== 'classic') ?? (first === 'cockpit' ? 'minimal' : 'cockpit');
     setSource(initialAgent ?? '');
     setPair([first, second]);
@@ -518,10 +527,17 @@ function designChoices(custom: Preferences['custom']) {
   return [...custom, ...Object.entries(presets).map(([id, layout]) => ({ id, layout, name: t(`cards-preset-${id}`) }))];
 }
 
+// The design an id names, "Follow the theme" included: its card is the active theme's suggestion, or none (Classic) without one.
+type Choice = { id: string; name: string; layout?: Layout };
+function pick(id: string, choices: Preferences['custom'], themed: Layout | undefined): Choice | undefined {
+  return id === THEME_DESIGN ? { id, name: t('cards-theme'), layout: themed } : choices.find(c => c.id === id);
+}
+
 // Keep a single dialog outside the windowed rows. A disappearing agent must never switch the edit to a neighbour.
 function RowDesign({ fleet, current, factsOf, close }: PreviewSource & { current: string; close: () => void }) {
   const prefs = useCards();
   const [base] = useState(prefs);
+  const themed = themeLayout(useCardLook());
   const work = useCardWork(presets.board);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
@@ -535,15 +551,15 @@ function RowDesign({ fleet, current, factsOf, close }: PreviewSource & { current
     else close();
   }
   return <TargetCards agents={agent ? [agent] : []} current={current} rules={base.byState ?? {}} targets={base.targets ?? {}}
-    fallback={base.selected} choices={designChoices(base.custom)} edits={new Map()} change={apply}
+    fallback={base.selected} choices={designChoices(base.custom)} edits={new Map()} change={apply} themed={themed}
     direct={{ close, saving, error }} factsOf={a => ({ ...factsOf(a), work: work?.get(a.id) })} />;
 }
 
-function TargetCards({ agents, current, factsOf, rules, targets, change, fallback, choices, edits, direct }: {
+function TargetCards({ agents, current, factsOf, rules, targets, change, fallback, choices, edits, direct, themed }: {
   direct?: { close: () => void; saving: boolean; error?: string };
   agents: Facts['agent'][]; current: string; factsOf: PreviewSource['factsOf'];
   rules: StateDesigns; targets: TargetDesigns; change: (next: TargetDesigns) => void;
-  fallback: string; choices: Preferences['custom']; edits: Map<string, Draft>;
+  fallback: string; choices: Preferences['custom']; edits: Map<string, Draft>; themed: Layout | undefined;
 }) {
   const [draft, setDraft] = useState<TargetDesigns | undefined>(direct ? targets : undefined);
   const [selected, setSelected] = useState(current);
@@ -551,9 +567,9 @@ function TargetCards({ agents, current, factsOf, rules, targets, change, fallbac
   const agent = draft && (agents.find(a => a.id === selected) ?? agents[0]);
   const stateDesign = agent && rules[agent.state];
   const active = agent && draft && (stateDesign ?? targetMatch(draft, agent) ?? fallback);
-  const choice = active && choices.find(c => c.id === active);
+  const choice = active && pick(active, choices, themed);
   const layout = choice && (edits.get(choice.id)?.layout ?? choice.layout);
-  const label = (c: Preferences['custom'][number]) => visible(edits.get(c.id)?.name.trim() || c.name);
+  const label = (c: Choice) => visible(edits.get(c.id)?.name.trim() || c.name);
   return <Dialog.Root open={!!draft} onOpenChange={open => {
     if (direct && !open) return direct.close();
     setSelected(current);
@@ -615,14 +631,14 @@ function TargetCards({ agents, current, factsOf, rules, targets, change, fallbac
   </Dialog.Root>;
 }
 
-function StateCards({ rules, change, fallback, choices, edits }: {
+function StateCards({ rules, change, fallback, choices, edits, themed }: {
   rules: StateDesigns; change: (next: StateDesigns) => void; fallback: string;
-  choices: Preferences['custom']; edits: Map<string, Draft>;
+  choices: Preferences['custom']; edits: Map<string, Draft>; themed: Layout | undefined;
 }) {
   const [draft, setDraft] = useState<StateDesigns>();
   const count = Object.keys(rules).length;
-  const label = (choice: Preferences['custom'][number]) => visible(edits.get(choice.id)?.name.trim() || choice.name);
-  const main = choices.find(c => c.id === fallback);
+  const label = (choice: Choice) => visible(edits.get(choice.id)?.name.trim() || choice.name);
+  const main = pick(fallback, choices, themed);
   return <Dialog.Root open={!!draft} onOpenChange={open => setDraft(open ? rules : undefined)}>
     <Dialog.Trigger asChild><Button size="sm" data-card-states="">{t('cards-states')}{count > 0 && <span>{count}</span>}</Button></Dialog.Trigger>
     {draft && <Dialog.Portal>
@@ -639,7 +655,7 @@ function StateCards({ rules, change, fallback, choices, edits }: {
         </div>
         <div className="grid min-w-0 content-start gap-2 overflow-auto pe-1">
           {cardStates.map(state => {
-            const choice = choices.find(c => c.id === (draft[state] ?? fallback));
+            const choice = pick(draft[state] ?? fallback, choices, themed);
             const layout = choice && (edits.get(choice.id)?.layout ?? choice.layout);
             const sample = state === 'finished' && showsEnd(layout) ? closedSample(example()) : example();
             sample.agent.state = state;

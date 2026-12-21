@@ -2,7 +2,8 @@ import { useSyncExternalStore } from 'react';
 import { foldProjectId } from '../terminal/typingGrant';
 import type { AgentTileModel, UiState } from '../model';
 import { replaceHidden } from '../net/hidden';
-import { CARD } from '../themes/look';
+import { CARD, type CardLook } from '../themes/look';
+import { themeStore } from '../themes/store';
 
 export const fields = ['name', 'number', 'role', 'kind', 'model', 'effort', 'context', 'state', 'time', 'doing', 'project', 'machine', 'folder', 'branch', 'files', 'tokens', 'mail', 'shared', 'parent',
   'title', 'mode', 'provider', 'window', 'cost', 'age', 'tool', 'path', 'step', 'reach', 'waiting', 'permissions',
@@ -73,6 +74,34 @@ export const presets: Record<string, Layout> = {
   footprint: card('plain', 'small', ['name', 'number'], ['state', 'time'], ['cpu', 'ram']),
   full: card('ticket', 'small', ['number', 'name', 'role'], ['model', 'effort', 'context'], ['project', 'branch', 'files']),
 };
+
+// "Follow the theme" (ADR-0113 amendment of 2026-12-20, t-11470 step 5): a reserved design id, chosen only for all cards (never per
+// state, agent, project or machine, and never pinned). Its cards show what Classic's row shows, as lines, in the shape the active theme's
+// `card` block suggests; a word the block leaves out is the list's default. A theme with no block draws Classic.
+export const THEME_DESIGN = 'theme';
+// The two lines of Classic's row, as a design can hold them (three facts a line, so the row keeps two lines' height): who, and how.
+export const themeLines: readonly (readonly Field[])[] = [['name', 'number', 'role'], ['model', 'effort', 'context']];
+// One layout per theme block, so every state and every card that follows the theme draws the same object (rows keep their memo).
+const themed = new WeakMap<CardLook, Layout | undefined>();
+export function themeLayout(look: CardLook | undefined): Layout | undefined {
+  if (!look) return undefined;
+  if (!themed.has(look)) themed.set(look, buildThemeLayout(look));
+  return themed.get(look);
+}
+function buildThemeLayout(look: CardLook): Layout | undefined {
+  if (!Object.keys(look).length) return undefined;
+  const layout: Layout = {
+    frame: look.frame ?? CARD.frame.default, fill: look.fill ?? CARD.fill.default, rail: look.rail ?? CARD.rail.default,
+    logo: look.logo ?? CARD.logo.default, lines: themeLines.map((line) => [...line]),
+    ...(look.density && look.density !== CARD.density.default ? { density: look.density } : {}),
+    ...(look.spacing && look.spacing !== CARD.spacing.default ? { spacing: look.spacing } : {}),
+  };
+  // A stored theme is the person's data: a word that is somehow off its list draws Classic, never a broken card.
+  return valid(layout) ? layout : undefined;
+}
+// The active theme's card block, for the scheme in use: it changes with the theme, the scheme and another tab's or device's choice.
+const activeCard = () => themeStore.active().card;
+export function useCardLook(): CardLook | undefined { return useSyncExternalStore(themeStore.subscribe, activeCard, activeCard); }
 
 export const cardStates = ['needs-you', 'working', 'idle', 'finished', 'unknown'] as const satisfies readonly UiState[];
 export type StateDesigns = Partial<Record<UiState, string>>;
@@ -155,7 +184,7 @@ export function readCards(raw: string | null): Preferences {
       }
     }
     const known = (id: unknown): id is string => typeof id === 'string' && (id === 'classic' || Object.hasOwn(presets, id) || seen.has(id));
-    const prefs: Preferences = { selected: known(data.selected) ? data.selected : 'classic', custom };
+    const prefs: Preferences = { selected: known(data.selected) || data.selected === THEME_DESIGN ? data.selected : 'classic', custom };
     if (Array.isArray(data.pinned)) {
       const pinned = [...new Set(data.pinned.filter(known))];
       if (pinned.length) prefs.pinned = pinned;
@@ -215,7 +244,7 @@ export async function saveCards(base: Preferences, changes: Preferences, removed
     if (custom.length > cardLimit) return 'cards-limit';
     const known = (id: string) => id === 'classic' || Object.hasOwn(presets, id) || custom.some(c => c.id === id);
     const selected = changes.selected === base.selected && !removed.has(latest.selected) ? latest.selected : changes.selected;
-    if (!known(selected)) return 'cards-conflict';
+    if (!known(selected) && selected !== THEME_DESIGN) return 'cards-conflict';
     const next: Preferences = { selected, custom };
     for (const state of cardStates) {
       const before = base.byState?.[state];
@@ -256,8 +285,10 @@ export async function saveCards(base: Preferences, changes: Preferences, removed
   } catch { return 'cards-save-failed'; }
 }
 export function useCards() { return useSyncExternalStore(subscribe, load, load); }
-export function layoutOf(prefs: Preferences, state?: UiState): Layout | undefined {
+/** `look`: the active theme's card block, for a person who follows the theme (`useCardLook`). */
+export function layoutOf(prefs: Preferences, state?: UiState, look?: CardLook): Layout | undefined {
   const id = (state && prefs.byState?.[state]) ?? prefs.selected;
+  if (id === THEME_DESIGN) return themeLayout(look);
   return prefs.custom.find(c => c.id === id)?.layout ?? presets[id];
 }
 
@@ -265,9 +296,11 @@ export function showsEnd(layout?: Layout) {
   return layout?.lines.some(line => line.includes('exit') || line.includes('ended'));
 }
 
-export function cardViews(prefs: Preferences) {
+// Which design a card takes: a design set for its state, else one set for its agent, project or machine, else the one for all cards
+// (which may be "Follow the theme").
+export function cardViews(prefs: Preferences, look?: CardLook) {
   const views = new Map(cardStates.map(state => {
-    const layout = layoutOf(prefs, state);
+    const layout = layoutOf(prefs, state, look);
     return [state, { layout, titles: layout?.lines.some(line => line.includes('title')) }] as const;
   }));
   const assigned = new Map([...new Set(Object.values(prefs.targets ?? {}))].map(id => {

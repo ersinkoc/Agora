@@ -1,7 +1,7 @@
 import { useContext, useState, useSyncExternalStore } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { OpenCardDesigns } from '../components/CardThemes';
-import { useCards } from '../components/cardLayouts';
+import { THEME_DESIGN, useCards } from '../components/cardLayouts';
 import { visible } from '../net/hidden';
 import { LanguageControl } from '../components/LanguagePicker';
 import { Button, SegmentedControl, SettingRow, Toggle } from '../components/kit';
@@ -30,7 +30,8 @@ export function AppearanceSettings({ onTheme }: { onTheme?: () => void }) {
   const openCards = useContext(OpenCardDesigns);
   const cards = useCards();
   const design = cards.custom.find(c => c.id === cards.selected);
-  const name = design ? visible(design.name) : cards.selected === 'classic' ? t('cards-classic') : t(`cards-preset-${cards.selected}`);
+  const name = design ? visible(design.name) : cards.selected === 'classic' ? t('cards-classic')
+    : cards.selected === THEME_DESIGN ? t('cards-theme') : t(`cards-preset-${cards.selected}`);
   const theme = useSyncExternalStore(themeStore.subscribe, themeStore.state, themeStore.state);
   const language = useSyncExternalStore(subscribeLanguage, getLanguagePreference, getLanguagePreference);
   const [unsaved, setUnsaved] = useState(false);
