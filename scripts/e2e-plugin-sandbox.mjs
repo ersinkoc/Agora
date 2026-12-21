@@ -246,13 +246,40 @@ for (const path of ['/plugin-frame.html', '/', '/index.html', '/api/session', '/
   const w = await open(seeded(id, text, []));
   await w.page.waitForSelector('iframe[data-plugin-frame]', { timeout: 15000 });
   const started = await report(w.page, 'nav');
-  for (const f of w.page.frames()) if (f !== w.page.mainFrame()) await f.evaluate(() => { window.__go = true; }).catch(() => {});
-  await w.page.waitForTimeout(2500);
+  // t-12063: the read waits for the navigation's end, not a fixed time. The frame element's next `load` (a refused page loads the
+  // engine's empty error page), or the element gone; a frame page that did load would hold its answer by then. The frame page itself
+  // also needs the window's chance to answer its new loader: the window hears that loader's `boot`, and a ping sent after it reaches the
+  // frame only after any `load` the window sent it (one window's messages to one frame arrive in order, and the window page is the one
+  // sender of `load` there). Only a load after the go counts: the frame's own first load may end after its start report (agent-249's M1),
+  // so the read waits for it to end first and counts from a mark set at the go.
+  // E2E_NAV_NO_GO=1 is the red control of the wait itself: no go, so no navigation, and every path must fail with "no end in 10 s".
+  const pf = w.page.frames().find((f) => f !== w.page.mainFrame());
+  await pf?.waitForLoadState('load').catch(() => {});
+  await w.page.evaluate(() => {
+    const el = document.querySelector('iframe[data-plugin-frame]');
+    const nav = { el, loads: 0, atGo: 0, boots: 0 };
+    window.__nav = nav;
+    el?.addEventListener('load', () => { nav.loads += 1; });
+    addEventListener('message', (e) => { if (el && e.source === el.contentWindow && e.data?.type === 'boot') nav.boots += 1; });
+  });
+  await w.page.evaluate(() => { window.__nav.atGo = window.__nav.loads; });
+  if (process.env.E2E_NAV_NO_GO !== '1') for (const f of w.page.frames()) if (f !== w.page.mainFrame()) await f.evaluate(() => { window.__go = true; }).catch(() => {});
+  const ended = await w.page.waitForFunction(() => window.__nav.loads > window.__nav.atGo || document.querySelector('iframe[data-plugin-frame]') !== window.__nav.el, null, { timeout: 10000 })
+    .then(() => 'loaded', () => 'no end in 10 s');
   const el = await w.page.$('iframe[data-plugin-frame]');
   const now = el ? await el.contentFrame() : null;
+  let answered = 'n/a';
+  if (path === '/plugin-frame.html' && now) {
+    answered = await w.page.waitForFunction(() => window.__nav.boots > 0, null, { timeout: 10000 }).then(async () => {
+      await now.evaluate(() => { window.__pinged = false; addEventListener('message', (e) => { if (e.data?.e2ePing === 1) window.__pinged = true; }); });
+      await w.page.evaluate(() => document.querySelector('iframe[data-plugin-frame]')?.contentWindow?.postMessage({ e2ePing: 1 }, '*'));
+      return now.waitForFunction(() => window.__pinged === true, null, { timeout: 5000 }).then(() => 'after boot', () => 'no ping back');
+    }, () => 'no boot');
+  }
   const inside = now ? await now.evaluate(() => ({ agora: typeof window.agora, probe: window.__probe ?? null, root: !!document.querySelector('#root'), text: (document.body?.innerText ?? '').slice(0, 60) })).catch(() => null) : null;
   const empty = inside === null || (inside.agora === 'undefined' && inside.probe === null && !inside.root && !inside.text.includes('{}'));
-  check(started === 'started' && empty, `a plugin frame navigating itself to the hub's ${path} holds no plugin, window page or hub answer there (started: ${started ?? 'no report'}; ${JSON.stringify(inside)})`);
+  check(started === 'started' && ended === 'loaded' && (answered === 'n/a' || answered === 'after boot') && empty,
+    `a plugin frame navigating itself to the hub's ${path} holds no plugin, window page or hub answer there (started: ${started ?? 'no report'}; navigation: ${ended}; window's answer: ${answered}; ${JSON.stringify(inside)})`);
   await w.ctx.close();
 }
 

@@ -73,10 +73,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   counts toward the agent's 32 MiB and 64 files until the agent ends. Decide whether to reclaim space after the adapter confirms
   delivery of the image bytes. A queued prompt still needs its file. Keep completed chunk retries idempotent and retain files
   sent by path for the life of the agent.
-- **e2e-plugin-sandbox's navigating probe still waits a fixed 2.5 s after its go** (t-12010, agent-249's N1, 2026-12-20). The start report
-  no longer races (the probe navigates only on the test's go), but the check then reads the frame after `waitForTimeout(2500)`. It held
-  15/15 at 20x CPU throttle. A poll "until the frame is empty" is not the plain fix: a hub page that did load would look empty mid-load
-  and pass. A poll would first need a sign that the navigation ended (the frame's load event or its URL), then read.
 - **A window opened after a browser started learns of it only on the node's next renewal** (ADR-0196 D2, t-11594). The hub keeps no
   view of browsers, so the node says each running browser again every 5 minutes, a stored event each time. A field on the agent's
   snapshot (hub view) would show it at once and drop the renewals; it is a schema change and needs the maintainer's OK.
