@@ -33,6 +33,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   terminal client or another agent shows only the model it runs on, even though `AgentSnapshot.launch_settings` (the window's
   `launchSettings`) carries what it was started with. The terminal client already lists it (ADR-0123 Amendment A, point 3). Reading
   `launchSettings` there is a small window change with a design read.
+- **Home's Working cards have no progress line yet** (t-12121, ADR-0024 Amendment D decision 7.4, 2026-12-21). The mockup shows "steps
+  done of all" where the agent reports a plan, but a plan's steps reach the window only through an open chat's own stream
+  (`chat.subscribe`, chat agents only), and ADR-0161's activity line carries the step's words, not a count. Drawing it needs the count
+  beside the activity line (a schema change, with the maintainer's OK) or a per-agent plan summary the hub keeps; never a guess.
 
 - **A detached WrongStack helper used by just one agent can keep running after stop** (t-11976, Linux). After
   `agora agent stop`, a populated `agora-agent-…` scope can remain indefinitely for `wrongstack` or `wrongstack-acp`.
@@ -753,6 +757,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `scripts/e2e-reachable.mjs` `phone.projects` (`#/board` on the phone frame) once ended on `#/agents` instead, so the Projects tab
+  was not current (blackview, Chromium, 2026-12-21, agent-279, t-12121's tree on 50c94f852). Alone it passed 2 of 2, and the full run
+  straight after passed 157 of 157 (WebKit 157 of 157 too). Not reproduced yet: next time keep the page's address history (a late
+  navigation from the row before it is the first suspect) and loop the phone rows alone under load.
 - `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
   (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
   reproduced yet: next time keep the client's log and loop D1 alone under load (`docs/design/testing.md`, the CI flake recipe).

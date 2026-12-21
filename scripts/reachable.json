@@ -92,6 +92,9 @@
     {"id": "agent.chat-add-images", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}], "expect": "form [data-composer-image-add]"},
     {"id": "agent.chat-sent-images", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"chooseImage": "form [data-composer-image-add]"}, {"fill": "form textarea", "text": "look"}, {"click": "form [data-send]"}], "expect": "[role=log] [data-chat-image]", "wait": 20000},
     {"id": "agent.chat-images-alone", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"chooseImage": "form [data-composer-image-add]"}, {"click": "form [data-send]"}], "expect": "[role=log] [data-user-message]:not(:has([data-user-foot] button)) [data-chat-image]", "wait": 20000},
+    {"id": "home.working-card", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"fill": "form textarea", "text": "slow"}, {"click": "form [data-send]"}, {"hash": "#/home/overview"}], "expect": "main[data-place=\"home\"] [data-working-card]", "wait": 20000},
+    {"id": "home.working-card-opens", "steps": [{"hash": "#/home/overview"}, {"click": "main [data-working-card]"}], "expect": "main[data-place=\"agents\"]", "wait": 20000},
+    {"id": "agent.chat-stop-turn", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"click": "form [data-stop-turn]"}], "expect": "form [data-send]", "wait": 20000},
     {"id": "home.overview-needs-link", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}, {"fill": "form textarea", "text": "ask"}, {"click": "form [data-send]"}, {"hash": "#/home/overview"}], "expect": "main[data-place=\"home\"] [data-home-needs-link]", "wait": 20000},
     {"id": "home.overview-needs-link-opens", "steps": [{"hash": "#/home/overview"}, {"click": "main [data-home-needs-link]"}], "expect": "main[data-place=\"home\"] button:has-text(\"Deny\")", "wait": 20000}
   ],

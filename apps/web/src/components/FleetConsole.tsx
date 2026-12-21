@@ -495,8 +495,9 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
         {framed && groups.length > 0 && homeGroups(groups.flatMap((g) => g.agents)).filter((g) => !(listed && g.key === 'waiting')).map((g) => (
           <section key={g.key} className="fleet-home-group" aria-labelledby={`${groupId}-${g.key}`}>
             <h3 id={`${groupId}-${g.key}`} className="fleet-home-group__title">{t(`home-group-${g.key}`)}<span className="fleet-home-group__count">{g.agents.length}</span></h3>
-            <div className="fleet-grid fleet-grid--home">
-              {leaderFirst(g.agents, roles).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: !queue || carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+            {/* ADR-0024 Amendment D, move 4 (t-12121): the Working group is cards (what each does, its model, how long); the others stay. */}
+            <div className={`fleet-grid fleet-grid--home${g.key === 'working' ? ' fleet-grid--work' : ''}`}>
+              {leaderFirst(g.agents, roles).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: !queue || carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), short: true, working: g.key === 'working' }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
             </div>
           </section>
         ))}

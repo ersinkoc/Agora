@@ -1,0 +1,1 @@
+- Home shows the agents at work as cards: each says where it runs, what it is doing now, its model and effort, and how long it has worked.

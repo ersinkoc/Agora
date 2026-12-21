@@ -3,7 +3,7 @@
 // messages their agents have not read) and, last, the Overview. The main area shows the chosen one: a request with Allow and Deny, a machine
 // asking to join, a report with Accept and Return to Backlog, or the Overview, today's agents by state. Answers are the same signed ones the old
 // Needs you place and the Board send, through the same components (NeedsRequest, PairRequest, BoardReview): no row answers anything.
-import { useContext, useEffect, useMemo } from 'react';
+import { Fragment, useContext, useEffect, useMemo } from 'react';
 import { t } from '../i18n';
 import { AskTimes } from '../components/AskTimes';
 import { askKind, askTitle } from '../components/ApprovalRequest';
@@ -15,6 +15,8 @@ import { FleetConsole } from '../components/FleetConsole';
 import { GiveRefusedCards } from '../components/GiveRefusedCard';
 import { Icon } from '../components/Icon';
 import { AgentAvatar, ListGroup, ListRow } from '../components/kit';
+import { AgentTile } from '../components/AgentTile';
+import { CloseConfirm } from '../components/CloseAgent';
 import { PairRequest } from '../components/PairRequest';
 import { peerText } from '../components/pairChoice';
 import { useAgentMenu } from '../components/agentMenu';
@@ -114,15 +116,19 @@ export function HomeSecond(p: PlaceProps) {
   </>;
 }
 
-/** A few of the agents at work, quiet, under a request or a report (the mockup's "Working"); the list's last row is the Overview. */
+/** A few of the agents at work under a request or a report (the mockup's "Working"), as cards (ADR-0024 Amendment D, move 4, t-12121):
+ *  what each does now, its model · effort and how long it has worked; the list's last row, the Overview, has them all. */
 function WorkingNow({ p }: { p: PlaceProps }) {
   const working = workingAgents(p.state.fleet);
   if (working.length === 0) return null;
+  const stale = p.state.link !== 'live';
   return <section className="home-working" aria-label={t('home-group-working')} data-home-working="">
     <ListGroup label={t('home-group-working')} count={working.length} />
-    {working.slice(0, WORKING_SHOWN).map((a) => <ListRow key={a.id} onClick={() => p.actions.openAgent(a.id)}
-      leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />} label={visible(a.name)}
-      sub={[a.machine, a.project].filter(Boolean).map((s) => visible(s as string)).join(' · ')} />)}
+    <div className="fleet-grid fleet-grid--home fleet-grid--work">
+      {/* Its menu's Close asks here, as the Overview's cards do. */}
+      {working.slice(0, WORKING_SHOWN).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={p.actions.openAgent}
+        context={{ group: 'project', now: p.state.now, stale, working: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+    </div>
   </section>;
 }
 

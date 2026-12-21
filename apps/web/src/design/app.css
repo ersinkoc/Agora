@@ -621,6 +621,24 @@
   .tile__where { @apply min-w-0 truncate; }
   .tile__when { @apply ms-auto inline-flex items-center gap-1 whitespace-nowrap text-muted; font-size: var(--text-caption); }
   .tile--closed .tile__name { @apply text-muted; }
+  /* ADR-0024 Amendment D, move 4 (t-12121): Home's Working card. The avatar beside the name over "machine · project", what it does now
+     on one mono line in the darker inset (decision 3), the signs that warn when it has any, then its model · effort and how long it
+     has worked. No state pill: every card in the group is working, and the name's label says so. */
+  .fleet-grid--work { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.5rem), 1fr)); }
+  .tile--work { @apply flex flex-col gap-3 p-4; }
+  .tile__head--work { padding-inline-start: 0; flex-wrap: nowrap; gap: 0.625rem; }
+  .tile__who { @apply grid min-w-0 flex-1 gap-0.5; }
+  .tile__who .tile__name { @apply truncate; }
+  .tile__sub { @apply min-w-0 truncate text-muted; font-size: var(--text-caption); }
+  .tile__activity--one { @apply truncate; display: block; min-height: 0; background: var(--inset); }
+  :root[data-layout='flat'] .tile__activity--one, :root[data-layout='flat'] [data-theme] .tile__activity--one { @apply bg-surface-0; }
+  /* Under a request, the Working head stands a step above its cards (its list rows sat 1px apart). */
+  .home-working > .fleet-grid--work { margin-block-start: var(--space-2); }
+  .tile__signs { @apply flex min-w-0 flex-wrap items-center gap-1.5; }
+  .tile__signs:empty { display: none; }
+  /* At the card's foot, so a row of cards (stretched to the tallest) lines its facts up. */
+  .tile__meta { @apply mt-auto flex min-w-0 items-center gap-2 text-muted; font-size: var(--text-caption); }
+  .tile__brain { @apply min-w-0 truncate; }
   .tile--closed { @apply opacity-90; }
 
   /* Home with nothing on it yet: a centred empty state (the kit's icon chip, a title, one line), its actions, then the command to copy. */
@@ -1220,6 +1238,10 @@
 /* A tile's head keeps the avatar's own footprint (1.75rem), so the name has the room it had before the ring (K4). */
 .tile__head > .state-ring { width: 1.75rem; height: 1.75rem; margin-inline-start: -2.375rem; }
 .tile__head > .state-ring > .kit-avatar { width: 1.375rem; height: 1.375rem; }
+/* Home's Working card (move 4): the head does not wrap, so its ring sits in the row at 40 px, and the tile keeps its tint inside it
+   (ADR-0024 Amendment D decision 6: from 32 px the ring stays; the kind's mark on its tinted tile, the mockup). */
+.tile__head--work > .state-ring { width: 2.5rem; height: 2.5rem; margin-inline-start: 0; }
+.tile__head--work > .state-ring > .kit-avatar { width: 1.875rem; height: 1.875rem; border-radius: 50%; background: color-mix(in oklab, var(--avatar) 22%, var(--surface-1)); }
 @media (prefers-reduced-motion: no-preference) {
   .state-ring[data-ring='working'] .state-ring__line { animation: state-ring-turn 1.6s linear infinite; }
   .state-ring[data-ring='needs-you'] .state-ring__line { animation: breathe 1.6s ease-in-out infinite; }

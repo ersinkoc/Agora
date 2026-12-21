@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useId } from 'react';
 import { shownState } from './StateBadge';
 import { t } from '../i18n';
 import { useLanguage } from '../useLanguage';
@@ -40,6 +40,11 @@ export interface TileContext {
   // t-4358 (UI round 4): the window shell's Home draws the frame's short card: who and its state, one line of what it does, then its
   // machine and project as two tags (and only the signs that warn: acting without asking, a plan near its limit).
   short?: boolean;
+  // ADR-0024 Amendment D, move 4 (t-12121): Home's Working card. Who it is, where (machine · project), what it does now in a mono inset,
+  // its model · effort, and its state's word with how long it has worked; the signs that warn stay. No progress line yet: a plan's steps reach the window only
+  // through an open chat's own stream (`chat.subscribe`, chat agents only) and ADR-0161's line carries the step's words alone, so Home
+  // has no count of steps done for an agent; the card never invents one (docs/backlog/follow-ups.md).
+  working?: boolean;
 }
 
 // The one line that says what the agent is doing, from what the window has: what it asks for; else what a working agent reports it is
@@ -87,6 +92,8 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
   const stateWord = failed ? t('fleet-failed') : shownState(agent).word ?? t(`state-${agent.state}`);
   const unseen = useFinishedUnseen(agent.id);
   const menu = useAgentMenu('row')(agent);
+  const role = useAgentRole(agent.id);
+  const facts = useId();
   const said = unseen ? `${stateWord}, ${t('finished-unseen')}` : stateWord;
   if (!context) {
     return (
@@ -113,6 +120,42 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
     );
   }
   const line = activity(agent, context);
+  if (context.working) {
+    const where = [agent.machine, agent.project || agent.workspace].filter(Boolean).map((x) => visible(x as string)).join(' · ');
+    const brain = [agent.model, agent.effort].filter(Boolean).map((x) => visible(x as string)).join(' · ');
+    const worked = context.now !== undefined && agent.since && !context.stale ? span(context.now - agent.since) : undefined;
+    return (
+      <button
+        type="button"
+        className={`tile tile--work tile--${failed ? 'failed' : agent.state}${agent.closed ? ' tile--closed' : ''}`} data-working-card=""
+        // The label names it; what it does now, its model and how long are read after it (the label replaces the button's content).
+        aria-describedby={[line && `${facts}-line`, brain && `${facts}-brain`, `${facts}-when`].filter(Boolean).join(' ')}
+        onClick={() => onOpen?.(agent.id)} {...menu}
+        aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}` })}
+      >
+        <span className="tile__head tile__head--work">
+          {/* The kind's mark on its tinted tile in its state's ring (ADR-0024 Amendment D decision 6: from 32 px the ring stays). */}
+          <StateRing state={shownState(agent).state} failed={failed} size="l"><AgentAvatar role={role} accent={agent.accent} kind={kindOf(agent)} /></StateRing>
+          <span className="tile__who">
+            <span className="tile__name">{visible(agent.name)}{context.number && ' '}<AgentNumber label={context.number} /></span>
+            {where && <span className="tile__sub">{where}</span>}
+          </span>
+          <FinishedMark agentId={agent.id} />
+        </span>
+        {line ? <span id={`${facts}-line`} className="tile__activity tile__activity--one" dir="auto">{visible(line)}</span> : null}
+        <span className="tile__signs">
+          <TileRole id={agent.id} />
+          <NoAskBadge agent={agent} nested />
+          <LimitChip agent={agent} />
+        </span>
+        {/* The state's word stays where it was shown (decision 6), quiet, beside how long it has been so. */}
+        <span className="tile__meta">
+          <span id={`${facts}-brain`} className="tile__brain">{brain}</span>
+          <span id={`${facts}-when`} className="tile__when" title={worked ? t('fleet-tile-state-for', { state: stateWord, time: worked }) : undefined}>{worked ? `${stateWord} · ${worked}` : stateWord}</span>
+        </span>
+      </button>
+    );
+  }
   if (context.short) {
     return (
       <button
@@ -176,4 +219,4 @@ type Fact = { icon: IconName; text?: string; mono?: boolean };
 // not the ones that stay. (`context` is a new object on every render of the console, so it is compared by its parts.)
 export const AgentTile = memo(Tile, (a, b) => a.agent === b.agent && a.onOpen === b.onOpen && a.context?.group === b.context?.group && a.context?.ask === b.context?.ask
  && a.context?.carded === b.context?.carded
- && a.context?.now === b.context?.now && a.context?.same === b.context?.same && a.context?.short === b.context?.short && !a.context === !b.context);
+ && a.context?.now === b.context?.now && a.context?.same === b.context?.same && a.context?.short === b.context?.short && a.context?.working === b.context?.working && !a.context === !b.context);

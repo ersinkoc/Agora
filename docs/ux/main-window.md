@@ -92,7 +92,7 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
 - **Main area:** the place's view. Home shows what its list chose (t-11053): the Overview is the fleet console without a request card, its
   agents under four headings by state, each with its count: **Needs you** (only while Home's list is folded; open, the list holds them
   and the head's "N need you" opens the first: the maintainer's (b), 2026-12-20), **Working** (an agent that waits is not counted here, as the
-  status bar does not), **Finished or failed** and **Stopped or idle**, most urgent first inside each, an empty group left out (ADR-0024
+  status bar does not; drawn as Working cards, docs/ux/shell-chrome.md), **Finished or failed** and **Stopped or idle**, most urgent first inside each, an empty group left out (ADR-0024
   Amendment B, K6; `homeGroups` in `net/fleet.ts`); a report shows its task with the Board's Read report, Accept and Return to Backlog; a machine
   asking to join, its card; a request is
   shown as the page, else the one that expires first (t-4271, t-4418, `NeedsRequest.tsx`): the ask as its title, the agent's

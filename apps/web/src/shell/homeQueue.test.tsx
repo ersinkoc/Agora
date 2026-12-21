@@ -10,7 +10,9 @@ import type { AgentTileModel } from '../model';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import { BoardReviewContext } from '../components/BoardReview';
+import { CloseAgentContext } from '../components/CloseAgent';
 import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeNeedsItem, homeReviewItem } from '../net/homeQueue';
+import { closeAsk } from '../net/closeAgent';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MessageModel } from '../net/view';
 import { PLACES } from './places';
 import { Shell } from './Shell';
@@ -50,7 +52,7 @@ const draw = ({ item, approvals = [ask('r1', 'amber', 1000)], boards = [board([r
   const state: PanelState = { fleet: agents, machines: [], approvals, attention: [], changed: [], messages, boards, projects: [], now: 0, link: 'live' };
   const actions = { openAgent: vi.fn(), openFromHome: vi.fn(), resolve: vi.fn(() => true) } as unknown as HostActions;
   const props: PlaceProps = { state, sources: {}, actions, nav: { place: 'home', item, go }, host: { workspace: () => null, panel: () => null, agentList: () => null } };
-  act(() => root.render(<BoardReviewContext.Provider value={review}><Shell places={PLACES} props={props} start={null} end={null} side={side} /></BoardReviewContext.Provider>));
+  act(() => root.render(<CloseAgentContext.Provider value={async () => undefined}><BoardReviewContext.Provider value={review}><Shell places={PLACES} props={props} start={null} end={null} side={side} /></BoardReviewContext.Provider></CloseAgentContext.Provider>));
   return { go, actions };
 };
 const list = () => host.querySelector('[data-home-queue]') as HTMLElement;
@@ -146,6 +148,11 @@ describe("Home's queue", () => {
     expect(working.querySelector('.kit-count')?.textContent).toBe('2');
     expect(working.textContent).toContain('claude · sky');
     expect(working.textContent).not.toContain('claude · amber');
+    // ADR-0024 Amendment D, move 4 (t-12121): they are Working cards now, and Close from a card's menu asks right here.
+    expect(working.querySelectorAll('[data-working-card]').length).toBe(2);
+    act(() => closeAsk.ask('sky', 'row'));
+    expect(document.querySelectorAll('[data-close-keep]').length).toBe(1);
+    act(() => closeAsk.cancel());
   });
 
   it('opens on what runs out first again once the chosen request is gone', () => {
