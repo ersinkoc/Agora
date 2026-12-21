@@ -1,1 +1,0 @@
-- In the Agents place each pane is a soft card on the canvas, set apart by space instead of a line, and an agent's terminal sits in it as a deep well with no frame (Nightfall). The Classic and High contrast themes, and a theme that sets its own pane spacing or lines, keep their panes.

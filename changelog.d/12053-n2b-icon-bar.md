@@ -1,1 +1,0 @@
-- The places bar on the left shows icons only, with the current place on the brand gradient; each place's name shows when you point at it. Settings → Appearance → "Show names under the place icons" brings the names back.

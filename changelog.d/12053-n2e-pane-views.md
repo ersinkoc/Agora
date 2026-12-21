@@ -1,1 +1,0 @@
-- An agent pane's views (Terminal, Conversation, Files, Changes) are a taller pill whose chosen view sinks into the window's tone in bolder words (Nightfall, move 5).

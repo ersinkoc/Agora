@@ -1,1 +1,0 @@
-- The window's cards, Settings groups, chips and segmented controls lose their outlines (Nightfall): they stand apart by their colour and a soft shadow, the chosen row is brand-tinted, and pills, chips and the view switch are round. The Classic theme keeps the window as it was, and High contrast and a system asking for more contrast keep the lines.

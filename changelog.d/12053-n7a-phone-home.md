@@ -1,1 +1,0 @@
-- On a phone, Home takes the new look: the screen is one canvas with the brand's glow at its top, the lists and the request card stand on it as soft raised cards with no lines between rows, and the bottom bar marks the current place with the brand's tile. The Classic and High contrast themes keep the phone as it was.

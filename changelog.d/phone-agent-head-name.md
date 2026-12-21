@@ -1,1 +1,0 @@
-- On a phone 390 px wide, an agent's screen keeps the agent's name in its top bar: a "Runs inside" chip shows its terminal icon there (its words stay in the Agents list) and no longer covers the agent's state.

@@ -1,1 +1,0 @@
-- After a node that was killed or crashed is replaced, a full-screen program that asked for the alternate screen and mouse reports only once (WrongStack's terminal UI) keeps getting the mouse wheel, instead of the window scrolling its own history.

@@ -1,1 +1,0 @@
-- On Linux, a headless Chrome an agent starts is now shown as headless, with its DevTools port and View, and Playwright's headless shell is noticed at all: Chrome rewrites its own command line into one line, and Linux shortens a long program name, so before neither was read right.

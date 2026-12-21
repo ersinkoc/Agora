@@ -1,1 +1,0 @@
-- Tools and Choose theme moved from the top bar into its "⋯" menu, with the same commands and keys, and Lock is a quiet icon. The status bar now shows its facts as words, each led by a coloured dot, with no icons.

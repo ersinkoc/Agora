@@ -6,6 +6,57 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.91
+
+### Before you update
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- This release brings the new look (Nightfall) in full. What moved: the places bar shows icons only (Settings › Appearance › "Show names under the place icons" brings the names back); Tools and Choose theme are in the top bar's "⋯"; Home's right side is a quiet Changes · Finished column (its other tabs are behind the panel button, which also folds it on a second press, or Esc); Home's agents at work are cards; an agent's views are one pill. The old look stays one click away as the Classic theme.
+- Open windows need a reload after the hub is updated.
+
+### The new look: Nightfall
+- The window has its own mark, a wing-shaped A on the brand gradient: in the top bar, on the sign-in page, on the phone and in the network view, and as the web app's icon (the tab's icon and the home-screen icon). The desktop app's icons follow later (Nightfall).
+- The window has a deep frame and one canvas: the places bar, the top bar, the list and the status bar stand on a darker ground, and the work sits on a rounded canvas with a soft glow of the brand's colours at its top, with no lines between them. The top bar's search is a round pill, and the theme editor now offers the window layout and the glow. The Classic and High contrast themes keep the window as it was.
+- The places bar on the left shows icons only, with the current place on the brand gradient; each place's name shows when you point at it. Settings → Appearance → "Show names under the place icons" brings the names back.
+- Tools and Choose theme moved from the top bar into its "⋯" menu, with the same commands and keys, and Lock is a quiet icon. The status bar now shows its facts as words, each led by a coloured dot, with no icons.
+- Heads are larger and clearer in the default themes: a page's name is set large with its summary under it, lists and sections get
+  their own steps, and pages have more room around them. Classic and High contrast keep their sizes.
+- A request is a warm card with no outline in the default themes, its change in a darker box, and Allow (like every main button) in the brand gradient. Classic and High contrast keep theirs.
+- Home's right sidebar opens as a quiet column with the Changes and the agents that finished or failed; the other subjects are one click away on the top bar's panel icon, and every other place keeps its tabs (Nightfall, move 2). To fold it on Home: click the panel icon twice, or press Escape in the column.
+- Home shows the agents at work as cards: each says where it runs, what it is doing now, its model and effort, and how long it has worked.
+- An agent pane's views (Terminal, Conversation, Files, Changes) are a taller pill whose chosen view sinks into the window's tone in bolder words (Nightfall, move 5).
+- In the Agents place each pane is a soft card on the canvas, set apart by space instead of a line, and an agent's terminal sits in it as a deep well with no frame (Nightfall). The Classic and High contrast themes, and a theme that sets its own pane spacing or lines, keep their panes.
+- The window's cards, Settings groups, chips and segmented controls lose their outlines (Nightfall): they stand apart by their colour and a soft shadow, the chosen row is brand-tinted, and pills, chips and the view switch are round. The Classic theme keeps the window as it was, and High contrast and a system asking for more contrast keep the lines.
+- The agent chat takes Nightfall's look: one 760 px column, your messages as soft tinted bubbles, the agent's steps, plan and changes as quiet boxes without lines, round chips in the message box and a round Send on the brand gradient. Classic and High contrast keep today's look.
+- In Nightfall a project's task columns are soft tinted panels with no outline, and in Settings the language list and the plain buttons are soft chips without a line; the chosen choice in a switcher like "System · Dark · Light" sits in the page's tone with its ring. Classic and High contrast keep today's look.
+- On a phone, Home takes the new look: the screen is one canvas with the brand's glow at its top, the lists and the request card stand on it as soft raised cards with no lines between rows, and the bottom bar marks the current place with the brand's tile. The Classic and High contrast themes keep the phone as it was.
+- On a phone, an agent's screen takes the new look too: its chat is the window's (no lines on its boxes or your messages, round chips and the gradient Send), and the buttons above it, the notices, a folded request and the bar for what needs you stand on the canvas with no lines. The Classic and High contrast themes keep the phone as it was.
+- The terminal client draws Nightfall's darker frame around the work under the Dark and Light themes, and an installed web app's splash takes the same colour; Classic and High contrast keep their look.
+- A chip that shortens its words (Runs inside, Account, Model, Shared, Unread, Confined, Asks less, Can't receive mail) now shows its
+  whole meaning in a tooltip on hover, on keyboard focus and on a tap, on the desktop and the phone, as the acts-without-asking sign
+  does; before, only a screen reader could hear it.
+
+### Terminals
+- After a node that was killed or crashed is replaced, a full-screen program that asked for the alternate screen and mouse reports only once (WrongStack's terminal UI) keeps getting the mouse wheel, instead of the window scrolling its own history.
+- A terminal on another machine no longer stays frozen after that machine's node restarts cleanly: the window subscribes again and shows the program's output, where it could keep its last screen and show nothing new until a reload.
+
+### The window and the phone
+- A window narrowed to a phone's width while an agent's pane was open in the Agents place no longer goes blank: the pane's tab row, drawn with no room for a moment, kept showing and hiding its "more" button until the page stopped.
+- In Preview, the "This page cannot select an element" note and its "How to enable" steps sit between the Preview bar and the page instead of over the page's top corner, so the app's own buttons under it stay usable.
+- On a phone 390 px wide, an agent's screen keeps the agent's name in its top bar: a "Runs inside" chip shows its terminal icon there (its words stay in the Agents list) and no longer covers the agent's state.
+- On a 340 px phone a working agent's top bar gives its activity the machine's room, as it already did on narrower phones (the machine is still read out).
+- On a board too narrow for one column, a card dragged to the end of the column tabs now scrolls them, so it can reach a column whose tab was out of view.
+
+### Agents, jobs and browsers
+- An agent the node takes up after a restart or an update keeps handing heavy jobs to Agora, as before the restart.
+- An agent's short-lived servers, such as the ones its test runs start and stop, no longer flash a "Started a server" notice: a
+  port is suggested only once it still listens about 5 s later.
+- On Linux, a headless Chrome an agent starts is now shown as headless, with its DevTools port and View, and Playwright's headless shell is noticed at all: Chrome rewrites its own command line into one line, and Linux shortens a long program name, so before neither was read right.
+
+### Sign-in
+- After the hub-wide sign-in limit was reached, a right password or token that had been counted among the tries now lifts the lock when the count falls back under the limit, instead of leaving every remote sign-in locked out until it expires.
+
 ## 0.3.90
 
 ### Before you update

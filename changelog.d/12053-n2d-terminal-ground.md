@@ -1,1 +1,0 @@
-- The terminal client draws Nightfall's darker frame around the work under the Dark and Light themes, and an installed web app's splash takes the same colour; Classic and High contrast keep their look (ADR-0113).

@@ -1,1 +1,0 @@
-- On a phone, an agent's screen takes the new look too: its chat is the window's (no lines on its boxes or your messages, round chips and the gradient Send), and the buttons above it, the notices, a folded request and the bar for what needs you stand on the canvas with no lines. The Classic and High contrast themes keep the phone as it was.

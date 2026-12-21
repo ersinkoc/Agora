@@ -1,1 +1,0 @@
-- Home's right sidebar opens as a quiet column with the Changes and the agents that finished or failed; the other subjects are one click away on the top bar's panel icon, and every other place keeps its tabs (Nightfall, move 2). To fold it on Home: click the panel icon twice, or press Escape in the column.

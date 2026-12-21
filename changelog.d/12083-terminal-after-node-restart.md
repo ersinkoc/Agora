@@ -1,1 +1,0 @@
-- A terminal on another machine no longer stays frozen after that machine's node restarts cleanly: the window subscribes again and shows the program's output, where it could keep its last screen and show nothing new until a reload (t-12083).

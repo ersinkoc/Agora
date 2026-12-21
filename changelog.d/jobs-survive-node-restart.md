@@ -1,1 +1,0 @@
-- An agent the node takes up after a restart or an update keeps handing heavy jobs to Agora, as before the restart (ADR-0197).
