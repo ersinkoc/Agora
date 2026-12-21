@@ -43,7 +43,9 @@ describe('the theme editor (format 2)', () => {
     }
     for (const k of ['background', 'foreground', 'cursor', 'selection', ...ANSI_NAMES] as const) expect(labelled(terminalLabel(k)), k).toBeDefined();
     for (const k of SYNTAX_KEYS) expect(labelled(syntaxLabel(k)), k).toBeDefined();
-    for (const n of CHROME_NAMES.filter((c) => !LATE_CHROME.includes(c))) expect(host.textContent, n).toContain(chromeLabel(n));
+    // Every chrome word, the window layout and the glow included (ADR-0024 Amendment D, N2a: the shell draws them).
+    for (const n of CHROME_NAMES) expect(host.textContent, n).toContain(chromeLabel(n));
+    for (const n of LATE_CHROME) expect(host.textContent, n).toContain(chromeLabel(n));
     const floor = [...host.querySelectorAll('[data-floor]')];
     expect(floor.map((f) => f.getAttribute('data-floor'))).toEqual([...FLOOR_ITEMS]);
     for (const f of FLOOR_ITEMS) {

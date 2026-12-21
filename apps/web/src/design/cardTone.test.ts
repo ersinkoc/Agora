@@ -23,6 +23,8 @@ describe('one card tone', () => {
     const main = rule(shell, '.shell-main');
     expect(main).toContain('--card-base: var(--surface-0);');
     expect(main).toContain(`--color-card: ${TOKEN};`);
+    // Nightfall (ADR-0024 Amendment D, N2a): the canvas is surface-0, so its cards step up to surface-1; a flat window keeps the above.
+    expect(rule(shell, ":root:not([data-layout='flat']) .shell-main")).toContain('--card-base: var(--surface-1);');
   });
   it('every card kind takes its surface from the card token', () => {
     for (const s of ['.tile', '.kit-card', '.set-card', '.kit-stat']) expect(rule(app, s), s).toMatch(/\bbg-card\b/);

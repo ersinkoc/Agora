@@ -84,7 +84,7 @@ import { GiveContext } from './GiveTask';
 import { Shell } from '../shell/Shell';
 import { PLACES } from '../shell/places';
 import { addressOfPlace } from '../net/placeAddress';
-import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, writeAddress, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
+import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, writeAddress, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useCanvasInset, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
 import { mainNeeds, sidebarHasNews, withoutMain } from '../shell/sidebarShown';
 import { homeNeedsItem } from '../net/homeItem';
 import { ALL_BOARDS, type PlaceId, type PlaceProps, type SettingsHost, type ShellHost } from '../shell/place';
@@ -301,7 +301,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // and the right sidebar. While they would not, the right sidebar folds to its rail by itself (the person's choice stays open, and the
   // rail says why); it opens again by itself once there is room. Opened from its rail while folded for room, it shows as the person asked.
   const windowWidth = useWindowWidth();
-  const frameBar = barWidth(useBarVariant(), useWindowHeight());
+  // The bar and Nightfall's canvas gaps: room beside the list and the panes that neither gets.
+  const frameBar = barWidth(useBarVariant(), useWindowHeight()) + useCanvasInset();
   const sideDragged = useSideWidth();
   const sideShown = showAgents ? shownSideWidth(sideDragged, sideMax(windowWidth)) : 0;
   const endRoom = endFits(windowWidth, frameBar, sideShown, rightWidth);
@@ -702,7 +703,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           {inspector}
         </div>}
         start={<button type="button" onClick={() => goPlace('home')} aria-label={t('home-title')} title={t('home-title')} className="flex-none rounded-xs"><BrandMark /></button>}
-        search={<button type="button" onClick={onCommand} disabled={!onCommand} className="flex h-8 w-full min-w-0 items-center gap-2 rounded-s border border-line bg-surface-0 px-3 text-start text-muted transition-colors duration-150 hover:border-accent hover:text-ink">
+        search={<button type="button" onClick={onCommand} disabled={!onCommand} className="shell-search flex h-8 w-full min-w-0 items-center gap-2 rounded-s border border-line bg-surface-0 px-3 text-start text-muted transition-colors duration-150 hover:border-accent hover:text-ink">
           <Icon name="search" className="size-3.5" /><span className="min-w-0 flex-1 truncate">{t('ide-command')}</span>{paletteKey && <kbd className="ide-kbd shell-search__kbd">{paletteKey}</kbd>}
         </button>}
         end={<>

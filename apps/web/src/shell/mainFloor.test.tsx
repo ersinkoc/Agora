@@ -109,9 +109,31 @@ describe('the right sidebar and the main area\'s floor (t-4132)', () => {
     localStorage.setItem('agora.shell.side.width', '560');
     resize(1000);
     draw();
-    // 1000 px: the bar 76, the rail 44: 1000 - 76 - 44 - 480 = 400, under the area's own 45 % (450).
+    // 1000 px: the bar 76, Nightfall's canvas gaps 24 (N2a), the rail 44: 1000 - 76 - 24 - 44 - 480 = 376, under the area's own 45 % (450).
     const edge = host.querySelector<HTMLElement>('.shell-side__edge [role="separator"]');
-    expect(edge?.getAttribute('aria-valuemax')).toBe('400');
-    expect(host.querySelector<HTMLElement>('.shell-side-wrap')?.style.getPropertyValue('--shell-side-w')).toBe('400px');
+    expect(edge?.getAttribute('aria-valuemax')).toBe('376');
+    expect(host.querySelector<HTMLElement>('.shell-side-wrap')?.style.getPropertyValue('--shell-side-w')).toBe('376px');
+  });
+
+  it('gives a window drawn flat (Classic, High contrast) the room it had: no canvas gaps', () => {
+    document.documentElement.dataset.layout = 'flat';
+    try {
+      localStorage.setItem('agora.shell.side.width', '560');
+      resize(1000);
+      draw();
+      expect(host.querySelector<HTMLElement>('.shell-side__edge [role="separator"]')?.getAttribute('aria-valuemax')).toBe('400');
+    } finally { delete document.documentElement.dataset.layout; }
+  });
+  it('measures the frame again when a theme changes the layout, with nothing else drawn', async () => {
+    localStorage.setItem('agora.shell.side.width', '560');
+    resize(1000);
+    draw();
+    const max = () => host.querySelector<HTMLElement>('.shell-side__edge [role="separator"]')?.getAttribute('aria-valuemax');
+    expect(max()).toBe('376');
+    try {
+      await act(async () => { document.documentElement.dataset.layout = 'flat'; await Promise.resolve(); });
+      expect(max()).toBe('400');
+    } finally { await act(async () => { delete document.documentElement.dataset.layout; await Promise.resolve(); }); }
+    expect(max()).toBe('376');
   });
 });

@@ -110,6 +110,20 @@ export const MAIN_MIN = 480;
 export const RAIL_PX = 44;
 /** The icon bar's width as shell.css draws it: 76 px with labels, 52 px icons only or in a window under 640 px high. */
 export const barWidth = (variant: BarVariant, windowHeight: number): number => (variant === 'icons' || windowHeight <= 640 ? 52 : 76);
+/** Nightfall's canvas (ADR-0024 Amendment D, N2a) stands 12 px off the list and off the window's end (shell.css `--shell-canvas-gap`):
+ *  room the panes do not get, counted with the bar's where the window measures what fits. A window drawn flat (Classic, High contrast)
+ *  has no gap. */
+export const CANVAS_GAP = 12;
+export const canvasInset = (layout: string | undefined = typeof document !== 'undefined' ? document.documentElement.dataset.layout : undefined): number =>
+  layout === 'flat' ? 0 : 2 * CANVAS_GAP;
+// The root's `data-layout` changes with the theme (themes/apply.ts); a window that measures its frame follows it.
+const subscribeLayout = (cb: () => void) => {
+  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return () => {};
+  const watch = new MutationObserver(cb);
+  watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout'] });
+  return () => watch.disconnect();
+};
+export const useCanvasInset = (): number => useSyncExternalStore(subscribeLayout, () => canvasInset(), () => 2 * CANVAS_GAP);
 /** The second area's width as drawn: as dragged, within 220 px and its cap. */
 export const shownSideWidth = (width: number, cap: number): number => Math.min(Math.max(width, SIDE_MIN), Math.max(SIDE_MIN, cap));
 /** Whether the right sidebar can show open at `end` px and still leave the panes MAIN_MIN beside the bar and the second area (`side`,

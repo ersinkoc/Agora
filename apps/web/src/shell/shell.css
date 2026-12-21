@@ -609,3 +609,47 @@ span.machine-jobs__agent { cursor: default; }
 .machine-health-meter[data-tone='busy'] .machine-meter__bar > span { background: var(--text); }
 .machine-health-meter[data-tone='low'] .machine-meter__bar > span { background: var(--health-tone); }
 .machine-health-meter[data-tone='critical'] .machine-meter__bar > span { background: var(--danger); }
+
+/* Nightfall's ground and canvas (ADR-0024 Amendment D decisions 3 and 4, slice N2a). The window's frame (the top bar, the places bar,
+   the list beside them and the status bar) stands on the deep `ground`; the work is one canvas on `surface-0` with large corners, inset
+   from the window's end, its cards a step up on `surface-1` and a soft glow of the brand's two hues at its top. Regions part by these
+   tone steps: the frame draws no line. A window drawn flat (Classic, High contrast: `data-layout="flat"`) keeps the framed look above
+   whole. The inset is counted where the window measures what fits (`canvasInset` in nav.ts). */
+:root:not([data-layout='flat']) .shell { --shell-canvas-gap: var(--space-3); background: var(--ground); }
+:root:not([data-layout='flat']) :is(.shell-top, .shell-bar, .shell-status) { background: var(--ground); }
+:root:not([data-layout='flat']) .shell-search { height: 2.125rem; border-color: var(--edge); border-radius: var(--radius-full); background: var(--surface-1); }
+:root:not([data-layout='flat']) .shell-search:hover { border-color: var(--edge); background: var(--surface-2); }
+:root:not([data-layout='flat']) .shell-side {
+  background: var(--ground); border-inline-end-color: var(--edge);
+  --row-bg: var(--ground); --row-current: var(--tint-chosen);
+}
+:root:not([data-layout='flat']) .shell-side [data-group-actions] { background: var(--ground); box-shadow: -14px 0 10px -4px var(--ground); }
+:root:not([data-layout='flat']) .shell-side .ide-group__head:has(> button):hover { background: color-mix(in oklab, var(--text) 6%, var(--ground)); }
+:root:not([data-layout='flat']) .shell-side-wrap + .shell-main { margin-inline-start: var(--shell-canvas-gap); }
+:root:not([data-layout='flat']) .shell-main {
+  --card-base: var(--surface-1);
+  background: var(--surface-0); border-start-start-radius: var(--radius-l); border-end-start-radius: var(--radius-l);
+}
+:root:not([data-layout='flat']):not([data-glow='none']) .shell-main {
+  background-image: radial-gradient(70% 220px at 30% 0, color-mix(in oklab, var(--brand-from) var(--glow-at, 14%), transparent), transparent),
+    radial-gradient(60% 200px at 75% 0, color-mix(in oklab, var(--brand-to) var(--glow-at, 14%), transparent), transparent);
+  background-repeat: no-repeat;
+}
+:root[data-theme='light'] { --glow-at: 9%; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) { --glow-at: 9%; }
+}
+:root:not([data-layout='flat']) .shell-end {
+  margin-inline-end: var(--shell-canvas-gap); background: var(--surface-0);
+  border-start-end-radius: var(--radius-l); border-end-end-radius: var(--radius-l);
+}
+:root:not([data-layout='flat']) .shell-end :is(.inspector, .rail) { border-color: var(--edge); background: transparent; }
+:root:not([data-layout='flat']) .shell-end .inspector__panel { border-color: var(--edge); background: var(--side); }
+@media (min-width: 1024px) {
+  :root:not([data-layout='flat']) .shell-end .inspector__panel { margin-block: var(--space-3); margin-inline: 0 var(--space-3); border-radius: var(--radius-m); }
+}
+:root:not([data-layout='flat']) .shell-end .inspector__tabs { border-bottom-color: var(--edge); }
+/* A pane's view switch (N3a made its track a round pill with no line): the chosen view is a raised step of the track, its ring gone with
+   the frame's lines; a flat window keeps the ring. */
+:root:not([data-layout='flat']) .shell-main .pane-views:not([data-sliding]) .pane-head__btn[aria-pressed='true'],
+:root:not([data-layout='flat']) .pane-views__ghost { background: var(--surface-2); box-shadow: none; }

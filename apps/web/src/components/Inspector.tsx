@@ -139,7 +139,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   return <aside className="inspector inspector--tabs" aria-label={t('console-activity')} data-open={open}>
     {open && <section ref={panel} tabIndex={-1} className="inspector__panel" id="inspector-panel" role={across && !tabRow ? 'region' : 'tabpanel'} aria-labelledby={across && !tabRow ? 'inspector-title' : `rail-${active}`}
       onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.contains(e.target as Node)) { e.stopPropagation(); close(); } }}>
-      <div className="flex h-10 flex-none items-center justify-between gap-2 border-b border-line ps-3 pe-1">
+      <div className="flex h-10 flex-none items-center justify-between gap-2 border-b border-edge ps-3 pe-1">
         <h2 id="inspector-title" className="panel-title">{label}</h2>
         <button type="button" className="ide-iconbtn" onClick={close} aria-label={t('ide-hide-panel')} title={t('ide-hide-panel')}><Icon name="close" /></button>
       </div>

@@ -82,8 +82,12 @@ needs-you colour for Needs you), and a tooltip with the place's name on hover an
 Above Settings, the **Health** ring sums up every machine's figures and shows Machine health in the second area without changing the
 main area ([main-window.md](main-window.md), #1280).
 
-The frame (this bar, the top bar and the status bar) is the window's darkest surface, without lines; the panes it holds are a step
-lighter ([visual-language.md](visual-language.md), the framed look).
+The frame (this bar, the top bar, the list beside the bar and the status bar) stands on the window's deep `ground`, without lines. The
+work sits on one canvas (`surface-0`) with large corners (`radius-l`), 12 px off the list and off the window's end, with a soft glow of
+the brand's two hues at its top; its cards are a step up (`surface-1`), and the right sidebar's open panel is a `side` panel on it
+(ADR-0024 Amendment D, slice N2a). The 24 px of gaps are counted where the window measures what fits (`canvasInset`, nav.ts). The top
+bar's search is a round pill. A window drawn flat (`layout: flat`: Classic and High contrast) keeps the framed look: the frame the
+window's darkest surface and the panes it holds a step lighter ([visual-language.md](visual-language.md)).
 
 Going to another place, the current place's tint slides from the place left to the new one on the spring (the selection slide of
 ADR-0024 Amendment B; `useSelectionSlide`); the right sidebar's chosen tab does the same, and nothing moves under reduced motion or with

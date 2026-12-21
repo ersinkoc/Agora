@@ -287,8 +287,9 @@ function ThemeFields({ theme, scheme, onSaved }: { theme: Theme; scheme: Scheme;
 
       <fieldset className="m-0 grid gap-2 border-0 p-0" disabled={ro}>
         <legend className="ide-section px-0">{t('theme-chrome')}</legend>
-        {/* `layout` and `glow` get their rows with the shell that draws them (ADR-0024 Amendment D, slice N2). */}
-        {CHROME_NAMES.filter((n) => !LATE_CHROME.includes(n)).map((n) => <ChromeRow key={n} name={n} value={draft.chrome[n]} disabled={ro} onChange={(v) => setChrome(n, v)} />)}
+        {/* `layout` and `glow` too, since the shell draws them (ADR-0024 Amendment D, slice N2a); a file still names them only off their
+            default (the draft's write above, as `writeTheme`), so a window from before 0.3.90 reads a theme that keeps them. */}
+        {CHROME_NAMES.map((n) => <ChromeRow key={n} name={n} value={draft.chrome[n]} disabled={ro} onChange={(v) => setChrome(n, v)} />)}
       </fieldset>
 
       <Floor />
