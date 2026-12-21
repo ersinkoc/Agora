@@ -21,7 +21,12 @@ pub fn windows_plain(name: &str) -> bool {
     {
         return false;
     }
-    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
     let reserved = matches!(
         stem.as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
@@ -59,6 +64,10 @@ mod tests {
             "a.rs ",
             "a.rs::$DATA",
             "bad\x1fname",
+            // t-12214: a device name with spaces before its extension is still the device (Windows drops them).
+            "CON .txt",
+            "nul  .rs",
+            "COM1 .log",
         ] {
             assert!(!windows_plain(bad), "{bad} must be rejected");
         }
