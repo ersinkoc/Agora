@@ -1893,3 +1893,6 @@ cli-flow-changed = The policy file { $file } changed while this command was runn
 doctor-session-mismatch = { $detail } · A report named a different conversation. The saved conversation is unchanged. To choose another, use Continue one when starting an agent.
 
 cli-stop-progress = Before stopping, record progress on your claimed task with task_checkpoint or release it with task_release.
+
+# ADR-0200 layer 1: the message a permission hook gives the agent when the person denied the tool from the window (fixed text).
+cli-ask-denied = The person denied this tool use. Do not try it again another way; ask the person what to do instead.

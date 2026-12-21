@@ -171,6 +171,7 @@ mod accountcmd;
 mod adaptercmd;
 mod agentcmd;
 mod alternatescmd;
+mod askcmd;
 mod broadcastcmd;
 mod certs;
 mod confinementcmd;
@@ -746,6 +747,13 @@ fn main() -> ExitCode {
     {
         let args: Vec<String> = std::env::args().skip(3).collect();
         return reportcmd::report(&args);
+    }
+    // ADR-0200 layer 1: a terminal agent's permission hook, run by the tool: prints a decision or nothing, always success.
+    if std::env::args().nth(1).as_deref() == Some("agent")
+        && std::env::args().nth(2).as_deref() == Some("ask")
+    {
+        let args: Vec<String> = std::env::args().skip(3).collect();
+        return askcmd::ask(&args);
     }
     // ADR-0091 step 4: a tool's status line, run by the tool, often: what the person's own status line prints, or nothing.
     if std::env::args().nth(1).as_deref() == Some("agent")

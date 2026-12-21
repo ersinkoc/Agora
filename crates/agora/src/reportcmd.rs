@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 /// The whole command's time, reading the hook's input included.
-const BUDGET: Duration = Duration::from_secs(2);
+pub(crate) const BUDGET: Duration = Duration::from_secs(2);
 /// The most of the hook's standard input read (only with `--session-from`).
 const MAX_INPUT: u64 = 64 * 1024;
 /// The longest answer line read back.
@@ -77,7 +77,7 @@ fn digits(raw: &str) -> Option<u64> {
 }
 
 /// The string at the dotted `path` of the JSON `input` (`session_id`, `a.b`), if there is one.
-fn session_at(input: &[u8], path: &str) -> Option<String> {
+pub(crate) fn session_at(input: &[u8], path: &str) -> Option<String> {
     let v: Value = serde_json::from_slice(input).ok()?;
     path.split('.')
         .try_fold(&v, |v, k| v.get(k))?
@@ -97,7 +97,7 @@ fn stop_hook_active(input: &[u8]) -> bool {
 }
 
 /// A hook event's name as the node takes it: a plain word, as the manifest allows (`A-Za-z0-9_`, at most 64).
-fn event_word(event: &str) -> bool {
+pub(crate) fn event_word(event: &str) -> bool {
     !event.is_empty()
         && event.len() <= agora_adapters::manifest::MAX_HOOK_TEXT
         && event

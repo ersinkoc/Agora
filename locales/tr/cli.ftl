@@ -1846,3 +1846,5 @@ cli-flow-changed = Komut çalışırken { $file } politika dosyası değişti. D
 doctor-session-mismatch = { $detail } · Bir bildirim farklı bir konuşma belirtti. Kayıtlı konuşma değişmedi. Başka bir konuşma seçmek için ajan başlatırken önceki konuşmalar arasından seçim yapın.
 
 cli-stop-progress = Durmadan önce üstlendiğiniz görevin ilerlemesini task_checkpoint ile kaydedin veya görevi task_release ile bırakın.
+
+cli-ask-denied = Kişi bu araç kullanımını reddetti. Başka bir yolla yeniden denemeyin; bunun yerine ne yapılacağını kişiye sorun.
