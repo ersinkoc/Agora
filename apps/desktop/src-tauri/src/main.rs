@@ -11,6 +11,7 @@ mod busy;
 mod connectlog;
 mod drop;
 mod flow_policy;
+mod ground;
 mod menu;
 mod nav;
 mod notify;
@@ -1825,6 +1826,9 @@ fn main() {
                     *origin = Some(o);
                 }
             }
+            // t-12496: still hidden here; shown, it has its first screen's colour from the start (`ground`).
+            let system = window.theme().unwrap_or(tauri::Theme::Dark);
+            let _ = window.set_background_color(Some(ground::colour(system)));
             // t-395 F5: on macOS, leaving full screen leaves the window key but not with the page as its first responder, so typing
             // went nowhere until a click. When full screen comes or goes, the page gets the keyboard back (where it already has it,
             // nothing changes).
@@ -1847,6 +1851,9 @@ fn main() {
                         title_bar_values(&focusing);
                     }
                     let _ = moved.send(());
+                }
+                tauri::WindowEvent::ThemeChanged(theme) => {
+                    let _ = focusing.set_background_color(Some(ground::colour(*theme)));
                 }
                 tauri::WindowEvent::Moved(_) => {
                     let _ = moved.send(());

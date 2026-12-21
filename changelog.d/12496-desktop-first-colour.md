@@ -1,0 +1,1 @@
+- The desktop app's window opens in its own dark or light colour at once; on a dark system it no longer flashes white first (t-12496).

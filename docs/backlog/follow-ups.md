@@ -622,13 +622,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A merge rule (the union of members at a version past both, refused on two leaders) was not taken: the maintainer chose to keep
   refusing (option (a), 2026-12-06). The owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
   join, and sets them again on the shared board.
-- **A new desktop window may show white before its first page** (from "WebKit's first frame is black", UI round 9; measured on the Mac
-  2026-12-21, t-12496). The black frame isn't there in WKWebView: 160 loads of the built page over another page and 40 in new web views,
-  dark and light, the window's own pixels read about every 6 ms, and none was black, while a page black for 100 ms on purpose was seen
-  4 of 4. What was real is fixed: a saved light or dark unlike the system's first drew the system's colours. Left: a brand-new web view
-  on a dark system showed white, the view's own default, in 9 of 20 loads before the page's surface. The desktop app starts its window
-  hidden, so look once in the real app whether it shows before its first page is drawn; if so, give the window a background colour.
-  WebKitGTK wasn't measured.
+- **The desktop window's first frames aren't measured on Linux and Windows** (t-12496, 2026-12-21). On macOS the window was white for
+  about 35 ms at each start on a dark system (9 of 9 starts), after about 50 ms of the system's grey; it now has its first screen's
+  colour from the first frame (16 of 16, `apps/desktop/src-tauri/src/ground.rs`). By their sources (wry 0.57.2,
+  tao 0.37.2) the same call colours the window and the webview under it on both, before the window is shown; nobody has looked yet.
+  Left on macOS: the hub page's root doesn't forbid overscroll (no `overscroll-behavior` on `html`), and the colour behind it is now the
+  system's, so with a saved light theme on a dark system a rubber-band of the whole page could show dark. The window's page is as high as
+  the window and has nothing to scroll there; a tall sign-in screen has. Not tried. The black first frame this row began with (UI round 9) isn't there in WKWebView: 200 loads, none black.
 - **In namespace mode a confined agent's memory is open to the user's unconfined processes** (t-5130, gmktec/agent-28, 2026-12-09).
   Measured on gmktec with the probe at `Yes` (sysctl `apparmor_restrict_unprivileged_userns` 0 for the run): an unconfined agent opened
   a confined agent's `/proc/<pid>/mem`; in the fallback the same open is refused (EACCES). The agent's user namespace is owned by the
