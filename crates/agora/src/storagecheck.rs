@@ -49,12 +49,18 @@ pub(crate) fn probe(dir: &Path) -> Option<Problem> {
         at = at.parent()?;
     }
     let file = at.join(format!(".agora-write-check-{}", std::process::id()));
+    let mut created = false;
     let result = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&file)
-        .and_then(|mut f| f.write_all(&[0u8; 4096]).and_then(|()| f.sync_all()));
-    let _ = std::fs::remove_file(&file);
+        .and_then(|mut f| {
+            created = true;
+            f.write_all(&[0u8; 4096]).and_then(|()| f.sync_all())
+        });
+    if created {
+        let _ = std::fs::remove_file(&file);
+    }
     result.err().as_ref().and_then(Problem::from_io)
 }
 
@@ -136,5 +142,18 @@ mod tests {
             Some(Problem::Denied)
         );
         assert_eq!(Problem::from_io(&Error::from(ErrorKind::NotFound)), None);
+    }
+
+    #[test]
+    fn probe_does_not_remove_preexisting_file_f517142() {
+        let dir = std::env::temp_dir().join(format!("agora-f517142-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!(".agora-write-check-{}", std::process::id()));
+        std::fs::write(&file, b"keep").unwrap();
+        let _ = probe(&dir);
+        let kept = file.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(kept, "probe deleted a pre-existing file it did not create");
     }
 }
