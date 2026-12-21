@@ -52,6 +52,25 @@ try {
     const label = `${lang}${forced ? ' forced colours' : ''}`;
     const ctx = await browser.newContext({ viewport: { width: 320, height: 800 }, locale: lang, forcedColors: forced ? 'active' : 'none' });
     const page = await ctx.newPage();
+    // CI 50873374283 (2026-12-21): once, in Turkish, a reload drew no agent row and the wait timed out, with a navigation still under
+    // way; 8 local runs did not repeat it. What the page did is kept, and printed with the design it was on if a wait fails.
+    const seen = [];
+    const note = (line) => { seen.push(`${new Date().toISOString().slice(11, 23)} ${line}`); if (seen.length > 200) seen.shift(); };
+    page.on('pageerror', (e) => note(`page error: ${e.message}`));
+    page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') note(`console ${m.type()}: ${m.text().slice(0, 300)}`); });
+    page.on('framenavigated', (f) => { if (f === page.mainFrame()) note(`navigated: ${f.url()}`); });
+    page.on('load', () => note('load'));
+    page.on('requestfailed', (q) => note(`request failed: ${q.url()} ${q.failure()?.errorText ?? ''}`));
+    page.on('response', (q) => { if (q.status() >= 400) note(`response ${q.status()}: ${q.url()}`); });
+    const waitOrSay = async (locator, what) => {
+      try {
+        await locator.waitFor();
+      } catch (e) {
+        console.log(`FAIL ${label} ${what}: the page did this (last ${seen.length} events):\n  ${seen.join('\n  ')}`);
+        console.log(`  its body: ${JSON.stringify((await page.evaluate(() => document.body?.innerText ?? '').catch(() => '?')).slice(0, 600))}`);
+        throw e;
+      }
+    };
     await page.goto(`${base}#/agents`);
     const failures = [];
     for (const id of designs) {
@@ -59,8 +78,9 @@ try {
         localStorage.setItem('fleet.cardThemes.v1', JSON.stringify({ selected: id, custom: [] }));
         localStorage.setItem('ui.language', lang);
       }, [id, lang]);
+      note(`design ${id}: reload`);
       await page.reload();
-      await page.locator('[data-agent-row]').first().waitFor();
+      await waitOrSay(page.locator('[data-agent-row]').first(), `design ${id}`);
       await page.evaluate(() => document.fonts.ready);
       assert.ok(await page.locator('[data-agent-row]').count() > 3, `${label} ${id}: the Agents list shows the demo agents`);
       failures.push(...(await page.evaluate(problems, '[data-agent-row]')).map((p) => `${id}: ${p}`));
@@ -72,7 +92,7 @@ try {
     // The editor's previews: each design drawn on the sample agent, the gallery scrolling sideways inside the dialog.
     await page.locator('[data-card-themes]').filter({ visible: true }).first().click();
     const dialog = page.locator('[role=dialog]').first();
-    await dialog.locator('.card-preview').first().waitFor();
+    await waitOrSay(dialog.locator('.card-preview').first(), 'the editor');
     const editor = await dialog.evaluate((d) => {
       const r = d.getBoundingClientRect();
       const gallery = d.querySelector('.card-gallery')?.getBoundingClientRect();
