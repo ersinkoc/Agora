@@ -1371,17 +1371,13 @@
 }
 /* The composer's Send (PromptBox): the brand gradient, as the mark and the current place. It is a background image, so the disabled look
    sets the whole background, not its colour. A flat window keeps today's accent Send (Classic's brand colours are the mark's, not its
-   accent), as does the phone below. */
+   accent). */
 .chat-send { background: linear-gradient(135deg, var(--brand-from), var(--brand-to)); color: var(--on-brand); }
 .chat-send:disabled { background: var(--surface-2); color: var(--text-muted); }
-/* N5 is the desktop's chat: the phone keeps today's (N7 draws it; ADR-0024 Amendment D decision 9): its lines, the bubble's accent line
-   and the accent Send. These hold while no `[data-theme]` element sits between `.phone` and its chat: one there would declare the
-   Nightfall values again. */
-.phone { --chat-edge: var(--border); --personentry-edge: var(--line-accent); --chat-stack-gap: var(--space-2); }
-/* The composer's Mode, Model and Effort chips (SessionBar's `session-chip`) are round pills in Nightfall (decision 5); a flat window and
-   the phone keep today's corners exactly (their `rounded-s`). Unlayered, so it outranks that utility. */
-:root:not([data-layout='flat']) .session-chip:not(.phone *) { border-radius: var(--radius-full); }
-:root[data-layout='flat'] .chat-send:not(:disabled), .phone .chat-send:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+/* The composer's Mode, Model and Effort chips (SessionBar's `session-chip`) are round pills in Nightfall (decision 5), on the phone too
+   (N7b); a flat window keeps today's corners exactly (their `rounded-s`). Unlayered, so it outranks that utility. */
+:root:not([data-layout='flat']) .session-chip { border-radius: var(--radius-full); }
+:root[data-layout='flat'] .chat-send:not(:disabled) { background: var(--accent); color: var(--on-accent); }
 /* N2e-4 (ADR-0024 Amendment D, decisions 1 and 3): in the main area a project's columns are faint tinted surfaces, the card tone at a
    quarter over the canvas, and their tasks the window's cards on them; a column's head loses its hairline. The frame and the hairline
    return as `--edge` (more contrast, forced colours). A flat window keeps shell.css's titled groups; the phone, the right sidebar and the

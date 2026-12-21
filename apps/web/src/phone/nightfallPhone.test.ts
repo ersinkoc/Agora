@@ -29,7 +29,8 @@ describe('Nightfall on the phone', () => {
       expect(body, sel).not.toMatch(/border[a-z-]*:\s*[^;]*var\(--border/);
       for (const m of body.matchAll(/border(-[a-z-]+)?-color:\s*([^;]+)/g)) expect((m[2] ?? '').trim(), sel).toBe('var(--edge)');
     }
-    for (const part of ['.phone__top', '.phone__bottom', '.phone-list', '.phone-list > li + li', '.phone-card']) {
+    for (const part of ['.phone__top', '.phone__bottom', '.phone-list', '.phone-list > li + li', '.phone-card', '.phone-tools .kit-btn',
+      '.phone-note', '.phone-helpers > *', '.phone-dock']) {
       expect(rules.some((r) => r.sel === `${GUARD} ${part}` && /border(-[a-z]+)?-color:\s*var\(--edge\)/.test(r.body)), part).toBe(true);
     }
   });
@@ -39,11 +40,23 @@ describe('Nightfall on the phone', () => {
       + " :is(.phone-list--needs, .phone-card--slab, .phone-req .kit-callout) { border-color: var(--edge); }\n}");
   });
 
+  it("keeps a folded request's amber line where more contrast is asked for (N7b)", () => {
+    expect(block).toContain("@media not ((prefers-contrast: more) or (forced-colors: active)) {\n  " + GUARD
+      + " .phone-fold__btn { border-color: var(--edge); }\n}");
+  });
+
+  it("gives the phone the window's chat: app.css holds none of it back (N7b)", () => {
+    const app = readFileSync('src/design/app.css', 'utf8');
+    expect(app).not.toMatch(/\.phone\s*\{[^}]*--(chat-edge|personentry-edge|chat-stack-gap)/);
+    expect(app).not.toMatch(/:not\(\.phone \*\)\s*\{\s*border-radius: var\(--radius-full\)/);
+    expect(app).not.toMatch(/\.phone \.chat-send/);
+  });
+
   it("draws the bar's current place as the brand's gradient, and leaves the buttons to the kit", () => {
     const gradient = /background:\s*linear-gradient\(135deg, var\(--brand-from\), var\(--brand-to\)\);\s*color:\s*var\(--on-brand\)/;
     expect(rules.find((r) => r.sel === `${GUARD} .phone__nav[aria-current='page'] > span:first-child`)?.body).toMatch(gradient);
     // A request's Review is the kit's primary button, which is the gradient on every canvas screen (N2e-2): one source.
-    expect(block).not.toContain('kit-btn');
+    expect(block).not.toContain('kit-btn--primary');
   });
 
   it('gives every place the same tile, so the labels share a line whichever place is current', () => {

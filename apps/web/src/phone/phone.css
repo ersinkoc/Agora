@@ -524,3 +524,17 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
   background: linear-gradient(135deg, var(--brand-from), var(--brand-to)); color: var(--on-brand);
   box-shadow: 0 6px 16px -6px color-mix(in oklab, var(--brand-to) 70%, transparent);
 }
+/* Slice N7b, an agent's screen: its chat is the window's (N5: no line on the chat's boxes or the person's bubble, the round chips, the
+   gradient Send), as app.css no longer holds the phone back. What the phone adds keeps no line either: the tool buttons above the chat
+   or terminal, a notice under them (a server, an address), the helpers, the folded request and the needs bar at the bottom take the
+   theme's edge, and the bar stands on the ground as the bottom bar does. A folded request keeps its amber line where more contrast is
+   asked for, as a request card does. */
+:root:not([data-layout='flat']) .phone-tools .kit-btn { border-color: var(--edge); border-radius: var(--pill); }
+:root:not([data-layout='flat']) .phone-note { border-color: var(--edge); }
+:root:not([data-layout='flat']) .phone-helpers > * { border-top-color: var(--edge); }
+:root:not([data-layout='flat']) .phone-fold__btn { box-shadow: var(--card-shadow); }
+@media not ((prefers-contrast: more) or (forced-colors: active)) {
+  :root:not([data-layout='flat']) .phone-fold__btn { border-color: var(--edge); }
+}
+:root:not([data-layout='flat']) .phone-dock { border-top-color: var(--edge); background: var(--ground); }
+:root:not([data-layout='flat']) .phone__foot:not(:has(.phone__bottom)) { background: var(--ground); }

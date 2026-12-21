@@ -1,6 +1,6 @@
 // ADR-0024 Amendment D decision 8, slice N5: Nightfall's chat. One 760 px column, the chat's boxes and the person's bubble without a
-// line, round session chips and a round Send on the brand gradient; a flat window (Classic, High contrast), more contrast and the phone
-// keep today's chat exactly. These rules are what hold that; the gallery's baselines only show it.
+// line, round session chips and a round Send on the brand gradient, on the phone too since N7b; a flat window (Classic, High contrast)
+// and more contrast keep today's chat exactly. These rules are what hold that; the gallery's baselines only show it.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -35,7 +35,7 @@ describe("Nightfall's chat", () => {
     expect(flat).toContain('--chat-column: 60rem;');
     expect(flat).toContain('--personentry-edge: var(--line-accent);');
     expect(flat).toContain('--chat-stack-gap: var(--space-2);');
-    expect(css).toContain(":root[data-layout='flat'] .chat-send:not(:disabled), .phone .chat-send:not(:disabled) { background: var(--accent); color: var(--on-accent); }");
+    expect(css).toContain(":root[data-layout='flat'] .chat-send:not(:disabled) { background: var(--accent); color: var(--on-accent); }");
   });
 
   it('brings the lines back for more contrast', () => {
@@ -43,9 +43,9 @@ describe("Nightfall's chat", () => {
     expect(contrast).toContain('--personentry-edge: var(--line-accent);');
   });
 
-  it("leaves the phone's chat to N7", () => {
-    expect(rule('.phone')).toBe(' --chat-edge: var(--border); --personentry-edge: var(--line-accent); --chat-stack-gap: var(--space-2); ');
-    expect(css).toContain(":root:not([data-layout='flat']) .session-chip:not(.phone *) { border-radius: var(--radius-full); }");
+  it("gives the phone the same chat (N7b)", () => {
+    expect(css).not.toMatch(/\.phone\s*\{[^}]*--chat-edge/);
+    expect(css).toContain(":root:not([data-layout='flat']) .session-chip { border-radius: var(--radius-full); }");
   });
 
   it('sends on the brand gradient, and a disabled Send is plain', () => {

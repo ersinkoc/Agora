@@ -216,7 +216,9 @@ the keyboard's own paste works in the terminal. The mapping lives in `apps/web/s
   stands on it with no rule, and the bottom bar on the deeper ground. Lists, cards and requests are raised on `surface-1` with a soft
   shadow, with no border and no line between rows (they come back when more contrast is asked
   for, a request's in its amber). A request keeps its warm tint, and the bar's current place is the brand's tile
-  around its icon. Order, chips and buttons are the same in every look. Classic and High
+  around its icon. On an agent's screen (N7b) the chat is the window's (no line on its boxes or your bubble,
+  round chips, the gradient Send), and the tool buttons, notices, a folded request and the needs bar keep no line either, the bar
+  on the ground. Order, chips and buttons are the same in every look. Classic and High
   contrast keep the framed look (`apps/web/src/phone/phone.css`).
 - The page uses `viewport-fit=cover`; the bars keep out of the notch and the home indicator (`env(safe-area-inset-*)`), and pages
   keep out of a notch held sideways.
