@@ -974,7 +974,14 @@ impl TerminalHandle {
         earlier: &[u8],
         snapshot: Option<Vec<u8>>,
         record: bool,
+        kept: Option<crate::terminal_modes::Kept>,
     ) -> io::Result<Self> {
+        // t-12031: no snapshot (the node before ended unclean): the modes the program set at its start, which it never says again,
+        // come first, then what the holder buffered.
+        let earlier: std::borrow::Cow<[u8]> = match kept.filter(|_| snapshot.is_none()) {
+            Some(k) => [k.preamble().as_bytes(), earlier].concat().into(),
+            None => earlier.into(),
+        };
         let term = snapshot
             .and_then(|data| AlacrittyTerminal::from_handoff(data, options.scrollback))
             .unwrap_or_else(|| {
@@ -984,7 +991,7 @@ impl TerminalHandle {
                     AlacrittyTerminal::with_scrollback(options.size, options.scrollback)
                 }
             });
-        Self::start_term(pty, term, earlier).map(Self::into_held)
+        Self::start_term(pty, term, &earlier).map(Self::into_held)
     }
 
     fn start_term(
@@ -1168,6 +1175,11 @@ impl TerminalHandle {
         if let Some(c) = &self.control {
             c.detach();
         }
+    }
+
+    /// The modes the program set, as the emulator follows them (t-12031: kept in a file for a node that ends unclean).
+    pub(crate) fn kept_modes(&self) -> crate::terminal_modes::Kept {
+        crate::terminal_modes::Kept::of(&self.inner.lock().term.modes())
     }
 
     pub(crate) fn vt_size(&self) -> Size {
@@ -1821,6 +1833,69 @@ mod tests {
     const ALL_ON: &[u8] = b"main\x1b[?1049h\x1b[HALT\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?1h\x1b=\x1b[4h\x1b[20h\x1b[>5u\x1b[5 q\x1b[2;3H";
     /// The opposite of every power-on mode (autowrap and alternate scroll are on at power-on).
     const ALL_OFF: &[u8] = b"\x1b[?7l\x1b[?1007l\x1b[?25l";
+
+    /// t-12031: a take-up with no snapshot (the node before ended unclean) gets the modes the program set at its start: the file's
+    /// modes come first, then what the holder buffered, so the emulator has the alternate screen and the mouse the program asked for
+    /// once. A snapshot that did arrive is never doubled with it.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_take_up_without_a_snapshot_gets_the_modes_the_program_set() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let kept = crate::terminal_modes::Kept {
+            alt_screen: true,
+            mouse: 2,
+            encoding: 2,
+            ..Default::default()
+        };
+        let options = TerminalOptions {
+            size: Size { cols: 80, rows: 24 },
+            scrollback: 100,
+        };
+        let held = |snapshot: Option<Vec<u8>>, kept: Option<crate::terminal_modes::Kept>| {
+            let pty = agora_platform::spawn(&agora_platform::PtyConfig {
+                argv: vec![crate::supervisor::fake_agent_bin::path()],
+                cwd: None,
+                env: Vec::new(),
+                cols: 80,
+                rows: 24,
+                limits: Default::default(),
+                sandbox: None,
+                identity: None,
+                env_remove: Vec::new(),
+                pass: None,
+                spawned: None,
+            })
+            .unwrap();
+            let t = TerminalHandle::start_held(pty, options, b"buffered", snapshot, true, kept)
+                .unwrap();
+            let modes = t.snapshot().modes;
+            drop(t);
+            modes
+        };
+        let with = held(None, Some(kept));
+        assert!(with.alt_screen, "the alternate screen");
+        assert_eq!(with.mouse_tracking, MouseTracking::Drag);
+        assert_eq!(with.mouse_encoding, MouseEncoding::Sgr);
+        let without = held(None, None);
+        assert!(!without.alt_screen);
+        assert_eq!(without.mouse_tracking, MouseTracking::Off);
+        // A snapshot that arrived wins: the file's modes are not fed on top of it.
+        let mut earlier = AlacrittyTerminal::new_held(options.size, 0);
+        earlier.feed(b"\x1b[?1000h");
+        let snapshot = earlier.take_handoff().unwrap();
+        let both = held(Some(snapshot), Some(kept));
+        assert_eq!(
+            both.mouse_tracking,
+            MouseTracking::Click,
+            "the snapshot's own modes"
+        );
+        assert!(
+            !both.alt_screen,
+            "the file's modes are not put on top of a snapshot"
+        );
+    }
 
     #[test]
     fn mouse_redraw_uses_live_modes_after_resize_overflow_and_honors_resets() {

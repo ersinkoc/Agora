@@ -13,6 +13,9 @@ pub(super) enum HeldConfined {
     NotTried,
 }
 
+/// t-12031: the writes of terminal modes one supervision tick makes at most.
+const MODES_PER_TICK: usize = 8;
+
 impl Supervisor {
     fn terminal_argv(&self, kind: &str, argv: &[String], confined: bool) -> Vec<String> {
         self.kinds
@@ -619,6 +622,7 @@ impl Supervisor {
                             &[],
                             None,
                             session.supports_vt(),
+                            None,
                         )
                     });
                 match made {
@@ -754,6 +758,7 @@ impl Supervisor {
                         &[],
                         None,
                         session.supports_vt(),
+                        None,
                     )
                 });
             let terminal = match made {
@@ -791,6 +796,7 @@ impl Supervisor {
             self.tick_agent(&id, now, &mut events);
         }
         self.poll_adapters(now, &mut events, false);
+        self.keep_terminal_modes(now);
         // t-11636 slice 4b: kept agents that ended have their grants taken back once their jobs are over (an empty list costs a lock).
         if let Some(hub) = &self.holder {
             let (left, gone) = hub.kept_ends().settle();
@@ -807,6 +813,80 @@ impl Supervisor {
             }
         }
         events
+    }
+
+    /// t-12031: once a second, writes the modes each held terminal's program has set when they changed since the last write (at most
+    /// [`MODES_PER_TICK`] writes a tick, the rest next time), and takes the file of a terminal that is gone away. Nothing here touches
+    /// the PTY path: the emulator already follows the bytes, and this reads its flags (one short lock a second for each terminal). A
+    /// node that ends without a clean handoff leaves these files for the next one ([`crate::terminal_modes`]). A file is taken away
+    /// only for a run this node saw with modes and then without them; one it could not read at a take-up stays for a second unclean
+    /// end. A minute after the first look, the files of agents that are not held terminals (ended while the node was down) are swept.
+    pub(super) fn keep_terminal_modes(&mut self, now: Instant) {
+        const EVERY: Duration = Duration::from_secs(1);
+        const SWEEP_AFTER: Duration = Duration::from_secs(60);
+        let Some(data) = self.account_ledger.clone() else {
+            return;
+        };
+        if self
+            .modes_looked
+            .is_some_and(|t| now.saturating_duration_since(t) < EVERY)
+        {
+            return;
+        }
+        self.modes_looked = Some(now);
+        let first = *self.modes_first.get_or_insert(now);
+        let mut live = std::collections::BTreeSet::new();
+        let mut writes = 0;
+        for (id, entry) in &self.agents {
+            let Some(term) = entry.terminal.as_ref().filter(|t| t.is_held()) else {
+                continue;
+            };
+            live.insert(id.as_str().to_string());
+            let pid = term.pid();
+            let last = self.modes_kept.get(id).filter(|(p, ..)| *p == pid);
+            let run = match last {
+                Some((_, run, _)) => *run,
+                None => match process_run_id(pid, true) {
+                    Some(run) => run,
+                    None => continue,
+                },
+            };
+            let kept = term.kept_modes();
+            if last.is_some_and(|(_, _, k)| *k == kept) {
+                continue;
+            }
+            let before_quiet = last.is_none_or(|(_, _, k)| k.is_quiet());
+            if writes >= MODES_PER_TICK && !(kept.is_quiet() && before_quiet) {
+                continue;
+            }
+            let done = if !kept.is_quiet() {
+                writes += 1;
+                crate::terminal_modes::keep(&data, id.as_str(), &run, &kept).is_ok()
+            } else if before_quiet {
+                // Quiet, and never seen otherwise by this node: a file it could not use at a take-up is left alone.
+                true
+            } else {
+                writes += 1;
+                crate::terminal_modes::forget(&data, id.as_str()).is_ok()
+            };
+            if done {
+                self.modes_kept.insert(id.clone(), (pid, run, kept));
+            }
+        }
+        let gone: Vec<AgentId> = self
+            .modes_kept
+            .keys()
+            .filter(|id| !live.contains(id.as_str()))
+            .cloned()
+            .collect();
+        for id in gone {
+            let _ = crate::terminal_modes::forget(&data, id.as_str());
+            self.modes_kept.remove(&id);
+        }
+        if !self.modes_swept && now.saturating_duration_since(first) >= SWEEP_AFTER {
+            self.modes_swept = true;
+            crate::terminal_modes::sweep(&data, &live);
+        }
     }
 
     /// ADR-0104 O2: the node is stopping cleanly. Every adapter the holder runs is let go (it runs on for the next node), each reader

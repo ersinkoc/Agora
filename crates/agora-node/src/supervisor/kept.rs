@@ -500,6 +500,8 @@ impl Supervisor {
                         &[],
                         None,
                         session.supports_vt(),
+                        // A fresh start: no kept modes (t-12031). Slice 5's take-up passes the file's modes here instead.
+                        None,
                     )
                 });
         match made {

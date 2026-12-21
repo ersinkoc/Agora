@@ -15,3 +15,31 @@ Keep the existing redraw path on old holders, timeout, overflow, crash, mismatch
 ## Consequences and checks
 
 Requires a backend snapshot interface and private frame fixtures. Measure shutdown time and peak memory with 50 panes. Test split escapes, resize, quiet shells, alternate screen and mouse reports across clean restarts on Unix and Windows.
+
+## Build note: a node that ends without a handoff (t-12031)
+
+The snapshot above exists only for a clean end. A node that is killed or crashes leaves the holder's buffered bytes alone, and a full-screen
+program that asked for the alternate screen and for mouse reports once, at its start (WrongStack's terminal UI does), has none of them in
+the next node's emulator: the wheel then scrolls the window's own history instead of the program.
+
+- **A file, not a tracker.** The node's emulator already follows every byte. The supervision tick, at most once a second, reads its
+  modes (a lock held for about 65 ns for each held terminal; nothing on the PTY path, no new parser, no holder-link change) and, when the
+  closed set below changed, writes `<data>/terminal-modes/<agent>` (the folder 0700, the file 0600, written beside itself and renamed over,
+  not synced: a killed or crashed node loses nothing it wrote, and a power loss takes the holder too). At most 8 files are written a tick
+  (50 files take about 5 ms in a debug build, so a tick's share is under a millisecond). The set: the alternate screen (1049), mouse
+  reports (1000, 1002, 1003), their encoding (1005, 1006), 1007, 1004, 2004 and DECCKM. A file is taken away when its terminal is gone,
+  or when this node saw that run with modes and then without; a terminal this node first sees quiet leaves an old file alone (a take-up
+  that could not use it keeps it for a second unclean end). A minute after the first tick, files of agents that are not held terminals
+  (ended while the node was down, a leftover temporary) are swept.
+- **At a take-up with no snapshot** the file is read if its run is the held process's run (its birth identity, so another run's file is
+  never used), accepted only as exactly the shape above (numbers from that set, at most 128 bytes), and turned into bytes from a fixed table
+  (the alternate screen first: `?1049h` on a blank emulator saves the cursor and shows an empty screen, which the holder's bytes after it
+  fill; a program that sets 1049 again in those bytes changes nothing; then the rest, with 1007 always said, as the emulator starts with
+  it on). A program's bytes are never kept or replayed through it, and a program can set these modes itself, so it is no new
+  capability. What the program changed in the last second before the kill is in the holder's bytes, which come after, unless the holder's
+  ring wrapped past it (more output than the ring holds in that second). A program that turned only 1007 off is not kept (a shell at
+  its prompt leaves no file), nor one that set only 1004: a Windows pseudo console turns focus reporting on for every program at its
+  start, so counted alone no held terminal there would be quiet, and a take-up's emulator that saw only that would write over the file
+  it needs. With another mode it is kept and replayed.
+- **A snapshot that did arrive wins**: the file is not fed on top of it.
+- **Measured** (debug build, Apple M-series): `modes()` plus the closed set 65 ns; 50 terminals' files at once 5.3 ms.

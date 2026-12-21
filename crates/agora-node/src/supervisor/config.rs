@@ -481,6 +481,22 @@ impl Supervisor {
         Ok(())
     }
 
+    /// t-12031: the modes a node that ended unclean saw the held process `pid` set, when this take-up has no snapshot: from the file
+    /// the node before wrote for this very run (never another run's), `None` for anything else.
+    pub(super) fn kept_for_take_up(
+        &self,
+        id: &AgentId,
+        pid: u32,
+        snapshot: bool,
+    ) -> Option<crate::terminal_modes::Kept> {
+        if snapshot {
+            return None;
+        }
+        let data = self.account_ledger.as_deref()?;
+        let run = process_run_id(pid, true)?;
+        crate::terminal_modes::read(data, id.as_str(), &run)
+    }
+
     /// ADR-0079 decision 4: takes an agent the holder kept running while the node was away: it is put back as `r.id` with its terminal,
     /// which first shows what it printed meanwhile (`held.info.buffer`) and then gets a resize nudge, so full-screen agents redraw.
     /// Nothing is started. On failure nothing is left behind, and the agent stays in the holder.
@@ -504,6 +520,7 @@ impl Supervisor {
             return Err(SupervisorError::Spawn("no terminal".into()));
         };
         self.restore(r)?;
+        let kept = self.kept_for_take_up(&id, info.info.pid, snapshot.is_some());
         let made = agora_platform::held_pty(master, info.info.pid, session.control_of(id.as_str()))
             .and_then(|pty| {
                 TerminalHandle::start_held(
@@ -512,6 +529,7 @@ impl Supervisor {
                     &info.buffer,
                     snapshot,
                     session.supports_vt(),
+                    kept,
                 )
             })
             // #925: the process started under the earlier node; files it wrote then are still its own.

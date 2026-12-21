@@ -2684,6 +2684,104 @@ mod split_start_tests {
         }
     }
 
+    /// A held terminal whose program asked for the alternate screen and the mouse once (`modes`, fed as the bytes the holder buffered
+    /// for a take-up), put into `id`'s place, as a node that took the agent up has it.
+    fn held_with(sup: &mut Supervisor, id: &AgentId, modes: &[u8]) -> u32 {
+        // `--linger` keeps the program running (up to 120 s; the handle's drop ends it) while the test reads its run: with no arguments
+        // the fake agent exits at once, and on Windows a process that has ended has no run id to read (WHITE, t-12031).
+        let pty = agora_platform::spawn(&agora_platform::PtyConfig {
+            argv: vec![fake_agent_bin::path(), "--linger".into()],
+            cwd: None,
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+            limits: Default::default(),
+            sandbox: None,
+            identity: None,
+            env_remove: Vec::new(),
+            pass: None,
+            spawned: None,
+        })
+        .unwrap();
+        let t =
+            TerminalHandle::start_held(pty, TerminalOptions::default(), modes, None, true, None)
+                .unwrap();
+        let pid = t.pid();
+        sup.agents.get_mut(id).unwrap().terminal = Some(t);
+        pid
+    }
+
+    /// t-12031: the tick writes the modes of a held terminal's program once they are set; a take-up with no snapshot reads them for that
+    /// run only (not with a snapshot, not another run's); a terminal first seen quiet leaves a file it could not use alone; one that
+    /// ended takes its file away.
+    #[test]
+    fn the_tick_keeps_a_held_terminals_modes_for_a_take_up() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("modes-kept");
+        let data = root.join("data");
+        sup.set_account_ledger(data.clone());
+        let launch = serde_json::to_string(&[fake_agent_bin::path()]).unwrap();
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"modes\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n"
+            ))
+            .unwrap(),
+        );
+        let id = sup
+            .start(&req(&repo, &root, "modes", "m"), Instant::now())
+            .unwrap();
+        // Focus reporting is set here too: a Windows pseudo console turns it on itself at its start (`ESC[?1004h`), so with it in the
+        // modes every platform keeps the same (WHITE, t-12031).
+        let pid = held_with(
+            &mut sup,
+            &id,
+            b"\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?1004h",
+        );
+        let run = process_run_id(pid, true).unwrap();
+        let want = crate::terminal_modes::Kept {
+            alt_screen: true,
+            mouse: 2,
+            encoding: 2,
+            alternate_scroll: true,
+            focus: true,
+            ..Default::default()
+        };
+        let t0 = Instant::now();
+        sup.keep_terminal_modes(t0);
+        assert_eq!(
+            crate::terminal_modes::read(&data, id.as_str(), &run),
+            Some(want)
+        );
+        // The take-up reads it for this run, with no snapshot only.
+        assert_eq!(sup.kept_for_take_up(&id, pid, false), Some(want));
+        assert_eq!(
+            sup.kept_for_take_up(&id, pid, true),
+            None,
+            "a snapshot arrived"
+        );
+        assert_eq!(
+            sup.kept_for_take_up(&id, std::process::id(), false),
+            None,
+            "another run's"
+        );
+        // Looked at again within a second: nothing; a terminal the node first sees quiet leaves a file it could not use alone.
+        let other = held_with(&mut sup, &id, b"hello");
+        assert_ne!(other, pid);
+        sup.keep_terminal_modes(t0 + Duration::from_secs(2));
+        assert_eq!(
+            crate::terminal_modes::read(&data, id.as_str(), &run),
+            Some(want),
+            "a quiet terminal this node never saw with modes leaves the file"
+        );
+        // Its end takes the file away.
+        sup.agents.get_mut(&id).unwrap().terminal = None;
+        sup.keep_terminal_modes(t0 + Duration::from_secs(4));
+        assert_eq!(crate::terminal_modes::read(&data, id.as_str(), &run), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_verified_switch_keeps_the_old_id_when_the_report_or_owner_does_not_match() {

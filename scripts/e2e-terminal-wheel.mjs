@@ -7,6 +7,10 @@
 //   W3  on the alternate screen without mouse reporting (less, man) the same swipes are one arrow key per row height, as before;
 //   W4  a window that opens after the program set its mouse modes (a reload) still hands the wheel to it, on the main screen and on
 //       the alternate one (t-12031: a TUI asks for mouse reporting once, at its start);
+//   W5  the same on a program on another machine (a second node joined to the hub, as a VPS is; t-12031): with the window open, after a
+//       reload, after that node's clean restart (its terminal holder keeps the program and hands the screen and modes over, ADR-0183),
+//       a second clean restart, 1.2 MiB of output and a clean restart (beyond the handover's 1 MiB replay), the node killed and its
+//       supervisor starting it again (the holder keeps the program and hands over nothing), and a clean restart after that;
 //   and no event ever sends more reports or arrows than the terminal has rows.
 //
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run build)
@@ -14,7 +18,8 @@
 //
 // Needs sh and python3 on the node's machine (Linux or macOS). Uses a throw-away folder; changes nothing else.
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
@@ -36,6 +41,7 @@ const visible = (page) => page.evaluate(() => [...document.querySelectorAll('.te
 const SWIPES = { slow: [1, 2, 3, 4, 4, 4, 3, 2, 1], fast: [8, 25, 50, 70, 60, 40, 20] };
 
 let stack;
+let farDown = () => {};
 try {
   stack = await startStack({ viewport: { width: 1280, height: 800 } });
   const { page, start, work } = stack;
@@ -59,9 +65,13 @@ try {
     const log = join(work, `w${n}.log`), ctl = join(work, `w${n}.ctl`);
     await page.focus('.xterm-helper-textarea');
     await page.keyboard.type(`python3 ${probePy} ${log} --ctl ${ctl} ${args}\n`, { delay: 2 });
-    const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+    // A line the probe is still writing (a flood's long ones) is read on the next look.
+    const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }) : []);
     await until('the probe to start', () => lines().some((l) => l.event === 'ready'));
-    await until('the terminal to show the probe', async () => (await visible(page)).includes('PROBE READY'));
+    await until('the terminal to show the probe', async () => (await visible(page)).includes('PROBE READY')).catch(async (e) => {
+      const t = await page.evaluate(() => [...document.querySelectorAll('.terminal')].map((x) => ({ w: x.getBoundingClientRect().width, rows: (x.querySelector('.xterm-rows')?.innerText ?? '').replace(/\s+/g, ' ').slice(-300) })));
+      throw new Error(`${e.message}; at ${page.url()}; terminals: ${JSON.stringify(t)}`);
+    });
     const input = (from) => lines().slice(from).filter((l) => l.hex).map((l) => l.hex).join('');
     // A key typed after an action arrives after everything the action sent (input keeps its order): the bytes between two marks are
     // the action's, with no guess at how long to wait.
@@ -84,6 +94,12 @@ try {
         return { bytes, px: (await page.evaluate(() => window.__wheel)).reduce((s, d) => s + Math.abs(d), 0) };
       },
       quit: async () => { appendFileSync(ctl, 'quit\n'); await until('the probe to exit', () => lines().some((l) => l.event === 'exit')); },
+      // The program prints `kib` KiB of plain rows (a TUI's long run of output after it set its modes once).
+      flood: async (kib) => {
+        const done = lines().filter((l) => l.event === 'ctl').length + kib;
+        appendFileSync(ctl, `${'x'.repeat(1022)}\\r\\n\n`.repeat(kib));
+        await until(`the probe to print ${kib} KiB`, () => lines().filter((l) => l.event === 'ctl').length >= done, 120000);
+      },
     };
   };
   const swipe = (steps, dir) => async () => {
@@ -176,7 +192,99 @@ try {
     console.log(`ok   W4 ${label}: a window opened after the modes were set still gets the wheel as a report`);
     await late.quit();
   }
+  // W5: the program on another machine. A node of its own home, enrolled with the hub and run as on a real machine (`agora supervise
+  // node` from its machine.toml), so its terminals run under the terminal holder and outlive the node.
+  {
+    const { run, bin, env, home, work, proj, port, hubDir, origin } = stack;
+    const copy = join(work, 'far-project');
+    cpSync(proj, copy, { recursive: true });
+    const farHome = join(work, 'node-far');
+    mkdirSync(farHome);
+    cpSync(join(home, 'manifests'), join(farHome, 'manifests'), { recursive: true });
+    writeFileSync(join(farHome, 'machine.toml'), `roles = ["node"]\nui = "none"\nnode_projects = [${JSON.stringify(copy)}]\n`);
+    const farEnv = { ...env, AGORA_HOME: farHome };
+    const far = (args) => execFileSync(bin, args, { env: farEnv }).toString();
+    const code = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
+    far(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', 'far']);
+    const version = join(farHome, 'run', 'node.version');
+    const up = async () => {
+      rmSync(version, { force: true });
+      spawn(bin, ['supervise', 'node'], { env: farEnv, stdio: 'ignore', detached: true }).unref();
+      await until('the far node to start', () => existsSync(version), 60000);
+      await sleep(2000);
+    };
+    farDown = () => { try { execFileSync(bin, ['down', '--agents'], { env: farEnv, stdio: 'ignore', timeout: 60000 }); } catch { /* the stack's folder goes anyway */ } };
+    await up();
+    // This browser's device, trusted by the far node too (as `addNode` does).
+    await page.goto(`${origin}/#/device/device`);
+    await page.waitForSelector('.codebox');
+    const words = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
+    far(['node', 'trust', words[3], words[4]]);
+    const id = await until('a shell on the far node', () => { try { return far(['agent', 'start', 'shell', '--cwd', copy]).match(/agent-\d+/)?.[0]; } catch { return null; } });
+    const open = async () => {
+      await page.goto(`${origin}/#/agent/${encodeURIComponent(`far/${id}`)}`);
+      await page.waitForSelector('.xterm-helper-textarea', { state: 'attached', timeout: 30000 });
+    };
+    await open();
+    await page.waitForFunction(() => /\$\s*$/.test(([...document.querySelectorAll('.xterm-rows')].find((e) => e.getBoundingClientRect().width > 0)?.innerText ?? '').trim()), null, { timeout: 30000 });
+    // One notch over cell (10, 6) of the visible terminal, measured as the far program got it, after `how` brought the window back.
+    const notch = async (p, how) => {
+      // Its screen: the ready line, or the rows it printed after (`flood`). A take-up past the replay's budget hands over the modes on a
+      // blank screen (ADR-0183's fallback, `mouse_redraw`), which stays blank until the program draws again: then the terminal only.
+      const shown = await until(`the terminal to show the probe ${how}`, async () => /PROBE READY|x{40}/.test(await visible(page)), 15000).catch(() => false);
+      if (!shown) console.log(`note W5 ${how}: the terminal shows none of the probe's rows (blank after the take-up)`);
+      await page.focus('.xterm-helper-textarea');
+      await page.evaluate(() => { window.__wheel = []; addEventListener('wheel', (e) => { if (e.isTrusted) window.__wheel.push(e.deltaY); }, { capture: true, passive: true }); });
+      const at = await until('the terminal to be laid out', () => page.evaluate(() => {
+        const t = [...document.querySelectorAll('[data-cols]')].find((e) => e.getBoundingClientRect().width > 0);
+        const s = t?.querySelector('.xterm-screen')?.getBoundingClientRect();
+        return s && s.height > 0 ? { x: s.x + 10.5 * (s.width / Number(t.dataset.cols)), y: s.y + 6.5 * (s.height / Number(t.dataset.rows)) } : null;
+      }));
+      return (await p.measure(async () => { await page.mouse.move(at.x, at.y); await sleep(300); await page.mouse.wheel(0, -100); })).bytes;
+    };
+    const w5 = [];
+    for (const [label, args] of [['alternate screen', '--alt --modes 1000,1002,1006'], ['main screen', '--modes 1000,1002,1006']]) {
+      const p = await probe(args);
+      const clean = async () => {
+        execFileSync(bin, ['down'], { env: farEnv, stdio: 'ignore', timeout: 60000 });
+        await up();
+        await open();
+      };
+      const kill = async () => {
+        const pid = Number(readFileSync(version, 'utf8').trim().split(/\s+/)[1]);
+        process.kill(pid, 'SIGKILL');
+        // The node ended uncleanly, so it handed nothing over; its supervisor would wait 30 s to start it again, so it is ended and a
+        // fresh one started at once (the holder keeps the program either way).
+        await sleep(1000);
+        execFileSync(bin, ['down'], { env: farEnv, stdio: 'ignore', timeout: 60000 });
+        await up();
+        await open();
+      };
+      // In agent-249's order: each restart takes up the terminal the one before handed over. The holder's replay of the screen is
+      // bounded (1 MiB, ADR-0183), so a program that printed more since it set its modes (WrongStack ran for hours before blackview's
+      // node restarted for 0.3.89) leans on the live modes; a node that was killed hands over nothing.
+      const ways = [
+        ['with the window open', async () => {}],
+        ['after a reload', async () => { await page.reload(); await page.waitForSelector('.xterm-helper-textarea', { state: 'attached', timeout: 30000 }); }],
+        ['(1) after a clean restart of the far node', clean],
+        ['(3) after a second clean restart, of the terminal taken up', clean],
+        ['(2) after 1.2 MiB of output and a clean restart', async () => { await p.flood(1200); await clean(); }],
+        ['(4) after 1.2 MiB more and the far node killed, its supervisor starting it again', async () => { await p.flood(1200); await kill(); }],
+        ['(5) after a clean restart of the terminal taken up after the kill', clean],
+      ];
+      for (const [how, step] of ways) {
+        await step();
+        const got = await notch(p, how);
+        const ok = /^\x1b\[<64;11;7M$/.test(got);
+        w5.push(ok);
+        console.log(`${ok ? 'ok  ' : 'FAIL'} W5 far machine, ${label}, ${how}: ${ok ? 'the wheel reaches the program as a report' : `got ${JSON.stringify(got)}, not one wheel report`}`);
+      }
+      await p.quit();
+    }
+    assert.ok(w5.every(Boolean), `W5: ${w5.filter((x) => !x).length} of ${w5.length} far-machine steps lost the wheel (FAIL lines above)`);
+  }
   console.log(`PASS: in ${engine}, a trackpad swipe reaches a program with the mouse on as one report per row it covers, and the alternate screen still gets arrows.`);
 } finally {
+  farDown();
   await stack?.close();
 }
