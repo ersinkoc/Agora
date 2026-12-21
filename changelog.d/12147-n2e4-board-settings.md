@@ -1,0 +1,1 @@
+- In Nightfall a project's task columns are soft tinted panels with no outline, and in Settings the language list and the plain buttons are soft chips without a line; the chosen choice in a switcher like "System · Dark · Light" sits in the page's tone with its ring. Classic and High contrast keep today's look.

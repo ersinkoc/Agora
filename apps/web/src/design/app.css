@@ -1382,6 +1382,15 @@
    the phone keep today's corners exactly (their `rounded-s`). Unlayered, so it outranks that utility. */
 :root:not([data-layout='flat']) .session-chip:not(.phone *) { border-radius: var(--radius-full); }
 :root[data-layout='flat'] .chat-send:not(:disabled), .phone .chat-send:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+/* N2e-4 (ADR-0024 Amendment D, decisions 1 and 3): in the main area a project's columns are faint tinted surfaces, the card tone at a
+   quarter over the canvas, and their tasks the window's cards on them; a column's head loses its hairline. The frame and the hairline
+   return as `--edge` (more contrast, forced colours). A flat window keeps shell.css's titled groups; the phone, the right sidebar and the
+   Office keep their well. Unlayered and more specific than shell.css's `.shell-main [data-board-lanes] > section`. */
+:root:not([data-layout='flat']) .shell-main [data-board-lanes] > section {
+  padding: var(--space-2); border-color: var(--edge); border-radius: var(--radius-l);
+  background: color-mix(in oklab, var(--surface-1) 25%, transparent);
+}
+:root:not([data-layout='flat']) .shell-main [data-board-lanes] > section > h3 { padding-inline: var(--space-2); border-bottom-color: var(--edge); }
 :root,
 [data-theme] {
   --line: 40%;
@@ -1597,6 +1606,9 @@
   .kit-seg[data-sliding] .kit-seg__item[aria-checked='true'] { background: transparent; box-shadow: none; }
   .kit-seg__item { @apply inline-flex min-w-0 items-center justify-center gap-1.5 truncate px-2.5 font-medium text-muted hover:text-ink; border-radius: var(--pill-in); height: 1.5rem; font-size: var(--text-caption); }
   .kit-seg__item[aria-checked='true'] { @apply font-semibold text-ink; background: var(--surface-raised); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  /* N2e-4 (ADR-0024 Amendment D, decision 3): in Nightfall the chosen item is a chip in the canvas tone sunk into the track; its accent
+     ring stays as the mark (the contrast table's 3:1). A flat window and the phone (N7's) keep today's raised thumb. */
+  :root:not([data-layout='flat']) :is(.kit-seg:not([data-sliding]) .kit-seg__item[aria-checked='true'], .kit-seg__ghost):not(.phone *) { background: var(--surface-0); }
   .kit-seg__item:disabled { @apply cursor-not-allowed opacity-50; }
   /* A choice that lets an agent act without asking, once chosen: the track takes the red tint, the thumb a red ring and red text. */
   .kit-seg--risk { background: var(--tint-danger); border-color: var(--line-danger); }
@@ -1897,6 +1909,16 @@
   .set-card, .set-anchor { scroll-margin-top: 6rem; }
   /* Not clipped: a kind card's tooltip may reach past the card's edge. The last row's hover keeps the card's corners instead. */
   .set-card { @apply min-w-0 rounded-m border border-card-line bg-card text-card-ink; container-type: inline-size; box-shadow: var(--card-shadow); }
+  /* N2e-4 (ADR-0024 Amendment D, decision 3): in Nightfall a setting's own controls are soft chips on its card, the select and a plain
+     button in the inset tone without a line; a theme's own inputs or buttons line still draws, and `--edge` brings the line back with
+     more contrast and forced colours. A flat window and the phone (N7's) keep today's lined controls. */
+  :root:not([data-layout='flat']) .set-card:not(.phone *) select { border-color: var(--inputs-line, var(--edge)); background-color: var(--inputs-surface, var(--surface-2)); }
+  :root:not([data-layout='flat']) .set-card:not(.phone *) .kit-btn:not(.kit-btn--primary, .kit-btn--danger, .kit-btn--ghost, .kit-btn--danger-ghost) {
+    border-color: var(--buttons-line, var(--edge));
+  }
+  :root:not([data-layout='flat']) .set-card:not(.phone *) .kit-btn:not(.kit-btn--primary, .kit-btn--danger, .kit-btn--ghost, .kit-btn--danger-ghost):hover:not(:disabled, [aria-disabled='true']) {
+    border-color: var(--buttons-line, var(--edge-strong)); background-color: color-mix(in oklab, var(--color-button), var(--text) 6%);
+  }
   .set-card > .set-list:last-child > li:last-child > a.set-item { border-end-start-radius: calc(var(--radius-m) - 1px); border-end-end-radius: calc(var(--radius-m) - 1px); }
   .set-card > * + * { @apply border-t border-card-line; }
   .set-card__head { @apply flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5; }
