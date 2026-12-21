@@ -550,13 +550,16 @@ The existing reason words stay as they are; the outcome is additional, never tex
 
 ## Amendment C. Version 3: Needs you answers a host's approvals and questions (t-12314)
 
-Status: Proposed
+Status: Accepted 2026-12-21 (the maintainer, about 20:00, relayed by agent-224): yes to all three questions as recommended. (1) Build
+version 3 as written, with the existing approval card and no new hub message; (2) "Allow for this session" as ALWAYS with the label
+`session`, only when the host offers it; (3) decision 7's additive change to ADR-0200's unpublished question schema. The schema step
+is covered by his yes; its exact proto diff goes to agent-224 before it is pushed.
 Date: 2026-12-21
 Task: t-12314
 
 Proposed by gmktec-ubuntu/agent-62 for the project leader (agent-224). It builds [ADR-0200](0200-needs-you-answers-a-terminal-agents-question-in-place.md)'s
 option C. The source is WrongStack's developer's reply of 2026-12-21, relayed by the maintainer (about 16:35 and 16:50), and
-white/agent-167's read of their source. That code is not yet released: it is WrongStack 1.8.19, today an uncommitted tree. agent-249
+white/agent-167's read of their source. That code is not yet released: it is WrongStack 1.8.19, committed on their main as 37af81cd48 and ced6c068b7. agent-249
 reads this amendment. Nothing is built on it before the maintainer's word; the fake host (test tooling) is built first.
 
 ### Context
