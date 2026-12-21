@@ -671,3 +671,24 @@ span.machine-jobs__agent { cursor: default; }
 :root:not([data-layout='flat']) .shell-status .shell-dot--on { box-shadow: 0 0 0 2px color-mix(in oklab, var(--state-finished) 25%, transparent); }
 :root:not([data-layout='flat']) .shell-status .shell-dot--working { box-shadow: 0 0 0 2px color-mix(in oklab, var(--state-working) 25%, transparent); }
 :root:not([data-layout='flat']) .shell-status .shell-dot--asking { box-shadow: 0 0 0 2px color-mix(in oklab, var(--state-needs-you) 25%, transparent); }
+
+/* Nightfall's type and room (ADR-0024 Amendment D decision 5, slice N2e-1). A page head is 34 px at 750, tracked −0.03em, with its facts
+   line under it as the summary; a list's head is 22 px at 700; a section head (a group's name and count in the main area) 15 px at 650,
+   in the text's own colour. The facts line is 15 px and a page has 32 px of room, as the mockups draw them. Each size is a step of the
+   theme's base text (`--text-16`), as the rest of the scale is. Only the main area's pages (`.shell-scroll`, Home's Overview: the
+   console with its head) and the list beside the bar change: a pane in the main area (the Fleet panel, a Usage pane), the right
+   sidebar's tabs (Usage, chat) and the phone keep their sizes, and a window drawn flat (Classic, High contrast) keeps today's. */
+:root:not([data-layout='flat']) .shell-main :is(.shell-main__title, .fleet-home-head__title, .needs-page__title) {
+  font-size: calc(var(--text-16) * 2.125); font-weight: 750; letter-spacing: -0.03em; line-height: 1.15;
+}
+:root:not([data-layout='flat']) .shell-main .shell-main-head:not(.shell-main-head--detail) { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--space-1); }
+:root:not([data-layout='flat']) .shell-main .shell-main-head:not(.shell-main-head--detail) > .shell-meta { grid-row: 2; }
+:root:not([data-layout='flat']) .shell-main .shell-main-head:not(.shell-main-head--detail) > .shell-main-head__action { grid-column: 2; grid-row: 1 / span 2; }
+:root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) :is(.fleet-home-head, .needs-page__ask, .shell-usage__head) { flex-direction: column; align-items: flex-start; row-gap: var(--space-1); }
+:root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) :is(.shell-main-head > .shell-meta, .shell-main-head__name > .shell-meta, .fleet-home-head > .muted, .needs-page__facts, .shell-usage__head > .shell-meta) {
+  font-size: calc(var(--text-16) * 0.9375);
+}
+:root:not([data-layout='flat']) :is(.shell-side__head h2, .shell-main .chat-mailbox__title h2) { font-size: calc(var(--text-16) * 1.375); font-weight: 700; letter-spacing: -0.02em; }
+:root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) :is(.kit-group:not(.machine-jobs__fold), .fleet-home-group__title) { font-size: calc(var(--text-16) * 0.9375); font-weight: 650; color: var(--text); }
+:root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) .fleet-home-group__count { color: var(--text-muted); }
+:root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) { padding: var(--space-8); }

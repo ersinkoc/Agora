@@ -170,6 +170,10 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
 - **Spacing:** 4 px base grid.
 - **Type roles:** caption 12 (meta, tags, counts), body 13 (rows, text), strong 14 (card and section titles), title 16 (panel, dialog
   and group titles), page 20 (page titles, stat numbers), display 28 (the pairing number). Section titles are sentence case.
+  A window drawn as a canvas (Nightfall; ADR-0024 Amendment D decision 5) sets its heads larger: a page head 34 at weight 750 and
+  tracking −0.03em, with its facts line under it; a list's head (the list beside the bar, Team chat's message list) 22 at 700; a
+  section head (a group's name and count in the main area, "Working 3") 15 at 650 in the text's colour. Each is a step of the
+  theme's base text, and the canvas gives a page 32 px of room. Classic and High contrast are drawn flat and keep the sizes above.
 - **Radius and depth:** soft radii (xs 8, s 12, m 14, l 20, and full for pills; ADR-0024 Amendment D), depth from surface tone.
   **One elevation** (ADR-0102): overlays (dialogs, menus, the palette, toasts, tooltips) use the raised surface (`--surface-raised`)
   and the overlay shadow (`--shadow-pop`). Cards, tiles, Settings groups and stat tiles carry the theme's one soft shadow (`--shadow`,
