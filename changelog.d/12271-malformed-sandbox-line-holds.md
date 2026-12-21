@@ -1,1 +1,0 @@
-- A `sandbox.kind.<kind>` or `sandbox.project.<id>` line the node cannot read now confines every agent at its level even when a `sandbox = …` line comes after it, as it already did when the `sandbox` line came first (ADR-0047).

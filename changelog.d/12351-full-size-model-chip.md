@@ -1,1 +1,0 @@
-- The full-size agent page shows the agent's model and effort chip in its bar, as its row, pane and card do (t-12351).

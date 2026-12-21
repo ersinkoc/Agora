@@ -1,1 +1,0 @@
-- The desktop app now uses the same wing-shaped A icon as the web app on Linux, macOS and Windows (t-12286).

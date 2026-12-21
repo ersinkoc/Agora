@@ -1,1 +1,0 @@
-- On a phone narrower than 360 px, an agent's screen keeps the agent's name readable: Next in its top bar shows an arrow and its count there (its words stay its name and tooltip).

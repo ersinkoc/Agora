@@ -1,1 +1,0 @@
-- On Linux, an agent confined with no network can no longer send its own DNS queries over UDP, use QUIC, ping or use any other network socket but TCP, which was already refused; unix sockets stay (so a local name service's socket still answers), a 32-bit program cannot run under that level, and a machine without seccomp filters refuses it (ADR-0047).

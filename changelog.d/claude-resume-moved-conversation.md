@@ -1,1 +1,0 @@
-- A Claude Code agent whose conversation Claude Code moved into a new file (at a sign-in change) is resumed into that conversation after a restart, a take-up or Resume, instead of the point where it moved, which lost everything since (ADR-0118).

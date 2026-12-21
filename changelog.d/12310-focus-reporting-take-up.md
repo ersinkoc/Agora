@@ -1,1 +1,0 @@
-- On Linux and macOS, a program that asked only for focus events (an editor that rechecks its files when you come back to it, for example) still gets them after a node that was killed or crashed is replaced (t-12310).

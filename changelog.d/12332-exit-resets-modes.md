@@ -1,1 +1,0 @@
-- A terminal whose program ends (it exits, crashes or is killed) no longer stays in mouse mode or on the program's full-screen view: the wheel scrolls and a drag selects again, and the view's last screen stays readable as plain text (t-12332).

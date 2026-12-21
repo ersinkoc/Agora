@@ -1,1 +1,0 @@
-- Agent card designs: a new choice, "Follow the theme", draws every card in the look the active theme suggests (frame, fill, strip, logo, density, spacing), with each agent's name, number, role, model, effort and context; a design set for a state, agent, project or machine still comes first, and a theme that suggests no look keeps Classic (t-11470).

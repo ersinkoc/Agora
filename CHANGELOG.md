@@ -6,6 +6,49 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.92
+
+### Before you update
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- New in Needs you: a Claude Code agent's permission prompts can be answered from the window and the phone. This works for Claude Code agents started after the update; one already running when you update keeps asking in its terminal until its next start.
+- On Linux, an agent confined with no network now has no network at all (no UDP, ping or raw sockets either). A 32-bit program ends there, and a machine without seccomp, or not x86_64 or aarch64, refuses that level.
+- Open windows need a reload after the hub is updated.
+
+### Needs you
+- A Claude Code agent's permission prompt now also appears in Needs you, on the window and the phone. Allow or Deny it there and
+  the agent goes on; the prompt stays open in its terminal too, and whichever answer comes first counts. It needs the hub reachable
+  and a trusted device; otherwise, or for a command too long to show whole, the prompt is answered in the terminal as before. An
+  agent that kept running through a restart or update of Agora on its machine has its permission questions answered in its own
+  terminal until it is started again: the window can answer only an agent the running Agora started.
+- A Claude Code agent no longer shows "Needs you" for minutes while it works or waits, only because a command or an answer on its screen quotes the words of a question such as "Do you want to proceed?".
+
+### Agents and their models
+- An agent's card shows the model it uses now, and its tokens and cost keep counting, after Claude Code moves the agent's running conversation into a new file while other agents work in the same folder.
+- A Claude Code agent whose conversation Claude Code moved into a new file (at a sign-in change) is resumed into that conversation after a restart, a take-up or Resume, instead of the point where it moved, which lost everything since.
+- The full-size agent page shows the agent's model and effort chip in its bar, as its row, pane and card do.
+- Agents list: hovering an agent that acts without asking no longer hides its red bolt under Rename, Close and ⋯; the bolt is drawn first among them and still opens its tooltip.
+- Image paste for WrongStack: an image pasted or dropped on a WrongStack agent's terminal, from any device, is sent to its machine and its path typed into the prompt, which WrongStack 1.8.18 and later attaches at Enter.
+
+### Terminals
+- A terminal whose program ends (it exits, crashes or is killed) no longer stays in mouse mode or on the program's full-screen view: the wheel scrolls and a drag selects again, and the view's last screen stays readable as plain text.
+- On Linux and macOS, a program that asked only for focus events (an editor that rechecks its files when you come back to it, for example) still gets them after a node that was killed or crashed is replaced.
+- In the terminal client, closing the pane in focus or applying a saved layout now moves focus to a pane on screen, not a tab in the background, so what you type goes to the agent you see.
+
+### The window, themes and the phone
+- Agent card designs: a new choice, "Follow the theme", draws every card in the look the active theme suggests (frame, fill, strip, logo, density, spacing), with each agent's name, number, role, model, effort and context; a design set for a state, agent, project or machine still comes first, and a theme that suggests no look keeps Classic.
+- Themes: the starter themes Aurora (dark) and Lagoon (light) suggest a look for agent cards, which your cards take when you pick "Follow the theme" in Agent card designs; the terminal client lists it as not used.
+- The desktop app now uses the same wing-shaped A icon as the web app on Linux, macOS and Windows.
+- On a phone narrower than 360 px, an agent's screen keeps the agent's name readable: Next in its top bar shows an arrow and its count there (its words stay its name and tooltip).
+
+### Confinement and the node
+- On Linux, an agent confined with no network can no longer send its own DNS queries over UDP, use QUIC, ping or use any other network socket but TCP, which was already refused; unix sockets stay (so a local name service's socket still answers), a 32-bit program cannot run under that level, and a machine without seccomp filters refuses it.
+- A `sandbox.kind.<kind>` or `sandbox.project.<id>` line the node cannot read now confines every agent at its level even when a `sandbox = …` line comes after it, as it already did when the `sandbox` line came first.
+- A test run that closes a port and opens the same one again between two of the node's looks no longer raises a "Started a server"
+  notice: a port is suggested only while the same socket keeps listening.
+- A shared folder's held-work notice no longer says a whole new set of more than 2000 changed files has been held since an earlier, already finished set was first seen.
+
 ## 0.3.91
 
 ### Before you update

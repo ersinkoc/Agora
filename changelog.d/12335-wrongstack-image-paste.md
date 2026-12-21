@@ -1,1 +1,0 @@
-- Image paste for WrongStack: an image pasted or dropped on a WrongStack agent's terminal, from any device, is sent to its machine and its path typed into the prompt, which WrongStack 1.8.18 and later attaches at Enter (t-12335).
