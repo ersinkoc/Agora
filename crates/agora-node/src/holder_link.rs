@@ -63,6 +63,39 @@ pub fn kept_job_name_fits(name: &str) -> bool {
             .is_some_and(|hex| hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
+/// A job name as `Reply::SpawnedKept` carries it, whatever it holds (the decode checks it with [`kept_job_name_fits`]). Its `Debug`
+/// never shows it, so a `{reply:?}` in a log names no kept job (agent-249's S1 of the slice 4b read).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct LinkJobName(String);
+
+impl LinkJobName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl From<String> for LinkJobName {
+    fn from(name: String) -> Self {
+        Self(name)
+    }
+}
+
+impl From<&str> for LinkJobName {
+    fn from(name: &str) -> Self {
+        Self(name.to_owned())
+    }
+}
+
+impl std::fmt::Debug for LinkJobName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LinkJobName(..)")
+    }
+}
+
 /// Whether this build speaks link version `v`.
 pub fn version_spoken(v: u16) -> bool {
     v == LINK_VERSION
@@ -677,7 +710,7 @@ pub enum Reply {
         pid: u32,
         process: u64,
         job: u64,
-        job_name: String,
+        job_name: LinkJobName,
         terminal: Vec<u8>,
     },
 }
@@ -1328,7 +1361,7 @@ impl Reply {
                 e.u32(*pid);
                 e.u64(*process);
                 e.u64(*job);
-                e.str(job_name);
+                e.str(job_name.as_str());
                 e.bytes(terminal);
             }
         }
@@ -1424,7 +1457,7 @@ impl Reply {
                     pid,
                     process,
                     job,
-                    job_name,
+                    job_name: job_name.into(),
                     terminal: terminal.to_vec(),
                 }
             }
@@ -2319,7 +2352,7 @@ impl Client {
         Ok(KeptSpawn {
             pid,
             copies,
-            job_name,
+            job_name: job_name.into_string(),
             terminal,
         })
     }

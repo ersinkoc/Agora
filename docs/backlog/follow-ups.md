@@ -285,9 +285,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
       starts): after a node restart they wait for the sweep at the holder's end, and an agent no node tracks is ended by the next
       session, never orphaned.
     - A login on a descriptor (ADR-0162 (b)) is not carried by a kept start: such an agent starts on the node, as today.
-    - The link's `Reply` derives `Debug`, and its `SpawnedKept` carries the kept job's name: only test assertions print a `Reply`
-      today, but a later `{reply:?}` in a log would print the name (agent-249's S1 of the 4b read). A redacting type in that variant
-      changes the holder's ten constructions of it, some in Unix-only tests: its own small commit.
   - **A confined adapter on Windows is not kept either, and the kept start does not change that** (t-11636 slice 4a, 2026-12-20): a
     confined start on pipes is refused on Windows today (`confine_command` has no Windows arm), so the node asks the holder for kept
     terminal agents only. The holder answers mode 1 (pipes) already; the node's side waits until a confined adapter runs on Windows

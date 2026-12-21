@@ -195,7 +195,7 @@ fn a_kept_reply_past_its_bounds_or_with_another_name_is_refused() {
         pid: 1,
         process: 4,
         job: 8,
-        job_name,
+        job_name: job_name.into(),
         terminal,
     };
     let fine = || JOB_NAME.to_string();
@@ -258,4 +258,16 @@ fn a_kept_start_for_an_id_too_long_or_empty_is_refused() {
             Err(LinkError::Malformed(_))
         ));
     }
+}
+
+/// agent-249's S1 of the slice 4b read: a `SpawnedKept` printed with `{:?}` (a log line) never shows the kept job's name.
+#[test]
+fn a_kept_reply_printed_for_a_log_names_no_job() {
+    let shown = format!("{:?}", spawned(vec![1, 2, 3]));
+    assert!(!shown.contains("agora-keep"), "{shown}");
+    assert!(shown.contains("LinkJobName(..)"), "{shown}");
+    let Reply::SpawnedKept { job_name, .. } = spawned(Vec::new()) else {
+        unreachable!("spawned makes a SpawnedKept")
+    };
+    assert_eq!(job_name.as_str(), JOB_NAME, "the name is still carried");
 }

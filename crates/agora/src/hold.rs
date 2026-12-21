@@ -1548,7 +1548,7 @@ fn send_spawned_kept(
         pid: started.pid(),
         process: export.process(),
         job: export.job(),
-        job_name: started.job_name().to_string(),
+        job_name: started.job_name().into(),
         terminal: export.terminal(),
     };
     if write_frame(stream, &reply.encode(), None).is_err() {
@@ -2710,8 +2710,9 @@ mod kept_tests {
             } => {
                 assert_eq!(agent, id);
                 assert!(
-                    agora_node::holder_link::kept_job_name_fits(&job_name),
-                    "{job_name}"
+                    agora_node::holder_link::kept_job_name_fits(job_name.as_str()),
+                    "{}",
+                    job_name.as_str()
                 );
                 (pid, terminal)
             }
@@ -3188,7 +3189,7 @@ mod kept_tests {
                 pid: s.pid(),
                 process: export.process(),
                 job: export.job(),
-                job_name: s.job_name().to_string(),
+                job_name: s.job_name().into(),
                 terminal: export.terminal(),
             };
             write_frame(stream, &answer(true_answer).encode(), None).unwrap();
@@ -3209,7 +3210,16 @@ mod kept_tests {
         faked
     }
 
-    fn spawned_parts(reply: Reply) -> (String, u32, u64, u64, String, Vec<u8>) {
+    fn spawned_parts(
+        reply: Reply,
+    ) -> (
+        String,
+        u32,
+        u64,
+        u64,
+        agora_node::holder_link::LinkJobName,
+        Vec<u8>,
+    ) {
         match reply {
             Reply::SpawnedKept {
                 agent,
