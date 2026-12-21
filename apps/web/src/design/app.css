@@ -559,7 +559,10 @@
     box-shadow: var(--shadow-pop);
   }
   .preview-inspect-status { @apply pointer-events-none; font-size: var(--text-caption); }
-  .preview-inspect-setup { @apply pointer-events-auto grid max-h-48 gap-1 overflow-auto break-words; inset-block: 0.75rem auto; }
+  .preview-inspect-setup {
+    @apply grid max-h-48 shrink-0 gap-1 overflow-auto break-words rounded-s border border-edge bg-surface-2 p-3 text-ink;
+    margin: 0.5rem 0.75rem 0; font-size: var(--text-caption);
+  }
   .preview-inspect-setup summary { @apply w-fit cursor-pointer font-medium; }
   .preview-inspect-setup p { @apply m-0; }
   .preview-inspect-setup details > p { @apply mt-1; }

@@ -217,6 +217,12 @@ try {
     await pane.getByText('How to enable').focus();
     await page.keyboard.press('Enter');
     await pane.getByText(`installPreviewInspector({ parentOrigin: ${JSON.stringify(origin)} })`, { exact: true }).waitFor();
+    // The note, steps open, never lies over the page: the app stays usable under it (preview-selection-bridge.md). It once sat on the
+    // frame's top corner and took the click meant for the app's own button with CI's fonts (0.3.91), so this holds for any fonts.
+    const [setup, view] = await Promise.all([pane.locator('.preview-inspect-setup').boundingBox(), page.locator('iframe.preview-frame').boundingBox()]);
+    assert.ok(setup && view, 'the note and the page are both shown');
+    const apart = setup.y + setup.height <= view.y + 1 || view.y + view.height <= setup.y + 1 || setup.x + setup.width <= view.x + 1 || view.x + view.width <= setup.x + 1;
+    assert.ok(apart, `the setup note covers the page: note ${JSON.stringify(setup)}, page ${JSON.stringify(view)}`);
   };
   await showSetup();
   await button.click();

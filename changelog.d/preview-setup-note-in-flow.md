@@ -1,0 +1,1 @@
+- In Preview, the "This page cannot select an element" note and its "How to enable" steps sit between the Preview bar and the page instead of over the page's top corner, so the app's own buttons under it stay usable.

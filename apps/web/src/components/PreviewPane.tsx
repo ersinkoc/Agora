@@ -424,6 +424,20 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
         <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => void close(current)}>{t('preview-close')}</Button>
       </div>}
       {error && <p role="alert" className="preview-error m-0 text-danger">{t(error, { machine: errorMachine ? machineName(errorMachine) : '' })}</p>}
+      {/* Between the bar and the frame, never over the page: the app stays usable under it (preview-selection-bridge.md). */}
+      {current && inspectionMessage === 'unsupported' && <div className="preview-inspect-setup">
+        <div className="flex items-center gap-2">
+          <p role="status" className="m-0 flex-1">{t('preview-inspect-unsupported')}</p>
+          <button type="button" className="ide-iconbtn" onClick={() => bridge.cancel()} aria-label={t('preview-inspect-dismiss')} title={t('preview-inspect-dismiss')}><Icon name="close" /></button>
+        </div>
+        <details>
+          <summary>{t('preview-inspect-setup')}</summary>
+          <p>{t('preview-inspect-setup-dev')}</p>
+          <p><code>packages/preview-inspector/inspector.mjs</code></p>
+          <p>{t('preview-inspect-setup-origin')}</p>
+          <p><code>{`installPreviewInspector({ parentOrigin: ${JSON.stringify(window.location.origin)} })`}</code></p>
+        </details>
+      </div>}
       <div className={current ? 'preview-stage' : 'preview-pane--empty preview-chooser'}>
         {current ? <>
           {src && src.key === keyOf(current) ? (
@@ -438,19 +452,6 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
               {t(`preview-inspect-${inspectionMessage}`)}
             </p>
           )}
-          {inspectionMessage === 'unsupported' && <div className="preview-inspect-status preview-inspect-setup">
-            <div className="flex items-center gap-2">
-              <p role="status" className="m-0 flex-1">{t('preview-inspect-unsupported')}</p>
-              <button type="button" className="ide-iconbtn" onClick={() => bridge.cancel()} aria-label={t('preview-inspect-dismiss')} title={t('preview-inspect-dismiss')}><Icon name="close" /></button>
-            </div>
-            <details>
-              <summary>{t('preview-inspect-setup')}</summary>
-              <p>{t('preview-inspect-setup-dev')}</p>
-              <p><code>packages/preview-inspector/inspector.mjs</code></p>
-              <p>{t('preview-inspect-setup-origin')}</p>
-              <p><code>{`installPreviewInspector({ parentOrigin: ${JSON.stringify(window.location.origin)} })`}</code></p>
-            </details>
-          </div>}
         </> : chooser}
         {feedbackReview(!current)}
       </div>
