@@ -20,6 +20,24 @@ const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
 const { presets } = await server.ssrLoadModule('/src/components/cardLayouts.ts');
 const designs = ['classic', ...Object.keys(presets)];
 const browser = await pw.chromium.launch({ executablePath, args: ['--no-sandbox'] });
+// t-12441: Chromium does its networking in a process of its own. When that dies (CI 50888369259), every request under way ends in
+// ERR_ABORTED at once, the window's code does not load and no agent row is ever drawn. Its id, as Chromium says it, tells that from a
+// fault of the page: only when it changed is a step done again, on a new page, at most `MAX_CRASHES` times in a run.
+const MAX_CRASHES = 5;
+let crashes = 0;
+const processes = await browser.newBrowserCDPSession();
+// `work`, or what `late` gives (or throws) once `ms` have passed.
+const within = async (work, ms, late) => {
+  let timer;
+  try {
+    return await Promise.race([work, new Promise((done, fail) => { timer = setTimeout(() => { try { done(late()); } catch (e) { fail(e); } }, ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+// Its id, or 'unknown' when the browser itself does not answer: that is no sign of a crash, so nothing runs again for it.
+const networkProcess = () => within(processes.send('SystemInfo.getProcessInfo').then((i) => i.processInfo.find((p) => p.type === 'network.mojom.NetworkService')?.id), 5000, () => 'unknown')
+  .catch(() => 'unknown');
 
 // What is wrong with the cards under `root` (each `[data-agent-row]` or `.card-preview`), as short words; empty when they all fit.
 function problems(selector) {
@@ -51,57 +69,82 @@ try {
   for (const [lang, forced] of [['en', false], ['tr', false], ['en', true]]) {
     const label = `${lang}${forced ? ' forced colours' : ''}`;
     const ctx = await browser.newContext({ viewport: { width: 320, height: 800 }, locale: lang, forcedColors: forced ? 'active' : 'none' });
-    const page = await ctx.newPage();
-    // CI 50873374283 (2026-12-21): once, in Turkish, a reload drew no agent row and the wait timed out, with a navigation still under
-    // way; 8 local runs did not repeat it. What the page did is kept, and printed with the design it was on if a wait fails.
+    // What the page did is kept, and printed with the design it was on if a wait fails.
     const seen = [];
     const note = (line) => { seen.push(`${new Date().toISOString().slice(11, 23)} ${line}`); if (seen.length > 200) seen.shift(); };
-    page.on('pageerror', (e) => note(`page error: ${e.message}`));
-    page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') note(`console ${m.type()}: ${m.text().slice(0, 300)}`); });
-    page.on('framenavigated', (f) => { if (f === page.mainFrame()) note(`navigated: ${f.url()}`); });
-    page.on('load', () => note('load'));
-    page.on('requestfailed', (q) => note(`request failed: ${q.url()} ${q.failure()?.errorText ?? ''}`));
-    page.on('response', (q) => { if (q.status() >= 400) note(`response ${q.status()}: ${q.url()}`); });
-    const waitOrSay = async (locator, what) => {
-      try {
-        await locator.waitFor();
-      } catch (e) {
-        console.log(`FAIL ${label} ${what}: the page did this (last ${seen.length} events):\n  ${seen.join('\n  ')}`);
-        console.log(`  its body: ${JSON.stringify((await page.evaluate(() => document.body?.innerText ?? '').catch(() => '?')).slice(0, 600))}`);
-        throw e;
+    const open = async () => {
+      const p = await ctx.newPage();
+      p.on('pageerror', (e) => note(`page error: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') note(`console ${m.type()}: ${m.text().slice(0, 300)}`); });
+      p.on('framenavigated', (f) => { if (f === p.mainFrame()) note(`navigated: ${f.url()}`); });
+      p.on('load', () => note('load'));
+      p.on('requestfailed', (q) => note(`request failed: ${q.url()} ${q.failure()?.errorText ?? ''}`));
+      p.on('response', (q) => { if (q.status() >= 400) note(`response ${q.status()}: ${q.url()}`); });
+      return p;
+    };
+    let page = await open();
+    await page.goto(`${base}#/agents`);
+    let network = await networkProcess();
+    // Runs one step on the page. A step that fails after Chromium's network process died is done again on a new page; any other failure
+    // says what the page did, and stands. A page that answers nothing for a minute has failed too. Every step sets the state it needs
+    // (the design, the language, the dialog it opens), so a step done again starts clean.
+    const step = async (what, run) => {
+      for (;;) {
+        try {
+          return await within(run(), 60_000, () => { throw new Error(`${label} ${what}: the page did not answer in 60 s`); });
+        } catch (e) {
+          const now = await networkProcess();
+          if (![now, network].includes('unknown') && now !== network && ++crashes <= MAX_CRASHES) {
+            console.log(`note: ${label} ${what}: Chromium's network process died (${network}, now ${now ?? 'none'}), crash ${crashes}; the step runs again`);
+            network = now;
+            void page.close().catch(() => {});
+            page = await open();
+            await page.goto(`${base}#/agents`).catch((e) => note(`goto: ${e.message}`));
+            continue;
+          }
+          console.log(`FAIL ${label} ${what} (network process ${network}, now ${now ?? 'none'}): the page did this (last ${seen.length} events):\n  ${seen.join('\n  ')}`);
+          const body = await within(page.evaluate(() => document.body?.innerText ?? '').catch(() => '?'), 5000, () => 'the page did not answer in 5 s');
+          console.log(`  its body: ${JSON.stringify(body.slice(0, 600))}`);
+          throw e;
+        }
       }
     };
-    await page.goto(`${base}#/agents`);
     const failures = [];
     for (const id of designs) {
-      await page.evaluate(([id, lang]) => {
-        localStorage.setItem('fleet.cardThemes.v1', JSON.stringify({ selected: id, custom: [] }));
-        localStorage.setItem('ui.language', lang);
-      }, [id, lang]);
-      note(`design ${id}: reload`);
-      await page.reload();
-      await waitOrSay(page.locator('[data-agent-row]').first(), `design ${id}`);
-      await page.evaluate(() => document.fonts.ready);
-      assert.ok(await page.locator('[data-agent-row]').count() > 3, `${label} ${id}: the Agents list shows the demo agents`);
-      failures.push(...(await page.evaluate(problems, '[data-agent-row]')).map((p) => `${id}: ${p}`));
+      const found = await step(`design ${id}`, async () => {
+        await page.evaluate(([id, lang]) => {
+          localStorage.setItem('fleet.cardThemes.v1', JSON.stringify({ selected: id, custom: [] }));
+          localStorage.setItem('ui.language', lang);
+        }, [id, lang]);
+        note(`design ${id}: reload`);
+        await page.reload();
+        await page.locator('[data-agent-row]').first().waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        assert.ok(await page.locator('[data-agent-row]').count() > 3, `${label} ${id}: the Agents list shows the demo agents`);
+        return page.evaluate(problems, '[data-agent-row]');
+      });
+      failures.push(...found.map((p) => `${id}: ${p}`));
       if (shots && ['trace', 'monitor', 'headroom', 'pulse'].includes(id)) await page.screenshot({ path: join(shots, `card-fit-${lang}${forced ? '-forced' : ''}-${id}.png`) });
     }
     assert.deepEqual(failures, [], `${label}: every design fits the Agents list at 320 px`);
     console.log(`ok  ${label}: ${designs.length} designs fit the Agents list at 320 px`);
 
     // The editor's previews: each design drawn on the sample agent, the gallery scrolling sideways inside the dialog.
-    await page.locator('[data-card-themes]').filter({ visible: true }).first().click();
-    const dialog = page.locator('[role=dialog]').first();
-    await waitOrSay(dialog.locator('.card-preview').first(), 'the editor');
-    const editor = await dialog.evaluate((d) => {
-      const r = d.getBoundingClientRect();
-      const gallery = d.querySelector('.card-gallery')?.getBoundingClientRect();
-      return { previews: d.querySelectorAll('.card-preview').length, fits: d.scrollWidth <= d.clientWidth + 1 && r.left >= -0.5 && r.right <= innerWidth + 0.5,
-        galleryInside: !gallery || gallery.right <= r.right + 0.5 };
+    const { editor, cut } = await step('the editor', async () => {
+      await page.locator('[data-card-themes]').filter({ visible: true }).first().click();
+      const dialog = page.locator('[role=dialog]').first();
+      await dialog.locator('.card-preview').first().waitFor();
+      const editor = await dialog.evaluate((d) => {
+        const r = d.getBoundingClientRect();
+        const gallery = d.querySelector('.card-gallery')?.getBoundingClientRect();
+        return { previews: d.querySelectorAll('.card-preview').length, fits: d.scrollWidth <= d.clientWidth + 1 && r.left >= -0.5 && r.right <= innerWidth + 0.5,
+          galleryInside: !gallery || gallery.right <= r.right + 0.5 };
+      });
+      return { editor, cut: await page.evaluate(problems, '[role=dialog] .card-preview') };
     });
     assert.ok(editor.previews > designs.length, `${label}: the editor previews every design (${editor.previews})`);
     assert.ok(editor.fits && editor.galleryInside, `${label}: the editor fits 320 px (${JSON.stringify(editor)})`);
-    assert.deepEqual(await page.evaluate(problems, '[role=dialog] .card-preview'), [], `${label}: every preview fits its card`);
+    assert.deepEqual(cut, [], `${label}: every preview fits its card`);
     if (shots) await page.screenshot({ path: join(shots, `card-fit-${lang}${forced ? '-forced' : ''}-editor.png`) });
     console.log(`ok  ${label}: the editor's ${editor.previews} previews fit at 320 px`);
     await ctx.close();
