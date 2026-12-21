@@ -672,7 +672,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       <div className="relative flex min-h-0 flex-1 flex-col">
         {linkHint.hint}
         <div ref={log} onScroll={onScroll} {...linkHint.on} className="min-h-0 flex-1 overflow-y-auto px-3 py-3" aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>
-          <div className={`mx-auto flex max-w-240 flex-col gap-3 [&>*]:shrink-0 ${lines.length === 0 ? 'min-h-full' : ''}`}>
+          <div className={`mx-auto flex max-w-(--chat-column) flex-col gap-3 [&>*]:shrink-0 ${lines.length === 0 ? 'min-h-full' : ''}`}>
             {lines.length === 0 && !(machineAway && !agent.closed) && (send && !agent.closed
               ? <EmptyChat name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} commands={commands} onPick={pickCommand} note={source ? undefined : t('prompt-intro-watching')} />
               : <p className="muted m-0">{t(source ? (send ? 'chat-empty' : 'chat-empty-watching') : (send ? 'prompt-intro' : 'prompt-intro-watching'))}</p>)}
@@ -702,10 +702,10 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           </button>
         )}
       </div>
-      <div className="flex flex-none flex-col gap-2 px-4 pt-2 pb-3.5">
-      {approvals && <div ref={pinned} tabIndex={-1} className="mx-auto max-h-[40vh] w-full max-w-240 overflow-y-auto outline-none" data-pinned-approvals><PinnedShort.Provider value={short}>{approvals}</PinnedShort.Provider></div>}
+      <div className="flex flex-none flex-col gap-(--chat-stack-gap) px-4 pt-2 pb-3.5">
+      {approvals && <div ref={pinned} tabIndex={-1} className="mx-auto max-h-[40vh] w-full max-w-(--chat-column) overflow-y-auto outline-none" data-pinned-approvals><PinnedShort.Provider value={short}>{approvals}</PinnedShort.Provider></div>}
       {queue.waiting.length > 0 && !agent.closed && (
-        <div className="mx-auto flex w-full max-w-240 flex-col gap-1.5" data-queue>
+        <div className="mx-auto flex w-full max-w-(--chat-column) flex-col gap-1.5" data-queue>
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
             <span className="ide-chip h-5.5 px-2 font-sans text-ink" role="status">{t('queue-count', { count: queue.waiting.length })}</span>
             {/* The waiting prompt is the person's own text; shown as text, cut to one line. */}
@@ -723,7 +723,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         </div>
       )}
       {!agent.closed && <PlanStrip lines={lines} turnOver={turnOver} onGo={toPlan} log={log} />}
-      <form ref={form} className="relative mx-auto flex w-full max-w-240 flex-none flex-col gap-2 rounded-l border border-line bg-surface-1 p-2.5 shadow-card transition-colors focus-within:border-accent" onSubmit={(e) => { e.preventDefault(); void go(); }}
+      <form ref={form} className="relative mx-auto flex w-full max-w-(--chat-column) flex-none flex-col gap-2 rounded-l border border-(--chat-edge) bg-surface-1 p-2.5 shadow-card transition-colors focus-within:border-accent" onSubmit={(e) => { e.preventDefault(); void go(); }}
         {...(imageTarget ? {
           // Files dropped on the composer (in a browser; the desktop app's own drop puts paths in the box, net/desktopDrop.ts) wait as images.
           onDragOver: (e: ReactDragEvent) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); },
@@ -838,7 +838,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             ? <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} disabled={stopping === 'busy'} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
               <svg aria-hidden viewBox="0 0 16 16" className="size-3 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg><span className="sr-only">{t('turn-stop')}</span>
             </button>
-            : send && !agent.closed && <button key="send" type="submit" className={`${ROUND} bg-accent text-on-accent hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>
+            : send && !agent.closed && <button key="send" type="submit" className={`${ROUND} chat-send hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>
               <Icon name="arrowUp" className="size-4" /><span className="sr-only">{t('prompt-send')}</span>
             </button>}
         </div>

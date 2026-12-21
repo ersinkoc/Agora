@@ -184,7 +184,7 @@ export const UserText = memo(function UserText({ line, state }: { line: ChatLine
   const words = line.text !== '' || !line.images?.length;
   return (
     <div className="group/msg ms-auto flex max-w-[88%] flex-col items-end gap-1 max-md:max-w-full" data-user-message>
-      <div className={`max-w-full rounded-l rounded-ee-xs border border-personentry-line bg-personentry text-personentry-ink px-3.5 py-2.5 ${state ? 'border-dashed opacity-80' : ''}`} title={fullStamp(line.atMs)} data-role="user" data-queued={state}>
+      <div className={`max-w-full rounded-l rounded-ee-xs border bg-personentry text-personentry-ink px-3.5 py-2.5 ${state ? 'border-dashed border-[var(--person-entries-line,var(--line-accent))] opacity-80' : 'border-personentry-line'}`} title={fullStamp(line.atMs)} data-role="user" data-queued={state}>
         {!words && <span className="sr-only">{t('chat-you')}: </span>}
         {line.images && <SentImages images={line.images} />}
         {words && <div className="break-words whitespace-pre-wrap"><span className="sr-only">{t('chat-you')}: </span>{visible(line.text)}</div>}
@@ -277,7 +277,7 @@ function DiffLines({ lines: all, fallback }: { lines: ReturnType<typeof parseHun
             <span className="whitespace-pre"><span aria-hidden className={l.kind === 'add' ? 'text-finished' : l.kind === 'del' ? 'text-removed' : ''}>{l.kind === 'add' ? '+ ' : l.kind === 'del' ? '− ' : '  '}</span>{l.text ? visible(l.text) : ' '}</span>
           </div>
         ))}
-      {lines.length < all.length && <button type="button" className="block w-full border-t border-line bg-surface-2 px-3.5 py-1.5 text-start text-muted hover:text-ink pointer-coarse:min-h-11" onClick={() => setFull(true)}>{t('chat-diff-show-all', { count: all.length })}</button>}
+      {lines.length < all.length && <button type="button" className="block w-full border-t border-(--chat-edge) bg-surface-2 px-3.5 py-1.5 text-start text-muted hover:text-ink pointer-coarse:min-h-11" onClick={() => setFull(true)}>{t('chat-diff-show-all', { count: all.length })}</button>}
     </pre>
   );
 }
@@ -325,7 +325,7 @@ function PlaceChips({ places, skip }: { places: readonly { path: string; line: n
   const list = places.filter((p) => p.path !== skip);
   if (list.length === 0) return null;
   return <>
-    {list.slice(0, 2).map((p, i) => <code key={`${p.path}:${p.line}`} dir="ltr" title={visible(p.line > 0 ? `${p.path}:${p.line}` : p.path)} data-place className={`min-w-0 max-w-40 truncate rounded-xs border border-line bg-surface-2 px-2 py-0.5 font-mono text-xs text-muted ${i > 0 ? 'max-md:hidden' : ''}`}>{visible(baseName(p.path))}{p.line > 0 ? `:${p.line}` : ''}</code>)}
+    {list.slice(0, 2).map((p, i) => <code key={`${p.path}:${p.line}`} dir="ltr" title={visible(p.line > 0 ? `${p.path}:${p.line}` : p.path)} data-place className={`min-w-0 max-w-40 truncate rounded-xs border border-(--chat-edge) bg-surface-2 px-2 py-0.5 font-mono text-xs text-muted ${i > 0 ? 'max-md:hidden' : ''}`}>{visible(baseName(p.path))}{p.line > 0 ? `:${p.line}` : ''}</code>)}
     {list.length > 2 && <span className="flex-none text-xs text-muted max-md:hidden">+{list.length - 2}</span>}
   </>;
 }
@@ -437,11 +437,11 @@ const ToolStep = memo(function ToolStep({ line, diff, ended = false }: { line: C
           {tail}
           <Icon name="chevron" className={CHEVRON} />
         </summary>
-        {d && diff ? <div className={`${UNDER} border border-line`}><DiffLines lines={d.lines} fallback={diff.text} /></div> : (
-          <div className={`${UNDER} border border-line bg-surface-0 px-3 py-2`}>
+        {d && diff ? <div className={`${UNDER} border border-(--chat-edge)`}><DiffLines lines={d.lines} fallback={diff.text} /></div> : (
+          <div className={`${UNDER} border border-(--chat-edge) bg-surface-0 px-3 py-2`}>
             {v.raw ? <pre dir="ltr" className="m-0 max-h-60 overflow-auto font-mono text-xs break-all whitespace-pre-wrap">{visible(v.raw)}</pre> : <>
               {action === 'run' && v.subject && <pre dir="ltr" className="m-0 mb-2 max-h-52 overflow-auto font-mono text-xs leading-6 break-all whitespace-pre-wrap text-muted"><span aria-hidden className="select-none">$ </span>{visible(v.subject)}</pre>}
-              {line.output && !failedOutput && <div className={v.details.length ? 'mb-2 border-b border-line pb-2' : ''}><OutputBlock text={line.output} cut={line.outputCut} /></div>}
+              {line.output && !failedOutput && <div className={v.details.length ? 'mb-2 border-b border-(--chat-edge) pb-2' : ''}><OutputBlock text={line.output} cut={line.outputCut} /></div>}
               <dl dir="ltr" className="m-0 grid max-h-72 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 overflow-auto font-mono text-xs">
                 {v.name && <div className="contents" data-tool-name>
                   <dt className="font-sans text-muted">{t('tool-name')}</dt>
@@ -477,7 +477,7 @@ const ReadsRow = memo(function ReadsRow({ items, ended }: { items: StepItem[]; e
           <StepIcon colour="read" action="read" />
           <span className="flex-none font-semibold text-ink">{t('chat-act-read', { count: items.length })}</span>
           <span className="flex min-w-0 gap-1.5 overflow-hidden max-md:hidden">
-            {names.slice(0, SHOWN_READS).map((n, i) => <code key={i} dir="ltr" title={visible(n)} data-place className="min-w-0 max-w-40 truncate rounded-xs border border-line bg-surface-2 px-2 py-0.5 font-mono text-xs text-muted">{visible(pathParts(n).base)}</code>)}
+            {names.slice(0, SHOWN_READS).map((n, i) => <code key={i} dir="ltr" title={visible(n)} data-place className="min-w-0 max-w-40 truncate rounded-xs border border-(--chat-edge) bg-surface-2 px-2 py-0.5 font-mono text-xs text-muted">{visible(pathParts(n).base)}</code>)}
             {names.length > SHOWN_READS && <span className="flex-none self-center text-xs text-muted">+{names.length - SHOWN_READS}</span>}
           </span>
           <span className="flex-1" />
@@ -526,8 +526,8 @@ export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended
     ? <ReadsRow key={`r${r.items[0]?.line.id}`} items={r.items} ended={ended} />
     : <ToolStep key={r.item.line.id} line={r.item.line} diff={r.item.diff} ended={ended} />);
   return (
-    <details open={start || flagged || flag ? true : undefined} className={`@container/steps group/steps max-w-3xl overflow-hidden rounded-m border bg-surface-1 ${flag === 'needs-you' ? 'border-needs-you/70' : flag ? 'border-danger/70' : 'border-line'}`} data-steps={sum.total} data-flag={flag}>
-      <summary className="grid min-w-0 pointer-coarse:min-h-11 cursor-pointer list-none content-center gap-1.5 px-3 pt-2 pb-1.5 text-xs text-muted hover:text-ink group-open/steps:border-b group-open/steps:border-line [&::-webkit-details-marker]:hidden" aria-label={`${t('chat-steps-open')}: ${t('chat-steps-count', { count: sum.total })}`}>
+    <details open={start || flagged || flag ? true : undefined} className={`@container/steps group/steps max-w-3xl overflow-hidden rounded-m border bg-surface-1 ${flag === 'needs-you' ? 'border-needs-you/70' : flag ? 'border-danger/70' : 'border-(--chat-edge)'}`} data-steps={sum.total} data-flag={flag}>
+      <summary className="grid min-w-0 pointer-coarse:min-h-11 cursor-pointer list-none content-center gap-1.5 px-3 pt-2 pb-1.5 text-xs text-muted hover:text-ink group-open/steps:border-b group-open/steps:border-(--chat-edge) [&::-webkit-details-marker]:hidden" aria-label={`${t('chat-steps-open')}: ${t('chat-steps-count', { count: sum.total })}`}>
         <span className="flex min-h-5 pointer-coarse:min-h-8 min-w-0 items-center gap-2">
           <Icon name="chevron" className="size-3 flex-none text-muted transition-transform motion-reduce:transition-none rtl:rotate-180 group-open/steps:rotate-90!" />
           <span className="flex-none text-ink">{t('chat-steps-count', { count: sum.total })}{sum.spanMs ? ` · ${preciseDuration(sum.spanMs)}` : ''}</span>
@@ -559,14 +559,14 @@ const DiffEntry = memo(function DiffEntry({ line }: { line: ChatLine }) {
   const name = line.path.slice(cut + 1);
   const dir = cut > 0 ? line.path.slice(0, cut + 1) : '';
   return (
-    <details open={d.lines.length <= 24} className="group max-w-3xl overflow-hidden rounded-m border border-line bg-surface-1" data-diff-path={line.path}>
+    <details open={d.lines.length <= 24} className="group max-w-3xl overflow-hidden rounded-m border border-(--chat-edge) bg-surface-1" data-diff-path={line.path}>
       <summary className="flex min-h-9 pointer-coarse:min-h-11 min-w-0 cursor-pointer list-none items-center gap-2.5 px-3 py-1.5 text-[0.8125rem] hover:bg-surface-2 [&::-webkit-details-marker]:hidden" title={fullStamp(line.atMs)}>
-        <span aria-hidden className="grid size-5.5 flex-none place-items-center rounded-xs border border-line bg-surface-2 text-accent"><Icon name="pencil" className="size-3.5" /></span>
+        <span aria-hidden className="grid size-5.5 flex-none place-items-center rounded-xs border border-(--chat-edge) bg-surface-2 text-accent"><Icon name="pencil" className="size-3.5" /></span>
         <span dir="ltr" className="min-w-0 flex-1 truncate font-mono text-xs"><span className="text-muted">{visible(dir)}</span><span className="font-semibold text-ink">{visible(name)}</span></span>
         <Counts added={d.added} removed={d.removed} />
         <Icon name="chevron" className={CHEVRON} />
       </summary>
-      <div className="border-t border-line"><DiffLines lines={d.lines} fallback={line.text} /></div>
+      <div className="border-t border-(--chat-edge)"><DiffLines lines={d.lines} fallback={line.text} /></div>
     </details>
   );
 });
@@ -581,13 +581,13 @@ export function FilesChanged({ lines, onGo, onReview }: { lines: readonly ChatLi
   const removed = files.reduce((n, f) => n + f.removed, 0);
   const base = (p: string) => p.slice(p.replace(/\\/g, '/').lastIndexOf('/') + 1);
   return (
-    <div className="flex w-full flex-none flex-wrap items-center gap-x-3 gap-y-2 rounded-m border border-line bg-surface-1 px-3.5 py-2.5 pointer-coarse:gap-y-3" data-files-changed>
+    <div className="flex w-full flex-none flex-wrap items-center gap-x-3 gap-y-2 rounded-m border border-(--chat-edge) bg-surface-1 px-3.5 py-2.5 pointer-coarse:gap-y-3" data-files-changed>
       <Icon name="diff" className="size-4 flex-none text-muted" />
       <b className="font-semibold text-ink">{t('chat-files-title', { count: files.length })}</b>
       <Counts added={added} removed={removed} />
       <ul className="m-0 flex min-w-0 list-none flex-wrap gap-1.5 p-0 pointer-coarse:gap-y-5">
         {files.slice(0, SHOWN_FILES).map((f) => <li key={f.path} className="min-w-0">
-          <button type="button" dir="ltr" title={visible(f.path)} className="tap-target inline-flex h-6 max-w-full items-center rounded-xs border border-line bg-surface-2 px-2 font-mono text-xs text-muted hover:text-ink" onClick={() => onGo?.(f.path)}>
+          <button type="button" dir="ltr" title={visible(f.path)} className="tap-target inline-flex h-6 max-w-full items-center rounded-xs border border-(--chat-edge) bg-surface-2 px-2 font-mono text-xs text-muted hover:text-ink" onClick={() => onGo?.(f.path)}>
             <span className="truncate">{visible(files.some((o) => o !== f && base(o.path) === base(f.path)) ? f.path : base(f.path))}</span>
           </button>
         </li>)}
@@ -641,7 +641,7 @@ export function PlanStrip({ lines, turnOver, onGo, log }: { lines: readonly Chat
   if (!strip || stale || cardShown) return null;
   const progress = t('chat-plan-progress', { done: strip.done, total: strip.total });
   return (
-    <button type="button" onClick={onGo} aria-label={strip.step ? t('chat-plan-show-step', { done: strip.done, total: strip.total, step: visible(strip.step) }) : t('chat-plan-show', { done: strip.done, total: strip.total })} className="mx-auto flex h-7 w-full max-w-240 min-w-0 items-center gap-2 rounded-s px-1 text-start text-xs text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink pointer-coarse:min-h-11" data-plan-strip>
+    <button type="button" onClick={onGo} aria-label={strip.step ? t('chat-plan-show-step', { done: strip.done, total: strip.total, step: visible(strip.step) }) : t('chat-plan-show', { done: strip.done, total: strip.total })} className="mx-auto flex h-7 w-full max-w-(--chat-column) min-w-0 items-center gap-2 rounded-s px-1 text-start text-xs text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink pointer-coarse:min-h-11" data-plan-strip>
       <Icon name="board" className="size-3.5 flex-none" />
       {/* One run of text, so the dot has one space each side (as in every " · " line) and the step's end is what truncates. */}
       <span className="min-w-0 truncate">
@@ -678,7 +678,7 @@ export function PlanCard({ steps, status, label }: { steps: readonly string[]; s
   // The step being worked on: marked for a screen reader (`aria-current`) and in weight, as well as by its dot.
   const now = status ? currentStep(status) : undefined;
   return (
-    <div className="isolate max-w-3xl rounded-m border border-line bg-surface-1 px-3.5 py-3 text-[0.8125rem]" data-plan>
+    <div className="isolate max-w-3xl rounded-m border border-(--chat-edge) bg-surface-1 px-3.5 py-3 text-[0.8125rem]" data-plan>
       <div className="mb-2 flex items-center gap-2 font-semibold text-ink">
         <Icon name="board" className="size-4 text-accent" />{label}
         {progress && <small className="text-xs font-normal text-muted">{t('chat-plan-progress', { done: progress.done, total: progress.total })}</small>}
@@ -725,7 +725,7 @@ const PermissionRecord = memo(function PermissionRecord({ line, onShow }: { line
   useLanguage();
   const outcome = line.outcome ?? 'pending';
   return (
-    <div role="note" className={`flex max-w-3xl flex-wrap items-center gap-x-2.5 gap-y-1 rounded-m border px-3 py-1.5 text-[0.8125rem] ${outcome === 'pending' ? 'border-(--line-needs) bg-tint-needs' : 'border-line bg-surface-1'}`} data-permission={outcome} title={fullStamp(line.atMs)}>
+    <div role="note" className={`flex max-w-3xl flex-wrap items-center gap-x-2.5 gap-y-1 rounded-m border px-3 py-1.5 text-[0.8125rem] ${outcome === 'pending' ? 'border-(--line-needs) bg-tint-needs' : 'border-(--chat-edge) bg-surface-1'}`} data-permission={outcome} title={fullStamp(line.atMs)}>
       <span aria-hidden className={`grid size-5 flex-none place-items-center ${OUTCOME_TONE[outcome]}`}><Icon name={OUTCOME_ICON[outcome]} className="size-3.5" /></span>
       <span className="min-w-0 flex-1 break-words">
         {/* ADR-0101: an approval answered "always" says so (the agent remembers it). */}
