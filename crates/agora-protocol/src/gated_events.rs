@@ -182,6 +182,9 @@ fn varint(buf: &[u8], at: &mut usize) -> Option<u64> {
     for shift in 0..10 {
         let byte = *buf.get(*at)?;
         *at += 1;
+        if shift == 9 && byte > 0x01 {
+            return None;
+        }
         value |= u64::from(byte & 0x7f) << (7 * shift);
         if byte & 0x80 == 0 {
             return Some(value);
@@ -520,5 +523,23 @@ mod tests {
             assert_eq!(needed_capability(&bad), None, "{bad:?}");
             assert!(matches!(for_link(&bad, &none), Cow::Borrowed(_)));
         }
+    }
+
+    #[test]
+    fn varint_rejects_tenth_byte_overflow_f517125() {
+        let mut at_ok = 0;
+        assert_eq!(
+            varint(
+                &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01],
+                &mut at_ok
+            ),
+            Some(u64::MAX)
+        );
+        let mut at_bad = 0;
+        let got = varint(
+            &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x03],
+            &mut at_bad,
+        );
+        assert_eq!(got, None, "varint accepted overflowing 10th byte");
     }
 }

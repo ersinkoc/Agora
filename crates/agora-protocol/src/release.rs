@@ -102,10 +102,30 @@ pub fn order(a: &str, b: &str) -> Ordering {
         let (core, pre) = v
             .split_once("-preview.")
             .map_or((v, None), |(c, n)| (c, Some(n)));
-        // A package revision (`0.3.61-1`, as dpkg records a `.deb`) follows the release's dotted numbers and names no other release.
+        // A package revision (`0.3.61-1`, as dpkg records a `.deb`) follows the release's dotted numbers (or preview number)
+        // and names no other release.
         let core = core.split('-').next().unwrap_or(core);
-        let nums: Vec<u64> = core.split('.').filter_map(|p| p.parse().ok()).collect();
-        let pre: u64 = pre.and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
+        // Digits only: `u64::from_str` also takes a leading `+` (`1.+2` would read as 1.2).
+        let nums: Vec<u64> = core
+            .split('.')
+            .map(|p| {
+                (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| p.parse::<u64>().ok())
+                    .flatten()
+            })
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+        let pre: u64 = match pre {
+            None => u64::MAX,
+            Some(n) => {
+                let n = n.split('-').next().unwrap_or(n);
+                n.bytes()
+                    .all(|b| b.is_ascii_digit())
+                    .then(|| n.parse::<u64>().ok())
+                    .flatten()
+                    .unwrap_or(0)
+            }
+        };
         (nums, pre)
     };
     key(a).cmp(&key(b))
@@ -221,5 +241,18 @@ mod tests {
         assert!(!newer("0.3.61", "0.3.61-1"));
         assert!(!newer("0.3.61-1", "0.3.61"));
         assert!(newer("0.3.62", "0.3.61-1"));
+    }
+
+    #[test]
+    fn malformed_or_packaged_previews_never_promote_a_version() {
+        assert_eq!(order("0.3.50-preview.2-1", "0.3.50"), Ordering::Less);
+        assert_eq!(
+            order("0.3.50-preview.2-1", "0.3.50-preview.2"),
+            Ordering::Equal
+        );
+        assert!(!newer("0.3.50-preview.2-1", "0.3.50-preview.3"));
+        assert!(!newer("0.3.50-preview.abc", "0.3.50-preview.9"));
+        assert!(!newer("1.a.2", "1.0.9"));
+        assert!(!newer("1.+2", "1.0.9"));
     }
 }
