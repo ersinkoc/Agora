@@ -1,0 +1,20 @@
+{
+  "pos": "64",
+  "agents": [
+    {
+      "agentId": "node-fixture/agent-3",
+      "nodeId": "node-fixture",
+      "projectId": "project-fixture",
+      "state": "AGENT_STATE_WORKING",
+      "running": true,
+      "activity": {
+        "agentId": "node-fixture/agent-3",
+        "nodeId": "node-fixture",
+        "step": "Write the migration for the sessions table",
+        "sinceMs": "1796587012000",
+        "planDone": 2,
+        "planTotal": 5
+      }
+    }
+  ]
+}

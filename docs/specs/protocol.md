@@ -3693,7 +3693,8 @@ capability: an older window reads neither field, an older hub sends 0. Fixtures:
 
 ### An agent's activity line (ADR-0161)
 
-`AgentActivity` (`commands.proto`: `agent_id` 1, `node_id` 2, `tool_kind` 3, `path` 4, `tool` 5, `step` 6, `cut` 7, `since_ms` 8)
+`AgentActivity` (`commands.proto`: `agent_id` 1, `node_id` 2, `tool_kind` 3, `path` 4, `tool` 5, `step` 6, `cut` 7, `since_ms` 8,
+`plan_done` 9 and `plan_total` 10, the last two below)
 says in one line what an agent is doing now, from its structured stream only, never from a screen
 ([supplement](../reviews/2026-12-06-adr-0161-activity-schema-supplement.md)). An ACP agent's line is its newest tool call that is
 pending or in progress (its `ToolKind` and first path), else its plan step in progress; an adapter's call has no status, so its tool
@@ -3728,6 +3729,18 @@ the end of the link that set the line clear it (a newer link of the same node ke
 The hub lists `agent.activity.v1` in its `Welcome` so a window knows a missing line means nothing in progress. A hub or window that does
 not know the kind ignores it (section 3's node session, `live.ts`), so no other capability is needed. Fixtures:
 `schema/fixtures/agent-activity/` (`crates/agora-protocol/tests/agent_activity.rs`).
+
+**The plan's counts (ADR-0161 Amendment A, t-12306).** `plan_done` 9 and `plan_total` 10 (`uint32`) count the steps of the plan the
+agent reported this turn, the plan whose step in progress `step` names: the steps whose status is COMPLETED, and all its steps. Both
+are 0 when the turn reported no plan, which means no count, never "0 of 0". They are numbers about the agent's own plan: untrusted,
+shown only, never used to decide anything. They ride on the line whatever it says, and a frame whose only content is the counts
+(`plan_total` above 0 with no tool kind, path, tool or step) is a line, not a clear. A frame is a clear only when `plan_total` is 0
+and it has no tool kind, path, tool or step: `plan_done` without a total is not a plan, so it is read as 0. The node sends at most 64 (its plan's step limit);
+the hub clamps `plan_total` to 999 and `plan_done` to `plan_total`, and a window does the same before drawing. They need no capability
+of their own. An older node sends 0; an older hub or window decodes the line without them, and reads a counts-only frame as a clear,
+which draws nothing, as before. Build steps: the fields are defined (this step), then the node fills them, then the hub keeps a
+counts-only line and clamps, then Home's Working card draws "2 of 5". Until the node step every node sends 0. Fixtures:
+`agora.v1.AgentActivity.plan`, `.plan_only` and `agora.v1.Snapshot.plan` in the same folder.
 
 ### A person's Team chat message (t-3741)
 

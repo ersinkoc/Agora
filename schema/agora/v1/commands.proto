@@ -1215,7 +1215,8 @@ message ToolLocation {
 // (docs/reviews/2026-12-06-adr-0161-activity-schema-supplement.md); never from a screen. Memory-only: a frame of its own on the events
 // stream (`AGENT_ACTIVITY`, kind 7), never an `Event` and never in the event store; on a link that agreed `agent.activity.v1`. Kept by
 // the hub in `AgentSnapshot.activity`. Only while the agent works; no `tool_kind`, `path`, `tool` or `step`: no line (a clear). `path`,
-// `tool` and `step` are the agent's untrusted words, cut for the node's secrets as its chat entries are.
+// `tool` and `step` are the agent's untrusted words, cut for the node's secrets as its chat entries are. ADR-0161 Amendment A
+// (t-12306): `plan_done` and `plan_total` count the steps of the plan the agent reported this turn; a frame with only them is a line.
 message AgentActivity {
   // The agent, as in `AgentStateChanged`: a node sends its own id; toward a window the hub sends the agent's id and sets `node_id`.
   string agent_id = 1;
@@ -1232,6 +1233,11 @@ message AgentActivity {
   bool cut = 7;
   // The node's clock: when this line began (the tool call's start, or the step's first report).
   uint64 since_ms = 8;
+  // ADR-0161 Amendment A: the steps of this turn's plan whose status is COMPLETED, and all its steps; both 0 when the turn reported no
+  // plan. Counts only, whatever the line says (a tool call, a step, or nothing else). The node sends at most 64; the hub and a window
+  // clamp `plan_total` to 999 and `plan_done` to `plan_total`.
+  uint32 plan_done = 9;
+  uint32 plan_total = 10;
 }
 
 enum PlanPriority {

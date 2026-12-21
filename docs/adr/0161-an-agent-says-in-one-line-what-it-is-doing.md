@@ -80,8 +80,15 @@ line), then the TUI and the phone. The hooks source for terminal kinds is a late
 
 ## Amendment A: the line counts the plan's steps (t-12306)
 
-Status: Proposed (gmktec-ubuntu/agent-58, 2026-12-21, for the maintainer through the leader, agent-224). Nothing is built on it before
-his word. It is an additive schema change (two fields on a published message), so it needs his explicit OK.
+Status: Accepted 2026-12-21 (the maintainer, about 21:45, relayed by agent-224: "Yes, add it"), option (a), with its additive schema,
+in 0.3.93. The question he answered: add two fields to the activity message, `plan_done` and `plan_total`, memory only, never in the
+event store, an older window ignores them. The protocol bound of 999 (decision 1) is not his number: agent-58 proposed it and the
+leader, agent-224, agreed, as headroom for a node that raises its own step limit without a new hub.
+Proposed 2026-12-21 by gmktec-ubuntu/agent-58 (51c861d90).
+Schema step (agent-58, t-12306 S1): `AgentActivity.plan_done` = 9 and `plan_total` = 10 in `commands.proto`, golden fixtures
+`agora.v1.AgentActivity.plan`, `.plan_only` and `agora.v1.Snapshot.plan`, and the older-peer check in
+`crates/agora-protocol/tests/agent_activity.rs` ([protocol.md](../specs/protocol.md), "An agent's activity line"). Build: node, hub,
+then window.
 Date: 2026-12-21
 Task: t-12306
 
@@ -116,14 +123,15 @@ of the page, so the count goes missing or stale. This ADR's option (b) was turne
 
 ### Recommendation and decisions, if (a) is accepted
 
-1. **Counts, never words.** `plan_done` ≤ `plan_total` ≤ 64 as the node sends them. The hub caps `plan_total` at 64 and `plan_done` at
-   `plan_total`, as it cuts the other fields again. A window does the same before drawing.
+1. **Counts, never words.** `plan_done` ≤ `plan_total` ≤ 64 as the node sends them (its plan's step limit). The protocol's bound is
+   999: the hub clamps `plan_total` to 999 and `plan_done` to `plan_total`, as it cuts the other fields again, and a window does the
+   same before drawing.
 2. **Only this turn's plan.** The plan is the one the line already uses. A plan from an earlier turn (Claude Code's list left from
    before the person's last prompt) counts nothing, so a card never shows a list the agent has not stated in the turn it works in. An
    agent that states its list again in the new turn has a count again.
 3. **A count alone is a line.** While the turn has a plan, a frame carries the counts even when no tool call runs and no step is in
    progress (the agent writes its answer, or every step is done). The clear stays a line with no tool kind, path, tool, step and
-   `plan_total` 0. An older hub or window reads a counts-only frame as a clear, so it shows nothing, which is today's behaviour.
+   `plan_total` 0, whatever `plan_done` says (done without a total is not a plan). An older hub or window reads a counts-only frame as a clear, so it shows nothing, which is today's behaviour.
 4. **What draws it.** Home's Working card (ADR-0024 Amendment D 7.4) draws the brand progress line and "2 of 5" from the locale, only
    when `plan_total` > 0. Every other surface that says the line is unchanged. The TUI and the phone may draw it later, each with
    its own design read.

@@ -71,10 +71,13 @@ fn the_activity_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.AgentActivity.adapter_tool.json",
             "agora.v1.AgentActivity.clear.json",
             "agora.v1.AgentActivity.cut.json",
+            "agora.v1.AgentActivity.plan.json",
+            "agora.v1.AgentActivity.plan_only.json",
             "agora.v1.AgentActivity.step.json",
             "agora.v1.AgentActivity.tool.json",
             "agora.v1.AgentActivity.window.json",
             "agora.v1.Snapshot.activity.json",
+            "agora.v1.Snapshot.plan.json",
         ]
     );
 }
@@ -176,6 +179,108 @@ fn the_snapshot_carries_the_last_line_and_an_older_one_has_none() {
     assert!(older.agents.iter().all(|a| a.activity.is_none()));
 }
 
+/// ADR-0161 Amendment A (t-12306): the counts of this turn's plan ride on the line, beside a tool call or a step, or alone.
+#[test]
+fn the_line_counts_the_plans_steps() {
+    let plan = v1::AgentActivity::decode(fixture("agora.v1.AgentActivity.plan.bin").as_slice())
+        .expect("plan");
+    assert_eq!(
+        (
+            plan.tool_kind(),
+            plan.path.as_str(),
+            plan.plan_done,
+            plan.plan_total
+        ),
+        (v1::ToolKind::Edit, "src/auth.rs", 2, 5)
+    );
+
+    // Every step done and the agent writing its answer: the counts alone are the line.
+    let only =
+        v1::AgentActivity::decode(fixture("agora.v1.AgentActivity.plan_only.bin").as_slice())
+            .expect("plan only");
+    assert_eq!(
+        only,
+        v1::AgentActivity {
+            agent_id: "agent-3".into(),
+            plan_done: 5,
+            plan_total: 5,
+            ..Default::default()
+        }
+    );
+
+    let snapshot =
+        v1::Snapshot::decode(fixture("agora.v1.Snapshot.plan.bin").as_slice()).expect("snapshot");
+    let line = snapshot.agents[0].activity.as_ref().expect("line");
+    assert_eq!(
+        (line.step.as_str(), line.plan_done, line.plan_total),
+        ("Write the migration for the sessions table", 2, 5)
+    );
+
+    // A line written before the counts has none: no plan, nothing drawn.
+    for name in [
+        "agora.v1.AgentActivity.tool.bin",
+        "agora.v1.AgentActivity.step.bin",
+        "agora.v1.AgentActivity.window.bin",
+    ] {
+        let older = v1::AgentActivity::decode(fixture(name).as_slice()).expect("older line");
+        assert_eq!((older.plan_done, older.plan_total), (0, 0), "{name}");
+    }
+}
+
+/// `AgentActivity` as a peer built before Amendment A reads it (fields 1 to 8 only).
+#[derive(Clone, PartialEq, prost::Message)]
+struct OlderAgentActivity {
+    #[prost(string, tag = "1")]
+    agent_id: String,
+    #[prost(string, tag = "2")]
+    node_id: String,
+    #[prost(int32, tag = "3")]
+    tool_kind: i32,
+    #[prost(string, tag = "4")]
+    path: String,
+    #[prost(string, tag = "5")]
+    tool: String,
+    #[prost(string, tag = "6")]
+    step: String,
+    #[prost(bool, tag = "7")]
+    cut: bool,
+    #[prost(uint64, tag = "8")]
+    since_ms: u64,
+}
+
+/// Version skew: an older hub or window decodes a line with counts as the same line without them, and a counts-only line as one with
+/// no tool kind, path, tool or step, which it reads as a clear (no line drawn, as before the amendment).
+#[test]
+fn an_older_peer_reads_the_line_without_its_counts() {
+    let plan = OlderAgentActivity::decode(fixture("agora.v1.AgentActivity.plan.bin").as_slice())
+        .expect("older decode");
+    assert_eq!(
+        (
+            plan.agent_id.as_str(),
+            plan.tool_kind,
+            plan.path.as_str(),
+            plan.since_ms
+        ),
+        (
+            "agent-3",
+            v1::ToolKind::Edit as i32,
+            "src/auth.rs",
+            1_796_587_010_000
+        )
+    );
+
+    let only =
+        OlderAgentActivity::decode(fixture("agora.v1.AgentActivity.plan_only.bin").as_slice())
+            .expect("older decode");
+    assert_eq!(
+        only,
+        OlderAgentActivity {
+            agent_id: "agent-3".into(),
+            ..Default::default()
+        }
+    );
+}
+
 /// The numbers, the frame kind and the capability the supplement gives: one moved would break every peer of another version.
 #[test]
 fn the_activity_numbers_kind_and_capability_are_fixed() {
@@ -197,11 +302,13 @@ fn the_activity_numbers_kind_and_capability_are_fixed() {
         "step",
         "cut",
         "since_ms",
+        "plan_done",
+        "plan_total",
     ]
     .iter()
     .map(|f| number("agora.v1.AgentActivity", f))
     .collect();
-    assert_eq!(fields, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(fields, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     assert_eq!(kinds::AGENT_ACTIVITY, 7);
     // Distinct from every other kind on the events stream.
     for other in [
