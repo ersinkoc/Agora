@@ -871,6 +871,10 @@ jobs:
         run: node scripts/e2e-terminal-wheel.mjs
         timeout-minutes: 10
         if: ${{ !cancelled() }}
+      - name: 'A pane whose program ends gives the mouse back and leaves the alternate screen (t-12332)'
+        run: node scripts/e2e-terminal-exit-modes.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
       - name: 'ADR-0113 decision 6 in a real browser on a real hub: the owner fetches a catalog served on this machine …'
         run: node scripts/e2e-theme-catalog.mjs
         timeout-minutes: 10

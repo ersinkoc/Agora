@@ -826,6 +826,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **`e2e-terminal-wheel` W6's last step fails in WebKit on blackview** (found by t-12332, 2026-12-21). After 1.2 MiB of output and the
+  far node killed, `measure` finds `window.__wheel` undefined, as if the page had reloaded, and the run ends with a TypeError. It is
+  the same on a build from before t-12332 (2 runs each); Chromium passes all 41 checks, and every W5 step passes in WebKit too. Find
+  what reloads the page there, or set the hook again after the kill.
 - `crates/agora/tests/self_report.rs` `a_confined_agents_hooks_file_drives_its_reports_too` failed once on gmktec (2026-12-21,
   agent-62, the whole `--test self_report` at `-j4`, nice 19, run straight after the agora-node lib tests, on dee21ca4f with
   t-12291 step 3): `agora agent start hooky` exited non-zero in the rig (`self_report.rs:295`). The run's output was not kept. The test

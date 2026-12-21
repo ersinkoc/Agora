@@ -236,6 +236,16 @@ Items 1, 3 and 6 change the protocol or a recorded decision, so each needs an AD
    web window xterm.js switches 9 off on the repaint's 1000/1002/1003 resets (the terminal client keeps it); the keyboard flags are
    the current ones, not the program's stack (a pop after a late attach gives the window none, pinned by a node test); mode 12 is not
    written (xterm.js would keep it as the window's own blink setting).
+   **When the program ends** (it exits, crashes or is killed; t-12332), the node writes what a terminal's reset leaves, once, through
+   its own emulator and to every window watching, before the exit: off the alternate screen, every tracked mode at its power-on value
+   (mouse off, no paste brackets, normal cursor keys and keypad, autowrap), 9 and 1015 off, the cursor shown in its default shape and
+   the pen plain; alternate scroll (1007) and the scroll region stay. So a pane whose program died in a full-screen view gives the wheel
+   and the drag back to the window. The full-screen view's last frame (often the program's error) is not lost with it: its rows are
+   written on the main screen after it, as plain text without colours, so it stays readable there and in the history (before, the pane
+   kept that frame on the alternate screen, with the mouse still going to the dead program). Not when the node lets go of a held program
+   (a hand-off to the next node, ADR-0183, or a node that stops and leaves it running), which lives on with its modes. A restart
+   is a new terminal and starts clean anyway (`scripts/e2e-terminal-exit-modes.mjs`, Chromium and WebKit; node tests in
+   `terminal.rs`).
    A program's control strings never reach the person's own terminal, whichever client attaches (t-832 F2250, t-5244 F2572): the
    terminal client's plain attach and `agora terminal attach` both pass text and CSI only (`agora_tui::passthrough::StringFilter`, on
    the repaint and on the output), so OSC (the clipboard, the title, links), DCS, SOS, PM and APC, in their 7-bit and C1 forms, are

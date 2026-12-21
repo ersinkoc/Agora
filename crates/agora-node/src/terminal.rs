@@ -1649,12 +1649,90 @@ fn run(mut pty: Box<dyn Pty>, inner: &Inner) {
     }
     // Collect everything the process printed, then record how it ended.
     let status = pty.wait().ok();
+    program_ended(inner, status);
+}
+
+/// The program is gone: its terminal modes go with it (t-12332), then how it ended is recorded. A program that dies with the mouse
+/// tracked, the alternate screen up or bracketed paste on (killed, crashed, or one that restores them only on a clean exit) would
+/// leave the pane so: the wheel goes nowhere and the screen stays alternate. So the node writes what a terminal's reset leaves, once,
+/// through its own emulator and to every window watching, before [`Output::Exited`]; a window that comes later gets the reset modes in
+/// its snapshot. Not when the node let go of a held program (`let_go`: a hand-off, or a node that stops and leaves it running): there
+/// the program lives on, and the next node takes these modes with it.
+fn program_ended(inner: &Inner, status: Option<ExitStatus>) {
+    let handed_off = inner.let_go.load(Ordering::Acquire) || inner.draining.load(Ordering::Acquire);
     bump(inner, |s| {
+        if !handed_off {
+            let modes = s.term.modes();
+            let frame = if modes.alt_screen {
+                last_frame(s.term.as_ref())
+            } else {
+                Vec::new()
+            };
+            let reset = exit_reset(&modes, &frame);
+            s.term.feed(reset.as_bytes());
+            if !s.subscribers.is_empty() {
+                broadcast(s, &Output::Data(Arc::from(reset.as_bytes())));
+            }
+        }
+        // `status` is `None` when the wait itself failed: the reset still applies (nothing reads the terminal any more), and the
+        // subscriptions end without an exit, as before.
         s.exit = status;
         if let Some(st) = status {
             broadcast(s, &Output::Exited(st));
         }
     });
+}
+
+/// The rows a program left on the alternate screen, from the first to the last that is not blank, as plain text with no control
+/// character (t-12332): its last frame, often its error, which leaving the alternate screen would drop. A cell holds one character,
+/// so a combining mark is not kept.
+fn last_frame(term: &dyn Terminal) -> Vec<String> {
+    let rows: Vec<String> = (0..term.size().rows)
+        .map(|r| {
+            term.line(r)
+                .trim_end()
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect()
+        })
+        .collect();
+    let Some(first) = rows.iter().position(|l| !l.is_empty()) else {
+        return Vec::new();
+    };
+    let last = rows.iter().rposition(|l| !l.is_empty()).unwrap_or(first);
+    rows[first..=last].to_vec()
+}
+
+/// What a terminal's reset leaves of the modes, as bytes (t-12332): off the alternate screen when it is up, every mode the emulator
+/// tracks at its power-on value, and the ones it does not track (mouse 9, the urxvt encoding 1015) off; the cursor shown in its
+/// default shape and the pen plain. With no program left, nothing a program switched on can be switched off by mistake (unlike a
+/// repaint, [`append_modes`]). Alternate scroll (1007) is the emulator's own and stays; the scroll region stays, since resetting it
+/// homes the cursor. `frame`, the alternate screen's last rows ([`last_frame`]), is then written on the main screen as plain lines
+/// from a new line, so what the program showed last stays readable there and in the history.
+fn exit_reset(m: &Modes, frame: &[String]) -> String {
+    let mut out = String::new();
+    if m.alt_screen {
+        private_mode(&mut out, 1049, false);
+    }
+    append_modes(
+        &mut out,
+        &Modes {
+            alternate_scroll: m.alternate_scroll,
+            ..Modes::default()
+        },
+    );
+    private_mode(&mut out, 9, false);
+    private_mode(&mut out, 1015, false);
+    private_mode(&mut out, 25, true);
+    out.push_str("\x1b[0 q\x1b[0m");
+    for line in frame {
+        out.push_str("\r\n");
+        out.push_str(line);
+    }
+    if !frame.is_empty() {
+        out.push_str("\r\n");
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1859,6 +1937,131 @@ mod tests {
     const ALL_ON: &[u8] = b"main\x1b[?1049h\x1b[HALT\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?1h\x1b=\x1b[4h\x1b[20h\x1b[>5u\x1b[5 q\x1b[2;3H";
     /// The opposite of every power-on mode (autowrap and alternate scroll are on at power-on).
     const ALL_OFF: &[u8] = b"\x1b[?7l\x1b[?1007l\x1b[?25l";
+
+    /// A subscriber on `inner`, as a window watching the terminal.
+    fn watching(inner: &Inner) -> std::sync::mpsc::Receiver<Output> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(16);
+        inner.lock().subscribers.push(Subscriber {
+            tx,
+            lagged: Arc::default(),
+        });
+        rx
+    }
+
+    /// t-12332: a program that ends with every mode on (a killed full-screen program) leaves the node's emulator, and a window that
+    /// watched it, as a terminal's reset would: the main screen, no mouse, no paste brackets, normal keys, autowrap, the cursor shown in
+    /// its default shape, plain text; the reset reaches the window before the exit, once.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_program_that_ends_leaves_no_mode_on() {
+        let size = Size { cols: 20, rows: 4 };
+        let mut term = AlacrittyTerminal::new(size);
+        let power_on = term.modes();
+        term.feed(ALL_ON);
+        term.feed(ALL_OFF);
+        term.feed(b"\x1b[?1015h\x1b[1;31m");
+        let mut window = AlacrittyTerminal::new(size);
+        window.feed(ALL_ON);
+        window.feed(ALL_OFF);
+        let alternate_scroll = term.modes().alternate_scroll;
+        let inner = inner(term);
+        let rx = watching(&inner);
+
+        program_ended(
+            &inner,
+            Some(ExitStatus {
+                code: None,
+                signal: Some(9),
+            }),
+        );
+
+        let Ok(Output::Data(reset)) = rx.try_recv() else {
+            panic!("the reset first")
+        };
+        assert!(matches!(rx.try_recv(), Ok(Output::Exited(_))));
+        assert!(rx.try_recv().is_err(), "once");
+        window.feed(&reset);
+        let want = Modes {
+            alternate_scroll,
+            ..power_on
+        };
+        for t in [
+            inner.lock().term.as_ref() as &dyn Terminal,
+            &window as &dyn Terminal,
+        ] {
+            assert_eq!(t.modes(), want);
+            // The main screen, with the alternate screen's last frame (`ALT`) under what was there.
+            assert_eq!((t.line(0), t.line(1)), ("main".into(), "ALT".into()));
+            let c = t.cursor();
+            assert!(
+                c.visible && c.shape == agora_vt::CursorShape::Default && !c.blink,
+                "{c:?}"
+            );
+            assert_eq!(t.pen(), agora_vt::Style::default());
+        }
+        let text = String::from_utf8_lossy(&reset);
+        assert!(
+            text.contains("\x1b[?1015l") && text.contains("\x1b[?9l"),
+            "{text:?}"
+        );
+        // Nothing to leave: a program that switched nothing on still gets the reset (it cannot tell 9 or 1015), and it changes nothing.
+        let plain = inner_plain(size);
+        program_ended(&plain, None);
+        assert_eq!(plain.lock().term.modes(), power_on);
+    }
+
+    /// t-12332: the frame kept on the main screen is the alternate screen's text rows only (no blank rows above or below it), a wide
+    /// character whole, and a row that fills the width followed by one line break, not two (autowrap's pending wrap).
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn the_kept_frame_is_its_text_rows() {
+        let mut term = AlacrittyTerminal::new(Size { cols: 10, rows: 6 });
+        term.feed("\x1b[?1049h\x1b[3;1H中 wide\x1b[4;1H0123456789\x1b[5;1Hend".as_bytes());
+        assert_eq!(last_frame(&term), ["中 wide", "0123456789", "end"]);
+        let inner = inner(term);
+        program_ended(&inner, None);
+        let g = inner.lock();
+        let rows: Vec<String> = (0..6).map(|r| g.term.line(r)).collect();
+        assert_eq!(rows, ["", "中 wide", "0123456789", "end", "", ""]);
+    }
+
+    fn inner_plain(size: Size) -> Arc<Inner> {
+        inner(AlacrittyTerminal::new(size))
+    }
+
+    /// t-12332: when the node let go of a held program (a hand-off sets both flags; a node that stops and leaves it running sets only
+    /// `let_go`), the program lives on, so its modes stay as they are (the next node's repaint carries them) and no window is told
+    /// otherwise. `draining` alone never happens (it is only set with `let_go`); the row only shows either flag is enough.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_program_the_node_let_go_of_keeps_its_modes() {
+        for (let_go, draining) in [(true, true), (true, false), (false, true)] {
+            let size = Size { cols: 20, rows: 4 };
+            let mut term = AlacrittyTerminal::new(size);
+            term.feed(ALL_ON);
+            let before = term.modes();
+            let inner = inner(term);
+            let rx = watching(&inner);
+            inner.let_go.store(let_go, Ordering::Release);
+            inner.draining.store(draining, Ordering::Release);
+            program_ended(
+                &inner,
+                Some(ExitStatus {
+                    code: Some(0),
+                    signal: None,
+                }),
+            );
+            assert_eq!(
+                inner.lock().term.modes(),
+                before,
+                "let_go {let_go}, draining {draining}"
+            );
+            assert!(
+                matches!(rx.try_recv(), Ok(Output::Exited(_))),
+                "no reset before the exit (let_go {let_go}, draining {draining})"
+            );
+        }
+    }
 
     /// t-12031: a take-up with no snapshot (the node before ended unclean) gets the modes the program set at its start: the file's
     /// modes come first, then what the holder buffered, so the emulator has the alternate screen and the mouse the program asked for
