@@ -766,10 +766,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- `scripts/e2e-reachable.mjs` `phone.projects` (`#/board` on the phone frame) once ended on `#/agents` instead, so the Projects tab
-  was not current (blackview, Chromium, 2026-12-21, agent-279, t-12121's tree on 50c94f852). Alone it passed 2 of 2, and the full run
-  straight after passed 157 of 157 (WebKit 157 of 157 too). Not reproduced yet: next time keep the page's address history (a late
-  navigation from the row before it is the first suspect) and loop the phone rows alone under load.
 - `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
   (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
   reproduced yet: next time keep the client's log and loop D1 alone under load (`docs/design/testing.md`, the CI flake recipe).

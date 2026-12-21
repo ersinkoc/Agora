@@ -101,6 +101,10 @@ try {
   };
   const closeOverlays = async () => {
     for (let i = 0; i < 3 && (await page.locator('[role="dialog"], [role="menu"]').count()); i++) await page.keyboard.press('Escape');
+    // A closed agent sheet takes its history entry off a moment later (AgentSheet.tsx goes Back after it unmounts). An address the next
+    // row sets before that Back lands is undone by it, and the window ends on the page under the sheet (t-12180): wait until the window
+    // no longer stands on a sheet's entry.
+    await page.waitForFunction(() => !(history.state ?? {}).agoraSheet, null, { timeout: 6000 });
   };
 
   const walk = async (entries, label) => {
