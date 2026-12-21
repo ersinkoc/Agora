@@ -314,6 +314,8 @@ transaction once the installed release is newer than the pending version.
   `agora down`, then `agora`. On Linux with the login service, restart
   the service with `systemctl --user restart agora-hub agora-node`. Specify only `agora-node` on a machine you added. Include
   `agora-standby` on a machine that keeps a standby copy. The agents keep running and the restarted local service reconnects to them.
+  Until each of those agents is started again, its state is read from its screen only: what it reports itself (Claude Code's hooks,
+  for example) is taken again from its next start.
   If you use `agora down` and `agora` with the login service installed, Agora runs outside that service until the next login.
 - `agora doctor` checks everything Agora needs and says what is missing. Start here when something is wrong.
 - Run `agora service status` to check whether Agora starts at login and whether the service is running.
