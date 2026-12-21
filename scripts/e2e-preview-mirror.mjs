@@ -45,6 +45,12 @@ try {
   const context = first.context();
   const exe = join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), 'debug/examples/mirror_harness');
   harness = spawn(exe, [`localhost:${port}`, join(hubDir, 'ca.pem')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  // A harness that cannot start (not built: ENOENT) is an 'error' event. With no listener Node threw it outside this try, so `finally`
+  // never ran and the hub and node of startStack stayed up. Waiting for the spawn ends a failed start here, and `finally` stops them.
+  await new Promise((resolve, reject) => {
+    harness.once('spawn', resolve);
+    harness.once('error', (e) => reject(new Error(`${exe}: ${e.code ?? e.message} (cargo build -p agora-desktop-tunnel --example mirror_harness)`)));
+  });
   const answers = [];
   const waiting = [];
   let buffer = '';
