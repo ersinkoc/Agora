@@ -1,0 +1,1 @@
+- Hovering over an agent now covers its state mark completely while the row controls are visible.

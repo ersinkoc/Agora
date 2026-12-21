@@ -34,9 +34,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   review). Card designs show it (`CardNoAsk`, which follows `actsFreely(session)`); the plain row's `NoAskBadge` follows only how the agent
   was started, so a T15 sign is missing there. **decision**: whether Classic follows `CardNoAsk`. The hover tools' copy follows whichever
   the row draws.
-- **A hovered Agents-list row's tools chip leaves a 2 px sliver of the row's state mark above it** (t-12193, agent-272's N1). The chip is
-  `h-fit my-auto` and the state mark sits higher than its 24 px box, so a sliver shows over the chevron in every theme. Already on main
-  before t-12193.
 - **ADR-0168's context says a terminal agent's approvals already show as request cards** (`docs/adr/0168-…:30`); they do not: Needs you
   shows such an agent only as a row that opens it (`HomeQueue.tsx:98-101`, found by t-12267). Correct the line (an Accepted ADR: a
   one-line note pointing at ADR-0200) when ADR-0200's layer 1 lands.
