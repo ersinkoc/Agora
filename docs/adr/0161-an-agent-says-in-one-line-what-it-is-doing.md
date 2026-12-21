@@ -77,3 +77,71 @@ line), then the TUI and the phone. The hooks source for terminal kinds is a late
 - Each window learns what every chat and adapter agent does without opening it; a terminal agent still says its task or its state.
 - A new event and snapshot field (additive), a node capability, Fluent words per tool kind, golden fixtures; nothing published changes.
 - The node holds one small string per agent; the hub one per agent in memory.
+
+## Amendment A: the line counts the plan's steps (t-12306)
+
+Status: Proposed (gmktec-ubuntu/agent-58, 2026-12-21, for the maintainer through the leader, agent-224). Nothing is built on it before
+his word. It is an additive schema change (two fields on a published message), so it needs his explicit OK.
+Date: 2026-12-21
+Task: t-12306
+
+### Context
+
+[ADR-0024](0024-simplicity-and-visual-quality.md) Amendment D decision 7.4 makes Home's Working list cards, and each card shows "a
+progress line where the agent reports a plan (steps done of all, never invented)". The approved mockup draws it as a thin brand line
+with "2 of 5" beside it. The follow-ups row "Home's Working cards have no progress line yet" (t-12121) records why it is not drawn:
+- the window's snapshot (`AgentSnapshot`) holds no plan;
+- this ADR's line carries the step in progress as words (`step`), not a count, and no step at all while a tool call is the line;
+- a plan's steps reach a window only through one agent's open chat (`ChatSubscribe`, `ChatHistory`, a `CHAT_KIND_PLAN` entry).
+
+The node already holds what a count needs, in the place the line is read from. `Transcript::source` reads the newest plan this turn
+reported (`plan` with `plan_turn` equal to the turn), for every agent on the chat board. That covers an ACP agent's `plan`, an adapter's
+plan item, and a terminal agent's todo list read from its session file (ADR-0168: Claude Code's `TodoWrite` and its task tools, which
+land in the same `plan` slot through `ChatBoard::upsert_plan`). A plan holds at most `MAX_PLAN_STEPS` (64) steps.
+
+### Options
+
+**(a) Two counts on the line.** `AgentActivity` gains `uint32 plan_done = 9` (steps whose status is COMPLETED) and
+`uint32 plan_total = 10` (all steps), both 0 when the turn reported no plan. The node fills them from the same plan it reads `step`
+from, under the same lock, by counting statuses. No text is read, so there is nothing to redact or cut. It does so whatever the line
+says: a tool call, a step, or nothing else (see decision 3). The rest is unchanged: the frame (`AGENT_ACTIVITY`, kind 7), the
+snapshot's `activity` (63), the 2 s pacing, the equality check (a changed count is a changed line), the memory-only rule, and the
+capability (`agent.activity.v1`).
+
+**(b) The window reads each Working agent's chat.** One `ChatHistory` page per Working card, read again whenever its line changes, to
+find the newest plan entry. That costs one node transcript read per card per change, and a long turn of tool calls pushes the plan out
+of the page, so the count goes missing or stale. This ADR's option (b) was turned down for the same agents × clients cost.
+
+**(c) Leave it.** The cards stay without the line the mockup shows, and the follow-ups row stays.
+
+### Recommendation and decisions, if (a) is accepted
+
+1. **Counts, never words.** `plan_done` ≤ `plan_total` ≤ 64 as the node sends them. The hub caps `plan_total` at 64 and `plan_done` at
+   `plan_total`, as it cuts the other fields again. A window does the same before drawing.
+2. **Only this turn's plan.** The plan is the one the line already uses. A plan from an earlier turn (Claude Code's list left from
+   before the person's last prompt) counts nothing, so a card never shows a list the agent has not stated in the turn it works in. An
+   agent that states its list again in the new turn has a count again.
+3. **A count alone is a line.** While the turn has a plan, a frame carries the counts even when no tool call runs and no step is in
+   progress (the agent writes its answer, or every step is done). The clear stays a line with no tool kind, path, tool, step and
+   `plan_total` 0. An older hub or window reads a counts-only frame as a clear, so it shows nothing, which is today's behaviour.
+4. **What draws it.** Home's Working card (ADR-0024 Amendment D 7.4) draws the brand progress line and "2 of 5" from the locale, only
+   when `plan_total` > 0. Every other surface that says the line is unchanged. The TUI and the phone may draw it later, each with
+   its own design read.
+5. **Version skew.** An older node sends 0 and 0, so no line is drawn and nothing is guessed. A window of this version under an older
+   hub gets the counts only once the hub passes them on (the hub rebuilds the message field by field).
+
+### Security
+
+The counts are numbers the agent reports about its own plan. Like every activity field they are untrusted, shown only, and never used
+to decide anything (no approval, detection, routing or ordering). A viewer's window gets them only where it gets the line.
+
+### Consequences
+
+- Two fields on `AgentActivity`, new golden fixtures (none edited), and `docs/specs/protocol.md`'s "An agent's activity line" updated.
+- Node: `chat/activity.rs` (the source counts) and `activity.rs` (`Raw`, `cut`, `is_clear`). Hub: `activity.rs` (the cut and the clear).
+  Web: `net/activity.ts` and the Working card. The TUI only keeps compiling.
+- Cost (ADR-0022): one pass over at most 64 step statuses per working agent per look, under the lock the look already takes, and no
+  allocation. The frame grows by at most 4 bytes.
+- The follow-ups row leaves in the window step's commit, with a vitest, an e2e on the fake agent's plan, both themes, Classic and high
+  contrast, the Docker visual, a `scripts/reachable.json` row and agent-272's design read. agent-249 reviews the schema, node and hub
+  steps.
