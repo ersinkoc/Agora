@@ -8,6 +8,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The agent card's back side lacks three actions the design listed** (t-11470, deferred by the maintainer, "not now"): Move to
+  another project, the agent's own preview, and setting its colour. The back side has the rest; these wait for his go.
 - **A real Claude Code question can still read as not waiting from the screen when quoted text sits in its last rows** (t-12312,
   agent-249's read). The six blocked rules give way to "· esc to interrupt" or a whole prompt box (a rule, the `❯` row, a rule) in
   the bottom 12 non-empty rows, and a real question draws neither, but a dialog short enough to leave quoted text of either above it
