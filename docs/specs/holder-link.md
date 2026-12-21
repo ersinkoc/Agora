@@ -916,7 +916,7 @@ A confined agent on Windows survives its node's restart when the holder starts i
 card t-11636). Version 8 adds the two frames for that. Slice 2 added the frames, their encoding and the holder's refusals, without
 speaking the version. Slice 3 is the Windows holder's start, and from it every build speaks version 8: a node greets with 8 first, and a
 holder anywhere but Windows answers `StartKept` `NotHere`. The node's use of it (slices 4 and 5: the start, the take-up after a node restart, and the sweep of grants no kept job needs) is
-built and off: no node sends `StartKept` while `kept::KEPT_START` is false, until the real run of the card's step D.
+on since the card's step D (a real node restart on WHITE, 2026-12-21), wherever Windows confinement is on.
 
 ### Version negotiation
 Version 8 is version 7 plus the tags below. Nothing of 1 to 7 changes.

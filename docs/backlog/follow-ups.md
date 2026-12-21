@@ -251,11 +251,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **Left:** Windows. [ADR-0160 Amendment C](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) is Accepted (t-11636,
     2026-12-20): the node makes the token from the holder's own token, and the holder starts the agent and holds its pseudo-console and
     job. Step 0 passed on WHITE ([the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md#step-0-2026-12-20)).
-    The build goes behind `AGORA_WINDOWS_CONFINEMENT=1` until Windows confinement is switched on (ADR-0050). Built so far, none of it
-    called by a node's start yet: the platform part (slice 1), the link frames (2), the holder's start (3), the node's request
-    and check (4a), and the node's kept start with its records and hook grant (4b, behind a node switch `KEPT_START` that is off).
-    Left: the take-up (5), which must land before the switch flips, the docs and a real restart run (6).
-  - **What the kept start leaves to slice 5** (t-11636 slice 4b, 2026-12-21, agent-249's read):
+    The build goes behind `AGORA_WINDOWS_CONFINEMENT=1` until Windows confinement is switched on (ADR-0050). Built and on (the node
+    switch `KEPT_START` since step D, 2026-12-21): the platform part (slice 1), the link frames (2), the holder's start (3), the
+    node's request and check (4a), the node's kept start with its records and hook grant (4b), the take-up and the sweep (5), the docs.
+    Step D, a real node restart on WHITE ([the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md#step-d-2026-12-21)),
+    passed once its one finding was fixed: the node start took its kept agents up before it set its holder, so none was kept.
+  - **What the kept start leaves** (t-11636 slice 4b, 2026-12-21, agent-249's read, and step D):
+    - **Not run on a real node yet:** the hook grant for a process and job the holder made (step D's kind had no hooks), and a real
+      Claude Code under confinement (below).
     - The take-up of a kept agent's record (`confined_by: token`, the job's name) is built (slice 5b, behind the same switch): the
       SID read from its token, the endpoint made again for it, decision 5's check after the take-up, and its ledgers taken back once its
       job is over. A node start also takes back a ledger the live holder owns whose SID no process in its kept jobs holds (slice 5c,
@@ -266,7 +269,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     - **A tool that moved since its launch fails the take-up's check** (slice 5b, agent-249's condition 3): the node's look at the
       agent's profile resolves its program now (`launch_program`), so a tool that moved its own folder since (Claude Code moves its
       version folder on an update) gives grants the agent's ledger does not hold the same way, and the agent counts as unconfined.
-      Measure in step D.
+      Not measured in step D (its agent was `cmd`): owed, with a real Claude Code under confinement and the person's yes.
     - **A taken-up kept agent's Git launch file is not taken over** (slice 5b): the node's look names it only when it is this node's
       own launch file, so the check can match its grant, but `LaunchFile::take_over` is Unix only, so the file stays when the agent
       ends, as a held agent's does on Windows today.
@@ -762,6 +765,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   ADR-0118 Amendment D's resume and t-12337's moved-conversation tests have no Windows run. On WHITE only the reader side runs
   (`agora-node` lib `usage_files ledger::`, 77/0 on 2ff5b09d7); the supervisor and ledger side of a move has no platform code. A
   Windows tool stand-in would run the file there (agent-42, agent-249, 2026-12-21).
+- **WHITE's window station and desktop hold an entry no ledger names** (seen by t-11636 step D, 2026-12-21, before its first run): one
+  agent SID (`S-1-5-21-1459519640-…-1220787563`) with the confined start's rights on `WinSta0` (`0x20060`) and `Default` (`0x83`),
+  left by an earlier confined start whose ACL ledger is gone, so no node start takes it back. Its SID is random and no running token
+  holds it (ADR-0050 decision 5). Remove it by hand with the person's yes; why its ledger went first is not known.
 - **Holder link G2:** widen `holder_link_write_bound`'s window if it ever flakes (none seen).
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
 - **Performance budget missed on Windows 11** (ADR-0022, tracked, not relaxed): the node's first start after a boot, 2 760 ms against

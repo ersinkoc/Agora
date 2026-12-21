@@ -1736,7 +1736,9 @@ pub(super) fn ledger_state(word: &str) -> Option<agora_core::AgentState> {
 /// t-11636 slice 5b (ADR-0160 Amendment C decisions 4 and 5): a kept agent (`confined_by` [`agora_platform::CONFINED_BY_TOKEN`],
 /// Windows) whose SID was read before its take-up (`kept_sid`) keeps a confined level when [`kept_take_up`] passes; its terminal then
 /// holds its ledgers, taken back once its job is over (`KeptEnd::TakenUp`). Its endpoint admits that SID either way.
+#[allow(clippy::too_many_arguments)]
 fn take_up_confinement(
+    hub: &std::sync::Arc<crate::holder::HolderHub>,
     sup: &mut Supervisor,
     ledger: &crate::ledger::Ledger,
     cfg: &NodeConfig,
@@ -1770,7 +1772,7 @@ fn take_up_confinement(
                 holder,
                 job: entry.kept_job.clone(),
             };
-            if sup.take_up_kept(&id, end) {
+            if sup.take_up_kept(&id, end, hub) {
                 return true;
             }
         }
@@ -2051,7 +2053,7 @@ fn test_take_up_unconfined() -> bool {
 /// node has a holder of its own (`Supervisor::set_holder` comes after), so no kept start of its own can run meanwhile. A second caller
 /// needs agent-249's review of the sweep again (follow-ups).
 pub(super) fn take_up_held(
-    hub: &crate::holder::HolderHub,
+    hub: &std::sync::Arc<crate::holder::HolderHub>,
     sup: &mut Supervisor,
     ledger: &crate::ledger::Ledger,
     cfg: &NodeConfig,
@@ -2180,6 +2182,7 @@ pub(super) fn take_up_held(
         kept_unnamed |=
             entry.confined_by == agora_platform::CONFINED_BY_TOKEN && entry.kept_job.is_empty();
         if take_up_confinement(
+            hub,
             sup,
             ledger,
             cfg,
@@ -2701,8 +2704,8 @@ mod kept_take_up_tests {
         })
     }
 
-    /// The token is read only for the very process the ledger recorded, of a kept start's record, while the arm is on (the dormancy
-    /// with `KEPT_START` false included): otherwise no SID, and the take-up makes a fresh identity as before.
+    /// The token is read only for the very process the ledger recorded, of a kept start's record, while the arm is on: otherwise no
+    /// SID, and the take-up makes a fresh identity as before.
     #[test]
     fn a_kept_agents_token_is_read_only_for_its_recorded_process_and_only_while_the_arm_is_on() {
         let reads = Cell::new(0);
@@ -2718,7 +2721,7 @@ mod kept_take_up_tests {
         assert_eq!(reads.get(), 1);
         // Not the recorded process: its token is never read.
         assert_eq!(kept_sid_to_read(true, &kept, || false, read), None);
-        // The arm off (KEPT_START false: today), and records that are not a kept start's.
+        // The arm off (a system whose holder keeps no start), and records that are not a kept start's.
         assert_eq!(kept_sid_to_read(false, &kept, || true, read), None);
         let step = Entry {
             confined_by: agora_platform::CONFINED_BY.to_string(),
@@ -2738,8 +2741,8 @@ mod kept_take_up_tests {
         assert_eq!(reads.get(), 1, "no other token was read");
         // No SID found in it (the platform's `agent_of` found none): none, so a fresh identity.
         assert_eq!(kept_sid_to_read(true, &kept, || true, || None), None);
-        // Dormant today: the arm is off on every system while KEPT_START is false.
-        assert!(!kept_arm_on());
+        // The arm is on exactly where the holder keeps a start (Windows with its confinement on); off everywhere else.
+        assert_eq!(kept_arm_on(), agora_platform::holder_keeps_start());
     }
 
     /// t-11636 slice 5c (agent-249's Q3): a run in a kept job keeps its job's name while the arm is on, whether its record still has

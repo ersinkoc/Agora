@@ -2,15 +2,17 @@
 //! makes the agent's confinement and its token; the holder starts the agent suspended under that token and keeps it once the node
 //! checked it and granted its hook settings. It outlives the node, as a held agent does.
 //!
-//! Dormant: [`KEPT_START`] is false until slice 5 (the take-up of such an agent, agent-249's M3 of the 4b plan) is on main.
+//! On since t-11636 step D (a real node restart on WHITE, 2026-12-21), and only where the holder keeps a start: Windows with its
+//! confinement switched on (`AGORA_WINDOWS_CONFINEMENT=1`, [`agora_platform::holder_keeps_start`]). Everywhere else nothing changes.
 
 use super::lifecycle::HeldConfined;
 use super::*;
 use crate::kept::{KeptAgent, KeptEnd, KeptJobName};
 
-/// Off until slice 5 is on main and step D (a real run) checked it: slice 5b's take-up arm (`daemon::workers::take_up_held`) reads it
-/// too, so no token is read at a take-up while it is off. Pinned by `the_kept_start_is_off_until_its_take_up_is_built`.
-pub(super) const KEPT_START: bool = false;
+/// On since step D (a real run) checked the kept start and its take-up through a real node restart; slice 5b's take-up arm
+/// (`daemon::workers::take_up_held`) reads it too. A system whose holder keeps no start asks for none whatever it says
+/// (`kept_start_wanted`'s `system`). Pinned by `the_kept_start_is_on_only_where_the_holder_keeps_a_start`.
+pub(super) const KEPT_START: bool = true;
 
 /// [`KEPT_START`], for the take-up (`daemon::workers`): a node whose switch is off takes a kept agent up as before (unconfined, a fresh
 /// identity) and reads no token.
@@ -593,13 +595,20 @@ impl Supervisor {
         }
     }
 
-    /// A taken-up agent whose check passed: its terminal holds its kept end (`KeptEnd::TakenUp`), parked in this node's holder hub when
-    /// the terminal goes, so the tick takes its ledgers back once its job is over. Without a holder hub (none here) it is left as it is:
-    /// `false`, and the caller counts it unconfined.
-    pub(crate) fn take_up_kept(&mut self, id: &AgentId, end: KeptEnd) -> bool {
-        let Some(hub) = self.holder.as_ref().map(Arc::downgrade) else {
-            return false;
-        };
+    /// A taken-up agent whose check passed: its terminal holds its kept end (`KeptEnd::TakenUp`), parked in `hub` (the holder hub of
+    /// the take-up, this node's) when the terminal goes, so the tick takes its ledgers back once its job is over. `false` when the agent
+    /// or its terminal is gone; the caller then counts it unconfined.
+    ///
+    /// The hub is given, not read from [`Supervisor::set_holder`]'s: the node start takes up its held agents before it sets its holder
+    /// (`daemon::workers::take_up_held`, whose sweep relies on that order), so reading it there found none and every kept agent was
+    /// counted unconfined (t-11636 step D's real run on WHITE, 2026-12-21).
+    pub(crate) fn take_up_kept(
+        &mut self,
+        id: &AgentId,
+        end: KeptEnd,
+        hub: &Arc<HolderHub>,
+    ) -> bool {
+        let hub = Arc::downgrade(hub);
         let Some(e) = self.agents.get_mut(id) else {
             return false;
         };
@@ -691,17 +700,17 @@ mod tests {
         }
     }
 
-    /// agent-249's pin of the 4b B+C plan: the kept start stays off until its take-up (slice 5) is built, and a system whose holder
-    /// keeps no start never asks for one, whatever the switch says (S4).
+    /// agent-249's pin of the 4b B+C plan, turned at step D: the kept start is on, a switch that is off asks for none, and a system
+    /// whose holder keeps no start never asks for one, whatever the switch says (S4).
     #[test]
-    fn the_kept_start_is_off_until_its_take_up_is_built() {
-        // Read as a value (clippy refuses an assertion on a constant), so flipping the switch fails this test.
+    fn the_kept_start_is_on_only_where_the_holder_keeps_a_start() {
+        // Read as a value (clippy refuses an assertion on a constant), so turning the switch off again fails this test.
         assert!(
-            !std::hint::black_box(KEPT_START),
-            "slice 5 (the take-up, M3) must be on main first"
+            std::hint::black_box(KEPT_START),
+            "on since step D (t-11636, 2026-12-21)"
         );
         let w = Wanted {
-            kept_start: KEPT_START,
+            kept_start: false,
             ..all_yes()
         };
         assert_eq!(kept_start_wanted(w), Err(NotKept::Off));

@@ -1678,9 +1678,9 @@ impl Drop for ConfinementOn {
     }
 }
 
-/// M2.6 with Windows confinement on (ADR-0050 Amendment B). The holder runs an agent only while it is not confined (a confined agent is
-/// always the node's own), so a kept agent is unconfined. When a later node confines its kind and its process ends, the node starts it
-/// again confined, and that process must still reach its mesh endpoint. Before, the take-up made the endpoint again for no identity
+/// M2.6 with Windows confinement on (ADR-0050 Amendment B). An agent started while its kind is not confined is kept unconfined. When a
+/// later node confines its kind and its process ends, the node starts it again confined, which the holder keeps (ADR-0160 Amendment C,
+/// on since t-11636 step D), and that process must still reach its mesh endpoint. Before, the take-up made the endpoint again for no identity
 /// (owner only), the restart ran under a fresh identity the endpoint did not name, and the agent was off the mesh. Windows only:
 /// elsewhere a confined agent reaches its endpoint through its profile, not an identity.
 #[test]
@@ -1734,7 +1734,7 @@ fn a_kept_agent_started_again_confined_after_its_take_up_reaches_its_mesh_endpoi
     let _ = std::fs::remove_file(&result);
     wait_for("the kept agent to reach its endpoint again", reached);
 
-    // Its process ends; the node starts it again, confined, as its own.
+    // Its process ends; the node starts it again, confined, kept by the holder (a kept start).
     let _ = agora_platform::terminate_process(pid);
     let running = |node: &Node| {
         node.supervisor
@@ -1747,8 +1747,8 @@ fn a_kept_agent_started_again_confined_after_its_take_up_reaches_its_mesh_endpoi
     };
     wait_for("the restart", || running(&node).is_some_and(|p| p != pid));
     assert!(
-        !held(&node, &id),
-        "the restarted agent is confined, so the node runs it, not the holder"
+        held(&node, &id),
+        "the confined restart is a kept start: the holder keeps it"
     );
     let _ = std::fs::remove_file(&result);
     wait_for("the restarted agent's first try", || result.is_file());

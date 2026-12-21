@@ -630,9 +630,13 @@ writes to the user's registry and profile, which WHITE keeps out of probes.
 - ~~No confined process ran from a holder in the probe.~~ **Step 0 passed on 2026-12-20** (WHITE, with the person's yes for the
   window-station and desktop entries): a confined `cmd` started this way ran, wrote inside its write set and was refused outside it.
   Every check of decision 2 passed first. Details are in [the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md#step-0-2026-12-20).
-- **The holder was started by the probe's node**, not by an earlier node. A real holder's token is expected to open the same way.
-- **Not run yet:** the node's hook grant for a process and job the holder made, and `PROC_THREAD_ATTRIBUTE_JOB_LIST` together with the
-  pseudo-console attribute.
+- ~~The holder was started by the probe's node.~~ **Step D passed on 2026-12-21** (WHITE, with the person's yes): two real node
+  processes one after the other on one scratch home. The first node's holder kept a confined terminal agent (the job list together
+  with the pseudo-console) through the first node's end, and the second node, a new process, took it up still confined; its writes
+  inside its folder worked and outside were refused before and after, and its grants were taken back when it ended. The run found
+  that the take-up never kept the agent (the node start sets its holder after it takes its agents up); fixed in the same commit.
+  Details are in [the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md#step-d-2026-12-21).
+- **Not run yet:** the node's hook grant for a process and job the holder made (the run's kind had no hooks).
 
 ### Consequences
 

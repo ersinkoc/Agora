@@ -5,8 +5,9 @@
 //! ([`start_suspended`]); the node checks the suspended process through the process and job handles the holder gave it
 //! ([`check_kept_start`], decision 2) before the holder resumes it on `Keep`.
 //!
-//! Dormant: nothing calls this yet outside its tests. It is built behind `AGORA_WINDOWS_CONFINEMENT=1`, as the rest of Windows
-//! confinement is, and step 0's probe (2026-12-20) ran the same sequence on WHITE.
+//! The node's kept start and its take-up call this (on since t-11636 step D, 2026-12-21). It is built behind
+//! `AGORA_WINDOWS_CONFINEMENT=1`, as the rest of Windows confinement is; step 0's probe (2026-12-20) and step D's real node restart
+//! ran it on WHITE.
 #![allow(dead_code)]
 
 use std::ffi::c_void;

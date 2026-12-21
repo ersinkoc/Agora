@@ -97,3 +97,47 @@ same first run's Low label was refused (access denied) until the self-grant came
 - a holder started by an earlier node, not by the probe's node;
 - the node's hook grant for a process and job the holder made;
 - a node restart with the agent kept. That is the build's real run.
+
+## Step D (2026-12-21)
+
+The card's real run, on WHITE with the person's yes (t-11636). It is the build's real run of a node restart with a kept confined agent.
+
+**Method.** A harness started by `Win32_Process.Create` (outside any tool's job) ran two real node processes one after the other.
+- **Scratch only:** one home under `%TEMP%`, `LOCALAPPDATA` pointed into it (so the ACL ledgers are its own), binaries copied there,
+  `sandbox = worktree`, and `AGORA_WINDOWS_CONFINEMENT=1`. The kind was a `cmd` one-liner in a terminal: it writes inside its folder
+  and outside it, waits for a line, then writes both again. The machine's own node and its agents were not touched.
+- **Node 1:** `agora supervise node`, then `agora agent start`. Then `agora down` without `--agents`, as an update stops the node.
+- **Node 2:** a new `agora supervise node` on the same home. The harness typed a line through it, then stopped the agent, then
+  `agora down --agents`.
+- **Read from outside the node:** the agent's parent, token (restricted, integrity) and job, the window station's and desktop's
+  entries, and the ACL ledger folder, at every stage.
+- **A control** with the binary before the flip, and a backstop that ends whatever the run started, by recorded pid.
+
+**Results**, the flipped binary with the fix:
+
+| Stage | Seen |
+|---|---|
+| Node 1 runs | the agent is the holder's child; restricted, Low, in a job; its write inside works, outside is refused; one entry on `WinSta0` and on `Default`, one ACL ledger |
+| No node | node 1 and its supervisor are gone; the agent and the holder run on; the entries and the ledger stay |
+| Node 2 runs | the same agent process, taken up as confined (the check passed with the same SID); its second write inside works, outside is refused |
+| Agent stopped | the window station and desktop are back to their entries before the run, and the ledger is gone (node 2 took them back) |
+| All down | nothing of the run is left; the backstop ended nothing |
+
+**The control** (`KEPT_START` false): the agent is node 1's own child, confined the same way, and ends with node 1. Its grants are
+taken back then.
+
+**Found and fixed.** Before the fix, node 2 took the agent up as unconfined ("its confinement does not check out"), though every check
+passed: the take-up kept the agent only through the supervisor's holder, and a node start takes its held agents up before it sets that
+holder (the order the sweep's soundness relies on). The take-up now keeps it with the hub it takes up from. The agent ran on confined
+by its token either way; it was the node that called it unconfined, and its grants then waited for the next node start, which took them
+back (seen).
+
+**What changes for `agora down`.** A confined agent the holder keeps outlives a plain `agora down` with its permissions, as any kept
+agent does. Ended by `agora down --agents`, its permissions are taken back at the next node start (decision 4: the holder's end is the
+job's end), not by the stop as for a confined agent the node runs itself (`front_door`'s test, turned with the switch).
+
+**Seen on the way.** `WinSta0` and `Default` already held an entry for a SID no ledger names, before the first run (follow-ups).
+
+**Still not proved** (Amendment C, "Not proved yet"):
+- the node's hook grant for a process and job the holder made (the run's kind had no hooks);
+- a real Claude Code under confinement, and a tool that moved its folder since its launch (follow-ups).

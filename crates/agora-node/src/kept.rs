@@ -1,7 +1,7 @@
 //! ADR-0160 Amendments C and D (t-11636 slice 4b B+C): what the node keeps of a confined terminal agent its holder started under the
 //! node's token and keeps (Windows): the kept job's name, and the grants it takes back once that job is over.
 //!
-//! Dormant: nothing makes one while `supervisor::kept::KEPT_START` is false.
+//! Made only where the holder keeps a start (Windows with its confinement on, `agora_platform::holder_keeps_start`).
 
 use std::io;
 use std::sync::{Mutex, Weak};

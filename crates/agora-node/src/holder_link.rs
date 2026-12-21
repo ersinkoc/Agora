@@ -2296,7 +2296,7 @@ impl Client {
     ///   `Malformed` too: the verified copies are closed and the start is ended with `Stop` before the link closes. One whose job name
     ///   is not a kept job's does not decode (`Malformed` before any value is read, so nothing is closed).
     ///
-    /// Called by the kept start (slice 4b, dormant: it records the start and grants the hook settings; slice 5 takes it up).
+    /// Called by the kept start (slice 4b: it records the start and grants the hook settings; slice 5 takes it up after a restart).
     pub fn start_kept(
         &mut self,
         request: &StartRequest,

@@ -1258,11 +1258,12 @@ fn agora_down_stops_the_node_cleanly_and_its_kept_agent_loses_nothing() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// ADR-0050 with ADR-0104 O2 (t-557): a plain `agora down` keeps the agent the holder runs and ends the one the node confined itself,
-/// and that agent's permissions on its folder are taken back by the stop, before any node starts again (the next start's recovery took
-/// them back before 745656bb). Windows only: confinement there labels the folder and adds the agent's own SID to it.
+/// ADR-0050 with ADR-0104 O2 (t-557), and ADR-0160 Amendment C since t-11636 step D: a plain `agora down` keeps both agents, the
+/// unconfined one and the confined one, which the holder now keeps too; the confined agent keeps its permissions on its folder while it
+/// runs. Once the holder ended it (`agora down --agents`), the next node's start takes them back (decision 4: the holder's end is the
+/// job's end). Windows only: confinement there labels the folder and adds the agent's own SID to it.
 #[test]
-fn agora_down_keeps_the_held_agent_and_takes_back_a_confined_agents_permissions() {
+fn agora_down_keeps_a_kept_confined_agent_and_the_next_start_takes_back_its_permissions() {
     if !agora_platform::HOLDER_BUILT || !agora_platform::NARROW_GIT_WRITES {
         return;
     }
@@ -1332,28 +1333,47 @@ fn agora_down_keeps_the_held_agent_and_takes_back_a_confined_agents_permissions(
         },
     );
     wait_for(
-        "the holder to keep one agent",
+        "the holder to keep both agents",
         Duration::from_secs(30),
         || {
             std::fs::read_to_string(home.join("run/hold.pid"))
-                .is_ok_and(|t| t.trim_end().ends_with(" 1"))
+                .is_ok_and(|t| t.trim_end().ends_with(" 2"))
         },
     );
 
     let (code, out, err) = run(&home, &["down"]);
     assert_eq!(code, 0, "{out}{err}");
-    assert!(out.contains("1 agent keeps running"), "{out}");
+    assert!(out.contains("2 agents keep running"), "{out}");
     assert!(!home.join("run/node.lock").exists());
-    // No node runs now: what is left on the folder is what the stop left.
+    // No node runs now: the kept confined agent runs on with its permissions.
     let acl = folder_acl();
     assert!(
-        !acl.contains("Mandatory Label") && !acl.contains("S-1-5-21-"),
-        "the stop left the confined agent's permissions: {acl}"
+        acl.contains("Mandatory Label") && acl.contains("S-1-5-21-"),
+        "the kept confined agent lost its permissions with the node: {acl}"
     );
     assert!(
         std::fs::read_to_string(home.join("run/hold.pid"))
-            .is_ok_and(|t| t.trim_end().ends_with(" 1")),
-        "the held agent did not survive the stop"
+            .is_ok_and(|t| t.trim_end().ends_with(" 2")),
+        "the agents did not survive the stop"
+    );
+    // The holder ends them; the next node's start takes the permissions back.
+    let (code, out, err) = run(&home, &["down", "--agents"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let out = agora(&home, &[])
+        .env("AGORA_WINDOWS_CONFINEMENT", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}{}", logs(&home));
+    wait_for("the node again", Duration::from_secs(30), || {
+        run(&home, &["agent", "list"]).0 == 0
+    });
+    wait_for(
+        "the next start to take the permissions back",
+        Duration::from_secs(30),
+        || {
+            let acl = folder_acl();
+            !acl.contains("Mandatory Label") && !acl.contains("S-1-5-21-")
+        },
     );
     drop(_down);
     let _ = std::fs::remove_dir_all(home);

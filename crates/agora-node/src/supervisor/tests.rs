@@ -2708,6 +2708,43 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-11636 step D (WHITE, 2026-12-21): a node start takes up its held agents before it sets its own holder, so a kept agent whose
+    /// check passed is kept with the take-up's hub, not the supervisor's: this rig's supervisor has none, as at that point.
+    #[test]
+    fn a_kept_agent_is_taken_up_with_the_take_ups_hub_before_the_node_has_a_holder() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("kept-take-up-hub");
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let id = sup
+            .start(&req(&repo, &root, "shell", "s"), Instant::now())
+            .unwrap();
+        let hub = std::sync::Arc::new(crate::holder::HolderHub::new(crate::holder::HolderSetup {
+            home: root.clone(),
+            exe: root.clone(),
+        }));
+        let job =
+            crate::kept::KeptJobName::new("Local\\agora-keep-0123456789abcdef0123456789abcdef")
+                .unwrap();
+        let end = crate::kept::KeptEnd::TakenUp {
+            ledgers: vec![root.join("ledger.acl")],
+            holder: (7, 8),
+            job: job.clone(),
+        };
+        assert!(sup.take_up_kept(&id, end, &hub), "kept with the given hub");
+        let v = sup.list().into_iter().find(|v| v.id == id).unwrap();
+        assert_eq!(v.kept_job.as_ref(), Some(&job));
+        assert!(v.unconfined_kept_job.is_none());
+        let _ = sup.stop(&id);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn req(repo: &std::path::Path, root: &std::path::Path, kind: &str, name: &str) -> StartRequest {
         StartRequest {
             kind: kind.into(),
