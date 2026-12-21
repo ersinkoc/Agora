@@ -213,9 +213,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   settle the report using the person's recorded decision on that exact work report. Keep the person's identity on the decision and
   preserve the separate decision for an agent-created review card.
 
-- **F2691's Windows variant needs a Windows run** (t-6472, 2026-12-12): std's `Instant` on Windows cannot go back past the machine's
-  start, so a resume older than the uptime could not be placed. The fix counts it as now; prove on WHITE that a reboot within the hour
-  after resumes keeps the bounds.
 - **A confined agent still ends at a node's restart or update on Windows, and a confined adapter on macOS** (t-6439 F2662,
   2026-12-12). The proof is in [the review](../reviews/2026-12-12-evidence-audit-restart-from-window.md), and the window says which
   agents stop (agent-216). On Linux every confined agent, and on macOS a confined terminal agent, now keeps running by default
