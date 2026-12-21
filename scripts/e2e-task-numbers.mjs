@@ -101,7 +101,10 @@ try {
   await page.keyboard.press('Enter');
   check(await details.waitFor().then(() => true, () => false) && (await details.innerText()).includes(notes.title),
     'choosing it opens Board with that task\'s details');
-  check(await page.locator(`nav.shell-bar [aria-current="page"]`).first().innerText().then(s => s.startsWith('Projects'), () => false), 'on the Board place');
+  // The default icon bar hides the name. Wait for the current button's label, which can include a count.
+  const onProjects = () => page.locator('nav.shell-bar button[aria-current="page"][aria-label^="Projects"]')
+    .waitFor({ timeout: 5000 }).then(() => true, () => false);
+  check(await onProjects(), 'on the Board place');
   if (shots) await page.screenshot({ path: join(shots, 'task-numbers-e2e-details.png') });
   await checkA11y(page, { include: '[data-board-task-dialog]', label: "a task's details", themes: ['dark', 'light'] });
   await page.keyboard.press('Escape');
@@ -123,7 +126,7 @@ try {
   await ref.first().click().catch(() => {});
   check(await details.waitFor().then(() => true, () => false) && (await details.innerText()).includes(notes.title),
     'the link opens the task\'s details');
-  check(await page.locator('nav.shell-bar [aria-current="page"]').first().innerText().then(s => s.startsWith('Projects'), () => false), 'on the Board place');
+  check(await onProjects(), 'on the Board place');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {
   check(false, e.message.split('\n')[0]);
