@@ -650,10 +650,19 @@ span.machine-jobs__agent { cursor: default; }
   :root:not([data-layout='flat']) .shell-end .inspector__panel { margin-block: var(--space-3); margin-inline: 0 var(--space-3); border-radius: var(--radius-m); }
 }
 :root:not([data-layout='flat']) .shell-end .inspector__tabs { border-bottom-color: var(--edge); }
-/* A pane's view switch (N3a made its track a round pill with no line): the chosen view is a raised step of the track, its ring gone with
-   the frame's lines; a flat window keeps the ring. */
+/* A pane's view switch (N3a made its track a round pill with no line; N2e-5, ADR-0024 Amendment D move 5, the mockup's pill): the chosen
+   view sinks into the canvas tone with its word in the text colour at 650, and its ring is the edge, so it is gone with the frame's lines
+   and comes back with more contrast and forced colours. The head's buttons are 2rem high beside it; the compact bar keeps 1.5rem, and a
+   flat window keeps today's ring and size. */
+:root:not([data-layout='flat']) .shell-main .pane-head:not(.pane-head--bar) .pane-head__btn { height: 2rem; }
 :root:not([data-layout='flat']) .shell-main .pane-views:not([data-sliding]) .pane-head__btn[aria-pressed='true'],
-:root:not([data-layout='flat']) .pane-views__ghost { background: var(--surface-2); box-shadow: none; }
+:root:not([data-layout='flat']) .pane-views__ghost { background: var(--surface-0); box-shadow: 0 0 0 var(--line-width, 1px) var(--edge); }
+:root:not([data-layout='flat']) .shell-main .pane-views .pane-head__btn[aria-pressed='true'] { color: var(--text); font-weight: 650; }
+/* Forced colours drop the box-shadow ring and force the tones to Canvas, which left the chosen view only its weight: there it is outlined
+   in Highlight (the button at rest, the ghost while it slides), in every look. */
+@media (forced-colors: active) {
+  .pane-views:not([data-sliding]) .pane-head__btn[aria-pressed='true'], .pane-views__ghost { outline: var(--line-width, 1px) solid Highlight; outline-offset: -1px; }
+}
 
 /* The current place is the brand's tile (ADR-0024 Amendment D decision 2, slice N2b): the gradient, with the brand's ink on it, and the
    selection slide's ghost the same; a flat window keeps the accent tint above. Its count keeps its own pill. */
