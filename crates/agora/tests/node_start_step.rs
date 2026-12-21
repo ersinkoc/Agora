@@ -166,6 +166,60 @@ fn a_node_whose_program_was_replaced_still_starts_confined_agents() {
     drop(node);
 }
 
+/// t-12328 (ADR-0047 Amendment B): an agent the node starts through the step under `worktree-offline` gets the socket filter too: the
+/// step rebuilds the ruleset from the plan's parts, and the filter must travel with them. The agent reports its seccomp mode and
+/// whether it could send UDP to this machine.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs the confining start step (agora_platform::START_STEP_SUPPORTED, Linux only)"
+)]
+fn an_offline_agent_started_through_the_step_makes_no_udp_socket() {
+    if !agora_platform::START_STEP_SUPPORTED
+        || !agora_platform::sandbox_supported()
+        || !agora_platform::offline_supported()
+    {
+        eprintln!("skipped: no start step, or no offline confinement on this machine");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("agora-nso-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (home, repo) = (dir.join("node"), dir.join("demo"));
+    for d in [&home.join("manifests"), &home.join("data"), &repo] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    std::fs::write(
+        home.join("manifests/probe.toml"),
+        "kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"/bin/bash\", \"-c\", \"{ grep Seccomp: /proc/$$/status | tr -d '\\\\t '; (echo x > /dev/udp/127.0.0.1/9) 2>/dev/null && echo udp-open || echo udp-closed; } >> probe.log\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("data/policy"),
+        "sandbox.kind.probe = worktree-offline\nsandbox.hold = off\n",
+    )
+    .unwrap();
+    let node = NodeProc(
+        Command::new(AGORA)
+            .args(["node", "run", "--project"])
+            .arg(&repo)
+            .env("AGORA_HOME", &home)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start node"),
+        dir.clone(),
+    );
+    node_answers(&home);
+    let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
+    assert_eq!(code, 0, "{said}");
+    let got = lines(&repo.join("probe.log"), 2);
+    assert_eq!(got, ["Seccomp:2", "udp-closed"]);
+    drop(node);
+}
+
 /// The pids of this process's children whose program is `exe`.
 fn children_running(parent: u32, exe: &Path) -> Vec<u32> {
     let mut found = Vec::new();

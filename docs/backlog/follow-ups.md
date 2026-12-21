@@ -137,10 +137,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   that id before any report is still refused (`session`). One refused stand, since state reports come with every turn. If a capture
   ever shows a run whose first contact after a take-up is a stand and that then never reports, add the same `forked` case to
   `stand_facts`, bound to the same launch and with the same token check.
-- **Linux `worktree-offline` refuses TCP only** (t-10728, 2026-12-18). Landlock has no right for UDP, raw sockets or pathname unix
-  sockets, so DNS, QUIC and any UDP still leave a confined agent, and a docker socket or SSH agent it finds reopens the network;
-  localhost TCP is refused with the rest (rules name ports, not addresses), unlike macOS. A full block would be an empty network
-  namespace in namespace mode (ADR-0151), with a unix socket kept for a local model. Not built: no decision yet. The window's label
+- **Linux `worktree-offline` still reaches unix sockets and takes inbound TCP** (t-10728, t-12328). TCP connections are refused
+  by Landlock, and every other IP socket plus io_uring by the seccomp filter of ADR-0047 Amendment B. Still open:
+  - Pathname unix sockets stay as reachable as under `worktree`, so a docker socket, the user's D-Bus, an SSH agent or a local name
+    service (systemd-resolved's varlink, avahi: a lookup through one carries a name out) can reopen the network. No kernel right
+    exists for them (measured up to Landlock ABI 8).
+  - So do abstract unix sockets below ABI 6.
+  - A TCP socket that calls `listen` without `bind` is bound to a free port without Landlock's check, and a process outside connects
+    to it (measured on Linux 7.0).
+  A full block would be an empty network namespace in
+  namespace mode (ADR-0151), with a unix socket kept for a local model. Not built: no decision yet. The window's label
   "Confined to its folder, no network" (`agent-confined-offline`) claims more than Linux does (agent-249's review S1): the machine's
   offline mode (`OfflineConfinement`) is not in its snapshot, so the label cannot say which machine it is; carrying it needs a schema
   field (asked of the leader with t-10724's NodeSnapshot fields).

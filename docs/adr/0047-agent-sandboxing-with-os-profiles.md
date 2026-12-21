@@ -30,8 +30,10 @@ Agents are data, not code (AGENTS.md), so any confinement must apply to a manife
    node's unix sockets and nothing else; manifest-named hosts are not expressible there. Linux and Windows refuse the level until they
    have network rules.
    *Implementation note (Linux, t-10728, 2026-12-18; decision t-6791):* on Landlock ABI 4 or newer (Linux 6.7) the level refuses every
-   TCP connection and listening port, this machine's included (Landlock's network rules name ports, not addresses); UDP has no Landlock
-   right and stays open, and pathname unix sockets stay as under `worktree` (ADR-0083). A kernel below ABI 4 still refuses the level.
+   TCP connection and every port bound with `bind` (a socket that listens without `bind` still gets a port, Amendment B), this
+   machine's included (Landlock's network rules name ports, not addresses); UDP has no Landlock right and stays open, and pathname
+   unix sockets stay as under `worktree` (ADR-0083). A kernel below ABI 4 still refuses the level.
+   Amendment B (below, t-12328) closes UDP and every other IP socket with a seccomp filter.
    `agora doctor` names which one a machine has. Windows still refuses it. *Maintainer's decision (t-6791):* manifest-named hosts are
    dropped from the plan: no system here can express them, so decision 4's network part is not built.
 2. **The operating system's own mechanism, no container runtime:** Linux Landlock (kernel 5.13 or newer, applied between fork and
@@ -86,6 +88,54 @@ folder) and reads the rest (`config`, `hooks`, `info/`), as ADR-0050 does on Win
 ran in the main checkout, outside the sandbox (threat model T8b). Landlock cannot grant one new file in a folder without the folder's tree,
 so git's `packed-refs.lock` cannot be made and a confined agent on Linux cannot delete a branch or tag; writes to the shared config
 (`git push -u`, `git config`) are refused there as on macOS. No owner setting brings the old grant back.
+
+## Amendment B: Linux `worktree-offline` refuses every IP socket but TCP (Accepted, 2026-12-21, t-12328)
+
+Status: Accepted. The maintainer, 2026-12-21 ~18:35: "ADR-0047 ek b için ben evet dedim" ("I said yes to ADR-0047 Amendment B"),
+on the before → now below.
+
+**Context.** Landlock refuses only TCP connections and ports. That holds up to ABI 8, measured on gmktec with Linux 7.0: the kernel
+has no network right but those two and no right for pathname sockets. So under `worktree-offline` an agent still sends UDP (DNS, QUIC
+and anything else), ICMP "ping" sockets (most distributions let every group make them) and, where its program can, SCTP or vsock
+traffic.
+
+**Decision.** On Linux the level also installs a seccomp filter. It is built by the node before the fork and installed in
+the child after `NO_NEW_PRIVS`, before Landlock. Every refusal is `EACCES`, the answer Landlock gives a TCP connection. The filter:
+- refuses `socket` and `socketpair` of every family but unix, netlink, IPv4 and IPv6;
+- of IPv4 and IPv6, allows only a TCP stream (type `SOCK_STREAM`, protocol 0 or TCP), which Landlock then refuses every connection and
+  port bound with `bind`: so UDP, ICMP, raw, SCTP and multipath TCP are refused;
+- refuses `io_uring_setup`, because an io_uring makes sockets a filter never sees;
+- ends the process (`SECCOMP_RET_KILL_PROCESS`) on any call of another architecture (a 32-bit program) or, on x86_64, an x32 call
+  (any number with that bit set, `syscall(-1)` included), rather than refusing it: a refused `exit_group` could leave such a program
+  spinning.
+
+It is fail-closed like the rest of the level. A machine whose kernel takes no seccomp filter, or whose architecture the filter is not
+written for (anything but x86_64 and aarch64), refuses `worktree-offline` (`agent.sandbox_unavailable`), and `agora doctor` says so.
+
+**What stays open.** Recorded in T8 and `agora doctor`:
+- pathname unix sockets: a docker socket, the user's D-Bus, an SSH agent. The variable scrub of ADR-0083 is the only layer.
+- a local name service behind such a socket (systemd-resolved's varlink or D-Bus, avahi). The agent's own DNS queries are refused,
+  but a lookup through one still works and carries a name out. Measured on gmktec: `varlinkctl` to
+  `/run/systemd/resolve/io.systemd.Resolve` resolves under Landlock. Its `nsswitch.conf` uses `dns`, so glibc's own lookups fail
+  offline. A system whose `nsswitch.conf` names `resolve` keeps glibc lookups working.
+- a TCP socket that calls `listen` without `bind`. The kernel binds it to a free port without the hook Landlock checks, so a process
+  outside the domain can connect to it (measured on Linux 7.0, Landlock ABI 8). A filter cannot tell that socket from a unix one at
+  `listen`.
+- abstract unix sockets below Landlock ABI 6;
+- netlink (this machine's addresses and routes; it reaches no other machine);
+- descriptors a process already holds or receives (`SCM_RIGHTS`, `pidfd_getfd` within its domain).
+
+TCP Fast Open needs nothing more: Landlock refuses `sendto(MSG_FASTOPEN)` and `TCP_FASTOPEN_CONNECT` as it refuses `connect`
+(measured on Linux 7.0).
+
+**What changes for a person (before → now).**
+- UDP (so the agent's own DNS queries), ICMP ping, io_uring and other IP protocols: they worked under `worktree-offline` before;
+  they are refused now.
+- A 32-bit program: it ran before; it is now ended at its first call.
+- A Linux machine without seccomp filters: it ran the level TCP-only before; it now refuses the level.
+
+**Alternative kept.** An empty network namespace in namespace mode (ADR-0151) would close all of the IP side in one step, but only
+where unprivileged user namespaces are allowed. The filter works everywhere Landlock does.
 
 ## Status of the build (2026-12-13, t-6777)
 

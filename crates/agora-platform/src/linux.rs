@@ -289,15 +289,138 @@ pub(crate) fn scopes_abstract_sockets() -> bool {
     abi_version() >= ABI_SCOPES
 }
 
-/// t-10728: true when the kernel can refuse a confined process every TCP connection and listening port (Landlock ABI 4, Linux 6.7),
-/// which `worktree-offline` asks for. UDP and other protocols have no Landlock right, so they stay open.
-pub(crate) fn refuses_tcp() -> bool {
-    abi_version() >= ABI_NET
+/// t-10728, t-12328: true when this machine can keep a confined process off the network as `worktree-offline` asks: Landlock refuses
+/// every TCP connection and every port the process binds with `bind` (ABI 4, Linux 6.7; a socket that listens without `bind` still gets a port),
+/// and a seccomp filter of this build's architecture refuses every other network socket ([`offline_filter`]), with the two answers
+/// it gives available. Unix and netlink sockets stay.
+pub(crate) fn refuses_network() -> bool {
+    abi_version() >= ABI_NET && offline_filter().is_some() && seccomp_answers()
 }
 
-/// A ruleset made before the fork, so the child only has to apply it (two async-signal-safe calls).
+/// Whether the kernel takes a seccomp filter that ends a process or refuses a call (`SECCOMP_GET_ACTION_AVAIL`, Linux 4.14). A kernel
+/// without seccomp filters, or a process an outer filter keeps from asking, answers no: `worktree-offline` is then refused.
+fn seccomp_answers() -> bool {
+    [libc::SECCOMP_RET_KILL_PROCESS, libc::SECCOMP_RET_ERRNO]
+        .iter()
+        .all(|action| {
+            // SAFETY: the action is read through a valid pointer to a u32 for the call; nothing is installed.
+            unsafe {
+                libc::syscall(
+                    libc::SYS_seccomp,
+                    libc::SECCOMP_GET_ACTION_AVAIL as libc::c_ulong,
+                    0 as libc::c_ulong,
+                    action as *const u32,
+                ) == 0
+            }
+        })
+}
+
+/// t-12328: the audit architecture of the programs this build runs, which a seccomp filter must check before it reads a syscall
+/// number (another architecture's numbers mean other calls).
+#[cfg(target_arch = "x86_64")]
+const AUDIT_ARCH_NATIVE: u32 = 0xC000_003E;
+#[cfg(target_arch = "aarch64")]
+const AUDIT_ARCH_NATIVE: u32 = 0xC000_00B7;
+
+/// t-12328 (ADR-0047 `worktree-offline`): Landlock refuses TCP only (ABI 4; up to ABI 8 it has no right for any other socket), so an
+/// offline start also gets this seccomp program. It refuses, with `EACCES` as Landlock does (TCP Fast Open included: measured on
+/// Linux 7.0, Landlock refuses `sendto(MSG_FASTOPEN)` and `TCP_FASTOPEN_CONNECT` as it refuses `connect`):
+/// - (ending the process instead, `SECCOMP_RET_KILL_PROCESS`) every call of another architecture (a 32-bit program, whose socket
+///   calls have other numbers), and on x86_64 every x32 call;
+/// - `io_uring_setup`, as an io_uring makes sockets (`IORING_OP_SOCKET`) that the filter never sees;
+/// - `socket` and `socketpair` of any family but unix, netlink, IPv4 and IPv6, and an IPv4 or IPv6 one that is not a TCP stream
+///   (UDP, ICMP, raw, SCTP, multipath TCP): what stays is a TCP socket, which Landlock refuses every connection and every port bound with `bind`, unix
+///   sockets (the agent's own mesh socket, a local model's) and netlink (this machine's addresses and routes).
+///
+/// Every other call is allowed. `None` on an architecture this filter is not written for: the start is then refused.
+fn offline_filter() -> Option<Vec<libc::sock_filter>> {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    {
+        // `struct seccomp_data`: nr (u32) at 0, arch (u32) at 4, ip (u64) at 8, args (u64 each) from 16. Both architectures are
+        // little-endian, so an argument's low 32 bits (an int: family, type, protocol) are at its own offset.
+        const NR: u32 = 0;
+        const ARCH: u32 = 4;
+        const fn arg(i: u32) -> u32 {
+            16 + 8 * i
+        }
+        fn op(code: u32, k: u32, jt: u8, jf: u8) -> libc::sock_filter {
+            libc::sock_filter {
+                // Every BPF opcode fits in 16 bits.
+                code: code as u16,
+                jt,
+                jf,
+                k,
+            }
+        }
+        let load = |at: u32| op(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, at, 0, 0);
+        let is =
+            |k: u32, jt: u8, jf: u8| op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, k, jt, jf);
+        let allow = op(libc::BPF_RET | libc::BPF_K, libc::SECCOMP_RET_ALLOW, 0, 0);
+        let deny = op(
+            libc::BPF_RET | libc::BPF_K,
+            libc::SECCOMP_RET_ERRNO | (libc::EACCES as u32 & libc::SECCOMP_RET_DATA),
+            0,
+            0,
+        );
+        // agent-249: a refused `exit_group` could leave a program spinning, so another architecture's calls end the process.
+        let kill = op(
+            libc::BPF_RET | libc::BPF_K,
+            libc::SECCOMP_RET_KILL_PROCESS,
+            0,
+            0,
+        );
+        let mut p = vec![load(ARCH), is(AUDIT_ARCH_NATIVE, 1, 0), kill, load(NR)];
+        #[cfg(target_arch = "x86_64")]
+        {
+            // `__X32_SYSCALL_BIT`: an x32 call carries the same architecture with this bit set in its number.
+            p.push(op(
+                libc::BPF_JMP | libc::BPF_JGE | libc::BPF_K,
+                0x4000_0000,
+                0,
+                1,
+            ));
+            p.push(kill);
+        }
+        p.extend([
+            is(libc::SYS_io_uring_setup as u32, 0, 1),
+            deny,
+            is(libc::SYS_socket as u32, 2, 0),
+            is(libc::SYS_socketpair as u32, 1, 0),
+            allow,
+            // The family.
+            load(arg(0)),
+            is(libc::AF_UNIX as u32, 0, 1),
+            allow,
+            is(libc::AF_NETLINK as u32, 0, 1),
+            allow,
+            is(libc::AF_INET as u32, 2, 0),
+            is(libc::AF_INET6 as u32, 1, 0),
+            deny,
+            // The type, without SOCK_NONBLOCK and SOCK_CLOEXEC (`SOCK_TYPE_MASK`).
+            load(arg(1)),
+            op(libc::BPF_ALU | libc::BPF_AND | libc::BPF_K, 0xf, 0, 0),
+            is(libc::SOCK_STREAM as u32, 1, 0),
+            deny,
+            // The protocol: the stream's default (TCP) or TCP by name.
+            load(arg(2)),
+            is(0, 1, 0),
+            is(libc::IPPROTO_TCP as u32, 0, 1),
+            allow,
+            deny,
+        ]);
+        Some(p)
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        None
+    }
+}
+
+/// A ruleset made before the fork, so the child only has to apply it (async-signal-safe calls only).
 pub(crate) struct Ruleset {
     fd: std::os::fd::OwnedFd,
+    /// t-12328: under `worktree-offline`, the seccomp program that refuses every network socket but a TCP one ([`offline_filter`]).
+    filter: Option<Vec<libc::sock_filter>>,
     pub(crate) git_config: Option<PathBuf>,
     /// The file rights this ruleset handles (a rule may grant only these).
     handled: u64,
@@ -335,6 +458,17 @@ pub(crate) fn ruleset(
             "this kernel cannot refuse network connections (Landlock ABI 4)",
         ));
     }
+    // t-12328: and no other network socket, which Landlock has no right for; never an offline start that only refuses TCP.
+    let filter = match offline_filter() {
+        Some(filter) if sb.offline && seccomp_answers() => Some(filter),
+        _ if sb.offline => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this machine cannot refuse network sockets other than TCP (seccomp)",
+            ))
+        }
+        _ => None,
+    };
     let scope = sb.confine_sockets && abi >= ABI_SCOPES;
     let attr = RulesetAttr {
         handled_access_fs: all,
@@ -463,6 +597,7 @@ pub(crate) fn ruleset(
     }
     Ok(Ruleset {
         fd: set,
+        filter,
         git_config: granted_git_config,
         handled: all,
     })
@@ -718,21 +853,47 @@ pub(crate) fn open_held_dir(path: &std::path::Path) -> io::Result<std::fs::File>
         .open(path)
 }
 
+/// t-12328: the bit of the handled rights a start step's plan carries (ADR-0160) that says the ruleset is an offline one, so the step
+/// installs [`offline_filter`] too. Landlock's file rights end far below it (bit 15 at ABI 8), and the plan is private to one binary
+/// and the step it starts, so an existing plan's bytes are unchanged.
+const OFFLINE_PART: u64 = 1 << 63;
+
 impl Ruleset {
-    /// ADR-0160: a ruleset made in the node, as the start step receives it: its descriptor and the rights it handles. The generated
-    /// Git file travels in the agent's environment, not here.
-    pub(crate) fn from_parts(fd: std::os::fd::OwnedFd, handled: u64) -> Self {
-        Self {
+    /// ADR-0160: a ruleset made in the node, as the start step receives it: its descriptor and the rights it handles, with
+    /// [`OFFLINE_PART`] when it is an offline one. The generated Git file travels in the agent's environment, not here.
+    pub(crate) fn from_parts(fd: std::os::fd::OwnedFd, handled: u64) -> io::Result<Self> {
+        let filter = if handled & OFFLINE_PART != 0 {
+            // The node checked the same before it sent the plan; a step that cannot filter refuses rather than start online.
+            Some(
+                offline_filter()
+                    .filter(|_| seccomp_answers())
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            "this machine cannot refuse network sockets other than TCP (seccomp)",
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
             fd,
+            filter,
             git_config: None,
-            handled,
-        }
+            handled: handled & !OFFLINE_PART,
+        })
     }
 
     /// The descriptor and the handled rights, as [`Self::from_parts`] takes them back.
     pub(crate) fn parts(&self) -> (std::os::fd::BorrowedFd<'_>, u64) {
         use std::os::fd::AsFd;
-        (self.fd.as_fd(), self.handled)
+        let offline = if self.filter.is_some() {
+            OFFLINE_PART
+        } else {
+            0
+        };
+        (self.fd.as_fd(), self.handled | offline)
     }
 
     /// G014: lets the confined process read and write one terminal, `fd` (its own, the program side of the PTY it starts on), by that
@@ -806,10 +967,28 @@ impl Ruleset {
     /// Confines the calling process for good. Only async-signal-safe calls, so it may run between fork and exec.
     pub(crate) fn enforce(&self) -> io::Result<()> {
         use std::os::fd::AsRawFd;
-        // SAFETY: plain prctl and the restrict call on a descriptor this value owns.
+        // SAFETY: plain prctl calls and the restrict call on a descriptor this value owns. The seccomp program points into a vector
+        // this value owns and keeps unchanged for the call; the kernel copies it before the call returns.
         unsafe {
             if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
                 return Err(io::Error::last_os_error());
+            }
+            if let Some(filter) = &self.filter {
+                let prog = libc::sock_fprog {
+                    // At most a few dozen instructions (`offline_filter`), far below u16::MAX.
+                    len: filter.len() as libc::c_ushort,
+                    filter: filter.as_ptr().cast_mut(),
+                };
+                if libc::prctl(
+                    libc::PR_SET_SECCOMP,
+                    libc::SECCOMP_MODE_FILTER as libc::c_ulong,
+                    &prog as *const libc::sock_fprog as libc::c_ulong,
+                    0 as libc::c_ulong,
+                    0 as libc::c_ulong,
+                ) != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
             }
             if libc::syscall(
                 SYS_LANDLOCK_RESTRICT_SELF,
@@ -9470,11 +9649,12 @@ mod offline_tests {
     }
 
     /// t-10728 (ADR-0047 `worktree-offline`): on Landlock ABI 4 or newer a confined process connects to no TCP port, this machine's
-    /// included (the kernel's rules name ports, not addresses), and listens on none; without `offline` the same process connects.
-    /// UDP has no Landlock right and stays open, as the doctor and the docs say. Skipped below ABI 4, where the level is refused.
+    /// included (the kernel's rules name ports, not addresses), and binds none; without `offline` the same process connects. A socket
+    /// that listens without `bind` is given a port without Landlock's check (measured on Linux 7.0): the residual T8 names.
+    /// Other sockets are refused by a seccomp filter (below). Skipped below ABI 4, where the level is refused.
     #[test]
-    fn an_offline_process_connects_to_and_listens_on_no_tcp_port_and_keeps_udp() {
-        if !super::refuses_tcp() {
+    fn an_offline_process_connects_to_and_binds_no_tcp_port() {
+        if !super::refuses_network() {
             eprintln!("skipped: this kernel has no Landlock network rights (ABI 4)");
             assert!(super::ruleset(&sandbox(true), None, None).is_err());
             return;
@@ -9491,12 +9671,9 @@ mod offline_tests {
             !runs(&sandbox(true), &connect),
             "an offline process connected to localhost"
         );
-        // Listening and UDP need a program that makes sockets itself; Python where there is one.
-        let python = ["/usr/bin/python3", "/bin/python3"]
-            .into_iter()
-            .find(|p| std::path::Path::new(p).exists());
-        let Some(python) = python else {
-            eprintln!("partly skipped: no python3 to try listening and UDP");
+        // Listening needs a program that makes sockets itself.
+        let Some(python) = python() else {
+            eprintln!("partly skipped: no python3 to try listening");
             return;
         };
         let listen = [
@@ -9509,14 +9686,397 @@ mod offline_tests {
             !runs(&sandbox(true), &listen),
             "an offline process listened on a port"
         );
-        let udp = [
-            python,
-            "-c",
-            "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('127.0.0.1', 9))",
+    }
+
+    /// Python where there is one: these probes make sockets themselves.
+    fn python() -> Option<&'static str> {
+        ["/usr/bin/python3", "/bin/python3"]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).exists())
+    }
+
+    /// t-12328: Landlock has no right for any socket but TCP, so `worktree-offline` also refuses, through a seccomp filter, every
+    /// network socket that is not a TCP one, and `io_uring` (which makes sockets the filter never sees). Each probe runs without
+    /// `offline` first, the control: a kind this machine cannot make at all (no SCTP or vsock module, io_uring switched off, ICMP
+    /// sockets not allowed to this group) is skipped rather than counted.
+    #[test]
+    fn an_offline_process_makes_no_network_socket_but_a_tcp_one() {
+        if !super::refuses_network() {
+            eprintln!("skipped: this kernel has no Landlock network rights (ABI 4)");
+            return;
+        }
+        let Some(python) = python() else {
+            eprintln!("skipped: no python3 to make sockets");
+            return;
+        };
+        let probes = [
+            (
+                "UDP over IPv4",
+                "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('127.0.0.1', 9))",
+            ),
+            (
+                "UDP over IPv6",
+                "import socket; socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)",
+            ),
+            (
+                "a UDP socket asked for by its protocol",
+                "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)",
+            ),
+            (
+                "an ICMP (ping) socket",
+                "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)",
+            ),
+            (
+                "a raw socket",
+                "import socket; socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)",
+            ),
+            (
+                "a stream socket of another protocol (SCTP)",
+                "import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM, 132)",
+            ),
+            (
+                "a multipath TCP socket",
+                "import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM, 262)",
+            ),
+            (
+                "a packet socket",
+                "import socket; socket.socket(17, socket.SOCK_DGRAM, 0)",
+            ),
+            (
+                "a vsock socket (to a virtual machine's host)",
+                "import socket; socket.socket(40, socket.SOCK_STREAM)",
+            ),
+            (
+                "a UDP socket whose family has other bits above the low 32",
+                "import ctypes, os, socket; l = ctypes.CDLL(None, use_errno=True); \
+                 nr = {'x86_64': 41, 'aarch64': 198}[os.uname().machine]; \
+                 fd = l.syscall(ctypes.c_long(nr), ctypes.c_long((7 << 32) | socket.AF_INET), \
+                 ctypes.c_long(socket.SOCK_DGRAM), ctypes.c_long(0)); \
+                 assert fd >= 0, os.strerror(ctypes.get_errno())",
+            ),
+            (
+                "an io_uring",
+                "import ctypes, os; l = ctypes.CDLL(None, use_errno=True); p = ctypes.create_string_buffer(120); \
+                 fd = l.syscall(425, 1, p); assert fd >= 0, os.strerror(ctypes.get_errno())",
+            ),
         ];
-        assert!(
-            runs(&sandbox(true), &udp),
-            "UDP is not refused (no Landlock right): the docs and the doctor say so"
+        let mut tried = 0;
+        for (what, code) in probes {
+            let argv = [python, "-c", code];
+            if !runs(&sandbox(false), &argv) {
+                eprintln!("not tried: {what} cannot be made on this machine");
+                continue;
+            }
+            tried += 1;
+            assert!(
+                !runs(&sandbox(true), &argv),
+                "an offline process made {what}"
+            );
+        }
+        assert!(tried >= 3, "only {tried} probes could be tried");
+        // What stays: a TCP socket (Landlock refuses its connection and its port), unix sockets (the agent's own mesh socket, a
+        // local model's) and netlink (the machine's addresses and routes; it reaches no other machine).
+        for (what, code) in [
+            (
+                "a TCP socket",
+                "import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP); \
+                 socket.socket(socket.AF_INET6, socket.SOCK_STREAM)",
+            ),
+            (
+                "a unix socket pair and datagram",
+                "import socket; socket.socketpair(); socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)",
+            ),
+            (
+                "a netlink socket",
+                "import socket; socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 0)",
+            ),
+            (
+                // glibc sorts the answers through a UDP socket it connects; refused, it must fall back, not fail.
+                "a lookup of localhost",
+                "import socket; assert socket.getaddrinfo('localhost', 80, type=socket.SOCK_STREAM)",
+            ),
+        ] {
+            assert!(
+                runs(&sandbox(true), &[python, "-c", code]),
+                "an offline process could not make {what}"
+            );
+        }
+    }
+
+    /// t-12328 (agent-249's S2): the filter's answer for each call, read by a small classic-BPF interpreter over `seccomp_data` (no
+    /// kernel, no rights), so the kinds this machine cannot make (raw and packet sockets need a capability) are checked too.
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    fn verdict(prog: &[libc::sock_filter], arch: u32, nr: u32, args: [u64; 3]) -> u32 {
+        let mut data = Vec::new();
+        data.extend(nr.to_le_bytes());
+        data.extend(arch.to_le_bytes());
+        data.extend(0u64.to_le_bytes());
+        for a in args.into_iter().chain([0, 0, 0]) {
+            data.extend(a.to_le_bytes());
+        }
+        let (mut pc, mut acc) = (0usize, 0u32);
+        loop {
+            let i = prog[pc];
+            let code = u32::from(i.code);
+            pc += 1;
+            match code {
+                c if c == libc::BPF_LD | libc::BPF_W | libc::BPF_ABS => {
+                    let at = i.k as usize;
+                    acc = u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+                }
+                c if c == libc::BPF_ALU | libc::BPF_AND | libc::BPF_K => acc &= i.k,
+                c if c == libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K => {
+                    pc += usize::from(if acc == i.k { i.jt } else { i.jf });
+                }
+                c if c == libc::BPF_JMP | libc::BPF_JGE | libc::BPF_K => {
+                    pc += usize::from(if acc >= i.k { i.jt } else { i.jf });
+                }
+                c if c == libc::BPF_RET | libc::BPF_K => return i.k,
+                other => panic!("an instruction the filter should not hold: {other:#x}"),
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    fn the_offline_filter_answers_every_kind_of_call_as_decided() {
+        let prog = super::offline_filter().expect("a filter for this architecture");
+        let native = super::AUDIT_ARCH_NATIVE;
+        let allow = libc::SECCOMP_RET_ALLOW;
+        let deny = libc::SECCOMP_RET_ERRNO | libc::EACCES as u32;
+        let kill = libc::SECCOMP_RET_KILL_PROCESS;
+        let socket = libc::SYS_socket as u32;
+        let pair = libc::SYS_socketpair as u32;
+        let (inet, inet6, unix) = (
+            libc::AF_INET as u64,
+            libc::AF_INET6 as u64,
+            libc::AF_UNIX as u64,
         );
+        let (stream, dgram, raw) = (
+            libc::SOCK_STREAM as u64,
+            libc::SOCK_DGRAM as u64,
+            libc::SOCK_RAW as u64,
+        );
+        let flags = (libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC) as u64;
+        let high = 7u64 << 32;
+        let cases: &[(&str, u32, u32, [u64; 3], u32)] = &[
+            ("a TCP socket", native, socket, [inet, stream, 0], allow),
+            (
+                "a TCP socket by name, with flags",
+                native,
+                socket,
+                [inet6, stream | flags, 6],
+                allow,
+            ),
+            (
+                "a TCP socket with high bits in every argument",
+                native,
+                socket,
+                [inet | high, stream | high, high],
+                allow,
+            ),
+            ("a unix socket", native, socket, [unix, stream, 0], allow),
+            (
+                "a unix socket with high bits",
+                native,
+                socket,
+                [unix | high, dgram, 0],
+                allow,
+            ),
+            (
+                "a netlink socket",
+                native,
+                socket,
+                [libc::AF_NETLINK as u64, raw, 0],
+                allow,
+            ),
+            ("a unix socket pair", native, pair, [unix, stream, 0], allow),
+            ("UDP", native, socket, [inet, dgram, 0], deny),
+            (
+                "UDP over IPv6 with flags",
+                native,
+                socket,
+                [inet6, dgram | flags, 17],
+                deny,
+            ),
+            (
+                "UDP hidden behind high bits",
+                native,
+                socket,
+                [inet | high, dgram, 0],
+                deny,
+            ),
+            ("ICMP", native, socket, [inet, dgram, 1], deny),
+            ("raw", native, socket, [inet, raw, 1], deny),
+            ("SCTP", native, socket, [inet, stream, 132], deny),
+            ("multipath TCP", native, socket, [inet6, stream, 262], deny),
+            (
+                "TCP asked for with UDP's number",
+                native,
+                socket,
+                [inet, stream, 17],
+                deny,
+            ),
+            (
+                "a sequenced-packet IP socket",
+                native,
+                socket,
+                [inet, libc::SOCK_SEQPACKET as u64, 0],
+                deny,
+            ),
+            (
+                "a packet socket",
+                native,
+                socket,
+                [libc::AF_PACKET as u64, raw, 0],
+                deny,
+            ),
+            (
+                "a vsock socket",
+                native,
+                socket,
+                [libc::AF_VSOCK as u64, stream, 0],
+                deny,
+            ),
+            (
+                "a bluetooth socket",
+                native,
+                socket,
+                [libc::AF_BLUETOOTH as u64, stream, 0],
+                deny,
+            ),
+            ("an IP socket pair", native, pair, [inet, dgram, 0], deny),
+            (
+                "io_uring",
+                native,
+                libc::SYS_io_uring_setup as u32,
+                [1, 0, 0],
+                deny,
+            ),
+            (
+                "any other call",
+                native,
+                libc::SYS_getpid as u32,
+                [0, 0, 0],
+                allow,
+            ),
+            (
+                "another architecture's call",
+                native ^ 0x8000_0000,
+                libc::SYS_getpid as u32,
+                [0, 0, 0],
+                kill,
+            ),
+            (
+                "another architecture's socket",
+                native ^ 0x8000_0000,
+                socket,
+                [inet, stream, 0],
+                kill,
+            ),
+        ];
+        for (what, arch, nr, args, want) in cases {
+            assert_eq!(verdict(&prog, *arch, *nr, *args), *want, "{what}");
+        }
+        #[cfg(target_arch = "x86_64")]
+        for nr in [
+            0x4000_0000 | socket,
+            0x4000_0000 | libc::SYS_getpid as u32,
+            u32::MAX,
+        ] {
+            assert_eq!(
+                verdict(&prog, native, nr, [inet, stream, 0]),
+                kill,
+                "x32 call {nr:#x}"
+            );
+        }
+        // Every jump lands inside the program, and it ends in an answer.
+        for (at, i) in prog
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| u32::from(i.code) & 0x07 == libc::BPF_JMP)
+        {
+            assert!(
+                at + 1 + usize::from(i.jt.max(i.jf)) < prog.len(),
+                "jump at {at}"
+            );
+        }
+        assert_eq!(
+            u32::from(prog[prog.len() - 1].code),
+            libc::BPF_RET | libc::BPF_K
+        );
+    }
+
+    /// t-12328: an offline ruleset handed to the start step (ADR-0160) as its parts comes back with its socket filter, and a ruleset
+    /// that is not offline without one, with the same file rights either way.
+    #[test]
+    fn an_offline_ruleset_keeps_its_socket_filter_through_the_start_steps_plan() {
+        if !super::refuses_network() {
+            eprintln!("skipped: this machine cannot keep a process off the network");
+            return;
+        }
+        for offline in [true, false] {
+            let made = super::ruleset(&sandbox(offline), None, None).unwrap();
+            assert_eq!(made.filter.is_some(), offline);
+            let (fd, handled) = made.parts();
+            let back =
+                super::Ruleset::from_parts(fd.try_clone_to_owned().unwrap(), handled).unwrap();
+            assert_eq!(back.filter.is_some(), offline);
+            assert_eq!(back.handled, made.handled);
+            assert_eq!(back.parts().1, handled);
+        }
+    }
+
+    /// t-12328 (agent-249): an x32 call (x86_64 only; most kernels have no x32 and answer it `ENOSYS`) ends an offline process,
+    /// rather than being refused, so a program of another ABI cannot spin on refused calls; without `offline` it is only answered.
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn an_offline_process_that_makes_an_x32_call_is_ended() {
+        if !super::refuses_network() {
+            eprintln!("skipped: this machine cannot keep a process off the network");
+            return;
+        }
+        let Some(python) = python() else {
+            eprintln!("skipped: no python3 to make the call");
+            return;
+        };
+        let code = "import ctypes; ctypes.CDLL(None).syscall(ctypes.c_long(0x40000000 | 39))";
+        assert!(runs(&sandbox(false), &[python, "-c", code]));
+        let mut cmd = Command::new(python);
+        cmd.args(["-c", code]);
+        crate::confine_command(&mut cmd, &sandbox(true)).unwrap();
+        let status = cmd.status().unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(libc::SIGSYS), "{status:?}");
+    }
+
+    /// t-12328: a unix socket that a process outside listens on stays reachable offline: Landlock has no right for connecting to a
+    /// pathname socket (measured up to ABI 8), and the agent's own mesh socket is one. This is the residual the threat model names.
+    #[test]
+    fn an_offline_process_still_connects_to_a_unix_socket() {
+        if !super::refuses_network() {
+            eprintln!("skipped: this kernel has no Landlock network rights (ABI 4)");
+            return;
+        }
+        let Some(python) = python() else {
+            eprintln!("skipped: no python3 to make sockets");
+            return;
+        };
+        let dir = tempfile_dir();
+        let path = dir.join("s");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let code = format!(
+            "import socket; s = socket.socket(socket.AF_UNIX); s.connect({:?})",
+            path.to_str().unwrap()
+        );
+        assert!(runs(&sandbox(true), &[python, "-c", code.as_str()]));
+        drop(listener);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn tempfile_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("agora-offline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 }

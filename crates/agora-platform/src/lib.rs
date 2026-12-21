@@ -4261,11 +4261,14 @@ pub fn sandbox_supported() -> bool {
 pub enum OfflineConfinement {
     /// Every network connection but to this machine (loopback) and to the unix sockets the process was given (macOS, Seatbelt).
     Full,
-    /// t-10728: every TCP connection and listening port, this machine's (localhost) too, since the kernel's rules name ports and
-    /// not addresses; UDP (DNS, QUIC) is not refused, and nor are unix sockets beyond what [`socket_confinement`] says (Linux,
-    /// Landlock ABI 4 or newer).
-    TcpOnly,
-    /// Nothing: `worktree-offline` is refused here (Windows, a Linux kernel below Landlock ABI 4, other systems).
+    /// t-10728, t-12328: every IP socket but a TCP one (UDP, so the process's own DNS queries and QUIC; ICMP, raw, SCTP, packet and
+    /// vsock sockets, and io_uring) is refused, and so is every TCP connection and every port the process binds with `bind`, this machine's
+    /// (localhost) too, since the kernel's rules name ports and not addresses. Unix and netlink sockets stay, unix ones as reachable as
+    /// [`socket_confinement`] says (a local name service's included), and a TCP socket that listens without `bind` still gets a port
+    /// (Linux, Landlock ABI 4 or newer and a seccomp filter; a 32-bit program cannot run).
+    NoIp,
+    /// Nothing: `worktree-offline` is refused here (Windows, a Linux kernel below Landlock ABI 4 or without seccomp filters, an
+    /// architecture other than x86_64 and aarch64, other systems).
     None,
 }
 
@@ -4279,15 +4282,16 @@ pub fn offline_confinement() -> OfflineConfinement {
     }
     #[cfg(target_os = "linux")]
     {
-        if linux::refuses_tcp() {
-            return OfflineConfinement::TcpOnly;
+        if linux::refuses_network() {
+            return OfflineConfinement::NoIp;
         }
     }
     OfflineConfinement::None
 }
 
 /// True when this machine can also keep a confined process off the network ([`Sandbox::offline`], as [`offline_confinement`] says):
-/// macOS (Seatbelt, loopback and the listed unix sockets stay reachable) and Linux with Landlock ABI 4 or newer (TCP only). Windows
+/// macOS (Seatbelt, loopback and the listed unix sockets stay reachable) and Linux with Landlock ABI 4 or newer and seccomp (no IP
+/// socket but a TCP one, and no TCP connection or port). Windows
 /// does not, so `worktree-offline` is refused there.
 pub fn offline_supported() -> bool {
     offline_confinement() != OfflineConfinement::None

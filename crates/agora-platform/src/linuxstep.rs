@@ -902,9 +902,11 @@ fn become_agent(socket: &OwnedFd) -> Report {
         Ok(taken) => taken,
         Err(r) => return refused(r),
     };
+    // t-12328: an offline ruleset the step cannot add its socket filter to is reported once the plan is taken, as a start failure.
     let ruleset = ruleset
         .zip(plan.ruleset_handled)
-        .map(|(fd, handled)| crate::linux::Ruleset::from_parts(fd, handled));
+        .map(|(fd, handled)| crate::linux::Ruleset::from_parts(fd, handled))
+        .transpose();
     let namespaces = match plan.namespaces {
         Some(parts) => match crate::linux::NamespacePlan::from_parts(parts) {
             Some(n) => Some(n),
@@ -928,6 +930,10 @@ fn become_agent(socket: &OwnedFd) -> Report {
     {
         return start(io::Error::last_os_error());
     }
+    let ruleset = match ruleset {
+        Ok(r) => r,
+        Err(e) => return start(e),
+    };
     let mut cmd = std::process::Command::new(&plan.program);
     cmd.args(&plan.args)
         .env_clear()

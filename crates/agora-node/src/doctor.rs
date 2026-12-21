@@ -398,7 +398,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         use agora_platform::OfflineConfinement as O;
         out.push(match agora_platform::offline_confinement() {
             O::Full => check("offline-full", Status::Ok, ""),
-            O::TcpOnly => check("offline-tcp", Status::Warn, ""),
+            O::NoIp => check("offline-tcp", Status::Warn, ""),
             O::None => check("offline-unsupported", Status::Warn, std::env::consts::OS),
         });
     }
@@ -2385,7 +2385,7 @@ mod tests {
         ) {
             (false, _) => vec![],
             (true, O::Full) => vec![("offline-full", Status::Ok)],
-            (true, O::TcpOnly) => vec![("offline-tcp", Status::Warn)],
+            (true, O::NoIp) => vec![("offline-tcp", Status::Warn)],
             (true, O::None) => vec![("offline-unsupported", Status::Warn)],
         };
         assert_eq!(got, want);

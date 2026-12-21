@@ -276,9 +276,13 @@ what it names: do not add one.
 ### Linux: `worktree-offline`
 
 On a kernel with Landlock ABI 4 or newer (Linux 6.7), `sandbox = worktree-offline` takes the same lines as `worktree` and also refuses every
-TCP connection and every listening TCP port (t-10728). Landlock's network rules name ports, not addresses, so this machine is refused too:
-unlike macOS, a local model on `localhost` over TCP is out of reach, and an agent must reach one through a unix socket. UDP is not refused
-(Landlock has no right for it): DNS lookups and QUIC still leave the machine. Pathname unix sockets are as reachable as under `worktree`,
+TCP connection and every port the agent binds with `bind` (t-10728). Landlock's network rules name ports, not addresses, so this machine is refused too:
+unlike macOS, a local model on `localhost` over TCP is out of reach, and an agent must reach one through a unix socket. Every other IP
+socket is refused by a seccomp filter (t-12328, ADR-0047 Amendment B): UDP (so the agent's own DNS queries and QUIC), ICMP ping, raw,
+SCTP and multipath TCP sockets, packet and vsock sockets, and io_uring. A 32-bit program is ended at its first call, and a machine whose
+kernel takes no seccomp filter refuses the level. Unix and netlink sockets stay, so a lookup through a local name service's socket
+(systemd-resolved, avahi) still works, and a TCP socket that listens without `bind` still gets a port others can connect to.
+Pathname unix sockets are as reachable as under `worktree`,
 so a docker socket or an SSH agent the agent finds can reopen the network. Package managers and remote model APIs fail over TCP, as on
 macOS. A kernel below ABI 4 refuses the level (`agent.sandbox_unavailable`); `agora doctor` says which case this machine is.
 

@@ -281,7 +281,8 @@ fn an_offline_agent_works_in_its_worktree_but_reaches_no_other_machine() {
         "echo in > inside; {{ s=$(date +%s); {internet}; e=$(date +%s); \
          [ $((e - s)) -lt 2 ] && echo internet-refused || echo internet-other; \
          {local} && echo local-open || echo local-closed; \
-         nc -U -w 1 {tmx} </dev/null && echo tmp-socket-open || echo tmp-socket-closed; }} > net 2>/dev/null; sleep 30",
+         nc -U -w 1 {tmx} </dev/null && echo tmp-socket-open || echo tmp-socket-closed; \
+         timeout 2 bash -c 'echo x > /dev/udp/127.0.0.1/9' && echo udp-open || echo udp-closed; }} > net 2>/dev/null; sleep 30",
         internet = tcp("192.0.2.1", 443, 3),
         local = tcp("127.0.0.1", port, 2),
         tmx = tmp_socket.display()
@@ -290,7 +291,7 @@ fn an_offline_agent_works_in_its_worktree_but_reaches_no_other_machine() {
     sup.start(&req, Instant::now()).unwrap();
     let net = dir.join("worktrees/a/net");
     let end = Instant::now() + Duration::from_secs(15);
-    while std::fs::read_to_string(&net).map_or(0, |t| t.lines().count()) < 3 && Instant::now() < end
+    while std::fs::read_to_string(&net).map_or(0, |t| t.lines().count()) < 4 && Instant::now() < end
     {
         sup.tick(Instant::now());
         std::thread::sleep(Duration::from_millis(50));
@@ -306,6 +307,8 @@ fn an_offline_agent_works_in_its_worktree_but_reaches_no_other_machine() {
     } else {
         // t-10728: Landlock's rules name ports, not addresses, so this machine's TCP is refused too (the doctor says so).
         assert!(text.contains("local-closed"), "{text}");
+        // t-12328: and the start step adds the socket filter, so no UDP either, not even to this machine.
+        assert!(text.contains("udp-closed"), "{text}");
     }
     // A pathname socket is refused only where the machine confines unix sockets fully (macOS); Linux closes abstract ones only.
     if agora_platform::socket_confinement() == agora_platform::SocketConfinement::Full {
