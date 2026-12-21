@@ -18,14 +18,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **ADR-0168's context says a terminal agent's approvals already show as request cards** (`docs/adr/0168-…:30`); they do not: Needs you
   shows such an agent only as a row that opens it (`HomeQueue.tsx:98-101`, found by t-12267). Correct the line (an Accepted ADR: a
   one-line note pointing at ADR-0200) when ADR-0200's layer 1 lands.
-- **An update loop once in `e2e-language-choice`** (blackview, `eb77f0571`, Chromium, found by t-12169's sweep; card t-12196). One run
-  logged React error #185 (maximum update depth) as a page error during its language changes; the rerun passed. Not reproduced yet:
-  loop the script (or run it under a CPU throttle) and find the looping component in a non-minified build.
 - **A measure loop in the tab strip still blanks the whole window** (t-12201, agent-249's review). TabStrip measures itself after every
   render, and a "more" button that comes and goes has twice ended in React's #185 and a blank page (t-2276; t-12201, fixed in
   `24563df8b`). Defence in depth: stop flipping `edges.overflowing` after a few changes in one task and keep the last answer, so the next
-  unknown oscillation leaves a slightly wrong strip instead of a dead page. t-12196 may be the t-12201 loop (language-choice narrows the
-  window to 390 px too).
+  unknown oscillation leaves a slightly wrong strip instead of a dead page. A third case: `e2e-language-choice`'s one-off #185 (t-12196)
+  was the same loop; under a 4x CPU throttle it is red 3/3 without `24563df8b`'s change and green with it.
 - **The update drills' scratch home is not yet run on Windows or macOS** (t-12169). `e2e-node-restart`, `-node-update` and
   `-update-everything` now set a scratch HOME (and USERPROFILE, HOMEDRIVE and HOMEPATH on Windows) on their own process and pin
   PLAYWRIGHT_BROWSERS_PATH to the person's cache on macOS; only Linux ran it (node-restart, 17 checks). WHITE and the Mac: run
