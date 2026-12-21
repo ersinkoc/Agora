@@ -709,6 +709,10 @@ pub const REPORT_RATE: u32 = 20;
 /// ADR-0091 step 4: plan-limit reports taken per agent per second (a status line runs at most every 300 ms), counted apart from the
 /// state reports.
 pub const QUOTA_REPORT_RATE: u32 = 5;
+/// ADR-0200 layer 1: permission questions taken per run in each [`ASK_WINDOW`], counted once the process, token, binding, tool and
+/// session were taken.
+pub const ASK_RATE: u32 = 6;
+pub const ASK_WINDOW: Duration = Duration::from_secs(60);
 /// ADR-0091 step 4: plan-limit reports kept for the node's next tick, over all agents.
 pub const MAX_QUOTA_REPORTS: usize = 64;
 
@@ -750,11 +754,28 @@ pub(super) struct ReportRun {
     pub(super) window: Option<(Instant, u32)>,
     /// The same for plan-limit reports (ADR-0091 step 4).
     pub(super) quota_window: Option<(Instant, u32)>,
+    /// ADR-0200 layer 1: the start of the current [`ASK_WINDOW`] and the permission questions taken in it.
+    pub(super) ask_window: Option<(Instant, u32)>,
+}
+
+/// ADR-0200 layer 1: what [`Supervisor::ask_check`] gives of a permission question it took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AskTerms {
+    /// The kind's `[hooks] ask_max_s`: the longest its hook waits.
+    pub ask_max_s: u64,
 }
 
 /// 32 random bytes as hex: a run's report token.
 pub(super) fn new_report_token() -> Result<String, getrandom::Error> {
     let mut b = [0u8; 32];
+    getrandom::getrandom(&mut b)?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// ADR-0200 layer 1: 16 random bytes as hex, the binding the node writes into a run's permission hook entry. It names the hook the
+/// node installed; it is no secret (it sits in the hooks file and the hook's command line).
+pub(super) fn new_ask_binding() -> Result<String, getrandom::Error> {
+    let mut b = [0u8; 16];
     getrandom::getrandom(&mut b)?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }

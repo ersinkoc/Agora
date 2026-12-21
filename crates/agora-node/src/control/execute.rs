@@ -1147,6 +1147,8 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 }
                 // ADR-0090: what its adapter still asked permission for is withdrawn, and its entries in the conversation say
                 // cancelled (the agent left before anyone decided).
+                // ADR-0200 layer 1: a stopped agent's permission question ends with it.
+                end_hook_ask(ctx, &id, crate::hook_ask::AskEnd::Closed);
                 if let Some(approvals) = &ctx.approvals {
                     // ADR-0090 Amendment A: a card to switch this agent to a mode that skips permission questions named its session,
                     // which ends here; no decision may apply it later.
@@ -1246,6 +1248,8 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                     mesh.give_back(&g);
                 }
             }
+            // ADR-0200 layer 1: a cancelled turn leaves no permission question of the agent's open.
+            end_hook_ask(ctx, &id, crate::hook_ask::AskEnd::Closed);
             if let Some(approvals) = &ctx.approvals {
                 for approval in approvals.cancel_adapter_requests(&id) {
                     ctx.chat
@@ -1258,6 +1262,15 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             Ok(ok_empty())
         }
         Cmd::TerminalInput(t) => {
+            // ADR-0200 layer 1: any key the person sends the agent's terminal (a `1`, `Esc`, not only Enter: the tool's dialog takes
+            // single keys) answers its open permission question there, so it is ended before the key is written: a decision from the
+            // window after it is refused. The terminal's own reports (focus, mouse, replies to queries) are no one's answer (M1). Only
+            // an atomic load while no question is open anywhere (M2: nothing is allocated on the keystroke path then).
+            if hook_asks_open(ctx) && crate::hook_ask::typed_by_person(&t.data) {
+                if let Some(id) = agent_of_terminal(&t.terminal_id) {
+                    end_hook_ask(ctx, &id, crate::hook_ask::AskEnd::Elsewhere);
+                }
+            }
             // The terminal is found without the supervisor's lock (t-5867), and the write happens with no lock held: a program that
             // does not read its input blocks this call, and nothing else (ticks, stop and shutdown keep going).
             let control = with_terminal(ctx, &t.terminal_id, |h| Ok(h.input_handle()))?;
@@ -1288,13 +1301,16 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             Ok(ok_empty())
         }
         Cmd::ApprovalResolve(r) => {
-            use crate::approvals::ApprovalError;
             let Some(approvals) = &ctx.approvals else {
                 return Err(capability_missing("approval.resolve"));
             };
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            // ADR-0200 layer 1: a card raised for a terminal agent's permission hook is answered to that hook, never to an adapter.
+            if let Some(asks) = ctx.hook_asks.as_ref().filter(|a| a.owns(&r.approval_id)) {
+                return resolve_hook_ask(ctx, asks, r, now);
+            }
             // ADR-0101: the decision is checked against the node's policy (read from its file at node start) and the launch of the
             // agent the request is routed to, as they are now, before the queue is locked (the supervisor's lock is never taken under
             // it). The run checked is kept: the answer goes only to that run (Codex review of PR #1007).
@@ -1307,28 +1323,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 .unwrap_or_default();
             let resolution = approvals
                 .resolve_decided(r, now, decide)
-                .map_err(|e| match e {
-                    ApprovalError::Unknown => invalid("approval_id"),
-                    ApprovalError::Expired => Error::new(ErrorCode::ApprovalExpired)
-                        .with("approval_id", r.approval_id.as_str()),
-                    ApprovalError::BadSignature => Error::new(ErrorCode::ApprovalSignatureInvalid)
-                        .with("approval_id", r.approval_id.as_str()),
-                    ApprovalError::Forbidden => {
-                        Error::new(ErrorCode::AuthForbidden).with("action", "approval.resolve")
-                    }
-                    ApprovalError::InvalidScope => invalid("scope"),
-                    ApprovalError::ScopeUnavailable => {
-                        Error::new(ErrorCode::ApprovalScopeUnavailable)
-                    }
-                    ApprovalError::ScopeForbidden => Error::new(ErrorCode::ApprovalScopeForbidden),
-                    ApprovalError::AdapterOutdated => {
-                        Error::new(ErrorCode::ApprovalAdapterOutdated)
-                    }
-                    ApprovalError::SignatureRequired => {
-                        Error::new(ErrorCode::ApprovalSignatureRequired)
-                            .with("domain", "agora-approval-v2")
-                    }
-                })?;
+                .map_err(|e| approval_error(e, &r.approval_id))?;
             // ADR-0057: a start request is the node's own, not an adapter's; its decision (verified above) goes to the spawner,
             // which announces it with the grant that was signed.
             if resolution.request.action == crate::approvals::START_ACTION {
@@ -1348,6 +1343,11 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             // domain; its answer never goes to an adapter.
             if resolution.request.action == crate::approvals::SKIP_ACTION {
                 return decide_skip(ctx, r, &resolution);
+            }
+            // ADR-0200 layer 1: a hook card is only ever answered above; one that reached this path (it cannot) goes to no adapter.
+            if resolution.adapter_approval_id == crate::approvals::HOOK_ROUTE {
+                return Err(Error::new(ErrorCode::ApprovalAnsweredElsewhere)
+                    .with("approval_id", r.approval_id.as_str()));
             }
             let (agent, adapter_id, verdict) = (
                 resolution.agent.clone(),
@@ -2332,9 +2332,90 @@ pub(super) fn line_full() -> Error {
 /// A person wrote to the agent (typed into its terminal or prompted it): its mesh connections' `inbox_wait` calls end at once
 /// ([`crate::mesh_server::MeshServer::person_input`]).
 pub(super) fn person_input(ctx: &ControlContext, agent: &AgentId) {
+    // ADR-0200 layer 1: a prompt typed into the agent's terminal answers whatever it waits on there.
+    end_hook_ask(ctx, agent, crate::hook_ask::AskEnd::Elsewhere);
     if let Some(mesh) = &ctx.mesh {
         mesh.person_input(agent);
     }
+}
+
+/// ADR-0200 layer 1: whether any permission question is open on this node (one atomic load).
+fn hook_asks_open(ctx: &ControlContext) -> bool {
+    ctx.hook_asks.as_ref().is_some_and(|a| a.open_count() > 0)
+}
+
+/// ADR-0200 layer 1: ends `agent`'s open permission question, if it has one (`end` is what its waiting hook is told). Takes no lock
+/// while no question is open anywhere.
+pub(super) fn end_hook_ask(ctx: &ControlContext, agent: &AgentId, end: crate::hook_ask::AskEnd) {
+    if let Some(asks) = ctx.hook_asks.as_ref().filter(|a| a.open_count() > 0) {
+        asks.close_agent(agent, end);
+    }
+}
+
+/// The stable error of an approval decision the queue refused.
+fn approval_error(e: crate::approvals::ApprovalError, approval_id: &str) -> Error {
+    use crate::approvals::ApprovalError;
+    match e {
+        ApprovalError::Unknown => invalid("approval_id"),
+        ApprovalError::Expired => {
+            Error::new(ErrorCode::ApprovalExpired).with("approval_id", approval_id)
+        }
+        ApprovalError::BadSignature => {
+            Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", approval_id)
+        }
+        ApprovalError::Forbidden => {
+            Error::new(ErrorCode::AuthForbidden).with("action", "approval.resolve")
+        }
+        ApprovalError::InvalidScope => invalid("scope"),
+        ApprovalError::ScopeUnavailable => Error::new(ErrorCode::ApprovalScopeUnavailable),
+        ApprovalError::ScopeForbidden => Error::new(ErrorCode::ApprovalScopeForbidden),
+        ApprovalError::AdapterOutdated => Error::new(ErrorCode::ApprovalAdapterOutdated),
+        ApprovalError::SignatureRequired => {
+            Error::new(ErrorCode::ApprovalSignatureRequired).with("domain", "agora-approval-v2")
+        }
+    }
+}
+
+/// ADR-0200 layer 1: a person's decision on a card raised for a terminal agent's permission hook. Taken only while the question is
+/// open, under its lock (`HookAsks::answer`): verified by the queue as any single decision is (never "always": the card offers the
+/// single answer only, and a hook is never given a rule to remember), then handed to the hook as a word. A question already closed
+/// (answered at the terminal, ended) is refused `approval.answered_elsewhere`, and nothing is spent.
+fn resolve_hook_ask(
+    ctx: &ControlContext,
+    asks: &crate::hook_ask::HookAsks,
+    r: &v1::ApprovalResolve,
+    now: u64,
+) -> Result<v1::CommandOk, Error> {
+    use crate::approvals::{ApprovalError, Decide, Verdict};
+    use crate::hook_ask::NotAnswered;
+    let always = r.scope == v1::ApprovalScope::Always as i32;
+    let resolution = asks
+        .answer(&r.approval_id, |q| {
+            if always {
+                return Err(ApprovalError::ScopeUnavailable);
+            }
+            q.resolve_decided(r, now, Decide::default())
+        })
+        .map_err(|e| match e {
+            NotAnswered::Refused(e) => approval_error(e, &r.approval_id),
+            NotAnswered::Closed => Error::new(ErrorCode::ApprovalAnsweredElsewhere)
+                .with("approval_id", r.approval_id.as_str()),
+            NotAnswered::NotOurs => invalid("approval_id"),
+        })?;
+    Settle {
+        chat: Arc::clone(&ctx.chat),
+        events: ctx.events.clone(),
+        supervisor: Arc::clone(&ctx.supervisor),
+        agent: resolution.agent.clone(),
+        approval_id: r.approval_id.clone(),
+        action: resolution.request.action.clone(),
+        signer: r.signer_device_id.clone(),
+        approved: resolution.verdict == Verdict::Approved,
+        always: false,
+        run: None,
+    }
+    .settled();
+    Ok(ok_empty())
 }
 
 pub(super) fn with_terminal<R>(

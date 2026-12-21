@@ -50,6 +50,7 @@ pub mod history;
 pub mod holder;
 pub mod holder_link;
 pub mod holder_note;
+pub mod hook_ask;
 pub mod hook_mail;
 pub mod host_events;
 pub mod host_notice;

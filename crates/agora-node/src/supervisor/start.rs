@@ -1281,6 +1281,7 @@ impl Supervisor {
                 native_claude_hooks: hooks.native_claude_hooks,
                 hook_settings: hooks.hook_settings,
                 hook_args,
+                ask_binding: hooks.ask_binding,
                 ..none()
             });
         };
@@ -1418,6 +1419,7 @@ impl Supervisor {
             native_claude_hooks: hooks.native_claude_hooks,
             hook_settings: hooks.hook_settings,
             hook_args,
+            ask_binding: hooks.ask_binding,
         })
     }
 }

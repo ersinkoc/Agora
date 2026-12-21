@@ -10,6 +10,9 @@ pub(super) struct HookLaunch {
     pub(super) native_claude_hooks: Option<super::spawn_plan::NativeClaudeHooks>,
     /// ADR-0050 Amendment D (t-10581 S3): a confined agent's hooks file, granted by handle for its run (Windows) instead of `read`.
     pub(super) hook_settings: Option<agora_platform::HookSettings>,
+    /// ADR-0200 layer 1: the binding of the permission hook entry the node installs for this launch, when the kind has one
+    /// ([`agora_adapters::manifest::HooksSpec::permission_ask`]); its writer puts it into that entry's command.
+    pub(super) ask_binding: Option<String>,
 }
 
 /// ADR-0050 Amendment D: the grant journal of the hooks folder `root` (`<data>/hooks`): `<data>/hook-grants`, beside it.
@@ -176,6 +179,12 @@ impl Supervisor {
         if format != Some("claude_settings_json") {
             return Ok(HookLaunch::default());
         }
+        // ADR-0200 layer 1: a fresh binding for this launch's permission hook entry, minted only for a kind that has one.
+        let ask_binding = hooks
+            .and_then(agora_adapters::manifest::HooksSpec::permission_ask)
+            .map(|_| new_ask_binding())
+            .transpose()
+            .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
         let own = status.as_ref().and_then(|(spec, _)| own_status_line(spec));
         let status_config = status
             .as_ref()
@@ -253,6 +262,7 @@ impl Supervisor {
                     names: vec![leaf],
                     journal: hook_journal(root),
                 }),
+                ask_binding,
             });
         }
         Ok(HookLaunch {
@@ -261,6 +271,7 @@ impl Supervisor {
             session_commands,
             native_claude_hooks,
             hook_settings: None,
+            ask_binding,
         })
     }
 

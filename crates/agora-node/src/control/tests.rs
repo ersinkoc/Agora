@@ -2377,3 +2377,210 @@ mod let_go_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// ADR-0200 layer 1 (t-12291): a decision on a card raised for a terminal agent's permission hook goes to that hook as a word; one for
+/// a question already closed is refused `approval.answered_elsewhere`; "always" is never taken; any key into the agent's terminal
+/// ends its question before it is written.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod hook_ask_resolve_tests {
+    use super::*;
+    use crate::approvals::{signed_message, NodeApprovals, Pending, Verifier};
+    use crate::hook_ask::{AskDecision, AskEnd, CardEvents, HookAsks};
+
+    /// A device "signs" by prefixing `key` to the message.
+    struct Fake;
+
+    impl Verifier for Fake {
+        fn verify(&self, device: &str, message: &[u8], signature: &[u8]) -> bool {
+            device == "phone" && signature.strip_prefix(b"key".as_slice()) == Some(message)
+        }
+    }
+
+    struct Quiet;
+
+    impl CardEvents for Quiet {
+        fn raised(&self, _p: &Pending) {}
+        fn withdrawn(&self, _approval_id: &str) {}
+    }
+
+    fn context() -> (ControlContext, Arc<HookAsks>, Arc<NodeApprovals>) {
+        let approvals = Arc::new(NodeApprovals::new("node-1", Box::new(Fake)));
+        let asks = Arc::new(HookAsks::new(
+            Arc::clone(&approvals),
+            Arc::new(Quiet) as Arc<dyn CardEvents>,
+        ));
+        let ctx = ControlContext::new(
+            Arc::new(Mutex::new(Supervisor::new(
+                crate::supervisor::SupervisorConfig {
+                    node: agora_core::NodeId::new("node-1"),
+                    restart: crate::supervisor::RestartPolicy::default(),
+                    terminal: crate::terminal::TerminalOptions::default(),
+                    limits: crate::supervisor::NodeLimits::default(),
+                },
+            ))),
+            Vec::new(),
+            std::env::temp_dir().join("agora-hook-ask-resolve-unused"),
+            "node-1".into(),
+            None,
+            None,
+            Some(Arc::clone(&approvals)),
+            Arc::new(crate::chat::ChatBoard::new()),
+        )
+        .with_hook_asks(Arc::clone(&asks));
+        (ctx, asks, approvals)
+    }
+
+    fn resolve(id: &str, approved: bool, scope: v1::ApprovalScope) -> Cmd {
+        let mut signature = b"key".to_vec();
+        signature.extend(signed_message("node-1", id, approved));
+        Cmd::ApprovalResolve(v1::ApprovalResolve {
+            approval_id: id.into(),
+            approved,
+            signer_device_id: "phone".into(),
+            signature,
+            scope: scope as i32,
+            ..Default::default()
+        })
+    }
+
+    fn open(asks: &HookAsks, agent: &str) -> crate::hook_ask::Opened {
+        asks.open(
+            &AgentId::new(agent),
+            "Bash",
+            "ls",
+            crate::daemon::now_ms(),
+            60_000,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn allow_and_deny_reach_the_waiting_hook() {
+        let (ctx, asks, approvals) = context();
+        let opened = open(&asks, "agent-1");
+        execute::execute(
+            &ctx,
+            &resolve(&opened.approval_id, true, v1::ApprovalScope::Once),
+        )
+        .unwrap();
+        assert_eq!(opened.answer.try_recv(), Ok(AskDecision::Allow));
+        assert!(!approvals.is_pending(&opened.approval_id));
+        let opened = open(&asks, "agent-1");
+        execute::execute(
+            &ctx,
+            &resolve(&opened.approval_id, false, v1::ApprovalScope::Unspecified),
+        )
+        .unwrap();
+        assert_eq!(opened.answer.try_recv(), Ok(AskDecision::Deny));
+        assert_eq!(asks.open_count(), 0);
+    }
+
+    #[test]
+    fn always_is_refused_and_a_bad_signature_spends_nothing() {
+        let (ctx, asks, approvals) = context();
+        let opened = open(&asks, "agent-1");
+        let err = execute::execute(
+            &ctx,
+            &resolve(&opened.approval_id, true, v1::ApprovalScope::Always),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::ApprovalScopeUnavailable);
+        let Cmd::ApprovalResolve(mut forged) =
+            resolve(&opened.approval_id, true, v1::ApprovalScope::Once)
+        else {
+            unreachable!()
+        };
+        forged.signature = b"nope".to_vec();
+        let err = execute::execute(&ctx, &Cmd::ApprovalResolve(forged)).unwrap_err();
+        assert_eq!(err.code, ErrorCode::ApprovalSignatureInvalid);
+        assert!(approvals.is_pending(&opened.approval_id));
+        assert!(opened.answer.try_recv().is_err(), "the hook still waits");
+        execute::execute(
+            &ctx,
+            &resolve(&opened.approval_id, true, v1::ApprovalScope::Once),
+        )
+        .unwrap();
+        assert_eq!(opened.answer.try_recv(), Ok(AskDecision::Allow));
+    }
+
+    #[test]
+    fn a_decision_after_the_question_closed_is_answered_elsewhere() {
+        let (ctx, asks, approvals) = context();
+        let opened = open(&asks, "agent-1");
+        assert!(asks.close_agent(&AgentId::new("agent-1"), AskEnd::Elsewhere));
+        let err = execute::execute(
+            &ctx,
+            &resolve(&opened.approval_id, true, v1::ApprovalScope::Once),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::ApprovalAnsweredElsewhere);
+        assert_eq!(
+            opened.answer.try_recv(),
+            Ok(AskDecision::Ended(AskEnd::Elsewhere))
+        );
+        assert!(!approvals.is_pending(&opened.approval_id));
+        // A decision answered once is not taken twice either.
+        let opened = open(&asks, "agent-1");
+        let allow = resolve(&opened.approval_id, true, v1::ApprovalScope::Once);
+        execute::execute(&ctx, &allow).unwrap();
+        assert_eq!(
+            execute::execute(&ctx, &allow).unwrap_err().code,
+            ErrorCode::ApprovalAnsweredElsewhere
+        );
+    }
+
+    #[test]
+    fn a_single_key_into_the_agents_terminal_ends_its_question() {
+        let (ctx, asks, _) = context();
+        for key in [b"1".to_vec(), vec![0x1b]] {
+            let opened = open(&asks, "agent-1");
+            let other = open(&asks, "agent-2");
+            // The agent has no terminal here: the key is refused, but the question ended before it was written.
+            let _ = execute::execute(
+                &ctx,
+                &Cmd::TerminalInput(v1::TerminalInput {
+                    terminal_id: "t-agent-1".into(),
+                    data: key.clone(),
+                }),
+            );
+            assert_eq!(
+                opened.answer.try_recv(),
+                Ok(AskDecision::Ended(AskEnd::Elsewhere)),
+                "{key:?}"
+            );
+            assert!(
+                other.answer.try_recv().is_err(),
+                "another agent's stays open"
+            );
+            asks.close_agent(&AgentId::new("agent-2"), AskEnd::Closed);
+        }
+    }
+
+    /// agent-249's M1: the person coming back to the window re-focuses the terminal, which sends a focus report; that and the
+    /// mouse's reports leave the question open, and the key typed after them (in the same write) ends it.
+    #[test]
+    fn the_terminals_own_reports_leave_the_question_open() {
+        let (ctx, asks, _) = context();
+        let opened = open(&asks, "agent-1");
+        let input = |data: &[u8]| {
+            let _ = execute::execute(
+                &ctx,
+                &Cmd::TerminalInput(v1::TerminalInput {
+                    terminal_id: "t-agent-1".into(),
+                    data: data.to_vec(),
+                }),
+            );
+        };
+        input(b"\x1b[I");
+        input(b"\x1b[<0;3;4M\x1b[<0;3;4m\x1b[O");
+        assert!(opened.answer.try_recv().is_err(), "still open");
+        assert_eq!(asks.open_count(), 1);
+        input(b"\x1b[I1");
+        assert_eq!(
+            opened.answer.try_recv(),
+            Ok(AskDecision::Ended(AskEnd::Elsewhere))
+        );
+        assert_eq!(asks.open_count(), 0);
+    }
+}

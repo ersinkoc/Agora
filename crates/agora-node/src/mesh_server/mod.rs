@@ -681,6 +681,62 @@ pub const MAX_REPORT_LINE: usize = 4096;
 /// length in minutes, share used and reset time.
 pub const REPORT_QUOTA_METHOD: &str = "agora/report_quota";
 
+/// ADR-0200 layer 1: a terminal agent's permission hook (`agora agent ask`) asks the person with this method: the first line of a
+/// connection of its own on the agent's socket, held until the answer ([`ask_wait`]) and closed. Never a tool.
+pub const REQUEST_PERMISSION_METHOD: &str = "agora/request_permission";
+/// ADR-0200 layer 1: the longest [`REQUEST_PERMISSION_METHOD`] line; a longer one is refused (`input`) without being parsed.
+pub const MAX_ASK_LINE: usize = 80 * 1024;
+
+/// A [`REQUEST_PERMISSION_METHOD`] line as it was read: the run's `token`, the report order `seq` (not checked: a question changes no
+/// state), the `binding` of the hook entry that asks (`hook`), the tool's name and input object, and the conversation it names.
+#[derive(Debug, Clone, Copy)]
+pub struct PermissionAsk<'a> {
+    pub token: &'a str,
+    pub seq: u64,
+    pub binding: &'a str,
+    pub tool: &'a str,
+    pub input: &'a Value,
+    pub session: Option<&'a str>,
+    /// How long the node held the connection before it read the line: the hook counts its wait from the connection's start.
+    pub held: Duration,
+}
+
+/// The [`PermissionAsk`] of a [`REQUEST_PERMISSION_METHOD`] line's params; `Err("input")` when its `input` is not a JSON object or is
+/// over [`crate::hook_ask::MAX_ASK_INPUT`] as compact JSON. Missing words are empty, and refused where they are checked.
+pub fn permission_ask_of(p: Option<&Value>) -> Result<PermissionAsk<'_>, &'static str> {
+    let p = p.ok_or("input")?;
+    let str_of = |k: &str| p.get(k).and_then(Value::as_str);
+    let input = p.get("input").filter(|v| v.is_object()).ok_or("input")?;
+    if input.to_string().len() > crate::hook_ask::MAX_ASK_INPUT {
+        return Err("input");
+    }
+    Ok(PermissionAsk {
+        token: str_of("token").unwrap_or(""),
+        seq: p.get("seq").and_then(Value::as_u64).unwrap_or(0),
+        binding: str_of("hook").unwrap_or(""),
+        tool: str_of("tool").unwrap_or(""),
+        input,
+        session: str_of("session_id"),
+        held: Duration::ZERO,
+    })
+}
+
+/// A permission question the taker opened: its card, where the answer comes, and how long the hook may wait for it (the card's own
+/// time, counted from the connection's start).
+pub struct AskTicket {
+    pub approval_id: String,
+    pub answer: std::sync::mpsc::Receiver<crate::hook_ask::AskDecision>,
+    pub wait: Duration,
+}
+
+/// Why a permission question was not opened: refused (`agent.ask_refused` with this reason), or answered at once with no decision
+/// (the tool's own dialog decides).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskNot {
+    Refused(&'static str),
+    Ended(crate::hook_ask::AskEnd),
+}
+
 /// ADR-0196 (B): `agora open-url` asks to open an address with this method, the first line of a connection of its own on the agent's
 /// socket with the run's token, answered and closed. The address is offered in the window; it is never opened on this machine.
 pub const OPEN_URL_METHOD: &str = "agora/open_url";
@@ -760,6 +816,25 @@ pub trait StateReports: Send + Sync {
     /// t-6331: a stand that its first look found the run's own was refused before it parked, and why (a word of
     /// [`crate::hook_mail::stand_refusal`], or `person`), for the audit.
     fn stand_refused(&self, _agent: &AgentId, _word: &'static str) {}
+
+    /// ADR-0200 layer 1: a permission hook asks the person ([`REQUEST_PERMISSION_METHOD`]): the question is opened and its card raised,
+    /// or not. A taker that does not follow questions refuses them as `disabled`.
+    fn ask_permission(
+        &self,
+        _agent: &AgentId,
+        _peer: Option<u32>,
+        _ask: &PermissionAsk<'_>,
+    ) -> Result<AskTicket, AskNot> {
+        Err(AskNot::Refused("disabled"))
+    }
+
+    /// ADR-0200 layer 1: whether the card `approval_id` still waits for a decision (looked at each time a waiting hook polls).
+    fn ask_pending(&self, _approval_id: &str) -> bool {
+        false
+    }
+
+    /// ADR-0200 layer 1: the waiting hook's question ended without the person's answer reaching it (`end`): closed, its card withdrawn.
+    fn ask_close(&self, _approval_id: &str, _end: crate::hook_ask::AskEnd) {}
 
     /// ADR-0196 (B): a program of the agent asks to open `url` ([`OPEN_URL_METHOD`]). `Err` is the stable reason of
     /// `open_url.refused`. A taker that does not offer opens refuses them as `disabled`.
@@ -1111,6 +1186,93 @@ pub fn stand_wait(
         reports.stand_noted(agent, Some((end, secs)));
     }
     stood(end)
+}
+
+/// ADR-0200 layer 1: a permission hook waits on its own connection for the person's answer ([`REQUEST_PERMISSION_METHOD`]). The
+/// question is opened by the taker (or refused: `agent.ask_refused`, or answered at once with no decision); then the hook waits until
+/// the answer comes, the question is closed elsewhere (a key at the terminal, the agent moving on or ending), its card is no longer
+/// waiting, its time runs out (`expired`), the hook goes away (`hung_up`) or the endpoint closes. Any end other than an answer
+/// closes the question first; whatever reached the question's channel by then is the answer given (an answer taken just before the
+/// close still is). Answers: `{"decision":"allow"|"deny"}` or `{"decision":null,"ended":<word>}`. Called on the connection's own
+/// thread, which it holds until then.
+pub fn ask_wait(
+    id: Value,
+    agent: &AgentId,
+    peer: Option<u32>,
+    reports: &dyn StateReports,
+    ask: &PermissionAsk<'_>,
+    stop: &AtomicBool,
+    hung_up: &mut dyn FnMut() -> bool,
+) -> Message {
+    use crate::hook_ask::{AskDecision, AskEnd};
+    use std::sync::mpsc::RecvTimeoutError;
+    let start = Instant::now();
+    let reply = |d: AskDecision| Message::Response {
+        id: id.clone(),
+        result: match d {
+            AskDecision::Allow => json!({"decision": "allow"}),
+            AskDecision::Deny => json!({"decision": "deny"}),
+            AskDecision::Ended(end) => json!({"decision": null, "ended": end.word()}),
+        },
+    };
+    let ticket = match reports.ask_permission(agent, peer, ask) {
+        Ok(t) => t,
+        Err(AskNot::Ended(end)) => return reply(AskDecision::Ended(end)),
+        Err(AskNot::Refused(reason)) => {
+            return Message::ErrorResponse {
+                id,
+                code: -32001,
+                data: Some(json!({"code": "agent.ask_refused", "reason": reason})),
+            };
+        }
+    };
+    // Closed however this ends, an unwind included; an answer leaves nothing to close.
+    let mut open = OpenQuestion {
+        reports,
+        approval_id: &ticket.approval_id,
+        armed: true,
+    };
+    let deadline = start + ticket.wait.saturating_sub(ask.held);
+    loop {
+        let end = match ticket.answer.recv_timeout(POLL) {
+            Ok(decision) => {
+                open.armed = false;
+                return reply(decision);
+            }
+            Err(RecvTimeoutError::Disconnected) => AskEnd::Closed,
+            Err(RecvTimeoutError::Timeout) => {
+                if stop.load(Ordering::Acquire) || hung_up() {
+                    AskEnd::Closed
+                } else if Instant::now() >= deadline {
+                    AskEnd::Expired
+                } else if !reports.ask_pending(&ticket.approval_id) {
+                    AskEnd::Closed
+                } else {
+                    continue;
+                }
+            }
+        };
+        open.armed = false;
+        reports.ask_close(&ticket.approval_id, end);
+        return reply(ticket.answer.try_recv().unwrap_or(AskDecision::Ended(end)));
+    }
+}
+
+/// ADR-0200 layer 1: a waiting hook's question, closed if its wait ends without an answer by a way [`ask_wait`] does not see (an
+/// unwind).
+struct OpenQuestion<'a> {
+    reports: &'a dyn StateReports,
+    approval_id: &'a str,
+    armed: bool,
+}
+
+impl Drop for OpenQuestion<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.reports
+                .ask_close(self.approval_id, crate::hook_ask::AskEnd::Closed);
+        }
+    }
 }
 
 /// t-6331 S4: a parked stand's `waiting` reach, given back when it is dropped.
@@ -2262,6 +2424,8 @@ fn tool_error(text: &str) -> Option<agora_protocol::Error> {
     Some(e)
 }
 
+#[cfg(test)]
+mod ask_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod bound_dispatch_tests;

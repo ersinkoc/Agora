@@ -120,6 +120,9 @@ pub struct ControlContext {
     pub events: Option<Arc<EventSink>>,
     pub mesh: Option<Arc<crate::mesh_server::MeshServer>>,
     pub approvals: Option<Arc<crate::approvals::NodeApprovals>>,
+    /// ADR-0200 layer 1: the agents' open permission questions: a decision on one goes to its waiting hook, and a key or a prompt
+    /// into the agent's terminal ends it. `None`: no question is ever open here.
+    pub(crate) hook_asks: Option<Arc<crate::hook_ask::HookAsks>>,
     default_login: Option<crate::accounts::DefaultLoginProbe>,
     pub(crate) local_review_grants: Option<Arc<crate::grants::Grants>>,
     bound_receipts: bound_receipts::Receipts,
@@ -279,6 +282,7 @@ impl ControlContext {
             previews: Arc::new(crate::preview::Previews::new(Vec::new())),
             github_actions: None,
             installs: None,
+            hook_asks: None,
             self_updates: None,
             agent_versions: None,
             remote_access: None,
@@ -563,6 +567,13 @@ impl ControlContext {
         if let Some(wake) = &self.git_wake {
             wake.store(true, Ordering::Release);
         }
+    }
+
+    /// ADR-0200 layer 1: the agents' open permission questions ([`Self::hook_asks`]).
+    #[must_use]
+    pub fn with_hook_asks(mut self, asks: Arc<crate::hook_ask::HookAsks>) -> Self {
+        self.hook_asks = Some(asks);
+        self
     }
 
     /// Makes the node read its manifest folder again before it lists or starts agents.

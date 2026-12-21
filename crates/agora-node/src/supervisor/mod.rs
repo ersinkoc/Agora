@@ -60,9 +60,9 @@ pub(crate) use helpers::inherited_session_markers;
 pub(crate) use helpers::log_call_failure;
 use helpers::*;
 pub use helpers::{
-    await_first_reports, FirstReport, HookMailFacts, HookReport, StandFacts, FIRST_REPORT_WAIT,
-    MAX_QUOTA_REPORTS, OPEN_URL_SOCKET_ENV, OPEN_URL_TOKEN_ENV, QUOTA_REPORT_RATE, REPORT_RATE,
-    REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
+    await_first_reports, AskTerms, FirstReport, HookMailFacts, HookReport, StandFacts, ASK_RATE,
+    ASK_WINDOW, FIRST_REPORT_WAIT, MAX_QUOTA_REPORTS, OPEN_URL_SOCKET_ENV, OPEN_URL_TOKEN_ENV,
+    QUOTA_REPORT_RATE, REPORT_RATE, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
 };
 use launch::*;
 #[cfg(test)]
@@ -247,6 +247,8 @@ struct Extras {
     /// that name it, which a run whose grant is refused starts without.
     hook_settings: Option<agora_platform::HookSettings>,
     hook_args: Vec<String>,
+    /// ADR-0200 layer 1: the binding of the permission hook entry the node installed with this launch's hooks file, if the kind has one.
+    ask_binding: Option<String>,
 }
 
 /// ADR-0122 Amendment C: the two forms of a one-file kind's `[mcp] flag`, which lead `Extras::argv`.

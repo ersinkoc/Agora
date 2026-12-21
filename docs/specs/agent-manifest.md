@@ -63,7 +63,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 48 with `[process] end_own_scope` (t-11976), 47 with `[paste]` (ADR-0199), 46 with `[host] features_path` (ADR-0190 Amendment B), 45 with `[[launch.option]] off_args` (t-11427), 44 with two `credential_fd_env` entries or `credential_fd_first` (t-6741), 42 with `[host]` (ADR-0190), 41 with `[resume] fork_args` (ADR-0118 Amendment D), 40 with `[hooks] windows_powershell_min_version` (t-6723), 39 with `[update] check_current`/`check_available` (ADR-0181), 38 with `[sessions] append_system_prompt` (ADR-0182), 37 with `[sessions] id_filename` (ADR-0179), 36 with `[sessions] id_after` (ADR-0154, t-6786), 35 with `[quota.command]` (ADR-0091 Amendment A, t-6515), 34 with `[hooks] stand` (ADR-0175, t-6331), 33 with `[[hooks.event]] mail` (ADR-0175, t-6330), 32 with `[hooks] settings` (t-6321), 30 with `[reply] person_result_type` (t-5520 S4b), 29 with `[transcript] format = "wrongstack.jsonl.v1"` (ADR-0168, t-5520), 28 with `[transcript] format = "codex.rollout.v1"` (ADR-0168, t-5520), 27 with `[transcript]` (ADR-0168, t-5520), 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 49 with `[[hooks.event]] ask` or `[hooks] ask_max_s` (ADR-0200 layer 1, t-12291), 48 with `[process] end_own_scope` (t-11976), 47 with `[paste]` (ADR-0199), 46 with `[host] features_path` (ADR-0190 Amendment B), 45 with `[[launch.option]] off_args` (t-11427), 44 with two `credential_fd_env` entries or `credential_fd_first` (t-6741), 42 with `[host]` (ADR-0190), 41 with `[resume] fork_args` (ADR-0118 Amendment D), 40 with `[hooks] windows_powershell_min_version` (t-6723), 39 with `[update] check_current`/`check_available` (ADR-0181), 38 with `[sessions] append_system_prompt` (ADR-0182), 37 with `[sessions] id_filename` (ADR-0179), 36 with `[sessions] id_after` (ADR-0154, t-6786), 35 with `[quota.command]` (ADR-0091 Amendment A, t-6515), 34 with `[hooks] stand` (ADR-0175, t-6331), 33 with `[[hooks.event]] mail` (ADR-0175, t-6330), 32 with `[hooks] settings` (t-6321), 30 with `[reply] person_result_type` (t-5520 S4b), 29 with `[transcript] format = "wrongstack.jsonl.v1"` (ADR-0168, t-5520), 28 with `[transcript] format = "codex.rollout.v1"` (ADR-0168, t-5520), 27 with `[transcript]` (ADR-0168, t-5520), 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -202,12 +202,17 @@ session = "session_id"                  # optional: dotted path in the hook's in
 trust_ms = 5000                         # 1000..=60000: how long the screen must read another state before it replaces a report
 # stand = "async_rewake"                # min_engine 34 (ADR-0175, t-6331): stand by in `Stop` for the run's next direct item;
 # stand_max_s = 1800                    # "async_rewake" (claude_settings_json) or "blocking_stop" (codex_config_flags), 60..=1800 s
+# ask_max_s = 600                      # min_engine 49 (ADR-0200 layer 1, t-12291): how long a permission prompt's card waits, 30..=600 s;
+#                                       # required with an event whose `ask` is "permission", refused without one
 
 [[hooks.event]]
 name = "UserPromptSubmit"
 state = "working"                       # working | blocked | idle | done
 # mail = "context"                      # min_engine 33 (ADR-0175, t-6330): "context" adds the node's fixed line of unread mesh mail to
 #                                       # the model's context; "stop" blocks the end of the turn with it (one event name at most)
+# ask = "permission"                    # min_engine 49 (ADR-0200 layer 1, t-12291), "claude_settings_json" only: this event's hook
+#                                       # brings the tool's permission prompt to the window and waits for the person; "end" marks an
+#                                       # event whose report ends an open prompt (the tool moved on)
 
 [resume]
 argv = ["example-agent", "--resume", "{session_id}"]
@@ -1026,4 +1031,9 @@ its next direct item (`docs/specs/mesh-tools.md`): `async_rewake` (`claude_setti
 `{"type":"command","command":"<agora> agent report --event Stop --session-from <session> --stand <stand_max_s>","timeout":<stand_max_s>,
 "async":true,"asyncRewake":true}`, which runs in the background and exits 2 with the node's fixed line on an item (the tool wakes the
 agent with it); `blocking_stop` (`codex_config_flags` only) adds `--stand <stand_max_s>` to that event's own report and sets its
-`timeout` to it, so the tool holds the turn until the node answers. Every other entry stays the same.
+`timeout` to it, so the tool holds the turn until the node answers. Every other entry stays the same. An event's `ask` (`min_engine = 49`,
+ADR-0200 layer 1, t-12291; `claude_settings_json` only: Codex's dialog is hidden while its hook waits) is `permission` or `end`; every
+entry of one event name says the same; one event at most says `permission`, with no `matcher` (every permission prompt of the tool),
+and `ask_max_s` (30..=600) is given exactly when one does. The node reads `end` by the event's name when that event's hook reports, and
+ends the run's open prompt then. No shipped manifest sets `ask` yet: the node side is in place, and the hooks writer and the Claude Code
+manifest come with the step that turns it on.

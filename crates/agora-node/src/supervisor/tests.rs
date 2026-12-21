@@ -2839,6 +2839,166 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// ADR-0200 layer 1 (t-12291): a kind with a `permission` hook event gets a fresh binding for its hooks file; a question is checked
+    /// as a report is (self reports on, a terminal agent, the run's token), then by that binding, a plain tool word, the session rule of
+    /// decision 6 (never setting the session), and six a minute per run. A kind without the event has no binding and asks nothing; a
+    /// report of an event marked `end` ends the question, of any other does not.
+    #[test]
+    #[cfg(unix)]
+    fn a_permission_question_is_checked_by_token_binding_tool_session_and_rate() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("ask-check");
+        sup.cfg.limits.max_agents = Some(3);
+        sup.set_hooks_root(root.join("hooks"));
+        sup.set_launch_hook(Box::new(|launch| {
+            Some(agora_adapters::inject::Endpoint {
+                command: launch.worktree.join("agora"),
+                socket: launch.worktree.join("mesh.sock"),
+            })
+        }));
+        let kind = |name: &str, ask: bool| {
+            let (permission, secs, end) = if ask {
+                (
+                    "[[hooks.event]]\nname = \"PermissionRequest\"\nstate = \"blocked\"\nask = \"permission\"\n",
+                    "ask_max_s = 120\n",
+                    "ask = \"end\"\n",
+                )
+            } else {
+                ("", "", "")
+            };
+            Manifest::parse(&format!(
+                "kind = \"{name}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 49\n[process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\"]\n\
+                 [session]\nid_args = [\"--session-id\", \"{{session_id}}\"]\n[hooks]\nformat = \"claude_settings_json\"\n\
+                 flag = [\"--settings\", \"{{hooks_file}}\"]\n{secs}{permission}[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n{end}"
+            ))
+            .unwrap()
+        };
+        sup.register(kind("asks", true));
+        sup.register(kind("plain", false));
+        let now = Instant::now();
+        let a = sup.start(&req(&repo, &root, "asks", "first"), now).unwrap();
+        let b = sup
+            .start(&req(&repo, &root, "plain", "second"), now)
+            .unwrap();
+        let token = sup.report_token(&a).unwrap();
+        let binding = sup
+            .ask_binding(&a)
+            .expect("a binding for the permission hook");
+        assert_eq!(binding.len(), 32);
+        assert!(binding.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(binding, token);
+        let held = sup.session_of(&a).unwrap();
+        let other = sup.session_of(&b).unwrap();
+        let check =
+            |sup: &mut Supervisor,
+             token: &str,
+             binding: &str,
+             tool: &str,
+             session: Option<&str>,
+             at: Instant| { sup.ask_check(&a, token, binding, tool, session, at) };
+        assert_eq!(
+            check(&mut sup, &token, &binding, "Bash", None, now),
+            Ok(AskTerms { ask_max_s: 120 })
+        );
+        assert_eq!(
+            check(&mut sup, "wrong", &binding, "Bash", None, now),
+            Err("token")
+        );
+        let plain_token = sup.report_token(&b).unwrap();
+        assert_eq!(
+            check(&mut sup, &plain_token, &binding, "Bash", None, now),
+            Err("token")
+        );
+        assert_eq!(
+            check(&mut sup, &token, "0123", "Bash", None, now),
+            Err("binding")
+        );
+        assert_eq!(
+            check(&mut sup, &token, &token, "Bash", None, now),
+            Err("binding")
+        );
+        for bad in ["", "Ba sh", "a/b"] {
+            assert_eq!(
+                check(&mut sup, &token, &binding, bad, None, now),
+                Err("tool"),
+                "{bad}"
+            );
+        }
+        // Decision 6: only the agent's own conversation (the node chose its id); a question never sets the session.
+        assert!(check(&mut sup, &token, &binding, "Bash", Some(&held), now).is_ok());
+        assert_eq!(
+            check(&mut sup, &token, &binding, "Bash", Some(&other), now),
+            Err("session")
+        );
+        assert_eq!(
+            check(
+                &mut sup,
+                &token,
+                &binding,
+                "Bash",
+                Some("ddb9504f-9777-4af4-8e90-56ce9153e1a8"),
+                now
+            ),
+            Err("session")
+        );
+        assert_eq!(sup.session_of(&a).as_deref(), Some(held.as_str()));
+        // Six a minute per run: two taken above, four more, then refused until the minute is over.
+        for _ in 0..4 {
+            assert!(check(&mut sup, &token, &binding, "Write", None, now).is_ok());
+        }
+        assert_eq!(
+            check(&mut sup, &token, &binding, "Bash", None, now),
+            Err("rate")
+        );
+        let later = now + ASK_WINDOW;
+        assert!(check(&mut sup, &token, &binding, "Bash", None, later).is_ok());
+        // Policy off: refused before anything else.
+        sup.set_self_report(false);
+        assert_eq!(
+            check(&mut sup, &token, &binding, "Bash", None, later),
+            Err("disabled")
+        );
+        sup.set_self_report(true);
+        // A kind with no permission event: no binding, nothing asked.
+        assert_eq!(sup.ask_binding(&b), None);
+        assert_eq!(
+            sup.ask_check(&b, &plain_token, &binding, "Bash", None, later),
+            Err("disabled")
+        );
+        assert_eq!(
+            sup.ask_check(
+                &AgentId::new("agent-none"),
+                &token,
+                &binding,
+                "Bash",
+                None,
+                later
+            ),
+            Err("token")
+        );
+        // Only an event marked `end` ends a question.
+        assert!(sup.ask_ends_on(&a, "Stop"));
+        assert!(!sup.ask_ends_on(&a, "PermissionRequest"));
+        assert!(!sup.ask_ends_on(&b, "Stop"));
+        // An adapter agent asks through its own protocol.
+        let command = serde_json::to_string(&[fake_agent_bin::path(), "--adapter".into()]).unwrap();
+        sup.register(
+            Manifest::parse(&format!(
+                "kind = \"adp\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n"
+            ))
+            .unwrap(),
+        );
+        let c = sup.start(&req(&repo, &root, "adp", "third"), now).unwrap();
+        assert_eq!(
+            sup.ask_check(&c, &token, &binding, "Bash", None, later),
+            Err("not_terminal")
+        );
+        let _ = sup.stop(&c);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_verified_switch_keeps_the_old_id_when_the_report_or_owner_does_not_match() {

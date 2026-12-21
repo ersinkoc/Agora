@@ -4418,6 +4418,9 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                     while !stop.load(Ordering::Acquire) {
                         let started = std::time::Instant::now();
                         let accepted = AtomicBool::new(false);
+                        // ADR-0200 layer 1 (D1): down until the hub takes this dial; a permission prompt asked meanwhile is not
+                        // brought to the window.
+                        sink.set_hub_link(crate::daemon::HubLinkState::Down);
                         // A renewed certificate is used from this dial on (ADR-0085). Read off the runtime's thread: the files wait
                         // for the link folder's guard.
                         // ADR-0086 step 3: so is a CA a takeover's record pinned, and a follow a crash left half done is finished
@@ -4490,6 +4493,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                 while !accepted.load(Ordering::Acquire) {
                                     tokio::time::sleep(Duration::from_millis(50)).await;
                                 }
+                                sink.set_hub_link(crate::daemon::HubLinkState::Up);
                                 if let Some(dir) = &dialled.state_dir {
                                     let url = connected_url.lock().ok().and_then(|url| url.clone());
                                     if let Some(url) = url {
@@ -4523,6 +4527,8 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                 () = changed => Err(LinkError::OffersChanged),
                             }
                         };
+                        // ADR-0200 layer 1 (D1): the run ended, whichever way.
+                        sink.set_hub_link(crate::daemon::HubLinkState::Down);
                         if stop.load(Ordering::Acquire) {
                             break;
                         }

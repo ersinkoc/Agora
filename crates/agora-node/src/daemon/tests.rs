@@ -3189,3 +3189,206 @@ fn a_runs_unknown_host_event_words_are_audited_at_most_a_few() {
         (AgentId::new("agent-2"), run, "w0".to_string())
     ));
 }
+
+/// ADR-0200 layer 1 (t-12291): the node's taker of a permission hook's question: refused as the supervisor refuses it, answered at
+/// once with `no_one` and no card while nobody could answer (D1: no hub link, a link that is down, no trusted device), with `cut` and
+/// no card for a text too long to show whole (D2), and otherwise opened with its card; a report of an event marked `end`, or one
+/// that moves the agent on from waiting, ends it.
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod hook_ask_taker_tests {
+    use super::*;
+    use crate::approvals::{NodeApprovals, P256Verifier, Verifier};
+    use crate::hook_ask::{AskDecision, AskEnd, CardEvents, HookAsks};
+    use crate::mesh_server::{AskNot, MailAsk, PermissionAsk, StateReports};
+    use serde_json::{json, Value};
+
+    /// Verifies nothing, but keeps no list: "someone could answer".
+    struct Trusting;
+
+    impl Verifier for Trusting {
+        fn verify(&self, _device: &str, _message: &[u8], _signature: &[u8]) -> bool {
+            false
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    const KIND: &str = "kind = \"asks\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 49\n\
+        [process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\"]\n\
+        [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\nask_max_s = 120\n\
+        [[hooks.event]]\nname = \"PermissionRequest\"\nstate = \"blocked\"\nask = \"permission\"\n\
+        [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nask = \"end\"\n";
+
+    #[test]
+    fn a_question_reaches_the_window_only_while_someone_could_answer_it() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("agora-daemon-ask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: NodeId::new("n1"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        sup.set_hooks_root(root.join("hooks"));
+        sup.set_launch_hook(Box::new(|launch| {
+            Some(agora_adapters::inject::Endpoint {
+                command: launch.worktree.join("agora"),
+                socket: launch.worktree.join("mesh.sock"),
+            })
+        }));
+        sup.register(agora_adapters::Manifest::parse(KIND).unwrap());
+        let a = sup
+            .start(
+                &crate::supervisor::StartRequest {
+                    kind: "asks".into(),
+                    checkout: repo.clone(),
+                    worktree_root: root.join("wt"),
+                    name: "first".into(),
+                    base: None,
+                },
+                Instant::now(),
+            )
+            .unwrap();
+        let token = sup.report_token(&a).unwrap();
+        let binding = sup.ask_binding(&a).unwrap();
+        let peer = sup.report_root(&a);
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let events = Arc::new(EventSink::open(&data, "n1").unwrap());
+        let approvals = Arc::new(NodeApprovals::new("n1", Box::new(P256Verifier::new())));
+        let asks = Arc::new(HookAsks::new(
+            Arc::clone(&approvals),
+            Arc::clone(&events) as Arc<dyn CardEvents>,
+        ));
+        let taker = HookReports {
+            chat: Arc::new(crate::chat::ChatBoard::new()),
+            data_dir: data.clone(),
+            switch_audit: Mutex::new(()),
+            supervisor: Arc::new(Mutex::new(sup)),
+            events: Arc::clone(&events),
+            mesh: std::sync::Weak::new(),
+            host_words: Mutex::default(),
+            open_urls: Arc::default(),
+            approvals: Arc::clone(&approvals),
+            asks: Arc::clone(&asks),
+        };
+        let ls = json!({"command": "ls"});
+        let question = |binding: &str, input: &Value| {
+            taker.ask_permission(
+                &a,
+                peer,
+                &PermissionAsk {
+                    token: &token,
+                    seq: 1,
+                    binding,
+                    tool: "Bash",
+                    input,
+                    session: None,
+                    held: Duration::ZERO,
+                },
+            )
+        };
+        let report = |state: &str, event: &str, seq: u64| {
+            taker.report_mail(
+                &a,
+                peer,
+                &crate::supervisor::HookReport {
+                    token: &token,
+                    state,
+                    seq,
+                    session: None,
+                },
+                &MailAsk {
+                    event,
+                    session_start: None,
+                    stop_hook_active: false,
+                    arrived: Instant::now(),
+                    within: Duration::from_secs(1),
+                },
+            )
+        };
+        // D1: no hub link set up, one that is down, and one that is up with no trusted device: nobody could answer.
+        assert_eq!(events.hub_link(), HubLinkState::None);
+        assert_eq!(
+            question(&binding, &ls).err(),
+            Some(AskNot::Ended(AskEnd::NoOne))
+        );
+        events.set_hub_link(HubLinkState::Down);
+        assert_eq!(
+            question(&binding, &ls).err(),
+            Some(AskNot::Ended(AskEnd::NoOne))
+        );
+        events.set_hub_link(HubLinkState::Up);
+        assert_eq!(
+            question(&binding, &ls).err(),
+            Some(AskNot::Ended(AskEnd::NoOne))
+        );
+        assert_eq!(approvals.pending_count(), 0, "no card was raised");
+        approvals.set_verifier(Box::new(Trusting));
+        // Refused as the supervisor refuses it, before anything else.
+        assert_eq!(
+            question("0123", &ls).err(),
+            Some(AskNot::Refused("binding"))
+        );
+        // D2: a text too long to show whole raises no card.
+        let long = json!({"command": "x".repeat(crate::approvals::MAX_AGENT_DETAIL_BYTES + 1)});
+        assert_eq!(
+            question(&binding, &long).err(),
+            Some(AskNot::Ended(AskEnd::Cut))
+        );
+        assert_eq!(approvals.pending_count(), 0);
+        // Opened: its card shows the command, and waits the kind's `ask_max_s`.
+        report("blocked", "PermissionRequest", 2).unwrap();
+        let ticket = question(&binding, &ls).unwrap();
+        assert_eq!(ticket.wait, Duration::from_secs(120));
+        let card = approvals.waiting().pop().unwrap();
+        assert_eq!(
+            (card.id.as_str(), card.action.as_str(), card.detail.as_str()),
+            (ticket.approval_id.as_str(), "Bash", "ls")
+        );
+        assert!(taker.ask_pending(&ticket.approval_id));
+        // A report of the event marked `end`, with no change of state, ends it.
+        report("blocked", "Stop", 3).unwrap();
+        assert_eq!(
+            ticket.answer.try_recv(),
+            Ok(AskDecision::Ended(AskEnd::Elsewhere))
+        );
+        assert!(
+            !taker.ask_pending(&ticket.approval_id),
+            "its card withdrawn"
+        );
+        // A report that moves the agent on from waiting ends the next one.
+        let ticket = question(&binding, &ls).unwrap();
+        report("working", "UserPromptSubmit", 4).unwrap();
+        assert_eq!(
+            ticket.answer.try_recv(),
+            Ok(AskDecision::Ended(AskEnd::Elsewhere))
+        );
+        assert_eq!(asks.open_count(), 0);
+        drop(taker);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

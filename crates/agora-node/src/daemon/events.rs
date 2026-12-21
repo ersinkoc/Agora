@@ -143,6 +143,7 @@ impl EventSink {
             clone_link: AtomicBool::new(false),
             clone_lines: Mutex::new(std::collections::VecDeque::new()),
             clone_waiting: AtomicBool::new(false),
+            hub_link: std::sync::atomic::AtomicU8::new(HubLinkState::None.byte()),
             trusted: Mutex::new(None),
             typing: Mutex::new(None),
             update_channel: Mutex::new(String::new()),
@@ -458,6 +459,16 @@ impl EventSink {
             .unwrap_or_else(|e| e.into_inner())
             .drain(..)
             .collect()
+    }
+
+    /// ADR-0200 layer 1 (D1): the uplink loop says where its link is ([`HubLinkState`]). Called by that loop only.
+    pub fn set_hub_link(&self, state: HubLinkState) {
+        self.hub_link.store(state.byte(), Ordering::Release);
+    }
+
+    /// ADR-0200 layer 1 (D1): the hub link as the uplink loop last said it.
+    pub fn hub_link(&self) -> HubLinkState {
+        HubLinkState::of(self.hub_link.load(Ordering::Acquire))
     }
 
     /// ADR-0147 Amendment A: the hub link's welcome said whether both sides agreed on `mesh.unread.v1` (see `unread_link`).

@@ -48,7 +48,9 @@ use serde::Deserialize;
 /// 46: optional `[host] features_path` for a host probe (ADR-0190 Amendment B).
 /// 47: `[paste]`, how the kind takes an image the person pastes (ADR-0199).
 /// 48: `[process] end_own_scope` opts out of ending detached helpers on Linux (t-11976).
-pub const ENGINE_VERSION: u32 = 48;
+/// 49: `[[hooks.event]] ask` and `[hooks] ask_max_s`, a permission prompt answered from the window through a waiting hook (ADR-0200
+/// layer 1, t-12291).
+pub const ENGINE_VERSION: u32 = 49;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -1256,6 +1258,9 @@ pub struct HooksSpec {
     /// needs the event whose `mail` is `stop`.
     pub stand: Option<HookStand>,
     pub stand_max_s: Option<u64>,
+    /// ADR-0200 layer 1 (engine 49, t-12291): the longest a permission prompt's hook waits for the person's answer from the window, in
+    /// seconds ([`MIN_ASK_S`]..=[`MAX_ASK_S`]). Required with an event whose `ask` is `permission`, and only with one.
+    pub ask_max_s: Option<u64>,
 }
 
 /// t-6331: how a kind's agent stands by in its `Stop` hook ([`HooksSpec::stand`]).
@@ -1273,6 +1278,10 @@ pub enum HookStand {
 /// The shortest and longest `[hooks] stand_max_s` (t-6331): the node answers 10 s before it, and holds a stand at most 30 minutes.
 pub const MIN_STAND_S: u64 = 60;
 pub const MAX_STAND_S: u64 = 1800;
+
+/// The shortest and longest `[hooks] ask_max_s` (ADR-0200 layer 1): Claude Code's default hook timeout is 600 s.
+pub const MIN_ASK_S: u64 = 30;
+pub const MAX_ASK_S: u64 = 600;
 
 /// The most `[hooks] settings` a manifest may name (t-6321).
 pub const MAX_HOOK_SETTINGS: usize = 16;
@@ -1295,6 +1304,21 @@ pub struct HookEvent {
     /// is not asked again.
     #[serde(default)]
     pub mail: Option<HookMail>,
+    /// ADR-0200 layer 1 (engine 49, t-12291): the event's part in answering the tool's permission prompt from the window. Read by the
+    /// node only (and by the writer of the hooks file, for the one `permission` event).
+    #[serde(default)]
+    pub ask: Option<HookAsk>,
+}
+
+/// ADR-0200 layer 1: an event's part in a permission prompt answered from the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HookAsk {
+    /// The tool's permission prompt (Claude Code's `PermissionRequest`): its hook asks the node and waits for the person's answer.
+    Permission,
+    /// A report of this event ends the run's open question (Claude Code's `PostToolUse` and `Stop`): it was answered at the terminal
+    /// or is over.
+    End,
 }
 
 /// ADR-0175 decision 1: an event's part in telling the agent of its unread mesh mail.
@@ -1311,6 +1335,24 @@ impl HooksSpec {
     /// t-6331: how the kind stands by and for how long, when the manifest says so (both are there, checked at load).
     pub fn stand_route(&self) -> Option<(HookStand, u64)> {
         self.stand.zip(self.stand_max_s)
+    }
+
+    /// ADR-0200 layer 1: the ask part of the hook event `name`, if the manifest gives it one (its entries agree, checked at load).
+    pub fn ask_of(&self, name: &str) -> Option<HookAsk> {
+        self.event
+            .iter()
+            .find(|e| e.name == name && e.ask.is_some())
+            .and_then(|e| e.ask)
+    }
+
+    /// ADR-0200 layer 1: the kind's permission event and how long its hook waits, when the manifest has one (checked at load: one
+    /// at most, with no matcher, and `ask_max_s` beside it).
+    pub fn permission_ask(&self) -> Option<(&HookEvent, u64)> {
+        let event = self
+            .event
+            .iter()
+            .find(|e| e.ask == Some(HookAsk::Permission))?;
+        Some((event, self.ask_max_s?))
     }
 
     /// ADR-0175 decision 1: the mail part of the hook event `name`, if the manifest gives it one (its entries agree, checked at load).
@@ -2734,6 +2776,34 @@ impl Manifest {
             {
                 return Err(at("stand"));
             }
+        }
+        // ADR-0200 layer 1 (t-12291): engine 49 and the one format whose hook can wait for an answer (Codex shows no dialog while its
+        // hook waits: Amendment A, item 2); every entry of one event name says the same; at most one `permission` event, with no
+        // matcher (the tool's every permission prompt), and `ask_max_s` exactly when there is one.
+        let mut permissions = 0;
+        for (i, e) in h.event.iter().enumerate() {
+            let Some(ask) = e.ask else {
+                continue;
+            };
+            if self.min_engine < 49
+                || h.format != "claude_settings_json"
+                || h.event.iter().any(|o| o.name == e.name && o.ask != e.ask)
+                || (ask == HookAsk::Permission && e.matcher.is_some())
+            {
+                return Err(at(&format!("event[{i}].ask")));
+            }
+            if ask == HookAsk::Permission {
+                permissions += 1;
+                if permissions > 1 {
+                    return Err(at(&format!("event[{i}].ask")));
+                }
+            }
+        }
+        let in_range = h
+            .ask_max_s
+            .is_some_and(|s| (MIN_ASK_S..=MAX_ASK_S).contains(&s));
+        if (permissions == 1 && !in_range) || (permissions == 0 && h.ask_max_s.is_some()) {
+            return Err(at("ask_max_s"));
         }
         Ok(())
     }
@@ -5849,6 +5919,122 @@ mod hooks_tests {
         ] {
             assert!(at(34, "claude_settings_json", bad, true).is_err(), "{bad}");
         }
+    }
+
+    /// ADR-0200 layer 1 (t-12291): `ask` needs engine 49 and a `claude_settings_json` file (Codex's flags are refused: its dialog
+    /// hides while its hook waits); one `permission` event at most, with no matcher; `ask_max_s` in 30..=600 exactly when there is one;
+    /// every entry of one event name says the same.
+    #[test]
+    fn hook_ask_needs_engine_49_the_settings_file_one_permission_event_and_its_seconds() {
+        let at = |engine: u32, format: &str, tail: &str| {
+            let flag = if format == "claude_settings_json" {
+                "flag = [\"--settings\", \"{hooks_file}\"]\n"
+            } else {
+                ""
+            };
+            Manifest::parse(&format!(
+                "{}[hooks]\nformat = \"{format}\"\n{flag}session = \"session_id\"\n{tail}",
+                BASE.replace("min_engine = 1", &format!("min_engine = {engine}"))
+            ))
+        };
+        let permission = "[[hooks.event]]\nname = \"PermissionRequest\"\nstate = \"blocked\"\nask = \"permission\"\n";
+        let ends = "[[hooks.event]]\nname = \"PostToolUse\"\nstate = \"working\"\nask = \"end\"\n\
+                    [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nask = \"end\"\n";
+        let good = format!("ask_max_s = 600\n{permission}{ends}");
+        let h = at(49, "claude_settings_json", &good)
+            .unwrap()
+            .hooks
+            .unwrap();
+        assert_eq!(h.ask_of("PermissionRequest"), Some(HookAsk::Permission));
+        assert_eq!(h.ask_of("PostToolUse"), Some(HookAsk::End));
+        assert_eq!(h.ask_of("Stop"), Some(HookAsk::End));
+        assert_eq!(h.ask_of("UserPromptSubmit"), None);
+        let (event, secs) = h.permission_ask().unwrap();
+        assert_eq!((event.name.as_str(), secs), ("PermissionRequest", 600));
+        // `end` events alone need no seconds; nothing asks, so the kind has no permission ask.
+        let h = at(49, "claude_settings_json", ends).unwrap().hooks.unwrap();
+        assert_eq!(h.ask_of("Stop"), Some(HookAsk::End));
+        assert!(h.permission_ask().is_none());
+        assert!(
+            at(49, "claude_settings_json", "ask_max_s = 30\n").is_err(),
+            "seconds with no permission event"
+        );
+        assert!(at(48, "claude_settings_json", &good).is_err(), "engine 49");
+        assert!(
+            at(48, "claude_settings_json", ends).is_err(),
+            "engine 49 for an end event too"
+        );
+        assert!(
+            at(49, "codex_config_flags", &good).is_err(),
+            "Codex's flags: its hook must not wait"
+        );
+        assert!(
+            at(49, "codex_config_flags", ends).is_err(),
+            "Codex's flags: no end either"
+        );
+        assert!(
+            at(49, "claude_settings_json", permission).is_err(),
+            "ask_max_s is required"
+        );
+        for secs in [0, 29, 601, 1800] {
+            let bad = format!("ask_max_s = {secs}\n{permission}");
+            assert!(at(49, "claude_settings_json", &bad).is_err(), "{secs}");
+        }
+        for secs in [30, 600] {
+            let ok = format!("ask_max_s = {secs}\n{permission}");
+            assert!(at(49, "claude_settings_json", &ok).is_ok(), "{secs}");
+        }
+        let two = format!(
+            "ask_max_s = 600\n{permission}[[hooks.event]]\nname = \"Notification\"\nstate = \"blocked\"\nask = \"permission\"\n"
+        );
+        assert!(
+            at(49, "claude_settings_json", &two).is_err(),
+            "two permission events"
+        );
+        let matched = format!(
+            "ask_max_s = 600\n{}",
+            permission.replace("state", "matcher = \"Bash\"\nstate")
+        );
+        assert!(
+            at(49, "claude_settings_json", &matched).is_err(),
+            "a matcher"
+        );
+        let disagree =
+            format!("{ends}[[hooks.event]]\nname = \"Stop\"\nmatcher = \"x\"\nstate = \"idle\"\n");
+        assert!(
+            at(49, "claude_settings_json", &disagree).is_err(),
+            "entries of one name disagree"
+        );
+        let unknown = "[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nask = \"maybe\"\n";
+        assert!(
+            at(49, "claude_settings_json", unknown).is_err(),
+            "an unknown word"
+        );
+    }
+
+    /// ADR-0200 layer 1 (t-12291): the step is dormant: every shipped manifest still loads, and none asks yet.
+    #[test]
+    fn shipped_manifests_load_and_none_asks_yet() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|x| x != "toml") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let m = Manifest::parse(&text).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+            if let Some(h) = &m.hooks {
+                assert!(h.ask_max_s.is_none(), "{}", path.display());
+                assert!(
+                    h.event.iter().all(|e| e.ask.is_none()),
+                    "{}",
+                    path.display()
+                );
+            }
+            seen += 1;
+        }
+        assert!(seen > 3, "{seen}");
     }
 
     /// t-2321: a format given as arguments needs engine 19 and has no flag; a file format still needs `{hooks_file}`.

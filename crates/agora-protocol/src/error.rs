@@ -283,6 +283,13 @@ pub enum ErrorCode {
     /// ADR-0118: a terminal agent's own state report was not taken (`reason`: `token`, `stale`, `state`, `rate`, `session`, `disabled`,
     /// `not_terminal`). Said on the agent's own socket only.
     AgentReportRefused,
+    /// ADR-0200 layer 1: a terminal agent's permission prompt was not taken to the window (`reason`: `process`, `token`, `disabled`,
+    /// `not_terminal`, `binding`, `tool`, `input`, `rate`, `session`); the tool's own dialog decides. Said on the agent's own socket
+    /// only.
+    AgentAskRefused,
+    /// ADR-0200 layer 1: the answer came after the agent's permission prompt was answered at its terminal or ended (`approval_id`);
+    /// nothing was sent and nothing was spent.
+    ApprovalAnsweredElsewhere,
     UpdateNeedsApproval,
     UpdateNotNewer,
     UpdateSignature,
@@ -584,6 +591,8 @@ impl ErrorCode {
         ErrorCode::TaskPickupOff,
         ErrorCode::TaskPickupStale,
         ErrorCode::AgentReportRefused,
+        ErrorCode::AgentAskRefused,
+        ErrorCode::ApprovalAnsweredElsewhere,
         ErrorCode::UpdateNeedsApproval,
         ErrorCode::UpdateNotNewer,
         ErrorCode::UpdateSignature,
@@ -842,6 +851,8 @@ impl ErrorCode {
             ErrorCode::TaskPickupOff => "task.pickup_off",
             ErrorCode::TaskPickupStale => "task.pickup_stale",
             ErrorCode::AgentReportRefused => "agent.report_refused",
+            ErrorCode::AgentAskRefused => "agent.ask_refused",
+            ErrorCode::ApprovalAnsweredElsewhere => "approval.answered_elsewhere",
             ErrorCode::UpdateNeedsApproval => "update.needs_approval",
             ErrorCode::UpdateNotNewer => "update.not_newer",
             ErrorCode::UpdateSignature => "update.signature",
@@ -1111,6 +1122,8 @@ impl ErrorCode {
             ErrorCode::TaskPickupOff => &["reason"],
             ErrorCode::TaskPickupStale => &["committed_seq"],
             ErrorCode::AgentReportRefused => &["reason"],
+            ErrorCode::AgentAskRefused => &["reason"],
+            ErrorCode::ApprovalAnsweredElsewhere => &["approval_id"],
             // ADR-0019 Amendment A (t-601).
             ErrorCode::UpdateNeedsApproval => &[],
             ErrorCode::UpdateNotNewer => &["version", "current"],

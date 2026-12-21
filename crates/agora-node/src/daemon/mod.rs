@@ -298,6 +298,39 @@ pub struct EventSink {
     clone_lines: Mutex<std::collections::VecDeque<v1::RepoCloneProgress>>,
     /// Whether [`Self::clone_lines`] holds any, so the link's loop looks without taking the lock.
     clone_waiting: AtomicBool,
+    /// ADR-0200 layer 1 (D1): the hub link as the uplink loop last said it ([`HubLinkState`], as its `u8`). Set only by that loop;
+    /// read when an agent's permission prompt asks, never on the terminal's path.
+    hub_link: std::sync::atomic::AtomicU8,
+}
+
+/// ADR-0200 layer 1 (D1): the node's hub link, as the uplink loop says it. A permission prompt is brought to the window only while it
+/// is up; otherwise nobody could answer, and the tool's own dialog decides at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HubLinkState {
+    /// The node has no hub link (none set up, or its loop has not started).
+    None,
+    /// The link is set up and is not taken by the hub just now (dialling, refused, or ended).
+    Down,
+    /// The hub took the link.
+    Up,
+}
+
+impl HubLinkState {
+    fn of(v: u8) -> Self {
+        match v {
+            1 => Self::Down,
+            2 => Self::Up,
+            _ => Self::None,
+        }
+    }
+
+    fn byte(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Down => 1,
+            Self::Up => 2,
+        }
+    }
 }
 
 /// ADR-0171: most clone progress lines kept for the hub link.
@@ -689,6 +722,9 @@ struct HookReports {
     host_words: Mutex<std::collections::HashSet<HostWord>>,
     /// ADR-0196 (B): the agents' open offers, shared with the hub's `OpenUrlTake`.
     open_urls: Arc<Mutex<crate::open_url::Offers>>,
+    /// ADR-0200 layer 1: the node's approvals (whether any device is trusted) and the agents' open permission questions.
+    approvals: Arc<crate::approvals::NodeApprovals>,
+    asks: Arc<crate::hook_ask::HookAsks>,
 }
 
 /// ADR-0190 slice 6: one unknown host event word already audited: the agent, its run and the word as the audit keeps it.
@@ -824,6 +860,10 @@ impl HookReports {
         if !events.is_empty() {
             let views = sup.list();
             drop(sup);
+            // ADR-0200 layer 1: a report that moves the agent on from waiting ends its open question (answered at the terminal).
+            for (agent, end) in events.iter().filter_map(crate::hook_ask::ends_ask) {
+                self.asks.close_agent(agent, end);
+            }
             self.events.supervisor_events(&events, &views);
         }
         Ok(())
@@ -988,6 +1028,64 @@ fn inside(root: Option<u32>, peer: Option<u32>) -> bool {
 }
 
 impl crate::mesh_server::StateReports for HookReports {
+    /// ADR-0200 layer 1: a permission hook's question, in order: the process (T80, before the token), the supervisor's checks (token,
+    /// binding, tool, session, rate), then whether anyone could answer (D1: the hub link up and a trusted device; else `no_one` at
+    /// once, no card), the card's text (D2 `cut`, D5 `secret`: no card), then one open question per agent and its card.
+    fn ask_permission(
+        &self,
+        agent: &AgentId,
+        peer: Option<u32>,
+        ask: &crate::mesh_server::PermissionAsk<'_>,
+    ) -> Result<crate::mesh_server::AskTicket, crate::mesh_server::AskNot> {
+        use crate::hook_ask::{AskEnd, Rendered};
+        use crate::mesh_server::AskNot;
+        self.check_inside(agent, peer).map_err(AskNot::Refused)?;
+        let terms = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ask_check(
+                agent,
+                ask.token,
+                ask.binding,
+                ask.tool,
+                ask.session,
+                Instant::now(),
+            )
+            .map_err(AskNot::Refused)?;
+        if self.events.hub_link() != HubLinkState::Up || !self.approvals.any_trusted() {
+            return Err(AskNot::Ended(AskEnd::NoOne));
+        }
+        let (action, detail) =
+            match crate::hook_ask::render(ask.tool, ask.input, |t| self.chat.redact_text(t)) {
+                Rendered::Card { action, detail } => (action, detail),
+                Rendered::Cut => return Err(AskNot::Ended(AskEnd::Cut)),
+                Rendered::Secret => return Err(AskNot::Ended(AskEnd::Secret)),
+            };
+        // The card waits the hook's own limit, never past the node's expiry.
+        let ttl_ms = terms
+            .ask_max_s
+            .saturating_mul(1000)
+            .min(crate::approvals::DEFAULT_TTL_MS);
+        let opened = self
+            .asks
+            .open(agent, &action, &detail, now_ms(), ttl_ms)
+            .map_err(AskNot::Ended)?;
+        Ok(crate::mesh_server::AskTicket {
+            approval_id: opened.approval_id,
+            answer: opened.answer,
+            wait: Duration::from_millis(ttl_ms),
+        })
+    }
+
+    fn ask_pending(&self, approval_id: &str) -> bool {
+        self.approvals.is_pending(approval_id)
+    }
+
+    fn ask_close(&self, approval_id: &str, end: crate::hook_ask::AskEnd) {
+        self.asks.close(approval_id, end);
+    }
+
     /// ADR-0190 decisions 3 and 6 (slice 4): a host's acknowledgement of a wake, taken only from the process the node started (checked
     /// before the token, as a report's process is), with the run's token, at most [`crate::host_notice::ACKS_PER_SECOND`] a second
     /// (counted after those checks), for the wake waiting now (another run's, an old one, or one already answered is `stale`).
@@ -1165,6 +1263,17 @@ impl crate::mesh_server::StateReports for HookReports {
         self.accept_report(agent, &report, now)?;
         if host == Some(None) {
             self.note_unknown_host_event(agent, ask.event);
+        }
+        // ADR-0200 layer 1: a report of an event the kind marks `ask = "end"` (Claude Code's `PostToolUse`, `Stop`) ends the run's open
+        // question: it was answered at the terminal, or it is over.
+        if self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ask_ends_on(agent, ask.event)
+        {
+            self.asks
+                .close_agent(agent, crate::hook_ask::AskEnd::Elsewhere);
         }
         if !mail_blocks && in_time() && progress(true, remind) {
             return Ok(Some(crate::hook_mail::Verdict {

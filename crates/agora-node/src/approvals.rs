@@ -37,6 +37,12 @@ pub trait Verifier {
     fn term(&self, _device_id: &str) -> Option<Term> {
         Some(Term::default())
     }
+
+    /// ADR-0200 layer 1 (D1): whether any device could sign an answer at all. A verifier that keeps no list (the test verifiers) says
+    /// yes.
+    fn any_trusted(&self) -> bool {
+        true
+    }
 }
 
 /// One stretch of a device's trust on this node (audit F270): when it began (`since` in the trusted-devices file, `None` for a line
@@ -331,7 +337,7 @@ pub fn agent_card_words(redacted: String, max: usize) -> String {
 /// K13 (the maintainer, 2026-12-03): whether an agent's request words were cut before the person sees them: by this node
 /// ([`agent_card_words`] and [`card_text`] end them with "…") or before it reached the node (the ACP bridge cuts long words the same
 /// way). Read from what the card keeps, so a request whose own words end with "…" counts as cut too: the cautious reading.
-fn words_cut(card_words: &str) -> bool {
+pub(crate) fn words_cut(card_words: &str) -> bool {
     card_words.ends_with('\u{2026}')
 }
 
@@ -362,6 +368,11 @@ pub fn raise_cut(raise: Raise, action: &str, detail: &mut String) -> Raise {
         other => other,
     }
 }
+
+/// ADR-0200 layer 1: the route of a card raised for a terminal agent's permission prompt ([`NodeApprovals::request_hook`]), in place of
+/// an adapter's own approval id. Its answer goes to the waiting hook, never to an adapter; an adapter that names this id itself gets
+/// no card ([`NodeApprovals::request_offered`]).
+pub const HOOK_ROUTE: &str = "\u{0}hook-ask";
 
 /// t-570: the most requests one agent's adapter may have waiting for a person at once. One more gets no card and is answered "denied",
 /// so an adapter or ACP agent cannot fill the queue, the event store and every window with cards.
@@ -1084,6 +1095,16 @@ impl<V: Verifier> Approvals<V> {
         Some((self.generation, self.verifier.term(device_id)?))
     }
 
+    /// ADR-0200 layer 1 (D1): whether the verifier trusts any device.
+    pub fn any_trusted(&self) -> bool {
+        self.verifier.any_trusted()
+    }
+
+    /// ADR-0200 layer 1: whether `id` still waits for a decision.
+    pub fn is_pending(&self, id: &str) -> bool {
+        self.pending.contains_key(id)
+    }
+
     /// Was this id answered, expired or cancelled before? (Replays are refused as `Unknown` by `resolve`, because a
     /// spent id is no longer pending; this is for audit.)
     pub fn was_spent(&self, id: &str) -> bool {
@@ -1098,6 +1119,10 @@ impl Verifier for Box<dyn Verifier + Send> {
 
     fn term(&self, device_id: &str) -> Option<Term> {
         (**self).term(device_id)
+    }
+
+    fn any_trusted(&self) -> bool {
+        (**self).any_trusted()
     }
 }
 
@@ -1201,6 +1226,10 @@ impl Verifier for P256Verifier {
             until: self.expires.get(device_id).copied(),
         })
     }
+
+    fn any_trusted(&self) -> bool {
+        !self.keys.is_empty()
+    }
 }
 
 /// Trusts no device: every decision is refused. The safe default until the node has trusted device keys (and the
@@ -1209,6 +1238,10 @@ pub struct DenyAll;
 
 impl Verifier for DenyAll {
     fn verify(&self, _device_id: &str, _message: &[u8], _signature: &[u8]) -> bool {
+        false
+    }
+
+    fn any_trusted(&self) -> bool {
         false
     }
 }
@@ -1833,7 +1866,8 @@ impl NodeApprovals {
         // The `agent.*` actions are the node's own (`agent.start`, `agent.skip_permissions`): their cards come from the node's own
         // records and their decisions are applied from them. An adapter that names one gets no card and nothing is consumed; the
         // caller answers it "denied" at once. An adapter's own actions (`run_command`, `write_file`) are not in that namespace.
-        if is_reserved_action(action) {
+        // ADR-0200 layer 1: [`HOOK_ROUTE`] is the hook cards' route; an adapter naming it is refused like a reserved action.
+        if is_reserved_action(action) || adapter_approval_id == HOOK_ROUTE {
             return None;
         }
         // #1150 (review of #1216, B1): the route is in place before the request can be seen or decided. A decision reads the route
@@ -1857,6 +1891,42 @@ impl NodeApprovals {
             (agent.clone(), adapter_approval_id.to_string()),
         );
         Some(p)
+    }
+
+    /// ADR-0200 layer 1: a card for a terminal agent's permission prompt, asked by its waiting hook: the single answer only (never
+    /// "always", never a grant), waiting `ttl_ms` (the hook's own limit, at most the node's expiry), routed back to `agent` under
+    /// [`HOOK_ROUTE`], which no adapter asks under: its answer goes to the hook
+    /// through [`crate::hook_ask::HookAsks`], never to an adapter, and the expiry sweep tells no adapter of it. The routes' lock is taken
+    /// before the queue's, as in [`Self::request_offered`]. `None`: a reserved action, or no safe id could be made.
+    pub fn request_hook(
+        &self,
+        agent: &agora_core::AgentId,
+        action: &str,
+        detail: &str,
+        now_ms: u64,
+        ttl_ms: u64,
+    ) -> Option<Pending> {
+        if is_reserved_action(action) {
+            return None;
+        }
+        let mut routes = self.r();
+        let ttl = ttl_ms.clamp(1, DEFAULT_TTL_MS);
+        let p = self
+            .q()
+            .request_bound(agent.as_str(), action, detail, now_ms, ttl, None)?;
+        routes.insert(p.id.clone(), (agent.clone(), HOOK_ROUTE.to_string()));
+        Some(p)
+    }
+
+    /// ADR-0200 layer 1: whether request `id` still waits for a decision (a hook's wait looks each time it polls).
+    pub fn is_pending(&self, id: &str) -> bool {
+        self.q().is_pending(id)
+    }
+
+    /// ADR-0200 layer 1 (D1): whether any device is trusted to answer here now (the trust file is read again first, as for a decision).
+    pub fn any_trusted(&self) -> bool {
+        self.reload_trust_if_changed();
+        self.q().any_trusted()
     }
 
     /// t-570: counts a request refused over the limit, and says so in the node's log at most once a minute per agent, with the count.

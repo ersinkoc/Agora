@@ -44,6 +44,116 @@ impl Supervisor {
             .map(str::to_string)
     }
 
+    /// ADR-0200 layer 1: the binding of the permission hook entry the node installed with the agent's hooks file, if its kind has one.
+    /// For the writer's tests and diagnostics on this node; it is no secret, and never sent to the hub.
+    pub fn ask_binding(&self, id: &AgentId) -> Option<String> {
+        self.agents.get(id)?.extras.ask_binding.clone()
+    }
+
+    /// ADR-0200 layer 1: whether a hook report of `event` from `id` ends its open permission question: its kind's manifest marks the
+    /// event `ask = "end"` (Claude Code's `PostToolUse` and `Stop`). Never for a run in host mode, which reports by the host's table.
+    pub fn ask_ends_on(&self, id: &AgentId, event: &str) -> bool {
+        let Some(e) = self.agents.get(id) else {
+            return false;
+        };
+        if e.terminal
+            .as_ref()
+            .is_some_and(|t| t.host_protocol().is_some())
+        {
+            return false;
+        }
+        self.kinds
+            .get(&e.agent.kind)
+            .and_then(|k| k.manifest.hooks.as_ref())
+            .and_then(|h| h.ask_of(event))
+            == Some(agora_adapters::manifest::HookAsk::End)
+    }
+
+    /// ADR-0200 layer 1: whether `id`'s permission question may go to the window (`agora/request_permission`), by the rules of its
+    /// reports (ADR-0118: a terminal agent of a kind with a `permission` hook event, self reports on, the run's token) and the binding
+    /// the node wrote into that hook entry for this launch (compared as the token is), a tool named by a plain word, the session rule
+    /// of decision 6 (only the agent's own conversation; a question never sets the agent's session), then at most [`ASK_RATE`] in
+    /// each [`ASK_WINDOW`] of the run. `Err` is the stable reason of `agent.ask_refused`. The caller checks the process (T80) first.
+    pub fn ask_check(
+        &mut self,
+        id: &AgentId,
+        token: &str,
+        binding: &str,
+        tool: &str,
+        session: Option<&str>,
+        now: Instant,
+    ) -> Result<AskTerms, &'static str> {
+        if self.adapters.contains_key(id) {
+            return Err("not_terminal");
+        }
+        if self.self_report_off {
+            return Err("disabled");
+        }
+        let others = session
+            .map(|_| {
+                self.agents
+                    .iter()
+                    .filter(|(other, _)| *other != id)
+                    .filter_map(|(_, e)| e.agent.session.clone())
+                    .collect::<std::collections::HashSet<String>>()
+            })
+            .unwrap_or_default();
+        let entry = self.agents.get_mut(id).ok_or("token")?;
+        let manifest = self.kinds.get(&entry.agent.kind).map(|k| &k.manifest);
+        let ask_max_s = manifest
+            .and_then(|m| m.hooks.as_ref())
+            .and_then(agora_adapters::manifest::HooksSpec::permission_ask)
+            .map(|(_, secs)| secs)
+            .ok_or("disabled")?;
+        let node_chooses = manifest
+            .and_then(|m| m.session.as_ref())
+            .is_some_and(|s| !s.id_args.is_empty());
+        let term = entry.terminal.as_ref().ok_or("token")?;
+        // A run in host mode reports by the host's own table and has no hooks file.
+        if term.host_protocol().is_some() {
+            return Err("disabled");
+        }
+        let expected = term.report_token().ok_or("disabled")?;
+        if !same_token(expected, token) {
+            return Err("token");
+        }
+        let installed = entry.extras.ask_binding.as_deref().ok_or("disabled")?;
+        if !same_token(installed, binding) {
+            return Err("binding");
+        }
+        if !crate::hook_ask::tool_word(tool) {
+            return Err("tool");
+        }
+        if let Some(sid) = session {
+            let own = crate::session_files::argv_safe(sid)
+                && match entry.agent.session.as_deref() {
+                    Some(held) => held == sid,
+                    None => !node_chooses && !others.contains(sid),
+                };
+            if !own {
+                return Err("session");
+            }
+        }
+        let launch = term.launch();
+        let run = &mut entry.report_run;
+        if run.launch != Some(launch) {
+            *run = ReportRun {
+                launch: Some(launch),
+                ..ReportRun::default()
+            };
+        }
+        match run.ask_window {
+            Some((at, n)) if now.saturating_duration_since(at) < ASK_WINDOW => {
+                if n >= ASK_RATE {
+                    return Err("rate");
+                }
+                run.ask_window = Some((at, n + 1));
+            }
+            _ => run.ask_window = Some((now, 1)),
+        }
+        Ok(AskTerms { ask_max_s })
+    }
+
     /// ADR-0190: the host protocol version the agent's current process was started to speak, `None` when it was not started in host
     /// mode. Fixed at the launch: the wake of a run reads the mode of that run, not the probe's cache as it is by then.
     pub fn host_protocol(&self, id: &AgentId) -> Option<u32> {

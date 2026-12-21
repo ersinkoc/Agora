@@ -1436,6 +1436,52 @@ fn stand_reply(
     ))
 }
 
+/// ADR-0200 layer 1: the answer to a first line that asks the person ([`REQUEST_PERMISSION_METHOD`]); `None` for any other line. A
+/// line over [`MAX_ASK_LINE`] that names the method is refused (`input`) without being parsed. The hook going away is seen as the
+/// end of its stream, as a stand's is.
+fn ask_reply(
+    text: &str,
+    agent: &AgentId,
+    peer: Option<u32>,
+    links: &Links<'_>,
+    stop: &AtomicBool,
+    reader: &mut BufReader<LocalStream>,
+    arrived: Instant,
+) -> Option<Message> {
+    let refused = |id: Value, reason: &str| Message::ErrorResponse {
+        id,
+        code: -32001,
+        data: Some(json!({"code": "agent.ask_refused", "reason": reason})),
+    };
+    if !text.contains(REQUEST_PERMISSION_METHOD) {
+        return None;
+    }
+    if text.len() > MAX_ASK_LINE {
+        return Some(refused(Value::Null, "input"));
+    }
+    let v: Value = serde_json::from_str(text).ok()?;
+    if v.get("method").and_then(Value::as_str) != Some(REQUEST_PERMISSION_METHOD) {
+        return None;
+    }
+    let id = v.get("id").cloned().unwrap_or(Value::Null);
+    let Some(reports) = links.reports.as_deref() else {
+        return Some(refused(id, "disabled"));
+    };
+    let mut ask = match permission_ask_of(v.get("params")) {
+        Ok(ask) => ask,
+        Err(reason) => return Some(refused(id, reason)),
+    };
+    ask.held = arrived.elapsed();
+    let mut hung_up = || match reader.fill_buf() {
+        Ok(b) => b.is_empty(),
+        Err(e) => !matches!(
+            e.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+        ),
+    };
+    Some(ask_wait(id, agent, peer, reports, &ask, stop, &mut hung_up))
+}
+
 /// One connection: newline-delimited JSON-RPC in, replies out. Questions that wait for an answer are polled each
 /// time the read times out, so a pending `ask` never blocks the agent's other calls.
 pub(super) fn serve(
@@ -1517,6 +1563,13 @@ pub(super) fn serve(
                 if std::mem::take(&mut first) {
                     // T80: the process that connected, which the node checks is inside the agent's own tree.
                     let peer = writer.peer().ok().map(|p| p.pid);
+                    // ADR-0200 layer 1: a permission hook's question holds this thread until it is answered or ends.
+                    if let Some(answer) =
+                        ask_reply(&text, agent, peer, links, stop, &mut reader, arrived)
+                    {
+                        let _ = send(&mut writer, &answer);
+                        break;
+                    }
                     // t-6331: a report that asks to stand by in the run's `Stop` hook holds this thread until the stand ends.
                     if let Some(answer) =
                         stand_reply(&text, agent, peer, links, stop, &mut reader, arrived)

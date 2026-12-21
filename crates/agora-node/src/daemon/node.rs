@@ -1141,6 +1141,11 @@ impl Node {
         }));
         // ADR-0196 (B): the agents' open offers, made on their sockets and taken by the person through the hub.
         let open_urls = Arc::new(Mutex::new(crate::open_url::Offers::default()));
+        // ADR-0200 layer 1: the agents' open permission questions, answered from the window through their waiting hooks.
+        let hook_asks = Arc::new(crate::hook_ask::HookAsks::new(
+            Arc::clone(&approvals),
+            Arc::clone(&events) as Arc<dyn crate::hook_ask::CardEvents>,
+        ));
         // ADR-0118: a terminal agent's hooks report its state over its own socket; the supervisor judges each report.
         mesh.set_state_reports(Arc::new(HookReports {
             chat: Arc::clone(&chat),
@@ -1152,6 +1157,8 @@ impl Node {
             mesh: Arc::downgrade(&mesh),
             host_words: Mutex::default(),
             open_urls: Arc::clone(&open_urls),
+            approvals: Arc::clone(&approvals),
+            asks: Arc::clone(&hook_asks),
         }));
         // ADR-0088: the node's own ports, where a home laid out the default way writes them (`<home>/hub/listen`, `<home>/link/url`,
         // `<home>/link/panel-port`, home being the data folder's parent).
@@ -1321,6 +1328,7 @@ impl Node {
             Some(Arc::clone(&approvals)),
             Arc::clone(&chat),
         )
+        .with_hook_asks(Arc::clone(&hook_asks))
         .with_manifests_dir(cfg.manifests_dir.clone())
         .with_rule_updates(
             policy
@@ -1474,6 +1482,8 @@ impl Node {
                 Arc::clone(&spawner),
             );
             let shared_tick = Arc::clone(&shared);
+            // ADR-0200 layer 1: the agents' open permission questions, ended by what the agents do and by their cards' time.
+            let hook_asks_tick = Arc::clone(&hook_asks);
             let ledger_tick = Arc::clone(&ledger);
             let spawned_tick = Arc::clone(&spawn_record);
             let held_tick = Arc::clone(&supervision_held);
@@ -1974,6 +1984,11 @@ impl Node {
                         // nothing waiting; requests that ran out of time are answered as denied.
                         let now = now_ms();
                         for e in &events {
+                            // ADR-0200 layer 1: an agent that moved on from waiting (answered at its terminal), or stopped, ended or
+                            // was restarted, leaves no permission question open; its hook is told and its card withdrawn.
+                            if let Some((agent, end)) = crate::hook_ask::ends_ask(e) {
+                                hook_asks_tick.close_agent(agent, end);
+                            }
                             match e {
                                 SupervisorEvent::Adapter {
                                     agent,
@@ -2164,6 +2179,11 @@ impl Node {
                             );
                         }
                         for (node_approval, agent, adapter_id) in approvals.expire(now) {
+                            // ADR-0200 layer 1: a permission hook's card ran out of its own time: its hook is told `expired` and
+                            // the card said withdrawn, once; no adapter asked it, so none is told.
+                            if hook_asks_tick.expired(&node_approval, &adapter_id) {
+                                continue;
+                            }
                             // ADR-0090 Amendment A: nobody decided a switch in time: nothing is applied, and no adapter asked.
                             if approvals.forget_skip(&node_approval) {
                                 ev.approval_resolved(&node_approval, false, "");
