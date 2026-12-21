@@ -311,5 +311,93 @@ describe("a chat composer's draft across a new draw", () => {
     expect(box().value).toBe('');
     expect(thumbs()).toBe(0);
   });
+
+  // t-12566: a send whose answer comes when the person decides. `leaveWith` gives the answer and takes the conversation away in one
+  // commit, before the composer is drawn again: the person pressed Send and went to another place in the same moment.
+  const answering = () => {
+    let answer: (r: PromptResult) => void = () => {};
+    return { prompt: vi.fn(() => new Promise<PromptResult>((r) => { answer = r; })), answer: (r: PromptResult) => answer(r) };
+  };
+  const press = async () => { act(() => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); }); await settle(); };
+  const leaveWith = (give: () => void) => act(async () => { give(); for (let i = 0; i < 10; i++) await Promise.resolve(); root.render(<div />); });
+  const leave = () => act(() => root.render(<div />));
+
+  it('brings nothing back when the person leaves in the moment the message went', async () => {
+    const { target } = machine();
+    const { prompt, answer } = answering();
+    show(target, prompt);
+    type('fix it');
+    await press();
+    await leaveWith(() => answer({ ok: true }));
+    show(target, vi.fn());
+    await settle();
+    expect(box().value).toBe('');
+  });
+
+  it('brings no sent image back either, and keeps what was typed while the message was on its way', async () => {
+    const { target } = machine();
+    const { prompt, answer } = answering();
+    show(target, prompt);
+    await pick(gif('a.gif'));
+    type('look');
+    await press();
+    await until(() => prompt.mock.calls.length > 0);
+    type('and then this');
+    await leaveWith(() => answer({ ok: true }));
+    show(target, vi.fn());
+    await settle();
+    expect(box().value).toBe('and then this');
+    expect(thumbs()).toBe(0);
+  });
+
+  it('keeps the words and images of a message that did not go, also when the person had left', async () => {
+    const { target } = machine();
+    for (const left of [false, true]) {
+      const { prompt, answer } = answering();
+      show(target, prompt);
+      if (thumbs() === 0) await pick(gif('a.gif'));
+      type('look');
+      await press();
+      await until(() => prompt.mock.calls.length > 0);
+      if (left) { leave(); await act(async () => { answer({ ok: false }); }); await settle(); } else await leaveWith(() => answer({ ok: false }));
+      show(target, vi.fn());
+      await settle();
+      expect(box().value, `left first: ${left}`).toBe('look');
+      expect(thumbs(), `left first: ${left}`).toBe(1);
+    }
+  });
+
+  it("leaves another agent's draft alone, whether the message goes or not", async () => {
+    const { target } = machine();
+    const other = { ...target, agentId: 'agent-5' };
+    for (const ok of [true, false]) {
+      show(target, vi.fn());
+      await settle();
+      type('for the first agent');
+      again();
+      show(other, vi.fn(async () => ({ ok })), agent({ id: 'n1/agent-5' }));
+      type('for the second');
+      await submit();
+      type('');
+      again();
+      show(target, vi.fn());
+      await settle();
+      expect(box().value, `went: ${ok}`).toBe('for the first agent');
+      again();
+    }
+  });
+
+  it('brings nothing back when the message went after the person had left', async () => {
+    const { target } = machine();
+    const { prompt, answer } = answering();
+    show(target, prompt);
+    type('fix it');
+    await press();
+    leave();
+    await act(async () => { answer({ ok: true }); });
+    show(target, vi.fn());
+    await settle();
+    expect(box().value).toBe('');
+  });
 });
 

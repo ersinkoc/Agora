@@ -21,8 +21,7 @@ try {
     await go(agent);
     await page.locator('form textarea').fill(text);
     await page.locator('form [data-send]').click();
-    // Left before the box let the words go, the page keeps them as a draft, and a box with words offers Send, not Stop.
-    await page.waitForFunction(() => document.querySelector('form textarea')?.value === '');
+    // The caller leaves the chat at once: the sent words must not wait in the box as a draft, which would offer Send, not Stop (t-12566).
   };
   const plan = page.locator('main[data-place="home"] [data-working-card] .tile__plan');
 

@@ -80,8 +80,10 @@ const keptLines = new WeakMap<ChatSource, { lines: ChatLine[]; trimmed: number }
 
 // Switching back to the terminal, opening another agent or the window crossing the phone width (t-11898: the conversation is drawn
 // again there) unmounts the composer. Only keep a person's unsent draft, its words and its waiting images, in this connection, never a
-// prepared plugin message or a submission in flight.
+// prepared plugin message or a submission in flight (one that then does not go is kept after all, see `go`).
 const composerDrafts = new WeakMap<ChatSource, { agent: string; text: string; images: readonly ComposerImage[] }>();
+
+const went = (r: boolean | PromptResult): boolean => (typeof r === 'boolean' ? r : r.ok);
 
 export function PromptBox({ agent, send, source, choose, approvals, onReview, stale, machineAway = false, usage = true, bar = true }: { agent: AgentTileModel; send?: PromptSend; source?: ChatSource; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; approvals?: ReactNode; onReview?: () => void;
   /** t-5483: the window's link is not live, so the agent's state is as last known: its pill says no "· N min". */
@@ -499,12 +501,19 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     setSentMark(lines.length ? (lines[lines.length - 1] as ChatLine).id : 0);
     // The images go with this message: those shown at Send, to the agent shown at Send (one added while it goes waits for the next one).
     const carried = imageTarget ? images.images : [];
+    // t-12566: the box is gone, or shows another agent, when the answer comes. A message that did not go is this agent's draft again.
+    // Limits: the connection holds one draft, so one already kept there stays and this message is lost; and a person already back in
+    // this chat sees the message only when they open it the next time.
+    const prepared = !!pluginNow.current;
+    const keepUnsent = () => {
+      if (draftSource && !prepared && !composerDrafts.has(draftSource)) composerDrafts.set(draftSource, { agent: agent.id, text, images: carried });
+    };
     let r: boolean | PromptResult;
     try {
       if (imageTarget && carried.length > 0) {
         setImagesSending(carried.length);
         const shipped = await images.ship(imageTarget, carried, (ids) => send(agent, body, ids));
-        if (sendGen.current !== gen) return;
+        if (sendGen.current !== gen) { if ('note' in shipped || !went(shipped.result)) keepUnsent(); return; }
         setImagesSending(0);
         // Nothing was sent: the images' note says why, and the message and its images stay.
         if ('note' in shipped) { busyRef.current = false; setBusy(false); setSent(undefined); return; }
@@ -513,7 +522,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         r = await send(agent, body);
       }
     } catch {
-      if (sendGen.current !== gen) return;
+      if (sendGen.current !== gen) { keepUnsent(); return; }
       busyRef.current = false;
       setBusy(false);
       setImagesSending(0);
@@ -521,10 +530,15 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       setSentSeq((n) => n + 1);
       return;
     }
-    if (sendGen.current !== gen) return;
+    if (sendGen.current !== gen) { if (!went(r)) keepUnsent(); return; }
+    const res: PromptResult = typeof r === 'boolean' ? { ok: r } : r;
+    if (res.ok) {
+      // At once, not at the next draw: a person who leaves before it takes the box away, and what was sent must not be kept as a draft.
+      if (textNow.current.trim() === body) textNow.current = '';
+      imagesNow.current = imagesNow.current.filter((i) => !carried.includes(i));
+    }
     busyRef.current = false;
     setBusy(false);
-    const res: PromptResult = typeof r === 'boolean' ? { ok: r } : r;
     setSent(res.ok ? (res.queued ? 'queued' : 'ok') : promptFailure(res.code));
     setSentSeq((n) => n + 1);
     // Only what was sent is cleared: text typed while the send was in flight stays.

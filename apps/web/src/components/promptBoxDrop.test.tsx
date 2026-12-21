@@ -3,7 +3,7 @@
 // another machine says so; a closed chat takes no drop.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ChatSource } from '../net/chat';
@@ -62,6 +62,8 @@ describe('images dropped on a chat of another machine', () => {
     <ComposerImagesContext.Provider value={() => lookup}>
       <PromptBox agent={agent()} source={empty} send={async () => ({ ok: true as const })} />
     </ComposerImagesContext.Provider>));
+  // The composer loads this on first use; on a loaded machine that took longer than `settle` waits.
+  beforeAll(async () => { await import('../net/attachImage'); });
   const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });
   // index 0: a GIF's bytes; index 1: a file the shell says is no image.
   const read: ReadDropped = async (_id, index) => { if (index === 0) return new TextEncoder().encode('GIF89a'); throw new Error('drop.not_image'); };
