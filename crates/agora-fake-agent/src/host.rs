@@ -582,9 +582,10 @@ struct Retiring {
     v3: bool,
 }
 
-/// A held prompt connection.
+/// A held prompt connection. Its stream is taken out and dropped when it closes: on Windows `shutdown` only wakes this side, and the
+/// pipe ends for the node when the last handle to it goes (CI 50873374283).
 struct Channel {
-    stream: LocalStream,
+    stream: Mutex<Option<LocalStream>>,
     closed: AtomicBool,
     /// The request id, for the log.
     id: Value,
@@ -595,7 +596,14 @@ impl Channel {
     /// Closes the connection once and logs why.
     fn close(&self, why: &str) {
         if !self.closed.swap(true, Ordering::SeqCst) {
-            let _ = self.stream.shutdown();
+            let stream = self
+                .stream
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(stream) = stream {
+                let _ = stream.shutdown();
+            }
             log(json!({"kind": "channel_closed", "id": self.id, "why": why}));
         }
     }
@@ -824,7 +832,7 @@ fn prompt(step: &Step, which: &str) {
         return;
     };
     let channel = Arc::new(Channel {
-        stream,
+        stream: Mutex::new(Some(stream)),
         closed: AtomicBool::new(false),
         id: json!(id),
         serial,
@@ -900,7 +908,13 @@ fn answer_rpc_id(frame: &Value) -> Result<Value, &'static str> {
 
 /// A held channel's reader: each frame after the acknowledgement is an `agora/answer` request, answered on the same connection.
 fn serve(channel: &Channel, mut reader: FrameReader) {
-    let Ok(mut writer) = channel.stream.try_clone() else {
+    let writer = channel
+        .stream
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(LocalStream::try_clone);
+    let Some(Ok(mut writer)) = writer else {
         channel.close("error");
         return;
     };
