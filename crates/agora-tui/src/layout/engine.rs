@@ -406,13 +406,15 @@ fn activate_in(root: &Node, id: &str) -> Node {
     }
 }
 
-/// Keeps focus and zoom on panes that exist; the first pane takes focus otherwise.
+/// Keeps focus and zoom on panes that exist; the first pane shown in the layout takes focus otherwise, never a tab in the background
+/// (as the web's `fix`).
 fn fix(ws: Workspace) -> Workspace {
     let panes = panes_of(&ws.layout.root);
     let has = |id: &Option<String>| -> Option<String> {
         id.clone().filter(|id| panes.iter().any(|p| &p.id == id))
     };
-    let focus = has(&ws.focus).or_else(|| panes.first().map(|p| p.id.clone()));
+    let focus =
+        has(&ws.focus).or_else(|| front_panes(&ws.layout.root).first().map(|p| p.id.clone()));
     let zoom = has(&ws.zoom).filter(|_| panes.len() > 1);
     Workspace {
         focus,
@@ -882,6 +884,11 @@ pub fn visible_panes(ws: &Workspace, narrow: bool) -> Vec<&Pane> {
             .copied();
         return f.into_iter().collect();
     }
+    front_panes(&ws.layout.root)
+}
+
+/// Every lone pane and the front tab of every group, in reading order.
+fn front_panes(root: &Node) -> Vec<&Pane> {
     let mut out = Vec::new();
     fn walk<'a>(n: &'a Node, out: &mut Vec<&'a Pane>) {
         match n {
@@ -890,7 +897,7 @@ pub fn visible_panes(ws: &Workspace, narrow: bool) -> Vec<&Pane> {
             Node::Split { children, .. } => children.iter().for_each(|c| walk(c, out)),
         }
     }
-    walk(&ws.layout.root, &mut out);
+    walk(root, &mut out);
     out
 }
 
@@ -1678,5 +1685,31 @@ mod tests {
             assert_eq!(ratios(&next.layout.root), [0.0625, 0.0625, 0.875]);
             assert_eq!(ids(&next), ids(&ws));
         }
+    }
+
+    #[test]
+    fn a_lost_focus_goes_to_a_pane_on_screen_never_a_background_tab_f517200() {
+        let group = Node::Tabs {
+            active: 1,
+            children: vec![Pane::agent("p1", "a"), Pane::agent("p2", "b")],
+        };
+        let ws = Workspace {
+            layout: Layout {
+                root: Node::Split {
+                    direction: Direction::Row,
+                    ratios: vec![0.5, 0.5],
+                    children: vec![group.clone(), Node::Pane(Pane::agent("p3", "c"))],
+                },
+            },
+            focus: Some("p3".into()),
+            zoom: None,
+        };
+        let next = reduce(&ws, &Action::Close { pane: "p3".into() });
+        assert_eq!(next.focus.as_deref(), Some("p2"));
+        assert_eq!(visible_panes(&next, false)[0].id, "p2");
+        assert_eq!(
+            Workspace::of(Layout { root: group }).focus.as_deref(),
+            Some("p2")
+        );
     }
 }

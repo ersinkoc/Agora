@@ -1,0 +1,1 @@
+- In the terminal client, closing the pane in focus or applying a saved layout now moves focus to a pane on screen, not a tab in the background, so what you type goes to the agent you see (ADR-0068).
