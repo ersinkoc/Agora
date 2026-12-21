@@ -40,6 +40,12 @@ async function until(what, ok, ms = 30000) {
   }
 }
 const hex = (s) => Buffer.from(s, 'latin1').toString('hex');
+// The trusted wheel events from here on, put in again when the page lost it (t-12372): a `page.goto` to the address the page is
+// already at loads the page anew in WebKit (Chromium keeps the document), so after `open()` the hook was gone and W6 failed there.
+const resetWheel = (page) => page.evaluate(() => {
+  if (!Array.isArray(window.__wheel)) addEventListener('wheel', (e) => { if (e.isTrusted) window.__wheel.push(e.deltaY); }, { capture: true, passive: true });
+  window.__wheel = [];
+});
 const visible = (page) => page.evaluate(() => [...document.querySelectorAll('.terminal')].find((e) => e.getBoundingClientRect().width > 0)?.querySelector('.xterm-rows')?.innerText ?? '');
 // Pixel steps of one swipe, as a Mac trackpad gives them (measured in the desktop app, t-395 review rows 24 to 26).
 const SWIPES = { slow: [1, 2, 3, 4, 4, 4, 3, 2, 1], fast: [8, 25, 50, 70, 60, 40, 20] };
@@ -92,7 +98,7 @@ try {
       measure: async (action) => {
         await page.focus('.xterm-helper-textarea');
         const { at } = await mark('Y', lines().length);
-        await page.evaluate(() => { window.__wheel.length = 0; });
+        await resetWheel(page);
         await action();
         const bytes = Buffer.from((await mark('Z', at)).before, 'hex').toString('latin1');
         return { bytes, px: (await page.evaluate(() => window.__wheel)).reduce((s, d) => s + Math.abs(d), 0) };
