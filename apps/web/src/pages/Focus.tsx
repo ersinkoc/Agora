@@ -25,6 +25,7 @@ import { shownState, StateBadge } from '../components/StateBadge';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { AsksLessChip } from '../components/AllowAlways';
 import { RunsInsideChip } from '../components/RunsInside';
+import { ModelChip } from '../components/ModelChip';
 import type { ApprovalModel } from '../net/view';
 import { demoSource, type TerminalSource } from '../terminal/source';
 import { Suspense, useMemo, useState } from 'react';
@@ -108,6 +109,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
           word={failed && code !== undefined ? t('closed-failed', { code }) : shown.word} /></span>}
         {switchable && <TerminalChatSwitch view={asChat ? 'chat' : 'terminal'} onView={(v) => setChatFor(v === 'chat' ? agent.id : undefined)} />}
         <RunsInsideChip agent={agent} />
+        {/* t-12351 (ADR-0123): the model and effort, as on its row, pane head and card, in the same order as the pane's chips. */}
+        <ModelChip agent={agent} />
         <NoAskBadge agent={agent} />
         <AsksLessChip agent={agent} />
         <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted md:flex"><Icon name="machine" className="size-3.5" />{visible(agent.machine)}<Icon name="chevron" className="size-3 rtl:rotate-180" /><Icon name="folder" className="size-3.5" />{visible(agent.project || agent.workspace)}{agent.branch && <><Icon name="branch" className="ms-1 size-3.5" /><span className="font-mono">{visible(agent.branch)}</span></>}</span>

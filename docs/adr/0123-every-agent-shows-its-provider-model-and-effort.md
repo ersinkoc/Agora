@@ -82,7 +82,8 @@ Origin: the maintainer's orchestration request of 2026-11-27 ("every agent's pro
    was told (a start's launch settings, its usage, its adapter's options and config, or the snapshot), and `providerOf` the provider:
    the kind's `AgentKind.provider`, which the window asks each online machine for once per connection and keeps in this browser
    (`net/agentKinds.ts`), else the first part of a `provider/model` id. The chip (`components/ModelChip.tsx`, "opus · high") is on the
-   pane header, the fleet tile and, as words, the agent list's row and the phone row; its name says the provider ("Provider:
+   pane header, the full-size agent page's bar (t-12351, 2026-12-21; `pages/Focus.tsx`), the fleet tile and, as words, the agent
+   list's row and the phone row; its name says the provider ("Provider:
    Anthropic", `provider-<id>` in the locale files, the id otherwise), model and effort. The provider mark is that name in words: the
    kind's own logo already stands beside every agent, and no provider logos are bundled. The fleet view narrows to one provider or one
    model (`modelPicks`, `matchesModelPick`), and so does the board's agent picker (Give to an agent), whose rows say the model too.
