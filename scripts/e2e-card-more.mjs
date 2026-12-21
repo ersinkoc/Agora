@@ -32,8 +32,10 @@ try {
 
   // Keyboard only: the card, then More (Tab), Enter.
   await page.locator(`[data-agent-row="${first}"]`).focus();
-  for (let i = 0; i < 6 && (await active(page)).more !== first; i++) await page.keyboard.press('Tab'); // past the card's own stops (its context meter)
-  assert.equal((await active(page)).more, first, 'Tab from the card reaches its More');
+  // Safari's own rule on a Mac: plain Tab passes buttons by, Option+Tab reaches them.
+  const tab = process.env.E2E_ENGINE === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+  for (let i = 0; i < 6 && (await active(page)).more !== first; i++) await page.keyboard.press(tab); // past the card's own stops (its context meter)
+  assert.equal((await active(page)).more, first, `${tab} from the card reaches its More`);
   assert.equal(await page.locator(`[data-agent-more="${first}"]`).getAttribute('aria-expanded'), 'false');
   assert.match(await page.locator(`[data-agent-more="${first}"]`).getAttribute('aria-label'), /^More for /, 'More names its agent');
   await page.keyboard.press('Enter');

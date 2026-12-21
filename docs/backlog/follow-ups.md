@@ -42,12 +42,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `24563df8b`). Defence in depth: stop flipping `edges.overflowing` after a few changes in one task and keep the last answer, so the next
   unknown oscillation leaves a slightly wrong strip instead of a dead page. A third case: `e2e-language-choice`'s one-off #185 (t-12196)
   was the same loop; under a 4x CPU throttle it is red 3/3 without `24563df8b`'s change and green with it.
-- **WebKit's keyboard traversal in `e2e-card-more`** (mac, 0.3.90, `c5320007f`). Chromium passes the standard CI test.
-  Playwright WebKit 2388 on macOS 27.2.1 skips the card's Rename, Actions and More buttons with plain Tab. A scratch run using
-  Option+Tab reaches More in four presses and passes the rest of the test, including focus after Escape and axe. If the suite is
-  added to the WebKit CI lane, use the engine's keyboard traversal that reaches clickable controls.
-  [Safari keyboard shortcuts](https://support.apple.com/guide/safari/keyboard-shortcuts-and-gestures-cpsh003/mac)
-
 - **The desktop icon's strokes soften at 16 px** (t-12286, agent-272). The wing is recognisable, but its strokes are only
   1.07 px wide and run together. Try a dedicated 16 px drawing for the PNG and the matching ICO entry with a smaller inset
   and a stroke near 3.4 on the 24-unit grid. Compare it at native size on the taskbar before changing the other sizes.
@@ -93,13 +87,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
   The node sends the image blocks with no text block, proved with `agora-fake-agent` only. A person's run per chat kind (claude-code,
   codex, gemini, opencode, ...) records whether each answers it or refuses it (`adapter.turn_failed`); the record goes into the ADR.
-- **A chat message of images with no words cannot be sent** (ADR-0199 Amendment A, 2026-12-20). The bubble now shows a message's images
-  (`docs/ux/image-paste.md` section 5a), but Send still waits for words: an entry with images and no text would be an empty bubble in a
-  window older than the amendment. Sending one needs a capability the window checks first, so older windows never get such an entry.
-  Designed as [ADR-0199 Amendment B](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md#amendment-b-a-chat-message-of-images-with-no-words-accepted-2026-12-20)
-  (Accepted 2026-12-20, "1 evet"): a node capability and a changed promise on two fields, no new field. An out-of-date client still shows
-  such a message as an empty one, since nothing between can hold it back. agent-272 builds it (protocol, node, window and TUI); the row
-  goes with the last step.
 - **Should the hub limit command bytes per window over time?** (decision, ADR-0199, t-11788, 2026-12-20). A frame carries up to
   1 MiB. The hub limits outstanding commands to 256 per window and queued commands to 1,024 per node. These counts do not bound
   the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Decide on a byte budget that keeps
