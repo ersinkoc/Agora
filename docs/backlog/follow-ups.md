@@ -820,6 +820,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora/tests/self_report.rs` `a_confined_agents_hooks_file_drives_its_reports_too` failed once on gmktec (2026-12-21,
+  agent-62, the whole `--test self_report` at `-j4`, nice 19, run straight after the agora-node lib tests, on dee21ca4f with
+  t-12291 step 3): `agora agent start hooky` exited non-zero in the rig (`self_report.rs:295`). The run's output was not kept. The test
+  alone passed 3 of 3, and three whole-suite runs straight after passed 19 of 19. Next time keep the `{out}{err}` it prints and loop
+  the confined rig under load (`docs/design/testing.md`).
 - `agora-adapters` `acp_bridge::an_empty_turn_carries_what_the_agent_wrote_to_stderr_during_it` failed once on gmktec (2026-12-21,
   agent-59, the whole `cargo test -p agora-adapters` at `-j4`, nice 19, on 9a5f810c1 with a manifest-only change): the second
   `adapter.turn_empty` notice had no `stderr_tail` (`acp_bridge.rs:1105`). Five runs of `--test acp_bridge` straight after passed
