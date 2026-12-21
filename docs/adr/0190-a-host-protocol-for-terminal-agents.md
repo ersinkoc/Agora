@@ -547,3 +547,134 @@ The existing reason words stay as they are; the outcome is additional, never tex
    is drafted with no schema change (agent-289's export, waits for its read before it lands).
 4. Accept W0: read the host's probe feature list through an optional `[host] features_path` and key on the exact `standby` word (WrongStack TUI only, wake-as-turn default under `--from-agora`), leaving the existing direct-mail wake rules and budget unchanged and adding no wire message.
 5. Identity for a host run: accept option (b) (the host reads `workspace_status` and takes the `id` of its `you: true` row; exists today, recommended) or option (a) (add a fifth `AGORA_AGENT_ID` variable, display only, never a credential; does not exist today)?
+
+## Amendment C. Version 3: Needs you answers a host's approvals and questions (t-12314)
+
+Status: Proposed
+Date: 2026-12-21
+Task: t-12314
+
+Proposed by gmktec-ubuntu/agent-62 for the project leader (agent-224). It builds [ADR-0200](0200-needs-you-answers-a-terminal-agents-question-in-place.md)'s
+option C. The source is WrongStack's developer's reply of 2026-12-21, relayed by the maintainer (about 16:35 and 16:50), and
+white/agent-167's read of their source. That code is not yet released: it is WrongStack 1.8.19, today an uncommitted tree. agent-249
+reads this amendment. Nothing is built on it before the maintainer's word; the fake host (test tooling) is built first.
+
+### Context
+
+Version 1 says a host's `approval_request` and `input_request` carry the event word only, so Needs you can only point to the
+terminal. Version 3, on WrongStack's side, does three things:
+- it puts the prompt itself in `params.request`, bounded;
+- it keeps the connection that carried that report open after the node's acknowledgement;
+- it takes an answer on that connection as one JSON-RPC request, `agora/answer`.
+
+The terminal's own dialog stays open and usable all along, and the first answer wins. A host that does not get a usable
+acknowledgement simply has no answer channel, and its terminal prompt works as today.
+
+### Decisions
+
+1. **Negotiation.** The node speaks version 3 only for a kind whose manifest sets `[host] answers = true` (a new engine). For any
+   other kind its ceiling stays 2, so turning version 3 on is a manifest change, not a node upgrade. Within that ceiling decision 8
+   is unchanged: the node sets `AGORA_HOST_PROTOCOL` to the highest version it speaks that the probe's `agoraVersions` lists.
+   WrongStack turns answers on only at exactly 3. No feature word is read for it.
+
+2. **The prompt report.** In version 3, an `approval_request` or `input_request` line may carry `params.request` and be up to 128 KiB,
+   newline included. Every other report keeps the 4 KiB limit. The node checks a prompt line as it checks a report: the token,
+   ADR-0158's process check, and the run's own session. It then:
+   - always applies the line's state (`blocked`), exactly as in version 1;
+   - acknowledges `{"result":{"accepted":true}}` within the 2 s budget;
+   - keeps the connection only if it raises a card (decision 4). Otherwise it closes the connection after the acknowledgement, and
+     the person answers at the terminal, as today.
+
+   The request's text is the agent's own content: it is never logged and never put in the event store, except as the card's
+   `detail`, which carries no secret (decision 6).
+
+3. **The held connection.** At most one held connection per agent, and at most 32 on the node; one per agent mirrors WrongStack's
+   one visible dialog. A second prompt line from the same run closes the first prompt's card (withdrawn) and its connection before
+   the new card is raised. The node writes at most one `agora/answer` on a held connection and reads its one reply line (≤4 KiB),
+   with JSON-RPC ids it counts itself. Nothing else is read from it: any other bytes end the connection. The connection ends, and the
+   card is withdrawn, on the first of:
+   - the host's `approval_resolved` or `input_resolved` for that request id, on a fresh connection (`by` terminal, agora or system;
+     `decision` cancelled included);
+   - the held connection closing, which is a withdrawal, never an answer (the second reply, item 3);
+   - the hub link going down while the card is open (ADR-0200 layer 1's `no_one`);
+   - the run ending;
+   - the card's own expiry (`expires_ms`, when above 0).
+
+   A request id is the host's. The node keys a card by the agent and that id, so the same id shown again (the developer's planned
+   re-advertise after a restart) is the same card, never a second one. A request hidden and shown again comes with a new id: it
+   gets a new card, and the old id's card is already withdrawn.
+
+4. **When a card is raised**, under ADR-0200 layer 1's rules (agent-249's D1 to D6):
+   - a run in host mode at version 3, with a well-formed `params.request` of a known `kind`;
+   - the hub link up and a trusted signing device (D1); otherwise no card, and the line's state only;
+   - the per-agent and node-wide limits, and the run's rate (6 a minute);
+   - no secret in what the card would show (D5): if the node's redaction changes the rendered detail, there is no card;
+   - not `truncated`. A truncated approval offers no Allow at all: WrongStack refuses one ("review complete input in terminal"). Its
+     card offers only Deny and Open terminal.
+
+   A prompt with no `params.request` keeps today's blocked card and Open terminal (the developer's rule 6).
+
+5. **What the card is, and what goes back.** The card is the existing `ApprovalRequested`, with "asked by <agent>". `action` is the
+   tool word for an approval (as for ACP), and `detail` is the node's rendering of the request: tool, input, diff, context, write
+   targets, risk and source, each bounded, and the whole at most 4 KiB (D4). The node writes the answer from its own stored copy
+   and the signed decision, never from a field of the resolve.
+
+   | Person's answer | Signed as | The node sends `agora/answer` `params` |
+   |---|---|---|
+   | Allow once | v2, `ONCE` (binds `sha256(detail)`) | `{id, decision: "allow", scope: "once"}` |
+   | Allow for this session (only when the request's `scopes` lists `session`) | `agora-approval-always-v1`, `ALWAYS`, `always_label` the fixed word `session` | `{id, decision: "allow", scope: "session"}` |
+   | Deny | v2, not approved | `{id, decision: "deny"}` |
+   | Deny with a note | needs ADR-0200's schema (`feedback`, v3) | `{id, decision: "deny", note}` |
+   | A choice, free text, a form | needs ADR-0200's schema (`question_kind`, `QuestionItem`, `chosen`), item 7 | `choose` / `answer` as the host defines |
+
+   - "Always" is never offered: WrongStack does not expose it over the wire.
+   - A session grant lives in WrongStack's memory for that session and is never kept by Agora (ADR-0200 "Allow always" (d)).
+     `AgentAlwaysAllowed` is written only after the host answered `accepted`.
+   - The node writes the frame only after it verified the signature and, under the one-answer lock, that the card is still open.
+   - The host's reply decides what the window hears:
+     - `accepted`: the card resolves as sent;
+     - `stale`: `approval.answered_elsewhere`, and the card is withdrawn;
+     - `refused`, or no reply within 2 s, or a closed connection: the card is withdrawn, and the device hears
+       `agent.ask_refused {reason: "host"}`.
+
+     A refused reason string is never shown or stored.
+
+6. **Security.** This is ADR-0200's model, with the same residual. The request comes from the agent's own process tree, over the
+   token, through ADR-0158's check. Any process in that tree could send one: what it gains is a card in front of the person, bounded
+   by the limits and "asked by". Only a signed resolve verified on the node answers. Mesh content never reaches the request or the
+   answer. Nothing of the prompt or the answer is logged; `agora doctor` counts refusals by reason only.
+
+7. **Questions need a small change to ADR-0200's accepted schema, before it is built.** That schema's `QuestionItem` is
+   `{header, text, multi, options}` with one `other_text` per resolve. WrongStack's forms differ in four ways:
+   - a question may be text only (no options);
+   - each question has its own free text (`allow_free_text`);
+   - a question may be `required`;
+   - a form has up to 96 questions, with ids.
+
+   The proposal, still additive and unpublished:
+   - `QuestionItem` gains `id`, `required`, `free_text_allowed` and `text_only`;
+   - `ApprovalResolve`'s free text becomes a `repeated QuestionAnswer {id, chosen[], text}`, signed by `sha256` of its canonical
+     encoding in `agora-approval-v3`;
+   - the node caps a card at 16 questions and 8 options each, and a larger form gets no card.
+
+   Claude Code's `AskUserQuestion` (layer 2) fits the same shape, with one free text per question.
+
+### Build order (each step read by agent-249 before its push)
+
+1. The fake host speaks version 3 (`agora-fake-agent`, test tooling only), with no node change.
+2. The node, dormant behind a manifest switch (`[host] answers = true`, a new engine):
+   - the prompt line, the held connection, the card;
+   - Allow once, Allow for this session and Deny;
+   - tests against the fake host: Agora wins, terminal wins, stale, refused, the connection closing, the hub link dropping, a
+     restart, and the same id shown again.
+3. The window: the session scope's words on the card, in both themes, on desktop and phone.
+4. With ADR-0200's schema step: the note on Deny, then the question cards.
+5. Turning it on in `wrongstack.toml` (engine, `answers = true`), after a joint run with WrongStack 1.8.19. That needs the
+   maintainer's word for a real agent.
+
+### Questions for the maintainer
+
+1. Build version 3 as above: no new wire message on the hub side, and the existing approval card for WrongStack's approvals?
+   Recommended: yes.
+2. "Allow for this session" as the existing ALWAYS scope, with the label `session`, only when WrongStack offers it? Recommended: yes.
+3. The question schema change in decision 7, before ADR-0200's schema step is built? Recommended: yes.
