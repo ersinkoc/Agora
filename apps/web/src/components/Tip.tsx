@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent as ReactFocusEvent, type HTMLAttributes, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { claimTip, leaveTip, releaseTip, type TipOwner } from './tipOwner';
 
 // The kit's tooltip: a short label's whole meaning, drawn over the page (a portal, app.css `.tip-bubble`) so a row that clips its content or
 // the window's edge never cuts it. It opens on hover, on keyboard focus and on a tap (a tap focuses a focusable chip; a sign inside a
@@ -23,8 +24,6 @@ export function useTip(ref: RefObject<HTMLElement | null>, text: string, nested:
   const [moved, setMoved] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pointer = useRef('');
-  const show = () => { clearTimeout(timer.current); setAnchor(ref.current); };
-  const hide = () => { clearTimeout(timer.current); setAnchor(null); };
   // The control that holds a nested label (its row, tab or tile).
   const host = () => (nested ? ref.current?.parentElement?.closest<HTMLElement>(CONTROL) ?? null : null);
   // The pointer may move from the label onto its tooltip and stay there: leaving waits a moment, and entering the tooltip keeps it open.
@@ -35,30 +34,50 @@ export function useTip(ref: RefObject<HTMLElement | null>, text: string, nested:
     const ctrl = host();
     return !!ctrl && at === ctrl && focusVisible(ctrl);
   };
-  const leave = () => { clearTimeout(timer.current); if (focused()) return; timer.current = setTimeout(() => { if (!focused()) setAnchor(null); }, 300); };
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // One owner for the label's whole life (tipOwner.ts knows it by identity); its calls go to the latest render's functions.
+  const live = useRef(focused);
+  live.current = focused;
+  const owner = useRef<TipOwner>(undefined);
+  owner.current ??= {
+    focused: () => live.current(),
+    show: () => {
+      const el = ref.current;
+      if (!el) return;
+      claimTip(owner.current!);
+      clearTimeout(timer.current);
+      setAnchor(el);
+    },
+    close: () => { clearTimeout(timer.current); setAnchor(null); },
+  };
+  const self = owner.current;
+  const show = self.show;
+  const hide = () => { releaseTip(self); self.close(); };
+  const leave = () => {
+    clearTimeout(timer.current);
+    if (focused()) return;
+    timer.current = setTimeout(() => { if (!live.current()) leaveTip(self); }, 300);
+  };
+  useEffect(() => () => { clearTimeout(timer.current); releaseTip(self); }, []);
   // Inside a control: the tooltip follows that control's keyboard focus (not a mouse click, which would only flash it).
   useEffect(() => {
     const ctrl = host();
     if (!ctrl) return;
     // Only the control's own focus: a focus inside it that bubbles up (a dialog that holds the label, say) is not the control's.
-    const on = (e: FocusEvent) => { if (e.target === ctrl) setAnchor(focusVisible(ctrl) ? ref.current : null); };
-    const off = (e: FocusEvent) => { if (e.target === ctrl) setAnchor(null); };
+    const on = (e: FocusEvent) => { if (e.target === ctrl) { if (focusVisible(ctrl)) show(); else hide(); } };
+    const off = (e: FocusEvent) => { if (e.target === ctrl) hide(); };
     ctrl.addEventListener('focusin', on);
     ctrl.addEventListener('focusout', off);
     return () => { ctrl.removeEventListener('focusin', on); ctrl.removeEventListener('focusout', off); };
   }, [nested]);
-  // Esc closes it; a scroll would leave it behind, so a scroll closes it too; so does a tap or click anywhere else. One that keyboard focus
+  // Esc closes it (tipOwner.ts); a scroll would leave it behind, so a scroll closes it too; so does a tap or click anywhere else. One that keyboard focus
   // holds open follows its label instead: a Tab onto a row the list scrolls into view must not close it as it opens.
   useEffect(() => {
     if (!anchor) return;
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') hide(); };
     const away = (e: PointerEvent) => { const at = e.target as Node | null; if (at && !ref.current?.contains(at) && !(at instanceof Element && at.closest('[data-tip-bubble]'))) hide(); };
     const scrolled = () => { if (focused()) setMoved((n) => n + 1); else hide(); };
-    document.addEventListener('keydown', key, true);
     document.addEventListener('pointerdown', away, true);
     window.addEventListener('scroll', scrolled, true);
-    return () => { document.removeEventListener('keydown', key, true); document.removeEventListener('pointerdown', away, true); window.removeEventListener('scroll', scrolled, true); };
+    return () => { document.removeEventListener('pointerdown', away, true); window.removeEventListener('scroll', scrolled, true); };
   }, [anchor]);
   // A tap on a label inside a row, tab or tile shows what it means and does not press that control (a tap elsewhere on it still does). A
   // mouse click goes to the control as before: hovering already shows the tooltip.

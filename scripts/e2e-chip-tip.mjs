@@ -32,7 +32,9 @@ const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SC
 const virtual = `
 import { createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
+import * as Dialog from '@radix-ui/react-dialog';
 import { AccountChip } from '/src/components/AccountChip.tsx';
+import { AgentSheet } from '/src/components/AgentSheet.tsx';
 import { AsksLessChip } from '/src/components/AllowAlways.tsx';
 import { ConfinedChip } from '/src/components/Confined.tsx';
 import { ModelChip, SharedChip } from '/src/components/ModelChip.tsx';
@@ -59,7 +61,20 @@ createRoot(document.getElementById('root')).render(h('div', { className: 'bg-sur
   // The unread chip that opens Team chat (a button): its tooltip on a mouse's hover and on keyboard focus, never on the tap that opens it.
   h('div', { id: 'button', style: { marginTop: '16px' } }, h(UnreadChip, { agent: { unreadMessages: 3 }, onOpen: () => { window.__opened = (window.__opened ?? 0) + 1; } })),
   // The window's right edge: its tooltip must still lie wholly inside.
-  h('div', { id: 'edge', style: { position: 'absolute', right: '4px', top: '120px' } }, h(RunsInsideChip, { agent: { runsInside: { name: 'Codex' } } }))));
+  h('div', { id: 'edge', style: { position: 'absolute', right: '4px', top: '120px' } }, h(RunsInsideChip, { agent: { runsInside: { name: 'Codex' } } })),
+  h(Dialog.Root, null,
+    h(Dialog.Trigger, { style: { position: 'absolute', right: '12px', bottom: '12px' } }, 'Open chip details'),
+    h(Dialog.Portal, null,
+      h(Dialog.Content, { style: { position: 'fixed', left: 48, top: 192, padding: 16, background: 'var(--surface-raised)' } },
+        h(Dialog.Title, null, 'Chip details'),
+        h(Dialog.Description, null, 'Details of the two chips'),
+        h('div', { style: { display: 'flex', gap: 16 } }, chips[0], chips[1]))))));
+// The phone's agent sheet with a chip in it, opened by the script.
+window.__openSheet = () => {
+  const at = document.body.appendChild(document.createElement('div'));
+  const sheet = createRoot(at);
+  sheet.render(h(AgentSheet, { agent: { id: 'm/agent-1', name: 'One' }, onClose: () => sheet.unmount() }, chips[0]));
+};
 window.__chips = chips.length;
 window.__ready = true;
 `;
@@ -155,7 +170,8 @@ try {
     await page.mouse.move(0, 590);
     await page.waitForFunction(() => !document.querySelector('[data-tip-bubble]'), null, { timeout: 2000 }).catch(() => {});
     await page.locator('#row [data-tip]').last().focus();
-    await page.keyboard.press('Tab');
+    // macOS WebKit includes buttons in the tab order with Option+Tab.
+    await page.keyboard.press(engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
     await settle(page);
     b = await bubble(page);
     const onUnread = await page.evaluate(() => document.activeElement?.closest('#button') !== null);
@@ -168,6 +184,25 @@ try {
     await settle(page);
     b = await bubble(page);
     check(!!b && b.inside && b.drawn, `${themeId}: a chip at the window's right edge keeps its tooltip inside the window (${JSON.stringify(b)})`);
+
+    await page.getByRole('button', { name: 'Open chip details' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Chip details' });
+    const dialogChips = dialog.locator('[data-tip]');
+    const dialogTips = await dialogChips.evaluateAll((els) => els.map((el) => el.getAttribute('data-tip')));
+    const bubbles = page.locator('[data-tip-bubble]');
+    await dialogChips.first().focus();
+    await dialogChips.last().hover();
+    check((await bubbles.count()) === 1 && (await bubble(page))?.text === dialogTips[1], `${themeId}: the hovered chip's tooltip replaces the focused chip's tooltip`);
+    await dialog.getByRole('heading').hover();
+    const restored = await page.waitForFunction((text) => {
+      const tips = document.querySelectorAll('[data-tip-bubble]');
+      return tips.length === 1 && tips[0].textContent === text;
+    }, dialogTips[0], { timeout: 2000 }).then(() => true, () => false);
+    check(restored, `${themeId}: leaving the hovered chip restores the focused chip's tooltip`);
+    await page.keyboard.press('Escape');
+    check((await dialog.isVisible()) && (await bubbles.count()) === 0, `${themeId}: the first Esc closes the tooltip and leaves the dialog open`);
+    await page.keyboard.press('Escape');
+    check(!(await dialog.isVisible()), `${themeId}: the next Esc closes the dialog`);
     await ctx.close();
   }
   // A touch screen at a phone's size: a tap on a chip shows its tooltip, a tap elsewhere closes it.
@@ -188,6 +223,18 @@ try {
     await settle(page);
     b = await bubble(page);
     check(!b && (await page.evaluate(() => window.__opened)) === 1, `touch, 390 px: a tap on the unread chip that opens Team chat opens it and no tooltip (${JSON.stringify(b)})`);
+    // The agent sheet, with a keyboard joined to the phone: Esc closes the tooltip, then the sheet.
+    await page.evaluate(() => window.__openSheet());
+    const sheet = page.locator('[data-agent-sheet]');
+    await sheet.locator('[data-tip]').tap();
+    await settle(page);
+    check(!!(await bubble(page)), 'touch, 390 px: a tap on a chip in the agent sheet shows its tooltip');
+    await page.keyboard.press('Escape');
+    await settle(page);
+    check((await sheet.count()) === 1 && !(await bubble(page)), 'touch, 390 px: the first Esc closes the tooltip and leaves the agent sheet open');
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'detached', timeout: 2000 }).catch(() => {});
+    check((await sheet.count()) === 0, 'touch, 390 px: the next Esc closes the agent sheet');
     await ctx.close();
   }
   // The phone's agent screen: the top bar's Runs-inside chip is its icon alone, so a tap is how its words are read there.

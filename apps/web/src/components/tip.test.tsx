@@ -6,11 +6,16 @@
 // Chromium and WebKit.
 import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import * as Dialog from '@radix-ui/react-dialog';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
+import { MenuList } from '../layout/Menu';
 import { AccountChip } from './AccountChip';
+import { AgentSheet } from './AgentSheet';
 import { AsksLessChip } from './AllowAlways';
 import { ConfinedChip } from './Confined';
+import { Popover } from './kit/Popover';
+import { Tooltip } from './kit/Tooltip';
 import { ModelChip, SharedChip } from './ModelChip';
 import { NoMailChip, WakesOnMailChip } from './NoMailChip';
 import { RunsInsideChip } from './RunsInside';
@@ -95,6 +100,177 @@ describe('a chip with its meaning in data-tip', () => {
     expect(bubble()).not.toBeNull();
     act(() => { document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
     expect(bubble()).toBeNull();
+  });
+
+  it('uses the first Esc for a chip tooltip and the next for its dialog', () => {
+    const change = vi.fn();
+    act(() => root.render(
+      <Dialog.Root open onOpenChange={change}>
+        <Dialog.Content>
+          <Dialog.Title>Details</Dialog.Title>
+          <Dialog.Description>Chip details</Dialog.Description>
+          {CHIPS[0]![1]}
+        </Dialog.Content>
+      </Dialog.Root>,
+    ));
+    const chip = host.querySelector<HTMLElement>('[data-tip]')!;
+    act(() => chip.focus());
+    expect(bubble()).not.toBeNull();
+    const escape = () => chip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    act(() => { escape(); });
+    expect(bubble()).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+    act(() => { escape(); });
+    expect(change).toHaveBeenCalledWith(false);
+  });
+
+  it('shows the hovered chip alone and restores the tooltip of the still-focused chip on leave', () => {
+    act(() => root.render(<>{CHIPS.slice(0, 3).map(([name, chip]) => <div key={name}>{chip}</div>)}</>));
+    const chips = host.querySelectorAll<HTMLElement>('[data-tip]');
+    expect(chips).toHaveLength(3);
+    const first = chips.item(0);
+    const second = chips.item(1);
+    const third = chips.item(2);
+    const tips = () => Array.from(document.querySelectorAll('[data-tip-bubble]'), (el) => el.textContent);
+    vi.useFakeTimers();
+    try {
+      act(() => first.focus());
+      expect(tips()).toEqual([first.dataset.tip]);
+      act(() => { second.dispatchEvent(pointer('pointerover', 'mouse')); });
+      expect(tips()).toEqual([second.dataset.tip]);
+      act(() => {
+        second.dispatchEvent(pointer('pointerout', 'mouse'));
+        third.dispatchEvent(pointer('pointerover', 'mouse'));
+        vi.advanceTimersByTime(400);
+      });
+      expect(tips()).toEqual([third.dataset.tip]);
+      act(() => {
+        third.dispatchEvent(pointer('pointerout', 'mouse'));
+        vi.advanceTimersByTime(400);
+      });
+      expect(document.activeElement).toBe(first);
+      expect(tips()).toEqual([first.dataset.tip]);
+      act(() => { second.dispatchEvent(pointer('pointerover', 'mouse')); });
+      act(() => { first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(tips()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  const over = (el: Element) => act(() => { el.dispatchEvent(pointer('pointerover', 'mouse')); });
+  // The key as the browser sends it, from the focused element; whether it went on to the page (a terminal, a dialog, a menu).
+  const escape = (init: KeyboardEventInit = {}) => {
+    const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init });
+    const got = vi.fn();
+    document.addEventListener('keydown', got);
+    act(() => { (document.activeElement ?? document.body).dispatchEvent(e); });
+    document.removeEventListener('keydown', got);
+    return got.mock.calls.length === 1 && !e.defaultPrevented;
+  };
+  const chip = <RunsInsideChip agent={{ runsInside: { name: 'Claude Code' } as never }} />;
+
+  it.each([
+    ['a terminal', <div className="xterm"><textarea /></div>],
+    ['a terminal inside a dialog', <div role="dialog"><div className="xterm"><textarea /></div></div>],
+    ['a text box', <input />],
+    ['the message box', <textarea />],
+  ])('Esc typed in %s reaches it while the mouse only rests on a chip, and the tooltip closes', (_name, field) => {
+    act(() => root.render(<>{chip}{field}</>));
+    act(() => host.querySelector<HTMLElement>('input, textarea')!.focus());
+    over(host.querySelector('[data-tip]')!);
+    expect(bubble()).not.toBeNull();
+    expect(escape()).toBe(true);
+    expect(bubble()).toBeNull();
+  });
+
+  it('Esc in a text field of a dialog closes only the tooltip, and one that cancels an input method\'s word is left alone', () => {
+    act(() => root.render(<div role="dialog">{chip}<input /></div>));
+    act(() => host.querySelector('input')!.focus());
+    over(host.querySelector('[data-tip]')!);
+    expect(escape({ isComposing: true })).toBe(true);
+    expect(bubble()).not.toBeNull();
+    expect(escape()).toBe(false);
+    expect(bubble()).toBeNull();
+    expect(escape()).toBe(true);
+  });
+
+  it('the first Esc closes a tooltip opened over a menu that was open before it, the next the menu', () => {
+    const close = vi.fn();
+    act(() => root.render(<>{chip}<MenuList label="Menu" root={[{ label: 'One', run: () => {} }]} anchor={() => new DOMRect(0, 0, 10, 10)} onClose={close} /></>));
+    over(host.querySelector('[data-tip]')!);
+    expect(bubble()).not.toBeNull();
+    escape();
+    expect(bubble()).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    escape();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('the first Esc closes a tooltip inside a popover, the next the popover', () => {
+    const close = vi.fn();
+    act(() => root.render(<Popover anchor={{ current: host }} label="Details" onClose={close}>{chip}</Popover>));
+    act(() => document.querySelector<HTMLElement>('[data-tip]')!.focus());
+    expect(bubble()).not.toBeNull();
+    escape();
+    expect(bubble()).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    escape();
+    expect(close).toHaveBeenCalledWith(true);
+  });
+
+  it('the first Esc closes a tooltip inside the phone\'s agent sheet, the next the sheet', () => {
+    const close = vi.fn();
+    act(() => root.render(<AgentSheet agent={{ id: 'm/agent-1', name: 'One' } as never} onClose={close}>{chip}</AgentSheet>));
+    act(() => document.querySelector<HTMLElement>('[data-tip]')!.focus());
+    expect(bubble()).not.toBeNull();
+    escape();
+    expect(bubble()).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    escape();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('a control\'s tooltip and a chip\'s are one: opening either closes the other, and Esc closes it before the dialog', () => {
+    const change = vi.fn();
+    act(() => root.render(
+      <Dialog.Root open onOpenChange={change}>
+        <Dialog.Content aria-describedby={undefined}>
+          <Dialog.Title>Start</Dialog.Title>
+          <Tooltip text="What this is"><button type="button" id="info">i</button></Tooltip>
+          {chip}
+        </Dialog.Content>
+      </Dialog.Root>,
+    ));
+    const info = document.querySelector<HTMLElement>('#info')!;
+    const tip = () => document.querySelector<HTMLElement>('[role=tooltip]')!;
+    const label = document.querySelector<HTMLElement>('[data-tip]')!;
+    vi.useFakeTimers();
+    try {
+      act(() => { info.blur(); info.focus(); });
+      expect(tip().hidden).toBe(false);
+      over(label);
+      expect(bubble()).not.toBeNull();
+      expect(tip().hidden).toBe(true);
+      act(() => { label.dispatchEvent(pointer('pointerout', 'mouse')); vi.advanceTimersByTime(400); });
+      expect(bubble()).toBeNull();
+      expect(tip().hidden).toBe(false); // the keyboard is still on it
+      escape();
+      expect(tip().hidden).toBe(true);
+      expect(change).not.toHaveBeenCalled();
+      escape();
+      expect(change).toHaveBeenCalledWith(false);
+      // Under a resting pointer it opens alone, and closes a moment after the pointer leaves.
+      act(() => label.focus());
+      act(() => { info.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
+      expect(tip().hidden).toBe(false);
+      expect(bubble()).toBeNull();
+      act(() => { info.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })); vi.advanceTimersByTime(400); });
+      expect(tip().hidden).toBe(true);
+      expect(bubble()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('inside a button or tile it takes no focus of its own, keeps the browser tooltip and draws no bubble', () => {

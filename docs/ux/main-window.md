@@ -725,7 +725,11 @@ words in the head's tooltip; under the Fleet console's group a line). Folders th
 - **A chip's tooltip (t-12188):** a chip whose words are cut short (Runs inside, Account, Model, Shared, Unread, Confined, Asks less,
   Can't receive mail, Wakes on mail) has its whole meaning as its accessible name and as the same tooltip the acts-without-asking sign
   draws (`components/Tip.tsx`): on hover, on keyboard focus and on a tap, drawn over the page and kept inside the window, open while the
-  pointer rests on it, closed by Esc, blur, a press elsewhere or a scroll, shown at once with no motion. A chip inside another control (a
+  pointer rests on it, closed by Esc, blur, a press elsewhere or a scroll, shown at once with no motion. One tooltip shows at a time,
+  a control's own (`components/kit/Tooltip.tsx`) included: hovering one hides the tooltip of the label the keyboard is on, and it comes back
+  when the pointer leaves (`components/tipOwner.ts`, t-12311). Esc closes the tooltip first, and the dialog, popover, menu or sheet under it on
+  the next press. Esc typed in a terminal, or in a text field outside a dialog, also reaches that terminal or field when the mouse only rests on
+  the label. A chip inside another control (a
   tile, a button) takes no focus of its own and keeps the browser's tooltip. Checked by `scripts/e2e-chip-tip.mjs` in Chromium and WebKit
   (screens: `chip-tip-{dark,light,classic,high-contrast}.png` with `AGORA_SCREENSHOTS`).
 - **Unread chip (ADR-0147 Amendment A):** an agent that has Team chat messages waiting unread shows a quiet **2 unread** chip (neutral

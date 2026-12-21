@@ -66,13 +66,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   375 px the machine comes back and both are cut ("● Working lap… · Runni…" at 360 px). Showing it whole needs a move: the machine rule
   widened to about 375 px, the state pill as a dot only while an activity shows, or a two-line subtitle that makes the bar taller. The
   leader puts these to the maintainer; none is built.
-- **Esc closes a chip's tooltip and the dialog under it at once** (t-12188, agent-249's S2, 2026-12-21): the kit tooltip
-  (`components/Tip.tsx`) closes on Esc from a capture listener but lets the key through, so with a chip focused inside a dialog or the
-  phone's sheet one Esc closes both (true of the acts-without-asking sign alone before, now of every chip). Esc should dismiss the tooltip
-  first and the dialog on the next press; scripts that press Esc once to close an overlay (e2e-reachable's closeOverlays) then need a
-  second. Also (S3): a chip held open by keyboard focus and another under the resting pointer show two tooltips, as each chip owns its
-  state; one open tooltip at a time (agent-272: B's hover hides A's, and A's comes back on B's leave while A keeps focus) would need a
-  shared owner. Left alone in the 0.3.91 freeze.
 - **On Windows a program that sets only focus reporting loses it after an unclean take-up** (t-12031, agent-249's read; Linux and
   macOS fixed by t-12310). A Windows pseudo console turns 1004 on for every program at its start, so there 1004 alone still counts as
   quiet (counted, no Windows terminal would be quiet and a take-up could write over the file it needs). Telling a program's own 1004
