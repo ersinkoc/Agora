@@ -49,7 +49,7 @@ function enFallback(source: string): Record<string, string> {
   const start = source.indexOf('const EN = {');
   const end = source.indexOf('\n};', start);
   const out: Record<string, string> = {};
-  for (const line of source.slice(start, end).split('\n')) {
+  for (const line of source.slice(start, end).split(/\r?\n/)) {
     const [, key, single, double] = line.match(/^\s{2}(\w+): (?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"),?$/) ?? [];
     if (key && (single !== undefined || double !== undefined)) {
       out[key] = (single ?? double ?? '')

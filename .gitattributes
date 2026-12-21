@@ -2,6 +2,9 @@
 # binary fixtures as text. Without this, Windows checkouts turn JSON fixtures into CRLF and golden tests fail.
 schema/fixtures/**/*.bin binary
 schema/fixtures/**/*.json text eol=lf
+# Flow templates are loaded as raw text and compared with the spec and the writer's fixtures.
+schema/fixtures/flows/*.toml text eol=lf
+manifests/flows/*.toml text eol=lf
 *.proto text eol=lf
 *.ftl text eol=lf
 *.py text eol=lf

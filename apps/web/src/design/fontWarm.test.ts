@@ -32,6 +32,6 @@ describe('the Latin Extended face is fetched as a language that needs it is chos
   });
 
   it('is started by the language choice itself', () => {
-    expect(readFileSync('src/i18n.ts', 'utf8')).toMatch(/export function setLanguage[^{]*{\n  const lang = pickLanguage\(tag\);\n  warmFontFor\(lang\);/);
+    expect(readFileSync('src/i18n.ts', 'utf8')).toMatch(/export function setLanguage[^{]*{\r?\n  const lang = pickLanguage\(tag\);\r?\n  warmFontFor\(lang\);/);
   });
 });
