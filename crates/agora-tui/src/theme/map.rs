@@ -12,8 +12,8 @@ use super::colour::{contrast, over, Rgb};
 use super::file::{region_colour, terminal_colour, SELECTION_ALPHA};
 use super::{
     Look, Scheme, Theme, ACCENT, BORDER, C_DENSITY, C_LINE_WIDTH, C_PANE_BORDERS, C_PANE_GAP,
-    ON_ACCENT, PART_LINE, PART_SURFACE, PART_TEXT, SIDEBAR, STATES, STATUS_LINE, SURFACE_0,
-    SURFACE_1, TAB_BAR, TEXT, TEXT_MUTED, T_ANSI, T_BACKGROUND, T_FOREGROUND, T_SELECTION,
+    ON_ACCENT, PART_LINE, PART_SURFACE, PART_TEXT, SIDEBAR, STATES, STATUS_LINE, SURFACE_1,
+    TAB_BAR, TEXT, TEXT_MUTED, T_ANSI, T_BACKGROUND, T_FOREGROUND, T_SELECTION,
 };
 use crate::pane::{nearest16, nearest256, xterm_rgb, ColorMode};
 
@@ -149,7 +149,7 @@ impl Shell {
         }
         let look = theme.look(scheme)?;
         Some(Shell {
-            styles: styles(look, scheme, mode),
+            styles: styles(look, scheme, mode, super::draws_flat(theme)),
             chrome: ShellChrome::of(theme),
         })
     }
@@ -233,13 +233,21 @@ fn region(look: &Look, scheme: Scheme, r: usize, mode: ColorMode) -> Part {
     )
 }
 
-/// The style table of one scheme of a theme in `mode`.
-pub fn styles(look: &Look, scheme: Scheme, mode: ColorMode) -> Styles {
+/// The style table of one scheme of a theme in `mode`. `flat` ([`super::draws_flat`]): the window keeps `surface-0` to its edges;
+/// otherwise its frame is Nightfall's `ground` ([`super::ground`]), as the web window's is.
+pub fn styles(look: &Look, scheme: Scheme, mode: ColorMode, flat: bool) -> Styles {
     let c = &look.colours;
-    let base = part(look, c[SURFACE_0], c[TEXT], mode);
+    let frame = super::ground(look, scheme, flat);
+    let base = part(look, frame, c[TEXT], mode);
     let (accent, accent_shown) = background(c[ACCENT], mode);
-    let (_, base_shown) = background(c[SURFACE_0], mode);
-    let line_colour = look.regions[SIDEBAR][PART_LINE].unwrap_or(c[BORDER]);
+    let (_, base_shown) = background(frame, mode);
+    // On the ground a line may need a step to be seen; the flat window keeps the theme's line as it always drew it.
+    let own_line = look.regions[SIDEBAR][PART_LINE].unwrap_or(c[BORDER]);
+    let line_colour = if flat {
+        own_line
+    } else {
+        seen_on(own_line, c[TEXT], frame)
+    };
     let (_, tree_shown) = background(region_colour(look, scheme, SIDEBAR, PART_SURFACE), mode);
     Styles {
         base,
@@ -260,6 +268,19 @@ pub fn styles(look: &Look, scheme: Scheme, mode: ColorMode) -> Styles {
         // `state-finished` is the third of the five state colours.
         finished: foreground(c[STATES[2]], tree_shown, ANSI_MIN, mode),
     }
+}
+
+/// `line` as drawn on `on`: itself where it can be seen there (1.2:1), else moved toward `text` in 5 % steps until it can. A line
+/// chosen for `surface-0` can vanish on Nightfall's lighter themes' `ground`, a step darker (Light's `border` is 1.17:1 there).
+fn seen_on(line: Rgb, text: Rgb, on: Rgb) -> Rgb {
+    let mut c = line;
+    for step in 1..=20 {
+        if contrast(c, on) >= LINE_MIN {
+            break;
+        }
+        c = super::colour::mix_srgb(line, text, f64::from(step) * 0.05);
+    }
+    c
 }
 
 /// The terminal pane's colours: the theme's terminal palette, or the pane's background, the theme's text and the scheme's palette.
@@ -433,6 +454,102 @@ mod tests {
         }
     }
 
+    /// ADR-0113 amendment of 2026-12-20, N2d: the window and its dividers stand on Nightfall's `ground`, as the web window's frame
+    /// does; the flat window (Classic, a theme naming `layout: flat`, High contrast always) keeps `surface-0` to its edges. The terminal
+    /// pane keeps its own background, `surface-0`, the canvas.
+    #[test]
+    fn the_window_stands_on_the_ground_unless_it_is_flat() {
+        let built_in = |id: &str| built_ins().into_iter().find(|b| b.id == id).unwrap().theme;
+        let bg = |theme: &Theme, scheme| {
+            let s = Shell::new(theme, scheme, ColorMode::Full).unwrap().styles;
+            (s.base.fill.bg, s.line.bg, s.pane.bg)
+        };
+        let surface = |r: u8, g: u8, b: u8| Some(Color::Rgb(r, g, b));
+        assert_eq!(
+            bg(&built_in("dark"), Scheme::Dark),
+            (
+                surface(0x06, 0x07, 0x0c),
+                surface(0x06, 0x07, 0x0c),
+                Color::Rgb(0x0b, 0x0d, 0x16)
+            )
+        );
+        assert_eq!(
+            bg(&built_in("light"), Scheme::Light),
+            (
+                surface(0xea, 0xeb, 0xf0),
+                surface(0xea, 0xeb, 0xf0),
+                Color::Rgb(0xf5, 0xf6, 0xfb)
+            )
+        );
+        // High contrast: as before, black to the edges.
+        assert_eq!(
+            bg(&built_in("high-contrast"), Scheme::Dark),
+            (surface(0, 0, 0), surface(0, 0, 0), Color::Rgb(0, 0, 0))
+        );
+        // Classic, the starter that keeps today's window (`layout: flat`), in both schemes.
+        let classic = crate::theme::starter::starters()
+            .into_iter()
+            .find(|s| s.id == "classic")
+            .unwrap()
+            .theme;
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let c = classic.look(scheme).unwrap().colours[crate::theme::SURFACE_0];
+            let (base, line, _) = bg(&classic, scheme);
+            assert_eq!(base, surface(c[0], c[1], c[2]), "{scheme:?}");
+            assert_eq!(line, base);
+        }
+        // Dark with `layout: flat`.
+        let mut flat = built_in("dark");
+        flat.chrome.0[crate::theme::C_LAYOUT] = 1;
+        assert_eq!(bg(&flat, Scheme::Dark).0, surface(0x0b, 0x0d, 0x16));
+    }
+
+    /// N2d (agent-272's call): a line under the 1.2:1 floor on the ground (Nightfall's light themes, a step darker than `surface-0`)
+    /// steps toward the text in 5 % steps until it is seen; one that passes is the theme's own.
+    #[test]
+    fn a_line_that_would_vanish_on_the_ground_steps_toward_the_text() {
+        let built_in = |id: &str| built_ins().into_iter().find(|b| b.id == id).unwrap().theme;
+        let line = |theme: &Theme, scheme| {
+            Shell::new(theme, scheme, ColorMode::Full)
+                .unwrap()
+                .styles
+                .line
+                .fg
+                .unwrap()
+        };
+        // Light's border #d7dae8 is 1.17:1 on its ground #eaebf0: one step, #cdd0de (1.29:1).
+        assert_eq!(
+            line(&built_in("light"), Scheme::Light),
+            Color::Rgb(0xcd, 0xd0, 0xde)
+        );
+        // Dark's border is seen on its ground as it is.
+        assert_eq!(
+            line(&built_in("dark"), Scheme::Dark),
+            Color::Rgb(0x2a, 0x2f, 0x45)
+        );
+        // A starter: Arctic light's border #d5e0ea on its ground #e8ecf1 takes one step too.
+        let arctic = crate::theme::starter::starter("arctic", Scheme::Light)
+            .unwrap()
+            .0
+            .theme;
+        assert_eq!(line(&arctic, Scheme::Light), Color::Rgb(0xcc, 0xd6, 0xe0));
+        // No dark built-in or starter has a line under the floor on its ground (1.5:1 and up). The flat window draws its own line,
+        // whatever it measures: Classic light's border, and Light's under `layout: flat`.
+        let classic = crate::theme::starter::starter("classic", Scheme::Light)
+            .unwrap()
+            .0
+            .theme;
+        let [r, g, b] = classic.look(Scheme::Light).unwrap().colours[crate::theme::BORDER];
+        assert_eq!(line(&classic, Scheme::Light), Color::Rgb(r, g, b));
+        // A flat theme with a faint line (#eceef5, about 1.1:1 on Light's surface-0) keeps it: the step is the ground's alone.
+        let mut flat = built_in("light");
+        flat.chrome.0[crate::theme::C_LAYOUT] = 1;
+        for look in flat.looks.iter_mut().flatten() {
+            look.colours[crate::theme::BORDER] = [0xec, 0xee, 0xf5];
+        }
+        assert_eq!(line(&flat, Scheme::Light), Color::Rgb(0xec, 0xee, 0xf5));
+    }
+
     #[test]
     fn mapping_is_deterministic_and_follows_the_mode() {
         let slate = built_ins()
@@ -441,7 +558,8 @@ mod tests {
             .unwrap()
             .theme;
         let full = Shell::new(&slate, Scheme::Dark, ColorMode::Full).unwrap();
-        assert_eq!(full.styles.base.fill.bg, Some(Color::Rgb(0x0f, 0x14, 0x19)));
+        // The window is on Slate's ground: its `surface-0` #0f1419 45 % toward black.
+        assert_eq!(full.styles.base.fill.bg, Some(Color::Rgb(0x08, 0x0b, 0x0e)));
         assert_eq!(full.styles.base.fill.fg, Some(Color::Rgb(0xe6, 0xed, 0xf3)));
         let a = Shell::new(&slate, Scheme::Dark, ColorMode::Ansi256).unwrap();
         let b = Shell::new(&slate, Scheme::Dark, ColorMode::Ansi256).unwrap();
@@ -450,7 +568,7 @@ mod tests {
         assert!(matches!(a.styles.base.fill.bg, Some(Color::Indexed(i)) if i >= 16));
         assert_eq!(
             a.styles.base.fill.bg,
-            Some(Color::Indexed(nearest256(0x0f, 0x14, 0x19)))
+            Some(Color::Indexed(nearest256(0x08, 0x0b, 0x0e)))
         );
         // 16 colours: a dark surface is black, its text white; the pane keeps the terminal's own 16.
         let c = Shell::new(&slate, Scheme::Dark, ColorMode::Ansi16).unwrap();

@@ -14,12 +14,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   added to the WebKit CI lane, use the engine's keyboard traversal that reaches clickable controls.
   [Safari keyboard shortcuts](https://support.apple.com/guide/safari/keyboard-shortcuts-and-gestures-cpsh003/mac)
 
-- **The terminal client does not yet draw Nightfall's `ground`** (t-12053 N1a-1, 2026-12-20). ADR-0113's amendment has it derive
-  `ground` for its outer background, held to `apps/web/src/themes/derived.vectors.json`, which it must read itself (`include_str!`),
-  never a copy; then `layout` is no longer listed as not used (`list.rs`, its test, `themes.md`). It lands with N2d (the window draws
-  the ground from N2a), together with the hub's web manifest (`crates/agora-hub/src/web.rs`, `background_color` and `theme_color`),
-  which still names `#0b0b10`: a splash screen's colour, nothing in the page. `apps/web/index.html`'s `theme-color` names the
-  ground (`#06070c`) from N2a.
 - **The desktop app's icons still show the old letter mark** (t-12053 N1b, 2026-12-21). The window, `apps/web/public/icon.svg` and its
   PNGs draw the wing-A (`kit/BrandMark.tsx`'s `MARK_PATHS` on Dark's brand pair); `apps/desktop/src-tauri/icons/` (PNG, `.ico`, and the
   macOS and Windows sizes) are redrawn from the same paths with slice N8, which owns the desktop app and checks them on each OS.

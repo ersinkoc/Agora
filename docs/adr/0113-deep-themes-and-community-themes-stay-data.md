@@ -429,3 +429,8 @@ and Light's new values, Nightfall's corners (Large text and Sand one step softer
 theme is not touched: it is stored with every colour and corner (`writeTheme`), so it keeps the look it was made with. A file read
 fresh that inherits Dark or Light (an import, a pasted file) gets Nightfall's values for what it leaves out. The terminal
 client's `ground`, and the page's `theme-color`, follow with N2, which first draws the ground.
+
+*Built 2026-12-21* in N2d: the terminal client draws its window and dividers on `ground` (`theme::ground`, derived as `derived.ts`
+derives it and held by a test to `derived.vectors.json`, read with `include_str!`), and `surface-0` in the flat window (`layout:
+flat`, and the built-in High contrast always, `theme::draws_flat`); so it now draws `layout` and lists only `glow` as not used. The
+hub's install manifest names the dark `ground` for both its colours, as the page's `theme-color` does.

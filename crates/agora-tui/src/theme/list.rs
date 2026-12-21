@@ -390,7 +390,6 @@ pub fn unused_text(u: Unused, t: Text<'_>) -> String {
                 "state-display" => key!("tui-theme-chrome-state-display"),
                 "icons" => key!("tui-theme-chrome-icons"),
                 "shadow" => key!("tui-theme-chrome-shadow"),
-                "layout" => key!("tui-theme-chrome-layout"),
                 "glow" => key!("tui-theme-chrome-glow"),
                 _ => key!("tui-theme-chrome-motion"),
             },
@@ -917,10 +916,17 @@ mod tests {
             all.contains("A starter theme. Palette: Gruvbox (MIT licence)."),
             "{all}"
         );
-        assert_eq!(
-            buf[(100, 5)].bg,
-            ratatui::style::Color::Rgb(0xfb, 0xf1, 0xc7)
+        // On its ground (N2d): Gruvbox light's `surface-0` #fbf1c7 5 % toward its text.
+        let gruvbox_light = crate::theme::starter::starter("gruvbox", Scheme::Light)
+            .unwrap()
+            .0
+            .theme;
+        let [r, g, b] = crate::theme::ground(
+            gruvbox_light.look(Scheme::Light).unwrap(),
+            Scheme::Light,
+            false,
         );
+        assert_eq!(buf[(100, 5)].bg, ratatui::style::Color::Rgb(r, g, b));
         // Large text: its sizes are the terminal's own here, and the list says so.
         let large = at(&|e| matches!(e.source, Source::BuiltIn("large-text")));
         let all = screen(&view(large, ColorMode::Full)).0.join("\n");
@@ -972,12 +978,12 @@ mod tests {
                 && all.contains("\"chrome.needs-you\" can't be set."),
             "{all}"
         );
-        // The list is drawn in the theme the keyboard is on.
+        // The list is drawn in the theme the keyboard is on: Slate's ground, its `surface-0` #0f1419 45 % toward black (N2d).
         let slate = at(&|e| matches!(e.source, Source::BuiltIn("slate")));
         let (_, buf) = screen(&view(slate, ColorMode::Full));
         assert_eq!(
             buf[(100, 5)].bg,
-            ratatui::style::Color::Rgb(0x0f, 0x14, 0x19)
+            ratatui::style::Color::Rgb(0x08, 0x0b, 0x0e)
         );
         // Without colour it says why nothing changes.
         let all = screen(&view(slate, ColorMode::Mono)).0.join("\n");

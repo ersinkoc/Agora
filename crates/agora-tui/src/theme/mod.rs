@@ -2,7 +2,8 @@
 //!
 //! A theme is data: the same JSON file the web window reads (format 1 or 2), checked by the same rules ([`file`]), then mapped to
 //! what the user's terminal can show ([`map`]): 24-bit colour, the 256-colour palette or the 16 colours, and the chrome this client
-//! can draw (pane borders, line width, gaps, density). Everything else a theme sets is listed as not used here ([`Unused`]).
+//! can draw (pane borders, line width, gaps, density, and Nightfall's ground around the work, [`ground`]). Everything else a theme
+//! sets is listed as not used here ([`Unused`]).
 //! What needs the person (the "needs you" marks, a request's box) is never drawn in a theme's colours (the floor, ADR-0113
 //! decision 3). Nothing in this module but [`folder`] touches the file system, and nothing touches the terminal.
 
@@ -370,8 +371,16 @@ pub const C_PANE_BORDERS: usize = 0;
 pub const C_PANE_GAP: usize = 1;
 pub const C_LINE_WIDTH: usize = 2;
 pub const C_DENSITY: usize = 5;
+/// `layout`: `canvas` (Nightfall: the ground around the work) or `flat` (one surface to the edges).
+pub const C_LAYOUT: usize = 10;
 /// The chrome values this client draws; the others are listed as not used here.
-pub const DRAWN_CHROME: [usize; 4] = [C_PANE_BORDERS, C_PANE_GAP, C_LINE_WIDTH, C_DENSITY];
+pub const DRAWN_CHROME: [usize; 5] = [
+    C_PANE_BORDERS,
+    C_PANE_GAP,
+    C_LINE_WIDTH,
+    C_DENSITY,
+    C_LAYOUT,
+];
 
 /// A theme's chrome: for a list value its index in the list, for pixels the number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -552,6 +561,31 @@ pub enum Unused {
     Card,
 }
 
+// ---- Derived colours ---------------------------------------------------------------------------------------------------------
+
+/// Whether `theme` draws the flat window (ADR-0113 amendment of 2026-12-20): its `layout` is `flat`, or it is High contrast, which
+/// always is, whatever a copy of it says (the web's `applyTheme`: the built-in theme itself, not a file named like it).
+pub fn draws_flat(theme: &Theme) -> bool {
+    // The built-in's name is its id: only a theme of that name is compared whole (the theme list builds this as its cursor moves).
+    theme.chrome.word(C_LAYOUT) == Some("flat")
+        || (theme.name == "high-contrast"
+            && built_ins()
+                .into_iter()
+                .any(|b| b.id == "high-contrast" && b.theme == *theme))
+}
+
+/// `ground`, the frame around the work (ADR-0113 amendment of 2026-12-20): `surface-0` 45 % toward black in a dark scheme, 5 % toward
+/// `text` in a light one; `surface-0` itself in the flat window. The web's `deriveColours` is the reference, held by a test to
+/// `apps/web/src/themes/derived.vectors.json`.
+pub fn ground(look: &Look, scheme: Scheme, flat: bool) -> Rgb {
+    let c = &look.colours;
+    match (flat, scheme) {
+        (true, _) => c[SURFACE_0],
+        (false, Scheme::Dark) => colour::mix_srgb(c[SURFACE_0], [0, 0, 0], 0.45),
+        (false, Scheme::Light) => colour::mix_srgb(c[SURFACE_0], c[TEXT], 0.05),
+    }
+}
+
 // ---- Built-in themes -----------------------------------------------------------------------------------------------------------
 
 const fn rgb(v: u32) -> Rgb {
@@ -728,6 +762,65 @@ pub fn every_look() -> Vec<(String, Theme, Scheme)> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0113 amendment of 2026-12-20: `ground` is derived as the web derives it (`themes/derived.ts`), held to the web's own vectors
+    /// file, read here (never a copy): every theme and scheme in it, canvas and flat.
+    #[test]
+    fn ground_is_the_web_windows_ground() {
+        let v: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../apps/web/src/themes/derived.vectors.json"
+        ))
+        .unwrap();
+        let rows = v.as_array().unwrap();
+        assert!(rows.len() >= 4, "{rows:?}");
+        let mut flat_rows = 0;
+        for r in rows {
+            let input = |k: &str| colour::parse_hex(r["input"][k].as_str().unwrap()).unwrap();
+            let scheme = match r["scheme"].as_str() {
+                Some("dark") => Scheme::Dark,
+                _ => Scheme::Light,
+            };
+            let flat = r["flat"].as_bool().unwrap();
+            flat_rows += usize::from(flat);
+            let mut c = DARK;
+            c[SURFACE_0] = input("surface-0");
+            c[TEXT] = input("text");
+            assert_eq!(
+                colour::hex(ground(&Look::of(c), scheme, flat)),
+                r["derived"]["ground"].as_str().unwrap(),
+                "{} {}",
+                r["name"],
+                r["scheme"]
+            );
+        }
+        assert!(flat_rows > 0, "the file has a flat row too");
+        // The built-ins Dark and Light are Nightfall's first two rows.
+        assert_eq!(
+            colour::hex(ground(&Look::of(DARK), Scheme::Dark, false)),
+            "#06070c"
+        );
+        assert_eq!(
+            colour::hex(ground(&Look::of(LIGHT), Scheme::Light, false)),
+            "#eaebf0"
+        );
+    }
+
+    /// High contrast draws the flat window by its id, a theme naming `layout: flat` by its word; Dark does not.
+    #[test]
+    fn the_flat_window_is_high_contrast_and_layout_flat() {
+        let theme = |id: &str| built_ins().into_iter().find(|b| b.id == id).unwrap().theme;
+        assert!(draws_flat(&theme("high-contrast")));
+        assert!(!draws_flat(&theme("dark")));
+        let mut flat = theme("dark");
+        flat.chrome.0[C_LAYOUT] = 1;
+        assert_eq!(flat.chrome.word(C_LAYOUT), Some("flat"));
+        assert!(draws_flat(&flat));
+        // A copy of High contrast (another name) is a theme like any other.
+        let mut copy = theme("high-contrast");
+        copy.name = "Mine".into();
+        assert!(!draws_flat(&copy));
+        assert_eq!(CHROME[C_LAYOUT].0, "layout");
+    }
 
     /// The web's `tokens.css` is the source of Dark and Light; these values must stay equal to it.
     #[test]

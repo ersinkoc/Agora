@@ -263,8 +263,10 @@ impl Assets for DirAssets {
 }
 
 /// The page's install manifest (ADR-0046): installable to a phone's home screen, no service worker. The name is the locale's
-/// product string; colours are the design tokens' dark surface and accent. Besides the mark as SVG, PNG sizes for launchers that
-/// need them, and a maskable one with the mark inside the safe zone (ADR-0067 rung 2); the files are the web app's own.
+/// product string; both colours are Nightfall's dark `ground` (ADR-0113 amendment of 2026-12-20), the page's own `theme-color`, so
+/// a launcher's splash and bar match the window's frame (a manifest has one value, so not the light one). Besides the mark as SVG,
+/// PNG sizes for launchers that need them, and a maskable one with the mark inside the safe zone (ADR-0067 rung 2); the files are
+/// the web app's own.
 pub fn manifest(name: &str) -> Vec<u8> {
     serde_json::json!({
         "id": "/",
@@ -273,8 +275,8 @@ pub fn manifest(name: &str) -> Vec<u8> {
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
-        "background_color": "#0b0b10",
-        "theme_color": "#0b0b10",
+        "background_color": "#06070c",
+        "theme_color": "#06070c",
         "icons": [
             { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
             { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
@@ -1520,6 +1522,32 @@ async fn respond_extra<S: AsyncWrite + Unpin>(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// N2d: the install manifest's two colours are Nightfall's dark `ground`, read from the web's own vectors file (never a copy),
+    /// the same value the page names as its `theme-color`.
+    #[test]
+    fn the_manifest_colours_are_the_dark_ground() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../apps/web/src/themes/derived.vectors.json"
+        ))
+        .unwrap();
+        let ground = vectors
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "nightfall" && r["scheme"] == "dark")
+            .unwrap()["derived"]["ground"]
+            .clone();
+        let m: serde_json::Value = serde_json::from_slice(&manifest("Name")).unwrap();
+        assert_eq!(m["background_color"], ground);
+        assert_eq!(m["theme_color"], ground);
+        let page = include_str!("../../../apps/web/index.html");
+        let g = ground.as_str().unwrap();
+        assert!(
+            page.contains(&format!(r#"<meta name="theme-color" content="{g}" />"#)),
+            "{g}"
+        );
+    }
 
     struct EmptySessions;
 

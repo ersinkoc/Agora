@@ -118,6 +118,17 @@ pub fn mix(a: Rgb, p: f64, b: Rgb) -> Rgb {
     ])
 }
 
+/// `a` taken `p` of the way to `b` in sRGB as written, rounded to whole bytes: the web's `mixHex` (`apps/web/src/themes/derived.ts`),
+/// step for step (each byte over 255 first, then back), so a derived colour is the same byte in both clients.
+pub fn mix_srgb(a: Rgb, b: Rgb, p: f64) -> Rgb {
+    let ch = |i: usize| {
+        let (x, y) = (f64::from(a[i]) / 255.0, f64::from(b[i]) / 255.0);
+        // `round` is the web's `Math.round` for these non-negative values; held to 0..=255, so the cast keeps the value.
+        ((x * (1.0 - p) + y * p) * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    [ch(0), ch(1), ch(2)]
+}
+
 /// `fg` at `alpha` over `bg`, as a browser blends a translucent colour (sRGB).
 pub fn over(fg: Rgb, alpha: f64, bg: Rgb) -> Rgb {
     let ch = |i: usize| (f64::from(fg[i]) * alpha + f64::from(bg[i]) * (1.0 - alpha)).round() as u8;

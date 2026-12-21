@@ -575,7 +575,6 @@ tui-theme-chrome-state-display = ajan durumunun gösterimi
 tui-theme-chrome-icons = simgeler
 tui-theme-chrome-shadow = gölgeler
 tui-theme-chrome-motion = hareket
-tui-theme-chrome-layout = pencere düzeni
 tui-theme-chrome-glow = üstteki ışıltı
 tui-theme-warnings = Gösteriliyor, ama bazı renkler yer yer zor görünür:
 tui-theme-refused = Bu dosya kullanılamıyor:

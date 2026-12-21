@@ -646,9 +646,10 @@ fn a_card_look_is_read_like_the_window_reads_it_and_never_drawn() {
 }
 
 /// ADR-0113 amendment of 2026-12-20 (Nightfall): the window's `layout` and `glow` words are read so a theme that names them is not
-/// refused, and listed as unused; the six derived colours are refused in a file, naming what they follow from (`derived.test.ts`).
+/// refused; `layout` is drawn (the ground around the work, or the flat window) and `glow` listed as unused; the six derived colours
+/// are refused in a file, naming what they follow from (`derived.test.ts`).
 #[test]
-fn nightfall_words_are_read_and_unused_and_derived_colours_are_refused() {
+fn nightfall_words_are_read_and_derived_colours_are_refused() {
     let r = read_value(&v2(
         json!({ "inherits": "dark", "chrome": { "layout": "flat", "glow": "none" } }),
     ));
@@ -663,7 +664,7 @@ fn nightfall_words_are_read_and_unused_and_derived_colours_are_refused() {
         .unwrap_or(usize::MAX);
     assert_eq!(theme.chrome.word(layout), Some("flat"));
     assert_eq!(theme.chrome.word(glow), Some("none"));
-    assert!(theme.unused().contains(&Unused::Chrome(layout)));
+    assert!(!theme.unused().contains(&Unused::Chrome(layout)));
     assert!(theme.unused().contains(&Unused::Chrome(glow)));
     let bad = read_value(&v2(
         json!({ "inherits": "dark", "chrome": { "layout": "floating" } }),

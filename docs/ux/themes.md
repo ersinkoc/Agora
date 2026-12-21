@@ -194,7 +194,8 @@ High contrast is flat and without glow **by its id**: a copy of it ("Customize")
 
 `layout` and `glow` came after format 2's release, like `rounded`: a window or terminal client older than them refuses a theme that
 names them as a whole. So a theme's file **names each only off its default**: a theme copied from a built-in or made in the editor
-leaves both out, and an older device still applies it. The terminal client reads both and lists them as not used.
+leaves both out, and an older device still applies it. The terminal client reads both: it draws `layout` (below) and lists `glow` as
+not used.
 
 ### Card look
 
@@ -797,7 +798,7 @@ These are drawn by the client into ratatui's test screen and shown in a browser 
   file to this in all three modes.
 - **What it draws.** The agents list in `sidebar`, the tab row in `tab-bar`, the footer in `status-line` (each region's
   background and text, the secondary text on it), the inspector in the panels' colours, the window and the welcome in the
-  background, the selected row and the tab in front in the accent with the text on accent (instead of inverted), the dividers in
+  `ground` (Nightfall's frame around the work; `surface-0` under `layout: flat` and in High contrast), the selected row and the tab in front in the accent with the text on accent (instead of inverted), the dividers in
   the lines' colour. Terminal panes take the theme's terminal palette, or without it the pane's background, the theme's text and
   the scheme's 16 colours: a program's default colours and its 16 colours, and the selection at 40 % over the background (inverted
   where it would not stand out). With 256 or 16 colours each of the 16 (but the one the background stands in for) is one that can
@@ -806,12 +807,16 @@ These are drawn by the client into ratatui's test screen and shown in a browser 
 - **Chrome it draws.** `pane-borders` (auto: the dividers between panes; always: also a line under the tab bar and above the
   footer; off: blank dividers), `line-width` (0 none, 1 `│`, 2 `┃`), `pane-gap` (above 0 the divider column is a blank gap) and
   `density` (roomy: a column clear on each side of the agents list's and the inspector's text; compact and normal are how the
-  client always draws).
+  client always draws) and `layout` (`canvas`: the window and its dividers on `ground`, derived as the web derives it and held by a
+  test to `apps/web/src/themes/derived.vectors.json`; `flat`, and the built-in High contrast always: `surface-0`, as before). A
+  line the theme chose for `surface-0` that would fall under 1.2:1 on the lighter themes' `ground` steps toward `text` in 5 % steps
+  until it is seen (Light's `border` #d7dae8 is drawn #cdd0de); a line that is seen there is the theme's own, and the flat window
+  draws its lines as before.
 - **Not used here, and listed as such.** Under the selected theme the list says "Not used in the terminal client: …" for what that
   theme sets that this client cannot draw: text size, spacing and corners (the terminal's cells), fonts and text style (the
   terminal's font), the other regions' colours, the cursor colour (the user's terminal's own), code colours, and the tab bar's
-  position, the tab style, the state display, icons, shadows and motion, and the agent cards' look. Large text, for example, is Dark's
-  colours here.
+  position, the tab style, the state display, icons, shadows, motion and the glow, and the agent cards' look. Large text, for
+  example, is Dark's colours here.
 - **The floor.** The request box (the box that asks for an answer, `app::dialog`) is cleared to the terminal's own colours and
   drawn as before, whatever the theme; every "needs you" mark (the `!` and the words in the agents list, a waiting tab's label,
   the tab row's count, the welcome's list, the theme list's banner) keeps its fixed colour and bold and sits on the terminal's own
