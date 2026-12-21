@@ -1,6 +1,6 @@
 // Real browser, disposable hub/two node identities, and a synthetic raw PTY. Needs Python 3 on Linux or macOS.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
@@ -74,6 +74,16 @@ try {
   };
   await mark('!');
   await until(async () => (await rows.first().innerText()).includes('READY'), 'links drawn live');
+  // Tells the probe to change its screen and waits until it has: first until it took the command, then until the answer is drawn. Each
+  // pass of probe.py's `while True` loop checks the command file before it reads what was typed, and in that `if` it removes the file
+  // (`os.unlink`) and then writes its answer (`os.write`): so once the file is gone, the answer goes out before anything typed after it.
+  // Keep that order. Text already on the screen could not say any of this (t-12202: a second "untrack" passed on the first one's
+  // UNTRACKED, and the probe's late answer overwrote the next screen's row 5, where SPOOFS stood).
+  const tell = async (command, text, label) => {
+    writeFileSync(update, command);
+    await until(() => !existsSync(update), `${label} (taken)`);
+    await until(async () => (await rows.first().innerText()).includes(text), label);
+  };
   const point = async (row, column) => {
     const grid = await page.locator('.xterm-screen').evaluate(screen => {
       const bounds = screen.getBoundingClientRect();
@@ -129,8 +139,7 @@ try {
     await page.keyboard.up('Control');
   };
   assert.deepEqual(await measureGesture(() => localPress(0, async () => {
-    writeFileSync(update, 'status');
-    await until(async () => (await rows.first().innerText()).includes('status updated'), 'unrelated row updated');
+    await tell('status', 'status updated', 'unrelated row updated');
   })), one('https://example.test/plain'), 'updates on other rows leave the gesture intact');
   assert.deepEqual(await measureGesture(() => localPress(0, async () => {
     await page.mouse.move(...await point(0, 12));
@@ -156,14 +165,12 @@ try {
   assert.deepEqual(addedModifier.opens, [], 'modifier added after a remote press');
   assert.match(addedModifier.hex, /^1b5b3c/);
   assert.deepEqual(await measureGesture(() => localPress(1, async () => {
-    writeFileSync(update, 'repaint');
-    await until(async () => (await rows.first().innerText()).includes('repainted row'), 'link overwritten during press');
+    await tell('repaint', 'repainted row', 'link overwritten during press');
   })), quiet, 'link overwritten during press');
   const disabledTracking = await measureGesture(async () => {
     await hover(0, 3);
     await page.mouse.down();
-    writeFileSync(update, 'untrack');
-    await until(async () => (await rows.first().innerText()).includes('UNTRACKED'), 'mouse mode disabled');
+    await tell('untrack', 'UNTRACKED', 'mouse mode disabled');
     await page.keyboard.down('Control');
     await page.mouse.up();
     await page.keyboard.up('Control');
@@ -174,8 +181,7 @@ try {
   // t-5244 F2570/F2571: the address shown while the pointer is over a link is the one a Ctrl+click opens, whole, never the program's
   // own spelling of it.
   await page.locator('.xterm-helper-textarea').focus();
-  writeFileSync(update, 'untrack');
-  await until(async () => (await rows.first().innerText()).includes('UNTRACKED'), 'mouse mode off for the spoofs');
+  await tell('untrack', 'UNTRACKED', 'mouse mode off for the spoofs');
   // A window of a narrow laptop's width, where a long address no longer fits on one line.
   await page.setViewportSize({ width: 760, height: 900 });
   await mark('^');

@@ -19,9 +19,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **`e2e-preview-mirror` leaves its hub and node running when it fails early** (blackview, `4c3c1585e`, agent-59, t-12169's sweep).
   Without the desktop tunnel's `mirror_harness` example built it dies with ENOENT, and its scratch hub and node stay up until stopped by
   hand. Stop them on every exit path, as browser-harness.mjs's stacks do.
-- **`e2e-terminal-links` timed out once at "spoofing links drawn"** (blackview, `4c3c1585e`, agent-59, t-12169's sweep; card
-  t-12202): after the viewport goes to 760 px, in 1 of 2 runs; every step before it passed. It runs in CI's web-e2e job; find whether the product or the
-  wait is slow there.
 - **The update drills' scratch home is not yet run on Windows or macOS** (t-12169). `e2e-node-restart`, `-node-update` and
   `-update-everything` now set a scratch HOME (and USERPROFILE, HOMEDRIVE and HOMEPATH on Windows) on their own process and pin
   PLAYWRIGHT_BROWSERS_PATH to the person's cache on macOS; only Linux ran it (node-restart, 17 checks). WHITE and the Mac: run
