@@ -1,0 +1,420 @@
+# 0200. Needs you answers a terminal agent's question in place
+Status: Accepted 2026-12-21 (the maintainer, about 14:35, relayed by agent-224: "önerilerine evet"), all six questions as recommended,
+the schema included (his explicit schema OK). Building starts after the 0.3.91 tag: layer 1 (Allow and Deny for permission prompts, no
+schema) first, after the real-version checks; the schema step and each later layer are separate steps, each read by agent-249 before
+its push.
+Date: 2026-12-21
+Task: t-12267
+
+Proposed by gmktec-ubuntu/agent-62 for the project leader (agent-224), from the maintainer's ask of 2026-12-21, about 14:10: "In Needs
+you, for agents running in a terminal: find everything needed without going to the terminal, show it on screen, let me approve or give
+feedback, then hand it back to the terminal/agent. Research it thoroughly." Research and design only: nothing is built before the
+maintainer's word, and the schema part needs his explicit OK. agent-249 reads it.
+
+It would change accepted decisions, each named where it is touched:
+- [ADR-0118](0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md) decision 7 ("a report never approves") and
+  decision 9 (the hook command "prints nothing");
+- [ADR-0190](0190-a-host-protocol-for-terminal-agents.md)'s "`approval_*` events never carry the decision".
+
+It keeps [ADR-0020](0020-approval-authority.md) (the person signs, the node verifies), [ADR-0028](0028-approval-signature-scheme.md)
+Amendment A (sign the detail that was read), [ADR-0101](0101-a-structured-agent-can-be-allowed-always-for-its-session.md) (Allow always), [ADR-0041](0041-signed-routed-commands.md)
+(typing grants) and [ADR-0117](0117-screen-detection-confirms-idle-keeps-blocked-and-reads-anchored-regions.md) (live bottom only).
+
+## Context
+
+### What Needs you does today
+
+Needs you answers only what the **node itself** raised as an approval (`ApprovalRequested`). That covers three things:
+- an ACP or adapter agent's tool permission;
+- a start;
+- a switch to a mode that skips asking.
+
+The window draws such a request as a card with the following parts:
+- a title from a closed list of tool words;
+- the ask, shown whole with hidden characters written out;
+- edits shown as lines;
+- "In its own words" for the always label;
+- Deny / Allow always / Allow, or Review when the text is long.
+
+The answer is a device-signed `ApprovalResolve` that the node verifies against its own record (`apps/web/src/shell/NeedsRequest.tsx`,
+`components/ApprovalRequest.tsx:86-112`, `App.tsx:778-829`, `schema/agora/v1/commands.proto:652-680`).
+
+A **terminal agent** waiting on its own prompt gets no card.
+- Home lists it as a row that opens the agent (`shell/HomeQueue.tsx:98-101`).
+- The attention dialog skips it (`net/attention.ts:48-57`).
+- The phone's bar offers "Open" (`phone/Phone.tsx:341`).
+- The person answers in the terminal, as ADR-0118 decision 7 says.
+- ADR-0168's context line "A terminal agent's approvals already show as request cards" (`0168:30`) does not match the code: there
+  is only that row.
+
+### What reaches the node, per kind
+
+The live bottom is the region the rules read (ADR-0117); nothing reads the viewport. "Kept" is what reaches the wire today.
+
+| Kind | Waiting states | Structured source | What the source holds | Kept today |
+|---|---|---|---|---|
+| Claude Code (L1 + hooks) | permission prompt, question menu (AskUserQuestion), plan approval, confirm dialogs, trust prompt (`claude-code.toml:251-303`) | `PermissionRequest` and `Notification(permission_prompt)` hooks → `blocked` (`:169-176`); transcript `tool_use` records (ADR-0168) | `tool_name`, `tool_input`, `permission_suggestions`; `message`, `notification_type` (`docs/reviews/2026-11-30-claude-code-hooks-macos.md:27-31`) | the word `blocked` (`crates/agora/src/reportcmd.rs:83-91`) |
+| Codex (L1 + hooks) | permission prompt, MCP tool approval, queued questions, hook review, trust (`codex.toml:251-333`) | `PermissionRequest` → `blocked` (`:222-247`); no hook for queued questions | `tool_name`, `tool_input.command`, `tool_input.description` (`docs/reviews/2026-12-06-codex-hooks-macos.md:30-33`) | the word `blocked` |
+| WrongStack (L1; host mode) | approval `[y]es [n]o`, startup question, menus (`wrongstack.toml:168-199`) | host events `approval_request`, `input_request` (`crates/agora-node/src/host_events.rs:17-29`) | the event word only (ADR-0190) | the word `blocked` |
+| Antigravity (L1) | permission prompt, trust, confirm (`antigravity.toml:55-96`) | screen only | n/a | the screen rule's `blocked` |
+| ACP kinds (L2, ~43 kinds) | `session/request_permission` | the ACP request (`crates/agora-adapters/src/acp/agent.rs:353-451`) | title, kind, `rawInput`, every option | `action` (4 KiB), `detail` cut at 300 B (`acp/mod.rs:66, 378-387`), first allow-once / always / reject-once ids; other option names dropped; any other client request (elicitation) answered `-32601` (`agent.rs:453-457`) |
+| L3 adapters | `approval/request` | adapter protocol (`docs/specs/adapter-protocol.md:62-68`) | action, detail, scopes, always label | all of it; no question message exists |
+
+Three things are notable:
+- A screen rule's `rule_id` (`permission_prompt`, `question_menu`, …) is known on the node but never reaches the wire. The
+  wire's `AgentStateChanged` is `{agent_id, state, reported}` (`events.proto:464-469`).
+- No structured source covers Claude Code's question and plan menus, Codex's queued questions or any Antigravity menu: only the
+  screen sees them.
+- Claude Code's transcript probably holds the `AskUserQuestion` or `ExitPlanMode` `tool_use` before its menu shows (inferred,
+  unchecked). ADR-0168 keeps the transcript out of detection and approvals.
+
+### How an answer can go back, per kind
+
+| Kind | Used today | Exists in the agent, unused |
+|---|---|---|
+| Claude Code | keys into the PTY (`TerminalInput`, a typing grant where the policy asks) | the `PermissionRequest` hook's stdout: `hookSpecificOutput.decision {behavior: "allow"\|"deny", message, interrupt, updatedInput, updatedPermissions}`; `PreToolUse` with `permissionDecision` and `updatedInput` (how `AskUserQuestion` and `ExitPlanMode` are answered); an `Elicitation` hook for MCP elicitations. Command hooks may block for up to 600 s by default (Claude Code's hooks reference, https://code.claude.com/docs/en/hooks.md, read 2026-12-21) |
+| Codex | keys into the PTY | `PermissionRequestDecision` and `PreToolUsePermissionDecision` (`docs/reviews/2026-12-03-codex-hooks-linux.md:40-41`) |
+| WrongStack | keys into the PTY (not in host mode) | nothing yet: host events carry no content and take no answer |
+| Antigravity | keys into the PTY | n/a |
+| ACP / L3 | `ApprovalResolve` → `approval/resolve {approved, scope}` → one captured option (`acp/node.rs:268-300`) | the other options, by name; ACP carries no free text back |
+
+The node controls the hook command, so it controls what the command prints.
+- It is `agora agent report`, written as a command hook with `timeout: 5` (`crates/agora-adapters/src/inject.rs:675`).
+- It prints nothing for these events and exits 0 within 2 s. ADR-0118 decision 9 and `inject.rs:389-391` say so on purpose, so
+  that "a hook can never block or allow a tool".
+- A long, bounded, blocking hook whose stdout the node writes already exists: the `Stop` "stand", which prints `decision: block` and
+  waits up to 1800 s on Codex (`inject.rs:712-719`).
+
+### What the window would need to show
+
+For each kind of question, the window needs these parts:
+- **Permission:** the tool and its exact input (the command, the file and its diff, the URL), the agent's own description of it
+  (`tool_input.description`, Codex and Claude Code's Bash), and the always-option label if one is offered.
+- **Question (AskUserQuestion):** the header, the question text, the options with their descriptions, single or multi-select, and a
+  free "something else" answer.
+- **Plan:** the plan text, then Approve or "Keep planning" with what to change.
+- **Menus seen only on screen:** the node's rendering of the matched region, as text.
+
+The actions are Allow, Allow always (when offered and policy permits), Deny with optional feedback, pick an option, approve a plan, or
+send it back with feedback. "Open terminal" is always there.
+
+The phone shows the same card. The rules for agent text hold: it is untrusted, drawn as text, with hidden characters shown, and
+Allow appears only when the whole text was shown (T44, T49, T51).
+
+## Options
+
+**A. Keys into the PTY from a manifest "prompt grammar"** (every L1 kind).
+- How it works: the manifest gives each blocked rule an anchored region for the question and options, and a key sequence for each
+  answer. The window shows the region and offers its answers. The node types the keys under a typing grant, after a second look that
+  the same rule and the same region hash still show (T95).
+- For: one mechanism for every terminal kind, with no help from the tool.
+- Against:
+  - the question is screen text written by the agent;
+  - the keys are guessed per release (WrongStack's and Claude Code's menus changed case and words between versions,
+    `claude-code.toml:266-271`);
+  - a wrong key answers a different question;
+  - it races the person typing;
+  - "Allow always" is whatever row 2 means in that release;
+  - feedback is typed text into a dialog whose free-text row may not be selected.
+
+**B. Hooks first** (Claude Code and Codex, which have decision hooks).
+- How it works:
+  1. The hook command takes `tool_name`, `tool_input` and `permission_suggestions` from its stdin.
+  2. It hands them to the node on a new **request** line (not the state report).
+  3. It waits for the answer, bounded.
+  4. The node raises a real `ApprovalRequested`, rendered by the node from that input.
+  5. The person answers with a signed `ApprovalResolve`.
+  6. The node verifies it and writes the decision JSON to the waiting hook, which prints it and exits.
+- AskUserQuestion and ExitPlanMode are answered the same way through a `PreToolUse` hook matched to those tool names. The answer is
+  `allow` with `updatedInput` holding the chosen labels for a question; a plan is approved with `allow`, or refused with `deny` and
+  the person's words.
+- For: the request is the tool's own structured input, not screen text. The answer goes through the tool's documented door. Allow
+  always maps to the tool's own `permission_suggestions` entry. Feedback goes back as the documented `message` or `reason`.
+  Confirmation is the next hook (`PostToolUse` → working).
+- Against:
+  - two kinds only;
+  - a hook may wait at most the tool's hook timeout;
+  - it changes two accepted decisions;
+  - a changed Codex hook command makes every machine review Codex's hooks again (`codex.toml:209-212`);
+  - several behaviours are unchecked on a real version (below).
+
+**C. Host protocol v3** (WrongStack). `approval_request` and `input_request` would carry the content (bounded), and the node would
+answer on the same connection. It needs the WrongStack side, as ADR-0190 did, so it is asked for, not built here.
+
+**D. Widen ACP.** Keep every option with its name and a longer detail (the full request is already one click away). ACP has no free
+text in an answer, so "Deny with feedback" stays unavailable there. Elicitation stays unsupported until an ADR asks for it.
+
+**E. Show, do not answer** (every screen-only state). The window shows the node's rendering of the blocked rule's region and
+"Open terminal". The person reads the question where they are and answers in one tap at the terminal. Nothing is typed for them.
+
+## Recommendation
+
+Layered, in this order. Each layer can ship alone.
+
+
+1. **B for Claude Code and Codex permission prompts** (the common case), only if check 1 shows that the tool's own dialog stays
+   usable while the hook waits.
+   - The hook asks the node and waits, bounded by the rules of "Autonomy" below. On no decision, the hook prints nothing and the
+     tool's own dialog decides.
+   - A person who answers in the terminal closes the card as "answered in the terminal". Which signals close it is given under
+     "Races".
+   - If check 1 shows the dialog hidden while the hook waits, layer 1 does not ship. The person at the terminal would wait for a card
+     they are not looking at. The fallback is then A, limited to y/n dialogs under a typing grant (Question 5).
+2. **B for Claude Code's AskUserQuestion and plan approval**, after checks 2 and 3.
+3. **E for every other screen-only state** (Codex queued questions, Antigravity, WrongStack outside host mode, first-run menus):
+   - the card names the kind of question from the matched `rule_id`;
+   - it shows the node's text of that rule's region, read from the live bottom only (the invariant);
+   - that text is agent-controlled screen text, drawn as text, with hidden characters written out and bounded;
+   - it is never an approval, and its one action opens the terminal.
+4. **D for ACP** with the next change that touches it.
+5. **C asked of WrongStack's developer** through agent-224, as for ADR-0190.
+
+**A is not recommended now.** If the maintainer later wants keys for screen-only kinds, it should be limited to:
+- rules with explicit keys declared in the manifest;
+- y/n-shaped dialogs only;
+- a fresh match of the same rule and the same region hash just before typing;
+- no keystroke from the person in the last 2 s;
+- a typing grant.
+
+## The answer, end to end (layer 1)
+
+1. Claude Code is about to show its permission dialog and runs the node-written `PermissionRequest` hook. The hook's command is
+   `agora agent ask --hook <binding>` (a new subcommand beside `agora agent report`), with the tool's stdin.
+   - `<binding>` is a per-run value the node writes into that one hook entry. It names the installed hook, meaning the event and the
+     matcher (see "The node derives the kind").
+2. `agora agent ask` opens a connection of its own to the agent's socket, sends `agora/request_permission`, and waits. The message
+   carries:
+   - `{token, seq, hook: <binding>, tool, input, suggestions}`;
+   - no kind;
+   - `input` bounded at 64 KiB on the line;
+   - `suggestions` holds the `permission_suggestions` entries.
+3. The node checks the request and refuses it on any failure:
+   - the token and ADR-0158 (only the agent's own processes);
+   - the binding names a hook the node installed for this run;
+   - the tool agrees with the binding's matcher;
+   - at most one open request per agent;
+   - the run's rate limit;
+   - the "Autonomy" rules.
+4. The node raises `ApprovalRequested`:
+   - `action` from the tool word, which the window maps to a title;
+   - `detail` is the node's rendering of `input`;
+   - the card carries "asked by <agent>", as ACP's card does;
+   - ALWAYS is in `scopes` only under the rules of "Allow always".
+5. The window draws the existing card. A new **feedback** field on Deny comes with the schema.
+6. The person answers, and the device signs (see "What the signature binds").
+7. The node verifies the signature against its own record (ADR-0020, T51). Under the lock that keeps one answer per request, it
+   checks that the card is still open ("Races"), then writes from its stored copy, never from a field of the resolve:
+   - `{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {...}}}`;
+   - Allow is `{"behavior": "allow"}`;
+   - Allow always adds `updatedPermissions` with exactly the stored entry whose rule text was signed;
+   - Deny is `{"behavior": "deny", "message": <feedback>}`.
+8. The hook prints it and exits 0. Then `PostToolUse` reports working, and the card resolves as "Sent".
+   - If the tool still shows the same rule 5 s later, the card says it was not taken and offers "Open terminal".
+   - `updatedInput` is never sent for a permission: the node never edits what the agent runs.
+
+**A question (layer 2).** The request comes from the `PreToolUse` hook installed with the matcher `AskUserQuestion`. It carries the
+`questions` array. The answer is the chosen indices plus an optional "something else" text.
+- The node builds `updatedInput` itself, from its stored `questions`: it echoes them and adds `answers`, whose labels it takes by
+  index from the stored copy.
+- It never copies a field of the resolve into it. The only free text it carries is the signed "something else" text.
+- It then writes `permissionDecision: "allow"`.
+
+**A plan.** The request comes from the `PreToolUse` hook installed with the matcher `ExitPlanMode` and carries the plan text.
+- Approve is `allow`.
+- "Keep planning" is `deny` with the feedback as `permissionDecisionReason`, if check 3 confirms Claude Code shows it to the model.
+
+## Rules the design depends on
+
+**The node derives the kind.** The kind (permission, question, plan) and the output's shape both come from **which installed hook
+asked**, never from the request:
+- the output's shape is `PermissionRequest` with `decision`, or `PreToolUse` with `permissionDecision` and `updatedInput`;
+- the binding and the tool name are checked against a closed table:
+  - `PermissionRequest`, any tool → permission;
+  - `PreToolUse` matched exactly `AskUserQuestion` → question;
+  - `PreToolUse` matched exactly `ExitPlanMode` → plan.
+- The node writes `PreToolUse` hooks for those two tool names only, and answers `allow` only for them. Every other tool keeps the
+  ordinary permission path.
+- A tool the person's own settings deny stays denied: Claude Code evaluates deny rules after a hook's `allow`.
+- A request whose binding is not one the node installed for this run, or whose tool disagrees with it, is refused. It is never shown
+  as an approval; it is counted in `agora doctor`.
+- **The binding is not a secret.** It sits in the settings file the node wrote and in the hook's command line. The token is in the
+  agent's environment. Any process in the agent's tree (the model's own shell) can read both and send a request with a valid
+  binding. The check keeps the output's shape honest and stops a clumsy forger; it does not prove the tool asked.
+  "A forged request" under the security notes says what does protect the person.
+
+**Only text shown whole can be allowed.**
+- The card's limit for text shown whole is measured on the `detail` the signature covers. It is the same limit `decidableInline`
+  uses today for ACP, with Review for longer text up to the full-request view's bound.
+- If the input was cut, or is longer than that bound, the card offers only Deny and "Open terminal": a cut command is not the
+  command the tool will run.
+- The same holds for a question's text and options, and for a plan.
+
+**Allow always** is the widest answer here, so it is narrow:
+- (a) **A closed set of shapes.** The node accepts only `permission_suggestions` entries that add a rule for the same tool the
+  request names (`addRules` with that tool's name and a pattern). Every other entry is refused as "not offered": a mode change
+  (`setMode`, such as bypass or accept edits), added directories, or a rule for another tool. With none left, there is no Allow always.
+- (b) **The rule text is shown whole.** The card shows the exact rule pattern, and the signature binds `sha256(rule text)`. The
+  person signs what they read, not an index.
+- (c) **Policy at both ends.** The node's `skip_permissions` policy (`forbid`, `confined_only`; T60) is checked when the request is
+  raised and again when the resolve arrives.
+- (d) **Agora keeps no standing grant.** The rule is kept by the tool (`updatedPermissions` goes into Claude Code's own session), as
+  ADR-0101 says for ACP. The node never answers a later request by itself because of an earlier Allow always.
+  - If a later change makes the node keep one, it may apply only to a later request from the installed hook whose tool and rule text
+    match the signed one exactly.
+- `AgentAlwaysAllowed` is written only after the answer was printed to the requester. A forged requester can make that record (and
+  the "Asks less" chip) say something the tool never got: a display error, named among the residuals.
+
+**Autonomy** (the invariant: agent execution never depends on a live hub).
+- The node answers the hook **at once with no decision** when it knows no one can answer:
+  - the hub is unreachable;
+  - no client that can sign is connected for this agent's owner;
+  - the machine's policy needs something the window cannot give.
+  The tool's own dialog then shows at once, as today.
+- Otherwise the hook waits at most the card's expiry, which is the node's approval expiry and at most the hook timeout the node
+  writes into the file. With a 60 s first grace, the node gives up early if no window has shown the card by then.
+- A hook is never held past that, and a node restart ends every waiting hook with no decision.
+
+**Races, and the late answer.**
+- The card closes, and no answer is printed afterwards, on the first of these:
+  - the hook's own wait ends;
+  - a `PostToolUse` or `Stop` for this run;
+  - the screen leaving the matched rule after the request;
+  - a terminal keypress while the request is open (input reaches the node first, so it knows).
+- At print time, under the same lock as "one answer per request", the node checks that the card is still open. A signed Allow that
+  arrives after the person answered in the terminal is never printed; it is answered `answered_elsewhere`. `expired` covers only the
+  hook giving up.
+- Claude Code can have more than one tool call waiting (subagents, parallel tools).
+  - At most one request is open per agent, so a second one falls back to the tool's own dialog at once.
+  - The open card then says another question is waiting in the terminal.
+
+## What the signature binds
+
+`agora-approval-v3`, in the manner of ADR-0028 Amendment A. ES256 over the domain string and these fields, in order:
+1. the request id;
+2. the node id;
+3. the agent id;
+4. the kind, as the node stored it;
+5. the decision;
+6. the scope;
+7. `sha256(detail)`;
+8. `sha256(feedback)`, empty when none;
+9. for Allow always, `sha256(rule text)`;
+10. for a question, `sha256` of the stored `questions` set in its canonical encoding, the `chosen` indices, and
+    `sha256(something-else text)`.
+
+The node verifies v3 only for a request it raised with the new fields. A node that knows only v2 refuses v3, and the window sends v3
+only when the node announces the capability. A replayed index list cannot answer another question, because the `questions` hash and
+the request id differ.
+
+## Schema (needs the maintainer's explicit OK)
+
+The schema change is additive only, behind a capability `needs_you.answer_v1`. An older window never sees the new kinds.
+- `ApprovalRequested` / `ApprovalSnapshot` gain these fields:
+  - `question_kind` (permission | question | plan);
+  - for a question, repeated `QuestionItem` `{header, text, multi, options [{label, description}]}`;
+  - `feedback_allowed`;
+  - `always_rule` (the rule text shown for Allow always).
+- `ApprovalResolve` gains `feedback` (bounded, 2 KiB), repeated `chosen` (indices per question) and `other_text`, signed under
+  `agora-approval-v3`.
+- For layer 3, a new message `AgentWaitShown` would carry the blocked rule's id and the node's region text, rather than a change to
+  the published `AgentStateChanged`.
+
+The smallest first step needs no schema change: layer 1 with **Allow and Deny only**.
+- These are signed under v2, which already binds `sha256(detail)`.
+- Allow always (rule text), feedback, questions and plans follow with the schema.
+
+## Security notes
+
+- **Who decides.** Only a signed `ApprovalResolve` verified on the node answers.
+  - Mesh content cannot reach the request or the answer (T4).
+  - The hub only relays and cannot widen node policy (ADR-0020).
+  - T55 (a compromised hub page signing with the device key) is unchanged, not widened: the same key already answers ACP permissions.
+- **What the request is.** It is the agent's own tool input: untrusted text, drawn as text, with hidden characters shown and bounded.
+  Allow appears only for text shown whole, after a 600 ms dwell, never while typing (T44, T49, T51).
+- **A forged request.** A process in the agent's tree that is not the tool, such as a shell the model runs, can read the binding and
+  the token and send a request with a valid binding, its own `tool`, `input` and `suggestions` (the binding is no secret; see "The
+  node derives the kind"). What protects the person:
+  - the card shows the tool input whole and, for Allow always, the exact rule text whole;
+  - the person signs the hashes of what they read;
+  - the node writes only from its stored copy;
+  - the output reaches only the process that asked, so no dialog of the real tool is answered by a forged request. What a forger
+    receives (an allow, a rule text) is nothing it could not already do from inside the agent's tree with the same user's rights, and it receives no tool's
+    permission;
+  - Agora keeps no standing grant from it ("Allow always" (d));
+  - a binding that is not installed, or a tool that disagrees with it, is refused.
+
+  **The residual, named.** A model that can run commands can put a plausible approval card in front of the person, Allow always
+  included (narrow shape, rule shown whole). It can use that for approval fatigue, or to get a habit of Allow before a real dialog.
+  It can also make `AgentAlwaysAllowed` show a rule the tool never got.
+  - This is bounded by one open request per agent, the rate limit, ADR-0158's process check, "asked by <agent>" on every card and
+    the closed shape set.
+  - It is not eliminated. Authenticating the hook process itself (a per-invocation nonce over a private channel, not argv or the
+    environment) is Question 6.
+- **Allow always** is narrow, shown whole, signed by its text, and checked against policy at both ends ("Allow always").
+- **Feedback** is the person's own words going to the model: the same class as a prompt, signed with the answer, bounded, plain text.
+- **Autonomy and races.** No hub, window or signer means no wait. A late answer is never printed. The tool's dialog is the fallback
+  ("Autonomy", "Races").
+- **Supersedes, narrowly.**
+  - ADR-0118 decision 7: "a report never approves" stays true of the report. The new request line asks, and only a signed resolve
+    answers.
+  - Decision 9's "prints nothing": the hook prints only what the node verified.
+  - ADR-0190: unchanged until layer C.
+  - When this is accepted, 0118 and 0190 each gain a one-line "see ADR-0200", in the same commit as the threat model's new rows.
+- **Threat model rows to add:**
+  - the request line: forged or oversized requests, a binding mismatch;
+  - a hook held open to stall the agent: bounded by "Autonomy";
+  - a forged card aimed at the person;
+  - Allow always's shape: mode changes, directories, other tools refused.
+- **`AgentPrompt` into a blocked terminal agent** types text and Enter whatever the screen shows (`images.rs:180-235`). ADR-0145:16-18
+  notes that Enter "can answer" a question. That is a separate hazard, for follow-ups.
+
+## Checks needed on real versions before the build
+
+The task forbids real agents in this research. These checks are for the build, with the maintainer's OK, as the hook checks of
+ADR-0118 decision 9 were:
+1. Claude Code, while a `PermissionRequest` hook waits:
+   - does the dialog show, and does a keypress there win?
+   - on hook timeout or an empty print, does the dialog decide?
+   - The hooks reference is silent on both. Layer 1 depends on the answer.
+2. Claude Code, `AskUserQuestion` answered by `PreToolUse` `allow` plus `updatedInput.answers`:
+   - the exact `questions` and option field names;
+   - multi-select;
+   - the free-text row.
+3. Claude Code, `ExitPlanMode`:
+   - its input (the plan field);
+   - whether a `deny` reason reaches the model as feedback.
+4. Claude Code, the `permission_suggestions` and `updatedPermissions` entry shapes. The reference names them but not their fields, and
+   the closed set of "Allow always" is written against them.
+5. Codex:
+   - the `PermissionRequestDecision` shape;
+   - whether `PermissionRequest` fires for MCP tool approvals;
+   - the cost of the hook review when the hook command changes.
+
+## Questions for the maintainer
+
+Answered 2026-12-21: yes to all six, as recommended.
+
+1. **Direction:** hooks-first structured answers for Claude Code and Codex (layers 1–2), show-only for screen-only states (layer 3),
+   and no typed keys for now (A not taken)? Recommended: yes.
+2. **Schema:** the additive fields and the `agora-approval-v3` domain above, behind `needs_you.answer_v1`? Recommended: yes, with
+   layer 1's Allow and Deny shipping first without them.
+3. **Codex:** accept one more hook review per machine when its hook command changes? Recommended: yes, folded into the next Codex
+   manifest change.
+4. **Real-version checks** 1–5 with a real Claude Code and Codex, as decision 9's checks were run? Recommended: yes, before layer 1.
+5. **If check 1 shows the dialog hidden while the hook waits:** A (y/n keys under a typing grant, with the limits above) for
+   permissions instead of B? Recommended: yes, for y/n dialogs only; otherwise permissions stay at the terminal with layer 3's card.
+
+6. **Authenticate the hook process?** A per-invocation nonce handed to the hook over a private channel would let the node tell
+   the tool's own hook from a forger in the agent's tree. It costs one more node-to-hook mechanism per OS. Recommended: out of scope
+   for now, because what a forger gains is the residual named above. Revisit if cards are ever answered without the person reading
+   them.
+
+## Consequences
+
+- A terminal agent's permission, question or plan is answered from Home, the side panel, the attention dialog or the phone, with the
+  same card and signature as an ACP request. The terminal stays the fallback, and nothing is ever typed for the person (unless
+  Question 5 says otherwise).
+- Screen-only questions are named and shown, and answered at the terminal.
+- The node gains one request line, one subcommand and a bounded blocking hook. The window gains a feedback field and question and plan
+  layouts. Locales gain the new card strings.
+- ADR-0168's context line on request cards is corrected in its own commit (follow-ups).

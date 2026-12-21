@@ -1,5 +1,6 @@
 # 0190. A host protocol for terminal agents
 Status: Accepted 2026-12-18 (the maintainer, relayed by agent-224: "hepsine önerdiklerin ile evet"; the four questions as recommended)
+See [ADR-0200](0200-needs-you-answers-a-terminal-agents-question-in-place.md) (2026-12-21): answering a terminal agent's question from the window; its layer C would let host events carry the question and take the answer.
 Date: 2026-12-18
 Task: t-10407
 

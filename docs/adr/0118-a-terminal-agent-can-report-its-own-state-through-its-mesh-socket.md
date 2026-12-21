@@ -1,5 +1,6 @@
 # 0118. A terminal agent can report its own state through its mesh socket
 Status: Accepted
+Narrowed by [ADR-0200](0200-needs-you-answers-a-terminal-agents-question-in-place.md) (2026-12-21): decision 7 holds for the report, and a new request line may ask the person; decision 9's "prints nothing" becomes "prints only what the node verified".
 Date: 2026-11-26
 Accepted: 2026-11-27 (maintainer approval in chat).
 
