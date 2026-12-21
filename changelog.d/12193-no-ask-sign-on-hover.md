@@ -1,0 +1,1 @@
+- Agents list: hovering an agent that acts without asking no longer hides its red bolt under Rename, Close and ⋯; the bolt is drawn first among them and still opens its tooltip (t-12193).

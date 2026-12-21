@@ -5,7 +5,8 @@
 // at least 64 px of it (about eight characters); every acts-without-asking sign (a red bolt, no words) must sit whole inside its row; and the
 // limit chip must never read like it (Codex review of #989: a lone warning sign cannot tell skipped approvals from quota pressure), so the
 // two must differ in glyph and colour and the chip keeps its percentage. The sign's tooltip must open on hover and on the row's keyboard
-// focus and lie wholly inside the window. A second page draws an agent's session bar in a mode that skips approvals and checks the same.
+// focus and lie wholly inside the window; on hover, where the row's tools lie over its end, the sign stays in sight (the tools draw it first)
+// and the tools never cover the avatar. A second page draws an agent's session bar in a mode that skips approvals and checks the same.
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-helper-rows.mjs
@@ -140,7 +141,7 @@ try {
         console.log(`${good ? 'ok  ' : 'FAIL'} ${label} ${r.text}: acts-without-asking sign ${JSON.stringify({ ...r.free, glyph: undefined })}`);
       }
       if (r.limit) {
-        const good = /^(Limit )?85 %$/.test(r.limit.text) && r.limit.inside && !r.limit.cut;
+        const good = /^(Limit )?85%$/.test(r.limit.text) && r.limit.inside && !r.limit.cut;
         if (!good) failed++;
         console.log(`${good ? 'ok  ' : 'FAIL'} ${label} ${r.text}: limit chip ${JSON.stringify(r.limit)}`);
       }
@@ -148,14 +149,35 @@ try {
     // The agent that only acts freely and the one only near its limit, side by side at this width: they must not look alike.
     const free = rows.find((r) => r.text === 'claude · plum')?.free;
     const limit = rows.find((r) => r.text === 'codex · lime')?.limit;
-    const apart = !!free && !!limit && free.glyph !== '' && limit.glyph !== '' && free.glyph !== limit.glyph && free.color !== limit.color && free.text === '' && /85 %$/.test(limit.text);
+    const apart = !!free && !!limit && free.glyph !== '' && limit.glyph !== '' && free.glyph !== limit.glyph && free.color !== limit.color && free.text === '' && /85%$/.test(limit.text);
     if (!apart) failed++;
     console.log(`${apart ? 'ok  ' : 'FAIL'} ${label} the sign (${free?.color}, no words) and the limit chip (${limit?.color}, "${limit?.text}") differ in glyph and colour`);
     // Keyboard: the row that holds the sign gets focus the way Tab gives it; the tooltip opens and lies wholly inside the window.
     await page.focus('[data-agent-row="white/a6"]');
     if (!(await tipCheck(page, `${label} row focus`))) failed++;
     await page.locator('[data-agent-row="white/a6"]').evaluate((el) => el.blur());
-    await page.hover('[data-agent-row="white/a6"] [data-no-ask]');
+    // t-12193: a hovered row's tools (Rename, Close, ⋯) lie over its end, where the sign is; they draw that same sign first, so it stays
+    // wholly in sight (threat model T15: it shows for the agent's whole life), and they never reach over the agent's avatar. The pointer
+    // on the sign it shows then opens the tooltip.
+    await page.hover('[data-agent-row="white/a6"]', { position: { x: 6, y: 6 } });
+    await page.waitForTimeout(100);
+    const kept = await page.evaluate(() => {
+      const row = document.querySelector('[data-agent-row="white/a6"]');
+      const name = row.querySelector('[data-no-ask]').getAttribute('aria-label');
+      const tools = row.parentElement.querySelector('[data-agent-actions]');
+      const atop = (el) => { const b = el.getBoundingClientRect(); const at = b.width > 0 && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!at && el.contains(at); };
+      const seen = [...row.parentElement.querySelectorAll('[data-no-ask]')].filter((el) => el.getAttribute('aria-label') === name && atop(el));
+      return { seen: seen.map((el) => (row.contains(el) ? 'own' : 'tools')), toolsShown: getComputedStyle(tools).opacity === '1',
+        toolsStart: Math.round(tools.getBoundingClientRect().left), avatarEnd: Math.round(row.querySelector('.kit-avatar').getBoundingClientRect().right),
+        // The name in sight beside the shown tools: reported, not asserted. While hovered the tools may cover it (the tools lie over the card by
+        // design, 29bdd3ce8); the floor they keep is the avatar.
+        nameInSight: (() => { const n = row.querySelector('[data-agent-name]').getBoundingClientRect(); return Math.max(0, Math.round(Math.min(n.right, tools.getBoundingClientRect().left) - n.left)); })() };
+    });
+    const keptGood = kept.toolsShown && kept.seen.length === 1 && kept.toolsStart >= kept.avatarEnd;
+    if (!keptGood) failed++;
+    console.log(`${keptGood ? 'ok  ' : 'FAIL'} ${label} hover: the tools show and the sign stays in sight, the avatar uncovered ${JSON.stringify(kept)}`);
+    const shownSign = kept.seen[0] === 'tools' ? '[data-agent-row="white/a6"] ~ [data-agent-actions] [data-no-ask]' : '[data-agent-row="white/a6"] [data-no-ask]';
+    if (kept.seen.length === 1) await page.hover(shownSign);
     if (!(await tipCheck(page, `${label} hover`))) failed++;
     await page.mouse.move(0, 0);
     if (shots && !choice && (width === 272 ? scale === 1 || scale === 1.25 : width === 200 && scale === 1.25)) {
@@ -185,7 +207,8 @@ try {
       el.style.flex = 'none';
       el.style.width = width + 'px';
       const cell = el.querySelector('[data-agent-name-cell]');
-      const note = [...cell.querySelectorAll('span')].find((s) => !s.childElementCount && s.textContent.startsWith('started by '));
+      // The innermost span that says it: since e30158c2d the note starts with the helper icon (an element with no text of its own).
+      const note = [...cell.querySelectorAll('span')].filter((s) => s.textContent.startsWith('started by ')).at(-1);
       return { width: el.offsetWidth, display: getComputedStyle(note).display, note: note.clientWidth,
         name: cell.querySelector('[data-agent-name]').clientWidth, title: el.title };
     }, width);
@@ -261,7 +284,9 @@ try {
     const page = await ctx.newPage();
     await page.goto(`${base}?w=272`);
     await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-agent-row]').length === 7);
-    await page.hover('[data-agent-row="white/a6"] [data-no-ask]');
+    // The sign in sight while the row is hovered: the one its tools draw over the row's end (t-12193).
+    await page.hover('[data-agent-row="white/a6"]', { position: { x: 6, y: 6 } });
+    await page.hover('[data-agent-row="white/a6"] ~ [data-agent-actions] [data-no-ask]', { timeout: 5000 });
     await page.waitForSelector('[data-no-ask-tip]');
     const b = await page.$eval('[data-no-ask-tip]', (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
     await page.mouse.move(b.x, b.y, { steps: 8 });

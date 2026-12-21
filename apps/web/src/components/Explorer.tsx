@@ -42,7 +42,7 @@ import { agentNumberLabels, matchesAgentNumber } from '../net/agentNumber';
 import { AgentNumber } from './AgentNumber';
 import { saveFixedOrder, useFixedOrder } from '../net/fleetPrefs';
 import { CardThemes } from './CardThemes';
-import { CardFace, cardEdge, useCardWork } from './CardFace';
+import { CardFace, CardNoAsk, cardEdge, useCardWork } from './CardFace';
 import { cardLineCount, cardViews, layoutOf, showsEnd, useCards } from './cardLayouts';
 import { useCardSessions } from './CardSession';
 import { GroupTabs, ProjectPicker } from './AgentListHead';
@@ -390,9 +390,14 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     </button>}
     {/* Rename and Close agent: the target is this card's agent. Shown on hover, while the card or they have keyboard focus (t-4157: Tab goes
         card, Rename, ⋯) and while the ⋯ menu is open; always on a touch screen. Where they show only
-        on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own. */}
+        on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own.
+        t-12193: lying over the card's end they would hide its acts-without-asking sign, which shows for the agent's whole life (threat model
+        T15), so the chip draws that same sign first: a picture with the same tooltip on hover, not a control (aria-hidden, no Tab stop, a
+        click does nothing; the card's own sign keeps the name). Where the chip has room of its own (a touch screen, the phone) the card's
+        sign is not covered and the copy is not drawn. */}
     {back && sheet && <AgentSheet agent={a} onClose={() => lessOf(a, place, true)}>{back}</AgentSheet>}
     {!isNaming(a.id, place) && !(back && !sheet) && <span data-agent-actions className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
+      <span aria-hidden data-no-ask-copy className="flex size-6 flex-none items-center justify-center empty:hidden [@media(hover:none)]:hidden">{layout ? <CardNoAsk agent={a} /> : <NoAskBadge agent={a} nested bare />}</span>
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
       <CloseAgentMenu agent={a} where="row" session={session?.action} onDesign={setDesignFor} />
       <button type="button" className="ide-iconbtn size-6" data-agent-more={a.id} aria-expanded="false" aria-controls={`agent-back-${place}-${a.id}`} onClick={() => setMore({ id: a.id, place })}

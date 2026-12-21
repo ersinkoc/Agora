@@ -56,7 +56,8 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   ([shell-chrome.md](shell-chrome.md#second-area)). Agents: Start; the filter and the project on one row (the project a button, **All projects ▾**, whose
   menu checks the chosen one and counts each project's agents, then Add a project); **Machine · Project · Agent · State** as tabs with
   an accent underline that never cut a word; then the list in flat 40 px rows (groups are titled blocks with 12 px between them, no boxes, ADR-0024 Amendment B S5; a hairline under the title only where the window is drawn with lines, Classic and more contrast, as Nightfall parts groups by space and tone, Amendment D decision 3; the one in front in the accent tint, no framed cards), which scrolls
-  only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`). Board: its head holds
+  only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`), first drawing the row's red
+  acts-without-asking bolt there, with its tooltip, so it never leaves sight (t-12193). Board: its head holds
   **Add task**, the one primary action, for a shared board you can edit (it opens the new-task dialog over the project's columns,
   t-4357). If the saved copy of a shared board cannot be read, the owner sees recovery actions above the columns.
   Other people who can see that board see a notice that the owner can recover it (ADR-0039 Amendments E and F).

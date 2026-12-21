@@ -2,12 +2,15 @@
 // #945: in the Agents list a helper row kept only "." of its name at 125 %: the name shared one truncating box with "started by …" and gave
 // way to the badges, which never shrank. jsdom has no layout, so this pins the markup the fix relies on; scripts/e2e-helper-rows.mjs
 // measures the real rows in Chromium.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { GroupBy } from '../net/fleet';
+import { saveCards } from './cardLayouts';
 import { Explorer } from './Explorer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -61,6 +64,66 @@ describe('an Agents-list row (#945)', () => {
       expect(badge.hasAttribute('tabindex')).toBe(false); // inside the row's button, which stays the one stop
       expect(row.title).toContain('Runs without asking');
     }
+  });
+});
+
+// t-12193: the hover tools (Rename, Close, ⋯) lie over the card's end, where its acts-without-asking sign is; they draw that same sign first
+// so it never disappears while the pointer is on the card (threat model T15). scripts/e2e-helper-rows.mjs hovers it in Chromium.
+describe("the hover tools keep an agent's acts-without-asking sign (t-12193)", () => {
+  const draw = (agents: AgentTileModel[]) => act(() => root.render(<Explorer by="machine" onBy={() => {}} spread={new Map()} fleet={agents} machines={[]} open={[]} projects={[]} project="" onProject={() => {}} onToggle={() => {}} onCollapse={() => {}} onDismiss={() => {}} />));
+  it('draws the same sign first in the tools: a picture, hidden from the accessibility tree, never a Tab stop', () => {
+    draw(fleet.slice(0, 1));
+    const tools = host.querySelector('[data-agent-actions]') as HTMLElement;
+    const copy = tools.firstElementChild as HTMLElement;
+    expect(copy.hasAttribute('data-no-ask-copy')).toBe(true);
+    expect(copy.getAttribute('aria-hidden')).toBe('true');
+    const sign = copy.querySelector('[data-no-ask]') as HTMLElement;
+    const own = host.querySelector('[data-agent-row] [data-no-ask]') as HTMLElement;
+    // One source: the very same sign as the card's own, the same glyph, colour and name for its tooltip.
+    expect(sign.outerHTML).toBe(own.outerHTML);
+    expect(copy.querySelector('[tabindex], button, a[href]')).toBeNull();
+    expect(copy.hasAttribute('tabindex')).toBe(false);
+    // Only where the tools lie over the card: with room of their own (a touch screen) the card's sign is not covered.
+    expect(copy.className).toContain('[@media(hover:none)]:hidden');
+  });
+  // agent-249's S3: the copy is the sign the row itself draws, on both faces: the plain row (Classic, its own rule) and a card design
+  // (CardNoAsk, which also shows a session switched to a mode that skips approvals). Started so, switched so, and asking.
+  it.each(['classic', 'spine'])('copies the row\'s own sign exactly on the %s face, started so, switched so or asking', async (selected) => {
+    const session = { modes: [{ id: 'default', name: 'Default', description: '' }, { id: 'yolo', name: 'Bypass', description: '', skipsPermissions: true }], models: [], currentMode: 'yolo' };
+    const agents = [
+      { ...fleet[0], id: 'laptop/s1', name: 'started so' },
+      { ...fleet[0], id: 'laptop/s2', name: 'switched so', skipsPermissions: false, session },
+      { ...fleet[0], id: 'laptop/s3', name: 'asking', skipsPermissions: false },
+    ] as AgentTileModel[];
+    await act(async () => { await saveCards({ selected: 'classic', custom: [] }, { selected, custom: [] }, new Set()); });
+    try {
+      draw(agents);
+      const signs: Record<string, string> = {};
+      for (const a of agents) {
+        const row = host.querySelector(`[data-agent-row="${a.id}"]`) as HTMLElement;
+        const own = row.querySelector('[data-no-ask]');
+        const copy = row.parentElement?.querySelector('[data-no-ask-copy]') as HTMLElement;
+        expect(copy.innerHTML).toBe(own?.outerHTML ?? '');
+        signs[a.name] = own?.getAttribute('data-no-ask') ?? 'none';
+      }
+      // Which face shows what: the card's sign follows a session switch, the plain row's only how the agent was started.
+      expect(signs).toEqual({ 'started so': 'started', 'switched so': selected === 'spine' ? 'session' : 'none', asking: 'none' });
+    } finally {
+      await act(async () => { await saveCards({ selected, custom: [] }, { selected: 'classic', custom: [] }, new Set()); });
+    }
+  });
+  it('draws nothing in the tools for an agent that asks', () => {
+    draw([{ ...fleet[0], skipsPermissions: false } as AgentTileModel]);
+    expect(host.querySelector('[data-agent-row] [data-no-ask]')).toBeNull();
+    const copy = host.querySelector('[data-no-ask-copy]') as HTMLElement;
+    expect(copy.childElementCount).toBe(0);
+    expect(copy.className).toContain('empty:hidden');
+  });
+  it('the phone hides it: there the tools sit beside the card, keeping only ⋯', () => {
+    // A string match on phone.css's rule (line 125 there), kept as the cheap tripwire: the copy is not [data-agent-more], so this rule hides it
+    // on the phone, where only ⋯ shows beside the card. A reformatted rule fails here first; e2e-phone-frame covers the real phone.
+    const css = readFileSync(join(__dirname, '../phone/phone.css'), 'utf8');
+    expect(css).toContain('.phone-agents [data-agent-actions] > :not([data-agent-more]) { display: none; }');
   });
 });
 

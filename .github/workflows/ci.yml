@@ -687,6 +687,10 @@ jobs:
         run: node scripts/e2e-helper-grant-revoke.mjs
         timeout-minutes: 10
         if: ${{ !cancelled() }}
+      - name: 'Real-DOM check for the Agents list''s rows (#945, RM-21): a helper row once kept only "." of its name at 125 % …'
+        run: node scripts/e2e-helper-rows.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
       - name: 'ADR-0096: Helper, a ready agent, against a real hub and node with the fake chat agent (agora-fake-agent)'
         run: node scripts/e2e-helper.mjs
         timeout-minutes: 10

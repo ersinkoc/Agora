@@ -164,12 +164,18 @@ export function cardValue(field: Field, f: Facts): string | undefined {
   }
 }
 
+// The card's acts-without-asking sign, started so or switched so (a session in a mode that skips approvals). The Agents list's hover tools
+// draw this same one over the card's end (Explorer), so the sign they cover and the one they show cannot differ.
+export function CardNoAsk({ agent: a }: { agent: AgentTileModel }) {
+  const skip = !a.skipsPermissions && actsFreely(a.session);
+  return <NoAskBadge agent={skip ? { skipsPermissions: true } : a} session={skip} nested bare />;
+}
+
 export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Facts; preview?: boolean }) {
   const { agent: a, role } = facts;
   const { logo, rail, lines } = layout;
   const side = rail !== 'off' && cardValue(rail, facts);
   const needs = a.state === 'needs-you';
-  const skip = !a.skipsPermissions && actsFreely(a.session);
   const render = (field: Field): ReactNode => {
     if (field === 'context') return hasContextBar(a.session) && <span key={field} data-featured={field === layout.featured || undefined} data-fact={field}><ContextBar session={a.session} compact /></span>;
     const raw = cardValue(field, facts);
@@ -202,7 +208,7 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
         <span className="card-line" data-request><span className="truncate">{visible(facts.doing || t('state-needs-you'))}</span></span>}
       {!preview && !a.closed && <LimitChip agent={a} compact fit />}
     </span>
-    <NoAskBadge agent={skip ? { skipsPermissions: true } : a} session={skip} nested bare />
+    <CardNoAsk agent={a} />
     {!preview && !a.closed && <FinishedMark agentId={a.id} compact />}
     <StatusMark state={a.state} failed={endedWithError(a)} />
   </>;
