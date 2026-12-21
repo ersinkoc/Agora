@@ -258,6 +258,8 @@ impl Supervisor {
             .map(|p| held_again(checked, p))
             .transpose()?;
         let carry = entry.carry_on;
+        // t-12337: a resume of the held conversation continues the one it moved to.
+        let session = entry.resume_id(session);
         let (argv, native, next, carried) =
             self.argv_for_resume(&kind, session.as_deref(), carry, false);
         // A stopped agent left the mesh and its endpoint closed; resuming joins again with a fresh one.

@@ -1991,18 +1991,28 @@ fn resume_agent_who(
             .sup()
             .sessions_source(&entry.kind, &choice)
             .map_err(sup_err)?;
-        if let Some(src) = source
-            .filter(|src| crate::session_list::definitely_missing(&src.glob, &entry.session_id))
-        {
-            match entry
-                .fork_of()
-                .filter(|from| !crate::session_list::definitely_missing(&src.glob, from))
+        // t-12337: the held conversation moved in place (Claude Code's own fork into a new file): the resume continues the moved one
+        // while its file is there; a moved file the program pruned since is never resumed, the held one is (agent-249's M5).
+        if let (Some(moved), Some(src)) = (entry.moved_of_held(), source.as_ref()) {
+            if !crate::session_list::definitely_missing(&src.glob, moved) {
+                resume_from = Some(moved.to_string());
+            }
+        }
+        if resume_from.is_none() {
+            if let Some(src) = source
+                .as_ref()
+                .filter(|src| crate::session_list::definitely_missing(&src.glob, &entry.session_id))
             {
-                Some(from) => resume_from = Some(from.to_string()),
-                None => {
-                    return Err(
-                        Error::new(ErrorCode::AgentSessionMissing).with("agent_id", agent_id)
-                    )
+                match entry
+                    .fork_of()
+                    .filter(|from| !crate::session_list::definitely_missing(&src.glob, from))
+                {
+                    Some(from) => resume_from = Some(from.to_string()),
+                    None => {
+                        return Err(
+                            Error::new(ErrorCode::AgentSessionMissing).with("agent_id", agent_id)
+                        )
+                    }
                 }
             }
         }
@@ -2049,6 +2059,8 @@ fn resume_agent_who(
         fork_of: (!new_session && resume_from.is_none())
             .then(|| entry.fork_of().map(str::to_string))
             .flatten(),
+        // t-12337: a move is resumed through `resume_from` above, never carried further.
+        moved: None,
     };
     let (events, views, has_terminal, carried) = {
         let mut sup = ctx.sup();

@@ -434,6 +434,8 @@ pub struct FileReader {
     /// t-12333: set for a file that is the agent's by what its lines say ([`UsageFile::session`]), not by its name: only the lines that
     /// name this session count, and only they say the model.
     only_session: Option<String>,
+    /// t-12337: the session the newest line read so far names, when it is not a copy ([`Self::last_named`]).
+    last_named: Option<String>,
 }
 
 impl FileReader {
@@ -448,6 +450,7 @@ impl FileReader {
             seen: HashSet::new(),
             order: VecDeque::new(),
             only_session: None,
+            last_named: None,
         }
     }
 
@@ -488,6 +491,12 @@ impl FileReader {
         std::mem::take(&mut self.held)
     }
 
+    /// t-12337: the session the newest line read so far names at [`UsageFile::session`] (a copy names none, [`UsageFile::copy`]): a file
+    /// not named after the agent's held id whose lines name that id is a conversation the tool moved there.
+    pub fn last_named(&self) -> Option<&str> {
+        self.last_named.as_deref()
+    }
+
     /// The working directory the file records, once a line has said it.
     pub fn cwd(&self) -> Option<&str> {
         self.cwd.as_deref()
@@ -508,8 +517,11 @@ impl FileReader {
         if is_copy(&self.spec, &v) {
             return None;
         }
+        let named = self.spec.session.as_deref().and_then(|p| text(&v, p));
+        if named.is_some() {
+            self.last_named.clone_from(&named);
+        }
         if let Some(own) = &self.only_session {
-            let named = self.spec.session.as_deref().and_then(|p| text(&v, p));
             if named.as_deref() != Some(own.as_str()) {
                 return None;
             }

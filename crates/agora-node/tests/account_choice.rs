@@ -161,6 +161,7 @@ impl Env {
                 carry_on: false,
                 private_config: None,
                 fork_of: None,
+                moved: None,
             })
             .unwrap();
         let _ = std::fs::remove_file(self.log());

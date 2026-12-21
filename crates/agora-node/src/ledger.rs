@@ -202,6 +202,12 @@ pub struct Entry {
     /// by itself. Both empty when there is none, and in an entry from before.
     pub launch_fork: String,
     pub launch_fork_of: String,
+    /// t-12337: the conversation the agent's own tool moved the held one to in place (`moved_session`; Claude Code forks a running
+    /// session into a new file at a login change, its rows still naming the launch id) and the held id it moved from (`moved_of`),
+    /// recorded from the usage reader's facts. Read only through [`Self::moved_of_held`]: a later resume of the held id continues the
+    /// moved one. Both empty when there is none, and in an entry from before; a node from before ignores them.
+    pub moved_session: String,
+    pub moved_of: String,
     /// ADR-0182. The digest of a locally retained signed prompt revision, never its instructions.
     pub prompt_revision: String,
     /// Saved conversation associations survive a fresh restart with the same agent id.
@@ -711,6 +717,11 @@ impl Entry {
                 o.insert("fork_session".into(), json!(self.fork_session));
                 o.insert("fork_of".into(), json!(self.fork_of));
             }
+            // t-12337: only while the held conversation moved.
+            if !self.moved_session.is_empty() {
+                o.insert("moved_session".into(), json!(self.moved_session));
+                o.insert("moved_of".into(), json!(self.moved_of));
+            }
             // t-10311: only while a forked launch is not yet confirmed by the run it started.
             if !self.launch_fork.is_empty() {
                 o.insert("launch_fork".into(), json!(self.launch_fork));
@@ -993,6 +1004,8 @@ impl Entry {
             fork_of: fork_pair(v).1,
             launch_fork: pair_of(v, "launch_fork", "launch_fork_of").0,
             launch_fork_of: pair_of(v, "launch_fork", "launch_fork_of").1,
+            moved_session: pair_of(v, "moved_session", "moved_of").0,
+            moved_of: pair_of(v, "moved_session", "moved_of").1,
             prompt_revision: field(v, "prompt_revision"),
             prior_prompts: v
                 .get("prior_prompts")
@@ -1022,6 +1035,15 @@ impl Entry {
             && self.fork_session == self.session_id
             && self.fork_of != self.fork_session)
             .then_some(self.fork_of.as_str())
+    }
+
+    /// t-12337: the conversation the held one moved to, while the held id is still the one it moved from: what a resume of the held id
+    /// continues instead.
+    pub fn moved_of_held(&self) -> Option<&str> {
+        (!self.moved_session.is_empty()
+            && self.moved_of == self.session_id
+            && self.moved_session != self.session_id)
+            .then_some(self.moved_session.as_str())
     }
 
     /// t-10311: the id a forked resume or restart of the held session was launched under, while the held session is still the one it
@@ -1570,6 +1592,40 @@ impl Ledger {
         }
         e.fork_session = session.to_string();
         e.fork_of = from.to_string();
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// t-12337: the held conversation `from` of `agent_id` moved to `session` (`None`: no move known). Written when it changed; `false`
+    /// when the ledger does not hold the agent yet, as [`Self::set_fork`]. A pair that may not go on a command line, or names the
+    /// same id twice, is never kept; a pair whose `from` is no longer the held id is not written.
+    pub fn set_moved(&self, agent_id: &str, moved: Option<(&str, &str)>, now_ms: u64) -> bool {
+        let (session, from) = match moved {
+            Some((session, from))
+                if crate::session_files::argv_safe(session)
+                    && crate::session_files::argv_safe(from)
+                    && session != from =>
+            {
+                (session, from)
+            }
+            Some(_) => return true,
+            None => ("", ""),
+        };
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        if !from.is_empty() && e.session_id != from {
+            return true;
+        }
+        if e.moved_session == session && e.moved_of == from {
+            return true;
+        }
+        e.moved_session = session.to_string();
+        e.moved_of = from.to_string();
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -3254,6 +3310,83 @@ mod tests {
     /// ADR-0118 Amendment D: the id a run was forked from is kept with the id it was forked into, through a restart of the node, and
     /// holds only while that id is still the agent's session; an entry from before has none, and an id that could be read as an option
     /// is never kept.
+    #[test]
+    fn a_moved_conversation_is_kept_while_the_held_id_is_the_one_it_moved_from() {
+        let dir = temp("moved");
+        let l = Ledger::open(&dir, 1).unwrap();
+        let report = |id: &str, session: &str| {
+            Body::AgentSessionReported(v1::AgentSessionReported {
+                agent_id: id.into(),
+                session_id: session.into(),
+            })
+        };
+        assert!(
+            !l.set_moved("agent-1", Some(("c", "a")), 1),
+            "not in the ledger yet"
+        );
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        l.observe(&report("agent-1", "a"), 2);
+        assert!(
+            l.set_moved("agent-1", Some(("c", "z")), 3),
+            "not the held id: not written"
+        );
+        assert_eq!(l.get("agent-1").unwrap().moved_of_held(), None);
+        assert!(
+            l.set_moved("agent-1", Some(("-c", "a")), 3),
+            "refused, not retried"
+        );
+        assert!(
+            l.set_moved("agent-1", Some(("a", "a")), 3),
+            "never its own move"
+        );
+        assert_eq!(l.get("agent-1").unwrap().moved_of_held(), None);
+        assert!(l.set_moved("agent-1", Some(("c", "a")), 4));
+        assert_eq!(l.get("agent-1").unwrap().moved_of_held(), Some("c"));
+        drop(l);
+        // Kept across a restart of the node, and dropped by a node that learns the move is gone.
+        let l = Ledger::open(&dir, 10).unwrap();
+        assert_eq!(l.get("agent-1").unwrap().moved_of_held(), Some("c"));
+        assert!(l.set_moved("agent-1", None, 11));
+        assert_eq!(l.get("agent-1").unwrap().moved_of_held(), None);
+        assert!(l.set_moved("agent-1", Some(("c", "a")), 12));
+        // A new held id (a resume forked from the moved one) leaves the pair behind it.
+        l.observe(&report("agent-1", "b"), 13);
+        assert_eq!(l.get("agent-1").unwrap().moved_of_held(), None);
+        drop(l);
+        // agent-249's S1: a reader from before the field still reads the entry (its reader takes the keys it knows), and an entry with
+        // an unsafe id in the pair drops the pair whole.
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text.matches("\"moved_of\":\"a\"").count(), 1, "{text}");
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        let value = doc["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e.get("moved_of").is_some())
+            .unwrap()
+            .clone();
+        let mut old = value.clone();
+        if let Some(o) = old.as_object_mut() {
+            o.remove("moved_session");
+            o.remove("moved_of");
+        }
+        let (new, before) = (
+            Entry::from_json(&value).unwrap(),
+            Entry::from_json(&old).unwrap(),
+        );
+        assert_eq!(new.session_id, before.session_id);
+        assert_eq!(before.moved_of_held(), None);
+        std::fs::write(
+            &file,
+            text.replace("\"moved_of\":\"a\"", "\"moved_of\":\"--a\""),
+        )
+        .unwrap();
+        let l = Ledger::open(&dir, 30).unwrap();
+        let e = l.get("agent-1").unwrap();
+        assert_eq!((e.moved_of_held(), e.moved_session.as_str()), (None, ""));
+    }
+
     #[test]
     fn a_forked_session_keeps_the_id_it_was_forked_from_while_it_is_held() {
         let dir = temp("fork");

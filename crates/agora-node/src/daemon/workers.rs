@@ -2130,6 +2130,8 @@ pub(super) fn take_up_held(
             }),
             // ADR-0118 Amendment D: a run taken up keeps what its session was forked from, for a later restart.
             fork_of: entry.fork_of().map(str::to_string),
+            // t-12337: and the conversation its held one moved to, for a later resume.
+            moved: entry.moved_of_held().map(str::to_string),
         };
         let held_pid = h.info.info.pid;
         // t-11636 slice 5b (agent-249's condition 1): a kept agent's SID, read from its token before the take-up, so its endpoint is
@@ -2287,6 +2289,8 @@ pub(super) fn take_up_held(
             private_config: None,
             // ADR-0118 Amendment D: a run taken up keeps what its session was forked from, for a later restart.
             fork_of: entry.fork_of().map(str::to_string),
+            // t-12337: and the conversation its held one moved to, for a later resume.
+            moved: entry.moved_of_held().map(str::to_string),
         };
         let kept = ledger.kept_session(&id);
         let (options, config, commands) = kept_session_parts(&kept);

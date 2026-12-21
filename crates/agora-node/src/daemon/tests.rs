@@ -711,6 +711,7 @@ mod announce_tests {
             unconfined_kept_job: None,
             picked: false,
             fork: None,
+            moved: None,
             mesh_tools: true,
         }
     }
@@ -2582,6 +2583,7 @@ mod process_record_tests {
             unconfined_kept_job: None,
             picked: false,
             fork: None,
+            moved: None,
             mesh_tools: true,
         };
         let exited = |code| SupervisorEvent::Exited {
@@ -3288,7 +3290,7 @@ mod hook_ask_taker_tests {
         let taker = HookReports {
             chat: Arc::new(crate::chat::ChatBoard::new()),
             data_dir: data.clone(),
-            switch_audit: Mutex::new(()),
+            switch_audit: Arc::new(Mutex::new(())),
             supervisor: Arc::new(Mutex::new(sup)),
             events: Arc::clone(&events),
             mesh: std::sync::Weak::new(),

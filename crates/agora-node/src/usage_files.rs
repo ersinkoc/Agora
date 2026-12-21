@@ -137,6 +137,10 @@ struct FileState {
     /// t-12333: the agent's by what its newest line says ([`UsageFile::session`]), not by its name: a tool that moved its conversation
     /// into a new file keeps its own id on every line. The session it was taken for; only the lines that name it count from it.
     by_lines: Option<String>,
+    /// t-12337: when the file was last written, as its last read saw it (ms since the epoch; 0 before a read).
+    written_ms: u64,
+    /// t-12337: the last read found the file gone: it is let go.
+    vanished: bool,
 }
 
 impl FileState {
@@ -163,6 +167,8 @@ impl FileState {
             caught_up: false,
             partial: Vec::new(),
             by_lines: by_lines.map(str::to_string),
+            written_ms: 0,
+            vanished: false,
         }
     }
 }
@@ -175,6 +181,8 @@ struct AgentUsage {
     ignored: HashSet<PathBuf>,
     /// t-12333: files whose newest lines named no session yet, with the length they had then: looked at again once they grew.
     unnamed: HashMap<PathBuf, u64>,
+    /// t-12337: the agent's held session id at the last poll.
+    session: Option<String>,
 }
 
 pub struct UsageWatcher {
@@ -287,6 +295,39 @@ impl UsageWatcher {
         }
     }
 
+    /// t-12337: the conversations the agents' own tool moved in place, as facts for [`crate::supervisor::Supervisor::note_moved_sessions`],
+    /// with the agents looked at (an agent missing from them keeps what it had). A fact is a file read as the agent's own (its lines
+    /// name the agent's folder), not named after its held id, whose newest own line (not a copy) names that id, named after another
+    /// id (its stem). No file is looked at here: what the last reads saw.
+    pub fn moved_files(&self) -> (Vec<AgentId>, Vec<crate::supervisor::MovedFact>) {
+        let mut looked = Vec::new();
+        let mut facts = Vec::new();
+        for (id, a) in &self.agents {
+            looked.push(id.clone());
+            let Some(held) = a.session.as_deref().filter(|s| s.len() >= MIN_SESSION_ID) else {
+                continue;
+            };
+            for (path, f) in &a.files {
+                let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+                    continue;
+                };
+                if f.owned == Some(true)
+                    && !stem.contains(held)
+                    && f.reader.last_named() == Some(held)
+                {
+                    facts.push(crate::supervisor::MovedFact {
+                        agent: id.clone(),
+                        held: held.to_string(),
+                        moved: stem,
+                        modified_ms: f.written_ms,
+                    });
+                }
+            }
+        }
+        looked.sort();
+        (looked, facts)
+    }
+
     /// ADR-0150: the files that are each live agent's own session (the directory its lines record is the agent's, and its tokens count
     /// for this agent: never a peer's file in a shared folder). What `AgentLastReply` reads; no file is looked at here (this runs on the
     /// supervision thread), the reader picks the newest.
@@ -387,7 +428,9 @@ impl UsageWatcher {
                 files: BTreeMap::new(),
                 ignored: HashSet::new(),
                 unnamed: HashMap::new(),
+                session: None,
             });
+        a.session.clone_from(&t.session);
         let peered = has_peer(t, peers);
         let id = t.session.as_deref().filter(|s| s.len() >= MIN_SESSION_ID);
         let named = |path: &Path, id: &str| {
@@ -520,7 +563,7 @@ impl UsageWatcher {
             let samples = read_new(path, f, &mut budget, t, &mut quota);
             self.quota_out
                 .extend(quota.into_iter().map(|q| (t.tool.clone(), q)));
-            if f.owned == Some(false) {
+            if f.owned == Some(false) || f.vanished {
                 drop_files.push(path.clone());
             }
             if f.tokens {
@@ -562,8 +605,13 @@ fn read_new(
     quota_out: &mut Vec<QuotaRaw>,
 ) -> Vec<Sample> {
     let worktree = &target.worktree;
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return Vec::new();
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) => {
+            // t-12337 (agent-249): a file the tool removed is let go, so nothing read from it before is offered again.
+            f.vanished = e.kind() == std::io::ErrorKind::NotFound;
+            return Vec::new();
+        }
     };
     let len = file.metadata().map_or(0, |m| m.len());
     if len < f.offset {
@@ -587,6 +635,7 @@ fn read_new(
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
     let file_ms = file_time_ms(path).unwrap_or(now_ms).min(now_ms);
+    f.written_ms = file_ms;
     *budget = budget.saturating_sub(buf.len() as u64);
     let mut data = std::mem::take(&mut f.partial);
     data.extend_from_slice(&buf);
@@ -1096,6 +1145,72 @@ mod tests {
         assert!(
             of(&all, "a2").is_empty(),
             "the peer counts nothing of the moved file: {all:?}"
+        );
+        // t-12337: the move is a fact for the agent whose held id its own lines name, and for no one else.
+        let (looked, facts) = w.moved_files();
+        assert_eq!(looked, [AgentId::new("a1"), AgentId::new("a2")]);
+        assert_eq!(facts.len(), 1, "{facts:?}");
+        let fact = &facts[0];
+        assert_eq!(
+            (fact.agent.as_str(), fact.held.as_str(), fact.moved.as_str()),
+            ("a1", one, moved)
+        );
+        assert!(fact.modified_ms > 0);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// t-12337: an agent alone in its folder: a file of copies only (a node-chosen fork's start, or a move not yet spoken in) and a file
+    /// named after its own id are no moves; the moved file whose newest own line names the held id is.
+    #[test]
+    fn only_a_file_whose_own_lines_name_the_held_id_is_a_move() {
+        let d = tmp("moved-alone");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let one = "11111111-aaaa-4bbb-8ccc-000000000001";
+        let copies = "44444444-aaaa-4bbb-8ccc-000000000004";
+        let moved = "55555555-aaaa-4bbb-8ccc-000000000005";
+        let t = [Target {
+            session: Some(one.to_string()),
+            spec: UsageFile {
+                session: Some("sid".into()),
+                copy: Some("fork".into()),
+                ..spec()
+            },
+            ..target("a1", &work)
+        }];
+        let cwd = work.to_string_lossy().into_owned();
+        let row = |sid: &str, id: &str, copy: bool| {
+            let mut v = serde_json::json!({"type":"assistant","cwd":cwd,"model":"m","id":id,"in":1,"out":1,"sid":sid});
+            if copy {
+                v["fork"] = serde_json::json!({"sessionId": one, "messageUuid": id});
+            }
+            format!("{v}\n")
+        };
+        step(&mut w, &t, 0);
+        std::fs::write(d.join(format!("logs/p/{one}.jsonl")), row(one, "a", false)).unwrap();
+        std::fs::write(
+            d.join(format!("logs/p/{copies}.jsonl")),
+            row(one, "b", true),
+        )
+        .unwrap();
+        for n in 1..4 {
+            step(&mut w, &t, n);
+        }
+        assert!(w.moved_files().1.is_empty(), "{:?}", w.moved_files().1);
+        std::fs::write(
+            d.join(format!("logs/p/{moved}.jsonl")),
+            format!("{}{}", row(one, "c", true), row(one, "d", false)),
+        )
+        .unwrap();
+        for n in 4..8 {
+            step(&mut w, &t, n);
+        }
+        let facts = w.moved_files().1;
+        assert_eq!(
+            facts.iter().map(|f| f.moved.as_str()).collect::<Vec<_>>(),
+            [moved],
+            "{facts:?}"
         );
         let _ = std::fs::remove_dir_all(d);
     }

@@ -8,6 +8,19 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Which id Claude Code's hooks report after it moves a running conversation in place is not measured** (t-12337, agent-249).
+  The node keeps the held (launch) id for the live run, so if the hooks name the new file's id instead, decision 6 refuses them.
+  A person would see the agent's card stuck on a stale state (hook states stop, only the screen speaks) and its stand mail stop,
+  until its next resume (which runs under a new id and heals it). On blackview no Claude agent's hook states have reached the hub
+  since 12-17/18 (agent-279's count, m-…875); whether that is this or another cause is open. Measure at the next login-change fork:
+  the session ledger's `session_mismatch` flag for that run says the hooks named another id.
+- **The Chat view and the last reply read the launch id's file after Claude Code moves a conversation in place** (t-12337). The
+  resume follows the moved file and the usage reader counts it (t-12333), but the transcript and `AgentLastReply` readers still open
+  the held id's file, which ends at the fork: an agent's chat shows nothing since the move until its next resume, and a "Continue
+  one" of that id from another agent shows only the turns before the fork.
+- **A moved conversation Claude Code refuses to resume is retried until the restart limit** (t-12337, agent-249's S3). The node never
+  falls back to the launch id, as that would silently lose the turns since the move; a person sees a resume failing as for any
+  refused id. If it happens, a fallback that asks the person first would be the place to change it.
 - **The agent card's back side lacks three actions the design listed** (t-11470, deferred by the maintainer, "not now"): Move to
   another project, the agent's own preview, and setting its colour. The back side has the rest; these wait for his go.
 - **A real Claude Code question can still read as not waiting from the screen when quoted text sits in its last rows** (t-12312,

@@ -1533,6 +1533,11 @@ impl Supervisor {
     /// as before.
     pub(super) fn restart_source(&self, id: &AgentId) -> Option<String> {
         let entry = self.agents.get(id)?;
+        // t-12337: a restart of the held conversation continues the one it moved to. The move holds only while the usage reader still
+        // finds that file ([`Self::note_moved_sessions`]), so a pruned one is never resumed (agent-249's M5).
+        if let Some(moved) = entry.moved_of_held() {
+            return Some(moved.to_string());
+        }
         let held = entry.agent.session.clone();
         let (Some(from), Some(session)) = (entry.fork_of(), held.as_deref()) else {
             return held;
@@ -1786,6 +1791,11 @@ impl Supervisor {
             .clone()
             .zip(r.fork_of)
             .filter(|(session, from)| session != from);
+        // t-12337: likewise the conversation the held one moved to.
+        let moved = r
+            .moved
+            .zip(r.session.clone())
+            .filter(|(moved, from)| moved != from);
         agent.session = r.session;
         self.agents.insert(
             r.id,
@@ -1825,6 +1835,7 @@ impl Supervisor {
                 picked: r.picked,
                 // ADR-0118 Amendment D: the pair holds while its session is still the agent's.
                 fork,
+                moved,
                 launch_fork: None,
                 // A cold resume revalidates the ledger's options before spawning.
                 launch: LaunchChoice::default(),

@@ -77,6 +77,7 @@ pub mod manifests;
 pub mod mesh_notice;
 pub mod mesh_server;
 pub mod mesh_standby;
+pub mod moved_sessions;
 pub mod notice_box;
 pub mod open_url;
 pub mod pairing_client;

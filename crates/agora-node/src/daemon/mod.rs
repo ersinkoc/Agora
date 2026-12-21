@@ -713,7 +713,8 @@ const STARTING_REPORT_WAIT: Duration = Duration::from_secs(2);
 struct HookReports {
     chat: Arc<crate::chat::ChatBoard>,
     data_dir: PathBuf,
-    switch_audit: Mutex<()>,
+    /// Shared with the node's loop, which audits a conversation moved in place (t-12337) in the same file.
+    switch_audit: Arc<Mutex<()>>,
     supervisor: Arc<Mutex<Supervisor>>,
     events: Arc<EventSink>,
     /// ADR-0175 decision 1 (t-6330): the node's mesh, for the mail step of a hook's report.
@@ -936,26 +937,13 @@ impl HookReports {
         source: &str,
         previous: &str,
     ) -> io::Result<()> {
-        use std::io::Write;
-        const MAX_BYTES: u64 = 1024 * 1024;
-        let _audit = self.switch_audit.lock().unwrap_or_else(|e| e.into_inner());
-        let path = self.data_dir.join("session-switches.log");
-        let line = serde_json::json!({
-            "at_ms": now_ms(),
-            "agent_id": agent.as_str(),
-            "source": source,
-            "previous_session_id": previous,
-        });
-        let bytes = format!("{line}\n");
-        let mut file = agora_platform::open_append_private(&path)?;
-        if file.metadata()?.len().saturating_add(bytes.len() as u64) > MAX_BYTES {
-            drop(file);
-            let previous = self.data_dir.join("session-switches.log.1");
-            agora_platform::rename_replace_durable(&path, &previous)?;
-            file = agora_platform::open_append_private(&path)?;
-        }
-        file.write_all(bytes.as_bytes())?;
-        file.sync_data()
+        crate::moved_sessions::audit_session_switch(
+            &self.data_dir,
+            &self.switch_audit,
+            agent,
+            source,
+            previous,
+        )
     }
 
     /// ADR-0118 T80: a report is taken only from a process inside the agent's own tree, climbing from the one that connected to the

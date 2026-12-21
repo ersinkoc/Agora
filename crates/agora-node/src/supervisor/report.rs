@@ -322,7 +322,7 @@ impl Supervisor {
         }
     }
 
-    fn session_held_elsewhere(&self, id: &AgentId, session: &str) -> bool {
+    pub(super) fn session_held_elsewhere(&self, id: &AgentId, session: &str) -> bool {
         let owns =
             |known: Option<&str>| known.is_some_and(|known| known.eq_ignore_ascii_case(session));
         self.agents
@@ -1021,6 +1021,10 @@ impl Supervisor {
                     .fork_of()
                     .zip(e.agent.session.as_deref())
                     .map(|(from, session)| (session.to_string(), from.to_string())),
+                moved: e
+                    .moved_of_held()
+                    .zip(e.agent.session.as_deref())
+                    .map(|(moved, from)| (moved.to_string(), from.to_string())),
                 mesh_tools: self
                     .kinds
                     .get(&e.agent.kind)
@@ -1064,6 +1068,7 @@ impl Supervisor {
                 unconfined_kept_job: None,
                 picked: false,
                 fork: None,
+                moved: None,
                 mesh_tools: true,
             }
         }));

@@ -884,6 +884,7 @@ mod adapter_option_tests {
             carry_on: false,
             private_config: None,
             fork_of: None,
+            moved: None,
         })
         .unwrap();
         assert!(sup.adapters[&id].behind_acp_bridge());
@@ -1030,6 +1031,7 @@ mod adapter_option_tests {
             carry_on: false,
             private_config: None,
             fork_of: None,
+            moved: None,
         })
         .unwrap();
         let opt = |id: &str, skips: bool| SessionOption {
@@ -1253,6 +1255,7 @@ mod adapter_option_tests {
             carry_on: false,
             private_config: None,
             fork_of: None,
+            moved: None,
         })
         .unwrap();
         let hold = |sup: &mut Supervisor, tag: u64| {
@@ -1326,6 +1329,7 @@ mod adapter_option_tests {
             carry_on: false,
             private_config: None,
             fork_of: None,
+            moved: None,
         })
         .unwrap();
         let run = sup.adapter_epoch(&id).unwrap();
@@ -2509,6 +2513,7 @@ mod adapter_take_up_skills {
             carry_on: false,
             private_config: None,
             fork_of: None,
+            moved: None,
         })
         .unwrap();
         let mut events = Vec::new();
@@ -6670,6 +6675,7 @@ mod account_dir_tests {
             carry_on: false,
             private_config: None,
             fork_of: None,
+            moved: None,
         })
         .unwrap();
         sup.recall_account(&plain, "");

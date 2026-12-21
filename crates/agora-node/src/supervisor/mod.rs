@@ -38,7 +38,9 @@ use host_launch::{HostLaunch, HostPlan};
 pub use host_launch::{AGENT_BIN_ENV, HOST_ENV, HOST_PROTOCOL_ENV};
 mod launch;
 mod lifecycle;
+mod moved;
 pub use lifecycle::Ending;
+pub use moved::MovedFact;
 mod report;
 pub use config::CheckConfinement;
 pub(crate) use config::{hook_journal, remove_hooks_files};
@@ -301,6 +303,8 @@ pub struct Restore {
     pub picked: bool,
     /// ADR-0118 Amendment D: `session` is one the node forked, from this id (the session ledger's [`crate::ledger::Entry::fork_of`]).
     pub fork_of: Option<String>,
+    /// t-12337: the conversation `session` moved to in place (the session ledger's [`crate::ledger::Entry::moved_of_held`]).
+    pub moved: Option<String>,
 }
 
 /// Something that happened to an agent. Plain data, ready to become protocol events.
@@ -1002,6 +1006,8 @@ pub struct AgentView {
     pub picked: bool,
     /// ADR-0118 Amendment D: its session is one the node forked, `(session, from)` (kept in the session ledger for a later resume).
     pub fork: Option<(String, String)>,
+    /// t-12337: its held conversation moved in place, `(the moved id, the held id)` (kept in the session ledger for a later resume).
+    pub moved: Option<(String, String)>,
     /// t-6321: its kind is given the mesh tools (a terminal kind with `[mcp]`; an adapter agent always is).
     pub mesh_tools: bool,
 }
@@ -1809,10 +1815,14 @@ impl NextSession {
     fn apply(self, entry: &mut Entry) {
         match self {
             NextSession::Kept => {}
-            NextSession::Replaced(session) => entry.agent.session = session,
+            NextSession::Replaced(session) => {
+                entry.agent.session = session;
+                entry.moved = None;
+            }
             NextSession::Forked { session, from } => {
                 entry.fork = Some((session.clone(), from));
                 entry.agent.session = Some(session);
+                entry.moved = None;
             }
         }
     }
@@ -1860,6 +1870,11 @@ struct Entry {
     /// ADR-0118 Amendment D: the node resumed this agent under an id it chose, `(that id, the id it was resumed from)`. It holds only
     /// while that id is still the agent's session ([`Entry::fork_of`]).
     fork: Option<(String, String)>,
+    /// t-12337: the agent's own tool moved its held conversation in place (Claude Code forks a running session into a new file at a
+    /// login change, the rows still naming the launch id): `(the moved id, the held id it moved from)`, from the usage reader's facts
+    /// ([`Supervisor::note_moved_sessions`]) or the session ledger. Only a resume of the held id uses it ([`Entry::resume_id`]); the
+    /// live run keeps the held id, whatever its hooks report.
+    moved: Option<(String, String)>,
     /// t-10311: a run taken up from the holder that the node before launched forked, under this id, from the session the ledger holds,
     /// and ended before it recorded: `(that id, the terminal's launch)`. The run's own report naming it moves the held id there, as
     /// the earlier node's tick would have ([`Supervisor::take_launch_fork`]).
@@ -1885,6 +1900,27 @@ struct Entry {
 }
 
 impl Entry {
+    /// t-12337: the moved conversation, while the held id is still the one it moved from.
+    fn moved_of_held(&self) -> Option<&str> {
+        self.moved
+            .as_ref()
+            .filter(|(moved, from)| {
+                self.agent.session.as_deref() == Some(from.as_str()) && moved != from
+            })
+            .map(|(moved, _)| moved.as_str())
+    }
+
+    /// t-12337 (agent-249's M2): the id a resume of `session` continues: the moved conversation when `session` is the held id it moved
+    /// from, else `session` as it is (an earlier conversation the person picked is never replaced).
+    fn resume_id(&self, session: Option<String>) -> Option<String> {
+        match (self.moved_of_held(), &session) {
+            (Some(moved), Some(s)) if self.agent.session.as_deref() == Some(s.as_str()) => {
+                Some(moved.to_string())
+            }
+            _ => session,
+        }
+    }
+
     /// ADR-0118 Amendment D: the id its session was forked from, while that session is still the one the node forked.
     fn fork_of(&self) -> Option<&str> {
         self.fork

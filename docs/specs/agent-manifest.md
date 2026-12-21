@@ -876,6 +876,26 @@ most 50 ms in all and otherwise resume the held id. A forked session is never st
 never its own fork. A kind without
 `fork_args` continues under whatever id the tool picks, as before.
 
+A conversation the tool moved in place (t-12337) is resumed where it went. Claude Code 2.1.352 forked every running session into a
+new file at a login change, without restarting; the new file is named after a new id and its lines still name the launch id as
+`session_id`. `claude --resume <launch id>` then loads only the turns before the fork (measured on 2.1.353 with a synthetic pair).
+When the usage reader (`[usage.file] session`, above) finds such a file, the node records the move:
+- the file is read as the agent's own (its lines name the agent's folder) and is not named after the held id;
+- its newest own line (not a copy) names the held id;
+- its own id is a UUID that no other agent holds, not even an interrupted one in the session ledger;
+- the kind's id is chosen by the node (`[session] id_args`).
+The newest such file wins. The move is audited in `session-switches.log` (source `moved`, ids only) and kept in the session ledger.
+Every later resume of the held id continues the moved conversation instead, forked under a new id as above: a restart after a crash,
+a take-up followed by a restart, the person's Resume and an automatic resume. A conversation the person picks is never replaced. A
+move is dropped only once its file is proven gone (the tool pruned it), looked at after each usage read: never because a reader new
+after a node restart has not read that older file; the reader lets a removed file go, and the files are looked for every 5 seconds.
+Between the pruning and that look, one resume may still name the missing id. A moved id the tool refuses is retried like any failing
+resume, up to the restart limit, and never replaced by the launch id: that would lose the turns since the move without a word. The
+live run keeps the held id whatever its hooks report; which id Claude Code's hooks send after such a fork is not measured. A
+same-user process (an unconfined peer) could plant such a file in the agent's sessions folder and so choose what a later restart of
+the agent resumes: the reach it already has by editing the held id's own transcript (T79). A confined agent cannot write there, and
+the node never runs or follows the file's content: only its name, as a UUID, goes on the command line.
+
 The node holds a session id only when it learned one:
 
 - **`id_args`** (Claude Code, `--session-id <uuid>`, checked on 2.1.319): the node chooses a random v4 UUID at the agent's first launch,

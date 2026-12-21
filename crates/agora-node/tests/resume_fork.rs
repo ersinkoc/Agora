@@ -8,8 +8,8 @@ use agora_adapters::Manifest;
 use agora_core::{AgentId, NodeId};
 use agora_node::accounts::AccountStore;
 use agora_node::supervisor::{
-    ForkLaunch, HookReport, NodeLimits, RestartPolicy, Restore, StartRequest, Supervisor,
-    SupervisorConfig,
+    ForkLaunch, HookReport, MovedFact, NodeLimits, RestartPolicy, Restore, StartRequest,
+    Supervisor, SupervisorConfig,
 };
 use agora_node::terminal::TerminalOptions;
 use std::path::{Path, PathBuf};
@@ -114,6 +114,28 @@ impl Env {
 
     /// [`Self::supervisor`], with `[hooks]` when `hooks` (its runs report their state, and the session they run, ADR-0118).
     fn supervisor_with(&self, tool: Tool, fork: bool, sessions: bool, hooks: bool) -> Supervisor {
+        self.supervisor_extra(tool, fork, sessions, hooks, "")
+    }
+
+    /// t-12337: a kind whose session id the node chooses at its first launch (`[session] id_args`), as Claude Code's.
+    fn supervisor_choosing(&self, tool: Tool) -> Supervisor {
+        self.supervisor_extra(
+            tool,
+            true,
+            true,
+            false,
+            "[session]\nid_args = [\"--session-id\", \"{session_id}\"]\n",
+        )
+    }
+
+    fn supervisor_extra(
+        &self,
+        tool: Tool,
+        fork: bool,
+        sessions: bool,
+        hooks: bool,
+        extra: &str,
+    ) -> Supervisor {
         let log = self.log().to_string_lossy().into_owned();
         let projects = self.account.join("projects").join("x");
         let projects = projects.to_string_lossy();
@@ -157,7 +179,7 @@ impl Env {
         let m = Manifest::parse(&format!(
             "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 41\n[process]\nlaunch = {launch}\n\
              [resume]\nargv = {}\ncontinue_argv = {}\ncontinue = \"{CARRY_ON}\"\nfresh_argv = {}\n{fork_args}\
-             [accounts]\nconfig_dir_env = \"FK_HOME\"\n{sessions}{hooks}",
+             [accounts]\nconfig_dir_env = \"FK_HOME\"\n{sessions}{hooks}{extra}",
             argv("R", &["{session_id}"]),
             argv("C", &["{session_id}", "{continue}"]),
             argv("F", &["{session_id}"]),
@@ -187,6 +209,46 @@ impl Env {
         fork_of: Option<&str>,
         carry_on: bool,
     ) -> AgentId {
+        self.resumed_moved(sup, session, fork_of, None, carry_on)
+    }
+
+    /// [`Self::resumed`] of an agent whose held conversation the session ledger says moved to `moved` (t-12337).
+    fn resumed_moved(
+        &self,
+        sup: &mut Supervisor,
+        session: &str,
+        fork_of: Option<&str>,
+        moved: Option<&str>,
+        carry_on: bool,
+    ) -> AgentId {
+        self.resumed_named(sup, "a1", session, fork_of, moved, carry_on)
+    }
+
+    fn resumed_named(
+        &self,
+        sup: &mut Supervisor,
+        name: &str,
+        session: &str,
+        fork_of: Option<&str>,
+        moved: Option<&str>,
+        carry_on: bool,
+    ) -> AgentId {
+        let id = self.restore_named(sup, name, session, fork_of, moved, carry_on);
+        let _ = std::fs::remove_file(self.log());
+        sup.resume(&id, Instant::now()).unwrap();
+        id
+    }
+
+    /// An agent as the node restores it from the session ledger after a restart, not resumed (t-12337).
+    fn restore_named(
+        &self,
+        sup: &mut Supervisor,
+        name: &str,
+        session: &str,
+        fork_of: Option<&str>,
+        moved: Option<&str>,
+        carry_on: bool,
+    ) -> AgentId {
         let at = Instant::now();
         let id = sup
             .start(
@@ -194,7 +256,7 @@ impl Env {
                     kind: "k".into(),
                     checkout: self.repo.clone(),
                     worktree_root: self.root.join("worktrees"),
-                    name: "a1".into(),
+                    name: name.into(),
                     base: None,
                 },
                 at,
@@ -211,17 +273,16 @@ impl Env {
             id: id.clone(),
             kind: "k".into(),
             project,
-            folder: self.root.join("worktrees").join("a1"),
+            folder: self.root.join("worktrees").join(name),
             directory: false,
-            branch: "agent/a1".into(),
+            branch: format!("agent/{name}"),
             session: Some(session.into()),
             carry_on,
             private_config: None,
             fork_of: fork_of.map(str::to_string),
+            moved: moved.map(str::to_string),
         })
         .unwrap();
-        let _ = std::fs::remove_file(self.log());
-        sup.resume(&id, at).unwrap();
         id
     }
 
@@ -647,4 +708,360 @@ fn a_launch_id_binds_only_the_run_taken_up() {
     );
     assert_eq!(sup.session_of(&id).as_deref(), Some(next.as_str()));
     sup.stop(&id).unwrap();
+}
+
+/// t-12337: Claude Code 2.1.352 forked every running session into a new file in place (at a login change), its rows still naming the
+/// launch id; `--resume <launch id>` then loads only up to the fork (measured on 2.1.353). A resume of an agent whose session ledger
+/// records that move continues the moved conversation, forked under a new id as any resume.
+const MOVED: &str = "99999999-8888-4777-8666-555555555555";
+
+#[test]
+fn a_resume_of_a_held_conversation_that_moved_continues_the_moved_one() {
+    let e = Env::new("moved-resume");
+    e.conversation(HELD);
+    e.conversation(MOVED);
+    let mut sup = e.supervisor_choosing(Tool::Runs);
+    let id = e.resumed_moved(&mut sup, HELD, None, Some(MOVED), false);
+    let launches = e.wait_for(&mut sup, 1);
+    assert_eq!(launches.len(), 1, "{launches:?}");
+    let (from, new) = forked(&launches[0], "R");
+    assert_eq!(
+        from, MOVED,
+        "the moved conversation, not the launch id's file"
+    );
+    assert_eq!(sup.session_of(&id).as_deref(), Some(new.as_str()));
+    // The new held id leaves the move behind it.
+    assert_eq!(moved_of(&sup, &id), None);
+    sup.stop(&id).unwrap();
+}
+
+fn moved_of(sup: &Supervisor, id: &AgentId) -> Option<(String, String)> {
+    sup.list().into_iter().find(|v| &v.id == id).unwrap().moved
+}
+
+fn fact(id: &AgentId, held: &str, moved: &str, at: u64) -> MovedFact {
+    MovedFact {
+        agent: id.clone(),
+        held: held.into(),
+        moved: moved.into(),
+        modified_ms: at,
+    }
+}
+
+#[test]
+fn a_restart_after_the_reader_found_the_move_continues_the_moved_conversation() {
+    let e = Env::new("moved-restart");
+    e.conversation(HELD);
+    e.conversation(MOVED);
+    // Runs a while, then ends: the node restarts it.
+    let mut sup = e.supervisor_choosing(Tool::FailsLater);
+    let id = e.resumed(&mut sup, HELD, None, false);
+    let first = e.wait_for(&mut sup, 1);
+    let (_, held) = forked(&first[0], "R");
+    // The reader's facts that do not hold are never recorded: another run's id, the same id, an id that is no UUID.
+    let other = "77777777-6666-4555-8444-333333333333";
+    for wrong in [
+        fact(&id, other, MOVED, 5),
+        fact(&id, &held, &held, 5),
+        fact(&id, &held, "not-a-uuid", 5),
+    ] {
+        assert!(
+            sup.note_moved_sessions(std::slice::from_ref(&id), std::slice::from_ref(&wrong), &[])
+                .is_empty(),
+            "{wrong:?}"
+        );
+        assert_eq!(moved_of(&sup, &id), None, "{wrong:?}");
+    }
+    // Two moves (a second login change): the newest wins.
+    let first_move = "88888888-7777-4666-8555-444444444444";
+    let found = [
+        fact(&id, &held, first_move, 10),
+        fact(&id, &held, MOVED, 20),
+    ];
+    let noted = sup.note_moved_sessions(std::slice::from_ref(&id), &found, &[]);
+    assert_eq!(noted, vec![(id.clone(), MOVED.to_string(), held.clone())]);
+    assert!(
+        sup.note_moved_sessions(std::slice::from_ref(&id), &found, &[])
+            .is_empty(),
+        "noted once"
+    );
+    assert_eq!(moved_of(&sup, &id), Some((MOVED.to_string(), held.clone())));
+    let _ = std::fs::remove_file(e.log());
+    let restarts = e.wait_for(&mut sup, 1);
+    let (from, _) = forked(&restarts[0], "R");
+    assert_eq!(from, MOVED, "{restarts:?}");
+    sup.stop(&id).unwrap();
+}
+
+#[test]
+fn a_move_is_dropped_only_when_its_file_is_gone_and_another_agents_id_is_never_taken() {
+    let e = Env::new("moved-gone");
+    e.conversation(HELD);
+    let mut sup = e.supervisor_choosing(Tool::Runs);
+    let id = e.resumed(&mut sup, HELD, None, false);
+    let first = e.wait_for(&mut sup, 1);
+    let (_, held) = forked(&first[0], "R");
+    let me = std::slice::from_ref(&id);
+    sup.note_moved_sessions(me, &[fact(&id, &held, MOVED, 1)], &[]);
+    assert!(moved_of(&sup, &id).is_some());
+    // agent-249's M1: no fact this time (a reader new after a node restart reads no older file) keeps the move.
+    sup.note_moved_sessions(me, &[], &[]);
+    assert!(moved_of(&sup, &id).is_some());
+    // A gone report for another id leaves it; for its own id it drops it.
+    let elsewhere = "88888888-7777-4666-8555-444444444444";
+    sup.note_moved_sessions(&[], &[], &[(id.clone(), elsewhere.into())]);
+    assert!(moved_of(&sup, &id).is_some());
+    sup.note_moved_sessions(&[], &[], &[(id.clone(), MOVED.into())]);
+    assert_eq!(moved_of(&sup, &id), None);
+    // agent-249's S2: a fact and a gone report for the same id in one call: not recorded.
+    assert!(sup
+        .note_moved_sessions(
+            me,
+            &[fact(&id, &held, MOVED, 3)],
+            &[(id.clone(), MOVED.into())]
+        )
+        .is_empty());
+    assert_eq!(moved_of(&sup, &id), None);
+    // Another agent holding the moved id: never taken.
+    let other = e.resumed_named(&mut sup, "a2", MOVED, None, None, false);
+    let _ = e.wait_for(&mut sup, 1);
+    let other_held = sup.session_of(&other).unwrap();
+    assert!(sup
+        .note_moved_sessions(me, &[fact(&id, &held, &other_held, 2)], &[])
+        .is_empty());
+    sup.stop(&id).unwrap();
+    sup.stop(&other).unwrap();
+}
+
+/// t-12337: the usage reader's target for the agent `agent` holding `held` in `worktree`, reading Claude Code's keys in the account.
+fn moved_target(agent: &AgentId, held: &str, worktree: &Path) -> agora_node::usage_files::Target {
+    agora_node::usage_files::Target {
+        agent: agent.clone(),
+        worktree: worktree.to_path_buf(),
+        spec: agora_adapters::manifest::UsageFile {
+            glob: "{home}/projects/*/*.jsonl".into(),
+            format: Some("jsonl".into()),
+            select: Some(agora_adapters::manifest::UsageSelect {
+                path: "type".into(),
+                equals: "assistant".into(),
+            }),
+            cwd: "cwd".into(),
+            model: "model".into(),
+            input: "in".into(),
+            output: "out".into(),
+            cache_read: None,
+            cache_write: None,
+            dedupe: Some("id".into()),
+            mode: agora_adapters::manifest::UsageMode::Delta,
+            session: Some("session_id".into()),
+            copy: Some("forkedFrom".into()),
+        },
+        tool: "k".into(),
+        quota: None,
+        session: Some(held.to_string()),
+        model_map: std::collections::BTreeMap::new(),
+        started: None,
+    }
+}
+
+/// The moved file of `held` in the account: a copy of an earlier line, then the run's own line naming its held id, in `worktree`.
+fn write_moved(e: &Env, held: &str, worktree: &Path) -> PathBuf {
+    let cwd = worktree.to_string_lossy().into_owned();
+    let line = |copy: bool, n: u64| {
+        let mut v = serde_json::json!({"type": "assistant", "cwd": cwd, "model": "m", "id": format!("m{n}"),
+            "in": 1, "out": 1, "session_id": held, "sessionId": MOVED});
+        if copy {
+            v["forkedFrom"] = serde_json::json!({"sessionId": held, "messageUuid": "u"});
+        }
+        format!("{v}\n")
+    };
+    let dir = e.account.join("projects").join("x");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{MOVED}.jsonl"));
+    std::fs::write(&file, format!("{}{}", line(true, 1), line(false, 2))).unwrap();
+    file
+}
+
+/// A session ledger in `dir` that holds `id` under `held`.
+fn ledger_holding(dir: &Path, id: &AgentId, held: &str) -> agora_node::ledger::Ledger {
+    use agora_protocol::v1::{self, event::Body};
+    let ledger = agora_node::ledger::Ledger::open(dir, 1).unwrap();
+    ledger.observe(
+        &Body::AgentStarted(v1::AgentStarted {
+            agent_id: id.as_str().into(),
+            project_id: "p".into(),
+            node_id: "n".into(),
+            kind: "k".into(),
+            level: 2,
+            ..Default::default()
+        }),
+        1,
+    );
+    ledger.observe(
+        &Body::AgentSessionReported(v1::AgentSessionReported {
+            agent_id: id.as_str().into(),
+            session_id: held.into(),
+        }),
+        2,
+    );
+    ledger
+}
+
+fn audit_lines(dir: &Path) -> usize {
+    std::fs::read_to_string(dir.join("session-switches.log"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+/// Polls `w` for `t` as many times, far enough apart in (fake) time that every step is due.
+fn poll(
+    w: &mut agora_node::usage_files::UsageWatcher,
+    t: &agora_node::usage_files::Target,
+    from: u64,
+    to: u64,
+) {
+    for n in from..to {
+        w.poll(
+            Instant::now() + Duration::from_secs(10 * n),
+            std::slice::from_ref(t),
+        );
+    }
+}
+
+/// t-12337 (agent-249's M1, M2): the node loop's step through the real reader, supervisor and session ledger. The reader's fact is
+/// recorded, written to the ledger and audited once; a node restarted from that ledger entry keeps the move although its new reader
+/// reads no file that old, and resumes the moved conversation; a move whose file is gone is dropped from both.
+#[test]
+fn the_loop_records_a_move_keeps_it_across_a_node_restart_and_drops_it_once_its_file_is_gone() {
+    use agora_node::moved_sessions::{moved_tick, MoveAudit};
+    use agora_node::usage_files::UsageWatcher;
+    let e = Env::new("moved-loop");
+    e.conversation(HELD);
+    let mut sup = e.supervisor_choosing(Tool::Runs);
+    let id = e.resumed(&mut sup, HELD, None, false);
+    let first = e.wait_for(&mut sup, 1);
+    let (_, held) = forked(&first[0], "R");
+    let worktree = e.root.join("worktrees").join("a1");
+    let data = e.root.join("node-data");
+    let ledger = ledger_holding(&data, &id, &held);
+    let moved_file = write_moved(&e, &held, &worktree);
+    let audit = MoveAudit::new(data.clone(), Arc::new(Mutex::new(())));
+    let mut watcher = UsageWatcher::new(Some(e.account.clone()));
+    poll(&mut watcher, &moved_target(&id, &held, &worktree), 0, 4);
+    let sup = Mutex::new(sup);
+    let noted = moved_tick(&watcher, &sup, &ledger, &audit, 10_000);
+    assert_eq!(noted, vec![(id.clone(), MOVED.to_string(), held.clone())]);
+    assert!(
+        moved_tick(&watcher, &sup, &ledger, &audit, 20_000).is_empty(),
+        "noted once"
+    );
+    assert_eq!(
+        ledger.get(id.as_str()).unwrap().moved_of_held(),
+        Some(MOVED)
+    );
+    let log = std::fs::read_to_string(data.join("session-switches.log")).unwrap();
+    assert_eq!(log.lines().count(), 1, "{log}");
+    assert!(
+        log.contains("\"moved\"") && log.contains(&held) && !log.contains(MOVED),
+        "{log}"
+    );
+    let mut old = sup.into_inner().unwrap();
+    old.stop(&id).unwrap();
+    drop(old);
+    // A node restarted from that ledger: its reader is new and the file is older than its first look.
+    let an_hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&moved_file)
+        .unwrap()
+        .set_modified(an_hour_ago)
+        .unwrap();
+    let mut again = e.supervisor_choosing(Tool::Runs);
+    let entry = ledger.get(id.as_str()).unwrap();
+    let id2 = e.restore_named(&mut again, "b1", &held, None, entry.moved_of_held(), false);
+    let target = moved_target(&id2, &held, &worktree);
+    let mut fresh = UsageWatcher::new(Some(e.account.clone()));
+    let again = Mutex::new(again);
+    for n in 5..8 {
+        // It looks at the agent, and finds no file that old: no fact, which must not drop the move.
+        poll(&mut fresh, &target, n, n + 1);
+        assert!(fresh.moved_files().0.contains(&id2), "looked at");
+        assert!(fresh.moved_files().1.is_empty(), "no fact");
+        assert!(moved_tick(&fresh, &again, &ledger, &audit, n * 10_000).is_empty());
+    }
+    let mut again = again.into_inner().unwrap();
+    assert_eq!(
+        moved_of(&again, &id2),
+        Some((MOVED.to_string(), held.clone())),
+        "kept across the restart"
+    );
+    assert_eq!(
+        ledger.get(id.as_str()).unwrap().moved_of_held(),
+        Some(MOVED)
+    );
+    let _ = std::fs::remove_file(e.log());
+    again.resume(&id2, Instant::now()).unwrap();
+    let launches = e.wait_for(&mut again, 1);
+    let (from, _) = forked(&launches[0], "R");
+    assert_eq!(from, MOVED, "{launches:?}");
+    again.stop(&id2).unwrap();
+    // Gone: a file the program pruned is dropped from the node and the ledger, never resumed.
+    let mut third = e.supervisor_choosing(Tool::Runs);
+    let id3 = e.restore_named(&mut third, "c1", &held, None, Some(MOVED), false);
+    ledger.observe(
+        &agora_protocol::v1::event::Body::AgentSessionReported(
+            agora_protocol::v1::AgentSessionReported {
+                agent_id: id.as_str().into(),
+                session_id: held.clone(),
+            },
+        ),
+        9,
+    );
+    ledger.set_moved(id.as_str(), Some((MOVED, &held)), 9);
+    std::fs::remove_file(&moved_file).unwrap();
+    let third = Mutex::new(third);
+    moved_tick(&fresh, &third, &ledger, &audit, 100_000);
+    assert_eq!(moved_of(&third.into_inner().unwrap(), &id3), None);
+    assert_eq!(ledger.get(id.as_str()).unwrap().moved_of_held(), None);
+}
+
+/// t-12337 (agent-249's M1'): the reader that saw a moved file and the tool then removing it. The move is dropped once, from the node
+/// and the ledger, with no audit line again and nothing that flips back on the next steps.
+#[test]
+fn a_moved_file_the_tool_removes_is_let_go_once_by_the_reader_that_saw_it() {
+    use agora_node::moved_sessions::{moved_tick, MoveAudit};
+    use agora_node::usage_files::UsageWatcher;
+    let e = Env::new("moved-pruned");
+    e.conversation(HELD);
+    let mut sup = e.supervisor_choosing(Tool::Runs);
+    let id = e.resumed(&mut sup, HELD, None, false);
+    let first = e.wait_for(&mut sup, 1);
+    let (_, held) = forked(&first[0], "R");
+    let worktree = e.root.join("worktrees").join("a1");
+    let data = e.root.join("node-data");
+    let ledger = ledger_holding(&data, &id, &held);
+    let moved_file = write_moved(&e, &held, &worktree);
+    let audit = MoveAudit::new(data.clone(), Arc::new(Mutex::new(())));
+    let target = moved_target(&id, &held, &worktree);
+    let mut watcher = UsageWatcher::new(Some(e.account.clone()));
+    poll(&mut watcher, &target, 0, 4);
+    let sup = Mutex::new(sup);
+    assert_eq!(moved_tick(&watcher, &sup, &ledger, &audit, 10_000).len(), 1);
+    std::fs::remove_file(&moved_file).unwrap();
+    for n in 4..9 {
+        poll(&mut watcher, &target, n, n + 1);
+        assert!(
+            moved_tick(&watcher, &sup, &ledger, &audit, n * 10_000).is_empty(),
+            "step {n}"
+        );
+        assert_eq!(moved_of(&sup.lock().unwrap(), &id), None, "step {n}");
+        assert_eq!(
+            ledger.get(id.as_str()).unwrap().moved_of_held(),
+            None,
+            "step {n}"
+        );
+    }
+    assert_eq!(audit_lines(&data), 1, "one audit line, never one per step");
+    sup.into_inner().unwrap().stop(&id).unwrap();
 }

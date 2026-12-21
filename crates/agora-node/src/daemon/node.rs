@@ -1146,11 +1146,13 @@ impl Node {
             Arc::clone(&approvals),
             Arc::clone(&events) as Arc<dyn crate::hook_ask::CardEvents>,
         ));
+        // t-12337: `session-switches.log`, written by the hooks' verified switches and by the loop's moved conversations.
+        let switch_audit = Arc::new(Mutex::new(()));
         // ADR-0118: a terminal agent's hooks report its state over its own socket; the supervisor judges each report.
         mesh.set_state_reports(Arc::new(HookReports {
             chat: Arc::clone(&chat),
             data_dir: cfg.data_dir.clone(),
-            switch_audit: Mutex::new(()),
+            switch_audit: Arc::clone(&switch_audit),
             supervisor: Arc::clone(&supervisor),
             events: Arc::clone(&events),
             // ADR-0175 decision 1: the run's mail, asked by its hooks (weak: the server holds this taker).
@@ -1485,6 +1487,10 @@ impl Node {
             // ADR-0200 layer 1: the agents' open permission questions, ended by what the agents do and by their cards' time.
             let hook_asks_tick = Arc::clone(&hook_asks);
             let ledger_tick = Arc::clone(&ledger);
+            let audit_tick = crate::moved_sessions::MoveAudit::new(
+                cfg.data_dir.clone(),
+                Arc::clone(&switch_audit),
+            );
             let spawned_tick = Arc::clone(&spawn_record);
             let held_tick = Arc::clone(&supervision_held);
             // ADR-0136: what the machine's figures need: the node's data folder and worktree folder (to mark their disks), and the
@@ -1637,6 +1643,14 @@ impl Node {
                             if let Some((session, from)) = &v.fork {
                                 ledger_tick.set_fork(v.id.as_str(), session, from, now_ms());
                             }
+                            // t-12337: the conversation its held one moved to (or none any more), for a later resume.
+                            ledger_tick.set_moved(
+                                v.id.as_str(),
+                                v.moved
+                                    .as_ref()
+                                    .map(|(moved, from)| (moved.as_str(), from.as_str())),
+                                now_ms(),
+                            );
                             // t-577: the level it was launched with (when this node launched it) and the one a launch would get now.
                             if run_known {
                                 ledger_tick.set_confinement_in(
@@ -1755,6 +1769,15 @@ impl Node {
                             reply_files.set(replies.clone());
                             reply_known = replies;
                         }
+                        // t-12337: conversations an agent's own tool moved in place (Claude Code's fork into a new file at a login
+                        // change), from what the reads above saw (`crate::moved_sessions`).
+                        crate::moved_sessions::moved_tick(
+                            &usage,
+                            &sup,
+                            &ledger_tick,
+                            &audit_tick,
+                            now_ms(),
+                        );
                         if !used.is_empty() {
                             ev.record_bodies(
                                 used.into_iter()
