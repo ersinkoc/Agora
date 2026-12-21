@@ -1195,7 +1195,10 @@ mod tests {
             (t.failures, t.until_ms, t.last_ms)
         };
         let before = snapshot(&g);
-        let after_lockout = FIRST_LOCKOUT_MS + 1;
+        // Just after the lock's own end (t-12292): the guard's time runs on the monotonic clock too, so on a busy machine the five
+        // failures are stamped a few real milliseconds past wall 0 and the lock ends that much after `FIRST_LOCKOUT_MS`.
+        let after_lockout = before.1 + 1;
+        assert!(after_lockout > FIRST_LOCKOUT_MS, "{before:?}");
         for _ in 0..3 {
             let undo = g
                 .attempt_undoable(&c, Scope::AddressOnly, after_lockout)

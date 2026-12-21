@@ -814,12 +814,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- **agora-hub `password::tests::a_valid_try_after_an_expired_lockout_changes_nothing` under load** (t-12214's gate, gmktec,
-  2026-12-21: failed once in a `password::` run, passed in the whole hub lib and on the red tree). The guard's time is the later of
-  the wall clock and its monotonic clock, so the five failures at wall 0 are stamped a few real milliseconds later on a busy machine,
-  and the lockout ends a few milliseconds after `FIRST_LOCKOUT_MS + 1`, where the test tries again. The fix: the test reads the lock's
-  own `until_ms` and tries just after it (not a retry).
-
 - `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
   (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
   reproduced yet: next time keep the client's log and loop D1 alone under load (`docs/design/testing.md`, the CI flake recipe).
