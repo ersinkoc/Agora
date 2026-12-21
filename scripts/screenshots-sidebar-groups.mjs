@@ -6,12 +6,15 @@
 // them), a third machine with no agent, one agent that needs you, one interrupted and one closed. Checks, for every frame, grouping,
 // scheme and width:
 //   1. Every group (and Other agents, Closed) is a titled block on the list's own surface, with no frame of its own: its first child
-//      holds the group's name, in a heavier weight, and a group with rows has a hairline under its title.
+//      holds the group's name, in a heavier weight. A group with rows has a hairline under its title only where the window is drawn with
+//      lines (Classic's flat layout, more contrast: `--edge`); in Nightfall it has none, as groups part by space and tone (ADR-0024
+//      Amendment D, decision 3; N3a, 0a900eeeb).
 //   2. Groups stand apart: at least 12 px between one group and the next, so they never run together.
 //   3. No row has a guide line on its start side; every agent row lies inside its group.
 //   4. The row in front reads on the list: its background differs from the list's.
 //   5. Nothing scrolls sideways.
 //   6. With more contrast asked for, every group has its 1 px frame back.
+//   A run at 288 px is drawn flat (`data-layout='flat'`, as Classic draws the window) for check 1's hairline.
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-sidebar-groups.mjs
@@ -106,8 +109,8 @@ let checks = 0;
 try {
   for (const frame of ['shell', 'old']) for (const scheme of ['dark', 'light']) {
     for (const by of ['machine', 'project', 'kind', 'state']) {
-      for (const [width, more] of [[220, false], [288, false], [390, false], [288, true]]) {
-        const label = `${engine} ${frame} ${scheme} by ${by} ${width} px${more ? ' more contrast' : ''}`;
+      for (const [width, more, flat] of [[220, false, false], [288, false, false], [390, false, false], [288, true, false], [288, false, true]]) {
+        const label = `${engine} ${frame} ${scheme} by ${by} ${width} px${more ? ' more contrast' : ''}${flat ? ' flat' : ''}`;
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: scheme, contrast: more ? 'more' : 'no-preference' });
         const page = await ctx.newPage();
         await page.addInitScript((s) => {
@@ -119,6 +122,8 @@ try {
         await page.goto(`${base}?w=${width}&by=${by}&frame=${frame}`);
         await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-agent-row]').length > 0);
         await page.evaluate(() => document.fonts.ready);
+        // Classic draws the window flat, with lines: the attribute the theme store sets for it.
+        if (flat) await page.evaluate(() => { document.documentElement.dataset.layout = 'flat'; });
         const m = await page.evaluate(() => {
           const nav = document.querySelector('nav');
           const cs = (el) => getComputedStyle(el);
@@ -158,7 +163,9 @@ try {
           if (more) check(c.isGroup && framed, `${label} "${c.label}": with more contrast the group has its 1 px frame (${c.border} ${c.borderColor})`);
           else check(c.isGroup && !framed && (clear(c.bg) || c.bg === m.sideBg), `${label} "${c.label}": a block on the list's surface with no frame (${c.border} ${c.borderColor}, ${c.bg} vs ${m.sideBg})`);
           check(c.headText.length > 0 && c.headWeight >= 600, `${label} "${c.label}": its title "${c.headText.slice(0, 30)}" in a heavier weight (${c.headWeight})`);
-          if (c.hasRows) check(c.line.startsWith('1px') && !clear(c.line.slice(4)), `${label} "${c.label}": a hairline under its title (${c.line})`);
+          // Lines where the window has them (flat, more contrast); none in Nightfall, where the group's title and rows part by space alone.
+          if (c.hasRows && (more || flat)) check(c.line.startsWith('1px') && !clear(c.line.slice(4)), `${label} "${c.label}": a hairline under its title (${c.line})`);
+          else if (c.hasRows) check(c.line.startsWith('0px') || clear(c.line.replace(/^\S+ /, '')), `${label} "${c.label}": no line under its title in Nightfall (${c.line})`);
         }
         // Groups that follow one another (a Pinned or Recent heading between two keeps its own room).
         for (let i = 1; i < m.cards.length; i++) {
@@ -190,7 +197,7 @@ try {
         await page.mouse.move(1200, 790);
         await page.waitForTimeout(250);
         const name = `sidebar-groups-${engine === 'webkit' ? 'webkit-' : ''}${frame === 'old' ? 'old-' : ''}${by}-${scheme}.png`;
-        if (shots && width === 288 && !more && (frame === 'shell' || by === 'project')) {
+        if (shots && width === 288 && !more && !flat && (frame === 'shell' || by === 'project')) {
           await page.evaluate(() => { document.querySelector('nav').scrollTop = 0; });
           await page.locator('#list').screenshot({ path: join(shots, name) });
         }
