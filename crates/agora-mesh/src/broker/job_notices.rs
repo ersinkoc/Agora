@@ -56,17 +56,28 @@ impl Mesh {
         if !self.agents.contains_key(agent) {
             return;
         }
-        if self.job_mail.bound.get(agent) == Some(&owner) {
-            return;
+        if self.job_mail.bound.get(agent) != Some(&owner) {
+            if self.job_mail.bound.contains_key(agent) {
+                self.forget_job_inbox(agent);
+            }
+            self.job_mail.bound.insert(agent.clone(), owner.clone());
         }
-        if self.job_mail.bound.contains_key(agent) {
-            self.forget_job_inbox(agent);
-        }
-        self.job_mail.bound.insert(agent.clone(), owner.clone());
+        // Filed all together or kept all: each one filed takes an id, so one that ran out half-way would be dropped.
+        let waiting = self
+            .job_mail
+            .pending
+            .iter()
+            .filter(|(who, _)| who == &owner)
+            .count();
+        let open = self.ids_open(u64::try_from(waiting).unwrap_or(u64::MAX));
         let mut held = Vec::new();
         self.job_mail.pending.retain(|(who, msg)| {
             if who == &owner {
-                held.push(msg.clone());
+                if open {
+                    held.push(msg.clone());
+                    return false;
+                }
+                return true;
             }
             who.agent != *agent
         });
@@ -110,6 +121,9 @@ impl Mesh {
     /// redacting the structured body. Network posts have no way to set this kind.
     pub fn job_done(&mut self, owner: AgentIdentity, body: String, now_ms: u64) {
         if body.len() > self.limits.max_body_bytes || !self.message_ids_open() {
+            return;
+        }
+        if matches!(self.job_mail.bound.get(&owner.agent), Some(who) if who != &owner) {
             return;
         }
         let Some(job) = job_id(&body) else { return };

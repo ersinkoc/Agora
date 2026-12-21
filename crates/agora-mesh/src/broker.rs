@@ -2704,6 +2704,7 @@ impl Mesh {
         {
             let mark = self.read_marks.get(recipient);
             let upto = mark.map_or(0, |m| m.upto);
+            let ceiling = self.handed_ceiling(recipient);
             let noticed = self.noticed.get(recipient);
             let floor = noticed.map_or(0, |n| n.floor);
             let ordinary = self
@@ -2725,6 +2726,7 @@ impl Mesh {
             let mut by_sender: BTreeMap<(String, AgentId), Seen> = BTreeMap::new();
             for (n, m, from_record) in ordinary.map(|(n, m)| (n, m, false)).chain(durable) {
                 if n <= upto
+                    || n > ceiling
                     || wake_ceiling.is_some_and(|last| n > last)
                     || mark.is_some_and(|k| k.also.contains(&n))
                     || !UNREAD_KINDS.contains(&m.kind)
@@ -4840,6 +4842,36 @@ mod tests {
             .unwrap()
             .iter()
             .all(|mail| mail.kind == "message"));
+    }
+
+    /// t-12214: a completion kept while its agent was away is not lost when the agent comes back while the node has no message ids
+    /// (it stays kept), and the same run's next bind, once ids are reserved again, files it.
+    #[test]
+    fn a_kept_completion_waits_out_closed_ids_and_reaches_the_same_run() {
+        let mut m = mesh();
+        let a = id("a");
+        m.unregister(&a, 1);
+        m.job_done(
+            job_owner(1),
+            serde_json::json!({"job_id":"0a".repeat(16)}).to_string(),
+            2,
+        );
+        m.hold_unreserved_ids();
+        m.register(agent("a", "p", "laptop"));
+        m.bind_job_inbox(job_owner(1));
+        assert!(
+            m.inbox(&a, None, 10).unwrap().is_empty(),
+            "no id to file it with"
+        );
+        let next = m.next_id();
+        m.reserve_ids(next, next + 100);
+        m.bind_job_inbox(job_owner(1));
+        let inbox = m.inbox(&a, None, 10).unwrap();
+        assert_eq!(
+            inbox.iter().filter(|i| i.kind == "job_done").count(),
+            1,
+            "{inbox:?}"
+        );
     }
 
     #[test]
@@ -8343,6 +8375,26 @@ mod tests {
         assert_eq!(bodies(&m, "a").len(), 2);
         m.release_durable(&id("a"), k);
         assert_eq!(bodies(&m, "a").last().unwrap(), "after the failed one");
+    }
+
+    /// t-12214: an item held back behind a durable item being written is neither handed nor counted (above), so its sender is not
+    /// told it waits unread either: the agent cannot see it yet. Once the hold ends, it waits as any other and its sender is told.
+    #[test]
+    fn an_item_held_back_behind_a_durable_write_is_not_overdue() {
+        let mut m = mesh();
+        let n = m.next_handoff_number(&id("remote/x"), 1).unwrap();
+        m.hold_durable(&id("a"), n, 1_000);
+        m.send_message(&id("b"), "a", "after it", &[], None, 5)
+            .unwrap();
+        let held = m.overdue(5 + UNREAD_NOTICE_AFTER_MS, false);
+        assert!(held.iter().all(|o| o.recipient != id("a")), "{held:?}");
+        m.release_durable(&id("a"), n);
+        let due = m.overdue(6 + UNREAD_NOTICE_AFTER_MS, false);
+        assert!(
+            due.iter()
+                .any(|o| o.recipient == id("a") && o.sender == id("b") && o.count == 1),
+            "{due:?}"
+        );
     }
 
     #[test]
