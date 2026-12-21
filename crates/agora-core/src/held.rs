@@ -85,6 +85,11 @@ impl FolderClocks {
         // Gone from the list (committed, reverted, covered): its clock starts over.
         self.seen
             .retain(|p, _| now.binary_search(&p.as_str()).is_ok());
+        // Every kept path is gone: the over-cap group went with them (a whole new set, t-11664), so it is not carried on. Its paths
+        // are only counted, so a group whose kept paths alone were committed starts its clock again too: it says less, never more.
+        if self.seen.is_empty() {
+            self.over = 0;
+        }
         // The over-cap group's one clock may be carried into a freed slot only while that group still exists. Once the
         // changed set fits under the cap, the group has ended: paths seen now start their own clocks, or a brand-new
         // path would be reported as held for hours it has not been changed.
@@ -458,6 +463,23 @@ mod tests {
         assert_eq!(c.held(T, T).held_paths as usize, MAX_PATHS + 5);
         c.look(T, fresh, none, 0);
         assert!(c.held(T, T).is_empty());
+    }
+
+    /// t-11664: a whole new over-cap set (every kept path gone, as many new ones as before and more) is not the old group going on:
+    /// its paths start their own clocks, and are not reported as held for time they were not changed.
+    #[test]
+    fn a_wholly_new_over_cap_set_starts_its_own_clock() {
+        let old: Vec<String> = (0..MAX_PATHS + 1).map(|i| format!("o{i:05}")).collect();
+        let new: Vec<String> = (0..MAX_PATHS + 1).map(|i| format!("n{i:05}")).collect();
+        let mut c = FolderClocks::new();
+        c.look(0, old.iter().map(String::as_str), none, 0);
+        c.look(1, new.iter().map(String::as_str), none, 0);
+        assert!(
+            c.held(T, T).is_empty(),
+            "first seen 1 ms after the old group"
+        );
+        assert_eq!(c.held(T + 1, T).held_paths as usize, MAX_PATHS + 1);
+        assert_eq!(c.held(T + 1, T).oldest_held_ms, 1);
     }
 
     #[test]
