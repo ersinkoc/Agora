@@ -911,6 +911,30 @@ fallback 7.813. Per engine, exactly as measured:
 With the fonts loaded before the terminals open, or when only another (window) font loads late, nothing is measured after the load in
 either engine, and Chromium's frames after it take 1.7 to 1.8 ms against main's 1.7 (blackview).
 
+### A character outside the filled set is measured once a page, not once a terminal (t-12085, 2026-12-21, gmktec)
+
+The terminals of a page that share a font took the 254 filled widths from the first one (t-12075), but each still measured every other
+character it met alone, with its own `offsetWidth` layout. `widthCache.ts` now keeps, per document and font key, the widths of those
+characters too (at most 512 a key; content longer than 16 units is left to xterm): the first terminal of the font that draws one
+measures it, the others take its width, and a refill measures them all with the 254 in one layout (a terminal measured again after xterm
+emptied its cache measures the characters its key's other terminals shared too, so the key keeps them). A width is kept only once the
+fonts have loaded and `document.fonts.check` says every face for that character is loaded, so a late face (a `unicode-range` one
+included) cannot leave a fallback width in the map.
+
+Measured on gmktec: six terminals each write 60 characters, 58 different and none of them among the 254 (accented, box-drawing and CJK);
+main, the refill-only change and this one interleaved, 9 runs each, medians:
+
+- **Chromium** (headless Chrome for Testing 159): 348 lone measures become 58, and the frames of the write take 19.4 ms in all against
+  main's 51.6. The longest frame takes 12.8 ms against main's 12.1, within the runs' spread (main 10.6 to 23.7). One
+  `document.fonts.check` costs about 5 µs; without it the longest frame is the same 12.8.
+- **WebKit** (Playwright 1.64's WebKit on gmktec): 348 become 58, the frames take 31 ms against main's 99, and the longest is 17 ms
+  against main's 18. The last two and a quarter minutes of these runs (of about four) shared the machine with an unrelated run at nice
+  10; the four variants ran interleaved within each of the 9 runs, so it fell on all of them alike, and these frame times are medians of
+  that window. The Chromium runs ended before it, and the measure counts are exact either way.
+- **A font loading late during the write**: nothing is shared while it loads (348 measures, as main), and the refill at its load
+  measures the 254 and the 58 in one layout per terminal (312 measures, against the refill-only change's 602). In both engines all six
+  terminals then hold the loaded font's width for `é` (the character the benchmark checks), where main keeps the fallback's.
+
 ### What the window's main thread does while other panes flood (t-10970, 2026-12-19, gmktec)
 
 The two misses of the Linux row above, traced: a release build of `deabf8ebe`, headless Chrome for Testing 159 on gmktec,

@@ -153,8 +153,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   other panes redraw). Upstream, a batch measure or one cache shared by a page's terminals (xterm's own FIXME in `WidthCache.ts`) would
   cover every character and let `widthCache.ts` go; propose it to xterm.js, and drop ours when an xterm release has it.
   Since t-12075 the terminals of a page that share a font take the widths the first one measured (a page-wide map keyed by the
-  font, sizes, weights, spacing and pixel ratio; nothing kept or copied while the fonts load). The page-wide map does not remove the
-  characters outside the 254, which each terminal still measures alone once; upstream's batch measure would.
+  font, sizes, weights, spacing and pixel ratio; nothing kept or copied while the fonts load). Since t-12085 the map is one per
+  document, and a character outside the 254 is measured alone once a document (by the first terminal of its font that draws it): the
+  others of that font take its width, and a refill measures it with the 254 in one layout. That first lone measure stays; upstream's batch
+  measure would remove it.
 - **Web bundle: two more cuts, both decided against for now** (t-7222, 2026-12-15, **decision**).
   The first cut (85b22fce6, `apps/web/pruneEncode.ts`) freed 17.8 kB of the embedded dist. Measured on 157c11783, the rest of the 40 kB
   goal needs two changes the maintainer rejected for now: (a) take the Gallery and Catalog pages (`#/gallery`, `#/catalog`;
