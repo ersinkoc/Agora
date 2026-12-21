@@ -251,6 +251,8 @@ output = "message.usage.output_tokens"
 # cache_read = "..."; cache_write = "..."   # prompt-side tokens counted into input
 # dedupe = "message.id"                 # a usage line whose id was seen before is skipped
 mode = "delta"                          # delta: each line adds; total: each line is the session's running total
+# session = "session_id"                # min_engine = 50: the session a line was written for, as the line records it (see Usage files)
+# copy = "forkedFrom"                   # min_engine = 50: a line with a value here is a copy of an earlier session's line: adds nothing
 
 [usage.model_map]
 # agent-reported model id → models.dev provider/model id (ADR-0021). The node reports the mapped id with the agent's usage (from the
@@ -672,11 +674,15 @@ its name holds the agent's own session id (at least 8 characters; Claude Code's 
 agent whose id is not known reads such files for the tool's plan windows only and counts no tokens; a file read that way stays so,
 also after the peer has gone, until the agent's id names it (then it is read from its start, unless this agent counted it before:
 nothing is counted twice). Two Codex agents in one folder get no id from
-`[session.file]`, so their tokens are not counted: a session is counted for nobody rather than for two. Not seen as peers: two kinds
+`[session.file]`, so their tokens are not counted: a session is counted for nobody rather than for two. A kind with `session`
+(`min_engine = 50`, t-12333) also has a file not named after the agent's id counted for it, when the newest line there that names a
+session (a copy names none) names the agent's id: Claude Code 2.1.352 moves a running conversation into a new file, named after a new
+id, and keeps the process's own id in every line's `session_id`. Only the lines that name the agent's id count from such a file, and
+with `copy` a line copied from an earlier session (Claude Code's `forkedFrom`) adds nothing in any file. Not seen as peers: two kinds
 whose different globs match the same files, or one folder spelled two ways. Limits:
 4 files per agent, 1 MiB read per second per agent, lines over 256 KiB skipped, files looked for every 5 seconds. A line that does not
 parse or lacks the numbers adds nothing. Usage is reported as `AgentUsageReported`. Shipped for `claude-code` (`delta`, de-duplicated by
-`message.id`) and `codex` (`total`).
+`message.id`, with `session` and `copy`) and `codex` (`total`).
 
 ## Last reply (`[reply]`, ADR-0150)
 

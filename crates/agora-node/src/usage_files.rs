@@ -9,11 +9,15 @@
 //! - an agent with such a peer counts the tokens of a file only when the file's name holds its own native session id (`<id>.jsonl` for
 //!   Claude Code, `rollout-…-<id>.jsonl` for Codex; ADR-0042 point 2). Without its id it reads such files for the tool's plan windows
 //!   only (ADR-0091: per tool, not per session) and counts no tokens: a session counted for nobody rather than for two.
+//! - t-12333: a kind whose lines record their session ([`UsageFile::session`]) also has a file not named after the agent's id counted
+//!   for it, when the newest line there that names a session names the agent's: Claude Code 2.1.352 moved running conversations into
+//!   new files and kept the process's own id on every line. Only the lines that name it count from such a file, and lines copied from
+//!   an earlier session ([`UsageFile::copy`]) count nowhere.
 //!
 //! Known limits: peers are agents with the same glob and the same folder as written (no file system lookup on the supervision
-//! thread), so two kinds whose different globs match the same files, or one folder spelled two ways, are not seen as peers; the id is
-//! found in the file's name, not read from its lines; an agent that ends in the same second a new peer starts can still take that
-//! peer's first file in its last read.
+//! thread), so two kinds whose different globs match the same files, or one folder spelled two ways, are not seen as peers; for a kind
+//! without `session` the id is found in the file's name, not read from its lines; an agent that ends in the same second a new peer
+//! starts can still take that peer's first file in its last read.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -130,6 +134,37 @@ struct FileState {
     caught_up: bool,
     /// The end of the file when it has no newline yet.
     partial: Vec<u8>,
+    /// t-12333: the agent's by what its newest line says ([`UsageFile::session`]), not by its name: a tool that moved its conversation
+    /// into a new file keeps its own id on every line. The session it was taken for; only the lines that name it count from it.
+    by_lines: Option<String>,
+}
+
+impl FileState {
+    fn new(
+        t: &Target,
+        tokens: bool,
+        ambiguous: bool,
+        counted: bool,
+        by_lines: Option<&str>,
+    ) -> Self {
+        let mut reader = FileReader::new(t.spec.clone()).with_quota(t.quota.clone());
+        if let Some(id) = by_lines {
+            reader = reader.only_session(id);
+        }
+        Self {
+            reader,
+            offset: 0,
+            owned: None,
+            pending: Vec::new(),
+            pending_quota: Vec::new(),
+            tokens,
+            ambiguous,
+            counted,
+            caught_up: false,
+            partial: Vec::new(),
+            by_lines: by_lines.map(str::to_string),
+        }
+    }
 }
 
 struct AgentUsage {
@@ -138,6 +173,8 @@ struct AgentUsage {
     next_read: Instant,
     files: BTreeMap<PathBuf, FileState>,
     ignored: HashSet<PathBuf>,
+    /// t-12333: files whose newest lines named no session yet, with the length they had then: looked at again once they grew.
+    unnamed: HashMap<PathBuf, u64>,
 }
 
 pub struct UsageWatcher {
@@ -349,6 +386,7 @@ impl UsageWatcher {
                 next_read: now,
                 files: BTreeMap::new(),
                 ignored: HashSet::new(),
+                unnamed: HashMap::new(),
             });
         let peered = has_peer(t, peers);
         let id = t.session.as_deref().filter(|s| s.len() >= MIN_SESSION_ID);
@@ -361,6 +399,7 @@ impl UsageWatcher {
         let counts = |path: &Path| !peered || id.is_some_and(|id| named(path, id));
         if now >= a.next_scan {
             a.next_scan = now + SCAN_EVERY;
+            let mut tails = 0;
             let glob = t.spec.glob.replacen("{home}", &home.to_string_lossy(), 1);
             for path in expand(Path::new(&glob)) {
                 if a.files.len() >= MAX_FILES {
@@ -372,30 +411,51 @@ impl UsageWatcher {
                 if self.owners.get(&path).is_some_and(|c| c.bars(&t.agent)) {
                     continue;
                 }
-                // With its id known, a peer's file is not even opened.
-                if peered && id.is_some() && !counts(&path) {
+                // With its id known, a peer's file is not even opened, unless its newest line says it is this agent's (t-12333).
+                let unnamed_own = id.filter(|_| peered && !counts(&path));
+                if unnamed_own.is_some() && t.spec.session.is_none() {
                     continue;
                 }
-                let fresh = std::fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .is_ok_and(|m| m + SLACK >= a.first_seen);
+                let meta = std::fs::metadata(&path).ok();
+                let fresh = meta
+                    .as_ref()
+                    .and_then(|m| m.modified().ok())
+                    .is_some_and(|m| m + SLACK >= a.first_seen);
+                if let Some(own) = unnamed_own {
+                    if !fresh {
+                        continue;
+                    }
+                    let len = meta.as_ref().map_or(0, std::fs::Metadata::len);
+                    // At most MAX_TAILS files' ends are read a scan; the others wait for the next one.
+                    if a.unnamed.get(&path) == Some(&len) || tails >= MAX_TAILS {
+                        continue;
+                    }
+                    tails += 1;
+                    match last_session(&path, &t.spec) {
+                        Some(named) if named == own => {
+                            a.unnamed.remove(&path);
+                            a.files
+                                .insert(path, FileState::new(t, true, true, false, Some(own)));
+                        }
+                        Some(_) => {
+                            a.unnamed.remove(&path);
+                            if a.ignored.len() < MAX_MATCHES {
+                                a.ignored.insert(path);
+                            }
+                        }
+                        None if a.unnamed.len() < MAX_FILES * 4
+                            || a.unnamed.contains_key(&path) =>
+                        {
+                            a.unnamed.insert(path, len);
+                        }
+                        None => {}
+                    }
+                    continue;
+                }
                 if fresh {
                     let tokens = counts(&path);
-                    a.files.insert(
-                        path,
-                        FileState {
-                            reader: FileReader::new(t.spec.clone()).with_quota(t.quota.clone()),
-                            offset: 0,
-                            owned: None,
-                            tokens,
-                            ambiguous: !tokens,
-                            counted: false,
-                            pending: Vec::new(),
-                            pending_quota: Vec::new(),
-                            caught_up: false,
-                            partial: Vec::new(),
-                        },
-                    );
+                    a.files
+                        .insert(path, FileState::new(t, tokens, !tokens, false, None));
                 }
             }
         }
@@ -409,9 +469,24 @@ impl UsageWatcher {
             let own_name = id.is_some_and(|id| named(path, id));
             if self.owners.get(path).is_some_and(|c| c.bars(&t.agent)) {
                 drop_files.push(path.clone());
-            } else if f.tokens && !counts(path) {
-                if id.is_some() {
+            } else if let Some(taken) = &f.by_lines {
+                // Its lines say whose it is (t-12333), and only the lines that name the session it was taken for count: an agent that
+                // runs under another id now (a resume) lets it go.
+                if id != Some(taken.as_str()) {
                     drop_files.push(path.clone());
+                }
+            } else if f.tokens && !counts(path) {
+                if let Some(own) = id {
+                    // t-12333: a file taken while the agent was alone whose newest line names its session (a conversation the tool
+                    // moved into a new file) stays its own when a peer comes, read on from where it is: nothing is counted twice.
+                    if t.spec.session.is_some()
+                        && last_session(path, &t.spec).as_deref() == Some(own)
+                    {
+                        f.by_lines = Some(own.to_string());
+                        f.reader.set_only_session(own);
+                    } else {
+                        drop_files.push(path.clone());
+                    }
                 } else {
                     f.tokens = false;
                     f.ambiguous = true;
@@ -427,18 +502,7 @@ impl UsageWatcher {
                 if f.counted {
                     f.tokens = true;
                 } else {
-                    *f = FileState {
-                        reader: FileReader::new(t.spec.clone()).with_quota(t.quota.clone()),
-                        offset: 0,
-                        owned: None,
-                        tokens: true,
-                        ambiguous: true,
-                        counted: false,
-                        pending: Vec::new(),
-                        pending_quota: Vec::new(),
-                        caught_up: false,
-                        partial: Vec::new(),
-                    };
+                    *f = FileState::new(t, true, true, false, None);
                 }
             } else if !f.tokens && !f.ambiguous && counts(path) {
                 f.tokens = true;
@@ -497,25 +561,15 @@ fn read_new(
     target: &Target,
     quota_out: &mut Vec<QuotaRaw>,
 ) -> Vec<Sample> {
-    let (worktree, spec) = (&target.worktree, &target.spec);
+    let worktree = &target.worktree;
     let Ok(mut file) = std::fs::File::open(path) else {
         return Vec::new();
     };
     let len = file.metadata().map_or(0, |m| m.len());
     if len < f.offset {
         // Truncated or replaced: start over.
-        *f = FileState {
-            reader: FileReader::new(spec.clone()).with_quota(target.quota.clone()),
-            offset: 0,
-            owned: None,
-            tokens: f.tokens,
-            ambiguous: f.ambiguous,
-            counted: f.counted,
-            pending: Vec::new(),
-            pending_quota: Vec::new(),
-            caught_up: false,
-            partial: Vec::new(),
-        };
+        let taken = f.by_lines.clone();
+        *f = FileState::new(target, f.tokens, f.ambiguous, f.counted, taken.as_deref());
     }
     let want = (len - f.offset).min(*budget);
     if want == 0 || file.seek(SeekFrom::Start(f.offset)).is_err() {
@@ -602,6 +656,32 @@ fn read_new(
     out
 }
 
+/// Bytes read from a file's end to find the session its newest line names (t-12333).
+const TAIL_BYTES: u64 = 512 * 1024;
+/// Files whose ends are read in one scan of one agent (t-12333): at most 2 MiB every [`SCAN_EVERY`].
+const MAX_TAILS: usize = 4;
+
+/// t-12333: the session the newest line of `path` that names one says it was written for ([`UsageFile::session`]; a copy of an
+/// earlier session's line says nothing). Reads at most [`TAIL_BYTES`] from the end; `None` when no whole line there names one.
+fn last_session(path: &Path, spec: &UsageFile) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let from = len.saturating_sub(TAIL_BYTES);
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut buf = Vec::new();
+    file.take(len - from).read_to_end(&mut buf).ok()?;
+    let mut lines: Vec<&[u8]> = buf.split(|b| *b == b'\n').collect();
+    // A read that did not start at the file's start begins inside a line.
+    if from > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    lines
+        .into_iter()
+        .rev()
+        .filter_map(|l| std::str::from_utf8(l).ok())
+        .find_map(|l| FileReader::session_of(spec, l))
+}
+
 /// When the file was last written, in milliseconds since the Unix epoch.
 fn file_time_ms(path: &Path) -> Option<u64> {
     let t = std::fs::metadata(path).ok()?.modified().ok()?;
@@ -631,6 +711,8 @@ mod tests {
             cache_write: None,
             dedupe: Some("id".into()),
             mode: UsageMode::Delta,
+            session: None,
+            copy: None,
         }
     }
 
@@ -937,6 +1019,164 @@ mod tests {
         .unwrap();
         let got = step(&mut w2, &t2, 1);
         assert_eq!(got.iter().map(|(_, s)| s.input).sum::<u64>(), 5, "{got:?}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// t-12333: a running tool moved its conversation into a new file (Claude Code 2.1.352 did at a login change): the new file's
+    /// name is a new id, its first lines are copies of the old file's, and its own lines keep the process's id. With a peer in the
+    /// folder, the agent counts that file's own lines (with the model they name), the copies count nowhere, and the peer counts none.
+    #[test]
+    fn a_conversation_moved_into_a_new_file_still_counts_for_its_agent_once() {
+        let d = tmp("moved");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let one = "11111111-aaaa-4bbb-8ccc-000000000001";
+        let two = "22222222-aaaa-4bbb-8ccc-000000000002";
+        let moved = "33333333-aaaa-4bbb-8ccc-000000000003";
+        let with = |agent: &str, id: &str| Target {
+            session: Some(id.to_string()),
+            spec: UsageFile {
+                session: Some("sid".into()),
+                copy: Some("fork".into()),
+                ..spec()
+            },
+            ..target(agent, &work)
+        };
+        let t = [with("a1", one), with("a2", two)];
+        let cwd = work.to_string_lossy().into_owned();
+        let row = |sid: &str, model: &str, id: &str, i: u64, copy: bool| {
+            let mut v = serde_json::json!({"type":"assistant","cwd":cwd,"model":model,"id":id,"in":i,"out":1,"sid":sid});
+            if copy {
+                v["fork"] = serde_json::json!({"sessionId": one, "messageUuid": id});
+            }
+            format!("{v}\n")
+        };
+        step(&mut w, &t, 0);
+        std::fs::write(
+            d.join(format!("logs/p/{one}.jsonl")),
+            row(one, "old", "m1", 10, false),
+        )
+        .unwrap();
+        std::fs::write(
+            d.join(format!("logs/p/{two}.jsonl")),
+            row(two, "peer", "p1", 5, false),
+        )
+        .unwrap();
+        let got = step(&mut w, &t, 1);
+        let of = |got: &[(AgentId, Sample)], a: &str| -> Vec<(String, u64)> {
+            got.iter()
+                .filter(|(x, _)| x.as_str() == a)
+                .map(|(_, s)| (s.model.clone(), s.input))
+                .collect()
+        };
+        assert_eq!(of(&got, "a1"), [("old".to_string(), 10)], "{got:?}");
+        assert_eq!(of(&got, "a2"), [("peer".to_string(), 5)], "{got:?}");
+        // The move: the old line copied, then the agent's own lines under its own id, after a model switch. A line that names another
+        // session does not count for it either.
+        let mut f = std::fs::File::create(d.join(format!("logs/p/{moved}.jsonl"))).unwrap();
+        write!(
+            f,
+            "{}{}{}",
+            row(one, "old", "m1", 10, true),
+            row(two, "peer", "x1", 99, false),
+            row(one, "new", "m2", 7, false)
+        )
+        .unwrap();
+        drop(f);
+        let mut all = Vec::new();
+        for n in 2..6 {
+            all.extend(step(&mut w, &t, n));
+        }
+        assert_eq!(
+            of(&all, "a1"),
+            [("new".to_string(), 7)],
+            "only its own new line, with the model it names: {all:?}"
+        );
+        assert!(
+            of(&all, "a2").is_empty(),
+            "the peer counts nothing of the moved file: {all:?}"
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// t-12333 (agent-249 M1): an agent alone counts its moved file as any file of its folder; when a peer comes, that file stays its
+    /// own (its newest line names its session) and is read on from where it is: the lines counted before are not counted again.
+    #[test]
+    fn a_moved_file_taken_while_alone_stays_its_own_when_a_peer_comes_and_counts_nothing_twice() {
+        let d = tmp("moved-alone");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let one = "11111111-aaaa-4bbb-8ccc-000000000001";
+        let two = "22222222-aaaa-4bbb-8ccc-000000000002";
+        let moved = "33333333-aaaa-4bbb-8ccc-000000000003";
+        let with = |agent: &str, id: &str| Target {
+            session: Some(id.to_string()),
+            spec: UsageFile {
+                session: Some("sid".into()),
+                copy: Some("fork".into()),
+                ..spec()
+            },
+            ..target(agent, &work)
+        };
+        let cwd = work.to_string_lossy().into_owned();
+        let row = |sid: &str, id: &str, i: u64, copy: bool| {
+            let mut v = serde_json::json!({"type":"assistant","cwd":cwd,"model":"m","id":id,"in":i,"out":0,"sid":sid});
+            if copy {
+                v["fork"] = serde_json::json!({"sessionId": one});
+            }
+            format!("{v}\n")
+        };
+        let path = d.join(format!("logs/p/{moved}.jsonl"));
+        let of = |got: &[(AgentId, Sample)], a: &str| -> u64 {
+            got.iter()
+                .filter(|(x, _)| x.as_str() == a)
+                .map(|(_, s)| s.input)
+                .sum()
+        };
+        step(&mut w, &[with("a1", one)], 0);
+        std::fs::write(
+            &path,
+            format!("{}{}", row(one, "m1", 10, true), row(one, "m2", 7, false)),
+        )
+        .unwrap();
+        let mut alone = Vec::new();
+        for n in 1..3 {
+            alone.extend(step(&mut w, &[with("a1", one)], n));
+        }
+        assert_eq!(
+            of(&alone, "a1"),
+            7,
+            "alone, its own line once and the copy never: {alone:?}"
+        );
+        // A peer comes; the moved file grows by one line of its own.
+        let t = [with("a1", one), with("a2", two)];
+        std::fs::write(
+            d.join(format!("logs/p/{two}.jsonl")),
+            row(two, "p1", 100, false),
+        )
+        .unwrap();
+        let mut both = step(&mut w, &t, 3);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(row(one, "m3", 5, false).as_bytes())
+            .unwrap();
+        for n in 4..8 {
+            both.extend(step(&mut w, &t, n));
+        }
+        assert_eq!(
+            of(&both, "a1"),
+            5,
+            "only the new line, not the ones counted while alone: {both:?}"
+        );
+        assert_eq!(
+            of(&both, "a2"),
+            100,
+            "the peer counts its own file only: {both:?}"
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 

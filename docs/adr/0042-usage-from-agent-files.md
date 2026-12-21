@@ -33,6 +33,13 @@ Both agents we ship already write what we need, in different shapes (checked on 
 6. Shipped manifests add `[usage]` for `claude-code` (`mode = "delta"`, de-duplicated by `message.id`) and `codex` (`mode = "total"`),
    each with a fixture file of real lines (scrubbed) and a test.
 
+Build note (t-12333, 2026-12-21): point 2 was first built by the file's name (`<id>.jsonl`) rather than a `session` path in its lines.
+On 2026-12-19 Claude Code 2.1.352 moved the running conversations of blackview's agents into new files, named after new ids, without
+restarting them; every line kept the process's own id in `session_id`. With a peer in the folder the node counted no file of theirs from
+then on, so their usage, cost and model stopped (the window kept showing the model before). Engine 50 builds point 2 as written:
+`[usage.file] session` names the line's own id, and a file whose newest line that names one names the agent's is the agent's (only the
+lines that name it count); `copy` names the mark of a line copied from an earlier session (`forkedFrom`), which adds nothing.
+
 ## Security
 - A usage file is untrusted data: numbers are bounded (saturating add), strings are not shown, paths are never taken from file content.
 - The glob is the manifest's, the hub cannot change a manifest on a node (L1 manifests live on the node), so a hub cannot make a node read

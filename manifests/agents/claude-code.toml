@@ -2,9 +2,9 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.21.1"
+version = "2026.12.21.2"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D).
-min_engine = 47
+min_engine = 50
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # t-3219: a text of more than 800 UTF-16 code units typed at once shows in the box as one `[Pasted text #N]` (no `+K lines` for a
@@ -227,6 +227,11 @@ cache_read = "message.usage.cache_read_input_tokens"
 cache_write = "message.usage.cache_creation_input_tokens"
 dedupe = "message.id"
 mode = "delta"
+# Engine 50 (ADR-0042 point 2, t-12333): Claude Code 2.1.352 moved running conversations into new files (a login change mid-run) and kept
+# the process's own id in every line's `session_id`; the copied lines carry `forkedFrom`. Such a file is still the agent's, and its copies
+# add nothing.
+session = "session_id"
+copy = "forkedFrom"
 
 # ADR-0150: the same file holds the conversation, one record per line with `userType = "external"` (its API copies, `api-request-blob`,
 # have none). The person's role also carries Claude Code's own notices: a background task's end (`origin.kind = "task-notification"`),

@@ -1,0 +1,1 @@
+- An agent's card shows the model it uses now, and its tokens and cost keep counting, after Claude Code moves the agent's running conversation into a new file while other agents work in the same folder (t-12333).

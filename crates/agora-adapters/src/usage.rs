@@ -414,6 +414,13 @@ fn text(v: &Value, path: &str) -> Option<String> {
     }
 }
 
+/// Whether a line is a copy of an earlier session's line ([`UsageFile::copy`]).
+fn is_copy(spec: &UsageFile, v: &Value) -> bool {
+    spec.copy
+        .as_deref()
+        .is_some_and(|p| at(v, p).is_some_and(|x| !x.is_null()))
+}
+
 /// Reads the lines of one usage file.
 pub struct FileReader {
     spec: UsageFile,
@@ -424,6 +431,9 @@ pub struct FileReader {
     held: Vec<QuotaRaw>,
     seen: HashSet<String>,
     order: VecDeque<String>,
+    /// t-12333: set for a file that is the agent's by what its lines say ([`UsageFile::session`]), not by its name: only the lines that
+    /// name this session count, and only they say the model.
+    only_session: Option<String>,
 }
 
 impl FileReader {
@@ -437,7 +447,33 @@ impl FileReader {
             held: Vec::new(),
             seen: HashSet::new(),
             order: VecDeque::new(),
+            only_session: None,
         }
+    }
+
+    /// t-12333: reads only the lines whose [`UsageFile::session`] value is `session` (a kind without that key reads none).
+    #[must_use]
+    pub fn only_session(mut self, session: &str) -> Self {
+        self.set_only_session(session);
+        self
+    }
+
+    /// t-12333: from the next line on, reads only the lines that name `session` (what was read so far stays read).
+    pub fn set_only_session(&mut self, session: &str) {
+        self.only_session = Some(session.to_string());
+    }
+
+    /// t-12333: the session a line names at [`UsageFile::session`], when it is not a copy ([`UsageFile::copy`]): what tells whose a
+    /// file is when its name does not. `None` for a line that does not parse, is too long, or names none.
+    pub fn session_of(spec: &UsageFile, line: &str) -> Option<String> {
+        if line.len() > MAX_LINE {
+            return None;
+        }
+        let v: Value = serde_json::from_str(line).ok()?;
+        if is_copy(spec, &v) {
+            return None;
+        }
+        text(&v, spec.session.as_deref()?)
     }
 
     /// ADR-0091: also reads the plan windows of selected lines, by the manifest's `[quota]`.
@@ -466,6 +502,17 @@ impl FileReader {
         let v: Value = serde_json::from_str(line).ok()?;
         if self.cwd.is_none() {
             self.cwd = text(&v, &self.spec.cwd);
+        }
+        // t-12333: a copy of an earlier session's line was counted where it was first written; a line of another session is not this
+        // agent's. Neither adds tokens, a model or a plan window.
+        if is_copy(&self.spec, &v) {
+            return None;
+        }
+        if let Some(own) = &self.only_session {
+            let named = self.spec.session.as_deref().and_then(|p| text(&v, p));
+            if named.as_deref() != Some(own.as_str()) {
+                return None;
+            }
         }
         if let Some(m) = text(&v, &self.spec.model) {
             self.model = m;
@@ -547,6 +594,8 @@ mod tests {
             cache_write: Some("message.usage.cache_creation_input_tokens".into()),
             dedupe: Some("message.id".into()),
             mode: UsageMode::Delta,
+            session: None,
+            copy: None,
         }
     }
 
@@ -566,6 +615,8 @@ mod tests {
             cache_write: None,
             dedupe: None,
             mode: UsageMode::Total,
+            session: None,
+            copy: None,
         }
     }
 
@@ -587,6 +638,54 @@ mod tests {
         assert_eq!(r.line(A), None, "the same message id again");
         let b = A.replace("\"m1\"", "\"m2\"");
         assert_eq!(r.line(&b).unwrap().output, 10);
+    }
+
+    /// t-12333: a line copied from an earlier session (Claude Code's `forkedFrom`) adds nothing and says no model; a file read for one
+    /// session counts only the lines that name it, and a line of another session says no model either.
+    #[test]
+    fn a_copied_line_and_another_sessions_line_add_nothing() {
+        let spec = UsageFile {
+            session: Some("session_id".into()),
+            copy: Some("forkedFrom".into()),
+            ..claude()
+        };
+        let own = A.replacen('{', r#"{"session_id":"s1","#, 1);
+        let copied = own
+            .replacen('{', r#"{"forkedFrom":{"sessionId":"s0"},"#, 1)
+            .replace("\"m-a\"", "\"m-old\"");
+        let other = own
+            .replace("\"s1\"", "\"s2\"")
+            .replace("\"m1\"", "\"m9\"")
+            .replace("\"m-a\"", "\"m-other\"");
+        // Any file: a copy adds nothing, wherever it is read.
+        let mut r = FileReader::new(spec.clone());
+        assert_eq!(r.line(&copied), None);
+        assert_eq!(
+            r.cwd(),
+            Some("/w"),
+            "a copy still says where the file belongs"
+        );
+        assert_eq!(r.line(&own).unwrap().model, "m-a");
+        // A file read for session s1: another session's line adds nothing and does not change the model.
+        let mut r = FileReader::new(spec.clone()).only_session("s1");
+        assert_eq!(r.line(&other), None);
+        let s = r.line(&own).unwrap();
+        assert_eq!((s.model.as_str(), s.input), ("m-a", 132));
+        // A line that names no session does not count for one.
+        assert_eq!(
+            FileReader::new(spec.clone()).only_session("s1").line(A),
+            None
+        );
+        // Which session a line names: none for a copy.
+        assert_eq!(FileReader::session_of(&spec, &own).as_deref(), Some("s1"));
+        assert_eq!(FileReader::session_of(&spec, &copied), None);
+        assert_eq!(
+            FileReader::session_of(&claude(), &own),
+            None,
+            "a kind without `session`"
+        );
+        // Negative control: a kind without `copy` counts a copied line, as before.
+        assert!(FileReader::new(claude()).line(&copied).is_some());
     }
 
     #[test]

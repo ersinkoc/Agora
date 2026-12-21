@@ -50,7 +50,9 @@ use serde::Deserialize;
 /// 48: `[process] end_own_scope` opts out of ending detached helpers on Linux (t-11976).
 /// 49: `[[hooks.event]] ask` and `[hooks] ask_max_s`, a permission prompt answered from the window through a waiting hook (ADR-0200
 /// layer 1, t-12291).
-pub const ENGINE_VERSION: u32 = 49;
+/// 50: `[usage.file] session` and `copy`, a session file a running tool moved its conversation into is still its own, and the lines
+/// it copied add nothing (ADR-0042 point 2, t-12333).
+pub const ENGINE_VERSION: u32 = 50;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -502,6 +504,16 @@ pub struct UsageFile {
     /// A usage line whose value at this path was seen before is skipped (Claude Code repeats a message on several lines).
     pub dedupe: Option<String>,
     pub mode: UsageMode,
+    /// Engine 50 (ADR-0042 point 2, t-12333): the session a line was written for, as the line itself records it. With a peer in
+    /// the folder, a file whose name does not hold the agent's own session id is still the agent's when its newest line names that id
+    /// here (Claude Code 2.1.352 moves a running conversation into a new file and keeps its own id on every line); only the lines that
+    /// name it count from such a file.
+    #[serde(default)]
+    pub session: Option<String>,
+    /// Engine 50 (t-12333): a line that has a value at this path is a copy of a line of an earlier session (Claude Code's
+    /// `forkedFrom`, written when it moves a conversation into a new file): it adds nothing, so what was counted once is not again.
+    #[serde(default)]
+    pub copy: Option<String>,
 }
 
 /// `[usage]`: other keys (`quota_profiles`) are accepted and not read yet.
@@ -2246,8 +2258,14 @@ impl Manifest {
                 .chain(u.cache_read.iter())
                 .chain(u.cache_write.iter())
                 .chain(u.dedupe.iter())
+                .chain(u.session.iter())
+                .chain(u.copy.iter())
                 .chain(u.select.iter().map(|s| &s.path))
                 .all(|p| !p.is_empty());
+            // Engine 50 (t-12333): an older node refuses the keys (`deny_unknown_fields`), so a manifest that uses them says so.
+            if (u.session.is_some() || u.copy.is_some()) && self.min_engine < 50 {
+                return Err(invalid("usage.file"));
+            }
             let glob_ok = self.file_glob_start_ok(&u.glob)
                 && !u.glob.split(['/', '\\']).any(|c| c == "..")
                 && !u.glob.contains('\0');
@@ -4863,6 +4881,30 @@ mod usage_tests {
             String::new()
         };
         format!("{head}{u}[quota]\n{tail}")
+    }
+
+    /// t-12333: `[usage.file] session` and `copy` need engine 50 (an older node refuses unknown keys) and a path.
+    #[test]
+    fn usage_session_and_copy_need_engine_50() {
+        let at = |engine: u32, extra: &str| {
+            Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\n[process]\nlaunch = [\"k\"]\n\
+                 [usage]\nsource = \"file\"\n[usage.file]\n{GOOD}{extra}"
+            ))
+        };
+        let both = "session = \"session_id\"\ncopy = \"forkedFrom\"\n";
+        let u = at(50, both).unwrap().usage.unwrap().file.unwrap();
+        assert_eq!(
+            (u.session.as_deref(), u.copy.as_deref()),
+            (Some("session_id"), Some("forkedFrom"))
+        );
+        assert!(at(49, both).is_err());
+        assert!(at(49, "session = \"s\"\n").is_err());
+        assert!(at(49, "copy = \"c\"\n").is_err());
+        assert!(at(50, "session = \"\"\n").is_err());
+        assert!(at(50, "copy = \"\"\n").is_err());
+        // Negative control: neither key, any engine.
+        assert!(at(1, "").is_ok());
     }
 
     /// ADR-0021: `[usage.model_map]` is read and bounded; an id it does not list is reported as given.
