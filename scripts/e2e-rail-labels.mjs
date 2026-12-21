@@ -34,7 +34,8 @@ try {
       const where = `${engine} ${scheme} ${lang}`;
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, reducedMotion: 'reduce' });
       await ctx.addInitScript((l) => {
-        try { localStorage.setItem('ui.language', l); localStorage.setItem('agora.shell', 'on'); localStorage.setItem('agora.attention.mode', 'off'); } catch { /* measured as it is */ }
+        // The names under the icons are a choice (ADR-0024 Amendment D move 1: the bar is icons only by default); this checks them shown.
+        try { localStorage.setItem('ui.language', l); localStorage.setItem('agora.shell', 'on'); localStorage.setItem('agora.attention.mode', 'off'); localStorage.setItem('agora.shell.bar', 'labels'); } catch { /* measured as it is */ }
       }, lang);
       const page = await ctx.newPage();
       await page.goto(`http://127.0.0.1:${port}/#/demo`);

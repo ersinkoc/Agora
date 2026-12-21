@@ -7,6 +7,7 @@ import { chooseLanguage, getLanguagePreference, type LanguagePreference } from '
 import { attentionPrefs, NOTIFY_MODES, REMIND_CHOICES, type NotifyMode, type RemindEvery } from '../net/attention';
 import { desktopNotifyPrefs } from '../net/desktopNotify';
 import { IDLE_CHOICES, idleMinutes, setIdleMinutes, type IdleMinutes } from '../net/idle';
+import { loadBarVariant, saveBarVariant } from '../shell/nav';
 import { soundPrefs } from '../net/sounds';
 import { setShowCommandNames } from '../keys/commandNames';
 import { LINE_HEIGHTS, SCROLLBACKS, setTerminalPrefs, terminalPrefs } from '../terminal/prefs';
@@ -38,6 +39,7 @@ interface Triggers { needsYou: boolean; finished: boolean }
 export const TRANSFERS: Readonly<Record<string, Transfer<unknown>>> = {
   'color-scheme': row<Mode>({ read: () => themeStore.state().mode, valid: oneOf<Mode>(['system', 'dark', 'light']), apply: (v) => { themeStore.setMode(v); return true; } }),
   language: row<LanguagePreference>({ read: getLanguagePreference, valid: oneOf<LanguagePreference>(['system', 'en', 'tr']), apply: (v) => { chooseLanguage(v); return true; } }),
+  'place-names': row<boolean>({ read: () => loadBarVariant() === 'labels', valid: bool, apply: (v) => { saveBarVariant(v ? 'labels' : 'icons'); return true; } }),
   // The browser's notifications need its permission, which only a press in Settings asks for: a file turns them on only where it was given.
   'background-notifications': row<NotifyMode>({
     read: () => attentionPrefs.notify(), valid: oneOf(NOTIFY_MODES),

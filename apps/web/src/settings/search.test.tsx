@@ -50,6 +50,11 @@ describe('Settings search', () => {
     expect(findSettings(settingsSearchEntries({ reach }), 'KAYDIRMA GEÇMİŞİ')[0]?.row).toBe('terminal-history');
   });
 
+  it('finds the places bar\'s names only in a window wide enough to draw the bar (the phone\'s frame has none)', () => {
+    expect(settingsSearchEntries({ reach }).some((entry) => entry.row === 'place-names')).toBe(true);
+    expect(settingsSearchEntries({ reach, phone: true }).some((entry) => entry.row === 'place-names')).toBe(false);
+    expect(settingsSearchEntries({ reach, phone: true }).some((entry) => entry.row === 'color-scheme')).toBe(true);
+  });
   it('keeps unavailable sections and remote destinations out of offline search', () => {
     const entries = settingsSearchEntries({ reach: { hub: false, agents: false, shared: false } });
     expect(entries.some((entry) => entry.place || ['audit', 'sign-in', 'devices', 'agents', 'shared'].includes(entry.section))).toBe(false);

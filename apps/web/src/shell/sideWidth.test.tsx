@@ -55,9 +55,10 @@ describe('the second area of the window shell', () => {
     expect(localStorage.getItem('agora.shell.side.width')).toBe('304');
     key('End');
     // jsdom's window is 1024 px: the right sidebar folds to its rail, and the panes' floor (t-4132) stops the area at
-    // 1024 - 76 (the bar) - 24 (Nightfall's canvas gaps, N2a) - 44 (the rail) - 480 = 400 px, before its own 45 % (461 px).
+    // 1024 - 52 (the bar, icons only by default) - 24 (Nightfall's canvas gaps, N2a) - 44 (the rail) - 480 = 424 px, before its own
+    // 45 % (461 px).
     expect(sideMax()).toBe(461);
-    expect(width()).toBe('400px');
+    expect(width()).toBe('424px');
     key('Home');
     expect(width()).toBe('220px');
     key('ArrowLeft');

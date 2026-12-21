@@ -53,7 +53,7 @@ function SettingsList({ host, go, base }: { host: SettingsHost; go: (hash: strin
   return (
     <PageFrame title={t('settings-title')} onBack={() => go('#/')} backLabel={phone ? t('phone-back-home') : undefined}>
       <div className="set-screens" data-settings-list="">
-        <FindSettings entries={settingsSearchEntries({ reach: host.reach })} onChoose={(entry) => go(`${base}/${settingsEntryPath(entry)}`)}>
+        <FindSettings entries={settingsSearchEntries({ reach: host.reach, phone })} onChoose={(entry) => go(`${base}/${settingsEntryPath(entry)}`)}>
           <nav className="set-screens__list" aria-label={t('shell-settings-sections')}>
             {shownGroups(host.reach).map((g) => (
               <div key={g.labelKey} role="group" aria-label={t(g.labelKey)} className="set-screens__group">

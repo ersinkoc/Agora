@@ -28,7 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
-  saveBarVariant('labels');
+  saveBarVariant('icons'); // the default since ADR-0024 Amendment D move 1
   localStorage.clear();
 });
 
@@ -41,6 +41,7 @@ const draw = (place: PlaceProps['nav']['place']) => act(() => root.render(<Shell
 
 describe('the second area’s head', () => {
   it('has no title beside the labelled icon bar, keeps its name and its fold button', () => {
+    saveBarVariant('labels'); // the names under the icons, a choice since ADR-0024 Amendment D move 1
     for (const place of ['home', 'agents', 'board', 'chat', 'usage', 'machines', 'settings'] as const) {
       draw(place);
       const side = host.querySelector('aside.shell-side');

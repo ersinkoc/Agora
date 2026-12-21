@@ -60,14 +60,16 @@ export function useHash(): [string, (h: string) => void] {
   return [hash, (h) => { window.location.hash = h; }];
 }
 
-/** The icon bar: a short label under each icon (76 px), or icons only (52 px) where the hover gives the name. */
+/** The icon bar: icons only (52 px) where the hover and the accessible name give the name, or a short label under each icon (76 px).
+ *  Icons only by default (ADR-0024 Amendment D move 1, the maintainer's "evet" of 2026-12-20); the labels are a choice in Settings →
+ *  Appearance, kept by a browser that stored it. */
 export type BarVariant = 'labels' | 'icons';
 const BAR_KEY = 'agora.shell.bar';
 const listeners = new Set<() => void>();
 let variant: BarVariant | undefined;
 export function loadBarVariant(kv: Pick<Storage, 'getItem'> | undefined = storage()): BarVariant {
   if (variant) return variant;
-  try { variant = kv?.getItem(BAR_KEY) === 'icons' ? 'icons' : 'labels'; } catch { variant = 'labels'; }
+  try { variant = kv?.getItem(BAR_KEY) === 'labels' ? 'labels' : 'icons'; } catch { variant = 'icons'; }
   return variant;
 }
 export function saveBarVariant(v: BarVariant, kv: Pick<Storage, 'setItem'> | undefined = storage()): void {
@@ -76,7 +78,7 @@ export function saveBarVariant(v: BarVariant, kv: Pick<Storage, 'setItem'> | und
   for (const l of listeners) l();
 }
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); };
-export const useBarVariant = (): BarVariant => useSyncExternalStore(subscribe, () => loadBarVariant(), () => 'labels');
+export const useBarVariant = (): BarVariant => useSyncExternalStore(subscribe, () => loadBarVariant(), () => 'icons');
 
 /** The second area's width (the maintainer, 2026-12-07): dragged on its inner edge, remembered in this browser. At most 560 px and 45 %
  *  of the window, at least 220 px; a double-click on the edge goes back to 288 px. */

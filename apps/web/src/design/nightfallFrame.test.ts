@@ -40,4 +40,13 @@ describe("Nightfall's frame", () => {
     expect(nightfall).not.toMatch(/border[a-z-]*:\s*[^;]*var\(--border/);
     expect(nightfall).not.toMatch(/backdrop-filter|filter:\s*blur/);
   });
+  it('draws the current place as the brand tile, its name and icon readable on both ends of the gradient (slice N2b)', () => {
+    expect(shell).toMatch(/:root:not\(\[data-layout='flat'\]\) \.shell-place\[aria-current\],\n:root:not\(\[data-layout='flat'\]\) \.shell-place__ghost \{[^}]*linear-gradient\(135deg, var\(--brand-from\), var\(--brand-to\)\); color: var\(--on-brand\);/);
+    for (const theme of BUILT_IN.filter((x) => x.id !== 'contrast')) {
+      const d = deriveColours(theme.tokens, theme.scheme, false);
+      for (const end of ['brand-from', 'brand-to'] as const) {
+        expect(contrast(d['on-brand'], d[end]), `${theme.id} on-brand on ${end}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
 });

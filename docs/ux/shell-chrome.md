@@ -76,8 +76,12 @@ Shots (t-4268, demo window): [More open at 1440, dark](screens/top-bar-more-1440
 
 ## Icon bar
 
-As built (t-3703): the places with a label under each icon (or icons only). Changes: one count pill everywhere (neutral, or the
-needs-you colour for Needs you), and a tooltip with the place's name on hover and focus in both variants.
+As built (t-3703): the places as icons, each with its name as its tooltip (hover and focus) and its accessible name. Icons only is the
+default from ADR-0024 Amendment D's move 1 (the maintainer's "evet", 2026-12-20; slice N2b): a short name under each icon is the choice
+"Show names under the place icons" in Settings → Appearance (`agora.shell.bar`; until then no control set it, so every window moves to
+icons only). One
+count pill everywhere (neutral, or the needs-you colour for Needs you). The current place is the brand's tile: the gradient with
+white on it (Amendment D decision 2); a window drawn flat keeps the accent tint.
 
 Above Settings, the **Health** ring sums up every machine's figures and shows Machine health in the second area without changing the
 main area ([main-window.md](main-window.md), #1280).

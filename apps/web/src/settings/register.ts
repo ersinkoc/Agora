@@ -16,6 +16,8 @@ interface SettingDefinition<Value, Source> {
   readonly keywords?: readonly string[];
   readonly advanced?: boolean;
   readonly usesHub?: boolean;
+  /** Only a window wide enough to draw the places bar has it: the phone's frame neither shows it nor finds it. */
+  readonly wide?: boolean;
   readonly default: Value;
   readonly defaultName: () => string;
   read: (source: Source) => Value;
@@ -89,6 +91,12 @@ export const SETTINGS = {
     id: 'language', section: 'appearance', labelKey: 'language-label',
     keywords: ['settings-search-language'],
     default: 'system', defaultName: word('language-system'),
+  }),
+  // ADR-0024 Amendment D move 1: the places bar is icons only by default; its names under the icons are this choice (nav.ts).
+  placeNames: control<boolean>({
+    id: 'place-names', section: 'appearance', labelKey: 'settings-place-names', descKey: 'settings-place-names-hint',
+    keywords: ['settings-search-place-names'], wide: true,
+    default: false, defaultName: onOff(false),
   }),
   themeSync: setting<boolean, ThemeSync>({
     id: 'theme-sync', section: 'appearance', labelKey: 'theme-sync-label', usesHub: true,

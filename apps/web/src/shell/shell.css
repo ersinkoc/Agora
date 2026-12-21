@@ -653,3 +653,12 @@ span.machine-jobs__agent { cursor: default; }
    the frame's lines; a flat window keeps the ring. */
 :root:not([data-layout='flat']) .shell-main .pane-views:not([data-sliding]) .pane-head__btn[aria-pressed='true'],
 :root:not([data-layout='flat']) .pane-views__ghost { background: var(--surface-2); box-shadow: none; }
+
+/* The current place is the brand's tile (ADR-0024 Amendment D decision 2, slice N2b): the gradient, with the brand's ink on it, and the
+   selection slide's ghost the same; a flat window keeps the accent tint above. Its count keeps its own pill. */
+:root:not([data-layout='flat']) .shell-place[aria-current],
+:root:not([data-layout='flat']) .shell-place__ghost {
+  border-radius: var(--radius-m); background: linear-gradient(135deg, var(--brand-from), var(--brand-to)); color: var(--on-brand);
+  box-shadow: 0 6px 16px -6px color-mix(in oklab, var(--brand-to) 70%, transparent);
+}
+:root:not([data-layout='flat']) .shell-bar[data-sliding] > .shell-place[aria-current] { background: transparent; box-shadow: none; color: var(--text-muted); }

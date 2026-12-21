@@ -40,6 +40,7 @@
     {"id": "machines.map", "steps": [{"hash": "#/machines/map"}], "expect": "main[data-place=\"machines\"]"},
     {"id": "machine.clean-up.folders", "steps": [{"hash": "#/machines"}, {"click": "main .machine-health-row"}, {"click": ".kit-tabs [data-tab=\"updates\"]"}, {"click": ".machine-card__actions button:has-text(\"Clean up workspaces\")"}], "expect": "[data-workspace-folders]"},
     {"id": "settings.appearance", "steps": [{"hash": "#/settings/appearance"}], "expect": "[data-settings-section=\"appearance\"]"},
+    {"id": "settings.place-names", "steps": [{"hash": "#/settings/appearance"}], "expect": "[data-setting-row=\"place-names\"]"},
     {"id": "settings.theme-editor.layout", "steps": [{"hash": "#/settings/appearance/editor"}], "expect": "[role=\"radiogroup\"][aria-label=\"Window layout\"]"},
     {"id": "settings.theme-editor.glow", "steps": [{"hash": "#/settings/appearance/editor"}], "expect": "[role=\"radiogroup\"][aria-label=\"Glow at the top\"]"},
     {"id": "settings.notifications", "steps": [{"hash": "#/settings/notifications"}], "expect": "[data-settings-section=\"notifications\"]"},

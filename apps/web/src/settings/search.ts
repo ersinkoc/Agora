@@ -6,6 +6,8 @@ import { SETTINGS_REGISTER } from './register';
 
 interface SearchScope {
   reach: SettingsReach;
+  /** The phone's frame: rows only a wide window has (`wide`) are not found there. */
+  phone?: boolean;
 }
 
 export interface SettingsSearchEntry {
@@ -28,7 +30,7 @@ const SECTION_DESCRIPTIONS: Partial<Record<SettingsSection, string>> = {
   about: 'shell-settings-about-line',
   advanced: 'shell-settings-advanced-line',
 };
-export function settingsSearchEntries({ reach }: SearchScope): SettingsSearchEntry[] {
+export function settingsSearchEntries({ reach, phone = false }: SearchScope): SettingsSearchEntry[] {
   const entries: SettingsSearchEntry[] = SETTINGS_REGISTER.sections.flatMap((section) => {
     if (!shownSection(section.id, reach)) return [];
     const anchor = section.id;
@@ -36,7 +38,7 @@ export function settingsSearchEntries({ reach }: SearchScope): SettingsSearchEnt
     const description = SECTION_DESCRIPTIONS[section.id];
     const words = description ? `${sectionLabel} ${t(description)}` : sectionLabel;
     const entry: SettingsSearchEntry = { section: section.id, sectionLabel, anchor, label: sectionLabel, words, icon: section.icon };
-    const rows = SETTINGS_REGISTER.rows.filter((row) => row.section === section.id);
+    const rows = SETTINGS_REGISTER.rows.filter((row) => row.section === section.id && !(phone && 'wide' in row && row.wide));
     return [entry, ...rows.map((row) => {
       const label = t(row.labelKey);
       return {

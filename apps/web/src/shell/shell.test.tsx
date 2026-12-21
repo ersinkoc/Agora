@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage, t } from '../i18n';
 import { demoAgents, demoApprovals, demoBoards, demoMachines } from '../fixtures';
@@ -54,8 +54,19 @@ describe('where the shell is', () => {
     expect(loadPlace(store)).toBe('home');
     expect(parsePlace('machines')).toBe('machines');
   });
-  it('draws the icon bar with labels unless icons only was chosen', () => {
+  it('draws the icon bar icons only unless the names were chosen (ADR-0024 Amendment D move 1)', async () => {
     expect(['labels', 'icons']).toContain(loadBarVariant(kv()));
+    // A fresh module each time: the variant is read once per visit.
+    const fresh = async (stored: string | null) => {
+      vi.resetModules();
+      const nav = await import('./nav');
+      const store = kv(); if (stored !== null) store.setItem('agora.shell.bar', stored);
+      return nav.loadBarVariant(store);
+    };
+    expect(await fresh(null)).toBe('icons');
+    expect(await fresh('icons')).toBe('icons');
+    expect(await fresh('labels')).toBe('labels'); // a browser that chose the names keeps them
+    expect(await fresh('junk')).toBe('icons');
   });
 });
 

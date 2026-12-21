@@ -26,7 +26,7 @@ and a copied link open the place, item and tab named by the address. Older links
 `#/needs`, `#/approvals/<request>` and `#/device` still work and take their new form. The phone keeps its own addresses. Widening a phone
 into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav.ts`).
 
-- **Icon bar** (left, 76 px with labels, or icons only): Home, Agents, Projects (Changes is its tab since S4), Team chat,
+- **Icon bar** (left, icons only, 52 px, by default; 76 px with the names under them, Settings → Appearance): Home, Agents, Projects (Changes is its tab since S4), Team chat,
   Usage, Machines, Map, and Settings at the foot. Each has its count as a badge (Home has Needs you's, in the needs-you colour, with one pulse
   for a new request; Usage a "!" for a plan at 80 % or more; Team chat and the status bar's unread count a post that reached several agents
   once, ADR-0147 Amendment B, while an agent on an older machine adds its whole count). Clicking the current place again, or Ctrl B,
