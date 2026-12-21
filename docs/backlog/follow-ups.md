@@ -661,6 +661,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   launch level for it, so `flow_check_confinement` refuses its checks. Its jobs now take that level from the session ledger (the entry's
   `confinement` for the same run, `Supervisor::job_check_confinement`); flow checks could do the same, but decision 4 lists a taken-up run
   as refused on purpose, so enabling them is an ADR change for the maintainer.
+- **The window's device-key store opens IndexedDB for every request and does not close it** (t-12214, from the unowned fixes found in
+  blackview's shared folder, 2026-12-21). `indexedDbStore` (apps/web/src/net/approval.ts) opens the `keys` database per `load` or
+  `save` and never closes it (left to the garbage collector); a later version upgrade can then wait on them (`blocked`). The fix found
+  closed the connection once the request ends, but nothing in jsdom (no IndexedDB) can show the leak or the fix, so it was not landed
+  unproven: it needs a browser test (two loads, then a version change that must not be blocked) before it goes in.
+- **A lease key does not fold the capital sharp s with `ß` and `SS`** (t-12214, agent-249's read of the unowned lease change). On APFS
+  `Straße`, `STRASSE` and `STRAẞE` are one file (docs/reviews/2026-12-15-apfs-filename-aliases.md), and `lease::fold_path` gives the
+  first two one key (`strasse`), but `ẞ` (U+1E9E) is its own uppercase and lowercases to `ß`, so `STRAẞE.rs` keys as `straße.rs`.
+  A gap in the merging direction: two agents can lease one file on APFS. The fold needs a step that maps `ß` to `ss` after the
+  lowercase, with a test that `straße.rs`, `STRASSE.rs` and `STRAẞE.rs` all conflict; the change found in blackview's folder went
+  the other way (kept `ß` apart) and was not landed.
 
 ## Windows (**win**)
 
@@ -788,6 +799,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   against the current queue, including the cost to page loads.
 
 ## Flaky tests (fix with a proof)
+
+- **agora-hub `password::tests::a_valid_try_after_an_expired_lockout_changes_nothing` under load** (t-12214's gate, gmktec,
+  2026-12-21: failed once in a `password::` run, passed in the whole hub lib and on the red tree). The guard's time is the later of
+  the wall clock and its monotonic clock, so the five failures at wall 0 are stamped a few real milliseconds later on a busy machine,
+  and the lockout ends a few milliseconds after `FIRST_LOCKOUT_MS + 1`, where the test tries again. The fix: the test reads the lock's
+  own `until_ms` and tries just after it (not a retry).
 
 - `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
   (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
