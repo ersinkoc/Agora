@@ -161,5 +161,11 @@ for a development run):
   unpacked from the installer without running it (as in the 2026-11-21 review) may show nothing. Not tried yet.
 
 Not done yet: signed installers and per-platform signing (needs
-the maintainer's Apple and Windows accounts; unsigned builds are published as such), a real icon (the name and logo are open question Q1).
+the maintainer's Apple and Windows accounts; unsigned builds are published as such).
 The product name appears in `src-tauri/tauri.conf.json` (`productName`, window title) and `ui/index.html`; renaming is a change to those.
+
+## Desktop icons
+
+After changing `apps/web/public/icon.svg`, run `scripts/desktop-icons.sh` from the repository root with Node.js and npm installed.
+It uses the Tauri CLI to render the Linux PNGs, Windows ICO and macOS ICNS in `apps/desktop/src-tauri/icons/`.
+Commit the generated files with the SVG. Building the app uses the checked-in icons and needs no icon generator.
