@@ -1,14 +1,17 @@
 // Browser check for t-6312: a project's 3D Office across several machines keeps moving while its agents work (not only the courtyard
-// cat). Sets up 1 project across 3 machines with agents in working, needs-you, finished, and idle states, selects the project in the
-// Office filter, and measures the canvas alone (the DOM tags over it hidden) in 8 pairs of frames 0.5 s apart: the changed pixels
-// must add up past MOVING and spread over at least SPREAD cells of a 4 × 4 grid. t-12195: one pair 2.5 s apart, tags included, read
-// 12–107 on main against a bar of 80, as the tags' pulse and the floor's light lines met it in step or not; with every agent idle the
-// office goes still (t-6313 step 5) and the 8 pairs add up to about 80 in 1 cell; with working agents 358–644 in 4–5 cells
-// (Chromium headless on blackview and gmktec, and 361 at the least beside 16 busy CPU loops), so MOVING is 200: 2.5 times the still
-// office, under the least moving one seen. What it guards is that the view changes while agents work; it does not single out the
-// quiet mode's frame loop, as the canvas is drawn again on every fleet update too (with `stirring` forced false it stays green).
-// The robots' limbs at campus distance are proven by avatar.test.ts ("provides limb pose animation when detail is false"): at this
-// size they are a few pixels, below what the floor's own light changes.
+// cat). Sets up 1 project across 3 machines, selects it in the Office filter and measures the canvas alone (the DOM tags over it
+// hidden) in pairs of frames 0.5 s apart, twice in one run (t-12429):
+//   1. every agent idle: the office goes still once its cat sleeps (t-6313 step 5), 4 pairs in a row with at most 2 changed
+//      pixels each (software rendering leaves 1 or 2 now and then);
+//   2. then two agents work and one needs the person, waited for in the page: the changed pixels of at most 8 pairs must add up
+//      to MOVING; it stops at the pair that gets there, as a slow runner may need 20 s for one.
+//      The first 4 pairs after the change are left out: a change of state is drawn once even if nothing moves afterwards.
+// Before, it only measured the second part, and asked for a spread over 3 cells of a 4 × 4 grid. Nearly all that moves there is one
+// thing, the needs-you light around one building, and it lies on a corner of that grid: about 15 of its pixels reached the third cell,
+// and CI's run 50888369259 had none there. A working agent alone changes at most a few pixels at this size; its limbs are proven by
+// avatar.test.ts ("provides limb pose animation when detail is false").
+// What it guards is that the view changes while agents work. It does not single out the quiet mode's frame loop, as the canvas is
+// drawn again on every fleet update too. E2E_RED=1 gives the agents no work: the run must fail.
 //
 //   PW_DIR=<dir with node_modules/playwright-core> AGORA_TEST_BINARY=<agora> node scripts/e2e-office-project-walk.mjs [outdir]
 import { dirname, join } from 'node:path';
@@ -52,13 +55,6 @@ try {
   const renderWork = start(render.run, 'claude-code');
   start(render.run, 'codex'); // idle
 
-  await sleep(2000);
-  say(run, laptopWork, 'hold:Running the test suite');
-  say(studio.run, studioNeed, 'ask');
-  say(studio.run, studioDone, 'done');
-  say(render.run, renderWork, 'hold:Building release artifacts');
-  await sleep(2500);
-
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(`${origin}/#/`);
   await openOffice(page);
@@ -78,7 +74,7 @@ try {
   const box = await canvas.boundingBox();
   if (!box || box.width < 200 || box.height < 200) throw new Error('canvas missing or too small');
 
-  // Changed pixels (every second one each way) between two frames, and the cells of a 4 × 4 grid they fall in.
+  // Changed pixels (every second one each way) between two frames.
   const compare = (b64a, b64b) => page.evaluate(async ([pa, pb]) => {
     const load = (src) => new Promise((resolve, reject) => {
       const img = new Image();
@@ -94,38 +90,54 @@ try {
     const xb = cb.getContext('2d'); xb.drawImage(ib, 0, 0);
     const da = xa.getImageData(0, 0, w, h).data;
     const db = xb.getImageData(0, 0, w, h).data;
-    const regions = [];
     let changed = 0;
     for (let y = 0; y < h; y += 2) {
       for (let x = 0; x < w; x += 2) {
         const i = (y * w + x) * 4;
-        if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) > 24) {
-          changed++;
-          regions.push(`${Math.floor((x * 4) / w)}:${Math.floor((y * 4) / h)}`);
-        }
+        if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) > 24) changed++;
       }
     }
-    return { changed, regions: [...new Set(regions)] };
+    return changed;
   }, [b64a, b64b]);
 
-  const PAIRS = 8, GAP_MS = 500, MOVING = 200, SPREAD = 3;
-  let changed = 0;
-  const cells = new Set();
-  const pairs = [];
-  for (let k = 0; k < PAIRS; k++) {
+  const PAIRS = 8, GAP_MS = 500, MOVING = 100, STILL_PAIRS = 4, STILL_PX = 2, STILL_WITHIN_MS = 240000, SETTLE_PAIRS = 4;
+  const times = [];
+  const pair = async () => {
+    const from = Date.now();
     const a = await canvas.screenshot();
     await page.waitForTimeout(GAP_MS);
     const b = await canvas.screenshot();
-    const d = await compare(a.toString('base64'), b.toString('base64'));
-    changed += d.changed;
-    d.regions.forEach((r) => cells.add(r));
-    pairs.push(d.changed);
-  }
+    const n = await compare(a.toString('base64'), b.toString('base64'));
+    times.push(Date.now() - from);
+    return n;
+  };
 
-  console.log(`multi-machine project walk: ${buildings} buildings, ${changed} sampled pixels changed in ${PAIRS} pairs (${pairs.join(' ')}) across ${cells.size} grid cells`);
-  if (changed < MOVING || cells.size < SPREAD) {
-    throw new Error(`insufficient animation in multi-machine project view: changed=${changed} (at least ${MOVING}), cells=${[...cells].join(',')} (at least ${SPREAD})`);
+  // 1. No agent works: the office goes still once its cat sleeps.
+  const opened = Date.now();
+  const before = [];
+  while (before.length < STILL_PAIRS || before.slice(-STILL_PAIRS).some((n) => n > STILL_PX)) {
+    if (Date.now() - opened > STILL_WITHIN_MS) throw new Error(`the office with idle agents did not go still in ${STILL_WITHIN_MS / 1000} s: ${before.join(' ')}`);
+    before.push(await pair());
   }
+  console.log(`idle agents: still after ${Math.round((Date.now() - opened) / 1000)} s (${before.join(' ')})`);
+
+  // 2. The agents get their work, and the window shows it. E2E_RED=1 gives them none, which must fail.
+  if (!process.env.E2E_RED) {
+    say(run, laptopWork, 'hold:Running the test suite');
+    say(studio.run, studioNeed, 'ask');
+    say(studio.run, studioDone, 'done');
+    say(render.run, renderWork, 'hold:Building release artifacts');
+    await page.waitForFunction(() => document.querySelector('.office-campus-summary')?.textContent.includes('2 working')
+      && document.querySelector('.office-dot[data-state="needs-you"]'), null, { timeout: 30000 });
+  }
+  // The change of state itself is drawn once (a building's light, an agent's way to its desk) and does not count: what follows does.
+  const settling = [];
+  for (let k = 0; k < SETTLE_PAIRS; k++) settling.push(await pair());
+  const pairs = [];
+  let changed = 0;
+  while (pairs.length < PAIRS && changed < MOVING) { pairs.push(await pair()); changed += pairs[pairs.length - 1]; }
+  console.log(`multi-machine project walk: ${buildings} buildings, ${changed} sampled pixels changed in ${pairs.length} pairs (${pairs.join(' ')}), after ${settling.join(' ')} while the states changed; ${(times.reduce((sum, n) => sum + n, 0) / times.length / 1000).toFixed(1)} s a pair, ${Math.round((Date.now() - opened) / 1000)} s in all`);
+  if (changed < MOVING) throw new Error(`the view stays still while agents work: changed=${changed} (at least ${MOVING})`);
   await page.addStyleTag({ content: '.office-labels { visibility: visible !important; }' });
 
   if (out) {
