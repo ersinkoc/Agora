@@ -922,15 +922,28 @@ fn js_string(text: &str) -> Option<String> {
                 '0' => out.push('\0'),
                 'x' => {
                     let hex: String = chars.by_ref().take(2).collect();
+                    if hex.len() != 2 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return None;
+                    }
                     out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
                 }
                 'u' => {
-                    let hex: String = if chars.clone().next() == Some('{') {
+                    let braced = chars.clone().next() == Some('{');
+                    let hex: String = if braced {
                         chars.next();
                         chars.by_ref().take_while(|&c| c != '}').collect()
                     } else {
                         chars.by_ref().take(4).collect()
                     };
+                    // Exactly four hex digits without braces, as JavaScript reads `\uXXXX`; one or more inside them.
+                    let digits = if braced {
+                        !hex.is_empty()
+                    } else {
+                        hex.len() == 4
+                    };
+                    if !digits || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return None;
+                    }
                     out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
                 }
                 '\n' => {}
@@ -1886,5 +1899,15 @@ mod tests {
             r#"{{"type":"assistant","userType":"external","message":{{"role":"assistant","content":[{parts}]}}}}"#
         );
         assert_eq!(read(&line).len(), MAX_PIECES);
+    }
+
+    #[test]
+    fn js_string_rejects_signed_hex_escapes_f517139() {
+        assert_eq!(js_string("\"\\u{41}\""), Some("A".to_string()));
+        assert_eq!(js_string("\"\\u{zz}\""), None);
+        assert_eq!(js_string("\"\\u41\""), None, "fewer than four digits");
+        let c1 = js_string("\"\\u{+41}\"");
+        let c2 = js_string("\"\\x+1\"");
+        assert!(c1.is_none() && c2.is_none(), "signed hex escape accepted");
     }
 }

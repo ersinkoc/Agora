@@ -138,14 +138,22 @@ pub(super) fn stderr_tail_at(raw: &[u8], home: Option<&str>) -> (String, Vec<usi
                 };
                 match kind {
                     Some('[') => {
-                        for c in chars.by_ref() {
+                        while let Some(&c) = chars.peek() {
+                            if matches!(c, '\n' | '\r' | '\u{1b}') {
+                                break;
+                            }
+                            chars.next();
                             if ('@'..='~').contains(&c) {
                                 break;
                             }
                         }
                     }
                     Some(']' | 'P' | '_' | '^') => {
-                        while let Some(c) = chars.next() {
+                        while let Some(&c) = chars.peek() {
+                            if matches!(c, '\n' | '\r') {
+                                break;
+                            }
+                            chars.next();
                             if c == '\u{7}' || c == '\u{9c}' {
                                 break;
                             }
@@ -427,5 +435,29 @@ pub(super) fn wait_briefly(child: &mut Child) -> Option<i32> {
                 return None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stderr_tail_keeps_lines_after_unterminated_escapes_f517136() {
+        assert_eq!(
+            stderr_tail(b"\x1b]0;ok\x07\nERROR: boom", None),
+            "ERROR: boom"
+        );
+        assert_eq!(
+            stderr_tail(b"\x1b[31;1m\nFATAL: disk full", None),
+            "FATAL: disk full"
+        );
+        let osc = stderr_tail(b"\x1b]0;unclosed\nERROR: boom", None);
+        let csi = stderr_tail(b"\x1b[31;1\nFATAL: disk full", None);
+        assert_eq!(osc, "ERROR: boom", "unterminated OSC swallowed line");
+        assert_eq!(csi, "FATAL: disk full", "unterminated CSI swallowed line");
+        // A carriage return ends an unterminated OSC too, and an escape inside a CSI starts the next sequence.
+        assert_eq!(stderr_tail(b"\x1b]0;t\rERROR", None), "ERROR");
+        assert_eq!(stderr_tail(b"\x1b[1\x1b[31mERROR", None), "ERROR");
     }
 }
