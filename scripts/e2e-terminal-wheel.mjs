@@ -10,7 +10,9 @@
 //   W5  the same on a program on another machine (a second node joined to the hub, as a VPS is; t-12031): with the window open, after a
 //       reload, after that node's clean restart (its terminal holder keeps the program and hands the screen and modes over, ADR-0183),
 //       a second clean restart, 1.2 MiB of output and a clean restart (beyond the handover's 1 MiB replay), the node killed and its
-//       supervisor starting it again (the holder keeps the program and hands over nothing), and a clean restart after that;
+//       supervisor starting it again (the holder keeps the program and hands over nothing), and a clean restart after that; and
+//       after each of those, what the program prints next shows in the window (t-12083: a clean restart told the window the program
+//       had ended, and it kept its last screen with nothing new);
 //   and no event ever sends more reports or arrows than the terminal has rows.
 //
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run build)
@@ -93,6 +95,8 @@ try {
         const bytes = Buffer.from((await mark('Z', at)).before, 'hex').toString('latin1');
         return { bytes, px: (await page.evaluate(() => window.__wheel)).reduce((s, d) => s + Math.abs(d), 0) };
       },
+      // A line the program writes to its terminal (`\\e` is an escape), as a driver changes its screen.
+      say: (line) => appendFileSync(ctl, `${line}\n`),
       quit: async () => { appendFileSync(ctl, 'quit\n'); await until('the probe to exit', () => lines().some((l) => l.event === 'exit')); },
       // The program prints `kib` KiB of plain rows (a TUI's long run of output after it set its modes once).
       flood: async (kib) => {
@@ -243,6 +247,7 @@ try {
       return (await p.measure(async () => { await page.mouse.move(at.x, at.y); await sleep(300); await page.mouse.wheel(0, -100); })).bytes;
     };
     const w5 = [];
+    const live = [];
     for (const [label, args] of [['alternate screen', '--alt --modes 1000,1002,1006'], ['main screen', '--modes 1000,1002,1006']]) {
       const p = await probe(args);
       const clean = async () => {
@@ -278,10 +283,17 @@ try {
         const ok = /^\x1b\[<64;11;7M$/.test(got);
         w5.push(ok);
         console.log(`${ok ? 'ok  ' : 'FAIL'} W5 far machine, ${label}, ${how}: ${ok ? 'the wheel reaches the program as a report' : `got ${JSON.stringify(got)}, not one wheel report`}`);
+        // t-12083: the window still follows the program: a word it prints now shows (a window told the program ended stays as it was).
+        const word = `LIVE${live.length + 1}Q`;
+        p.say(`\\e[2;60H${word}`);
+        const shown = await until(`the window to show ${word}`, async () => (await visible(page)).includes(word), 10000).then(() => true, () => false);
+        live.push(shown);
+        console.log(`${shown ? 'ok  ' : 'FAIL'} W5 far machine, ${label}, ${how}: ${shown ? 'the window shows what the program prints next' : 'the window shows nothing the program printed after it'}`);
       }
       await p.quit();
     }
     assert.ok(w5.every(Boolean), `W5: ${w5.filter((x) => !x).length} of ${w5.length} far-machine steps lost the wheel (FAIL lines above)`);
+    assert.ok(live.every(Boolean), `W5: after ${live.filter((x) => !x).length} of ${live.length} far-machine steps the window stopped following the program (FAIL lines above)`);
   }
   console.log(`PASS: in ${engine}, a trackpad swipe reaches a program with the mouse on as one report per row it covers, and the alternate screen still gets arrows.`);
 } finally {

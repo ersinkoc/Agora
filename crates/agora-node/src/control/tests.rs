@@ -2236,3 +2236,144 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod let_go_tests {
+    use super::*;
+    use crate::terminal::{OutputSubscription, Snapshot, TerminalHandle, TerminalOptions};
+
+    /// A terminal started as a held one (through the holder, as far as the terminal knows), running the fake agent.
+    fn held_terminal() -> TerminalHandle {
+        let pty = agora_platform::spawn(&agora_platform::PtyConfig {
+            argv: vec![crate::supervisor::fake_agent_bin::path()],
+            cwd: None,
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+            limits: Default::default(),
+            sandbox: None,
+            identity: None,
+            env_remove: Vec::new(),
+            pass: None,
+            spawned: None,
+        })
+        .unwrap();
+        let options = TerminalOptions {
+            size: agora_vt::Size { cols: 80, rows: 24 },
+            scrollback: 100,
+        };
+        TerminalHandle::start_held(pty, options, b"", None, false, None).unwrap()
+    }
+
+    /// Runs `pump` for one subscription until its stream ends, and returns the kinds of the frames it wrote. A stream that does not
+    /// end within 20 s fails the test rather than hang it.
+    fn pumped(dir: &Path, snap: Snapshot, sub: OutputSubscription) -> Vec<u8> {
+        let dir = dir.to_path_buf();
+        let (done, kinds) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(pump_until_end(&dir, &snap, &sub));
+        });
+        kinds
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the stream did not end within 20 s")
+    }
+
+    fn pump_until_end(dir: &Path, snap: &Snapshot, sub: &OutputSubscription) -> Vec<u8> {
+        let sock = dir.join("p.sock");
+        let _ = std::fs::remove_file(&sock);
+        let listener = local_listen(&sock).unwrap();
+        let mut client = local_connect(&sock).unwrap();
+        let served = listener.accept().unwrap();
+        let writer: SharedWriter = Arc::new(Mutex::new(served));
+        let (alive, stop) = (AtomicBool::new(true), AtomicBool::new(false));
+        pump(&writer, 3, Vec::new(), snap, sub, &alive, &stop);
+        let _ = writer.lock().map(|w| w.shutdown());
+        drop(writer);
+        let mut bytes = Vec::new();
+        let _ = client.read_to_end(&mut bytes);
+        let mut dec = Decoder::new(DEFAULT_MAX_PAYLOAD);
+        dec.push(&bytes);
+        let mut kinds = Vec::new();
+        while let Ok(Some(f)) = dec.next_frame() {
+            kinds.push(f.kind);
+        }
+        kinds
+    }
+
+    /// t-12083: a node that stops lets go of a held terminal (the holder keeps its process running for the next node). Each stream
+    /// of it ends with a close, never an exit: a window told the process ended never subscribes again, and kept the screen it had,
+    /// with no output, after the next node took the terminal up (W5 in scripts/e2e-terminal-wheel.mjs). A process that ends is
+    /// still told as an exit.
+    #[test]
+    fn a_held_terminal_the_node_lets_go_ends_its_streams_with_a_close_not_an_exit() {
+        if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-ctl-letgo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Let go. The fake agent's terminal is the node's own here, so dropping the handle ends it, as the end of the reading ends
+        // a real held terminal's subscriptions. The stream ends only once the process was reaped, so no fake agent is left behind.
+        let t = held_terminal();
+        let (_, snap, sub) = t.watch().subscribe_with_history(0);
+        t.detach();
+        drop(t);
+        let kinds = pumped(&dir, snap, sub);
+        assert_eq!(kinds.last(), Some(&STREAM_CLOSE), "let go: {kinds:?}");
+        assert!(!kinds.contains(&KIND_TERM_EXIT), "let go: {kinds:?}");
+
+        // Not let go: the process ending is an exit, as before.
+        let t = held_terminal();
+        let (_, snap, sub) = t.watch().subscribe_with_history(0);
+        drop(t);
+        let kinds = pumped(&dir, snap, sub);
+        assert_eq!(kinds.last(), Some(&KIND_TERM_EXIT), "ended: {kinds:?}");
+        assert!(!kinds.contains(&STREAM_CLOSE), "ended: {kinds:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-12083: a clean stop hands each held terminal's screen over through the bounded shutdown worker ([`TerminalHandle::handoff_job`],
+    /// ADR-0183) rather than [`TerminalHandle::detach`]: its streams end with a close too.
+    #[test]
+    fn a_held_terminal_handed_over_at_a_clean_stop_ends_its_streams_with_a_close() {
+        if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-ctl-handoff-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut t = held_terminal();
+        let (_, snap, sub) = t.watch().subscribe_with_history(0);
+        let job = t.handoff_job().expect("a held terminal hands over");
+        let worker = std::thread::spawn(job);
+        // The worker marks the terminal let go before it stops the reading. Here the terminal is the node's own, whose reading does
+        // not stop on its own, so the process is ended once the mark is there; the worker then finds the reader done.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !sub.let_go() {
+            assert!(
+                Instant::now() < deadline,
+                "the worker never marked the terminal let go"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        t.kill().unwrap();
+        let kinds = pumped(&dir, snap, sub);
+        // The worker ends once the reader did (bounded here too, so a regression fails instead of hanging the suite).
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !worker.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "the hand-over worker did not end"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = worker.join();
+        drop(t);
+        assert_eq!(kinds.last(), Some(&STREAM_CLOSE), "handed over: {kinds:?}");
+        assert!(!kinds.contains(&KIND_TERM_EXIT), "handed over: {kinds:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

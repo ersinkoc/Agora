@@ -536,6 +536,21 @@ pub(super) fn pump(
     if repaint(snap).is_err() {
         return;
     }
+    // t-12083: how the stream ends. A terminal the node let go (ADR-0079: the node stops and the holder keeps the process running)
+    // ends with a close, never an exit, so the client subscribes again and gets the screen from the next node; a client told the
+    // process ended would wait for nothing more. Otherwise the exit, with its code when it is known.
+    let end = |st: Option<&agora_platform::ExitStatus>| {
+        if sub.let_go() {
+            send(writer, stream, STREAM_CLOSE, Vec::new())
+        } else {
+            send(
+                writer,
+                stream,
+                KIND_TERM_EXIT,
+                st.map_or_else(unknown_exit_payload, exit_payload),
+            )
+        }
+    };
     while alive.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
         let sent = match sub.recv_timeout(POLL) {
             Ok(Output::Data(b)) => send(writer, stream, KIND_TERM_DATA, b.to_vec()),
@@ -543,7 +558,7 @@ pub(super) fn pump(
             // ADR-0100 Amendment A: the screen the client asked for, after everything the stream held before it.
             Ok(Output::Repaint(c)) => repaint(&c.into_snapshot()),
             Ok(Output::Exited(st)) => {
-                let _ = send(writer, stream, KIND_TERM_EXIT, exit_payload(&st));
+                let _ = end(Some(&st));
                 return;
             }
             // What was dropped can include the exit: a terminal that has ended says so after its last snapshot, and one that is
@@ -552,18 +567,17 @@ pub(super) fn pump(
             Ok(Output::Lagged) => match sub.resync().map(|s| (s.exit, s)) {
                 Some((None, s)) => repaint(&s),
                 Some((Some(st), s)) => {
-                    let _ = repaint(&s)
-                        .and_then(|()| send(writer, stream, KIND_TERM_EXIT, exit_payload(&st)));
+                    let _ = repaint(&s).and_then(|()| end(Some(&st)));
                     return;
                 }
                 None => {
-                    let _ = send(writer, stream, KIND_TERM_EXIT, unknown_exit_payload());
+                    let _ = end(None);
                     return;
                 }
             },
             Err(RecvTimeoutError::Timeout) => Ok(()),
             Err(RecvTimeoutError::Disconnected) => {
-                let _ = send(writer, stream, KIND_TERM_EXIT, unknown_exit_payload());
+                let _ = end(None);
                 return;
             }
         };

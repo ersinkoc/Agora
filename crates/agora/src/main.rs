@@ -2332,6 +2332,8 @@ fn terminal_attach(say: &Say, o: &Opts) -> ExitCode {
                     let _ = stdout.write_all(&shown).and_then(|()| stdout.flush());
                 }
                 KIND_TERM_EXIT => break,
+                // t-12083: the node let go of the terminal (it is stopping; the holder keeps the agent running), so nothing more comes.
+                agora_protocol::frame::STREAM_CLOSE => break,
                 _ => {}
             },
             Ok(Some(_)) => {}

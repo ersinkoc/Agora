@@ -389,7 +389,9 @@ The hub reserves a dynamic
 stream on the node's connection, forwards the request on it, answers on stream 1, and then copies the node's terminal frames
 (kinds 0..=4 above; any kind is copied) to the client's stream without decoding or storing them. Input and resize are ordinary routed commands.
 Kind 255 (`STREAM_CLOSE`, empty payload) ends a dynamic stream from either side: the client closing, the node leaving, or the
-terminal exiting (after the exit frame) ends the relay. The hub queues a client's frames per stream and sends one frame of each
+terminal exiting (after the exit frame) ends the relay. A node that stops and leaves a held terminal's process running in the holder
+(ADR-0079) closes each stream of it, never sending an exit (t-12083), so the client subscribes again and gets the screen from the
+next node. The hub queues a client's frames per stream and sends one frame of each
 waiting stream in turn, so a quiet terminal's frame (a key's echo) never waits behind the backlog of others flooding beside it. A
 client that falls 512 frames behind (over all its streams) is not waited for: the hub closes the relay of its stream with the most
 frames waiting, on both sides, drops what waited for it, and the client resubscribes for a fresh snapshot (a hub-side

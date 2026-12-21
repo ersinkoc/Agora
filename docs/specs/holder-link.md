@@ -170,7 +170,9 @@ next frame's.
   agent, and the actor waits at most 50 ms for the answer and otherwise takes it at its next look, so a holder that hangs never
   stalls the terminal's output.
 - **When the node stops cleanly** (`Supervisor::shutdown`): each held terminal is let go (`PtyControl::detach`: its reader ends, its
-  copy of the master closes, its drop no longer kills) and the link closes, so the next node attaches at once. When it is killed the
+  copy of the master closes, its drop no longer kills) and the link closes, so the next node attaches at once. Each subscription to a
+  terminal let go ends with a close frame, never an exit (t-12083): a window told the process ended would never subscribe again, and
+  kept its last screen with no output after the next node took the terminal up. When it is killed the
   kernel does the same, and the holder starts reading when the process has ended (item 5 above).
 - **When the next node starts:** it attaches to the running holder before it calls anything interrupted. For each running agent whose
   ledger entry names this holder (pid and start time, written by the node's tick, `Entry::holder_pid`/`holder_started`) it restores the

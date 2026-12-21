@@ -137,6 +137,8 @@ pub struct OutputSubscription {
     pending: Arc<AtomicBool>,
     /// Set when this subscription is dropped, so a [`Repainter`] kept elsewhere can tell it is gone.
     closed: Arc<AtomicBool>,
+    /// t-12083: the terminal's [`Inner::let_go`], kept here so it is still read once the terminal is gone.
+    let_go: Arc<AtomicBool>,
 }
 
 impl Drop for OutputSubscription {
@@ -235,6 +237,13 @@ impl OutputSubscription {
         }
     }
 
+    /// t-12083: whether the node let go of this terminal's process (ADR-0079: it is stopping and the holder keeps the process
+    /// running), so whatever ends this subscription now is that, not the process ending: a reader closes its stream rather than
+    /// report an exit, and its client subscribes again, to the next node.
+    pub fn let_go(&self) -> bool {
+        self.let_go.load(Ordering::Acquire)
+    }
+
     /// [`TerminalHandle::resync`] on the terminal this subscription is of, never on another (F1500: after a restart the agent's
     /// terminal is the next process's). `None` once that terminal is gone.
     pub fn resync(&self) -> Option<Snapshot> {
@@ -267,6 +276,9 @@ fn broadcast(s: &mut Shared, out: &Output) {
 struct Inner {
     draining: AtomicBool,
     drained: AtomicBool,
+    /// t-12083: set before the node lets go of a held terminal ([`TerminalHandle::detach`], [`TerminalHandle::handoff_job`]); shared
+    /// with every subscription ([`OutputSubscription::let_go`]).
+    let_go: Arc<AtomicBool>,
     shared: Mutex<Shared>,
     changed: Condvar,
 }
@@ -1007,6 +1019,7 @@ impl TerminalHandle {
         let inner = Arc::new(Inner {
             draining: AtomicBool::new(false),
             drained: AtomicBool::new(false),
+            let_go: Arc::default(),
             shared: Mutex::new(Shared {
                 term: Box::new(term),
                 seq: 0,
@@ -1173,6 +1186,10 @@ impl TerminalHandle {
     /// ends it. A terminal the node owns outright is unaffected (dropping it kills the agent, as before).
     pub fn detach(&self) {
         if let Some(c) = &self.control {
+            // t-12083: first, so what ends its subscriptions from here on is told as the node letting go, not as an exit.
+            if self.held {
+                self.inner.let_go.store(true, Ordering::Release);
+            }
             c.detach();
         }
     }
@@ -1199,6 +1216,7 @@ impl TerminalHandle {
         let thread = self.thread.take()?;
         let inner = Arc::clone(&self.inner);
         Some(move || {
+            inner.let_go.store(true, Ordering::Release);
             inner.draining.store(true, Ordering::Release);
             control.detach_draining();
             thread.join().ok()?;
@@ -1528,6 +1546,7 @@ impl TerminalWatch {
                 terminal: Arc::downgrade(&self.inner),
                 pending: Arc::new(AtomicBool::new(false)),
                 closed: Arc::new(AtomicBool::new(false)),
+                let_go: Arc::clone(&self.inner.let_go),
             },
         )
     }
@@ -1775,6 +1794,7 @@ mod tests {
         Arc::new(Inner {
             draining: AtomicBool::new(false),
             drained: AtomicBool::new(false),
+            let_go: Arc::default(),
             shared: Mutex::new(Shared {
                 term: Box::new(term),
                 seq: 0,
