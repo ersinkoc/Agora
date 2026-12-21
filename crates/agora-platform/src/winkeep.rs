@@ -44,6 +44,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::conpty::Handle;
+use crate::{KeptTakeUp, KeptTakeUpRefusal};
 
 /// `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`.
 const ATTR_PSEUDOCONSOLE: usize = 0x0002_0016;
@@ -401,6 +402,44 @@ pub(crate) fn check_kept_start(
     let theirs = Facts::of(process)?;
     // SAFETY: the pseudo handle of this process needs no closing.
     let mine = Facts::of(unsafe { GetCurrentProcess() })?;
+    token_checks(&theirs, &mine, planned)?;
+    // SAFETY: a process handle with PROCESS_QUERY_LIMITED_INFORMATION.
+    match threads(unsafe { GetProcessId(process) })? {
+        Threads::One => {}
+        Threads::Impersonating => return Err(R::Impersonating),
+        Threads::NotOne => return Err(R::Threads),
+    }
+    check_job_limits(process, job)?;
+    // SAFETY: an all-zero structure is a valid out-buffer.
+    let mut acct: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the structure the class names, with its size.
+    if unsafe {
+        QueryInformationJobObject(
+            job,
+            JobObjectBasicAccountingInformation,
+            (&mut acct as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+            std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err(R::Unreadable);
+    }
+    if acct.ActiveProcesses != 1 || acct.TotalProcesses != 1 {
+        return Err(R::JobMembers);
+    }
+    if crate::conpty::created_of(process) != Some(started) {
+        return Err(R::StartTime);
+    }
+    Ok(started)
+}
+
+/// Decision 2's checks of the token (shared by the suspended start's check and the take-up's, slice 5): `theirs` holds exactly the
+/// `planned` restricting SIDs, Low integrity, no privilege but `SeChangeNotifyPrivilege`, and otherwise `mine`: the user, the logon
+/// session, the Terminal Services session and the normal groups; and it is a primary token. The take-up passes the process's own list as
+/// `planned`: it judged that list against what the node would make now first (`agent_of`).
+fn token_checks(theirs: &Facts, mine: &Facts, planned: &[String]) -> Result<(), KeptStartRefusal> {
+    use KeptStartRefusal as R;
     let notify = change_notify().ok_or(R::Unreadable)?;
     let mut want: Vec<String> = planned.to_vec();
     want.sort();
@@ -423,12 +462,12 @@ pub(crate) fn check_kept_start(
     if let Some((_, why)) = checks.into_iter().find(|(ok, _)| !ok) {
         return Err(why);
     }
-    // SAFETY: a process handle with PROCESS_QUERY_LIMITED_INFORMATION.
-    match threads(unsafe { GetProcessId(process) })? {
-        Threads::One => {}
-        Threads::Impersonating => return Err(R::Impersonating),
-        Threads::NotOne => return Err(R::Threads),
-    }
+    Ok(())
+}
+
+/// Decision 2's checks of the job: `process` is in `job`, and the job is kill-on-close with no breakaway (shared with the take-up, slice 5).
+fn check_job_limits(process: HANDLE, job: HANDLE) -> Result<(), KeptStartRefusal> {
+    use KeptStartRefusal as R;
     let mut inside = 0i32;
     // SAFETY: live handles and an out pointer.
     if unsafe { IsProcessInJob(process, job, &mut inside) } == 0 {
@@ -458,28 +497,221 @@ pub(crate) fn check_kept_start(
     {
         return Err(R::JobLimits);
     }
-    // SAFETY: an all-zero structure is a valid out-buffer.
-    let mut acct: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: the structure the class names, with its size.
-    if unsafe {
-        QueryInformationJobObject(
-            job,
-            JobObjectBasicAccountingInformation,
-            (&mut acct as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
-            std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
-            null_mut(),
-        )
-    } == 0
-    {
+    Ok(())
+}
+
+impl From<KeptStartRefusal> for KeptTakeUpRefusal {
+    fn from(r: KeptStartRefusal) -> Self {
+        use KeptStartRefusal as S;
+        match r {
+            S::RestrictingSids => Self::RestrictingSids,
+            S::Integrity => Self::Integrity,
+            S::Privileges => Self::Privileges,
+            S::User => Self::User,
+            S::Logon => Self::Logon,
+            S::Session => Self::Session,
+            S::Groups => Self::Groups,
+            S::NotPrimary => Self::NotPrimary,
+            S::NotInJob => Self::NotInJob,
+            S::JobLimits => Self::JobLimits,
+            S::StartTime => Self::StartTime,
+            // Not asked of a running process (one thread, one member, no impersonation): only reading can fail here.
+            S::Unreadable | S::Impersonating | S::Threads | S::JobMembers => Self::Unreadable,
+        }
+    }
+}
+
+impl From<crate::winconfine::KeptLedgerRefusal> for KeptTakeUpRefusal {
+    fn from(r: crate::winconfine::KeptLedgerRefusal) -> Self {
+        use crate::winconfine::KeptLedgerRefusal as L;
+        match r {
+            L::NoLedger => Self::NoLedger,
+            L::Wider => Self::Wider,
+            L::Unreadable => Self::Unreadable,
+        }
+    }
+}
+
+/// t-11636 slice 5 (ADR-0160 Amendment C decision 5): decision 2's check on a kept agent a node takes up, on its running process, without
+/// the hook grant. `pid` is the agent's process as the holder `(pid, start time)` lists it, `job` the kept job's name the session ledger
+/// recorded, `profile` the confinement the node would give this agent now.
+/// - **The token**, as decision 2 reads it: Low, no privilege but `SeChangeNotifyPrivilege`, a primary token, and the node's own user,
+///   logon session, Terminal Services session and normal groups.
+/// - **The restricting SIDs, compared with what the node would make now:** `Everyone`, `Users`, this machine's program readers SID as the
+///   node reads it now (or none), and one agent SID. That SID is random per run, so it cannot be made again: it is accepted when an ACL
+///   ledger in the node's ledger folder names it with this holder as its owner (the node wrote it and handed it to this holder), and every
+///   entry of that ledger is one the node would make now ([`crate::winconfine::kept_ledgers_in`]).
+/// - **The job**, opened by its recorded name with `JOB_OBJECT_QUERY` and closed again: the process is in it, and it is kill-on-close with
+///   no breakaway.
+/// - **The start time**, read first and again last through the same process handle.
+///
+/// Not asked of a running process, unlike a suspended start: one thread, a job holding only this process (its children are in it), and
+/// no impersonating thread (a running program's threads may impersonate a token of its own; the process's token is what is checked).
+pub fn kept_take_up_check(
+    pid: u32,
+    holder: (u32, u64),
+    job: &str,
+    profile: &crate::Sandbox,
+) -> Result<KeptTakeUp, KeptTakeUpRefusal> {
+    take_up_check_in(
+        &crate::winconfine::kept_ledger_dir(),
+        pid,
+        holder,
+        job,
+        profile,
+    )
+}
+
+fn take_up_check_in(
+    ledgers: &std::path::Path,
+    pid: u32,
+    holder: (u32, u64),
+    job: &str,
+    profile: &crate::Sandbox,
+) -> Result<KeptTakeUp, KeptTakeUpRefusal> {
+    use windows_sys::Win32::System::JobObjects::OpenJobObjectW;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    };
+    use KeptTakeUpRefusal as R;
+    /// `JOB_OBJECT_QUERY` (winnt.h).
+    const JOB_OBJECT_QUERY: u32 = 0x0004;
+    if pid == holder.0 || pid == std::process::id() {
         return Err(R::Unreadable);
     }
-    if acct.ActiveProcesses != 1 || acct.TotalProcesses != 1 {
-        return Err(R::JobMembers);
+    // SAFETY: a plain open, not inherited; closed by `Handle`.
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        )
+    };
+    if process.is_null() {
+        return Err(R::Unreadable);
     }
-    if crate::conpty::created_of(process) != Some(started) {
+    let process = Handle(process);
+    let started = crate::conpty::created_of(process.0).ok_or(R::Unreadable)?;
+    let theirs = Facts::of(process.0)?;
+    // SAFETY: the pseudo handle of this process needs no closing.
+    let mine = Facts::of(unsafe { GetCurrentProcess() })?;
+    let readers = crate::winconfine::readers_sid_now(profile).map_err(|_| R::Unreadable)?;
+    let own: Vec<&str> = std::iter::once(mine.user.as_str())
+        .chain(mine.groups.iter().map(String::as_str))
+        .collect();
+    let agent =
+        agent_of(&theirs.restricting, readers.as_deref(), &own).ok_or(R::RestrictingSids)?;
+    // The restricting list was judged by `agent_of` just above against what the node would make now; `planned` is the process's own
+    // list here on purpose, so `token_checks` checks the rest of decision 2 (level, privileges, user, logon, session, groups, kind).
+    token_checks(&theirs, &mine, &theirs.restricting)?;
+    let found = crate::winconfine::kept_ledgers_in(ledgers, &agent, holder, profile)?;
+    // Query only, not inherited.
+    // SAFETY: a NUL-terminated name; closed by `Handle`.
+    let job = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, wide(job).as_ptr()) };
+    if job.is_null() {
+        return Err(R::NotInJob);
+    }
+    let job = Handle(job);
+    check_job_limits(process.0, job.0)?;
+    if crate::conpty::created_of(process.0) != Some(started) {
         return Err(R::StartTime);
     }
-    Ok(started)
+    Ok(KeptTakeUp {
+        // One form with `kept_jobs_sids` and `kept_ledgers_owned_by` (agent-249's S3 of 5a r2).
+        sid: crate::winconfine::sid_key(&agent),
+        ledgers: found,
+    })
+}
+
+/// The agent SID of a kept agent's restricting list (sorted, as [`Facts`] reads it): `Everyone` and `Users` once each, `readers` (this
+/// machine's program readers SID now) at most once, and exactly one SID left, of an agent SID's shape and none of `own` (the node's own
+/// user and groups, its logon SID among them: the shape alone also fits a user's SID, agent-249's S2 of 5a). Anything else is `None`.
+fn agent_of(restricting: &[String], readers: Option<&str>, own: &[&str]) -> Option<String> {
+    use crate::winconfine::{EVERYONE, USERS};
+    let count = |sid: &str| restricting.iter().filter(|s| s.as_str() == sid).count();
+    if count(EVERYONE) != 1 || count(USERS) != 1 || readers.is_some_and(|r| count(r) > 1) {
+        return None;
+    }
+    let rest: Vec<&String> = restricting
+        .iter()
+        .filter(|s| s.as_str() != EVERYONE && s.as_str() != USERS && Some(s.as_str()) != readers)
+        .collect();
+    match rest.as_slice() {
+        [one]
+            if crate::winconfine::agent_sid_shape(one)
+                && !own.iter().any(|o| o.eq_ignore_ascii_case(one)) =>
+        {
+            Some((*one).clone())
+        }
+        _ => None,
+    }
+}
+
+/// t-11636 slice 5 (agent-249's M3 of the slice 5 plan): every restricting SID of every process in the kept jobs named `jobs`, read
+/// through each job's process list and each process's token, the process checked to be in that job still. Each as
+/// `winconfine::sid_key`, the form [`kept_ledgers_owned_by`] gives too. A job whose name is gone is
+/// over and adds nothing. `None` when anything else cannot be read (a job, a list, a process that is still there, a token): the caller
+/// then takes nothing back, since a ledger it cannot prove unused may be the grants of a live agent's child.
+pub fn kept_jobs_sids(jobs: &[&str]) -> Option<std::collections::BTreeSet<String>> {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_PATH_NOT_FOUND,
+    };
+    use windows_sys::Win32::System::JobObjects::OpenJobObjectW;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    /// `JOB_OBJECT_QUERY` (winnt.h).
+    const JOB_OBJECT_QUERY: u32 = 0x0004;
+    let mut sids = std::collections::BTreeSet::new();
+    for name in jobs {
+        // SAFETY: a NUL-terminated name; closed by `Handle`.
+        let job = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, wide(name).as_ptr()) };
+        if job.is_null() {
+            match last_error().raw_os_error().map(|c| c as u32) {
+                Some(ERROR_FILE_NOT_FOUND) | Some(ERROR_PATH_NOT_FOUND) => continue,
+                _ => return None,
+            }
+        }
+        let job = Handle(job);
+        for pid in crate::conpty::job_pids(job.0)? {
+            // SAFETY: a plain open, not inherited; closed by `Handle`.
+            let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if process.is_null() {
+                // Ended since the list was read: it holds no grant any more.
+                if last_error().raw_os_error().map(|c| c as u32) == Some(ERROR_INVALID_PARAMETER) {
+                    continue;
+                }
+                return None;
+            }
+            let process = Handle(process);
+            let mut inside = 0i32;
+            // SAFETY: live handles and an out pointer.
+            if unsafe { IsProcessInJob(process.0, job.0, &mut inside) } == 0 {
+                return None;
+            }
+            // The pid went to another process since the list was read: not this job's.
+            if inside == 0 {
+                continue;
+            }
+            sids.extend(
+                Facts::of(process.0)
+                    .ok()?
+                    .restricting
+                    .iter()
+                    .map(|s| crate::winconfine::sid_key(s)),
+            );
+        }
+    }
+    Some(sids)
+}
+
+/// t-11636 slice 5: [`crate::winconfine::take_back_kept_ledger`] for the node, once it has proven the kept agent's job over.
+pub fn take_back_kept_ledger(path: &std::path::Path, holder: (u32, u64)) -> io::Result<bool> {
+    crate::winconfine::take_back_kept_ledger(path, holder)
+}
+
+/// t-11636 slice 5 (agent-249's M3): the ACL ledgers the holder `(pid, start time)` owns, each with the agent SID it names (its file
+/// name's SID part, in the form [`kept_jobs_sids`] gives). A folder that cannot be read lists nothing.
+pub fn kept_ledgers_owned_by(holder: (u32, u64)) -> Vec<(String, std::path::PathBuf)> {
+    crate::winconfine::ledgers_owned_by(&crate::winconfine::kept_ledger_dir(), holder)
 }
 
 /// The LUID of `SeChangeNotifyPrivilege`, the one privilege `DISABLE_MAX_PRIVILEGE` leaves.
@@ -2337,5 +2569,144 @@ mod tests {
         }
         drop((process, job_copy, s, job));
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// t-11636 slice 5: which restricting lists name exactly one agent (agent-249's S4 of the slice 5 plan).
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod take_up_sid_tests {
+    use super::agent_of;
+    use crate::winconfine::{random_sid_string, EVERYONE, USERS};
+
+    fn sorted(sids: &[&str]) -> Vec<String> {
+        let mut v: Vec<String> = sids.iter().map(|s| s.to_string()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn one_agent_sid_beside_everyone_users_and_the_readers_sid_now() {
+        let (agent, readers) = (random_sid_string().unwrap(), random_sid_string().unwrap());
+        assert_eq!(
+            agent_of(&sorted(&[&agent, EVERYONE, USERS]), None, &[]),
+            Some(agent.clone())
+        );
+        assert_eq!(
+            agent_of(
+                &sorted(&[&agent, &readers, EVERYONE, USERS]),
+                Some(&readers),
+                &[]
+            ),
+            Some(agent.clone())
+        );
+        // No program tree read through the readers SID in this run: the list holds none, which is fine.
+        assert_eq!(
+            agent_of(&sorted(&[&agent, EVERYONE, USERS]), Some(&readers), &[]),
+            Some(agent)
+        );
+    }
+
+    #[test]
+    fn any_other_list_names_no_agent() {
+        let (agent, other) = (random_sid_string().unwrap(), random_sid_string().unwrap());
+        let refused: Vec<(&str, Vec<String>, Option<&str>)> = vec![
+            (
+                "an extra SID",
+                sorted(&[&agent, &other, EVERYONE, USERS]),
+                None,
+            ),
+            (
+                "a readers SID that is not this machine's now",
+                sorted(&[&agent, &other, EVERYONE, USERS]),
+                Some("S-1-5-21-9-9-9-9"),
+            ),
+            ("no Users", sorted(&[&agent, EVERYONE]), None),
+            ("no Everyone", sorted(&[&agent, USERS]), None),
+            (
+                "Users twice",
+                sorted(&[&agent, EVERYONE, USERS, USERS]),
+                None,
+            ),
+            ("no agent SID", sorted(&[EVERYONE, USERS]), None),
+            (
+                "only the readers SID",
+                sorted(&[&other, EVERYONE, USERS]),
+                Some(&other),
+            ),
+            (
+                "a SID of another shape",
+                sorted(&["S-1-5-32-544", EVERYONE, USERS]),
+                None,
+            ),
+            ("not restricted at all", Vec::new(), None),
+        ];
+        for (what, list, readers) in refused {
+            assert_eq!(agent_of(&list, readers, &[]), None, "{what}");
+        }
+    }
+
+    /// agent-249's S1 of 5a: a plain process (unrestricted, Medium) is refused for its restricting list, before the ledger folder is
+    /// read (here it does not exist, which would answer `Unreadable`) and before any job is opened.
+    #[test]
+    fn a_plain_process_is_refused_for_its_list_before_the_ledgers_and_the_job() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "ping -n 5 127.0.0.1 >nul"])
+            .spawn()
+            .unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("agora-ktu-plain-{}-missing", std::process::id()));
+        let got = super::take_up_check_in(
+            &dir,
+            child.id(),
+            (1, 1),
+            "Local\\agora-keep-00000000000000000000000000000000",
+            &crate::Sandbox::default(),
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(got, Err(crate::KeptTakeUpRefusal::RestrictingSids));
+    }
+
+    /// agent-249's S2 of 5a r2: the refusal of the node's own groups covers its logon SID only if the token's normal groups, as `Facts`
+    /// reads them, hold it.
+    #[test]
+    fn the_nodes_own_groups_hold_its_logon_sid() {
+        // SAFETY: the pseudo handle of this process needs no closing.
+        let mine = super::Facts::of(unsafe { super::GetCurrentProcess() }).unwrap();
+        assert!(
+            mine.groups.iter().any(|g| g.starts_with("S-1-5-5-")),
+            "{:?}",
+            mine.groups
+        );
+    }
+
+    /// agent-249's S2 of 5a: a list restricted to the node's own user's SID (or one of its groups, the logon SID) has the shape of an
+    /// agent SID but is never taken as one.
+    #[test]
+    fn the_nodes_own_user_or_group_is_never_the_agent() {
+        let user = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+        let logon = "S-1-5-21-4-5-6-7";
+        assert_eq!(
+            agent_of(&sorted(&[user, EVERYONE, USERS]), None, &[user, logon]),
+            None
+        );
+        assert_eq!(
+            agent_of(&sorted(&[logon, EVERYONE, USERS]), None, &[user, logon]),
+            None
+        );
+        // Compared without case: one spelling of the node's own SID is still its own.
+        assert_eq!(
+            agent_of(
+                &sorted(&[user, EVERYONE, USERS]),
+                None,
+                &[&user.to_lowercase()]
+            ),
+            None
+        );
+        assert_eq!(
+            agent_of(&sorted(&[user, EVERYONE, USERS]), None, &[logon]),
+            Some(user.to_string())
+        );
     }
 }

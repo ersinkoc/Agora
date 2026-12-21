@@ -200,6 +200,31 @@ impl KeptGrant {
     }
 }
 
+/// t-11636 slice 5: a kept agent's take-up check (Windows only): nothing is kept here, so nothing checks out.
+pub fn kept_take_up_check(
+    _pid: u32,
+    _holder: (u32, u64),
+    _job: &str,
+    _profile: &crate::Sandbox,
+) -> Result<crate::KeptTakeUp, crate::KeptTakeUpRefusal> {
+    Err(crate::KeptTakeUpRefusal::Unreadable)
+}
+
+/// t-11636 slice 5: the SIDs in kept jobs (Windows only): none can be read here, so nothing is ever taken back by it.
+pub fn kept_jobs_sids(_jobs: &[&str]) -> Option<std::collections::BTreeSet<String>> {
+    None
+}
+
+/// t-11636 slice 5: a kept agent's ledger taken back (Windows only).
+pub fn take_back_kept_ledger(_path: &std::path::Path, _holder: (u32, u64)) -> io::Result<bool> {
+    Err(unsupported())
+}
+
+/// t-11636 slice 5: the ledgers a holder owns (Windows only): none here.
+pub fn kept_ledgers_owned_by(_holder: (u32, u64)) -> Vec<(String, std::path::PathBuf)> {
+    Vec::new()
+}
+
 /// Whether this node may ask its holder for a kept confined start: never here ([`crate::HOLDER_KEEPS_START`] is false).
 pub fn holder_keeps_start() -> bool {
     crate::HOLDER_KEEPS_START

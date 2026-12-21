@@ -133,7 +133,8 @@ pub use nohold::{
 };
 #[cfg(not(windows))]
 pub use nokeep::{
-    handle_is_open_for_tests, holder_keeps_start, token_for_tests, ExportedKept, HolderToken,
+    handle_is_open_for_tests, holder_keeps_start, kept_jobs_sids, kept_ledgers_owned_by,
+    kept_take_up_check, take_back_kept_ledger, token_for_tests, ExportedKept, HolderToken,
     KeptConfinement, KeptCopies, KeptGrant, KeptToken, PushedToken, Resumed, SuspendedStart,
 };
 #[cfg(unix)]
@@ -143,7 +144,8 @@ pub use unixhold::{
 };
 #[cfg(windows)]
 pub use winkeep::{
-    handle_is_open_for_tests, holder_keeps_start, token_for_tests, ExportedKept, HolderToken,
+    handle_is_open_for_tests, holder_keeps_start, kept_jobs_sids, kept_ledgers_owned_by,
+    kept_take_up_check, take_back_kept_ledger, token_for_tests, ExportedKept, HolderToken,
     KeptConfinement, KeptCopies, KeptGrant, KeptToken, PushedToken, Resumed, SuspendedStart,
 };
 
@@ -331,6 +333,49 @@ pub const CONFINED_BY: &str = if cfg!(target_os = "macos") {
 } else {
     "step"
 };
+
+/// t-11636 slice 5 (ADR-0160 Amendment C decision 5): why a kept agent a node takes up does not check out. The agent runs on with the
+/// token it has (Windows never widens a running token); the node counts it as unconfined (Amendment A decision 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptTakeUpRefusal {
+    /// The process, its token, the ledger folder or the job could not be read, or the pid is the holder's or this process's own.
+    Unreadable,
+    /// The restricting SIDs are not one agent SID, this machine's program readers SID at most, `Everyone` and `Users`.
+    RestrictingSids,
+    /// Not Low integrity.
+    Integrity,
+    /// A privilege beyond what `DISABLE_MAX_PRIVILEGE` leaves.
+    Privileges,
+    /// Another user than the node's.
+    User,
+    /// Another logon session than the node's.
+    Logon,
+    /// Another Terminal Services session than the node's.
+    Session,
+    /// Normal groups other than the node's.
+    Groups,
+    /// Not a primary token.
+    NotPrimary,
+    /// No ACL ledger in the node's folder names the agent's SID with this holder as its owner.
+    NoLedger,
+    /// A ledger of the agent lists an entry the node would not make for it now.
+    Wider,
+    /// Not in the job its record names.
+    NotInJob,
+    /// That job is not kill-on-close, or allows breakaway.
+    JobLimits,
+    /// The process read first is not the one read last (its start time changed).
+    StartTime,
+}
+
+/// What a kept agent's take-up found when it checked out ([`kept_take_up_check`]): its SID, which its mesh endpoint is made again for
+/// (the token still holds it), and its ACL ledgers, which the node takes back once its job is over ([`take_back_kept_ledger`]). Holds
+/// no job name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptTakeUp {
+    pub sid: String,
+    pub ledgers: Vec<std::path::PathBuf>,
+}
 
 /// ADR-0160 Amendment A: ends a step the holder started that was never kept (the node did not send `Keep`, or the link closed first):
 /// `SIGKILL` to the group it leads (the step makes its own session in both modes), then its leader is reaped, so no zombie is left.

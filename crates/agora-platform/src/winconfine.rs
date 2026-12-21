@@ -4074,8 +4074,8 @@ fn restricted_token(agent: &Sid, readers: Option<&Sid>) -> io::Result<Token> {
 }
 
 /// `Everyone` and `Users`: the two restricting SIDs every confined agent's token lists after its own.
-const EVERYONE: &str = "S-1-1-0";
-const USERS: &str = "S-1-5-32-545";
+pub(crate) const EVERYONE: &str = "S-1-1-0";
+pub(crate) const USERS: &str = "S-1-5-32-545";
 
 /// [`restricted_token`] made from `source`'s primary token (ADR-0160 Amendment C: the holder's), with the same recipe. `source`: a
 /// process handle with `PROCESS_QUERY_LIMITED_INFORMATION`, or this process's pseudo handle.
@@ -4296,113 +4296,379 @@ fn recover_in(ledgers: &Path) {
         if text.lines().next().is_some_and(owner_alive) {
             continue;
         }
-        let mut clean = true;
-        // Labels and self-grants first (the label may need the self-grant), each only if no live agent still uses the folder.
-        for line in text.lines() {
-            let Some((mark, folder)) = line.split_once('\t') else {
+        recover_one(&path, &text);
+    }
+}
+
+/// The recovery of one ledger whose owner no longer runs (or, t-11636 slice 5, a kept agent's ledger whose job the caller proved over,
+/// [`take_back_kept_ledger`]): every entry it lists is taken back unless another live ledger still lists it, and the file is removed
+/// when all of them went. Answers whether all went. The caller holds the ledger lock.
+fn recover_one(path: &Path, text: &str) -> bool {
+    let mut clean = true;
+    // Labels and self-grants first (the label may need the self-grant), each only if no live agent still uses the folder.
+    for line in text.lines() {
+        let Some((mark, folder)) = line.split_once('\t') else {
+            continue;
+        };
+        if mark == SOCKET_LABEL_LINE {
+            // Through a handle to the socket itself; one that is gone or no longer a socket is left alone.
+            if !line_in_use_elsewhere(line, path)
+                && open_socket(&path_from_ledger(folder))
+                    .is_some_and(|f| set_socket_label(&f, false).is_err())
+            {
+                clean = false;
+            }
+            continue;
+        }
+        let folder_path = &path_from_ledger(folder);
+        if !folder_path.exists() || line_in_use_elsewhere(line, path) {
+            continue;
+        }
+        if mark == LABEL_LINE && !take_label_back(folder_path) {
+            clean = false;
+        }
+    }
+    for line in text.lines() {
+        let Some((mark, folder)) = line.split_once('\t') else {
+            continue;
+        };
+        if mark == WO_LINE {
+            // `<path>\t<logon SID of the node that granted it>`: after a reboot that is not this node's logon SID.
+            let Some((folder, granter)) = folder.rsplit_once('\t') else {
                 continue;
             };
-            if mark == SOCKET_LABEL_LINE {
-                // Through a handle to the socket itself; one that is gone or no longer a socket is left alone.
-                if !line_in_use_elsewhere(line, &path)
-                    && open_socket(&path_from_ledger(folder))
-                        .is_some_and(|f| set_socket_label(&f, false).is_err())
+            let folder_path = &path_from_ledger(folder);
+            if let Ok(granter) = Sid::from_string(granter) {
+                if folder_path.exists()
+                    && !line_in_use_elsewhere(line, path)
+                    && has_explicit_ace_for(folder_path, granter.0)
+                    && change_acl(folder_path, granter.0, 0, false).is_err()
                 {
                     clean = false;
                 }
-                continue;
             }
-            let folder_path = &path_from_ledger(folder);
-            if !folder_path.exists() || line_in_use_elsewhere(line, &path) {
-                continue;
-            }
-            if mark == LABEL_LINE && !take_label_back(folder_path) {
-                clean = false;
-            }
+            continue;
         }
-        for line in text.lines() {
-            let Some((mark, folder)) = line.split_once('\t') else {
+        if mark == SOCKET_LINE {
+            // `<path>\t<agent SID>`, taken back through a handle to the socket itself (the label above).
+            let Some((socket, sid)) = folder.rsplit_once('\t') else {
                 continue;
             };
-            if mark == WO_LINE {
-                // `<path>\t<logon SID of the node that granted it>`: after a reboot that is not this node's logon SID.
-                let Some((folder, granter)) = folder.rsplit_once('\t') else {
-                    continue;
-                };
-                let folder_path = &path_from_ledger(folder);
-                if let Ok(granter) = Sid::from_string(granter) {
-                    if folder_path.exists()
-                        && !line_in_use_elsewhere(line, &path)
-                        && has_explicit_ace_for(folder_path, granter.0)
-                        && change_acl(folder_path, granter.0, 0, false).is_err()
-                    {
-                        clean = false;
-                    }
-                }
-                continue;
-            }
-            if mark == SOCKET_LINE {
-                // `<path>\t<agent SID>`, taken back through a handle to the socket itself (the label above).
-                let Some((socket, sid)) = folder.rsplit_once('\t') else {
-                    continue;
-                };
-                if let Ok(sid) = Sid::from_string(sid) {
-                    if !line_in_use_elsewhere(line, &path)
-                        && !take_socket_back(&path_from_ledger(socket), sid.0, false)
-                    {
-                        clean = false;
-                    }
-                }
-                continue;
-            }
-            if mark == WINDOW_LINE {
-                // t-817 (b): the agent's entries on the window station and desktop of the node's session, unless a live relaunch of
-                // the same agent still uses them.
-                if !line_in_use_elsewhere(line, &path) && !recover_window_line(folder) {
+            if let Ok(sid) = Sid::from_string(sid) {
+                if !line_in_use_elsewhere(line, path)
+                    && !take_socket_back(&path_from_ledger(socket), sid.0, false)
+                {
                     clean = false;
                 }
-                continue;
             }
-            if mark.starts_with('#') {
-                continue;
-            }
-            let Ok(sid) = Sid::from_string(mark) else {
-                continue;
-            };
-            // A live relaunch of the same agent (same SID) still uses this entry.
-            if line_in_use_elsewhere(line, &path) {
-                continue;
-            }
-            let (folder, here) = match folder.rsplit_once('\t') {
-                Some((f, HERE_MARK)) => (f, true),
-                _ => (folder, false),
-            };
-            let folder = &path_from_ledger(folder);
-            // A folder that is gone has nothing to undo; one the user may not change was skipped when granting.
-            if !folder.exists() {
-                continue;
-            }
-            let undone = if here {
-                change_acl_here(folder, sid.0, 0, false).or_else(|e| {
-                    (e.kind() == io::ErrorKind::PermissionDenied)
-                        .then_some(())
-                        .ok_or(e)
-                })
-            } else if has_explicit_ace_for(folder, sid.0) {
-                change_acl(folder, sid.0, 0, false)
-            } else {
-                // As `drop` does: a read grant left out at the start (`System32`) has no entry, and asking to remove it is refused.
-                // Nor is a tree walked again whose entry an earlier recovery already took back.
-                Ok(())
-            };
-            if undone.is_err() {
+            continue;
+        }
+        if mark == WINDOW_LINE {
+            // t-817 (b): the agent's entries on the window station and desktop of the node's session, unless a live relaunch of
+            // the same agent still uses them.
+            if !line_in_use_elsewhere(line, path) && !recover_window_line(folder) {
                 clean = false;
             }
+            continue;
         }
-        if clean {
-            let _ = std::fs::remove_file(&path);
+        if mark.starts_with('#') {
+            continue;
+        }
+        let Ok(sid) = Sid::from_string(mark) else {
+            continue;
+        };
+        // A live relaunch of the same agent (same SID) still uses this entry.
+        if line_in_use_elsewhere(line, path) {
+            continue;
+        }
+        let (folder, here) = match folder.rsplit_once('\t') {
+            Some((f, HERE_MARK)) => (f, true),
+            _ => (folder, false),
+        };
+        let folder = &path_from_ledger(folder);
+        // A folder that is gone has nothing to undo; one the user may not change was skipped when granting.
+        if !folder.exists() {
+            continue;
+        }
+        let undone = if here {
+            change_acl_here(folder, sid.0, 0, false).or_else(|e| {
+                (e.kind() == io::ErrorKind::PermissionDenied)
+                    .then_some(())
+                    .ok_or(e)
+            })
+        } else if has_explicit_ace_for(folder, sid.0) {
+            change_acl(folder, sid.0, 0, false)
+        } else {
+            // As `drop` does: a read grant left out at the start (`System32`) has no entry, and asking to remove it is refused.
+            // Nor is a tree walked again whose entry an earlier recovery already took back.
+            Ok(())
+        };
+        if undone.is_err() {
+            clean = false;
         }
     }
+    if clean {
+        let _ = std::fs::remove_file(path);
+    }
+    clean
+}
+
+/// t-11636 slice 5: why a kept agent's ACL ledgers do not check out at its take-up ([`kept_ledgers_in`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeptLedgerRefusal {
+    /// No ledger in the folder names the agent's SID with this holder as its owner.
+    NoLedger,
+    /// A ledger of the agent lists an entry the node would not make for this agent now (agent-249's M1 of the slice 5 plan).
+    Wider,
+    /// The folder, a ledger or a granted path's entry could not be read.
+    Unreadable,
+}
+
+/// The `#owner` line of a ledger that the holder `(pid, start time)` owns ([`Confinement::set_owner`]).
+fn holder_owner_line(holder: (u32, u64)) -> String {
+    format!("#owner\t{}\t{}", holder.0, holder.1)
+}
+
+/// t-11636 slice 5 (ADR-0160 Amendment C decision 5): the ACL ledgers in `dir` that name `sid` and whose `#owner` is `holder`, each
+/// checked against what the node would make for this agent now (`profile`, [`ledger_within_plan`]). The agent's SID is random per run,
+/// so the node cannot make it again: what attests it is a ledger the node wrote for that SID and handed to this holder (4b), in the
+/// node's ledger folder, which confined agents cannot open. The session ledger's words are not read here. Under the ledger lock, so no
+/// start, end or recovery changes a ledger meanwhile.
+pub(crate) fn kept_ledgers_in(
+    dir: &Path,
+    sid: &str,
+    holder: (u32, u64),
+    profile: &Sandbox,
+) -> Result<Vec<PathBuf>, KeptLedgerRefusal> {
+    let _lock = LedgerLock::acquire();
+    let owner = holder_owner_line(holder);
+    let prefix = format!("{sid}-").to_lowercase();
+    let entries = std::fs::read_dir(dir).map_err(|_| KeptLedgerRefusal::Unreadable)?;
+    let mut found = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|_| KeptLedgerRefusal::Unreadable)?.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let name = name.to_lowercase();
+        if !name.starts_with(&prefix)
+            || !name.ends_with(".acl")
+            || owner_change_writer(&path).is_some()
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).map_err(|_| KeptLedgerRefusal::Unreadable)?;
+        if text.lines().next() != Some(owner.as_str()) {
+            continue;
+        }
+        if !ledger_within_plan(&text, sid, profile)? {
+            return Err(KeptLedgerRefusal::Wider);
+        }
+        found.push(path);
+    }
+    if found.is_empty() {
+        return Err(KeptLedgerRefusal::NoLedger);
+    }
+    Ok(found)
+}
+
+/// Whether every entry of one kept agent's ledger is one the node would make for that agent now (agent-249's M1 of the slice 5 plan):
+/// - a whole grant (`<sid>\t<path>`) only on a folder `profile` reads or writes, and one that lets the agent write only on a folder it
+///   writes (the ledger does not record the access, so the entry itself is read);
+/// - an entry on one object (`<sid>\t<path>\there`) only on a folder above one of the profile's destinations, a folder it reads on
+///   itself or one of that folder's files, or its Git file, and never one that lets the agent write;
+/// - a label and its self-grant only on a folder it writes, a socket entry and label only on a socket it lists, the window line only for
+///   this session's window station and desktop and this SID;
+/// - any other line (another SID's, an unknown mark) is refused.
+///
+/// A path that is gone is checked by name only: no entry is left on it.
+fn ledger_within_plan(text: &str, sid: &str, profile: &Sandbox) -> Result<bool, KeptLedgerRefusal> {
+    let agent = Sid::from_string(sid).map_err(|_| KeptLedgerRefusal::Unreadable)?;
+    let key = |p: &Path| line_key(&ledger_path(p));
+    let keys = |ps: &[PathBuf]| ps.iter().map(|p| key(p)).collect::<Vec<_>>();
+    let writes = keys(&profile.write);
+    let mut grants = keys(&profile.read);
+    grants.extend(writes.iter().cloned());
+    let read_here = keys(&profile.read_here);
+    let git_file = profile.git_config_file().map(|p| key(&p));
+    let sockets = keys(&profile.sockets);
+    // Ancestry and parents are judged on the paths themselves, read back from the ledger's spelling (`path_from_ledger`): a name that is
+    // not valid Unicode is written as `?wide:` and its hex, which no text comparison of prefixes can see through.
+    let mut destinations: Vec<PathBuf> = profile.read.clone();
+    destinations.extend(profile.write.iter().cloned());
+    destinations.extend(profile.read_here.iter().cloned());
+    destinations.extend(profile.programs.iter().cloned());
+    destinations.extend(profile.git_config_file());
+    destinations.extend(
+        profile
+            .hook_settings
+            .as_ref()
+            .filter(|h| h.root.is_absolute())
+            .map(|h| h.root.clone()),
+    );
+    let above = |p: &str| {
+        let folder = path_from_ledger(p);
+        destinations.iter().any(|d| strictly_below(d, &folder))
+    };
+    let in_read_here = |p: &str| {
+        let path = path_from_ledger(p);
+        read_here.contains(&key(&path))
+            || path
+                .parent()
+                .is_some_and(|dir| read_here.contains(&key(dir)))
+    };
+    // A path the ledger names is written as `ledger_path` wrote it; read back the same way.
+    let lets_write = |p: &str| {
+        let path = path_from_ledger(p);
+        path.exists() && grants_write_to(&path, std::slice::from_ref(&agent))
+    };
+    let window = match own_window_names() {
+        Ok((station, desktop)) => Some(window_line(this_session(), &station, &desktop, sid)),
+        Err(_) => None,
+    };
+    for line in text.lines().skip(1) {
+        let Some((mark, rest)) = line.split_once('\t') else {
+            return Ok(false);
+        };
+        let ok = match mark {
+            LABEL_LINE => writes.contains(&line_key(rest)),
+            WO_LINE => rest
+                .rsplit_once('\t')
+                .is_some_and(|(path, _)| writes.contains(&line_key(path))),
+            SOCKET_LINE => rest.rsplit_once('\t').is_some_and(|(path, owner)| {
+                owner.eq_ignore_ascii_case(sid) && sockets.contains(&line_key(path))
+            }),
+            SOCKET_LABEL_LINE => sockets.contains(&line_key(rest)),
+            WINDOW_LINE => window.as_deref() == Some(line),
+            m if m.eq_ignore_ascii_case(sid) => match rest.rsplit_once('\t') {
+                Some((path, HERE_MARK)) => {
+                    let k = line_key(path);
+                    (above(path) || in_read_here(path) || git_file.as_deref() == Some(k.as_str()))
+                        && !lets_write(path)
+                }
+                Some(_) => false,
+                None => {
+                    let k = line_key(rest);
+                    grants.contains(&k) && (writes.contains(&k) || !lets_write(rest))
+                }
+            },
+            _ => false,
+        };
+        if !ok {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `inner` lies strictly below `outer` (equal is not below), component by component, each compared as its UTF-16 units with ASCII
+/// letters folded (agent-249's S1 of 5a r2: a name that is not valid Unicode keeps its own units, never the replacement character).
+fn strictly_below(inner: &Path, outer: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    let units = |c: std::path::Component| -> Vec<u16> {
+        c.as_os_str()
+            .encode_wide()
+            .map(|u| {
+                if (0x41..=0x5A).contains(&u) {
+                    u + 0x20
+                } else {
+                    u
+                }
+            })
+            .collect()
+    };
+    let (mut i, mut o) = (inner.components(), outer.components());
+    loop {
+        match (o.next(), i.next()) {
+            (None, Some(_)) => return true,
+            (None, None) | (Some(_), None) => return false,
+            (Some(x), Some(y)) if units(x) == units(y) => {}
+            _ => return false,
+        }
+    }
+}
+
+/// t-11636 slice 5 (ADR-0160 Amendment C decision 4): takes back the grants of one kept agent's ledger at `path` once the caller has
+/// proven its job over ([`kept_job_state`] answered `Ended`), as recovery does for a ledger whose owner ended. Only while the ledger's
+/// `#owner` is still exactly `holder`: one another node took over, or one already gone, is left alone (`Ok(false)`). Answers whether
+/// every entry went (the file is then removed); a ledger left whole names the holder still, and recovery at the holder's end retries.
+pub(crate) fn take_back_kept_ledger(path: &Path, holder: (u32, u64)) -> io::Result<bool> {
+    let _lock = LedgerLock::acquire();
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if text.lines().next() != Some(holder_owner_line(holder).as_str()) {
+        return Ok(false);
+    }
+    Ok(recover_one(path, &text))
+}
+
+/// t-11636 slice 5: a SID as text in the one form the kept take-up compares (agent-249's S3 of 5a): a ledger's file name and a
+/// token's list may spell the `S` prefix differently; the rest is digits and dashes.
+pub(crate) fn sid_key(sid: &str) -> String {
+    sid.to_ascii_uppercase()
+}
+
+/// t-11636 slice 5 (agent-249's M3 of the slice 5 plan): the ledgers in `dir` whose `#owner` is `holder`, each with the agent SID its
+/// file name starts with (`<sid>-<spawn>.acl`), as [`sid_key`]. Under the ledger lock. A folder or a ledger that cannot be read lists
+/// nothing of it.
+pub(crate) fn ledgers_owned_by(dir: &Path, holder: (u32, u64)) -> Vec<(String, PathBuf)> {
+    let _lock = LedgerLock::acquire();
+    let owner = holder_owner_line(holder);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if owner_change_writer(&path).is_some() {
+            continue;
+        }
+        let Some(sid) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".acl"))
+            .and_then(|n| n.rsplit_once('-'))
+            .map(|(sid, _)| sid_key(sid))
+        else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if text.lines().next() == Some(owner.as_str()) {
+            found.push((sid, path));
+        }
+    }
+    found
+}
+
+/// The ledger folder ([`ledger_dir`]), for the kept take-up's callers in this crate.
+pub(crate) fn kept_ledger_dir() -> PathBuf {
+    ledger_dir()
+}
+
+/// t-11636 slice 5: this machine's program readers SID as the node reads it now (`profile.program_readers`), or `None` when the
+/// profile names no file or there is none yet. A file that cannot be read is an error: the caller refuses.
+pub(crate) fn readers_sid_now(profile: &Sandbox) -> io::Result<Option<String>> {
+    match &profile.program_readers {
+        Some(file) => Ok(ProgramReaders::read(file)?.map(|r| r.sid_text)),
+        None => Ok(None),
+    }
+}
+
+/// Whether `sid` has the shape [`random_sid_string`] gives an agent: `S-1-5-21-` and four 32-bit numbers.
+pub(crate) fn agent_sid_shape(sid: &str) -> bool {
+    let Some(rest) = sid.strip_prefix("S-1-5-21-") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('-').collect();
+    parts.len() == 4
+        && parts.iter().all(|p| {
+            !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u32>().is_ok()
+        })
 }
 
 #[cfg(test)]
@@ -7481,5 +7747,341 @@ mod kept_job_name_tests {
             "bare, as the platform makes it"
         );
         assert!(crate::hook_grant_refused(&crate::hook_grant_refusal(e)));
+    }
+}
+
+/// t-11636 slice 5: the take-up's ledger reading and its take-back, on ledgers written by hand in a scratch folder. Nothing here changes
+/// an ACL: every path a ledger names is one that does not exist (no entry is read or taken back), or a plain scratch folder.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod kept_take_up_tests {
+    use super::*;
+
+    const HOLDER: (u32, u64) = (4242, 133_000_000_000_000_001);
+
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("agora-ktu-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("ledgers")).unwrap();
+        root
+    }
+
+    fn write_ledger_text(dir: &Path, sid: &str, owner: (u32, u64), lines: &[String]) -> PathBuf {
+        let path = dir.join(format!("{sid}-0000000100000002.acl"));
+        let mut text = format!("{}\n", holder_owner_line(owner));
+        for l in lines {
+            text.push_str(l);
+            text.push('\n');
+        }
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// A profile writing `work` and reading `tools` (neither made: nothing on disk is read for them).
+    fn profile(root: &Path) -> Sandbox {
+        Sandbox::new(vec![root.join("tools")], vec![root.join("work")])
+    }
+
+    fn window(sid: &str) -> String {
+        let (station, desktop) = own_window_names().unwrap();
+        window_line(this_session(), &station, &desktop, sid)
+    }
+
+    fn plan_lines(root: &Path, sid: &str) -> Vec<String> {
+        let work = root.join("work");
+        vec![
+            format!("{sid}\t{}", ledger_path(&root.join("tools"))),
+            format!("{sid}\t{}", ledger_path(&work)),
+            format!("{sid}\t{}\t{HERE_MARK}", ledger_path(root)),
+            wo_line(&work, "S-1-5-5-0-1"),
+            format!("{LABEL_LINE}\t{}", ledger_path(&work)),
+            window(sid),
+        ]
+    }
+
+    #[test]
+    fn a_kept_agents_ledger_owned_by_its_holder_and_within_the_plan_checks_out() {
+        let root = scratch("fits");
+        let dir = root.join("ledgers");
+        let sid = random_sid_string().unwrap();
+        let path = write_ledger_text(&dir, &sid, HOLDER, &plan_lines(&root, &sid));
+        assert_eq!(
+            kept_ledgers_in(&dir, &sid, HOLDER, &profile(&root)),
+            Ok(vec![path])
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn no_ledger_of_the_holder_for_the_sid_is_refused() {
+        let root = scratch("none");
+        let dir = root.join("ledgers");
+        let sid = random_sid_string().unwrap();
+        // Another owner's ledger for the same SID (the node's own, or one ended) attests nothing for this holder.
+        write_ledger_text(
+            &dir,
+            &sid,
+            (HOLDER.0, HOLDER.1 + 1),
+            &plan_lines(&root, &sid),
+        );
+        // The holder's ledger of another SID neither.
+        let other = random_sid_string().unwrap();
+        write_ledger_text(&dir, &other, HOLDER, &plan_lines(&root, &other));
+        assert_eq!(
+            kept_ledgers_in(&dir, &sid, HOLDER, &profile(&root)),
+            Err(KeptLedgerRefusal::NoLedger)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_ledger_wider_than_what_the_node_would_make_now_is_refused() {
+        let root = scratch("wider");
+        let dir = root.join("ledgers");
+        let sid = random_sid_string().unwrap();
+        let elsewhere = root.join("secrets");
+        let wider: Vec<(&str, String)> = vec![
+            (
+                "a grant on a folder the profile neither reads nor writes",
+                format!("{sid}\t{}", ledger_path(&elsewhere)),
+            ),
+            (
+                "a label on a folder it only reads",
+                format!("{LABEL_LINE}\t{}", ledger_path(&root.join("tools"))),
+            ),
+            (
+                "a self-grant on a folder it only reads",
+                wo_line(&root.join("tools"), "S-1-5-5-0-1"),
+            ),
+            (
+                "an entry of one object below no destination",
+                format!("{sid}\t{}\t{HERE_MARK}", ledger_path(&elsewhere)),
+            ),
+            (
+                "a socket the profile does not list",
+                socket_line(&root.join("s.sock"), &sid),
+            ),
+            (
+                "another SID's grant",
+                format!(
+                    "{}\t{}",
+                    random_sid_string().unwrap(),
+                    ledger_path(&root.join("work"))
+                ),
+            ),
+            (
+                "an unknown mark",
+                format!("#what\t{}", ledger_path(&root.join("work"))),
+            ),
+            (
+                "another desktop",
+                format!("{WINDOW_LINE}\t{}\tWinSta0\tOther\t{sid}", this_session()),
+            ),
+            ("a line with no field", "nonsense".to_string()),
+        ];
+        for (what, line) in wider {
+            let mut lines = plan_lines(&root, &sid);
+            lines.push(line);
+            write_ledger_text(&dir, &sid, HOLDER, &lines);
+            assert_eq!(
+                kept_ledgers_in(&dir, &sid, HOLDER, &profile(&root)),
+                Err(KeptLedgerRefusal::Wider),
+                "{what}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_listed_socket_and_a_read_here_folder_check_out() {
+        let root = scratch("sockets");
+        let dir = root.join("ledgers");
+        let sid = random_sid_string().unwrap();
+        let socket = root.join("s.sock");
+        let here = root.join("npm");
+        let mut sb = profile(&root);
+        sb.sockets = vec![socket.clone()];
+        sb.read_here = vec![here.clone()];
+        let mut lines = plan_lines(&root, &sid);
+        lines.push(socket_line(&socket, &sid));
+        lines.push(socket_label_line(&socket));
+        lines.push(format!("{sid}\t{}\t{HERE_MARK}", ledger_path(&here)));
+        lines.push(format!(
+            "{sid}\t{}\t{HERE_MARK}",
+            ledger_path(&here.join("npm.cmd"))
+        ));
+        write_ledger_text(&dir, &sid, HOLDER, &lines);
+        assert!(kept_ledgers_in(&dir, &sid, HOLDER, &sb).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_kept_ledger_is_taken_back_only_while_its_holder_owns_it() {
+        let root = scratch("takeback");
+        let dir = root.join("ledgers");
+        let sid = random_sid_string().unwrap();
+        // Another owner (a node took it over, or it ended): left whole.
+        let theirs = write_ledger_text(&dir, &sid, (1, 2), &plan_lines(&root, &sid));
+        assert!(!take_back_kept_ledger(&theirs, HOLDER).unwrap());
+        assert!(theirs.exists());
+        std::fs::remove_file(&theirs).unwrap();
+        // The holder's: every path is gone, so nothing is left on any of them, and the ledger goes.
+        let ours = write_ledger_text(&dir, &sid, HOLDER, &plan_lines(&root, &sid));
+        assert!(take_back_kept_ledger(&ours, HOLDER).unwrap());
+        assert!(!ours.exists());
+        // Gone already: nothing to do.
+        assert!(!take_back_kept_ledger(&ours, HOLDER).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_ledgers_a_holder_owns_are_listed_with_their_sids() {
+        let root = scratch("owned");
+        let dir = root.join("ledgers");
+        let (a, b) = (random_sid_string().unwrap(), random_sid_string().unwrap());
+        let pa = write_ledger_text(&dir, &a, HOLDER, &[]);
+        write_ledger_text(&dir, &b, (HOLDER.0 + 1, HOLDER.1), &[]);
+        // The file an owner change is written to is never a ledger.
+        std::fs::write(
+            dir.join(format!("{a}-0000000100000002.acl.tmp-77")),
+            holder_owner_line(HOLDER),
+        )
+        .unwrap();
+        assert_eq!(ledgers_owned_by(&dir, HOLDER), vec![(a, pa)]);
+        assert!(ledgers_owned_by(&root.join("missing"), HOLDER).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// agent-249's M1 of 5a: the writer and the checker agree. A real confinement (scratch folders: a write folder, a read folder, a
+    /// folder read on itself with a file, the Git file and the hooks root) writes its ledger; handed to the holder as 4b does, the
+    /// same profile finds exactly that ledger, and the profile without its write folder finds it wider.
+    #[test]
+    fn a_ledger_the_confinement_wrote_checks_out_against_the_same_profile() {
+        let root = scratch("roundtrip");
+        let dir = root.join("ledgers");
+        let (work, tools, npm, hooks) = (
+            root.join("work"),
+            root.join("tools"),
+            root.join("npm"),
+            root.join("hooks"),
+        );
+        for d in [&work, &tools, &npm, &hooks] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(npm.join("npm.cmd"), "@echo off").unwrap();
+        let git = root.join("gitconfig");
+        std::fs::write(&git, "[user]\n").unwrap();
+        let mut sb = Sandbox::new(vec![tools.clone()], vec![work.clone()]);
+        sb.read_here = vec![npm.clone()];
+        sb.git_config = Some(git);
+        sb.hook_settings = Some(crate::HookSettings {
+            root: hooks.clone(),
+            ..Default::default()
+        });
+        let c = Confinement::in_ledger_dir(&sb, &dir, None).unwrap();
+        c.set_owner(Some(HOLDER)).unwrap();
+        let same = kept_ledgers_in(&dir, &c.sid_text, HOLDER, &sb);
+        let mut narrowed = sb.clone();
+        narrowed.write.clear();
+        let without_write = kept_ledgers_in(&dir, &c.sid_text, HOLDER, &narrowed);
+        let ledger = c.ledger.clone();
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        // Dropped as the node's own start is: every entry goes back.
+        drop(c);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(same, Ok(vec![ledger]), "the ledger as written:\n{text}");
+        assert_eq!(without_write, Err(KeptLedgerRefusal::Wider));
+    }
+
+    /// The writer's lines a real confinement in a test cannot make (a listed socket and its label, a folder whose name is not valid
+    /// Unicode, `?wide:`), written by `write_ledger` itself from a plan built from the same profile.
+    #[test]
+    fn the_writers_socket_and_wide_lines_check_out() {
+        use std::os::windows::ffi::OsStringExt;
+        let root = scratch("writer");
+        let dir = root.join("ledgers");
+        let sid = random_sid_string().unwrap();
+        let mut name: Vec<u16> = "odd-".encode_utf16().collect();
+        name.push(0xD800);
+        let odd = root.join(std::ffi::OsString::from_wide(&name));
+        let socket = root.join("agent.sock");
+        let mut sb = Sandbox::new(vec![], vec![odd.clone()]);
+        sb.sockets = vec![socket.clone()];
+        let file = dir.join(format!("{sid}-0000000300000004.acl"));
+        write_ledger(
+            &file,
+            &Plan {
+                sid: &sid,
+                grants: std::slice::from_ref(&odd),
+                above: std::slice::from_ref(&root),
+                labels: std::slice::from_ref(&odd),
+                logon: "S-1-5-5-0-1",
+                sockets: &[(socket.clone(), true)],
+                window: Some(&window(&sid)),
+            },
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let rest = text.split_once('\n').unwrap().1;
+        std::fs::write(&file, format!("{}\n{rest}", holder_owner_line(HOLDER))).unwrap();
+        assert!(text.contains(WIDE_MARK), "{text}");
+        let got = kept_ledgers_in(&dir, &sid, HOLDER, &sb);
+        let mut unlisted = sb.clone();
+        unlisted.sockets.clear();
+        let wider = kept_ledgers_in(&dir, &sid, HOLDER, &unlisted);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(got, Ok(vec![file]), "{text}");
+        assert_eq!(wider, Err(KeptLedgerRefusal::Wider));
+    }
+
+    /// agent-249's S1 of 5a r2: two names that differ only in units that are not valid Unicode are different folders; ASCII case is not.
+    #[test]
+    fn below_is_judged_on_the_names_own_units() {
+        use std::os::windows::ffi::OsStringExt;
+        let name = |last: u16| {
+            let mut n: Vec<u16> = "odd-".encode_utf16().collect();
+            n.push(last);
+            std::ffi::OsString::from_wide(&n)
+        };
+        let root = PathBuf::from(r"C:\Scratch");
+        let (a, b) = (root.join(name(0xD800)), root.join(name(0xD801)));
+        assert!(strictly_below(&a.join("x"), &a));
+        assert!(!strictly_below(&a.join("x"), &b));
+        assert!(!strictly_below(&a, &a));
+        assert!(!strictly_below(&root, &a));
+        assert!(strictly_below(
+            &PathBuf::from(r"C:\SCRATCH\Work"),
+            &PathBuf::from(r"c:\scratch")
+        ));
+    }
+
+    /// agent-249's S3 of 5a: a ledger's file name and a token may spell a SID's prefix differently; both come out in one form.
+    #[test]
+    fn the_sids_of_owned_ledgers_come_in_one_form() {
+        let root = scratch("case");
+        let dir = root.join("ledgers");
+        let sid = random_sid_string().unwrap();
+        let lower = sid.to_lowercase();
+        let path = write_ledger_text(&dir, &lower, HOLDER, &[]);
+        let listed = ledgers_owned_by(&dir, HOLDER);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(listed, vec![(sid_key(&sid), path)]);
+        assert_eq!(sid_key(&lower), sid_key(&sid));
+    }
+
+    #[test]
+    fn an_agent_sid_has_the_random_shape() {
+        assert!(agent_sid_shape(&random_sid_string().unwrap()));
+        for not in [
+            "S-1-1-0",
+            "S-1-5-32-545",
+            "S-1-5-21-1-2-3",
+            "S-1-5-21-1-2-3-4-5",
+            "S-1-5-21-1-2-3-x",
+            "S-1-5-21-1-2-3-4294967296",
+            "S-1-5-21-1-2--4",
+        ] {
+            assert!(!agent_sid_shape(not), "{not}");
+        }
     }
 }

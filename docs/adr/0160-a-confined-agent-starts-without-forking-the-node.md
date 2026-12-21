@@ -664,6 +664,23 @@ writes to the user's registry and profile, which WHITE keeps out of probes.
   step sets nice 19 and the idle I/O class after the session and the binding to the node, as the fork path does
   (`crates/agora/tests/start_step_piped.rs`).
 
+### Build notes (Amendment C, t-11636 slice 5)
+
+- **Who attests the agent's SID at a take-up (decision 5).** The take-up compares the token with what the node would make now. The
+  agent's SID is random per run, so the node cannot make it again. It is accepted only when an ACL ledger in the node's ledger folder
+  names it with this holder as its owner (the node wrote that ledger and handed it to the holder before `Keep`), and every entry of that
+  ledger is one the node would make for this agent now: a ledger wider than today's plan is refused (agent-249's M1 of the slice 5
+  plan). The ACL ledger is written by the node and closed to confined agents; the session ledger's words (`confined_by`, the level)
+  stay untrusted, as on Linux. `Everyone`, `Users` and this machine's program readers SID (as the node reads it now) make up the rest of
+  the list, and nothing else may be in it. The agent SID's shape (`S-1-5-21-` and four numbers) also fits a user's SID: no ledger is
+  ever written for one, and the node's own user and groups (its logon SID among them) are refused by name. This reads decision 5 for a
+  value that cannot be made again; it does not decide anew.
+- **`#owner` stays the holder across a take-up (decision 4).** "A node that takes the agent up takes its ledger over" means it takes
+  over the duty to take the grants back at the agent's end (once its job is proven over by its recorded name), not the `#owner` line.
+  A ledger owned by a node would be taken back by the next node's start (`recover_in`) under a live agent.
+- **Not asked of a running process.** Decision 2's one thread, its job holding only this process, and no impersonating thread are
+  checks of a suspended start; a running agent has threads and children, and the process's own token is what is checked.
+
 ## Amendment D (Accepted 2026-12-20, t-11636): the Windows confined start takes two link frames, and every handle in them is pushed
 
 Proposed by WHITE/agent-134 while building Amendment C (its slice 1, the platform part, is

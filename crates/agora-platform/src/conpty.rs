@@ -1601,8 +1601,8 @@ pub(crate) struct JobReading {
 /// processes running after its holder ended. Both handles opened here are closed before this returns.
 pub(crate) fn read_job(pid: u32) -> Option<JobReading> {
     use windows_sys::Win32::System::JobObjects::{
-        IsProcessInJob, JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
-        OpenJobObjectW, QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        IsProcessInJob, JobObjectBasicAccountingInformation, OpenJobObjectW,
+        QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     };
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -1653,6 +1653,21 @@ pub(crate) fn read_job(pid: u32) -> Option<JobReading> {
         .TotalUserTime
         .saturating_add(accounting.TotalKernelTime)
         .max(0) as u64;
+    let pids = job_pids(job.0)?;
+    let memory_bytes = pids.iter().filter_map(|&p| member_memory(p, job.0)).sum();
+    // `job` and `process` are closed here, at the end of this reading.
+    Some(JobReading {
+        cpu_usec: total / 10,
+        pids,
+        memory_bytes,
+    })
+}
+
+/// The ids of the processes in `job` now (a handle with `JOB_OBJECT_QUERY`), or `None` when the list cannot be read.
+pub(crate) fn job_pids(job: HANDLE) -> Option<Vec<u32>> {
+    use windows_sys::Win32::System::JobObjects::{
+        JobObjectBasicProcessIdList, QueryInformationJobObject,
+    };
     // The list: two counts, then the ids (as `usize`). Grown while the job holds more than it has room for.
     let mut room = 64usize;
     let pids = loop {
@@ -1663,7 +1678,7 @@ pub(crate) fn read_job(pid: u32) -> Option<JobReading> {
         // SAFETY: a buffer of `bytes` bytes, aligned for the structure (its first member is a u32, its list `usize`s).
         let ok = unsafe {
             QueryInformationJobObject(
-                job.0,
+                job,
                 JobObjectBasicProcessIdList,
                 buf.as_mut_ptr().cast(),
                 bytes,
@@ -1692,13 +1707,7 @@ pub(crate) fn read_job(pid: u32) -> Option<JobReading> {
         }
         room = assigned.max(room).saturating_mul(2).min(1 << 16);
     };
-    let memory_bytes = pids.iter().filter_map(|&p| member_memory(p, job.0)).sum();
-    // `job` and `process` are closed here, at the end of this reading.
-    Some(JobReading {
-        cpu_usec: total / 10,
-        pids,
-        memory_bytes,
-    })
+    Some(pids)
 }
 
 /// The working set of the job's member `pid`, counted only while that process is still in `job` (checked on the handle the size is read
