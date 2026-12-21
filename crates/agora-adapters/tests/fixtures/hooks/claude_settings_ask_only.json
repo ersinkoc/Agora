@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/agora' agent ask --hook 'b1b2' --event 'PermissionRequest'",
+            "timeout": 40,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

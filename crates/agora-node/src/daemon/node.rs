@@ -2178,6 +2178,14 @@ impl Node {
                                 v.running && v.state == agora_core::AgentState::Working,
                             );
                         }
+                        // ADR-0200 layer 1: the hub link went down while a permission card was open: no one can answer it from
+                        // the window now, so each open question ends `no_one` and the tool's own dialog decides (its hook is told,
+                        // its card withdrawn). Off the terminal's path: one atomic load while none is open.
+                        if hook_asks_tick.open_count() > 0
+                            && ev.hub_link() != crate::daemon::HubLinkState::Up
+                        {
+                            hook_asks_tick.close_all(crate::hook_ask::AskEnd::NoOne);
+                        }
                         for (node_approval, agent, adapter_id) in approvals.expire(now) {
                             // ADR-0200 layer 1: a permission hook's card ran out of its own time: its hook is told `expired` and
                             // the card said withdrawn, once; no adapter asked it, so none is told.

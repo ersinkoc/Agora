@@ -179,20 +179,23 @@ impl Supervisor {
         if format != Some("claude_settings_json") {
             return Ok(HookLaunch::default());
         }
-        // ADR-0200 layer 1: a fresh binding for this launch's permission hook entry, minted only for a kind that has one.
+        // ADR-0200 layer 1: a fresh binding for this launch's permission hook entry, minted only for a kind that has one, and written
+        // into that entry only. One that cannot be made leaves the entry a report (the tool's own dialog decides, as before) and the
+        // run with no binding, so no question of it is ever taken. A binding the writer then declines to put in (an event or session
+        // word it will not quote) stays with the run all the same: no hook holds it, so nothing can ask with it.
         let ask_binding = hooks
             .and_then(agora_adapters::manifest::HooksSpec::permission_ask)
-            .map(|_| new_ask_binding())
-            .transpose()
-            .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+            .and_then(|_| new_ask_binding().ok())
+            .filter(|b| agora_adapters::inject::ask_binding_word(b));
         let own = status.as_ref().and_then(|(spec, _)| own_status_line(spec));
         let status_config = status
             .as_ref()
             .map(|(spec, shell)| (*spec, own.as_ref(), shell));
-        let text = agora_adapters::inject::claude_settings(
+        let text = agora_adapters::inject::claude_settings_asking(
             hooks.map(|h| (h, hook_shell)),
             status_config,
             &endpoint.command,
+            ask_binding.as_deref(),
         );
         let leaf = if by_handle {
             // A fresh name for each start: while an earlier run's grant holds its file, nothing can be renamed over it.
@@ -233,10 +236,11 @@ impl Supervisor {
                 spec.windows_powershell_min_version.and_then(|floor| {
                     let path = file.with_extension("powershell.json");
                     let native_args = agora_adapters::inject::hooks_args(spec, &path).ok()?;
-                    let settings = agora_adapters::inject::claude_settings(
+                    let settings = agora_adapters::inject::claude_settings_asking(
                         Some((spec, agora_platform::HookShell::PowerShell)),
                         status_config,
                         &endpoint.command,
+                        ask_binding.as_deref(),
                     );
                     Some(super::spawn_plan::NativeClaudeHooks {
                         floor,

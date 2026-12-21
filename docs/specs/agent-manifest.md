@@ -1034,6 +1034,9 @@ agent with it); `blocking_stop` (`codex_config_flags` only) adds `--stand <stand
 `timeout` to it, so the tool holds the turn until the node answers. Every other entry stays the same. An event's `ask` (`min_engine = 49`,
 ADR-0200 layer 1, t-12291; `claude_settings_json` only: Codex's dialog is hidden while its hook waits) is `permission` or `end`; every
 entry of one event name says the same; one event at most says `permission`, with no `matcher` (every permission prompt of the tool),
-and `ask_max_s` (30..=600) is given exactly when one does. The node reads `end` by the event's name when that event's hook reports, and
-ends the run's open prompt then. No shipped manifest sets `ask` yet: the node side is in place, and the hooks writer and the Claude Code
-manifest come with the step that turns it on.
+and `ask_max_s` (30..=600) is given exactly when one does. The node writes that `permission` event's entry as
+`{"type":"command","command":"<agora> agent ask --hook <binding> --event <name> [--session-from <session>]","timeout":<ask_max_s + 10>}`
+in place of its report (the command reports `blocked` itself first), every word quoted as the report's are for the same shell; the
+binding is minted for each launch, and when it cannot be made the entry stays the report and the tool's own dialog decides. Every other
+entry, the same event's included, stays the same, in its order. The node reads `end` by the event's name when that event's hook reports,
+and ends the run's open prompt then. No shipped manifest sets `ask` yet: the Claude Code manifest comes with the step that turns it on.

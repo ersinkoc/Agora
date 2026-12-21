@@ -513,9 +513,30 @@ pub fn claude_settings(
     )>,
     agora: &Path,
 ) -> String {
+    claude_settings_asking(hooks, status, agora, None)
+}
+
+/// ADR-0200 layer 1: [`claude_settings`] for a run whose permission prompt is brought to the window. With `ask_binding` (the binding
+/// the node minted for this launch, [`ask_binding_word`]) and a kind whose manifest has a `permission` event
+/// ([`crate::manifest::HooksSpec::permission_ask`]), that event's entry runs `<agora> agent ask --hook BINDING --event NAME
+/// [--session-from PATH]` in place of its report (the command reports `blocked` itself first), with the hook's `timeout` its
+/// `ask_max_s` and 10 s more, so the node, not the tool, ends the wait. Its words go through the same quoting as every report entry's,
+/// for the same shell. Every other entry, and every entry of the same event that does not ask, is written as [`claude_settings`]
+/// writes it, in the same order. Without a binding, a binding that is not a plain word, or an event or session path the command would
+/// not take, no entry asks: the report stays, and the tool's own dialog decides as before.
+pub fn claude_settings_asking(
+    hooks: Option<(&crate::manifest::HooksSpec, HookShell)>,
+    status: Option<(
+        &crate::manifest::StatusLineSpec,
+        Option<&OwnStatusLine>,
+        &StatusLineShell,
+    )>,
+    agora: &Path,
+    ask_binding: Option<&str>,
+) -> String {
     let mut top = serde_json::Map::new();
     if let Some((spec, shell)) = hooks {
-        top.insert("hooks".into(), hooks_value(spec, agora, shell));
+        top.insert("hooks".into(), hooks_value(spec, agora, shell, ask_binding));
         // t-6321: the manifest's fixed settings for the run (checked: plain names, never `hooks` or `statusLine`).
         for (name, on) in &spec.settings {
             top.insert(name.clone(), json!(*on));
@@ -550,7 +571,51 @@ fn hook_command_in(
     agora: &Path,
     shell: HookShell,
 ) -> String {
-    hook_words(spec, e, agora, shell, Stand::No)
+    hook_words(spec, e, agora, shell, Run::Report(Stand::No))
+}
+
+/// The longest binding an ask entry carries (the node mints 32 hex digits; `agora agent ask` takes at most this many).
+pub const MAX_ASK_BINDING: usize = 64;
+
+/// ADR-0200 layer 1: whether `binding` is one an ask entry may carry: ASCII letters and digits, at most [`MAX_ASK_BINDING`], exactly
+/// what `agora agent ask --hook` takes.
+pub fn ask_binding_word(binding: &str) -> bool {
+    !binding.is_empty()
+        && binding.len() <= MAX_ASK_BINDING
+        && binding.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// ADR-0200 layer 1: the binding and the hook's `timeout` (seconds) of `e`'s ask entry, when `e` is the kind's `permission` event and
+/// its words are ones `agora agent ask` takes (the event a word of `A-Za-z0-9_`, the session path one of `A-Za-z0-9_.`, both checked at
+/// the manifest's load too); `None` writes the report entry instead.
+fn ask_entry<'a>(
+    spec: &crate::manifest::HooksSpec,
+    e: &crate::manifest::HookEvent,
+    binding: Option<&'a str>,
+) -> Option<(&'a str, u64)> {
+    let binding = binding.filter(|b| ask_binding_word(b))?;
+    let (event, secs) = spec.permission_ask()?;
+    let word = |w: &str, extra: &[u8]| {
+        !w.is_empty()
+            && w.len() <= crate::manifest::MAX_HOOK_TEXT
+            && w.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || extra.contains(&b))
+    };
+    let plain = word(&e.name, b"") && spec.session.as_deref().is_none_or(|s| word(s, b"."));
+    (std::ptr::eq(event, e) && e.ask == Some(crate::manifest::HookAsk::Permission) && plain)
+        .then_some((binding, secs.saturating_add(ASK_TIMEOUT_MARGIN_S)))
+}
+
+/// ADR-0200 layer 1: how much longer than the card's own time (`ask_max_s`) the tool lets an ask entry run, so the node's end of the
+/// question, not the tool's, is what ends the wait.
+pub const ASK_TIMEOUT_MARGIN_S: u64 = 10;
+
+/// What one entry's command runs: the report (with a stand, t-6331), or ADR-0200's ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Run<'a> {
+    Report(Stand),
+    /// `agent ask --hook BINDING` in place of `agent report --state STATE`.
+    Ask(&'a str),
 }
 
 /// t-6331: whether a report command stands by in its `Stop` hook, and how.
@@ -563,13 +628,13 @@ enum Stand {
     Only(u64),
 }
 
-/// [`hook_command_in`]'s words, with a stand (t-6331).
+/// [`hook_command_in`]'s words, with a stand (t-6331), or an ask's (ADR-0200 layer 1): every word through the one `quote` of the shell.
 fn hook_words(
     spec: &crate::manifest::HooksSpec,
     e: &crate::manifest::HookEvent,
     agora: &Path,
     shell: HookShell,
-    stand: Stand,
+    run: Run<'_>,
 ) -> String {
     let quote = |w: &str| match shell {
         HookShell::Posix | HookShell::GitBash => sh_quote(w),
@@ -593,15 +658,23 @@ fn hook_words(
         crate::manifest::HookState::Idle => "idle",
         crate::manifest::HookState::Done => "done",
     };
-    let mut words = vec![program, "agent".into(), "report".into()];
-    if !matches!(stand, Stand::Only(_)) {
-        words.extend(["--state".to_string(), state.into()]);
+    let mut words = vec![program, "agent".into()];
+    match run {
+        Run::Ask(binding) => {
+            words.extend(["ask".to_string(), "--hook".into(), quote(binding)]);
+        }
+        Run::Report(stand) => {
+            words.push("report".into());
+            if !matches!(stand, Stand::Only(_)) {
+                words.extend(["--state".to_string(), state.into()]);
+            }
+        }
     }
     words.extend(["--event".to_string(), quote(&e.name)]);
     if let Some(path) = &spec.session {
         words.extend(["--session-from".to_string(), quote(path)]);
     }
-    if let Stand::AfterReport(secs) | Stand::Only(secs) = stand {
+    if let Run::Report(Stand::AfterReport(secs) | Stand::Only(secs)) = run {
         words.extend(["--stand".to_string(), secs.to_string()]);
     }
     words.join(" ")
@@ -637,6 +710,7 @@ fn hooks_value(
     spec: &crate::manifest::HooksSpec,
     agora: &Path,
     shell: HookShell,
+    ask_binding: Option<&str>,
 ) -> serde_json::Value {
     let hooks: serde_json::Map<String, serde_json::Value> = events_by_name(spec)
         .into_iter()
@@ -655,7 +729,7 @@ fn hooks_value(
             // t-6331: the stand runs beside the turn's own report, in the background, and wakes the agent for an item.
             let stand = list.iter().find_map(|e| {
                 stands_at(spec, e, crate::manifest::HookStand::AsyncRewake).map(|secs| {
-                    let command = hook_words(spec, e, agora, shell, Stand::Only(secs));
+                    let command = hook_words(spec, e, agora, shell, Run::Report(Stand::Only(secs)));
                     entry(
                         e,
                         json!({"type": "command", "command": command, "timeout": secs, "async": true, "asyncRewake": true}),
@@ -665,6 +739,11 @@ fn hooks_value(
             let list = list
                 .into_iter()
                 .map(|e| {
+                    // ADR-0200 layer 1: the permission event's entry asks, in place of its report.
+                    if let Some((binding, timeout)) = ask_entry(spec, e, ask_binding) {
+                        let command = hook_words(spec, e, agora, shell, Run::Ask(binding));
+                        return entry(e, json!({"type": "command", "command": command, "timeout": timeout}));
+                    }
                     let command = hook_command_in(spec, e, agora, shell);
                     // A Claude SessionStart reporter must be a direct child to switch the session.
                     let command = if e.name == "SessionStart" && matches!(shell, HookShell::Posix | HookShell::GitBash) {
@@ -712,7 +791,13 @@ pub fn codex_config_flags_for(
                     let (command, timeout) =
                         match stands_at(spec, e, crate::manifest::HookStand::BlockingStop) {
                             Some(secs) => (
-                                hook_words(spec, e, agora, shell, Stand::AfterReport(secs)),
+                                hook_words(
+                                    spec,
+                                    e,
+                                    agora,
+                                    shell,
+                                    Run::Report(Stand::AfterReport(secs)),
+                                ),
                                 secs,
                             ),
                             None => (hook_command_in(spec, e, agora, shell), 5),

@@ -4,8 +4,8 @@
 //! The node renders the card from the tool's input itself ([`render`]), raises it with the single answer only
 //! ([`crate::approvals::NodeApprovals::request_hook`]) and keeps one open question per agent ([`HookAsks`]). A verified answer is
 //! handed to the waiting hook as a word (`allow` or `deny`) only while the question is still open; anything that ends it first (a
-//! key at the terminal, the agent moving on, the hook giving up, the agent ending) closes it, withdraws the card and leaves the
-//! tool's own dialog to decide. A late answer is refused (`approval.answered_elsewhere`) and spends nothing.
+//! key at the terminal, the agent moving on, the hook giving up, the agent ending, the hub link going down) closes it, withdraws the
+//! card and leaves the tool's own dialog to decide. A late answer is refused (`approval.answered_elsewhere`) and spends nothing.
 //!
 //! Lock order: [`HookAsks`]' own lock, then the approvals' routes, then their queue (as [`crate::approvals::NodeApprovals`] takes
 //! them), then the event log. Nothing under the approvals' locks or the event log ever takes [`HookAsks`]' lock.
@@ -35,7 +35,8 @@ const CLOSED_MEMORY: usize = 1024;
 /// Why a question ended without the person's answer from the window: the closed set of words the hook is told (`ended`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AskEnd {
-    /// Nobody could answer: the hub link is down or not set up, or no device is trusted (D1). No card was raised.
+    /// Nobody could answer: the hub link is down or not set up, or no device is trusted (D1), and no card was raised; or the hub link
+    /// went down while the card was open ([`HookAsks::close_all`]), and it was withdrawn.
     NoOne,
     /// Another question of the agent is open, or the node holds [`MAX_OPEN_ASKS`]. No card was raised.
     Busy,
@@ -386,6 +387,21 @@ impl HookAsks {
         }
         let mut inner = self.lock();
         self.close_locked(&mut inner, agent, end)
+    }
+
+    /// Closes every open question as [`Self::close`] does, each hook told `end` and each card withdrawn: the node's hub link went down,
+    /// so no one can answer from the window (agent-249's rule: `no_one`, and the tool's own dialog decides). How many were open. Cheap
+    /// when none is open on the node.
+    pub fn close_all(&self, end: AskEnd) -> usize {
+        if self.count.load(Ordering::Acquire) == 0 {
+            return 0;
+        }
+        let mut inner = self.lock();
+        let agents: Vec<AgentId> = inner.open.keys().cloned().collect();
+        agents
+            .iter()
+            .filter(|agent| self.close_locked(&mut inner, agent, end))
+            .count()
     }
 
     fn close_locked(&self, inner: &mut Inner, agent: &AgentId, end: AskEnd) -> bool {
@@ -801,6 +817,54 @@ mod tests {
         assert!(approvals
             .request(&agent, HOOK_ROUTE, "Bash", "ls", 0)
             .is_none());
+    }
+
+    /// The hub link went down: every open question ends `no_one`, each card said withdrawn once; a card already gone is not said
+    /// again, and with none open nothing is done.
+    #[test]
+    fn close_all_ends_every_open_question_and_withdraws_each_card_once() {
+        let (a, approvals, told) = asks();
+        assert_eq!(a.close_all(AskEnd::NoOne), 0);
+        let one = a
+            .open(&AgentId::new("agent-1"), "Bash", "ls", 0, 60_000)
+            .unwrap();
+        let two = a
+            .open(&AgentId::new("agent-2"), "Bash", "pwd", 0, 60_000)
+            .unwrap();
+        let three = a
+            .open(&AgentId::new("agent-3"), "Write", "{}", 0, 60_000)
+            .unwrap();
+        // A stop withdrew and told the third card already.
+        approvals.cancel_agent(&AgentId::new("agent-3"));
+        assert_eq!(a.close_all(AskEnd::NoOne), 3);
+        for opened in [&one, &two, &three] {
+            assert_eq!(
+                opened.answer.try_recv(),
+                Ok(AskDecision::Ended(AskEnd::NoOne))
+            );
+            assert!(!approvals.is_pending(&opened.approval_id));
+        }
+        assert_eq!(a.open_count(), 0);
+        let said = told.0.lock().unwrap().clone();
+        for opened in [&one, &two] {
+            assert_eq!(
+                said.iter()
+                    .filter(|l| **l == format!("withdrawn {}", opened.approval_id))
+                    .count(),
+                1,
+                "{said:?}"
+            );
+        }
+        assert!(!said.contains(&format!("withdrawn {}", three.approval_id)));
+        // A late answer to a question closed this way is told it came too late, and spends nothing.
+        let r = resolve(&one.approval_id, true, ApprovalScope::Once);
+        assert_eq!(take(&a, &r).err(), Some(NotAnswered::Closed));
+        assert_eq!(a.close_all(AskEnd::NoOne), 0);
+        // A question opened after it is open as any.
+        let next = a
+            .open(&AgentId::new("agent-1"), "Bash", "ls", 0, 60_000)
+            .unwrap();
+        assert!(approvals.is_pending(&next.approval_id));
     }
 
     #[test]

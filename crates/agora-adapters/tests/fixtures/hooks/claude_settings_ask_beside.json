@@ -1,0 +1,57 @@
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/agora' agent report --state blocked --event 'PermissionRequest' --session-from 'session_id'",
+            "timeout": 5,
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash"
+      },
+      {
+        "hooks": [
+          {
+            "command": "'/opt/agora' agent ask --hook 'B1' --event 'PermissionRequest' --session-from 'session_id'",
+            "timeout": 70,
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "'/opt/agora' agent report --state working --event 'PermissionRequest' --session-from 'session_id'",
+            "timeout": 5,
+            "type": "command"
+          }
+        ],
+        "matcher": "mcp__srv__.*"
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/agora' agent report --state idle --event 'Stop' --session-from 'session_id'",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "async": true,
+            "asyncRewake": true,
+            "command": "'/opt/agora' agent report --event 'Stop' --session-from 'session_id' --stand 120",
+            "timeout": 120,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

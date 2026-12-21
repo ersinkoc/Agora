@@ -2999,6 +2999,89 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// ADR-0200 layer 1 (t-12291 step 3): the binding minted for a launch is what the hooks file's permission entry carries, and only
+    /// that entry: it runs `agent ask --hook <binding>` with the kind's `ask_max_s` and 10 s as its timeout, every other entry reports
+    /// as before. A kind with no `permission` event writes no ask at all.
+    #[test]
+    #[cfg(unix)]
+    fn the_hooks_file_carries_the_launchs_binding_in_its_permission_entry_only() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("ask-file");
+        sup.cfg.limits.max_agents = Some(2);
+        sup.set_hooks_root(root.join("hooks"));
+        sup.set_launch_hook(Box::new(|launch| {
+            Some(agora_adapters::inject::Endpoint {
+                command: launch.worktree.join("agora"),
+                socket: launch.worktree.join("mesh.sock"),
+            })
+        }));
+        let kind = |name: &str, ask: bool| {
+            let (secs, permission, end) = if ask {
+                (
+                    "ask_max_s = 45\n",
+                    "ask = \"permission\"\n",
+                    "ask = \"end\"\n",
+                )
+            } else {
+                ("", "", "")
+            };
+            Manifest::parse(&format!(
+                "kind = \"{name}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 49\n[process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\"]\n\
+                 [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\nsession = \"session_id\"\n{secs}\
+                 [[hooks.event]]\nname = \"PermissionRequest\"\nstate = \"blocked\"\n{permission}\
+                 [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n{end}"
+            ))
+            .unwrap()
+        };
+        sup.register(kind("asks", true));
+        sup.register(kind("plain", false));
+        let now = Instant::now();
+        let a = sup.start(&req(&repo, &root, "asks", "first"), now).unwrap();
+        let b = sup
+            .start(&req(&repo, &root, "plain", "second"), now)
+            .unwrap();
+        let binding = sup.ask_binding(&a).unwrap();
+        let read = |id: &AgentId| -> serde_json::Value {
+            let text =
+                std::fs::read_to_string(root.join("hooks").join(format!("{}.json", id.as_str())))
+                    .unwrap();
+            serde_json::from_str(&text).unwrap()
+        };
+        let file = read(&a);
+        let asks = &file["hooks"]["PermissionRequest"];
+        assert_eq!(asks.as_array().unwrap().len(), 1, "{file}");
+        let command = asks[0]["hooks"][0]["command"].as_str().unwrap();
+        assert!(
+            command.ends_with(&format!(
+                " agent ask --hook '{binding}' --event 'PermissionRequest' --session-from 'session_id'"
+            )),
+            "{command}"
+        );
+        assert_eq!(asks[0]["hooks"][0]["timeout"], 55);
+        let stop = file["hooks"]["Stop"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        assert!(
+            stop.ends_with(" agent report --state idle --event 'Stop' --session-from 'session_id'"),
+            "{stop}"
+        );
+        assert_eq!(file.to_string().matches("agent ask").count(), 1);
+        let plain = read(&b);
+        assert!(!plain.to_string().contains("agent ask"), "{plain}");
+        assert!(
+            plain["hooks"]["PermissionRequest"][0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains(" agent report --state blocked --event 'PermissionRequest'")
+        );
+        assert_eq!(sup.ask_binding(&b), None);
+        let _ = sup.stop(&a);
+        let _ = sup.stop(&b);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_verified_switch_keeps_the_old_id_when_the_report_or_owner_does_not_match() {
