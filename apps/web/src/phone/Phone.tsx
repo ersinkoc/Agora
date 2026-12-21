@@ -740,7 +740,12 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent && <AgentQuotaButton agent={agent} className="phone-iconbtn" />}
         {agent && <CloseAgentMenu agent={agent} history={!agent.closed && (agent.terminal === false || (asChat && (!!chatSource || !source)))}
           {...(takesImages ? { images: () => imagePick.current?.click() } : {})} />}
-        {next && <Button className="phone-next" onClick={() => onOpen(next)}>{t('phone-next', { count: elsewhere.length })}</Button>}
+        {/* t-12184: under 360 px Next is its arrow and count, so the agent's name keeps its room (at 320 it was cut to 24–62 px); its
+            words stay its name and tooltip, and it stays a finger wide. */}
+        {next && <Button className="phone-next" onClick={() => onOpen(next)} aria-label={t('phone-next', { count: elsewhere.length })} title={t('phone-next', { count: elsewhere.length })}>
+          <span aria-hidden className="max-[22.5rem]:hidden">{t('phone-next', { count: elsewhere.length })}</span>
+          <span aria-hidden className="hidden items-center gap-0.5 max-[22.5rem]:inline-flex" data-phone-next-count><Icon name="chevron" className="size-3 rtl:rotate-180" />{elsewhere.length}</span>
+        </Button>}
       </>}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
       {!agent ? <div className="grid justify-items-start gap-3 p-4"><p className="m-0">{t('focus-not-found')}</p><button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>

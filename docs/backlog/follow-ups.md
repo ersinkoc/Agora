@@ -77,9 +77,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   375 px the machine comes back and both are cut ("● Working lap… · Runni…" at 360 px). Showing it whole needs a move: the machine rule
   widened to about 375 px, the state pill as a dot only while an activity shows, or a two-line subtitle that makes the bar taller. The
   leader puts these to the maintainer; none is built.
-- **On a 320 px phone an agent's name is cut to a few letters** (agent-272, measured with the phone head fix, 2026-12-21): Next and the
-  icon buttons keep their 44 px, so at 320 the demo's names get 24–62 px ("codex · teal" 30, "claude-code · sky" 24); at 390 they
-  fit. Keeping the name needs a move: Next as a count alone below about 360 px, or the quota button into the menu. None is built.
 - **Esc closes a chip's tooltip and the dialog under it at once** (t-12188, agent-249's S2, 2026-12-21): the kit tooltip
   (`components/Tip.tsx`) closes on Esc from a capture listener but lets the key through, so with a chip focused inside a dialog or the
   phone's sheet one Esc closes both (true of the acts-without-asking sign alone before, now of every chip). Esc should dismiss the tooltip
@@ -685,6 +682,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A gap in the merging direction: two agents can lease one file on APFS. The fold needs a step that maps `ß` to `ss` after the
   lowercase, with a test that `straße.rs`, `STRASSE.rs` and `STRAẞE.rs` all conflict; the change found in blackview's folder went
   the other way (kept `ß` apart) and was not landed.
+- **At 320 px an agent's tools row puts its last button past the screen** (agent-272's read of t-12184, 2026-12-21). On the phone's
+  agent screen, `.phone-tools--compact` (the Terminal | Conversation switch, then the changes, files, clipboard and preview icon
+  buttons) does not wrap and does not scroll sideways, so with four tools beside the switch the last one is cut at the screen's edge
+  (demo agents a1 and a8, before and after t-12184 alike). It needs the row to scroll, wrap below 360 px, or fold a tool; a design call.
 
 ## Windows (**win**)
 

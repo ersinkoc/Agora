@@ -187,7 +187,14 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
   color: var(--text-muted);
 }
 .phone-iconbtn:hover, .phone-iconbtn:active { background: var(--surface-2); color: var(--text); }
-.phone-next { flex: none; }
+.phone-next { flex: none; min-width: var(--tap); }
+/* t-12184: under 360 px an agent's screen keeps its name readable (at 320 "claude-code · sky" had 24 px): Next is its arrow and
+   count (Phone.tsx), and the bar's gaps and edges take one space step, not two. Every control stays in the bar and a finger wide. */
+@media (width < 22.5rem) {
+  .phone__top { gap: var(--space-1); padding-right: var(--space-1); padding-left: max(var(--space-1), var(--agora-traffic-lights-width, 0px)); }
+  /* The arrow and a count of one or two digits fit the 44 px of a finger, so Next takes no more room than that. */
+  .phone .phone-next { padding-inline: var(--space-1); }
+}
 /* An agent screen's top bar keeps the agent's name (the 0.3.91 Nightfall pass): at 390 px a "Runs inside" chip and Next left the name
    no room (0 px) and pushed the bar 22 px past the screen, the chip over the state line. The chips beside the name give way instead:
    "Runs inside …" shows its terminal icon (its words stay its accessible name and show in the Agents list's row), and "Asks less"

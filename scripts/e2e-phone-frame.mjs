@@ -19,6 +19,8 @@
 //   7. The t-11020 walk's small faults (t-11071): at 320 × 640 and 360 × 740, in English and Turkish, every key of the terminal's key
 //      bar is on the screen and a finger wide (two rows when one does not fit), and the file browser shows no key hints; at 390 × 844 a card's
 //      task number is a finger wide, and with Update machines… offered the Machines intro keeps its width.
+//   8. At 320 × 640 and 340 × 740, in both themes, every demo agent's screen keeps its name readable in the top bar (t-12184): the whole
+//      name or its first 12 characters, nothing past the screen, every button of the bar a finger (Next is its arrow and count there).
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-phone-frame.mjs
@@ -224,6 +226,46 @@ try {
       await page.waitForTimeout(800);
       const hints = await page.evaluate(() => [...document.querySelectorAll('.ide-kbd')].filter((k) => k.getClientRects().length > 0).map((k) => k.textContent));
       check(hints.length === 0, `${tag}: the file browser shows no key hints on a touch screen${hints.length ? ` (${hints.join(', ')})` : ''}`);
+      await ctx.close();
+    }
+  }
+  // t-12184: at 320 and 340 px, in both themes, every demo agent's screen keeps the agent's name readable in its top bar (the whole
+  // name, or at least its first 12 characters' width), nothing past the screen, and Back, Next, the quota and the menu a finger each:
+  // under 360 px Next is its arrow and count.
+  for (const [w, h] of [[320, 640], [340, 740]]) {
+    for (const scheme of ['dark', 'light']) {
+      const tag = `${w}×${h} ${scheme}`;
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+      ctx.on('weberror', (event) => check(false, `${tag}: uncaught page error: ${event.error()}`));
+      await ctx.addInitScript((origin) => { if (location.origin !== origin) return; localStorage.setItem('ui.language', 'en'); localStorage.setItem('agora.attention.mode', 'off'); }, new URL(base).origin);
+      const page = await ctx.newPage();
+      for (const id of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9']) {
+        await page.goto(`${base}#/agent/${id}`);
+        await page.waitForSelector('.phone__top .phone-title', { timeout: 60000 });
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForTimeout(300);
+        const m = await page.evaluate(() => {
+          const title = document.querySelector('.phone__top .phone-title');
+          const text = title?.textContent ?? '';
+          const style = getComputedStyle(title);
+          const probe = document.createElement('span');
+          probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap';
+          probe.style.font = style.font;
+          probe.style.letterSpacing = style.letterSpacing;
+          probe.textContent = [...text].slice(0, 12).join('');
+          document.body.append(probe);
+          const need = probe.getBoundingClientRect().width;
+          probe.remove();
+          const top = document.querySelector('.phone__top');
+          const right = Math.max(...[...top.querySelectorAll('*')].map((e) => e.getBoundingClientRect().right));
+          const small = [...top.querySelectorAll('.phone-iconbtn, .phone-next, [aria-haspopup]')].filter((b) => b.getClientRects().length > 0)
+            .map((b) => b.getBoundingClientRect()).filter((r) => r.width < 43.5 || r.height < 43.5).length;
+          return { text, shown: title.clientWidth, whole: title.scrollWidth, need, right, screen: document.documentElement.clientWidth, small };
+        });
+        const readable = m.shown + 0.5 >= m.whole || m.shown + 0.5 >= m.need;
+        check(readable && m.right <= m.screen + 0.5 && m.small === 0,
+          `${tag} ${id}: the name "${m.text}" is readable in the top bar (${m.shown} of ${m.whole} px; 12 characters take ${Math.round(m.need)}), nothing past the screen (${Math.round(m.right)} of ${m.screen}), every button a finger${m.small ? ` (${m.small} small)` : ''}`);
+      }
       await ctx.close();
     }
   }
