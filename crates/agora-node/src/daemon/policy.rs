@@ -455,6 +455,9 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
 /// [`crate::grants::Grants::follow_policy`]).
 pub fn policy_of(text: &str) -> Policy {
     let mut p = Policy::default();
+    // ADR-0047 decision 1: the level of a sandbox line that names no project or a malformed kind holds for every agent, so it is
+    // applied after every line (a later `sandbox = <level>` line sets the default, never below it).
+    let mut malformed_floor = crate::sandbox::Level::Off;
     for line in text
         .lines()
         .map(str::trim)
@@ -793,8 +796,7 @@ pub fn policy_of(text: &str) -> Policy {
                         (_, Some(kind)) => p.sandbox.set_kind(kind, level),
                         _ => {
                             p.problems.push(key.chars().take(80).collect());
-                            let all = p.sandbox.settings_mut();
-                            all.level = all.level.strictest(level);
+                            malformed_floor = malformed_floor.strictest(level);
                         }
                     }
                 }
@@ -990,6 +992,8 @@ pub fn policy_of(text: &str) -> Policy {
             }
         }
     }
+    let all = p.sandbox.settings_mut();
+    all.level = all.level.strictest(malformed_floor);
     if !p.problems.is_empty() {
         p.skip_permissions = crate::launch_options::SkipPermissions::Forbid;
     }
@@ -1533,6 +1537,49 @@ mod resume_policy_tests {
             assert_eq!(p.sandbox.level_for("demo", "other"), Level::Worktree);
             assert_eq!(p.sandbox.level_for("other", "fake-2"), Level::Worktree);
             assert_eq!(p.sandbox.level_for("other", "other"), Level::Off);
+        }
+    }
+
+    #[test]
+    fn a_malformed_sandbox_line_holds_for_every_agent_whatever_comes_after_it_f517201() {
+        for text in [
+            "sandbox = off\nsandbox.kind.Codex = worktree\n",
+            "sandbox.kind.Codex = worktree\nsandbox = off\n",
+            "sandbox.project. = worktree\nsandbox = off\n",
+        ] {
+            let p = policy_of(text);
+            assert!(!p.problems.is_empty(), "{text:?}");
+            assert_eq!(
+                p.sandbox.level_for("other", "codex"),
+                Level::Worktree,
+                "{text:?}"
+            );
+        }
+        // The floor never lowers a stricter default, in either order; a later well-formed line never lowers it; two malformed lines
+        // keep the stricter.
+        for (text, want) in [
+            (
+                "sandbox = worktree-offline\nsandbox.kind.Codex = worktree\n",
+                Level::WorktreeOffline,
+            ),
+            (
+                "sandbox.kind.Codex = worktree\nsandbox = worktree-offline\n",
+                Level::WorktreeOffline,
+            ),
+            (
+                "sandbox.kind.Codex = worktree\nsandbox.kind.codex = off\nsandbox = off\n",
+                Level::Worktree,
+            ),
+            (
+                "sandbox.kind.A = worktree\nsandbox.kind.B = worktree-offline\nsandbox = off\n",
+                Level::WorktreeOffline,
+            ),
+        ] {
+            assert_eq!(
+                policy_of(text).sandbox.level_for("other", "codex"),
+                want,
+                "{text:?}"
+            );
         }
     }
 }
