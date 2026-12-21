@@ -12,6 +12,10 @@ through the hub, the same on all the person's devices ([below](#keeping-themes-t
 as the person's own opaque value and never reads them. The hub also keeps the [community catalog](#the-community-catalog), which it
 fetches on its owner's command (build step 5).
 
+A saved light or dark (`agora.theme` in the browser) is set before the first paint by a small script of its own,
+`apps/web/src/themes/themeFirst.js`, so a window never opens in the system's scheme first. It sets the scheme only: a theme of your own
+or from a pack brings its colours with the main script a moment later.
+
 **Format 2** ([ADR-0113](../adr/0113-deep-themes-and-community-themes-stay-data.md), below) goes deeper where the look comes from:
 both schemes in one file, the terminal's palette, the colours of the window's parts, and the window's chrome (pane borders and
 gaps, the tab bar, density, how a state is shown, shadows, motion), always as values from closed lists, never CSS. A theme stays

@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { localeModule } from './localeBuild';
@@ -24,8 +25,23 @@ const longWithoutWasm = {
   },
 };
 
+// The saved light or dark before the first paint (src/themes/themeFirst.js, t-12496): a classic script before the styles, from this
+// origin, as the page policy allows no inline one. In the build its name carries its content's hash, so the hub lets it be kept for good
+// like every other file in assets/ and only the first visit waits for it.
+const themeFirst = () => {
+  const source = readFileSync(new URL('./src/themes/themeFirst.js', import.meta.url), 'utf8');
+  const fileName = `assets/themeFirst-${createHash('sha256').update(source).digest('base64url').replace(/[-_]/g, '').slice(0, 8)}.js`;
+  let built = false;
+  return {
+    name: 'theme-first',
+    configResolved(config: { command: string }) { built = config.command === 'build'; },
+    generateBundle(this: { emitFile: (file: { type: 'asset'; fileName: string; source: string }) => string }) { this.emitFile({ type: 'asset', fileName, source }); },
+    transformIndexHtml: () => [{ tag: 'script', attrs: { src: built ? `/${fileName}` : '/src/themes/themeFirst.js' }, injectTo: 'head-prepend' as const }],
+  };
+};
+
 export default defineConfig({
-  plugins: [longWithoutWasm, react(), tailwindcss(), {
+  plugins: [longWithoutWasm, themeFirst(), react(), tailwindcss(), {
     name: 'prune-unused-codecs',
     apply: 'build',
     enforce: 'pre',

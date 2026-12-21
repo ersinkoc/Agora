@@ -635,10 +635,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A merge rule (the union of members at a version past both, refused on two leaders) was not taken: the maintainer chose to keep
   refusing (option (a), 2026-12-06). The owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
   join, and sets them again on the shared board.
-- **WebKit's first frame is black for under 100 ms** (UI round 9, "not counted", 2026-12-09). In both themes, headless WebKit paints its
-  first load frame black before the theme's surface; Chromium paints the surface at once. Likely a headless artefact. Look once in the
-  desktop app (WKWebView, WebKitGTK); if it is real, give `apps/web/index.html` a `color-scheme` meta and an inline background per
-  scheme, so the page has its colour before the CSS loads.
+- **A new desktop window may show white before its first page** (from "WebKit's first frame is black", UI round 9; measured on the Mac
+  2026-12-21, t-12496). The black frame isn't there in WKWebView: 160 loads of the built page over another page and 40 in new web views,
+  dark and light, the window's own pixels read about every 6 ms, and none was black, while a page black for 100 ms on purpose was seen
+  4 of 4. What was real is fixed: a saved light or dark unlike the system's first drew the system's colours. Left: a brand-new web view
+  on a dark system showed white, the view's own default, in 9 of 20 loads before the page's surface. The desktop app starts its window
+  hidden, so look once in the real app whether it shows before its first page is drawn; if so, give the window a background colour.
+  WebKitGTK wasn't measured.
 - **In namespace mode a confined agent's memory is open to the user's unconfined processes** (t-5130, gmktec/agent-28, 2026-12-09).
   Measured on gmktec with the probe at `Yes` (sysctl `apparmor_restrict_unprivileged_userns` 0 for the run): an unconfined agent opened
   a confined agent's `/proc/<pid>/mem`; in the fallback the same open is refused (EACCES). The agent's user namespace is owned by the
