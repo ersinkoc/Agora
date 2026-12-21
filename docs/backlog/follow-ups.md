@@ -706,11 +706,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   launch level for it, so `flow_check_confinement` refuses its checks. Its jobs now take that level from the session ledger (the entry's
   `confinement` for the same run, `Supervisor::job_check_confinement`); flow checks could do the same, but decision 4 lists a taken-up run
   as refused on purpose, so enabling them is an ADR change for the maintainer.
-- **The window's device-key store opens IndexedDB for every request and does not close it** (t-12214, from the unowned fixes found in
-  blackview's shared folder, 2026-12-21). `indexedDbStore` (apps/web/src/net/approval.ts) opens the `keys` database per `load` or
-  `save` and never closes it (left to the garbage collector); a later version upgrade can then wait on them (`blocked`). The fix found
-  closed the connection once the request ends, but nothing in jsdom (no IndexedDB) can show the leak or the fix, so it was not landed
-  unproven: it needs a browser test (two loads, then a version change that must not be blocked) before it goes in.
 - **At 320 px an agent's tools row puts its last button past the screen** (agent-272's read of t-12184, 2026-12-21). On the phone's
   agent screen, `.phone-tools--compact` (the Terminal | Conversation switch, then the changes, files, clipboard and preview icon
   buttons) does not wrap and does not scroll sideways, so with four tools beside the switch the last one is cut at the screen's edge

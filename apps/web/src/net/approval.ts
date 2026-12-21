@@ -327,7 +327,7 @@ export function indexedDbStore(): KeyStore | undefined {
             try { resolve(req.result); } catch (error) { reject(error); }
           };
           req.onerror = () => reject(req.error);
-        }),
+        }).finally(() => db.close()),
     );
   return {
     load: () => run('readonly', (s) => s.get('device')) as Promise<{ id: string; keys: CryptoKeyPair } | undefined>,

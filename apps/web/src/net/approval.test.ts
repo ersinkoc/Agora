@@ -10,6 +10,30 @@ function memoryStore(): KeyStore {
 }
 
 describe('device storage', () => {
+  it('closes on a synchronous transaction failure and an asynchronous write failure', async () => {
+    const failure = new DOMException('Write failed', 'AbortError');
+    const write = { error: failure, onerror: () => {} };
+    const db = { close: vi.fn(), transaction: vi.fn()
+      .mockImplementationOnce(() => { throw failure; })
+      .mockReturnValue({ objectStore: () => ({ put: () => write }) }) };
+    const open = { result: db, onsuccess: () => {} };
+    vi.stubGlobal('indexedDB', { open: () => open });
+    try {
+      const store = indexedDbStore()!;
+      const load = store.load();
+      open.onsuccess();
+      await expect(load).rejects.toBe(failure);
+      expect(db.close).toHaveBeenCalledTimes(1);
+      const save = store.save(await thisDevice(memoryStore()));
+      open.onsuccess();
+      await Promise.resolve();
+      expect(db.close).toHaveBeenCalledTimes(1);
+      write.onerror();
+      await expect(save).rejects.toBe(failure);
+      expect(db.close).toHaveBeenCalledTimes(2);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('rejects a failed WebKit result read without replacing the device and allows a later read', async () => {
     const failure = new DOMException('Cannot clone', 'DataCloneError');
     const saved = await thisDevice(memoryStore());
@@ -19,7 +43,7 @@ describe('device storage', () => {
       get result() { if (unreadable) throw failure; return saved; },
     };
     const put = vi.fn();
-    const db = { transaction: () => ({ objectStore: () => ({ get: () => read, put }) }) };
+    const db = { close: vi.fn(), transaction: () => ({ objectStore: () => ({ get: () => read, put }) }) };
     const open = { result: db, onsuccess: () => {} };
     vi.stubGlobal('indexedDB', { open: () => open });
     try {
@@ -32,9 +56,11 @@ describe('device storage', () => {
         return pending;
       };
       await expect(load()).rejects.toBe(failure);
+      expect(db.close).toHaveBeenCalledTimes(1);
       unreadable = false;
       expect((await load()).id).toBe(saved.id);
       expect(put).not.toHaveBeenCalled();
+      expect(db.close).toHaveBeenCalledTimes(2);
     } finally { vi.unstubAllGlobals(); }
   });
 });
