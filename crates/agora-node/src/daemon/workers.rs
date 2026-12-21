@@ -1795,6 +1795,8 @@ fn take_up_confinement(
 
 /// t-11636 slice 5c: the kept job a taken-up run that counts as unconfined still runs in, while the arm is on (`on`): any record naming
 /// one, a kept start's that failed its check and one an earlier node already took up as unconfined (no word, the name only) alike.
+/// A record that passes its check as confined never gets here: `take_up_confinement` returns before it calls this (control flow, not a test;
+/// agent-249's read of 4343cd701).
 fn unconfined_kept_name(
     on: bool,
     entry: &crate::ledger::Entry,
