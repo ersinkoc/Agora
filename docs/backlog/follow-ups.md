@@ -172,8 +172,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Since t-12075 the terminals of a page that share a font take the widths the first one measured (a page-wide map keyed by the
   font, sizes, weights, spacing and pixel ratio; nothing kept or copied while the fonts load). The page-wide map does not remove the
   characters outside the 254, which each terminal still measures alone once; upstream's batch measure would.
-  A terminal that filled its cache before a web font finished loading keeps those widths (fallback-font numbers) until xterm empties
-  its cache; `widthCache.ts` could refill each kept cache at `document.fonts`' `loadingdone` (t-12075, agent-249's note).
 - **Web bundle: two more cuts, both decided against for now** (t-7222, 2026-12-15, **decision**).
   The first cut (85b22fce6, `apps/web/pruneEncode.ts`) freed 17.8 kB of the embedded dist. Measured on 157c11783, the rest of the 40 kB
   goal needs two changes the maintainer rejected for now: (a) take the Gallery and Catalog pages (`#/gallery`, `#/catalog`;

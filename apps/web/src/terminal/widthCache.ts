@@ -67,26 +67,60 @@ export function fillWidths(cache: WidthCache): void {
   for (const el of spans) el.remove();
 }
 
-const kept = new WeakSet<object>();
+// The caches taken in hand, each with its terminal and xterm's own clear (t-12085): a font that finishes loading refills them. Weak, so a
+// terminal that is gone is not held: the map's entry goes with its cache, and the set's reference no longer finds it.
+interface Kept { term: unknown; clear: () => void }
+const kept = new WeakMap<WidthCache, Kept>();
+const live = new Set<WeakRef<WidthCache>>();
 
 // One page, one set of widths (t-12075). A width depends only on the font, its size and weights, the spacing and the pixel ratio, so the
 // terminals of a page that share them take the numbers the first one measured instead of each laying the page out again. The first
 // terminal of a key measures (fillWidths), the others copy; every width written is one a terminal measured, so a terminal still measures
 // any other character itself, once. Nothing is kept, or copied, while the page's fonts are still loading (a width measured in the
-// fallback font is wrong for the real one), and a font that finishes loading empties the map.
+// fallback font is wrong for the real one), and a font that finishes loading empties the map and refills every kept cache (below).
 interface Shared { flat: Float32Array; holey: Map<string, number> }
 const shared = new Map<string, Shared>();
 /** How many font keys the map keeps (a font or size change makes a new one); the oldest leaves first. */
 export const MAX_SHARED = 8;
 let fontsWatched = false;
 
+// A cache filled while the fonts load is refilled once they are all loaded too, whatever the browser says of each load (WebKit's
+// `loadingdone` named no face in a benchmark, t-12085): the families of the faces still loading at each such fill are noted, and those
+// refilled when `document.fonts.ready` settles (the window's own Inter among them refills no terminal); a set that cannot be listed
+// refills them all.
+let readyArmed = false;
+let pendingAll = false;
+const pending = new Set<string>();
+function notePending(fonts: FontFaceSet): void {
+  try {
+    for (const face of fonts as unknown as Iterable<FontFace>) if (face.status !== 'loaded') pending.add(familyName(face.family));
+  } catch {
+    pendingAll = true;
+  }
+}
+
 function fontsReady(): boolean {
   const fonts = typeof document === 'undefined' ? undefined : document.fonts;
   if (fonts && !fontsWatched && typeof fonts.addEventListener === 'function') {
     fontsWatched = true;
-    fonts.addEventListener('loadingdone', () => shared.clear());
+    fonts.addEventListener('loadingdone', (e) => fontLoaded((e as Partial<FontFaceSetLoadEvent> | undefined)?.fontfaces));
   }
-  return !fonts || fonts.status !== 'loading';
+  const ready = !fonts || fonts.status !== 'loading';
+  if (!ready && fonts?.ready && typeof fonts.ready.then === 'function') {
+    notePending(fonts);
+    if (!readyArmed) {
+      readyArmed = true;
+      const settle = () => {
+        const families = pendingAll ? undefined : new Set(pending);
+        readyArmed = false;
+        pendingAll = false;
+        pending.clear();
+        if (!families || families.size) refillLater(families);
+      };
+      void fonts.ready.then(settle, settle);
+    }
+  }
+  return ready;
 }
 
 // The terminal's options that change a character's width, with the pixel ratio; nothing here lays the page out.
@@ -116,10 +150,75 @@ export function fillShared(cache: WidthCache, key: string | undefined, again = f
   fillWidths(cache);
   // Measuring lays the page out, and a font declared but not used yet starts loading then: look again, so widths that may have been
   // measured in the fallback font are not kept (the terminal itself keeps them, as before).
-  if (ready && fontsReady()) {
+  // A terminal off screen measured nothing: there is nothing to share (t-12085; the next one of its font measures instead).
+  if (ready && fontsReady() && cache._flat.some((w) => w > 0)) {
     shared.delete(key);
     shared.set(key, widthsOf(cache));
     while (shared.size > MAX_SHARED) shared.delete(shared.keys().next().value as string);
+  }
+}
+
+// t-12085: a terminal that filled its cache while the page's fonts loaded holds widths measured in the fallback font, and kept them until
+// xterm emptied the cache. Once a font finishes loading, every kept cache is emptied (xterm's own clear, so the widths xterm measured
+// alone in the fallback go too and are measured again when drawn) and filled as when it was taken in hand: the terminals of one font
+// share one layout. A terminal whose widths changed draws its rows again, which then take the new widths; one whose did not is left
+// alone. The refill waits a frame, as WebKit tells of a load before its layout uses the new font. Only the terminals whose font list
+// names a family that loaded are refilled (the window's own Inter loads cost them nothing); a load that does not say which faces it
+// was, and the moment all fonts are loaded after a cache was filled while they loaded, refill them all.
+let refill = 0;
+let loaded: Set<string> | undefined = new Set(); // the families loaded since the last refill; undefined: unknown, so all
+const familyName = (f: string) => f.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+function usesLoaded(key: string | undefined, families: Set<string> | undefined): boolean {
+  if (!families) return true;
+  const family = key === undefined ? undefined : (JSON.parse(key) as unknown[])[0];
+  return typeof family !== 'string' || family.split(',').some((f) => families.has(familyName(f)));
+}
+function fontLoaded(faces: readonly FontFace[] | undefined): void {
+  // An event that names no face says nothing of which: every terminal is refilled.
+  refillLater(faces?.length ? new Set(faces.map((f) => familyName(f.family))) : undefined);
+}
+
+function refillLater(families: Set<string> | undefined): void {
+  if (loaded) {
+    if (families) for (const f of families) loaded.add(f);
+    else loaded = undefined;
+  }
+  for (const key of [...shared.keys()]) if (usesLoaded(key, loaded)) shared.delete(key);
+  if (refill) return;
+  const later = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f: () => void) => setTimeout(f, 0);
+  refill = later(() => {
+    const families = loaded;
+    refill = 0;
+    loaded = new Set();
+    refillKept(families);
+  }) as unknown as number;
+}
+
+function refillKept(families: Set<string> | undefined): void {
+  for (const key of [...shared.keys()]) if (usesLoaded(key, families)) shared.delete(key);
+  const unmeasured: Array<[WidthCache, Kept]> = [];
+  for (const ref of live) {
+    const cache = ref.deref();
+    const entry = cache && kept.get(cache);
+    // xterm's dispose takes the container out of the page and drops the variable part of the cache.
+    if (!cache || !entry || !cache._holey || !cache._container.isConnected) { live.delete(ref); continue; }
+    if (!usesLoaded(widthKey(entry.term), families)) continue;
+    const before = cache._flat.slice();
+    const beforeHoley = new Map(cache._holey);
+    entry.clear.call(cache);
+    fillShared(cache, widthKey(entry.term));
+    if (!cache._flat.some((w) => w > 0)) unmeasured.push([cache, entry]);
+    const changed = cache._flat.some((w, i) => w > 0 && w !== before[i])
+      || [...(cache._holey ?? [])].some(([c, w]) => beforeHoley.get(c) !== w);
+    const term = entry.term as { rows?: number; refresh?: (start: number, end: number) => void };
+    if (changed && typeof term.refresh === 'function' && typeof term.rows === 'number') term.refresh(0, term.rows - 1);
+  }
+  // A terminal off screen lays nothing out: it takes what a terminal of its font measured after it, else xterm measures when it draws.
+  for (const [cache, entry] of unmeasured) {
+    const known = shared.get(widthKey(entry.term) ?? '');
+    if (!known) continue;
+    known.flat.forEach((w, i) => { if (w > 0) cache._flat[i] = w; });
+    known.holey.forEach((w, c) => cache._holey?.set(c, w));
   }
 }
 
@@ -130,9 +229,12 @@ export function forgetSharedWidths(): void { shared.clear(); }
 export function keepWidthsMeasured(term: unknown): void {
   const cache = widthCacheOf(term);
   if (!cache || kept.has(cache)) return;
-  kept.add(cache);
-  fillShared(cache, widthKey(term));
   const clear = cache.clear;
+  kept.set(cache, { term, clear });
+  // The set only shrinks at a refill: a long session that opens and closes many terminals sweeps it as it grows.
+  if (live.size >= 64) for (const ref of live) if (!ref.deref()?._container.isConnected) live.delete(ref);
+  live.add(new WeakRef(cache));
+  fillShared(cache, widthKey(term));
   // xterm empties the cache after it has set the new font on the container (setFont) or taken the new size (a character size or pixel
   // ratio change), so the widths measured right after are the new ones, under the options' new key.
   cache.clear = function (this: WidthCache) {

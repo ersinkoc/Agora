@@ -890,6 +890,27 @@ emptying a cache (a font, size or pixel-ratio change) measures that terminal ane
 terminals mounted in one task with the fonts loaded, median of 7: 216 ms measuring each, 37 ms shared (the first about 36 ms, each of the
 other five about 0.04 ms). The first terminals of a page that opens while its fonts load still measure each, as before.
 
+### A font that finishes loading refills the terminals' widths (t-12085, 2026-12-21, gmktec and blackview)
+
+A terminal whose width cache was filled while a web font it names was still loading kept the fallback font's widths until xterm emptied
+the cache, so its characters were spaced for the wrong font. `widthCache.ts` now refills every kept cache whose font list names a family
+that finished loading, one layout per font for all terminals of it, and draws again only a terminal whose widths changed. Two signals
+start it: `loadingdone` (a frame later), and `document.fonts.ready` settling after a fill made while fonts loaded, which refills only
+the families still loading at that fill.
+
+The benchmark opens six terminals while their web mono font loads 1.5 s late; the loaded font measures 6.5 px a character, the
+fallback 7.813. Per engine, exactly as measured:
+
+- **Chromium** (headless Chrome for Testing 160 on blackview, median of 5): main keeps 7.813 in all six caches; refilled, all six
+  hold 6.5 after 254 measures (the filled characters, once), in one task of 4.8 ms. Chromium's `loadingdone` names the face, so that
+  path refills. The change's first round, on gmktec (Chrome for Testing 159, median of 7): the same widths, in one task of about 5.6 ms.
+- **WebKit** (Playwright 1.64's WebKit, build 2370, on blackview, 5 runs): main keeps 7.813 in all six; refilled, all six hold 6.5
+  after the same 254 measures. WebKit fired no `loadingdone` for this font at all, so `document.fonts.ready` refilled; the time of
+  that task was not measured (the benchmark times the frames after `loadingdone`).
+
+With the fonts loaded before the terminals open, or when only another (window) font loads late, nothing is measured after the load in
+either engine, and Chromium's frames after it take 1.7 to 1.8 ms against main's 1.7 (blackview).
+
 ### What the window's main thread does while other panes flood (t-10970, 2026-12-19, gmktec)
 
 The two misses of the Linux row above, traced: a release build of `deabf8ebe`, headless Chrome for Testing 159 on gmktec,
