@@ -748,9 +748,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `PreviewList` and `PreviewClose { all }` must filter by the signing device: their answers name every forward (review of 7f16c518).
 - A local client that reads its control connection slowly still holds that connection's other streams while a preview send waits; the
   hub link avoids it with a local connection per preview connection.
-- **The Preview setup note touches the page** (`db6c01c12`, agent-272's N1). The "How to enable" card has margin
-  `0.5rem 0.75rem 0`, so its bottom corners sit flush on the page frame, wide and on the phone. `margin: 0.5rem 0.75rem` parts them by
-  8 px; it moves the page, so rerun e2e-preview-inspection (wide and phone shots) and reachable with it.
+- **The phone's Preview setup card is clipped with no sign that it scrolls** (agent-272, on the shots of `db6c01c12` and the margin
+  after it). At 390 px the card's 192 px cap (`max-h-48`, overflow auto) cuts the open "How to enable" steps mid-line
+  (`installPreviewInspector({ parentOrigin:`). It scrolls, but a phone shows no scroll bar, so nothing says more follows: a fade at its
+  foot, or a taller cap on a phone, would.
 - **Hub step 3, left:** `PreviewSuggested` reaches the owner and, since 2026-11-30, the person who started the agent from a window
   (point 7; the hub remembers starters in memory only, the last 4096, so after a hub restart a suggestion goes to the owner alone until
   the agent is started again; an agent started on the node itself or by another agent has no starter but the owner).
