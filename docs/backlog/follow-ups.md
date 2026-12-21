@@ -805,6 +805,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `askcmd::tests::the_command_reports_blocked_then_asks_and_prints_only_a_decision` failed once in two parallel runs on gmktec
+  (2026-12-21, t-12412, d206f6d7a with tool description changes). The listener in `crates/agora/src/askcmd.rs:425` returned
+  `AddrInUse`. One serial retry passed. The test reuses `agora-ask-<pid>/a.sock` after removing it. Record the failing socket
+  path on the next occurrence to check whether the second bind is involved.
 - `crates/agora/tests/self_report.rs` `a_confined_agents_hooks_file_drives_its_reports_too` failed once on gmktec (2026-12-21,
   agent-62, the whole `--test self_report` at `-j4`, nice 19, run straight after the agora-node lib tests, on dee21ca4f with
   t-12291 step 3): `agora agent start hooky` exited non-zero in the rig (`self_report.rs:295`). The run's output was not kept. The test
