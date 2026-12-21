@@ -68,8 +68,10 @@ try {
   check(await page.locator('[data-pane-moved]').count() === 0, 'no pane says it moved');
   await shoot('tab');
 
-  // P2: Tools ▾ lists them as well; Theme opens beside the Map, as a second pane in a split.
-  await page.getByRole('button', { name: 'Tools', exact: true }).click();
+  // P2: Tools (a row of the top bar's More since ADR-0024 Amendment D move 3) lists them as well; Theme opens beside the Map, as a
+  // second pane in a split.
+  await page.locator('.shell-top__more button').first().click();
+  await page.locator('[role="menu"] [role^="menuitem"][data-label="Tools"]').click();
   const tools = await page.getByRole('menuitem').allTextContents();
   check(PLACE_PANES.every((n) => tools.some((t) => t.trim().startsWith(n))), `Tools ▾ offers ${PLACE_PANES.join(', ')}`);
   await page.getByRole('menuitem', { name: /^Theme/ }).click();

@@ -17,8 +17,8 @@ vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
 
 const agent: AgentTileModel = { id: 'n1/a', name: 'claude · a', accent: 'var(--agent-teal)', kind: 'claude', machine: 'laptop', machineId: 'n1', workspace: 'w', state: 'working', preview: '', terminal: true };
 
-// jsdom lays nothing out: the end group gets a room and its items widths, so topFit.ts folds. The wide part 400, every other item 40, no
-// gap: level 0 needs 520 offline, level 1 160 (with Retry), level 2 120, and level 1 without Retry 120 (+24 to open again = 144).
+// jsdom lays nothing out: the end group gets a room and its items widths, so topFit.ts folds. Every item 40, no gap: offline, levels 0
+// and 1 need 120 (nothing to drop since t-5390; Tools and the theme are More's rows since ADR-0024 Amendment D move 3).
 let room = 0;
 const saved = { client: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth'), scroll: Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth') };
 let host: HTMLElement;
@@ -30,7 +30,7 @@ beforeEach(() => {
   localStorage.setItem('agora.shell.place', 'agents');
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get(this: HTMLElement) { return this.classList.contains('shell-top__end') ? room : 0; } });
   Object.defineProperty(Element.prototype, 'scrollWidth', { configurable: true, get(this: Element) {
-    return this.parentElement?.classList.contains('shell-top__end') ? (this.classList.contains('shell-top__wide') ? 400 : 40) : 0;
+    return this.parentElement?.classList.contains('shell-top__end') ? 40 : 0;
   } });
   host = document.createElement('div');
   document.body.append(host);
@@ -59,7 +59,7 @@ describe('More after the 0.3.60 top-bar fix (agent-113 N2, N3)', () => {
     room = 150;
     draw('offline', true);
     draw('offline', true);
-    expect(fold()).toBe('1');
+    expect(fold()).toBe('0');
     act(() => { more().click(); });
     const blocks = [...document.querySelectorAll<HTMLElement>('[role=menu] > div')];
     const label = (b: HTMLElement) => b.textContent?.trim() ?? '';

@@ -63,10 +63,12 @@ for (const scheme of ['dark', 'light']) {
   await shot(page, `starter-themes-picker-${scheme}`);
   await ctx.close();
 }
-// The title bar's visual chooser: the same modal is used by the browser and the desktop shell.
+// The title bar's visual chooser, a row of its More (ADR-0024 Amendment D move 3): the same modal is used by the browser and the desktop
+// shell.
 for (const scheme of ['dark', 'light']) {
   const { page, ctx } = await open(scheme, async (p) => {
-    await p.getByRole('banner').getByRole('button', { name: 'Choose theme' }).click();
+    await p.getByRole('banner').getByRole('button', { name: /^More/ }).click();
+    await p.getByRole('menuitem', { name: 'Choose theme' }).click();
   });
   await shot(page, `theme-chooser-${scheme}`);
   await ctx.close();

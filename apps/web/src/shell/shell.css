@@ -46,25 +46,24 @@
 .shell-window__btn:hover { background: var(--surface-2); }
 .shell-window__btn--close:hover { background: var(--diff-removed); color: var(--on-danger); }
 .shell-window__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.shell-top__start, .shell-top__end, .shell-top__wide { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.shell-top__start, .shell-top__end { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .shell-top__end { justify-content: flex-end; }
-.shell-top__wide { gap: var(--space-1); }
 .shell-top__search { display: flex; min-width: 0; }
 @media (max-width: 1180px) { .shell-search__kbd { display: none; } }
-/* When the old title bar's right side does not fit beside the centred search, with whatever the bar holds then (the link chip, the
-   window's buttons, Lock), it folds into More (⋯); Lock stays. Measured, not a window width (topFit.ts). */
+/* When the top bar's right side does not fit beside the centred search, with whatever the bar holds then (the link chip, the window's
+   buttons), it folds. Measured, not a window width (topFit.ts). Tools and the theme are More's rows at every width (ADR-0024
+   Amendment D move 3). */
 .shell-top__more { display: flex; }
-.shell-top[data-fold] .shell-top__wide { display: none; }
-/* The second step: the top bar's Retry goes into More too (the Agents list's offline card keeps its own). */
-.shell-top:is([data-fold='2'], [data-fold='3']) .shell-top__drop { display: none; }
-/* The third step: the link chip is a dot, Lock its icon, and the gaps narrow. The words are squeezed, not removed, so topFit.ts can
-   still read their width, and they stay the accessible name; the chip's and Lock's tooltips say them. The dot is the status line's link
+/* The first step: what is marked to drop goes into More (the top bar's Retry did; the Agents list's offline card keeps its own). */
+.shell-top[data-fold] .shell-top__drop { display: none; }
+/* The second step: the link chip is a dot, and the gaps narrow. The words are squeezed, not removed, so topFit.ts can
+   still read their width, and they stay the accessible name; the chip's tooltip says them. The dot is the status line's link
    dot, 8 px (TOP_DOT in topFit.ts). */
 .shell-top__dot { display: none; width: 8px; height: 8px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--state-idle); }
-.shell-top[data-fold='3'] .shell-top__dot { display: block; }
-.shell-top[data-fold='3'] .shell-top__end { column-gap: var(--space-1); }
-.shell-top[data-fold='3'] .shell-top__label { max-width: 0; overflow: hidden; white-space: nowrap; }
-.shell-top[data-fold='3'] :is(.ide-chip, button):has(> .shell-top__label) { gap: 0; }
+.shell-top[data-fold='2'] .shell-top__dot { display: block; }
+.shell-top[data-fold='2'] .shell-top__end { column-gap: var(--space-1); }
+.shell-top[data-fold='2'] .shell-top__label { max-width: 0; overflow: hidden; white-space: nowrap; }
+.shell-top[data-fold='2'] :is(.ide-chip, button):has(> .shell-top__label) { gap: 0; }
 
 .shell-bar {
   grid-area: bar; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: var(--space-2) 0; min-height: 0; overflow-y: auto;
@@ -390,6 +389,8 @@ span.machine-jobs__agent { cursor: default; }
 .shell-status__gap { flex: 1; }
 .shell-status button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--radius-xs); }
 .shell-dot--working { background: var(--state-working); box-shadow: none; }
+/* Someone asked: the needs-you hue, filled (the status bar's "N need you"; the ring above is a request's own dot). */
+.shell-dot--asking { background: var(--state-needs-you); box-shadow: none; }
 .shell-status__warn { min-width: 0; }
 .shell-status__more { flex: none; font-variant-numeric: tabular-nums; }
 .shell-status__work { min-width: 0; }
@@ -662,3 +663,11 @@ span.machine-jobs__agent { cursor: default; }
   box-shadow: 0 6px 16px -6px color-mix(in oklab, var(--brand-to) 70%, transparent);
 }
 :root:not([data-layout='flat']) .shell-bar[data-sliding] > .shell-place[aria-current] { background: transparent; box-shadow: none; color: var(--text-muted); }
+
+/* The status bar is words and dots only (ADR-0024 Amendment D decision 4, slice N2c): in a canvas window its facts are the frame's quiet
+   words, each led by its state's dot with a soft halo; the dot carries the colour, the words say it. A flat window keeps today's tones. */
+:root:not([data-layout='flat']) .shell-status :is(.shell-status__needs, .shell-status__warn) { color: inherit !important; font-weight: inherit; }
+:root:not([data-layout='flat']) .shell-status :is(.shell-status__needs, .shell-status__warn):hover { color: var(--text) !important; }
+:root:not([data-layout='flat']) .shell-status .shell-dot--on { box-shadow: 0 0 0 2px color-mix(in oklab, var(--state-finished) 25%, transparent); }
+:root:not([data-layout='flat']) .shell-status .shell-dot--working { box-shadow: 0 0 0 2px color-mix(in oklab, var(--state-working) 25%, transparent); }
+:root:not([data-layout='flat']) .shell-status .shell-dot--asking { box-shadow: 0 0 0 2px color-mix(in oklab, var(--state-needs-you) 25%, transparent); }

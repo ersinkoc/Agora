@@ -63,8 +63,8 @@ describe('Settings and Machines icons in the title bar', () => {
     const bar = html.slice(start, html.indexOf('</nav>', start));
     expect(bar).toContain('title="Settings"');
     expect(bar).toContain('title="Machines"');
-    expect(bar).not.toContain('>Lock<');
-    expect(html).toContain('>Lock<');
+    expect(bar).not.toContain('aria-label="Lock"');
+    expect(html).toContain('aria-label="Lock"'); // a quiet icon since ADR-0024 Amendment D decision 4, its word its name
     expect(html).not.toContain('>This device<');
   });
 });

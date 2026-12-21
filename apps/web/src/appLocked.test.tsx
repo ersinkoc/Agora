@@ -58,7 +58,7 @@ async function welcome() {
   });
 }
 async function lock() {
-  const button = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === t('lock-now'));
+  const button = [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === t('lock-now'));
   expect(button).toBeDefined();
   await act(async () => { button?.click(); });
 }

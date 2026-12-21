@@ -122,14 +122,14 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   Both `#/device[/<section>]` and `#/settings[/<section>]` open Settings. The theme gallery, the plugin catalog
   and the owner's Activity log open there too. Notifications has no Card/Banner choice, since under the shell no card or banner opens.
 - **Top bar:** the mark (opens Home), where you are, the search and command field, the connection only when it is not live (its
-  Retry is in the offline banner, t-5390), and on the right **Tools ▾** (Terminal, Changes, Files and the other tools, beside the focused agent) and **Choose theme**
-  (the palette), as the maintainer asked (t-3974), then **More ⋯**, the right sidebar's switch and Lock. More is always there:
-  **Preview** (while one exists) and **Layout** (presets, Save, Save as, Rename, Delete, Import, Export, Reset, Maximize or Restore).
+  Retry is in the offline banner, t-5390), and on the right three quiet icons: **More ⋯**, the right sidebar's switch and Lock
+  (ADR-0024 Amendment D decision 4 and move 3, slice N2c; before it, Tools ▾ and Choose theme sat before More, t-3974). More is always
+  there: **Preview** (while one exists), **Layout** (presets, Save, Save as, Rename, Delete, Import, Export, Reset, Maximize or
+  Restore), **Tools** (Terminal, Changes, Files and the other tools, beside the focused agent) and **Choose theme**.
   The Office, Settings and Machines are places of the icon bar, so the top bar does not repeat them (t-4268). Preview, Tools and
   Layout open the Agents place first, where the panes are, and so does a tool the command palette asks for or a terminal started
   from another place, once it is there (t-11999); already in Agents, the window stays as it is. The search stays centred; when the
-  right side does not fit (measured, whatever it holds) Tools and the theme fold into More, Lock and the connection staying outside it
-  (docs/ux/shell-chrome.md).
+  right side does not fit (measured, whatever it holds) the connection becomes a dot (docs/ux/shell-chrome.md).
   Where you are reads place › the second area's choice › item, each part but the last a link (t-3845): Agents › the project › the
   agent (the project is the chosen agent's own, else the project the list is narrowed to; it narrows the list again, and Agents alone
   shows every project), Home › the chosen request as its card names it ("claude · amber wants to change a file"), the report's task or Overview, Machines › the

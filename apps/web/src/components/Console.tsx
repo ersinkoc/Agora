@@ -41,7 +41,6 @@ import { saveGroupBy } from '../net/fleetPrefs';
 import { projectSpread } from '../net/fleet';
 import { loadRailTab, saveRailTab, type RailTab } from './rail';
 import { ThemePicker } from './ThemePicker';
-import { TopFold, type FoldLevel } from '../shell/topFit';
 import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
 import { loadLayout, saveLayout } from '../net/layout';
 import { forgetReasonKey } from '../net/forget';
@@ -107,13 +106,12 @@ const wide = () => wideFrom(1024);
 
 export interface ConsoleProject { id: string; name: string }
 
-/** The top bar's More (⋯): its rows follow how far the bar is folded (topFit.ts), which the shell gives its end group. */
-function TopMore({ items, preview, open, onOpen }: { items: (fold: FoldLevel) => MenuItem[]; preview?: boolean; open?: boolean; onOpen?: () => void }) {
-  const fold = useContext(TopFold);
+/** The top bar's More (⋯): Preview, the addresses agents asked to open, Layout, Tools and the theme (ADR-0024 Amendment D move 3). */
+function TopMore({ items, preview, open, onOpen }: { items: () => MenuItem[]; preview?: boolean; open?: boolean; onOpen?: () => void }) {
   // The dot: a preview suggestion the Preview pane has not shown yet (ADR-0088 Amendment B, t-10930), or an address an agent not on
   // screen asked to open that More has not listed yet (ADR-0196 (C), t-11453); said in the button's name too, both counted as one name.
   const label = preview && open ? t('shell-top-more-new-both') : preview ? t('shell-top-more-new-preview') : open ? t('shell-top-more-new-open') : t('shell-top-more');
-  return <Menu label={label} items={() => items(fold)} className="ide-iconbtn" onOpen={onOpen}>
+  return <Menu label={label} items={items} className="ide-iconbtn" onOpen={onOpen}>
     <Icon name="more" />{(preview || open) && <span className="ide-iconbtn__dot" {...(preview ? { 'data-preview-unseen': '' } : {})} {...(open ? { 'data-open-new': '' } : {})} aria-hidden />}
   </Menu>;
 }
@@ -663,18 +661,17 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // The agents past the rows: one row that counts them and opens the Agents place.
   const offersPast = elsewhere.length - offerRows.length;
   if (offersPast > 0) offerRows.push({ label: t('open-url-more-rest', { count: offersPast }), icon: 'agents', run: () => goPlace('agents') });
-  const moreItems = (fold: FoldLevel): MenuItem[] => {
-    // t-4268 (the t-4232 gap audit): More is always there with Preview and Layout; Tools and the theme join it once the bar folds them.
+  const moreItems = (): MenuItem[] => {
+    // t-4268 (the t-4232 gap audit): More is always there with Preview and Layout. ADR-0024 Amendment D move 3 (the maintainer's "evet",
+    // 2026-12-20): Tools ▾ and the theme button left the top bar for More, with the same rows, commands and keys, at every width.
     // The map, Settings and Machines are places of the icon bar, so neither the bar nor More repeats them. Retry is not here (t-5390):
     // while the link is down it is offered once, in the offline banner of Home or of the Agents list.
     return [
       ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, command: 'panel.preview', run: showPreview, ...(previews.state.unseen ? { hint: t('preview-suggestion-new') } : {}) }] : []),
       ...offerRows,
       { label: t('layout-menu'), icon: 'layout', items: inAgents(shellLayout.items()) },
-      ...(fold > 0 ? [
-        { label: t('layout-tools'), icon: 'terminal' as const, items: inAgents(toolItems(false)) },
-        { label: t('theme-chooser-open'), icon: 'palette' as const, run: () => setThemeAsked((n) => n + 1) },
-      ] : []),
+      { label: t('layout-tools'), icon: 'terminal' as const, items: inAgents(toolItems(false)) },
+      { label: t('theme-chooser-open'), icon: 'palette' as const, run: () => setThemeAsked((n) => n + 1) },
     ];
   };
   const shellProps: PlaceProps = {
@@ -710,14 +707,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           {/* t-4151 (shell-chrome.md, top bar item 3): one short word, its sentence as the tooltip, so the bar never wraps. */}
           {link !== 'live' && <LinkChip state={link} />}
           {link === 'live' && behind && <LinkChip state="behind" />}
-          {/* t-3974 (2), the maintainer: Tools ▾ and the theme stay in the bar; below a width they fold into More. t-4268: Preview and
-              Layout are More's own rows, and the icon bar's places (the map, Settings, Machines) are not repeated here. */}
-          <span className="shell-top__wide">
-            <Menu label={t('layout-tools')} items={() => inAgents(toolItems(false))} className="ide-chip shrink-0 whitespace-nowrap hover:border-accent hover:text-ink">
-              <span>{t('layout-tools')}</span><Icon name="chevronDown" className="size-3.5" />
-            </Menu>
-            <ThemePicker />
-          </span>
+          {/* ADR-0024 Amendment D move 3: Tools and the theme are rows of More (before: Tools ▾ and the theme button, t-3974 (2)). The
+              icon bar's places (the map, Settings, Machines) are not repeated here. */}
           <span className="shell-top__more">
             <TopMore items={moreItems} preview={!!previews?.state.unseen} open={newOffer} onOpen={listOffers} />
           </span>
@@ -726,7 +717,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           {/* The right sidebar's switch (docs/ux/shell-chrome.md, top bar item 7): pressed while it is open. */}
           <button type="button" className="ide-iconbtn" data-sidebar-switch aria-pressed={detailsShown} onClick={() => setDetailsOpen(!detailsShown)}
             aria-label={t(detailsShown ? 'ide-hide-panel' : 'ide-show-details')} title={t(detailsShown ? 'ide-hide-panel' : 'ide-show-details')}><Icon name="panelRight" /></button>
-          {onLock && <button type="button" className="ide-chip whitespace-nowrap hover:text-ink" onClick={onLock} title={t('lock-now-hint')}><Icon name="lock" className="size-3.5" /><span className="shell-top__label">{t('lock-now')}</span></button>}
+          {/* One of the top bar's quiet end icons (ADR-0024 Amendment D decision 4): its word is its name, its sentence the tooltip. */}
+          {onLock && <button type="button" className="ide-iconbtn" onClick={onLock} aria-label={t('lock-now')} title={t('lock-now-hint')}><Icon name="lock" /></button>}
         </>}
         status={<>
           {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}

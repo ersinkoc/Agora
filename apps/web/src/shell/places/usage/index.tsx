@@ -72,7 +72,7 @@ function UsageStatus({ state, nav }: PlaceProps) {
     ...(more > 0 ? [t('shell-plan-warnings', { count: more + 1 })] : []),
   ].join(' ');
   return <button type="button" className="shell-status__warn" title={title} aria-label={title} onClick={() => nav.go('usage', planItem(plan))}>
-    <Icon name="warn" className="size-3.5" />
+    <span aria-hidden className="shell-dot shell-dot--needs" />
     <span className="truncate">{bar ? t('shell-status-plan', { name, percent, when: resetShortText(bar.resetsAtMs, now) }) : t('shell-status-plan-bare', { name, percent })}</span>
     {more > 0 && <span className="shell-status__more">{t('shell-status-plan-more', { count: more })}</span>}
   </button>;

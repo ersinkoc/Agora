@@ -26,8 +26,9 @@ describe('screen password in the window', () => {
 
   it('has a Lock button in the title bar when signed in, and none without a session', () => {
     const props = { agents: [], machines: [], approvals: [], messages: [], terminalFor: () => demoSource('x'), onOpen: () => {}, onResolve: () => {}, link: 'live' as const };
-    expect(renderToStaticMarkup(<Console {...props} onLock={() => {}} />)).toContain('>Lock<');
-    expect(renderToStaticMarkup(<Console {...props} />)).not.toContain('>Lock<');
+    // A quiet icon since ADR-0024 Amendment D decision 4: its word is its name.
+    expect(renderToStaticMarkup(<Console {...props} onLock={() => {}} />)).toContain('aria-label="Lock"');
+    expect(renderToStaticMarkup(<Console {...props} />)).not.toContain('aria-label="Lock"');
   });
 
   it('says the window was locked and that agents keep running, only after a lock (t-5395)', () => {

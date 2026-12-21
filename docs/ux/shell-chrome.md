@@ -34,7 +34,7 @@ Two buttons, used by the top bar, the sidebars, the status bar and the pane head
   `aria-current`).
 - A count sits on the icon's top corner as a 15 px pill: neutral (`surface-2`) for counts, `state-needs-you` for what waits on the person.
 - Every icon button has its name as a tooltip and an `aria-label`; the tooltip shows the shortcut from the key registry when the
-  command has one (theme, the sidebar switch and Lock included).
+  command has one (the sidebar switch and Lock included).
 - Motion: menus, sheets and tooltips fade and drop 2 px in 120 ms, and not at all under `prefers-reduced-motion`.
 
 ## Top bar
@@ -47,10 +47,12 @@ Left to right, on a three-column grid so the search is centred on the window (as
    banner (Home's, the Agents list's card), so the window never offers it twice (t-5390, UI round 9 finding 2).
    While it is live, `Catching up` when the window is a few seconds behind what the hub sends it (t-5406); never beside
    `Connecting…`.
-4. **Tools ▾** (the four tools beside the focused agent, then Overview, Needs you, Projects, Team chat, Usage, Map and Theme as panes,
-   each beside its own place: t-11609, the maintainer's reversal of ADR-0024 Amendment C's C4) as a text button, and
-   **Choose theme** as an icon button (the maintainer, t-3974 part 2).
-5. **More ⋯**, always there: **Preview** (while a preview exists; it opens the Preview pane in Agents) and **Layout** (a submenu); Preview
+4. (Until ADR-0024 Amendment D move 3, the maintainer's "evet" of 2026-12-20, slice N2c: **Tools ▾** as a text button and **Choose
+   theme** as an icon button sat here, t-3974 part 2. They are More's rows now, at every width.)
+5. **More ⋯**, always there: **Preview** (while a preview exists; it opens the Preview pane in Agents), **Layout** (a submenu),
+   **Tools** (a submenu: the four tools beside the focused agent, then Overview, Needs you, Projects, Team chat, Usage, Map and Theme as
+   panes, each beside its own place: t-11609, the maintainer's reversal of ADR-0024 Amendment C's C4) and **Choose theme**, with the
+   same commands and keys as before. Preview
    shows its key when the person gave `panel.preview` one. While a preview suggestion has arrived that the Preview pane has not shown
    (ADR-0088 Amendment B), More carries a small accent dot, its name says so, and its Preview row says **New suggestion**; the phone's
    More list says it on its Preview row (t-10930). The agent's own pane says it in one line under its head, with **Preview**
@@ -60,18 +62,19 @@ Left to right, on a three-column grid so the search is centred on the window (as
    lists the newest three agents, and a row after them counts the rest ("1 more agent wants to open an address") and opens Agents. An
    agent's row brings the agent, whose line has **Open**; More opens no address. With both kinds new, the name says "More, 2 new". The
    phone's More does not list offers yet (follow-ups.md).
-6. A separator, the **right sidebar** switch (current while it is open), **Lock**.
+6. The **right sidebar** switch (current while it is open) and **Lock**, quiet icons with their words as the name and the tooltip
+   (Amendment D decision 4: "three quiet end icons", with More).
 
 The map (Office), Settings and Machines are places in the icon bar, so the top bar does not repeat them (t-4268, from the t-4232 gap
-audit). When the right side does not fit, item 4 folds into More, after its own rows (Tools as a submenu, then Choose theme); the
-connection, the sidebar switch and Lock stay. While the link is down More's rows stay as they are through each retry (connecting ↔
-offline), so its rows and focus do not move with the retries (the 0.3.60 freeze). If that still does not fit (the Windows app at 150 % zoom and 1280 px, offline: white/agent-85's WebView2 check of t-4268), the connection becomes a
-dot and Lock its icon, their words kept as the tooltip and the name a screen reader says, and the bar's gaps narrow. The fold is
+audit). While the link is down More's rows stay as they are through each retry (connecting ↔ offline), so its rows and focus do not
+move with the retries (the 0.3.60 freeze). When the right side does not fit (the Windows app at 150 % zoom and 1280 px, offline:
+white/agent-85's WebView2 check of t-4268), the connection becomes a dot, its word kept as the tooltip and the name a screen reader
+says, and the bar's gaps narrow. The fold is
 measured, not a window width, since what the bar holds changes: the connection chip, the Windows app's window buttons
 (white/agent-85's 0.3.60 freeze finding: at 1571 px they lay on each other). It opens again only with 24 px to spare, so it does not
 flicker. Nothing wraps or overlaps at any width; the crumbs shorten first (`apps/web/src/shell/topFit.ts`).
 
-Shots (t-4268, demo window): [More open at 1440, dark](screens/top-bar-more-1440-dark.png), [light](screens/top-bar-more-1440-light.png);
+Shots (t-4268, demo window, before Nightfall's N2c moved Tools and the theme into More): [More open at 1440, dark](screens/top-bar-more-1440-dark.png), [light](screens/top-bar-more-1440-light.png);
 [the bar at 1280, dark](screens/top-bar-1280-dark.png), [light](screens/top-bar-1280-light.png).
 
 ## Icon bar
@@ -179,10 +182,13 @@ Usage**. Changes, Projects, Team chat and Usage are places too, and stay here be
 24 px, `text-12`, each part a button with the bar's hover state, the focus ring and an `aria-label` that says the fact in words
 ("3 agents need you"), and a way in:
 
-- left: **3 of 4 machines** (Machines), **4 working** (Agents, State tab), **3 need you** in the needs-you colour (Home),
-  **8 unread** (Team chat), and an install this window started, an update the person asked for, or a hand-on this window sent
-  while it lasts (built in t-3845 2b; the hand-on in t-4140);
-- right: the plan warning in the needs-you colour when a plan is near its limit (Usage), then the window's own notes (public reach,
+- Words and dots only (ADR-0024 Amendment D decision 4, slice N2c): each fact is its words led by its state's dot, never an icon. In a
+  canvas window the words are the bar's quiet colour and the dot, with a soft halo, carries the state's colour; a flat window (Classic,
+  High contrast) keeps today's tones for the words.
+- left: **3 of 4 machines** (Machines, the online dot), **4 working** (Agents, State tab, the working dot), **3 need you** (Home, the
+  needs-you dot), **8 unread** (Team chat, words alone), and an install this window started, an update the person asked for, or a
+  hand-on this window sent while it lasts (the working dot; built in t-3845 2b; the hand-on in t-4140);
+- right: the plan warning when a plan is near its limit (Usage, the needs-you ring), then the window's own notes (public reach,
   plugins, safe mode). The version is not shown: the window does not know the hub's version (built in t-3977 without it).
 - With the link down: **Offline · last seen 12:04** (when the window last heard from the hub, the same through each retry) with a
   hollow dot, and nothing counted as online; a window that has not reached the hub yet says **Connecting…** (t-5390).

@@ -64,8 +64,8 @@ describe('the work in progress', () => {
   });
   it('names a hand-on this window sent until it is answered, and a click opens that project\'s Board (t-4140)', () => {
     const handOn = { key: 'h1', task: 'Parser', machine: 'Desk', projectId: 'p', startedMs: NOW - 1000 };
-    expect(workFacts({ machines }, [], NOW, [handOn]).map((f) => [f.text, f.place, f.item, f.icon]))
-      .toEqual([[t('shell-work-handon', { title: 'Parser', machine: 'Desk' }), 'board', 'p', 'move']]);
+    expect(workFacts({ machines }, [], NOW, [handOn]).map((f) => [f.text, f.place, f.item]))
+      .toEqual([[t('shell-work-handon', { title: 'Parser', machine: 'Desk' }), 'board', 'p']]);
     expect(workFacts({ machines }, [], NOW, [{ ...handOn, startedMs: NOW - HANDON_MAX_MS }])).toEqual([]);
     startHandOn(handOn);
     const go = vi.fn();
