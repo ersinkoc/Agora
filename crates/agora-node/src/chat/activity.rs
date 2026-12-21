@@ -35,18 +35,37 @@ impl ChatBoard {
 }
 
 /// What a line is read from, copied under the lock: the entry with only the fields the line uses (its kind, status, times and first
-/// path, or the one step in progress), and what the redaction needs beside them (the call's tool name and those fields' cuts).
+/// path, or the one step in progress), and what the redaction needs beside them (the call's tool name and those fields' cuts); and
+/// ADR-0161 Amendment A's counts of this turn's plan, which need no redaction (numbers, no text).
 pub(super) struct Source {
-    entry: ChatEntry,
-    side: Side,
+    /// None when the turn's plan gives only its counts (no call runs, no step is in progress).
+    line: Option<(ChatEntry, Side)>,
+    /// This turn's plan: its steps whose status is COMPLETED, and all its steps (0 and 0: the turn reported no plan).
+    plan: (u32, u32),
 }
 
 impl Source {
-    /// The line: redacted as the writer redacts the entry's line (the same function, at the same cuts), then read.
+    /// The line: redacted as the writer redacts the entry's line (the same function, at the same cuts), then read, with the plan's
+    /// counts beside it. Only the counts when the entry gives no line; nothing when there are neither.
     fn raw(self, sec: Option<&Secrets>) -> Option<Raw> {
+        let (plan_done, plan_total) = self.plan;
+        let line = self
+            .line
+            .and_then(|(entry, side)| Self::line(entry, side, sec));
+        if line.is_none() && plan_total == 0 {
+            return None;
+        }
+        Some(Raw {
+            plan_done,
+            plan_total,
+            ..line.unwrap_or_default()
+        })
+    }
+
+    fn line(entry: ChatEntry, side: Side, sec: Option<&Secrets>) -> Option<Raw> {
         let (shown, tool) = match sec {
-            Some(sec) => redact_entry_tool(&self.entry, self.side, sec)?,
-            None => (self.entry, self.side.tool.map(|(tool, _)| tool)),
+            Some(sec) => redact_entry_tool(&entry, side, sec)?,
+            None => (entry, side.tool.map(|(tool, _)| tool)),
         };
         if shown.kind == ChatKind::Plan as i32 {
             let step = shown.plan_steps.into_iter().next()?;
@@ -70,6 +89,7 @@ impl Source {
             } else {
                 shown.at_ms
             },
+            ..Default::default()
         })
     }
 }
@@ -78,8 +98,36 @@ impl Transcript {
     /// The source of this turn's line: the newest tool call that runs (`in_progress`, or `pending` with none of the agent's words
     /// after it: an adapter's call has no status and stays `pending`, so its line ends when the agent says something or makes another
     /// call), else the first step in progress of a plan this turn reported. Entries from before the turn (an earlier turn's, seeded
-    /// from the file, or a resumed session's replay) are never read: a call left running there is not this turn's.
+    /// from the file, or a resumed session's replay) are never read: a call left running there is not this turn's. With it, ADR-0161
+    /// Amendment A's counts of that plan, whatever the line is; the counts alone when there is a plan but no line.
     fn source(&self) -> Option<Source> {
+        let plan = self.turn_plan().map_or((0, 0), |p| {
+            let done = p
+                .plan_steps
+                .iter()
+                .filter(|s| s.status == ToolStatus::Completed as i32)
+                .count();
+            // At most `MAX_PLAN_STEPS` (64) steps are kept, so both fit; saturate rather than wrap if that ever changed.
+            let total = u32::try_from(p.plan_steps.len()).unwrap_or(u32::MAX);
+            (u32::try_from(done).unwrap_or(u32::MAX), total)
+        });
+        let line = self.line_source();
+        if line.is_none() && plan.1 == 0 {
+            return None;
+        }
+        Some(Source { line, plan })
+    }
+
+    /// The plan this turn reported, if any (the one its step in progress is read from).
+    fn turn_plan(&self) -> Option<&ChatEntry> {
+        self.plan
+            .filter(|_| self.plan_turn == Some(self.turns))
+            .and_then(|id| self.index(id))
+            .map(|i| &self.entries[i])
+    }
+
+    /// The entry the line is read from: the running call, else the plan's step in progress.
+    fn line_source(&self) -> Option<(ChatEntry, Side)> {
         let from = self.closed_upto.max(self.replayed_upto);
         let mut said = false;
         for e in self.entries.iter().rev().take_while(|e| e.entry_id > from) {
@@ -106,8 +154,8 @@ impl Transcript {
                 continue;
             }
             let cuts = self.cuts.get(&e.entry_id);
-            return Some(Source {
-                entry: ChatEntry {
+            return Some((
+                ChatEntry {
                     entry_id: e.entry_id,
                     at_ms: e.at_ms,
                     role: e.role,
@@ -119,7 +167,7 @@ impl Transcript {
                     started_ms: e.started_ms,
                     ..Default::default()
                 },
-                side: Side {
+                Side {
                     tool: tool.map(|t| (t, String::new())),
                     plan: false,
                     cuts: Box::new(Cuts {
@@ -131,21 +179,17 @@ impl Transcript {
                         ..Default::default()
                     }),
                 },
-            });
+            ));
         }
-        let plan = self
-            .plan
-            .filter(|_| self.plan_turn == Some(self.turns))
-            .and_then(|id| self.index(id))
-            .map(|i| &self.entries[i])?;
+        let plan = self.turn_plan()?;
         let (i, step) = plan
             .plan_steps
             .iter()
             .enumerate()
             .find(|(_, s)| s.status == ToolStatus::InProgress as i32 && !s.text.is_empty())?;
         let cuts = self.cuts.get(&plan.entry_id);
-        Some(Source {
-            entry: ChatEntry {
+        Some((
+            ChatEntry {
                 entry_id: plan.entry_id,
                 at_ms: plan.at_ms,
                 role: plan.role,
@@ -153,7 +197,7 @@ impl Transcript {
                 plan_steps: vec![step.clone()],
                 ..Default::default()
             },
-            side: Side {
+            Side {
                 tool: None,
                 plan: true,
                 cuts: Box::new(Cuts {
@@ -164,7 +208,7 @@ impl Transcript {
                     ..Default::default()
                 }),
             },
-        })
+        ))
     }
 }
 
@@ -249,6 +293,130 @@ mod tests {
         // Out of the turn: nothing.
         board.set_working(&a, false);
         assert_eq!(line(&board, &a), None);
+    }
+
+    /// ADR-0161 Amendment A: this turn's plan is counted whatever the line says, and its counts alone are a line.
+    #[test]
+    fn the_turns_plan_is_counted_beside_the_line_and_alone() {
+        let board = ChatBoard::new();
+        let a = AgentId::new("agent-1");
+        board.set_working(&a, true);
+        // No plan: no counts, and a call's line as before.
+        board.push_item(&a, &call("c0", "read", "in_progress", Some("a.rs")), 5);
+        let l = line(&board, &a).unwrap();
+        assert_eq!((l.path.as_str(), l.plan_done, l.plan_total), ("a.rs", 0, 0));
+        board.push_item(&a, &call("c0", "", "completed", None), 6);
+        board.push_item(
+            &a,
+            &plan(&[
+                ("Read the code", "completed"),
+                ("Fix the bug", "in_progress"),
+                ("Write a test", "pending"),
+            ]),
+            10,
+        );
+        let l = line(&board, &a).unwrap();
+        assert_eq!(
+            (l.step.as_str(), l.plan_done, l.plan_total),
+            ("Fix the bug", 1, 3)
+        );
+        // A call runs: its line, with the plan's counts.
+        board.push_item(
+            &a,
+            &call("c1", "edit", "in_progress", Some("src/auth.rs")),
+            20,
+        );
+        let l = line(&board, &a).unwrap();
+        assert_eq!(
+            (l.path.as_str(), l.step.as_str(), l.plan_done, l.plan_total),
+            ("src/auth.rs", "", 1, 3)
+        );
+        // Every step done and the agent writing its answer: no call, no step in progress, the counts alone.
+        board.push_item(&a, &call("c1", "", "completed", None), 30);
+        board.push_item(
+            &a,
+            &plan(&[
+                ("Read the code", "completed"),
+                ("Fix the bug", "completed"),
+                ("Write a test", "completed"),
+            ]),
+            40,
+        );
+        board.push_item(&a, &text("Done: the bug is fixed."), 50);
+        assert_eq!(
+            line(&board, &a),
+            Some(Raw {
+                plan_done: 3,
+                plan_total: 3,
+                ..Default::default()
+            })
+        );
+        // Out of the turn: nothing. The next turn does not count the last turn's plan.
+        board.set_working(&a, false);
+        assert_eq!(line(&board, &a), None);
+        board.set_working(&a, true);
+        assert_eq!(line(&board, &a), None);
+        board.push_item(&a, &call("c2", "read", "in_progress", Some("b.rs")), 60);
+        let l = line(&board, &a).unwrap();
+        assert_eq!((l.path.as_str(), l.plan_total), ("b.rs", 0));
+    }
+
+    /// ADR-0161 Amendment A: the counts are those of the plan as it stands: one replaced by a shorter one counts the shorter one, and an
+    /// emptied one counts nothing, so with no call running there is no line.
+    #[test]
+    fn a_plan_replaced_or_emptied_in_the_turn_is_counted_as_it_stands() {
+        let board = ChatBoard::new();
+        let a = AgentId::new("agent-1");
+        board.set_working(&a, true);
+        let long = [
+            ("One", "completed"),
+            ("Two", "completed"),
+            ("Three", "completed"),
+            ("Four", "pending"),
+            ("Five", "pending"),
+        ];
+        board.push_item(&a, &plan(&long), 10);
+        let l = line(&board, &a).unwrap();
+        assert_eq!((l.plan_done, l.plan_total), (3, 5));
+        board.push_item(
+            &a,
+            &plan(&[("New one", "pending"), ("New two", "pending")]),
+            20,
+        );
+        let l = line(&board, &a).unwrap();
+        assert_eq!((l.plan_done, l.plan_total), (0, 2));
+        board.push_item(&a, &plan(&[]), 30);
+        assert_eq!(line(&board, &a), None);
+    }
+
+    /// ADR-0168: a terminal agent's todo list read from its session file (Claude Code's `TodoWrite`) is counted as an ACP plan is.
+    #[test]
+    fn a_terminal_agents_file_plan_is_counted() {
+        use agora_adapters::transcript::{position, Piece, Said};
+        let board = ChatBoard::new();
+        let a = AgentId::new("agent-cc");
+        board.set_working(&a, true);
+        let piece = |at: u64, steps: &[(&str, &str)]| Piece {
+            id: position(1, at).unwrap_or_default(),
+            at_ms: None,
+            said: Said::Agent(plan(steps)),
+        };
+        board.push_piece(
+            &a,
+            &piece(
+                100,
+                &[
+                    ("Read", "completed"),
+                    ("Edit", "completed"),
+                    ("Test", "in_progress"),
+                    ("Docs", "pending"),
+                    ("Push", "pending"),
+                ],
+            ),
+            1,
+        );
+        let l = line(&board, &a).unwrap();
+        assert_eq!((l.step.as_str(), l.plan_done, l.plan_total), ("Test", 2, 5));
     }
 
     #[test]

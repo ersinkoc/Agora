@@ -2,7 +2,9 @@
 //!
 //! The line comes from the agent's chat board, never from a terminal screen ([`crate::chat::ChatBoard::activities`]): the tool call
 //! of the current turn that runs (its kind and first path, or an adapter's tool name), else the plan step in progress; nothing while
-//! the agent is not in a turn. It is redacted as a follower is shown the entry it comes from, then cut here to the protocol's limits.
+//! the agent is not in a turn. ADR-0161 Amendment A: beside it, the counts of the plan this turn reported (its steps done and all its
+//! steps), which are a line on their own while the turn has a plan and nothing else to say. The line is redacted as a follower is
+//! shown the entry it comes from, then cut here to the protocol's limits.
 //!
 //! The link sends it as a memory-only frame (`AGENT_ACTIVITY`, events stream), never as an event, and only on a link that agreed on
 //! `agent.activity.v1`. Each link has its own [`Pacer`]: at most one frame per agent every [`RATE_MS`], carrying the newest line; a
@@ -38,6 +40,10 @@ pub struct Raw {
     pub step: String,
     /// When the call started (node clock); 0 for a plan step, whose line starts when it is first seen.
     pub started_ms: u64,
+    /// ADR-0161 Amendment A: this turn's plan's steps whose status is COMPLETED, and all its steps (at most
+    /// [`crate::chat::MAX_PLAN_STEPS`]); 0 and 0 when the turn reported no plan.
+    pub plan_done: u32,
+    pub plan_total: u32,
 }
 
 /// `raw` within the protocol's limits, each cut on a character boundary and marked `cut`; `agent_id` and `since_ms` unset.
@@ -51,13 +57,32 @@ pub fn cut(raw: &Raw) -> AgentActivity {
         tool: tool.to_string(),
         step: step.to_string(),
         cut: a || b || c,
+        plan_total: raw.plan_total,
+        plan_done: raw.plan_done.min(raw.plan_total),
         ..Default::default()
     }
 }
 
-/// A line that says nothing: the clear.
+/// A line that says nothing: the clear. A plan's counts alone are a line (ADR-0161 Amendment A).
 pub fn is_clear(line: &AgentActivity) -> bool {
-    line.tool_kind == 0 && line.path.is_empty() && line.tool.is_empty() && line.step.is_empty()
+    line.tool_kind == 0
+        && line.path.is_empty()
+        && line.tool.is_empty()
+        && line.step.is_empty()
+        && line.plan_total == 0
+}
+
+/// Whether two lines say the same thing apart from the plan's counts: a step marked done does not restart the line's time.
+/// Field by field, so the look copies nothing.
+/// A new `AgentActivity` field must be added here, unless it may change without restarting the line's time.
+fn same_words(a: &AgentActivity, b: &AgentActivity) -> bool {
+    a.agent_id == b.agent_id
+        && a.node_id == b.node_id
+        && a.tool_kind == b.tool_kind
+        && a.path == b.path
+        && a.tool == b.tool
+        && a.step == b.step
+        && a.cut == b.cut
 }
 
 fn keep_end(s: &str, max: usize) -> (&str, bool) {
@@ -121,7 +146,7 @@ impl Activity {
             line.agent_id = agent.as_str().to_string();
             let since = match seen.get(&line.agent_id) {
                 _ if raw.started_ms > 0 => raw.started_ms,
-                Some((before, since)) if *before == line => *since,
+                Some((before, since)) if same_words(before, &line) => *since,
                 _ => now_ms,
             };
             seen.insert(line.agent_id.clone(), (line.clone(), since));
@@ -310,6 +335,61 @@ mod tests {
         assert!(a.lines_from(Vec::new(), 11_000).is_empty());
         let back = a.lines_from(vec![(agent, step("Run them"))], 12_000);
         assert_eq!(back[0].since_ms, 12_000);
+    }
+
+    /// ADR-0161 Amendment A: the plan's counts ride on the line, alone they are a line, and the node never sends more done than all.
+    #[test]
+    fn the_plans_counts_ride_on_the_line_and_alone_are_a_line() {
+        let with = cut(&Raw {
+            step: "Fix the bug".into(),
+            plan_done: 2,
+            plan_total: 5,
+            ..Default::default()
+        });
+        assert_eq!((with.plan_done, with.plan_total), (2, 5));
+        let only = cut(&Raw {
+            plan_done: 9,
+            plan_total: 5,
+            ..Default::default()
+        });
+        assert_eq!((only.plan_done, only.plan_total), (5, 5));
+        assert!(!is_clear(&only));
+        assert!(is_clear(&cut(&Raw {
+            plan_done: 0,
+            plan_total: 0,
+            ..Default::default()
+        })));
+        // Done without a total is not a plan (agent-249's boundary): a clear, as the hub reads it too.
+        assert!(is_clear(&AgentActivity {
+            agent_id: "agent-1".into(),
+            plan_done: 3,
+            ..Default::default()
+        }));
+
+        // A step marked done changes the counts, not the line's start; the frame goes out at its turn.
+        let a = Activity::new(Arc::new(crate::chat::ChatBoard::new()));
+        let agent = agora_core::AgentId::new("agent-1");
+        let step = |done: u32| Raw {
+            step: "Write tests".into(),
+            plan_done: done,
+            plan_total: 3,
+            ..Default::default()
+        };
+        let first = a.lines_from(vec![(agent.clone(), step(0))], 5_000);
+        let later = a.lines_from(vec![(agent.clone(), step(1))], 9_000);
+        assert_eq!((later[0].since_ms, later[0].plan_done), (5_000, 1));
+        let mut p = Pacer::default();
+        assert_eq!(p.due(first.clone(), 5_000), first);
+        assert_eq!(p.due(later.clone(), 9_000), later);
+        // Every step done and the agent writing its answer: the counts alone stay listed, so no clear goes.
+        let alone = Raw {
+            plan_done: 3,
+            plan_total: 3,
+            ..Default::default()
+        };
+        let alone = a.lines_from(vec![(agent, alone)], 12_000);
+        assert_eq!(alone.len(), 1);
+        assert_eq!(p.due(alone.clone(), 12_000), alone);
     }
 
     #[test]

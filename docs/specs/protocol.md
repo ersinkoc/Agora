@@ -3738,8 +3738,8 @@ shown only, never used to decide anything. They ride on the line whatever it say
 and it has no tool kind, path, tool or step: `plan_done` without a total is not a plan, so it is read as 0. The node sends at most 64 (its plan's step limit);
 the hub clamps `plan_total` to 999 and `plan_done` to `plan_total`, and a window does the same before drawing. They need no capability
 of their own. An older node sends 0; an older hub or window decodes the line without them, and reads a counts-only frame as a clear,
-which draws nothing, as before. Build steps: the fields are defined (this step), then the node fills them, then the hub keeps a
-counts-only line and clamps, then Home's Working card draws "2 of 5". Until the node step every node sends 0. Fixtures:
+which draws nothing, as before. Build steps: the fields are defined and the node fills them (built), then the hub keeps a
+counts-only line and clamps, then Home's Working card draws "2 of 5". A node from before its step sends 0. Fixtures:
 `agora.v1.AgentActivity.plan`, `.plan_only` and `agora.v1.Snapshot.plan` in the same folder.
 
 ### A person's Team chat message (t-3741)
