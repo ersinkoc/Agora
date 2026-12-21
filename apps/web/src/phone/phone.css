@@ -491,3 +491,36 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
   .phone-chat .team-composer__reply { grid-column: 1 / -1; grid-row: 3; }
   .phone-chat .team-composer__said { grid-column: 1 / -1; grid-row: 4; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+
+/* Nightfall on the phone (ADR-0024 Amendment D, slice N7a): the window's canvas look at phone width. The screen is the canvas on
+   `surface-0` with the brand's soft glow at its top; the top bar stands on it, and the bottom bar on the deep `ground`. Lists, cards and
+   requests are one step up on `surface-1` with Nightfall's corners and its one soft shadow, their rows parted by space. Every line here
+   is the theme's `edge`, kept as a 1 px box: none in Nightfall, the border again where the person asks for more contrast and in forced
+   colours (decision 3, as the window's frame). A request keeps its warm tint (its Review is the kit's primary button, the brand's gradient on
+   a canvas: one source, N2e-2). Each place in the bottom bar holds its icon in a tile of the same size, so the labels share one line and the
+   bar keeps its height whichever place is current; the current one's tile is the brand's, as the window's places bar (N2b). Order,
+   chips and buttons are today's (decision 9). A window drawn flat (Classic, High contrast) keeps the framed look above whole. */
+:root:not([data-layout='flat']) .phone { background-color: var(--surface-0); }
+:root:not([data-layout='flat']):not([data-glow='none']) .phone {
+  background-image: radial-gradient(80% 200px at 25% 0, color-mix(in oklab, var(--brand-from) var(--glow-at, 14%), transparent), transparent),
+    radial-gradient(70% 180px at 80% 0, color-mix(in oklab, var(--brand-to) var(--glow-at, 14%), transparent), transparent);
+  background-repeat: no-repeat;
+}
+:root:not([data-layout='flat']) .phone__top { border-bottom-color: var(--edge); background: transparent; }
+:root:not([data-layout='flat']) .phone__bottom { border-top-color: var(--edge); background: var(--ground); }
+:root:not([data-layout='flat']) .phone-list { border-color: var(--edge); border-radius: var(--radius-m); box-shadow: var(--card-shadow); }
+:root:not([data-layout='flat']) .phone-list > li + li { border-top-color: var(--edge); }
+:root:not([data-layout='flat']) .phone-row { min-height: 60px; }
+:root:not([data-layout='flat']) .phone-card { border-color: var(--edge); border-radius: var(--radius-m); box-shadow: var(--card-shadow); }
+:root:not([data-layout='flat']) .phone-req .kit-callout { border-radius: var(--radius-m); box-shadow: var(--card-shadow); }
+/* A request's amber line is its sign: where more contrast is asked for, or in forced colours, it stays amber rather than the edge's grey
+   (as the desktop's request card, N2e-2). */
+@media not ((prefers-contrast: more) or (forced-colors: active)) {
+  :root:not([data-layout='flat']) :is(.phone-list--needs, .phone-card--slab, .phone-req .kit-callout) { border-color: var(--edge); }
+}
+:root:not([data-layout='flat']) .phone__nav > span:first-child { padding: 0.375rem; border-radius: var(--radius-s); }
+:root:not([data-layout='flat']) .phone__nav[aria-current='page'] { background: transparent; color: var(--text); }
+:root:not([data-layout='flat']) .phone__nav[aria-current='page'] > span:first-child {
+  background: linear-gradient(135deg, var(--brand-from), var(--brand-to)); color: var(--on-brand);
+  box-shadow: 0 6px 16px -6px color-mix(in oklab, var(--brand-to) 70%, transparent);
+}

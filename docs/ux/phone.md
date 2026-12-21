@@ -202,7 +202,7 @@ the keyboard's own paste works in the terminal. The mapping lives in `apps/web/s
 ## Size, safe area, landscape
 
 - Every control in the phone window, the key bar and a page's title bar is at least 44 × 44 px (the widget kit's controls too, on
-  any phone-sized window, touch or not); agent rows are 56 px tall; the bar's answers are 52 px.
+  any phone-sized window, touch or not); agent rows are 56 px tall (60 in the Nightfall look); the bar's answers are 52 px.
 - In an agent's chat on a touch screen, every control in an entry takes a 44 × 44 px finger too. Rows (a group of steps, a step, a
   thought, a change), a code block's header and the "Show all" buttons grow to 44 px. The small ones keep their drawn size and grow an invisible target instead:
   the file chips (`.tap-target`, with their rows set wider apart so two targets never overlap), "Show the request", and a link in a
@@ -212,6 +212,12 @@ the keyboard's own paste works in the terminal. The mapping lives in `apps/web/s
   button's height: a group of steps can sit right under it). A
   narrow window with a mouse keeps the dense sizes. `scripts/e2e-chat-touch.mjs` measures the targets in Chromium (#1073).
 - Text uses the type scale only (the screen title is the 16 px title step); no phone file has a pixel font size.
+- In the Nightfall look (ADR-0024 Amendment D, slice N7a) the screen is the canvas with the brand's glow at its top. The top bar
+  stands on it with no rule, and the bottom bar on the deeper ground. Lists, cards and requests are raised on `surface-1` with a soft
+  shadow, with no border and no line between rows (they come back when more contrast is asked
+  for, a request's in its amber). A request keeps its warm tint, and the bar's current place is the brand's tile
+  around its icon. Order, chips and buttons are the same in every look. Classic and High
+  contrast keep the framed look (`apps/web/src/phone/phone.css`).
 - The page uses `viewport-fit=cover`; the bars keep out of the notch and the home indicator (`env(safe-area-inset-*)`), and pages
   keep out of a notch held sideways.
 - With the touch keyboard open the window follows the visible part of the page (`visualViewport`; `interactive-widget=resizes-content`
