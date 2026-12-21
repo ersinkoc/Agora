@@ -328,6 +328,39 @@ mod tests {
     }
 
     #[test]
+    fn a_plans_count_alone_is_kept_and_each_changed_count_reaches_the_windows() {
+        let counted = |plan_done, plan_total| {
+            crate::activity::bounded(
+                AgentActivity {
+                    agent_id: "a".into(),
+                    plan_done,
+                    plan_total,
+                    ..Default::default()
+                },
+                "n1",
+                1_000,
+            )
+            .unwrap()
+        };
+        let (hub, _) = hub_with("n1", &[("a", "p")]);
+        hub.take_activity("n1", 7, vec![counted(1, 5)]);
+        let (lines, v1) = all(&hub, 0);
+        assert_eq!((lines[0].plan_done, lines[0].plan_total), (1, 5));
+        hub.take_activity("n1", 7, vec![counted(2, 5)]);
+        let (lines, v2) = all(&hub, v1);
+        assert_eq!((lines[0].plan_done, lines[0].plan_total), (2, 5));
+        // The snapshot's view holds the counts too.
+        let (view, _) = hub.view();
+        let kept = &view.agents["n1/a"].activity.as_ref().unwrap().0;
+        assert_eq!((kept.plan_done, kept.plan_total), (2, 5));
+        // The plan is gone: the clear drops the line.
+        hub.take_activity("n1", 7, vec![counted(0, 0)]);
+        let (lines, _) = all(&hub, v2);
+        assert!(crate::activity::is_clear(&lines[0]));
+        assert!(hub.view().0.agents["n1/a"].activity.is_none());
+    }
+
+    #[test]
     fn a_clear_an_exit_and_a_new_start_drop_the_line_and_the_windows_are_told() {
         let (hub, sup) = hub_with("n1", &[("a", "p"), ("b", "p")]);
         hub.take_activity("n1", 7, vec![line("a", "1"), line("b", "1")]);

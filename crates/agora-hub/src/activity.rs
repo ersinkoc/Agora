@@ -32,6 +32,8 @@ pub const RATE_MS: u64 = 2_000;
 pub const MAX_PATH_BYTES: usize = 256;
 pub const MAX_TOOL_BYTES: usize = 64;
 pub const MAX_STEP_CHARS: usize = 120;
+/// The most plan steps a line counts (Amendment A decision 1).
+pub const MAX_PLAN_STEPS: u32 = 999;
 /// A local agent id longer than this is no agent of the node: the frame is dropped.
 pub const MAX_AGENT_ID_BYTES: usize = 128;
 /// The most agents one link keeps a pace for (a node runs far fewer); a frame for one more is dropped.
@@ -44,13 +46,18 @@ pub const MAX_RETRIES: u8 = 15;
 /// How many looks a window defers a line for an agent its scope has not met yet (its `AgentStarted` not read yet): about 2 s.
 pub const MAX_DEFERRED_LOOKS: u32 = 8;
 
-/// A line that says nothing: the clear.
+/// A line that says nothing: the clear. A plan's count alone is a line (Amendment A decision 3); steps done of no plan are not.
 pub fn is_clear(line: &AgentActivity) -> bool {
-    line.tool_kind == 0 && line.path.is_empty() && line.tool.is_empty() && line.step.is_empty()
+    line.tool_kind == 0
+        && line.path.is_empty()
+        && line.tool.is_empty()
+        && line.step.is_empty()
+        && line.plan_total == 0
 }
 
 /// `line` from `node`, within the protocol's limits: `node_id` set from the link, each text cut on a character boundary (`cut` set
-/// when one was), an unknown tool kind read as none, and `since_ms` no later than `now_ms`. `None`: no agent id, or one too long.
+/// when one was), an unknown tool kind read as none, `plan_total` at most [`MAX_PLAN_STEPS`] and `plan_done` at most `plan_total`
+/// (`cut` is about the texts only), and `since_ms` no later than `now_ms`. `None`: no agent id, or one too long.
 pub fn bounded(mut line: AgentActivity, node: &str, now_ms: u64) -> Option<AgentActivity> {
     if line.agent_id.is_empty() || line.agent_id.len() > MAX_AGENT_ID_BYTES {
         return None;
@@ -63,6 +70,8 @@ pub fn bounded(mut line: AgentActivity, node: &str, now_ms: u64) -> Option<Agent
     let b = keep_start(&mut line.tool, MAX_TOOL_BYTES);
     let c = keep_chars(&mut line.step, MAX_STEP_CHARS);
     line.cut |= a || b || c;
+    line.plan_total = line.plan_total.min(MAX_PLAN_STEPS);
+    line.plan_done = line.plan_done.min(line.plan_total);
     line.since_ms = line.since_ms.min(now_ms);
     if is_clear(&line) {
         // A clear says nothing else.
@@ -477,8 +486,59 @@ mod tests {
     }
 
     #[test]
+    fn a_plans_counts_are_clamped_and_alone_are_a_line() {
+        for ((done, total), expected) in [
+            ((2, 5), (2, 5)),
+            ((0, 1), (0, 1)),
+            ((999, 999), (999, 999)),
+            ((1_000, 1_000), (999, 999)),
+            ((u32::MAX, u32::MAX), (999, 999)),
+            ((7, 5), (5, 5)),
+        ] {
+            let counts = |plan_done, plan_total| AgentActivity {
+                plan_done,
+                plan_total,
+                ..clear("a")
+            };
+            let got = bounded(counts(done, total), "n", 0).unwrap();
+            assert!(!is_clear(&got), "{done} of {total}");
+            // No text was cut, so the line does not say one was.
+            assert_eq!(
+                got,
+                AgentActivity {
+                    node_id: "n".into(),
+                    ..counts(expected.0, expected.1)
+                }
+            );
+        }
+        // Steps done of no plan: beside a tool call they are dropped, alone they are the clear.
+        let beside = AgentActivity {
+            plan_done: 3,
+            ..line("a", "p")
+        };
+        assert_eq!(bounded(beside, "n", 100).unwrap().plan_done, 0);
+        let alone = bounded(
+            AgentActivity {
+                plan_done: 3,
+                since_ms: 9,
+                ..clear("a")
+            },
+            "n",
+            100,
+        )
+        .unwrap();
+        assert!(is_clear(&alone));
+        assert_eq!((alone.plan_done, alone.since_ms), (0, 0));
+    }
+
+    #[test]
     fn activity_and_clear_frames_round_trip_without_an_event_sequence() {
-        for input in [line("a", ""), clear("a")] {
+        let counted = AgentActivity {
+            plan_done: 2,
+            plan_total: 5,
+            ..clear("a")
+        };
+        for input in [line("a", ""), counted, clear("a")] {
             let expected = AgentActivity {
                 node_id: "n".into(),
                 ..input.clone()
