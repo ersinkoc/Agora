@@ -494,7 +494,12 @@ Claude Code 2.1.353 and Codex 0.179.0, Linux.
 
 ## Amendment A: what the checks change (t-12280, agent-249's read of the build notes)
 
-These narrow the decision above; they widen nothing. Items 1(b) and 2 wait for the maintainer.
+These narrow the decision above; they widen nothing.
+
+Status: Accepted. The maintainer, 2026-12-21, about 15:55, relayed by agent-224: "önerilerine evet". His answers:
+- (A) Codex gets the show-only card and Open terminal, with no keys.
+- (B) Allow always lasts only the session: `destination: "session"`, after its real-version check. A rule that outlives the session
+  is a separate, later decision.
 
 1. **Allow always lasts longer than a session in Claude Code.** The suggestion's `destination` is `localSettings`: allowing it
    wrote the project's `.claude/settings.local.json`, which outlives the run, the agent and the node's policy.
@@ -510,9 +515,8 @@ These narrow the decision above; they widen nothing. Items 1(b) and 2 wait for t
      suggestion's `ruleContent` as given and never a wider one, and the card never repeats the dialog's wording.
 2. **Layer 1 is for Claude Code only.**
    - Codex shows no dialog while its hook waits, so a Codex hook must not wait at all, and no Codex answer path is promised here.
-   - For Codex permissions the choice is the maintainer's: E (show the question and open the terminal) or A limited to y/n
-     dialogs under a typing grant (Question 5's limits).
-   - Until then, Codex's hook prints nothing at once, as today.
+   - For Codex permissions the maintainer chose E: the card shows the question and opens the terminal, and no keys are typed.
+   - Codex's hook keeps printing nothing at once, as today.
 3. **Scope.** Claude Code 2.1.353 starts in auto mode, where its own classifier approves and no `PermissionRequest` fires. Layer 1
    therefore fires only in modes that ask: `default`, plan approval, and what auto mode escalates to the person. This changes how
    often the card appears, not its safety.
