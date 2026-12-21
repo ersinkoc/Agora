@@ -321,7 +321,8 @@ function refillKept(doc: Document, families: Set<string> | undefined): void {
     const changed = cache._flat.some((w, i) => w > 0 && w !== before[i])
       || [...(cache._holey ?? [])].some(([c, w]) => beforeHoley.get(c) !== w);
     const term = entry.term as { rows?: number; refresh?: (start: number, end: number) => void };
-    if (changed && typeof term.refresh === 'function' && typeof term.rows === 'number') term.refresh(0, term.rows - 1);
+    // A terminal whose renderer is gone throws here: it must not stop the refill of the ones after it.
+    try { if (changed && typeof term.refresh === 'function' && typeof term.rows === 'number') term.refresh(0, term.rows - 1); } catch { /* its own draw failed; the others still need theirs */ }
   }
   // A terminal off screen lays nothing out: it takes what a terminal of its font measured after it, else xterm measures when it draws.
   for (const [cache, entry] of unmeasured) {

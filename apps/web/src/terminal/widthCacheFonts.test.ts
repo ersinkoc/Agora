@@ -146,6 +146,30 @@ it('refills only the terminals whose font list names a family that loaded', asyn
   expect(cacheOf(other)._flat['A'.charCodeAt(0)]).toBe(7);
 });
 
+it('refills the terminals after one whose refresh throws', async () => {
+  const bad = open();
+  const good = open();
+  for (const t of [bad, good]) keepWidthsMeasured(t);
+  const broken = vi.spyOn(bad, 'refresh').mockImplementation(() => { throw new Error('renderer gone'); });
+  await fontLoaded();
+  broken.mockRestore();
+  expect(cacheOf(good)._flat['A'.charCodeAt(0)]).toBe(8);
+});
+
+it('leaves a disposed terminal alone even when its container is still in the page', async () => {
+  const gone = open();
+  const live = open();
+  for (const t of [gone, live]) keepWidthsMeasured(t);
+  const drawn = vi.spyOn(gone, 'refresh');
+  gone.dispose(); // its host element stays in the document: `isConnected` is true
+  made = made.filter((m) => m.term !== gone);
+  await fontLoaded();
+  const drawnCalls = drawn.mock.calls.length;
+  drawn.mockRestore();
+  expect(drawnCalls).toBe(0);
+  expect(cacheOf(live)._flat['A'.charCodeAt(0)]).toBe(8);
+});
+
 // The last test here: it resolves the fake's one `ready`, which every fill made while loading (this test's and the earlier tests') armed
 // once; the families noted are those still loading at each such fill. It passes alone too (its own fill arms it).
 it('refills the families that were loading when the fonts are ready, for a browser whose load event names no face or never comes', async () => {
