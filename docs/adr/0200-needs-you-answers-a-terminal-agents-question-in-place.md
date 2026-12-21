@@ -418,3 +418,76 @@ Answered 2026-12-21: yes to all six, as recommended.
 - The node gains one request line, one subcommand and a bounded blocking hook. The window gains a feedback field and question and plan
   layouts. Locales gain the new card strings.
 - ADR-0168's context line on request cards is corrected in its own commit (follow-ups).
+
+## Build notes
+
+### The real-version checks (t-12280, 2026-12-21)
+
+Run on gmktec under the maintainer's yes to Question 4, by agent-224's rules:
+- a scratch HOME and project, and a throwaway session;
+- the login copied into the scratch HOME, mode 600, and deleted after;
+- no history read;
+- Claude Code on haiku, Codex at low effort, smallest prompts;
+- a logging hook given only through the run's own `--settings` or `-c`, and a clean environment (no `AGORA_*`).
+
+Claude Code 2.1.353 and Codex 0.179.0, Linux.
+
+1. **Claude Code, while a `PermissionRequest` hook waits.**
+   - The dialog shows while the hook waits. It was on screen 3 s into an 8 s wait and still there after the hook returned nothing.
+   - An empty print leaves the dialog to decide.
+   - The dialog stays and decides when the hook runs past its `timeout` (12 s timeout, 30 s sleep).
+   - A keypress in the dialog acts at once, before the hook ends. A hook that would have printed `allow` 6 s later never printed: it
+     was ended, and the command did not run.
+   - A hook `allow` that comes while the dialog shows closes the dialog and runs the tool. The transcript then reads "Allowed by
+     PermissionRequest hook".
+   - So layer 1 holds for Claude Code, and Question 5's fallback is not needed there.
+   - Also: 2.1.353 starts in **auto** permission mode unless told otherwise. It approved the same command itself, and no
+     `PermissionRequest` fired. Fewer prompts reach Needs you in that mode; the card applies in `default`.
+2. **`AskUserQuestion`.**
+   - `tool_input.questions[]` is `{question, header, options[{label, description}], multiSelect}`.
+   - A `PreToolUse` hook answered both questions with `permissionDecision: "allow"` and `updatedInput {questions, answers}`, and the
+     menu never showed. `answers` maps each question's text to a string.
+   - A free text that is no option ("Green") was taken.
+   - A multi-select answer is the labels joined by ", " ("Apple, Pear").
+   - The model repeated both answers.
+3. **`ExitPlanMode`.**
+   - `tool_input` is `{plan (markdown), planFilePath}`.
+   - A `PreToolUse` `deny` with `permissionDecisionReason` reached the model as feedback: it wrote a new plan for q.txt "per user
+     feedback".
+   - When `PreToolUse` printed nothing, `PermissionRequest` fired for `ExitPlanMode` too, and the plan dialog showed.
+4. **Suggestions.** `permission_suggestions` entries are:
+   - `{type: "addRules", rules: [{toolName, ruleContent}], behavior: "allow", destination: "localSettings"}`;
+   - `{type: "addDirectories", directories: [...], destination: "session"}`;
+   - `{type: "setMode", mode: "acceptEdits", destination: "session"}`.
+
+   For `python3 -c "…"` the rule was the **exact command**. The dialog's own row said "don't ask again for: python3 *", so the card
+   must show the rule text, not the dialog's words.
+
+   For `touch` and `mkdir` only `addDirectories` and `setMode` were offered, so under "Allow always" (a) no Allow always is offered
+   there.
+
+   Allowing with the `addRules` entry wrote it to the **project's `.claude/settings.local.json`**. That is a file in the agent's
+   folder that outlives the run, not the session; the next identical command was not asked. ADR-0101's "the tool keeps it" holds,
+   but for longer than a session.
+5. **Codex.**
+   - `PermissionRequest` stdin has `tool_name`, `tool_input {command, description, sandbox_permissions}`, `session_id`,
+     `turn_id`, `permission_mode`, `cwd` and `model`.
+   - The decision is the same shape as Claude Code's: `hookSpecificOutput.decision {behavior: "allow" | "deny", message}`. A deny
+     shows in the TUI as "Blocked by hook" with the message, and the command did not run. An allow ran it.
+   - **Unlike Claude Code, Codex shows no dialog while the hook waits.** The screen reads "Working · Running hook". The approval
+     dialog appeared only after the hook returned nothing (an 8 s wait, for an MCP tool).
+   - MCP tool approvals do fire `PermissionRequest` (`tool_name` `mcp__<server>__<tool>`, empty `tool_input`). Their dialog offers
+     Allow, Allow for this session, Always allow and Cancel.
+   - Hook trust is kept per event as `hooks.state."/<session-flags>/config.toml:<event>:0:0".trusted_hash`, by content. The same
+     command at the next start asked nothing. A changed command (one added argument) brought "Hooks need review" again, as Question 3
+     expected.
+
+**What follows for the build.**
+- Layer 1 goes ahead for **Claude Code** as written.
+- For **Codex**, a waiting hook hides the dialog from the person at the terminal, which is exactly the case Question 5 asked about
+  (there for Claude Code). Codex's hook must not wait. Until the maintainer decides between y/n keys under a typing grant, or
+  layer 3's show-only card, Codex stays at its terminal.
+- Allow always writes a lasting project file. Whether the node may narrow the entry's `destination` to `session` before writing it
+  is not yet checked on a real version.
+- The deny reason reached both models, but Claude Code's model doubted its source when the wording did not read as the person's. The
+  card's feedback goes back as the person's own words, prefixed by the node with one fixed line naming the person.

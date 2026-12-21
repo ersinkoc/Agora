@@ -15,12 +15,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A hovered Agents-list row's tools chip leaves a 2 px sliver of the row's state mark above it** (t-12193, agent-272's N1). The chip is
   `h-fit my-auto` and the state mark sits higher than its 24 px box, so a sliver shows over the chevron in every theme. Already on main
   before t-12193.
-- **ADR-0200's real-version checks, before its layer 1** (t-12267). With a real Claude Code and Codex, as ADR-0118 decision 9's checks
-  were run: (1) while a `PermissionRequest` hook waits, does Claude Code's dialog show and does a keypress win; does an empty print or a
-  timeout leave the dialog to decide (if the dialog is hidden, layer 1 becomes y/n keys under a typing grant, Question 5); (2)
-  `AskUserQuestion` answered by `PreToolUse` `allow` + `updatedInput.answers` (field names, multi-select, free text); (3)
-  `ExitPlanMode`'s plan field and whether a `deny` reason reaches the model; (4) the `permission_suggestions` / `updatedPermissions`
-  entry shapes; (5) Codex's `PermissionRequestDecision`, MCP tool approvals, and the hook-review cost of a changed command.
 - **ADR-0168's context says a terminal agent's approvals already show as request cards** (`docs/adr/0168-…:30`); they do not: Needs you
   shows such an agent only as a row that opens it (`HomeQueue.tsx:98-101`, found by t-12267). Correct the line (an Accepted ADR: a
   one-line note pointing at ADR-0200) when ADR-0200's layer 1 lands.
