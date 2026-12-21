@@ -208,8 +208,6 @@
    whole name is its title. */
 [data-chat-room] b, [data-chat-talk] b { font-weight: inherit; }
 .shell-meta { font-size: var(--text-12); color: var(--text-muted); }
-.shell-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; display: inline-grid; place-items: center; font-size: var(--text-12); font-weight: 700; }
-.shell-count--needs { color: var(--state-needs-you); background: var(--tint-needs); }
 .shell-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1.5px var(--state-idle); }
 .shell-dot--on { background: var(--state-finished); box-shadow: none; }
 .shell-dot--needs { box-shadow: inset 0 0 0 2px var(--state-needs-you); }
@@ -394,7 +392,6 @@ span.machine-jobs__agent { cursor: default; }
 .shell-status__warn { min-width: 0; }
 .shell-status__more { flex: none; font-variant-numeric: tabular-nums; }
 .shell-status__work { min-width: 0; }
-.shell-count--plain { color: var(--text); background: var(--surface-2); }
 
 /* Motion (tokens.css, t-3703): the place's areas come in when the place changes, a count that changes pops once, a new request in Needs you
    pulses once. All of it off when the person asks for less motion. */

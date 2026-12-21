@@ -523,14 +523,6 @@
 .office-campus-summary svg { width: 0.85rem; height: 0.85rem; flex: none; }
 .office-open-machine { align-self: flex-start; width: fit-content; text-decoration: none; }
 
-.office-campus-alert {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--office-status);
-  font-variant-numeric: tabular-nums;
-}
-.office-campus-alert svg { width: 0.8rem; height: 0.8rem; color: inherit; }
 .office-work-bar { display: flex; gap: var(--space-1); height: var(--space-2); }
 .office-work-bar span { border-radius: var(--radius-s); background: var(--office-work-status, var(--text-muted)); }
 .office-overview [data-status='claimed'] { --office-work-status: var(--state-working); }

@@ -195,7 +195,7 @@
   :root:not([data-layout='flat']) .ide-card:hover { @apply bg-surface-2; }
   .ide-card[aria-current='true'] { border-color: var(--accent); }
   .ide-card > .kit-avatar { margin-top: 0.125rem; }
-  .ide-card > .kit-mark, .ide-card > [data-no-ask], .ide-card > [data-finished-mark] { margin-top: 0.1875rem; }
+  .ide-card > .kit-mark, .ide-card > [data-no-ask] { margin-top: 0.1875rem; }
   /* A group of the Agents list (a machine, a project, a kind, a state, and Needs you, Other agents, Closed) is one card (t-5122, the
      maintainer 2026-12-09: the groups ran together): a quiet frame on surface-1, its name in a title band on surface-2 above its rows,
      6 px between cards. Folded, the card is its band. The band's hover is a step darker than surface-2, so it still shows; the head's
@@ -1981,7 +1981,6 @@
   .set-item__note { @apply m-0 basis-full text-muted; font-size: var(--text-caption); padding-inline-start: 2.75rem; }
   .set-os { @apply grid size-8 flex-none place-items-center rounded-s bg-surface-2 text-ink; }
   .set-fp { @apply font-mono tracking-wide; overflow-wrap: anywhere; }
-  .set-dot { @apply inline-block size-1.5 flex-none rounded-full; background: currentColor; }
   /* Settings > Keyboard (keybindings.md): a search and the file's actions, every command in a list that scrolls in the card, the fixed keys. */
   .keys-bar { @apply flex flex-wrap items-center gap-2 px-4 py-2.5; }
   .keys-search { flex: 1 1 12rem; }
@@ -2070,15 +2069,7 @@
   .set-kind .kit-tip { inset-inline-start: auto; inset-inline-end: 0; }
   .set-risk { @apply inline-grid size-5 flex-none place-items-center rounded-xs; color: var(--danger); background: var(--tint-danger); }
 }
-/* Enter and arrival (ADR-0024 Amendment B): a list's items rise 8 px and fade in, 30 ms apart for at most 8 (`--i` is the item's place);
-   a new request rises in once with an amber tint that fades. Durations are the tokens, so the Motion setting stops them too. */
-@keyframes kit-rise { from { opacity: 0; transform: translateY(8px); } }
-@keyframes kit-flash { from { opacity: 0.22; } to { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
-  .kit-enter { animation: kit-rise var(--duration-enter) var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 8) * 30ms); }
-  .kit-arrive { position: relative; animation: kit-rise var(--duration-enter) var(--ease-out) both; }
-  .kit-arrive::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: var(--state-needs-you); opacity: 0; animation: kit-flash 900ms var(--ease-standard); }
-  :root:is([data-motion='reduced'], [data-motion='off']) :is(.kit-enter, .kit-arrive), :root:is([data-motion='reduced'], [data-motion='off']) .kit-arrive::after { animation: none; }
   .kit-pill.kit-tone-working .state__mark { animation: breathe 2.4s ease-in-out infinite; }
   .kit-pill.kit-tone-needs .state__mark { animation: attend 1.6s ease-in-out infinite; }
   .kit-mark.kit-tone-working .state__mark { animation: breathe 2.4s ease-in-out infinite; }
