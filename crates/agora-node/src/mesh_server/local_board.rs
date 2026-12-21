@@ -179,6 +179,9 @@ struct Row {
     anchor: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     assignment_revision: Option<u64>,
+    // Stored.tasks carries completion order without adding a field older readers reject.
+    #[serde(skip)]
+    done_position: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fields: Option<Vec<u8>>,
     /// ADR-0155 (written only at [`VERSION_2`]): the task this one reviews, the agents that ever held this one, and for a review task
@@ -414,6 +417,7 @@ impl Row {
             fields: task.fields.map(|fields| fields.encode_to_vec()),
             anchor: None,
             assignment_revision: None,
+            done_position: None,
             reviews: task.reviews.map(|id| id.as_str().into()),
             holders: StoredHolders::from_holders(&task.holders),
             authors: StoredHolders::from_holders(&task.authors),
@@ -836,7 +840,7 @@ impl LocalBoards {
                     task_transfers::keep_valid(row);
                 }
                 // t-6454: a row this node cannot read is set aside, not the whole board.
-                let (kept, mut tasks, aside) = Self::sort_rows(
+                let (mut kept, mut tasks, aside) = Self::sort_rows(
                     stored.next,
                     &stored.projects,
                     std::mem::take(&mut stored.tasks),
@@ -851,6 +855,11 @@ impl LocalBoards {
                     for task in &mut tasks {
                         task.holders = agora_mesh::broker::Holders::new([], true);
                     }
+                }
+                // Older writers did not record completion order. Use the order found on disk
+                // as the best available starting point, including after a downgrade.
+                for (position, row) in kept.iter_mut().enumerate() {
+                    row.done_position = (row.state == State::Done).then_some(position);
                 }
                 boards.committed_rows = kept.into_iter().map(|row| (row.id.clone(), row)).collect();
                 // A flow's steps in a card's history are in a file beside the store (t-6661), read only for a card that opened.
@@ -1210,12 +1219,12 @@ impl LocalBoards {
         kept
     }
 
-    /// The node's board revision at which the card became done (retention removes the oldest first).
+    /// The position in completion order (retention removes the oldest first).
     fn done_at(&self, id: &TaskId) -> u64 {
         self.committed_rows
             .get(id.as_str())
-            .and_then(|row| row.assignment_revision)
-            .unwrap_or(u64::MAX)
+            .and_then(|row| row.done_position)
+            .map_or(u64::MAX, |position| position as u64)
     }
 
     /// t-6718: `project`'s change would still refuse with `board.full` after its own done cards were trimmed, and the store is full of
@@ -1352,6 +1361,9 @@ impl LocalBoards {
         }
         let before = self.committed_rows.get(&row.id);
         if let Some(before) = before {
+            if row.state == State::Done {
+                row.done_position = before.done_position;
+            }
             // A card's last transfer and its receipts outlive its claims.
             row.last_transfer.clone_from(&before.last_transfer);
             row.transfer_receipts.clone_from(&before.transfer_receipts);
@@ -1792,11 +1804,50 @@ impl LocalBoards {
         self.commit_rows(next, rows)
     }
 
-    fn commit_rows(&mut self, next: u64, rows: Vec<Row>) -> io::Result<()> {
+    // Keep Done rows first, oldest completion first. A linear pass recovers their
+    // previous order even if some were removed. Only simultaneous finishes need
+    // the same numeric tie-break as trim_done. Move rows in place without cloning.
+    fn order_done(&self, rows: &mut [Row]) {
+        let mut previous = vec![None; self.committed_rows.len()];
+        let mut new = Vec::new();
+        for (i, row) in rows.iter_mut().enumerate() {
+            let position = row.done_position.take();
+            if row.state != State::Done {
+                continue;
+            }
+            if let Some(slot) = position
+                .and_then(|p| previous.get_mut(p))
+                .filter(|s| s.is_none())
+            {
+                *slot = Some(i);
+            } else {
+                new.push((task_number(&row.id), i));
+            }
+        }
+        new.sort_unstable();
+        let order = previous
+            .into_iter()
+            .flatten()
+            .chain(new.into_iter().map(|(_, i)| i));
+        for (position, i) in order.enumerate() {
+            rows[i].done_position = Some(position);
+        }
+        for i in 0..rows.len() {
+            while let Some(position) = rows[i].done_position {
+                if position == i {
+                    break;
+                }
+                rows.swap(i, position);
+            }
+        }
+    }
+
+    fn commit_rows(&mut self, next: u64, mut rows: Vec<Row>) -> io::Result<()> {
         if self.failed {
             return Err(io::Error::other("local board is frozen"));
         }
         let revision = self.revision.checked_add(1).ok_or_else(invalid)?;
+        self.order_done(&mut rows);
         let stored = Stored {
             version: self.store_version(&rows),
             node: self.node.clone(),
@@ -4566,6 +4617,139 @@ mod tests {
             KEEP_DONE_WHEN_FULL[0],
             "q keeps what a project keeps"
         );
+    }
+
+    fn finish_in_reverse(name: &str) -> (Tmp, Vec<TaskId>) {
+        let (dir, mut board, mesh, _) = board_with_done(name, 0);
+        let a = AgentId::new("a");
+        let ids = board
+            .mutate(&mesh, "p", |m| {
+                let mut ids = Vec::new();
+                for i in 0..2 {
+                    let id = m.task_create(&a, &format!("card {i}"), "", &[]).unwrap();
+                    m.task_claim(&a, id.as_str()).unwrap();
+                    m.task_complete(&a, id.as_str(), "ok").unwrap();
+                    if i != 0 {
+                        m.review_decide("p", id.as_str(), 1, "owner", true, 1)
+                            .unwrap();
+                    }
+                    ids.push(id);
+                }
+                Ok(ids)
+            })
+            .unwrap();
+        board
+            .mutate(&mesh, "p", |m| {
+                m.review_decide("p", ids[0].as_str(), 1, "owner", true, 2)
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap();
+        (dir, ids)
+    }
+
+    // docs/specs/mesh-tools.md: retention orders Done cards by when they became done.
+    #[test]
+    fn retention_remembers_completion_order_across_restart() {
+        let (dir, ids) = finish_in_reverse("completion-order");
+        let (board, active) = reopened(&dir, "p");
+        let mut candidate = active.stage_project_tasks("p");
+        candidate.trim_done("p", 1, &BTreeSet::new(), |id| board.done_at(id));
+        assert!(candidate.has_task(ids[0].as_str()));
+        assert!(!candidate.has_task(ids[1].as_str()));
+    }
+
+    #[test]
+    fn later_completions_preserve_the_old_order_after_two_restarts() {
+        let (dir, ids) = finish_in_reverse("two-restarts");
+        let (mut board, mut active) = reopened(&dir, "p");
+        active.register(agent_in("a", "p"));
+        let mesh = Mutex::new(active);
+        let a = AgentId::new("a");
+        let last = board
+            .mutate(&mesh, "p", |m| {
+                let id = m.task_create(&a, "last", "", &[]).unwrap();
+                m.task_claim(&a, id.as_str()).unwrap();
+                m.task_complete(&a, id.as_str(), "ok").unwrap();
+                m.review_decide("p", id.as_str(), 1, "owner", true, 3)
+                    .unwrap();
+                Ok(id)
+            })
+            .unwrap();
+        drop(board);
+        let (board, active) = reopened(&dir, "p");
+        let mut candidate = active.stage_project_tasks("p");
+        assert_eq!(
+            candidate.trim_done("p", 2, &BTreeSet::new(), |id| board.done_at(id)),
+            vec![ids[1].clone()]
+        );
+        assert!(board.done_at(&ids[0]) < board.done_at(&last));
+    }
+
+    #[test]
+    fn reopening_then_finishing_moves_a_card_to_the_end() {
+        use agora_protocol::v1::{board_edit::Edit, BoardTaskReopen, TaskStage};
+        let (dir, ids) = finish_in_reverse("finish-again");
+        let (mut board, mut active) = reopened(&dir, "p");
+        active.register(agent_in("a", "p"));
+        let mesh = Mutex::new(active);
+        let id = ids[1].as_str();
+        board
+            .mutate(&mesh, "p", |m| {
+                m.edit_board(
+                    "p",
+                    "owner",
+                    Edit::Reopen(BoardTaskReopen {
+                        task_id: id.into(),
+                        stage: TaskStage::Todo as i32,
+                    }),
+                    3,
+                )
+            })
+            .unwrap();
+        assert_eq!(board.committed_rows[id].done_position, None);
+        board
+            .mutate(&mesh, "p", |m| {
+                let a = AgentId::new("a");
+                m.task_claim(&a, id).unwrap();
+                m.task_complete(&a, id, "again").unwrap();
+                m.review_decide("p", id, 2, "owner", true, 4).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        assert!(board.done_at(&ids[0]) < board.done_at(&ids[1]));
+    }
+
+    #[test]
+    fn legacy_row_order_survives_a_promotion_prepare() {
+        let (dir, ids) = finish_in_reverse("legacy-order");
+        let path = dir.join(FILE);
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let rows = stored["tasks"].as_array_mut().unwrap();
+        assert!(rows.iter().all(|row| row.get("done_position").is_none()));
+        rows[0]["assignment_revision"] = json!(2);
+        rows[1]["assignment_revision"] = json!(1);
+        std::fs::write(path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        let (mut board, active) = reopened(&dir, "p");
+        assert!(board.take_set_aside().is_empty());
+        assert_eq!(board.committed_rows.len(), 2);
+        let request = agora_protocol::v1::BoardJoinV2 {
+            project_id: "p".into(),
+            transfer_id: vec![1; 16],
+        };
+        board
+            .prepare_transfer(
+                &request,
+                [9; 32],
+                true,
+                &Mutex::new(active),
+                |_| Ok(None),
+                |_, _| {},
+                5,
+            )
+            .unwrap();
+        assert!(board.done_at(&ids[1]) < board.done_at(&ids[0]));
     }
 
     /// t-6162: a board of project `p` with `n` done cards (accepted, as Review is on), oldest first.

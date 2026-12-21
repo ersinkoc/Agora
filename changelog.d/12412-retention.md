@@ -1,0 +1,1 @@
+- Local boards now keep the most recently completed cards when trimming history, even after a restart (t-12412).
