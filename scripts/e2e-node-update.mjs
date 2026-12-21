@@ -209,6 +209,8 @@ try {
   // on whichever machine the dialog chose.
   const startAgent = async (n, pick = false) => {
     await page.goto(`${origin}/#/`);
+    // The shell reopens the place the window was last on (the machine's Updates tab in step (c)): go to Agents, where the button is.
+    if (await shellShown(page)) await goPlace(page, 'Agents');
     await page.getByRole('button', { name: 'Start an agent', exact: true }).locator('visible=true').first().click();
     const dialog = page.getByRole('dialog', { name: 'Start an agent' });
     await dialog.waitFor();
@@ -286,7 +288,7 @@ try {
   await until(`${b.id} runs ${newV} by itself`, () => version(join(b.home, 'bin', `agora${ext}`))[0] === newV
     && existsSync(join(b.home, 'data', 'update-auto-last')), 240000, 2000);
   const status = execFileSync(join(b.home, 'bin', `agora${ext}`), ['status'], { env: b.env }).toString();
-  check(status.includes('updates itself from its hub (update.auto = stable)'), `agora status on ${b.id}: it updates itself`);
+  check(status.includes('updates itself from your Agora (update.auto = stable)'), `agora status on ${b.id}: it updates itself`);
   check(status.includes(`last update by itself: ${newV}`), `agora status on ${b.id}: its last update by itself is ${newV}`);
   await machinesPage(b.id);
   await until(`${b.id}'s card says it updated itself`, async () => ((await page.locator(`#machine-${b.id} [data-self-update]`).textContent().catch(() => '')) ?? '').includes(`Updated itself to ${newV}.`), 60000, 1000);
