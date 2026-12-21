@@ -210,7 +210,7 @@ try {
   // The window: the owner signed in, this browser's device trusted by both machines.
   const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
   browser = await launch(pw, { executablePath: process.env.CHROME ?? (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : `${personHome}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`), args: ['--no-sandbox'] });
-  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ locale: 'en', ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
   await chooseFrame(context);
   const page = await context.newPage();
   page.setDefaultTimeout(20000);

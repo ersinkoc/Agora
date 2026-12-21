@@ -23,10 +23,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `24563df8b`). Defence in depth: stop flipping `edges.overflowing` after a few changes in one task and keep the last answer, so the next
   unknown oscillation leaves a slightly wrong strip instead of a dead page. A third case: `e2e-language-choice`'s one-off #185 (t-12196)
   was the same loop; under a 4x CPU throttle it is red 3/3 without `24563df8b`'s change and green with it.
-- **The update drills' scratch home is not yet run on Windows** (t-12169). `e2e-node-restart`, `-node-update` and
-  `-update-everything` set a scratch HOME (and USERPROFILE, HOMEDRIVE and HOMEPATH on Windows) on their own process and pin
-  PLAYWRIGHT_BROWSERS_PATH to the person's cache on macOS; Linux ran node-restart (17 checks) and the Mac ran all three (17, 14 and 19
-  checks, t-12309). WHITE: run `node scripts/e2e-node-restart.mjs` once.
 - **`e2e-session-options` finds the fake agent only under the tree's own `target/debug`** (t-12169's sweep): the fake ACP agent's
   manifest execs `<tree>/target/debug/agora-fake-agent` and ignores AGORA_TEST_BINARY's folder, so a run with another build fails with
   "not found". CI builds there, so it passes in CI; take the fake agent from beside the binary under test, as the harness does.
