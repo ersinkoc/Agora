@@ -188,6 +188,14 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 }
 .phone-iconbtn:hover, .phone-iconbtn:active { background: var(--surface-2); color: var(--text); }
 .phone-next { flex: none; }
+/* An agent screen's top bar keeps the agent's name (the 0.3.91 Nightfall pass): at 390 px a "Runs inside" chip and Next left the name
+   no room (0 px) and pushed the bar 22 px past the screen, the chip over the state line. The chips beside the name give way instead:
+   "Runs inside …" shows its terminal icon (its words stay its accessible name and show in the Agents list's row), and "Asks less"
+   may shrink with its word cut, the label alone: the chip's box keeps no overflow of its own, so what it draws outside itself is
+   never clipped. "Acts freely" is an icon already. In every look: it is a fix, not Nightfall's. */
+.phone__top [data-runs-inside] > span[aria-hidden] { display: none; }
+.phone__top [data-asks-less] { flex: 0 1 auto; min-width: 0; }
+.phone__top [data-asks-less] > span[aria-hidden] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A notice (a refused answer, an error) is the kit's danger callout, under the title bar. */
 .phone-notice { margin: var(--space-2) var(--space-3) 0; }

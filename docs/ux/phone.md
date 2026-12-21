@@ -56,7 +56,9 @@ pinch zoom stays on.
    not shown is its icon alone, its word kept as its name, so the row fits 390 px in every language; it starts on its terminal, and
    on its conversation the top bar keeps the state (screens `docs/ux/screens/terminal-chat-phone-{dark,light}.png`).
    **Next · N** in the top bar opens the next thing that
-   needs you. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file
+   needs you. Beside the name in the top bar, a terminal agent's "Runs inside …" chip is its terminal icon alone (its words its
+   accessible name, and shown in the Agents list's row), and "Asks less" may shrink with its word cut, so the chips do not take the name's room or sit over
+   the state line, in every look. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file
    browser, each full-screen with Close; a closed agent's summary offers **Review the changes** and **Files** the same way.
    **What needs you stays in reach of the thumb**: on an agent's screen a bar at the bottom shows the first thing that needs you there
    and how many there are (the list screens show each request once, as its card, with the bottom bar's count on Home; t-4269, t-11613). A plain yes or no that can be read whole there (the fleet console's rule, `decidableInline`: one
