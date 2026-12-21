@@ -1311,6 +1311,10 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             if let Some(asks) = ctx.hook_asks.as_ref().filter(|a| a.owns(&r.approval_id)) {
                 return resolve_hook_ask(ctx, asks, r, now);
             }
+            // ADR-0190 Amendment C: a card raised for a version 3 host's prompt is answered to that host, never to an adapter.
+            if let Some(asks) = ctx.host_asks.as_ref().filter(|a| a.owns(&r.approval_id)) {
+                return resolve_host_ask(ctx, asks, r, now);
+            }
             // ADR-0101: the decision is checked against the node's policy (read from its file at node start) and the launch of the
             // agent the request is routed to, as they are now, before the queue is locked (the supervisor's lock is never taken under
             // it). The run checked is kept: the answer goes only to that run (Codex review of PR #1007).
@@ -1345,7 +1349,9 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 return decide_skip(ctx, r, &resolution);
             }
             // ADR-0200 layer 1: a hook card is only ever answered above; one that reached this path (it cannot) goes to no adapter.
-            if resolution.adapter_approval_id == crate::approvals::HOOK_ROUTE {
+            if resolution.adapter_approval_id == crate::approvals::HOOK_ROUTE
+                || resolution.adapter_approval_id == crate::approvals::HOST_ROUTE
+            {
                 return Err(Error::new(ErrorCode::ApprovalAnsweredElsewhere)
                     .with("approval_id", r.approval_id.as_str()));
             }
@@ -2427,6 +2433,109 @@ fn resolve_hook_ask(
         run: None,
     }
     .settled();
+    Ok(ok_empty())
+}
+
+/// ADR-0190 Amendment C decision 5: how long the resolve waits for the held connection's thread to say the host's reply: its own
+/// [`crate::host_ask::REPLY_WAIT`] for the reply, and a margin for the thread's look at its connection (one read timeout).
+const HOST_OUTCOME_WAIT: Duration = Duration::from_millis(2_500);
+
+/// ADR-0190 Amendment C decision 5: a person's decision on a card raised for a version 3 host's approval prompt. The signature and the
+/// node's policy are verified first, by the queue as any decision is ("always" only as the card's "Allow for this session", and only
+/// while the `skip_permissions` policy permits it); then, under the card's one-answer lock, the card is marked answering and its one
+/// `agora/answer` frame handed to the thread holding the prompt's connection, which writes it and reads the host's one reply. This
+/// waits for that outcome off every lock, at most [`HOST_OUTCOME_WAIT`]: the device hears how it ended. It runs on a worker thread of
+/// its own (`agora-host-answer`, `control::server`), never on the connection's command thread, so other devices' commands and a
+/// person's keys never wait for a host.
+///
+/// - `accepted`: recorded as the person's decision (`ApprovalResolved`; "Allow for this session" also `AgentAlwaysAllowed`).
+/// - `stale`: the prompt was answered elsewhere first: `approval.answered_elsewhere`, the card withdrawn.
+/// - `refused`: `agent.ask_refused` `host`, the card withdrawn; the host's reason is matched to a closed code for the node's log only.
+/// - no usable reply (no reply in time, the connection gone, a reply of another shape): `agent.ask_refused` `host_unconfirmed`, the
+///   card withdrawn as unknown, nothing retried; never taken as accepted.
+///
+/// A card already closed, or answering, is `approval.answered_elsewhere` and nothing is sent.
+fn resolve_host_ask(
+    ctx: &ControlContext,
+    asks: &crate::host_ask::HostAsks,
+    r: &v1::ApprovalResolve,
+    now: u64,
+) -> Result<v1::CommandOk, Error> {
+    use crate::approvals::{Decide, Verdict};
+    use crate::hook_ask::NotAnswered;
+    use crate::host_ask::{Choice, Outcome, Unconfirmed};
+    let session_permitted = ctx.sup().host_session_permitted();
+    let answering = asks
+        .begin_answer(&r.approval_id, |q| {
+            q.resolve_decided(
+                r,
+                now,
+                Decide {
+                    always: session_permitted,
+                    once: true,
+                },
+            )
+        })
+        .map_err(|e| match e {
+            NotAnswered::Refused(e) => approval_error(e, &r.approval_id),
+            NotAnswered::Closed => Error::new(ErrorCode::ApprovalAnsweredElsewhere)
+                .with("approval_id", r.approval_id.as_str()),
+            NotAnswered::NotOurs => invalid("approval_id"),
+        })?;
+    let outcome = match answering.outcome.recv_timeout(HOST_OUTCOME_WAIT) {
+        Ok(outcome) => outcome,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            Outcome::Unconfirmed(Unconfirmed::Timeout)
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Outcome::Unconfirmed(Unconfirmed::Closed)
+        }
+    };
+    asks.finish(&r.approval_id, outcome);
+    asks.note_outcome(&answering.agent, outcome);
+    if let Some((code, reason)) = outcome.device_error() {
+        let elsewhere = code == ErrorCode::ApprovalAnsweredElsewhere;
+        let e = Error::new(code);
+        return Err(if elsewhere {
+            e.with("approval_id", r.approval_id.as_str())
+        } else {
+            e.with("reason", reason)
+        });
+    }
+    let resolution = &answering.resolution;
+    if answering.choice != Choice::Session {
+        Settle {
+            chat: Arc::clone(&ctx.chat),
+            events: ctx.events.clone(),
+            supervisor: Arc::clone(&ctx.supervisor),
+            agent: resolution.agent.clone(),
+            approval_id: r.approval_id.clone(),
+            action: resolution.request.action.clone(),
+            signer: r.signer_device_id.clone(),
+            approved: resolution.verdict == Verdict::Approved,
+            always: false,
+            run: None,
+        }
+        .settled();
+        return Ok(ok_empty());
+    }
+    // The host took the session grant: it keeps it in its own memory for that session, Agora keeps none (ADR-0200 "Allow always"
+    // (d)). Recorded only now, after its `accepted`, as the agent's (`AgentAlwaysAllowed`) with what the card showed.
+    ctx.chat.set_permission_as(
+        &resolution.agent,
+        &r.approval_id,
+        v1::PermissionOutcome::Approved,
+        true,
+        crate::daemon::now_ms(),
+    );
+    if let Some(ev) = &ctx.events {
+        ev.approval_resolved_always(
+            Some(&resolution.agent),
+            &r.approval_id,
+            &resolution.request.action,
+            &r.signer_device_id,
+        );
+    }
     Ok(ok_empty())
 }
 

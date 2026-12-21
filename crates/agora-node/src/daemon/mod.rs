@@ -726,6 +726,8 @@ struct HookReports {
     /// ADR-0200 layer 1: the node's approvals (whether any device is trusted) and the agents' open permission questions.
     approvals: Arc<crate::approvals::NodeApprovals>,
     asks: Arc<crate::hook_ask::HookAsks>,
+    /// ADR-0190 Amendment C: the version 3 hosts' open approval cards and their held connections.
+    host_asks: Arc<crate::host_ask::HostAsks>,
 }
 
 /// ADR-0190 slice 6: one unknown host event word already audited: the agent, its run and the word as the audit keeps it.
@@ -1126,6 +1128,95 @@ impl crate::mesh_server::StateReports for HookReports {
             return;
         }
         self.events.host_values(agent, run, said.checked());
+    }
+
+    fn host_answers(&self, agent: &AgentId) -> bool {
+        self.supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .host_protocol(agent)
+            == Some(crate::host_probe::HOST_PROTOCOL_ANSWERS)
+    }
+
+    /// ADR-0190 Amendment C decisions 2 to 4, after the line's report was taken (its process, token, session and state): the run's
+    /// open card for another request is withdrawn first (a new prompt line supersedes it); then a card only for an `approval_request`
+    /// whose request is well formed and not `truncated`, while the run speaks version 3 and is within its rate, the hub link is up and
+    /// a device is trusted (D1), and the card can show it whole (D2, D4) with nothing the node's redaction changes (D5). Any other line
+    /// raises none, counted by its word in the node's log. The card waits the node's expiry, or the host's `expires_ms` when that is
+    /// above 0 and shorter.
+    fn host_prompt(
+        &self,
+        agent: &AgentId,
+        event: &str,
+        request: &serde_json::Value,
+    ) -> Option<crate::host_ask::Held> {
+        use crate::host_ask::NoCard;
+        let not = |why: NoCard| {
+            self.host_asks.note_no_card(agent, why);
+            None
+        };
+        let req = crate::host_ask::approval_request_of(request);
+        let keep = req.as_ref().ok().map(|r| r.id.as_str());
+        self.host_asks.supersede(agent, keep);
+        if event != "approval_request" {
+            return not(NoCard::Form);
+        }
+        let req = match req {
+            Ok(req) => req,
+            Err(why) => return not(why),
+        };
+        // ADR-0190 Amendment C decision 4: WrongStack refuses a remote Allow of a cut input; a Deny-only card is the window's step.
+        if req.truncated {
+            return not(NoCard::Cut);
+        }
+        let session = match self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .host_ask_check(agent, Instant::now())
+        {
+            Ok(permitted) => req.session && permitted,
+            Err(_) => return not(NoCard::Rate),
+        };
+        if self.events.hub_link() != HubLinkState::Up || !self.approvals.any_trusted() {
+            return not(NoCard::NoOne);
+        }
+        let (action, detail) = match crate::host_ask::render(&req, |t| self.chat.redact_text(t)) {
+            crate::hook_ask::Rendered::Card { action, detail } => (action, detail),
+            crate::hook_ask::Rendered::Cut => return not(NoCard::Cut),
+            crate::hook_ask::Rendered::Secret => return not(NoCard::Secret),
+        };
+        let ttl_ms = match req.expires_ms {
+            0 => crate::approvals::DEFAULT_TTL_MS,
+            left => left.min(crate::approvals::DEFAULT_TTL_MS),
+        };
+        match self
+            .host_asks
+            .open(agent, &req.id, &action, &detail, session, now_ms(), ttl_ms)
+        {
+            Ok(held) => Some(held),
+            Err(why) => not(why),
+        }
+    }
+
+    /// ADR-0190 Amendment C decision 3: a version 3 run's resolution naming its open card's request withdraws the card (any `by`).
+    fn host_resolved(&self, agent: &AgentId, event: &str, params: &serde_json::Value) {
+        if self.host_asks.open_count() == 0 {
+            return;
+        }
+        let protocol = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .host_protocol(agent)
+            .unwrap_or(0);
+        if let Some(id) = crate::host_events::resolved_id(event, protocol, params) {
+            self.host_asks.resolved(agent, id);
+        }
+    }
+
+    fn host_held_gone(&self, agent: &AgentId, conn: u64) {
+        self.host_asks.close_conn(agent, conn);
     }
 
     /// ADR-0158: the rule of the reports, asked without waiting on the supervisor (a launch holds it while the agent's bridge

@@ -12,9 +12,22 @@ use std::time::{Duration, SystemTime};
 
 use agora_adapters::manifest::HostSpec;
 
-/// The highest host protocol version this node speaks: ADR-0190 is version 1, its Amendment A version 2 (the provider, model and
-/// effort a run reports, [`crate::host_values`], and `route_changed`).
+/// The highest host protocol version this node speaks with a kind that does not turn answers on: ADR-0190 is version 1, its
+/// Amendment A version 2 (the provider, model and effort a run reports, [`crate::host_values`], and `route_changed`).
 pub const HOST_PROTOCOL: u32 = 2;
+/// ADR-0190 Amendment C decision 1: the highest version the node speaks with a kind whose manifest sets `[host] answers = true`:
+/// version 3, whose approval prompts are answered from the window over the prompt's own connection ([`crate::host_ask`]).
+pub const HOST_PROTOCOL_ANSWERS: u32 = 3;
+
+/// ADR-0190 Amendment C decision 1: the highest version the node speaks with the kind of `spec`. Turning version 3 on is a manifest
+/// change, never a node upgrade alone.
+pub fn ceiling(spec: &HostSpec) -> u32 {
+    if spec.answers() {
+        HOST_PROTOCOL_ANSWERS
+    } else {
+        HOST_PROTOCOL
+    }
+}
 /// How long the probe may take.
 pub const PROBE_WAIT: Duration = Duration::from_secs(3);
 /// The most output the probe may write; more is "not a host".
@@ -33,7 +46,7 @@ pub enum NotHost {
     NotJson,
     /// The answer has no integer at `version_path` or no list of integers at `versions_path`.
     NoVersion,
-    /// None of the tool's versions is from `min` up to [`HOST_PROTOCOL`].
+    /// None of the tool's versions is from `min` up to the kind's [`ceiling`].
     NoCommonVersion,
 }
 
@@ -70,8 +83,8 @@ fn at<'a>(value: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Va
 }
 
 /// ADR-0190 decisions 1 and 8: the choice for a probe's output (`Err` when it did not answer). Host mode needs a JSON object with an
-/// integer at `version_path` and a list of integers at `versions_path` holding a version from `min` up to [`HOST_PROTOCOL`]; the
-/// highest such version is the one spoken.
+/// integer at `version_path` and a list of integers at `versions_path` holding a version from `min` up to the kind's [`ceiling`]
+/// ([`HOST_PROTOCOL`], or [`HOST_PROTOCOL_ANSWERS`] with `answers = true`); the highest such version is the one spoken.
 pub fn choose(spec: &HostSpec, answer: Result<&[u8], NotHost>) -> Choice {
     let screen = |reported, why| Choice::Screen { reported, why };
     let bytes = match answer {
@@ -94,7 +107,7 @@ pub fn choose(spec: &HostSpec, answer: Result<&[u8], NotHost>) -> Choice {
     let spoken = versions
         .iter()
         .filter_map(|v| u32::try_from(*v).ok())
-        .filter(|v| (spec.min..=HOST_PROTOCOL).contains(v))
+        .filter(|v| (spec.min..=ceiling(spec)).contains(v))
         .max();
     match spoken {
         Some(protocol) => Choice::Host {
@@ -319,7 +332,48 @@ mod tests {
             versions_path: "hostProtocol.agoraVersions".into(),
             features_path: None,
             min,
+            answers: None,
         }
+    }
+
+    /// ADR-0190 Amendment C decision 1: version 3 only for a kind whose manifest sets `answers = true`; any other kind's ceiling stays
+    /// 2, whatever the tool lists. Within the ceiling the highest common version is spoken, as decision 8 says.
+    #[test]
+    fn version_3_only_for_a_kind_that_turns_answers_on() {
+        let host = |reported, protocol| Choice::Host {
+            reported,
+            protocol,
+            standby: false,
+        };
+        let answering = HostSpec {
+            answers: Some(true),
+            ..spec(1)
+        };
+        let off = HostSpec {
+            answers: Some(false),
+            ..spec(1)
+        };
+        let all = br#"{"hostProtocol":{"version":1,"agoraVersions":[1,2,3]}}"#;
+        assert_eq!(choose(&answering, Ok(all)), host(1, 3));
+        assert_eq!(choose(&spec(1), Ok(all)), host(1, 2));
+        assert_eq!(choose(&off, Ok(all)), host(1, 2));
+        // A tool that lists only [1, 2]: 2, answers or not.
+        let old = br#"{"hostProtocol":{"version":1,"agoraVersions":[1,2]}}"#;
+        assert_eq!(choose(&answering, Ok(old)), host(1, 2));
+        // One that speaks only 3: hosted only by a kind that turns answers on.
+        let only3 = br#"{"hostProtocol":{"version":1,"agoraVersions":[3]}}"#;
+        assert_eq!(choose(&answering, Ok(only3)), host(1, 3));
+        assert_eq!(
+            choose(&spec(1), Ok(only3)),
+            Choice::Screen {
+                reported: Some(1),
+                why: NotHost::NoCommonVersion
+            }
+        );
+        // Nothing above 3 is ever spoken.
+        let four = br#"{"hostProtocol":{"version":1,"agoraVersions":[1,2,3,4]}}"#;
+        assert_eq!(choose(&answering, Ok(four)), host(1, 3));
+        assert_eq!((ceiling(&answering), ceiling(&off)), (3, 2));
     }
 
     #[test]

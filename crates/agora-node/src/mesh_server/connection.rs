@@ -1482,6 +1482,54 @@ fn ask_reply(
     Some(ask_wait(id, agent, peer, reports, &ask, stop, &mut hung_up))
 }
 
+/// ADR-0190 Amendment C decision 2: the answer to a version 3 host's prompt line (an `approval_request` or `input_request` report
+/// carrying `params.request`, at most [`crate::host_ask::MAX_PROMPT_LINE`] with its newline), and the connection's side of its card
+/// when one was raised; `None` for any other line, and for a run that does not speak version 3 (its line is a report as before, and
+/// one over [`MAX_REPORT_LINE`] is refused). The line is checked and its state applied as a report is, with `request` taken out
+/// first, so nothing else of the report path changes; only an `accepted` report goes on to the card. The request is never logged.
+fn prompt_reply(
+    text: &str,
+    agent: &AgentId,
+    peer: Option<u32>,
+    links: &Links<'_>,
+    arrived: Instant,
+) -> Option<(Message, Option<crate::host_ask::Held>)> {
+    // The cheap looks first (agent-249's S2): no line is parsed unless it could be a version 3 prompt of a run that speaks version 3,
+    // so a line over [`MAX_REPORT_LINE`] from any other run is still refused by its length alone, unread.
+    if text.len() + 1 > crate::host_ask::MAX_PROMPT_LINE
+        || !text.contains(REPORT_STATE_METHOD)
+        || !(text.contains("approval_request") || text.contains("input_request"))
+        || !text.contains("\"request\"")
+    {
+        return None;
+    }
+    let reports = links.reports.as_deref()?;
+    if !reports.host_answers(agent) {
+        return None;
+    }
+    let mut v: Value = serde_json::from_str(text).ok()?;
+    if v.get("method").and_then(Value::as_str) != Some(REPORT_STATE_METHOD) {
+        return None;
+    }
+    let params = v.get_mut("params")?.as_object_mut()?;
+    let event = match params.get("event").and_then(Value::as_str) {
+        Some(e @ ("approval_request" | "input_request")) => e.to_string(),
+        _ => return None,
+    };
+    if !params.contains_key("request") {
+        return None;
+    }
+    let request = params.remove("request")?;
+    let answer = report_reply(&v.to_string(), agent, peer, Some(reports), arrived)?;
+    let taken = matches!(&answer, Message::Response { result, .. } if result.get("accepted") == Some(&Value::Bool(true)));
+    let held = if taken {
+        reports.host_prompt(agent, &event, &request)
+    } else {
+        None
+    };
+    Some((answer, held))
+}
+
 /// One connection: newline-delimited JSON-RPC in, replies out. Questions that wait for an answer are polled each
 /// time the read times out, so a pending `ask` never blocks the agent's other calls.
 pub(super) fn serve(
@@ -1568,6 +1616,25 @@ pub(super) fn serve(
                         ask_reply(&text, agent, peer, links, stop, &mut reader, arrived)
                     {
                         let _ = send(&mut writer, &answer);
+                        break;
+                    }
+                    // ADR-0190 Amendment C: a version 3 host's prompt line is acknowledged as a report; when it raised a card, this
+                    // thread then holds the connection as the card's answer channel until its one answer, its card's close, or its end.
+                    if let Some((answer, held)) = prompt_reply(&text, agent, peer, links, arrived) {
+                        let sent = send(&mut writer, &answer).is_ok();
+                        if let (Some(held), Some(reports)) = (held, links.reports.as_deref()) {
+                            let end = if sent {
+                                crate::host_ask::serve_held(&held, &mut writer, &mut reader, stop)
+                            } else {
+                                crate::host_ask::HeldEnd::Gone
+                            };
+                            if matches!(
+                                end,
+                                crate::host_ask::HeldEnd::Gone | crate::host_ask::HeldEnd::Stopped
+                            ) {
+                                reports.host_held_gone(agent, held.conn);
+                            }
+                        }
                         break;
                     }
                     // t-6331: a report that asks to stand by in the run's `Stop` hook holds this thread until the stand ends.

@@ -154,6 +154,55 @@ impl Supervisor {
         Ok(AskTerms { ask_max_s })
     }
 
+    /// ADR-0190 Amendment C decision 4: whether a version 3 host's approval prompt from `id` may raise a card now: the run speaks
+    /// version 3 (`disabled` otherwise), then at most [`ASK_RATE`] in each [`ASK_WINDOW`] of the run (`rate`), counted with the run's
+    /// permission questions. `Ok` says whether "Allow for this session" may be offered ([`Self::host_session_permitted`]). The
+    /// report that carried it was taken first (its process, token and session).
+    pub fn host_ask_check(&mut self, id: &AgentId, now: Instant) -> Result<bool, &'static str> {
+        if self.host_protocol(id) != Some(crate::host_probe::HOST_PROTOCOL_ANSWERS) {
+            return Err("disabled");
+        }
+        let session = self.host_session_permitted();
+        let entry = self.agents.get_mut(id).ok_or("disabled")?;
+        let launch = entry.terminal.as_ref().ok_or("disabled")?.launch();
+        let run = &mut entry.report_run;
+        if run.launch != Some(launch) {
+            *run = ReportRun {
+                launch: Some(launch),
+                ..ReportRun::default()
+            };
+        }
+        match run.ask_window {
+            Some((at, n)) if now.saturating_duration_since(at) < ASK_WINDOW => {
+                if n >= ASK_RATE {
+                    return Err("rate");
+                }
+                run.ask_window = Some((at, n + 1));
+            }
+            _ => run.ask_window = Some((now, 1)),
+        }
+        Ok(session)
+    }
+
+    /// ADR-0190 Amendment C decision 5 and ADR-0200 "Allow always" (c): whether the node's `skip_permissions` policy lets a host's
+    /// "Allow for this session" be offered and taken, checked when the card is raised and again when the decision arrives. A terminal
+    /// host's confinement is not recorded for this check, so it counts as not confined: `allow` permits it, `confined_only` and
+    /// `forbid` do not (fail closed).
+    pub fn host_session_permitted(&self) -> bool {
+        always_by_policy(self.skip_permissions, Confinement::Unknown)
+    }
+
+    /// Tests: marks `id`'s current process as started in host mode speaking `protocol` (a real version 3 launch needs a probe). Its
+    /// one caller is in the daemon's Unix-only hook tests, so it is Unix-only too (a dead-code error on Windows otherwise).
+    #[cfg(all(test, unix))]
+    pub(crate) fn set_host_protocol_for_test(&mut self, id: &AgentId, protocol: Option<u32>) {
+        if let Some(entry) = self.agents.get_mut(id) {
+            if let Some(terminal) = entry.terminal.take() {
+                entry.terminal = Some(terminal.with_host_protocol(protocol));
+            }
+        }
+    }
+
     /// ADR-0190: the host protocol version the agent's current process was started to speak, `None` when it was not started in host
     /// mode. Fixed at the launch: the wake of a run reads the mode of that run, not the probe's cache as it is by then.
     pub fn host_protocol(&self, id: &AgentId) -> Option<u32> {

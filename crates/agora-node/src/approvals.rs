@@ -374,6 +374,11 @@ pub fn raise_cut(raise: Raise, action: &str, detail: &mut String) -> Raise {
 /// no card ([`NodeApprovals::request_offered`]).
 pub const HOOK_ROUTE: &str = "\u{0}hook-ask";
 
+/// ADR-0190 Amendment C: the route of a card raised for a version 3 host's approval prompt ([`NodeApprovals::request_host`]). Its
+/// answer goes to the host over the prompt's held connection ([`crate::host_ask::HostAsks`]), never to an adapter or a hook; an
+/// adapter that names this id itself gets no card.
+pub const HOST_ROUTE: &str = "\u{0}host-ask";
+
 /// t-570: the most requests one agent's adapter may have waiting for a person at once. One more gets no card and is answered "denied",
 /// so an adapter or ACP agent cannot fill the queue, the event store and every window with cards.
 pub const MAX_OPEN_PER_AGENT: usize = 8;
@@ -1867,7 +1872,10 @@ impl NodeApprovals {
         // records and their decisions are applied from them. An adapter that names one gets no card and nothing is consumed; the
         // caller answers it "denied" at once. An adapter's own actions (`run_command`, `write_file`) are not in that namespace.
         // ADR-0200 layer 1: [`HOOK_ROUTE`] is the hook cards' route; an adapter naming it is refused like a reserved action.
-        if is_reserved_action(action) || adapter_approval_id == HOOK_ROUTE {
+        if is_reserved_action(action)
+            || adapter_approval_id == HOOK_ROUTE
+            || adapter_approval_id == HOST_ROUTE
+        {
             return None;
         }
         // #1150 (review of #1216, B1): the route is in place before the request can be seen or decided. A decision reads the route
@@ -1915,6 +1923,36 @@ impl NodeApprovals {
             .q()
             .request_bound(agent.as_str(), action, detail, now_ms, ttl, None)?;
         routes.insert(p.id.clone(), (agent.clone(), HOOK_ROUTE.to_string()));
+        Some(p)
+    }
+
+    /// ADR-0190 Amendment C: a card for a version 3 host's approval prompt, offering `offer` (the single answer, and "always" with the
+    /// label `session` only when the host offered its session scope), waiting `ttl_ms` (at most the node's expiry), routed back to
+    /// `agent` under [`HOST_ROUTE`]: its answer goes to the host through [`crate::host_ask::HostAsks`], and the expiry sweep tells no
+    /// adapter of it. The routes' lock is taken before the queue's, as in [`Self::request_offered`]. `None`: a reserved action, or no
+    /// safe id could be made.
+    pub fn request_host(
+        &self,
+        agent: &agora_core::AgentId,
+        action: &str,
+        detail: &str,
+        now_ms: u64,
+        ttl_ms: u64,
+        offer: Offer,
+    ) -> Option<Pending> {
+        if is_reserved_action(action) {
+            return None;
+        }
+        let mut routes = self.r();
+        let ttl = ttl_ms.clamp(1, DEFAULT_TTL_MS);
+        let mut q = self.q();
+        let mut p = q.request_bound(agent.as_str(), action, detail, now_ms, ttl, None)?;
+        p.offer = offer;
+        if let Some(stored) = q.pending.get_mut(&p.id) {
+            stored.offer = p.offer.clone();
+        }
+        drop(q);
+        routes.insert(p.id.clone(), (agent.clone(), HOST_ROUTE.to_string()));
         Some(p)
     }
 

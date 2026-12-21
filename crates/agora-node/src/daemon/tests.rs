@@ -3298,6 +3298,10 @@ mod hook_ask_taker_tests {
             open_urls: Arc::default(),
             approvals: Arc::clone(&approvals),
             asks: Arc::clone(&asks),
+            host_asks: Arc::new(crate::host_ask::HostAsks::new(
+                Arc::clone(&approvals),
+                Arc::clone(&events) as Arc<dyn CardEvents>,
+            )),
         };
         let ls = json!({"command": "ls"});
         let question = |binding: &str, input: &Value| {
@@ -3393,6 +3397,124 @@ mod hook_ask_taker_tests {
         );
         assert_eq!(asks.open_count(), 0);
         drop(taker);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    /// A device "signs" by prefixing `key` to the message.
+    struct Keyed;
+
+    impl Verifier for Keyed {
+        fn verify(&self, device: &str, message: &[u8], signature: &[u8]) -> bool {
+            device == "phone" && signature.strip_prefix(b"key".as_slice()) == Some(message)
+        }
+    }
+
+    /// Agent-249's M1 (a): "Allow for this session" on a version 3 host's card follows the node's `skip_permissions` policy where the
+    /// card is raised (`host_ask_check` through the taker's `host_prompt`): a request listing `session` gets it under `allow` only;
+    /// under `confined_only` and `forbid` (a terminal host's confinement is not known: fail closed) its card has Allow once and Deny.
+    #[test]
+    fn a_host_card_offers_the_session_only_while_the_policy_allows_it() {
+        use crate::launch_options::SkipPermissions as S;
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let root =
+            std::env::temp_dir().join(format!("agora-daemon-hostask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: NodeId::new("n1"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        sup.set_launch_hook(Box::new(|launch| {
+            Some(agora_adapters::inject::Endpoint {
+                command: launch.worktree.join("agora"),
+                socket: launch.worktree.join("mesh.sock"),
+            })
+        }));
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"host3\"\ndisplay_name = \"H\"\nversion = \"1\"\nmin_engine = 1\n\
+                 [process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\"]\n",
+            )
+            .unwrap(),
+        );
+        let a = sup
+            .start(
+                &crate::supervisor::StartRequest {
+                    kind: "host3".into(),
+                    checkout: repo.clone(),
+                    worktree_root: root.join("wt"),
+                    name: "first".into(),
+                    base: None,
+                },
+                Instant::now(),
+            )
+            .unwrap();
+        sup.set_host_protocol_for_test(&a, Some(crate::host_probe::HOST_PROTOCOL_ANSWERS));
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let events = Arc::new(EventSink::open(&data, "n1").unwrap());
+        events.set_hub_link(HubLinkState::Up);
+        let approvals = Arc::new(NodeApprovals::new("n1", Box::new(Keyed)));
+        let supervisor = Arc::new(Mutex::new(sup));
+        let host_asks = Arc::new(crate::host_ask::HostAsks::new(
+            Arc::clone(&approvals),
+            Arc::clone(&events) as Arc<dyn CardEvents>,
+        ));
+        let taker = HookReports {
+            chat: Arc::new(crate::chat::ChatBoard::new()),
+            data_dir: data.clone(),
+            switch_audit: Arc::new(Mutex::new(())),
+            supervisor: Arc::clone(&supervisor),
+            events: Arc::clone(&events),
+            mesh: std::sync::Weak::new(),
+            host_words: Mutex::default(),
+            open_urls: Arc::default(),
+            approvals: Arc::clone(&approvals),
+            asks: Arc::new(HookAsks::new(
+                Arc::clone(&approvals),
+                Arc::clone(&events) as Arc<dyn CardEvents>,
+            )),
+            host_asks: Arc::clone(&host_asks),
+        };
+        assert!(taker.host_answers(&a));
+        for (n, (policy, offered)) in [
+            (S::ConfinedOnly, false),
+            (S::Forbid, false),
+            (S::Allow, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            supervisor.lock().unwrap().set_skip_permissions(policy);
+            let request = json!({
+                "id": format!("req-{n}"),
+                "kind": "approval",
+                "tool": "Bash",
+                "input": {"command": "ls"},
+                "scopes": ["once", "session"],
+            });
+            let held = taker.host_prompt(&a, "approval_request", &request);
+            assert!(held.is_some(), "{policy:?}: a card");
+            let card = approvals.waiting().pop().unwrap();
+            assert_eq!(card.offer.always.is_some(), offered, "{policy:?}");
+            assert_eq!(
+                card.offer.scopes().is_empty(),
+                !offered,
+                "{policy:?}: {:?}",
+                card.offer.scopes()
+            );
+            assert_eq!(approvals.pending_count(), 1, "the previous card withdrawn");
+        }
+        drop(taker);
+        let _ = supervisor.lock().unwrap().stop(&a);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

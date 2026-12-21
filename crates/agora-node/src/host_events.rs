@@ -32,7 +32,49 @@ const EVENTS: &[(&str, Option<&str>, Option<Role>)] = &[
 /// ([`crate::host_values`]); the run's state is the one its report says, and its answer carries no mail.
 const V2_EVENTS: &[(&str, Option<&str>, Option<Role>)] = &[("route_changed", None, None)];
 
-/// The meaning of `event` for a host speaking `protocol`; `None` for a word this node does not know.
+/// ADR-0190 Amendment C: the longest request id a version 3 host's prompt or resolution names (bytes).
+pub const MAX_REQUEST_ID: usize = 128;
+/// ADR-0190 Amendment C: the longest `by` or `decision` word of a resolution (bytes).
+const MAX_RESOLVED_WORD: usize = 32;
+
+/// ADR-0190 Amendment C decision 3: the request id a version 3 host's `approval_resolved` or `input_resolved` report names, from its
+/// flat `params` `id`, `by` and `decision`: the id a string of 1 to [`MAX_REQUEST_ID`] bytes with no control character, and `by` and
+/// `decision`, when present, words of `a-z_` of at most 32 bytes. `None` for any other event, for a protocol below 3, or for parts of
+/// another shape (the report is still a plain report; it just names no request). Nothing of it is echoed, logged or kept: the id is
+/// only compared with the open card's.
+pub fn resolved_id<'a>(
+    event: &str,
+    protocol: u32,
+    params: &'a serde_json::Value,
+) -> Option<&'a str> {
+    if protocol < 3 || !matches!(event, "approval_resolved" | "input_resolved") {
+        return None;
+    }
+    let word = |key: &str| match params.get(key) {
+        None => true,
+        Some(v) => v.as_str().is_some_and(|w| {
+            !w.is_empty()
+                && w.len() <= MAX_RESOLVED_WORD
+                && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        }),
+    };
+    if !word("by") || !word("decision") {
+        return None;
+    }
+    params
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| request_id(id))
+}
+
+/// ADR-0190 Amendment C: whether `id` is a request id the node takes from a host: 1 to [`MAX_REQUEST_ID`] bytes, no control
+/// character.
+pub fn request_id(id: &str) -> bool {
+    (1..=MAX_REQUEST_ID).contains(&id.len()) && !id.chars().any(char::is_control)
+}
+
+/// The meaning of `event` for a host speaking `protocol`; `None` for a word this node does not know. Version 3 (ADR-0190 Amendment C)
+/// adds no event: it knows every event of versions 1 and 2.
 pub fn of(event: &str, protocol: u32) -> Option<HostEvent> {
     if protocol == 0 {
         return None;
@@ -92,6 +134,66 @@ mod tests {
         assert_eq!(of("Stop", 1), None);
         assert_eq!(of("something_new", 1), None);
         assert_eq!(of("turn_end", 0), None);
+    }
+
+    /// ADR-0190 Amendment C: version 3 knows every event of versions 1 and 2, and nothing more.
+    #[test]
+    fn version_3_keeps_the_table_of_versions_1_and_2() {
+        for event in [
+            "session_start",
+            "turn_start",
+            "tool_end",
+            "turn_end",
+            "approval_request",
+            "approval_resolved",
+            "input_request",
+            "input_resolved",
+            "route_changed",
+            "exit",
+            "exit_error",
+        ] {
+            assert_eq!(of(event, 3), of(event, 2), "{event}");
+            assert!(of(event, 3).is_some(), "{event}");
+        }
+        assert_eq!(of("something_new", 3), None);
+    }
+
+    /// ADR-0190 Amendment C decision 3: a v3 resolution names its request by a flat, bounded `id`; `by` and `decision` are bounded words
+    /// when present; nothing below v3 and no other event names one.
+    #[test]
+    fn a_v3_resolution_names_its_request_and_nothing_else_does() {
+        use serde_json::json;
+        let p = json!({"id": "req-1", "by": "terminal", "decision": "allow"});
+        assert_eq!(resolved_id("approval_resolved", 3, &p), Some("req-1"));
+        assert_eq!(resolved_id("input_resolved", 3, &p), Some("req-1"));
+        assert_eq!(resolved_id("approval_resolved", 2, &p), None);
+        assert_eq!(resolved_id("approval_request", 3, &p), None);
+        assert_eq!(
+            resolved_id("approval_resolved", 3, &json!({"id": "r"})),
+            Some("r")
+        );
+        assert_eq!(
+            resolved_id(
+                "approval_resolved",
+                3,
+                &json!({"id": "r", "decision": "cancelled", "by": "system"})
+            ),
+            Some("r")
+        );
+        for bad in [
+            json!({}),
+            json!({"id": 7}),
+            json!({"id": ""}),
+            json!({"id": "x".repeat(MAX_REQUEST_ID + 1)}),
+            json!({"id": "a\nb"}),
+            json!({"id": "r", "by": "Terminal"}),
+            json!({"id": "r", "by": 1}),
+            json!({"id": "r", "decision": "x".repeat(33)}),
+            json!({"id": "r", "decision": ""}),
+        ] {
+            assert_eq!(resolved_id("approval_resolved", 3, &bad), None, "{bad}");
+        }
+        assert!(request_id(&"x".repeat(MAX_REQUEST_ID)));
     }
 
     #[test]

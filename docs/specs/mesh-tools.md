@@ -1145,6 +1145,40 @@ before its answer, or of a program that answers no version, runs as the screen k
 - **Its wake** is a notification on its own mesh connection, which it acknowledges (above, "A run in host mode", and
   `agora/notify_ack`); it is never typed into. A run of a `[host]` kind taken up from the holder after a node restart is neither typed
   into nor woken until its next launch.
+- **Its approvals answered from the window** (ADR-0190 Amendment C, version 3, only for a kind with `[host] answers = true`; dormant
+  until a shipped manifest sets it). A run told `AGORA_HOST_PROTOCOL=3` may put its prompt in `params.request` of an
+  `approval_request` or `input_request` line, which may then be up to 128 KiB with its newline (every other line keeps 4 KiB). The node
+  checks it as any report (token, ADR-0158's process check, the run's session), applies the state without the request, and
+  acknowledges `{"jsonrpc":"2.0","id":1,"result":{"accepted":true}}`. It keeps that connection open only when it raises a card:
+  a well-formed `approval` request (an id of 1 to 128 bytes, a tool word, an `input` object, `scopes` of `once` and `session` only)
+  that is not `truncated`, while the hub link is up and a signing device is trusted (D1), within one card per agent and 32 on the
+  node and the run's 6 a minute, and whose detail (the input shown as for a hook's question, then `context`, `diff`, `risk`,
+  `source` and `write_targets` as compact JSON; `title` is checked, a string of at most 512 bytes, but never shown: the card's
+  heading is the tool word) is at most 4 KiB and unchanged by redaction. A scope word other than `once` and `session` makes the whole
+  request bad (no card). Anything else (an `input_request`, a
+  bad, truncated or secret-holding request, no one to answer, a limit) raises no card: the connection is closed after the
+  acknowledgement and the person answers at the terminal. Nothing of the request is logged; the node's log counts each such
+  prompt by a closed word only (`bad`, `form`, `cut`, `secret`, `no_one`, `rate`, `busy`), writing a line for a word's first time
+  in a run and then at its 2nd, 4th, 8th and so on, with the exact counts. The card is `ApprovalRequested` with the
+  tool word as `action`, "asked by" the agent, Allow once and Deny, and "Allow for this session" (ALWAYS, `always_label` and
+  `always_option_id` `session`) only when the request's `scopes` lists `session` and the node's `skip_permissions` policy would
+  allow an always answer for a process of unknown confinement. It expires at the node's default, or sooner by the request's
+  `expires_ms`.
+  - **The answer.** A verified decision (signature and policy first) marks the card answering under its one-answer lock; the
+    held connection's own thread then writes one frame, `{"jsonrpc":"2.0","id":<n>,"method":"agora/answer","params":{"id":<request
+    id>,"decision":"allow","scope":"once"}}` (`"scope":"session"` for the session, `{"id":...,"decision":"deny"}` for Deny), and
+    reads one reply line of at most 4 KiB within 2 s. The device's command waits for that outcome (at most 2.5 s) on a worker thread
+    of the control connection (`agora-host-answer`), so the commands behind it never wait for a host. `accepted`: the decision is
+    recorded (`ApprovalResolved`; the session also `AgentAlwaysAllowed`, and Agora keeps no grant). `stale`:
+    `approval.answered_elsewhere`. `refused`: `agent.ask_refused` `host`. No reply in time, the connection's end or a reply of
+    another shape: `agent.ask_refused` `host_unconfirmed`, never taken as an answer and never retried. Every outcome but
+    `accepted` withdraws the card. The host's reply is untrusted: only its `status`, and a refusal's reason matched against
+    WrongStack's six strings, are read, and they reach the node's log as closed words, never the device.
+  - **What ends a card** (withdrawn, unsigned): the host's `approval_resolved` or `input_resolved` naming its request id (version
+    3 adds flat `id`, `by` and `decision` to them, bounded, read only to match); the held connection ending or carrying any byte the
+    node did not ask for; the hub link not up; the run's end; its expiry; a new prompt line from the same run. The same request id
+    again keeps its card and moves it to the new connection. A decision on a card that ended, or a second one while the first is on
+    its way, is `approval.answered_elsewhere`, and no frame is written for it.
 - `agora doctor` says, per `[host]` kind, which mode a launch would use and why (`host-protocol`), names runs whose last wake did
   not reach them (`mesh-host-unreached`), and counts, per run, the event words hosts reported in the last hour that this node does
   not know, naming the newest (`host-events-unknown`): the same word in two runs counts twice. Each such word is recorded once per run

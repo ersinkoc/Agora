@@ -91,10 +91,21 @@ pub enum Rendered {
 /// `redact` replaces the node's secret values; a text it changes is [`Rendered::Secret`], so the person never signs a text other than
 /// the one the tool runs.
 pub fn render(tool: &str, input: &Value, redact: impl Fn(&str) -> String) -> Rendered {
-    let text = match (tool, input.get("command").and_then(Value::as_str)) {
+    render_text(tool, input_text(tool, input), redact)
+}
+
+/// What a card shows of `tool`'s `input` ([`render`]): for `Bash`, its `command` as it is; for any other tool, the input's compact
+/// JSON.
+pub fn input_text(tool: &str, input: &Value) -> String {
+    match (tool, input.get("command").and_then(Value::as_str)) {
         ("Bash", Some(command)) => command.to_string(),
         _ => input.to_string(),
-    };
+    }
+}
+
+/// [`render`] for a text already made: shown only whole (at most [`MAX_AGENT_DETAIL_BYTES`], never read as cut), and never one the
+/// node's redaction changes (ADR-0190 Amendment C's host card renders more than the input, by the same rules).
+pub fn render_text(tool: &str, text: String, redact: impl Fn(&str) -> String) -> Rendered {
     if text.len() > MAX_AGENT_DETAIL_BYTES || tool.len() > MAX_AGENT_ACTION_BYTES {
         return Rendered::Cut;
     }

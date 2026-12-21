@@ -123,6 +123,8 @@ pub struct ControlContext {
     /// ADR-0200 layer 1: the agents' open permission questions: a decision on one goes to its waiting hook, and a key or a prompt
     /// into the agent's terminal ends it. `None`: no question is ever open here.
     pub(crate) hook_asks: Option<Arc<crate::hook_ask::HookAsks>>,
+    /// ADR-0190 Amendment C: the version 3 hosts' open approval cards ([`Self::with_host_asks`]).
+    pub(crate) host_asks: Option<Arc<crate::host_ask::HostAsks>>,
     default_login: Option<crate::accounts::DefaultLoginProbe>,
     pub(crate) local_review_grants: Option<Arc<crate::grants::Grants>>,
     bound_receipts: bound_receipts::Receipts,
@@ -283,6 +285,7 @@ impl ControlContext {
             github_actions: None,
             installs: None,
             hook_asks: None,
+            host_asks: None,
             self_updates: None,
             agent_versions: None,
             remote_access: None,
@@ -573,6 +576,14 @@ impl ControlContext {
     #[must_use]
     pub fn with_hook_asks(mut self, asks: Arc<crate::hook_ask::HookAsks>) -> Self {
         self.hook_asks = Some(asks);
+        self
+    }
+
+    /// ADR-0190 Amendment C: the version 3 hosts' open approval cards, whose decisions go to the host over the prompt's held
+    /// connection ([`Self::host_asks`]).
+    #[must_use]
+    pub fn with_host_asks(mut self, asks: Arc<crate::host_ask::HostAsks>) -> Self {
+        self.host_asks = Some(asks);
         self
     }
 

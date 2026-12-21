@@ -52,7 +52,9 @@ use serde::Deserialize;
 /// layer 1, t-12291).
 /// 50: `[usage.file] session` and `copy`, a session file a running tool moved its conversation into is still its own, and the lines
 /// it copied add nothing (ADR-0042 point 2, t-12333).
-pub const ENGINE_VERSION: u32 = 50;
+/// 51: `[host] answers`, a host whose approvals are answered from the window over its prompt's own connection (ADR-0190
+/// Amendment C, host protocol version 3, t-12314).
+pub const ENGINE_VERSION: u32 = 51;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -428,6 +430,10 @@ pub struct HostSpec {
     pub features_path: Option<String>,
     /// The lowest protocol version the node will host (at least 1).
     pub min: u32,
+    /// ADR-0190 Amendment C (engine 51): the node may speak host protocol version 3 with this kind, whose approval prompts are
+    /// answered from the window over the prompt's own connection. Absent or `false`: the node's ceiling for the kind stays 2.
+    #[serde(default)]
+    pub answers: Option<bool>,
 }
 
 /// Most words in `[host] args` and `[host] probe`, and the longest word.
@@ -462,6 +468,11 @@ impl HostSpec {
             && path(&self.versions_path)
             && self.features_path.as_deref().is_none_or(path)
             && self.min >= 1
+    }
+
+    /// ADR-0190 Amendment C: whether the manifest turns version 3 on (`answers = true`).
+    pub fn answers(&self) -> bool {
+        self.answers == Some(true)
     }
 }
 
@@ -2058,6 +2069,7 @@ impl Manifest {
             if !h.valid()
                 || self.min_engine < 42
                 || (h.features_path.is_some() && self.min_engine < 46)
+                || (h.answers.is_some() && self.min_engine < 51)
             {
                 return Err(invalid("host"));
             }
@@ -5609,6 +5621,46 @@ mod host_tests {
         assert!(Manifest::parse(&with(42, &format!("{GOOD}lazy = true\n"))).is_err());
         let long = format!("\"{}\"", "a".repeat(MAX_HOST_ARG + 1));
         assert!(refused(&with(42, &GOOD.replace("\"--json\"", &long))));
+    }
+
+    /// ADR-0190 Amendment C (t-12314): `answers` is an optional bool, read only from engine 51 (an older engine would ignore it and
+    /// never speak version 3, but a manifest that names it says it needs the engine that does); absent, it is off.
+    #[test]
+    fn answers_is_an_optional_bool_from_engine_51() {
+        let parse = |engine, extra: &str| Manifest::parse(&with(engine, &format!("{GOOD}{extra}")));
+        let refused = |r: Result<Manifest, ManifestError>| matches!(r, Err(ManifestError::Invalid { field }) if field == "host");
+        assert!(refused(parse(50, "answers = true\n")));
+        assert!(refused(parse(50, "answers = false\n")));
+        let on = parse(51, "answers = true\n").unwrap().host.unwrap();
+        assert_eq!(on.answers, Some(true));
+        assert!(on.answers());
+        let off = parse(51, "answers = false\n").unwrap().host.unwrap();
+        assert!(!off.answers());
+        let absent = parse(42, "").unwrap().host.unwrap();
+        assert_eq!(absent.answers, None);
+        assert!(!absent.answers());
+        assert!(parse(51, "answers = \"yes\"\n").is_err());
+        assert!(parse(51, "answers = 1\n").is_err());
+    }
+
+    /// ADR-0190 Amendment C build order step 5: version 3 is turned on in a shipped manifest only after a joint run with WrongStack
+    /// 1.8.19 and the maintainer's word for a real agent. Until then no shipped manifest sets `answers` (step 2 is dormant).
+    #[test]
+    fn no_shipped_manifest_turns_answers_on_yet() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents");
+        let mut hosts = 0;
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|x| x != "toml") {
+                continue;
+            }
+            let m = Manifest::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            if let Some(h) = &m.host {
+                hosts += 1;
+                assert_eq!(h.answers, None, "{}", path.display());
+            }
+        }
+        assert!(hosts > 0, "the WrongStack manifest has `[host]`");
     }
 
     /// ADR-0190 decision 7: the node's mesh server never starts lazily; `[mcp]` cannot name `lazy`.

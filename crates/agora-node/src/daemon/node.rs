@@ -1148,6 +1148,11 @@ impl Node {
         ));
         // t-12337: `session-switches.log`, written by the hooks' verified switches and by the loop's moved conversations.
         let switch_audit = Arc::new(Mutex::new(()));
+        // ADR-0190 Amendment C: the version 3 hosts' approval cards, answered over their prompts' held connections.
+        let host_asks = Arc::new(crate::host_ask::HostAsks::new(
+            Arc::clone(&approvals),
+            Arc::clone(&events) as Arc<dyn crate::hook_ask::CardEvents>,
+        ));
         // ADR-0118: a terminal agent's hooks report its state over its own socket; the supervisor judges each report.
         mesh.set_state_reports(Arc::new(HookReports {
             chat: Arc::clone(&chat),
@@ -1161,6 +1166,7 @@ impl Node {
             open_urls: Arc::clone(&open_urls),
             approvals: Arc::clone(&approvals),
             asks: Arc::clone(&hook_asks),
+            host_asks: Arc::clone(&host_asks),
         }));
         // ADR-0088: the node's own ports, where a home laid out the default way writes them (`<home>/hub/listen`, `<home>/link/url`,
         // `<home>/link/panel-port`, home being the data folder's parent).
@@ -1331,6 +1337,7 @@ impl Node {
             Arc::clone(&chat),
         )
         .with_hook_asks(Arc::clone(&hook_asks))
+        .with_host_asks(Arc::clone(&host_asks))
         .with_manifests_dir(cfg.manifests_dir.clone())
         .with_rule_updates(
             policy
@@ -1486,6 +1493,8 @@ impl Node {
             let shared_tick = Arc::clone(&shared);
             // ADR-0200 layer 1: the agents' open permission questions, ended by what the agents do and by their cards' time.
             let hook_asks_tick = Arc::clone(&hook_asks);
+            // ADR-0190 Amendment C: the hosts' approval cards, ended by their runs, the hub link and their time.
+            let host_asks_tick = Arc::clone(&host_asks);
             let ledger_tick = Arc::clone(&ledger);
             let audit_tick = crate::moved_sessions::MoveAudit::new(
                 cfg.data_dir.clone(),
@@ -2025,6 +2034,10 @@ impl Node {
                             if let Some((agent, end)) = crate::hook_ask::ends_ask(e) {
                                 hook_asks_tick.close_agent(agent, end);
                             }
+                            // ADR-0190 Amendment C: a run that ended leaves no host card open (its held connection is closed).
+                            if let Some(agent) = crate::host_ask::ends_run(e) {
+                                host_asks_tick.close_agent(agent);
+                            }
                             match e {
                                 SupervisorEvent::Adapter {
                                     agent,
@@ -2222,10 +2235,21 @@ impl Node {
                         {
                             hook_asks_tick.close_all(crate::hook_ask::AskEnd::NoOne);
                         }
+                        // ADR-0190 Amendment C decision 3: the same for a host's card (its held connection is closed; the terminal's
+                        // own dialog stays usable all along).
+                        if host_asks_tick.open_count() > 0
+                            && ev.hub_link() != crate::daemon::HubLinkState::Up
+                        {
+                            host_asks_tick.close_all();
+                        }
                         for (node_approval, agent, adapter_id) in approvals.expire(now) {
                             // ADR-0200 layer 1: a permission hook's card ran out of its own time: its hook is told `expired` and
                             // the card said withdrawn, once; no adapter asked it, so none is told.
                             if hook_asks_tick.expired(&node_approval, &adapter_id) {
+                                continue;
+                            }
+                            // ADR-0190 Amendment C: a host's card ran out of its time: withdrawn once, its connection closed.
+                            if host_asks_tick.expired(&node_approval, &adapter_id) {
                                 continue;
                             }
                             // ADR-0090 Amendment A: nobody decided a switch in time: nothing is applied, and no adapter asked.

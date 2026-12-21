@@ -2584,3 +2584,163 @@ mod hook_ask_resolve_tests {
         assert_eq!(asks.open_count(), 0);
     }
 }
+
+/// ADR-0190 Amendment C (t-12314 step 2, agent-249's M1 (b) and S3): a decision on a version 3 host's card, through `execute`. The
+/// node's `skip_permissions` policy is checked again when the decision arrives, so an ALWAYS signed for a card raised under `allow`
+/// is refused once the policy no longer allows it, and nothing reaches the host; the host cards' route is never an adapter's.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod host_ask_resolve_tests {
+    use super::*;
+    use crate::approvals::{always_signed_message, NodeApprovals, Pending, Verifier, HOST_ROUTE};
+    use crate::hook_ask::CardEvents;
+    use crate::host_ask::{Held, HostAsks, Outcome};
+    use crate::launch_options::SkipPermissions as S;
+
+    /// A device "signs" by prefixing `key` to the message.
+    struct Fake;
+
+    impl Verifier for Fake {
+        fn verify(&self, device: &str, message: &[u8], signature: &[u8]) -> bool {
+            device == "phone" && signature.strip_prefix(b"key".as_slice()) == Some(message)
+        }
+    }
+
+    struct Quiet;
+
+    impl CardEvents for Quiet {
+        fn raised(&self, _p: &Pending) {}
+        fn withdrawn(&self, _approval_id: &str) {}
+    }
+
+    /// A node's control context, with the host cards attached or not.
+    fn context(host: bool) -> (ControlContext, Arc<HostAsks>, Arc<NodeApprovals>) {
+        let approvals = Arc::new(NodeApprovals::new("node-1", Box::new(Fake)));
+        let asks = Arc::new(HostAsks::new(
+            Arc::clone(&approvals),
+            Arc::new(Quiet) as Arc<dyn CardEvents>,
+        ));
+        let ctx = ControlContext::new(
+            Arc::new(Mutex::new(Supervisor::new(
+                crate::supervisor::SupervisorConfig {
+                    node: agora_core::NodeId::new("node-1"),
+                    restart: crate::supervisor::RestartPolicy::default(),
+                    terminal: crate::terminal::TerminalOptions::default(),
+                    limits: crate::supervisor::NodeLimits::default(),
+                },
+            ))),
+            Vec::new(),
+            std::env::temp_dir().join("agora-host-ask-resolve-unused"),
+            "node-1".into(),
+            None,
+            None,
+            Some(Arc::clone(&approvals)),
+            Arc::new(crate::chat::ChatBoard::new()),
+        );
+        let ctx = if host {
+            ctx.with_host_asks(Arc::clone(&asks))
+        } else {
+            ctx
+        };
+        (ctx, asks, approvals)
+    }
+
+    /// An ALWAYS decision signed correctly for `card` as the node holds it.
+    fn always(card: &Pending) -> Cmd {
+        let mut signature = b"key".to_vec();
+        signature.extend(always_signed_message("node-1", &card.id, card));
+        Cmd::ApprovalResolve(v1::ApprovalResolve {
+            approval_id: card.id.clone(),
+            approved: true,
+            signer_device_id: "phone".into(),
+            signature,
+            scope: v1::ApprovalScope::Always as i32,
+            ..Default::default()
+        })
+    }
+
+    /// Opens a card offering the session (as raised under `allow`) and gives it as the node holds it, with its connection's side.
+    fn open(asks: &HostAsks, approvals: &NodeApprovals, agent: &str) -> (Pending, Held) {
+        let held = asks
+            .open(
+                &AgentId::new(agent),
+                "req-1",
+                "Bash",
+                "ls",
+                true,
+                crate::daemon::now_ms(),
+                60_000,
+            )
+            .unwrap();
+        (approvals.waiting().pop().unwrap(), held)
+    }
+
+    #[test]
+    fn a_session_answer_is_checked_against_the_policy_again_when_it_arrives() {
+        let (ctx, asks, approvals) = context(true);
+        for policy in [S::ConfinedOnly, S::Forbid] {
+            let (card, held) = open(&asks, &approvals, "agent-1");
+            assert!(card.offer.always.is_some(), "raised under allow");
+            ctx.sup().set_skip_permissions(policy);
+            let err = execute::execute(&ctx, &always(&card)).unwrap_err();
+            assert_eq!(err.code, ErrorCode::ApprovalScopeForbidden, "{policy:?}");
+            assert!(
+                approvals.is_pending(&card.id),
+                "{policy:?}: the card stays open"
+            );
+            assert!(asks.would_wait(&card.id), "{policy:?}: not answering");
+            assert!(held.orders.try_recv().is_err(), "{policy:?}: no frame");
+            ctx.sup().set_skip_permissions(S::Allow);
+            assert!(asks.close_agent(&AgentId::new("agent-1")));
+        }
+        // Under `allow` the same answer goes to the host as `session`, and its `accepted` settles it.
+        let (card, held) = open(&asks, &approvals, "agent-1");
+        let host = std::thread::spawn(move || {
+            let order = held.orders.recv_timeout(Duration::from_secs(5)).unwrap();
+            order.reply.send(Outcome::Accepted).unwrap();
+            order.frame
+        });
+        execute::execute(&ctx, &always(&card)).unwrap();
+        let frame = host.join().unwrap();
+        assert!(frame.contains(r#""scope":"session""#), "{frame}");
+        assert!(!approvals.is_pending(&card.id));
+        assert_eq!(asks.open_count(), 0);
+    }
+
+    #[test]
+    fn the_host_cards_route_is_never_an_adapters() {
+        let (ctx, _, approvals) = context(false);
+        let agent = AgentId::new("agent-1");
+        // An adapter that names the route gets no card, and nothing is consumed.
+        assert!(approvals
+            .request(&agent, HOST_ROUTE, "Bash", "ls", crate::daemon::now_ms())
+            .is_none());
+        assert_eq!(approvals.pending_count(), 0);
+        // A host card answered where no host cards are attached (it cannot be, on a node) reaches no adapter.
+        let card = approvals
+            .request_host(
+                &agent,
+                "Bash",
+                "ls",
+                crate::daemon::now_ms(),
+                60_000,
+                crate::approvals::Offer::once_only(),
+            )
+            .unwrap();
+        let mut signature = b"key".to_vec();
+        signature.extend(crate::approvals::signed_message("node-1", &card.id, true));
+        let err = execute::execute(
+            &ctx,
+            &Cmd::ApprovalResolve(v1::ApprovalResolve {
+                approval_id: card.id.clone(),
+                approved: true,
+                signer_device_id: "phone".into(),
+                signature,
+                scope: v1::ApprovalScope::Once as i32,
+                ..Default::default()
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::ApprovalAnsweredElsewhere);
+    }
+}

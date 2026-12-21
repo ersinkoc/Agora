@@ -675,6 +675,47 @@ acknowledgement simply has no answer channel, and its terminal prompt works as t
 5. Turning it on in `wrongstack.toml` (engine, `answers = true`), after a joint run with WrongStack 1.8.19. That needs the
    maintainer's word for a real agent.
 
+### Build note (step 2, the node, t-12314)
+
+Built dormant: `[host] answers` (engine 51) is off in every shipped manifest, so no run speaks version 3 until step 5.
+
+- **Where.** `agora-node/src/host_ask.rs` holds the pure parts (the request's checks, the rendering, the frames, the reply table) and
+  `HostAsks`, a sibling of layer 1's `HookAsks` rather than a generalisation of it: a host card is keyed by the agent and the host's
+  request id, moves to a new connection when the same id comes again, is answered in two phases (marked answering, then settled by
+  the host's reply), offers ALWAYS as `session`, and closes on its own list (decision 3), none of which a hook's question does. It
+  routes its cards on the approvals' private `HOST_ROUTE`, which no adapter answer can name.
+- **Threads.** The held connection stays on its mesh connection's own thread, which writes the one frame and reads the one reply
+  (each look bounded by the connection's 100 ms read timeout and the 2 s deadline). The device's `ApprovalResolve` for an open host
+  card runs on a worker thread of the control connection (`agora-host-answer`), which verifies, marks the card answering, hands the
+  frame over and waits at most 2.5 s for the outcome, holding no lock; every other command, and a person's keys, go on meanwhile. A
+  decision on a card that ended, or is answering, is answered at once on the command thread.
+- **Outcomes** (agent-249's closed table): `accepted` records the decision (the session also `AgentAlwaysAllowed`); `stale` is
+  `approval.answered_elsewhere`; `refused` is `agent.ask_refused` `host`, its reason matched to one of WrongStack's six strings and
+  logged as a closed word only; no reply in 2 s, the connection's end, or another shape is `agent.ask_refused` `host_unconfirmed`, a
+  reason this step adds, so the device never reads an unconfirmed answer as a refusal; the log says `timeout`, `closed` or `bad`.
+  Every outcome but `accepted` withdraws the card.
+- **Deviations from decisions 4 and 5.** A `truncated` approval raises no card at all (decision 4 says Deny and Open terminal): the
+  window cannot show a card without Allow yet. Such a prompt is counted in the node's log (`cut`), never its text, so **a person sees
+  nothing of it in the window until step 3's window work lands**; the terminal's dialog answers it. "Allow for this session" is
+  offered and taken only while the node's `skip_permissions` policy would allow an always answer for a process of unknown
+  confinement (so `confined_only` turns it off). `doctor` has no counter yet: the log carries the counts, `host ask: <agent> <word>
+  (<n> this run, <m> so far)`, written for a word's first time in a run and then at its powers of two, so a run cannot flood it.
+  The detail shows the input as layer 1 does, then the other shown fields as one compact JSON object. Any new prompt line with a
+  request from the run withdraws the open card for another id, whether or not the new line raises one.
+- **Fail closed on new words.** A scope word other than `once` and `session` (a newer WrongStack's `project`, say) makes the whole
+  request bad, so it raises no card: a newer WrongStack that adds one would silently lose every card, and step 5's joint run checks
+  the scopes it sends. `title` is checked but not shown (the card's heading is the tool word).
+- **Not built here:** a truncated request's card (step 3), questions and the note (step 4), a node restart's held connections (they
+  end with the process; the host's next prompt raises a new card).
+- **Owed before step 5 turns answers on for a kind** (agent-249's read of step 2):
+  - the window's "Allow for this session" says it covers every use of that tool in the agent's session and that the agent decides
+    which, never "this command": the person signs only the tool word and the option `session`, and Agora can neither show nor
+    revoke the host's grant;
+  - the web and locale reason table knows `agent.ask_refused` `host` and `host_unconfirmed`, with the generic line for an unknown
+    reason;
+  - `agora doctor` shows the host ask counts (each no-card word and each outcome), which the node only logs today;
+  - a truncated approval's Deny-only card with Open terminal (step 3).
+
 ### Questions for the maintainer
 
 1. Build version 3 as above: no new wire message on the hub side, and the existing approval card for WrongStack's approvals?

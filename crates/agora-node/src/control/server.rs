@@ -245,6 +245,65 @@ pub(super) fn handle_request(
         let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
         return true;
     }
+    // ADR-0190 Amendment C decision 5: a decision on a version 3 host's open card waits for the host's reply (at most a few seconds),
+    // so it runs on a worker thread of its own: the commands behind it on this connection, other devices' and a person's keys among
+    // them, never wait for a host. One card takes at most one such wait (a second decision finds it answering and is answered at once,
+    // here). The idempotency key is claimed and kept on the worker, as here.
+    if let Some(Cmd::ApprovalResolve(r)) = &req.command {
+        if ctx
+            .host_asks
+            .as_ref()
+            .is_some_and(|a| a.would_wait(&r.approval_id))
+        {
+            let (worker_ctx, worker_writer, cmd, request_id, key) = (
+                Arc::clone(ctx),
+                Arc::clone(writer),
+                Cmd::ApprovalResolve(r.clone()),
+                req.request_id.clone(),
+                req.idempotency_key.clone(),
+            );
+            let spawned = std::thread::Builder::new()
+                .name("agora-host-answer".into())
+                .spawn(move || {
+                    let claim = if key.is_empty() {
+                        None
+                    } else {
+                        match worker_ctx.claim(&key) {
+                            Ok(claim) => Some(claim),
+                            Err(mut prev) => {
+                                prev.request_id.clone_from(&request_id);
+                                let _ = send(
+                                    &worker_writer,
+                                    STREAM_COMMANDS,
+                                    KIND_RESPONSE,
+                                    prev.encode_to_vec(),
+                                );
+                                return;
+                            }
+                        }
+                    };
+                    let resp = response(&request_id, execute(&worker_ctx, &cmd));
+                    if claim.is_some() {
+                        worker_ctx.remember(&key, &resp);
+                    }
+                    drop(claim);
+                    let _ = send(
+                        &worker_writer,
+                        STREAM_COMMANDS,
+                        KIND_RESPONSE,
+                        resp.encode_to_vec(),
+                    );
+                });
+            if spawned.is_err() {
+                let resp = response(
+                    &req.request_id,
+                    Err(Error::new(ErrorCode::Internal).with("incident_id", "host.answer.thread")),
+                );
+                let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+            }
+            return true;
+        }
+    }
     // Signed actions with their own retry contract always verify at execute, even when the caller supplied a shared cache key.
     // ADR-0154: so do a kind's earlier conversations and a start that picked one, so no cached answer stands in for their signature.
     let before_idempotency = match &req.command {

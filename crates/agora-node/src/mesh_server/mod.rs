@@ -882,6 +882,33 @@ pub trait StateReports: Send + Sync {
     ) {
     }
 
+    /// ADR-0190 Amendment C: whether `agent`'s current run speaks host protocol version 3, so a prompt line of up to
+    /// [`crate::host_ask::MAX_PROMPT_LINE`] with `params.request` is read as one. A taker that does not follow host runs says no.
+    fn host_answers(&self, _agent: &AgentId) -> bool {
+        false
+    }
+
+    /// ADR-0190 Amendment C decisions 2 to 4: a version 3 prompt line's `request`, once its report (stripped of it) was taken and
+    /// acknowledged `accepted`: the card raised, and the connection's side of it to hold ([`crate::host_ask::serve_held`]), or `None`
+    /// (no card: the connection closes after the acknowledgement). `event` is the line's (`approval_request` or `input_request`). The
+    /// request's content is never logged or kept, but as the card's detail.
+    fn host_prompt(
+        &self,
+        _agent: &AgentId,
+        _event: &str,
+        _request: &Value,
+    ) -> Option<crate::host_ask::Held> {
+        None
+    }
+
+    /// ADR-0190 Amendment C decision 3: a host's taken report of `event` (`approval_resolved`, `input_resolved`) with `params`; a
+    /// version 3 run's that names its open card's request closes the card.
+    fn host_resolved(&self, _agent: &AgentId, _event: &str, _params: &Value) {}
+
+    /// ADR-0190 Amendment C decision 3: the held connection `conn` of `agent`'s card ended without its answer (closed, failed, other
+    /// bytes, the endpoint stopping): the card is withdrawn.
+    fn host_held_gone(&self, _agent: &AgentId, _conn: u64) {}
+
     /// ADR-0158: whether the process `peer` (the one that connected, `None` when it cannot be read) may speak as `agent` on its
     /// socket: the agent's own process (a terminal agent's terminal process, an adapter or ACP agent's adapter process) or one below
     /// it, by the rule of the reports (T80). An endpoint for an agent the supervisor does not hold admits any. `None` for an agent
@@ -1501,6 +1528,14 @@ fn report_reply_within(
                         let said = host_said(p);
                         if taken.is_ok() && !said.is_empty() {
                             r.host_values(agent, peer, said);
+                        }
+                        // ADR-0190 Amendment C: a host's resolution, only once its report was taken.
+                        if let (true, Some(p)) = (
+                            taken.is_ok()
+                                && matches!(ask.event, "approval_resolved" | "input_resolved"),
+                            p,
+                        ) {
+                            r.host_resolved(agent, ask.event, p);
                         }
                         taken
                     }
@@ -2431,6 +2466,8 @@ mod ask_tests;
 mod bound_dispatch_tests;
 #[cfg(test)]
 mod checkpoint_tools_tests;
+#[cfg(test)]
+mod host_prompt_tests;
 #[cfg(test)]
 mod hub_refusal_tests;
 #[cfg(test)]
