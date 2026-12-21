@@ -310,3 +310,52 @@ fn the_ask_entry_is_quoted_for_the_windows_shells_as_the_report_is() {
         }
     }
 }
+
+/// t-12291 step 4: the shipped Claude Code manifest asks on `PermissionRequest` alone, with no matcher (every permission prompt), its
+/// `PostToolUse` and `Stop` end an open prompt, and nothing else asks. Its card waits the node's approval expiry (600 s) and the hook
+/// 10 s more. With a binding, only that one entry changes; the stand on `Stop` stays where it was.
+#[test]
+fn the_shipped_claude_code_manifest_asks_on_its_permission_prompt_only() {
+    use agora_adapters::manifest::HookAsk;
+    let text = include_str!("../../../manifests/agents/claude-code.toml");
+    let m = Manifest::parse(text).unwrap();
+    let spec = m.hooks.as_ref().unwrap();
+    let (event, max_s) = spec.permission_ask().unwrap();
+    assert_eq!(
+        (event.name.as_str(), event.matcher.as_deref(), max_s),
+        ("PermissionRequest", None, 600)
+    );
+    let asks: Vec<_> = spec
+        .event
+        .iter()
+        .filter_map(|e| e.ask.map(|a| (e.name.as_str(), a)))
+        .collect();
+    assert_eq!(
+        asks,
+        [
+            ("PermissionRequest", HookAsk::Permission),
+            ("PostToolUse", HookAsk::End),
+            ("Stop", HookAsk::End),
+        ]
+    );
+    let agora = Path::new("/usr/local/bin/agora");
+    let asking = json(&claude_settings_asking(
+        Some((spec, HookShell::Posix)),
+        None,
+        agora,
+        Some(BINDING),
+    ));
+    let reporting = json(&claude_settings_json(spec, agora));
+    for (name, entries) in asking["hooks"].as_object().unwrap() {
+        if name == "PermissionRequest" {
+            let hook = &entries[0]["hooks"][0];
+            assert_eq!(hook["timeout"], 610);
+            assert!(hook["command"].as_str().unwrap().contains(&format!(
+                "agent ask --hook '{BINDING}' --event 'PermissionRequest'"
+            )));
+            assert_eq!(entries.as_array().unwrap().len(), 1);
+        } else {
+            assert_eq!(entries, &reporting["hooks"][name], "{name}");
+        }
+    }
+}

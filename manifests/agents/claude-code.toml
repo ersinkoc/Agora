@@ -2,8 +2,8 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.21.2"
-# Engine 41: `[resume] fork_args` (ADR-0118 Amendment D).
+version = "2026.12.21.3"
+# Engine 41: `[resume] fork_args` (ADR-0118 Amendment D). Engine 49: `[[hooks.event]] ask` and `[hooks] ask_max_s` (ADR-0200 layer 1).
 min_engine = 50
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
@@ -148,6 +148,15 @@ trust_ms = 5000
 # fixed line, which wakes the agent. Its own `timeout` is `stand_max_s`; the node answers 10 s before it.
 stand = "async_rewake"
 stand_max_s = 1800
+# ADR-0200 layer 1 (t-12291; the maintainer's yes, 2026-12-21 about 18:50): a permission prompt is also a card in Needs you, answered
+# Allow or Deny from the window or the phone. The `PermissionRequest` hook runs `agora agent ask`, which waits for the person's signed
+# answer and prints the tool's decision, or prints nothing and leaves the tool's own dialog to decide. Checked on Claude Code 2.1.353
+# (ADR-0200 build notes, check 1 and the layer 1 smoke): the dialog shows and takes keys while the hook waits, a key there wins (the
+# hook stays open; the node closes the card on the typed key or the `end` events below), and a hook that runs past its `timeout` or
+# prints nothing leaves the dialog to decide. The card waits `ask_max_s`, the node's approval expiry
+# for every other card; the hook's `timeout` is 10 s more, so the node always answers first. `PostToolUse` and `Stop` end an open card:
+# the tool moved on.
+ask_max_s = 600
 # ADR-0175 decision 1 (engine 33, t-6330): `mail` says what the node's answer to an event's report tells the agent of its unread
 # direct mesh items: `context` adds one fixed line to the model's context (Claude Code 2.1.346 reads
 # `hookSpecificOutput.additionalContext` on `UserPromptSubmit` and `PostToolUse`), `stop` blocks the end of the turn with that line
@@ -169,6 +178,7 @@ state = "working"
 [[hooks.event]]
 name = "PermissionRequest"
 state = "blocked"
+ask = "permission"
 
 [[hooks.event]]
 name = "Notification"
@@ -179,11 +189,13 @@ state = "blocked"
 name = "PostToolUse"
 state = "working"
 mail = "context"
+ask = "end"
 
 [[hooks.event]]
 name = "Stop"
 state = "idle"
 mail = "stop"
+ask = "end"
 
 [status_line]
 windows_bash_env = "CLAUDE_CODE_GIT_BASH_PATH"

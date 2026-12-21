@@ -1064,6 +1064,26 @@ its own to that socket, and the node answers it and closes the connection:
   takes the first id no other agent holds and never another. A report naming another conversation is dropped whole (`session`).
 - Only a kind with `[hooks]` reports its state; the token a `[status_line]` kind is given (below) says no state.
 
+ADR-0200 layer 1 (t-12291): a kind whose permission event has `ask = "permission"` (Claude Code's `PermissionRequest`,
+`docs/specs/agent-manifest.md`) runs `agora agent ask --hook <binding> --event <name> [--session-from PATH]` there instead. It reports
+`blocked` as `agora agent report` does, then sends one line on a connection of its own and waits for the node's answer on it:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"agora/request_permission","params":{"token":"…","seq":1732790000000001,"hook":"<binding>","tool":"Bash","input":{"command":"ls"},"session_id":"…"}}
+```
+
+- `hook` is the binding the node wrote into this launch's settings file; `tool` and `input` are the hook's `tool_name` and
+  `tool_input`. The process, token and session are checked as for a report; a refusal is `agent.ask_refused` with its `reason`.
+- The node raises a card in Needs you (an approval of the agent, "asked by" it) only when someone can answer it: the hub link up and a
+  trusted device. It shows the input whole: a cut or over-long input, or one the node's secret values would change, raises none.
+  One question per agent and 32 on the node are open at most, and 6 a minute per run are taken.
+- The answer is `{"decision":"allow"}` or `{"decision":"deny"}` once the person's signed decision is verified on the node, or
+  `{"decision":null,"ended":"<word>"}`: `no_one`, `busy`, `cut`, `secret`, `expired`, `elsewhere` (answered at the terminal: a key
+  typed there, the next prompt, or a report of an event with `ask = "end"`), `closed`. The connection closing, or the hub link going
+  down, ends the card too. A signed answer that comes after that is refused with `approval.answered_elsewhere`.
+- The command prints the tool's decision from fixed words only (a deny with the locale's fixed line, `cli-ask-denied`), and nothing
+  otherwise, so the tool's own dialog decides. It always exits 0. Nothing of the input is logged.
+
 ADR-0091 step 4: a kind with `[status_line]` gets the same two variables (on the same terms) for its status line reporter, `agora agent
 statusline`, which reports the plan windows the tool gave its status line the same way, one line on a connection of its own:
 

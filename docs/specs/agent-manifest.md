@@ -1045,4 +1045,5 @@ and `ask_max_s` (30..=600) is given exactly when one does. The node writes that 
 in place of its report (the command reports `blocked` itself first), every word quoted as the report's are for the same shell; the
 binding is minted for each launch, and when it cannot be made the entry stays the report and the tool's own dialog decides. Every other
 entry, the same event's included, stays the same, in its order. The node reads `end` by the event's name when that event's hook reports,
-and ends the run's open prompt then. No shipped manifest sets `ask` yet: the Claude Code manifest comes with the step that turns it on.
+and ends the run's open prompt then. The Claude Code manifest sets it (engine 49): `PermissionRequest` asks, `PostToolUse` and `Stop`
+end, `ask_max_s = 600`; no other shipped manifest does (Codex's dialog is hidden while its hook waits).

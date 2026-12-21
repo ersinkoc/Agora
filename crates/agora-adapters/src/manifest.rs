@@ -6054,9 +6054,10 @@ mod hooks_tests {
         );
     }
 
-    /// ADR-0200 layer 1 (t-12291): the step is dormant: every shipped manifest still loads, and none asks yet.
+    /// ADR-0200 layer 1 (t-12291): every shipped manifest still loads, and only Claude Code's asks (its dialog stays usable while the
+    /// hook waits; Codex's does not, Amendment A item 2).
     #[test]
-    fn shipped_manifests_load_and_none_asks_yet() {
+    fn shipped_manifests_load_and_only_claude_code_asks() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents");
         let mut seen = 0;
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
@@ -6066,7 +6067,11 @@ mod hooks_tests {
             }
             let text = std::fs::read_to_string(&path).unwrap();
             let m = Manifest::parse(&text).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
-            if let Some(h) = &m.hooks {
+            if m.kind == "claude-code" {
+                let h = m.hooks.as_ref().unwrap();
+                assert_eq!(h.ask_max_s, Some(600));
+                assert!(h.permission_ask().is_some());
+            } else if let Some(h) = &m.hooks {
                 assert!(h.ask_max_s.is_none(), "{}", path.display());
                 assert!(
                     h.event.iter().all(|e| e.ask.is_none()),

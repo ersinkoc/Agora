@@ -437,7 +437,9 @@ Claude Code 2.1.353 and Codex 0.179.0, Linux.
    - An empty print leaves the dialog to decide.
    - The dialog stays and decides when the hook runs past its `timeout` (12 s timeout, 30 s sleep).
    - A keypress in the dialog acts at once, before the hook ends. A hook that would have printed `allow` 6 s later never printed: it
-     was ended, and the command did not run.
+     was ended, and the command did not run. Corrected by the layer 1 smoke below: the key decides at once and the hook's later
+     answer is not used, but the tool does not end the hook. It stays open until the tool exits, so the card is closed by the node
+     (the typed key, or an `end` event), not by the hook going away.
    - A hook `allow` that comes while the dialog shows closes the dialog and runs the tool. The transcript then reads "Allowed by
      PermissionRequest hook".
    - So layer 1 holds for Claude Code, and Question 5's fallback is not needed there.
@@ -531,3 +533,65 @@ Status: Accepted. The maintainer, 2026-12-21, about 15:55, relayed by agent-224:
    `touch` and `mkdir` came with no `addRules`, so their card has no Allow always. The window shows none at all, not a disabled one.
 5. **A terminal keypress wins.** It ends the hook, so a late answer cannot reach Claude Code in that case. The node's print-time
    check ("Races") stays as the second line of defence.
+
+### Layer 1 built (t-12291)
+
+On, from the step below. The maintainer, 2026-12-21 about 18:50, relayed by agent-224: "evet ne lazımsa yap". agent-249 read each step
+before its push.
+
+1. The node side, dormant (d87de0042):
+   - `agora/request_permission`, the card and the one-answer lock;
+   - agent-249's rulings D1 to D6. D1 replaces the 60 s first grace of "Autonomy": no hub link, or no trusted device, means no card
+     at all.
+   - the closes: a typed key (never a terminal's own reports), an `end` event, the hook going away, expiry.
+2. `agora agent ask` (9a5f810c1, with 731d94773 for Windows' test).
+3. The hooks writer and the end-to-end test (c6ad7e1f0):
+   - the writer puts the ask entry on the manifest's `permission` event, with the binding minted for each launch;
+   - a hub link that goes down closes the open cards;
+   - `crates/agora/tests/hook_ask.rs` runs a real hub and node.
+4. Claude Code's manifest asks (engine 49):
+   - `PermissionRequest` is `ask = "permission"`, with no matcher;
+   - `PostToolUse` and `Stop` are `ask = "end"`;
+   - `ask_max_s = 600`, which is the node's expiry for every other card;
+   - the hook's `timeout` is 610 s, so the node always answers first, and check 1 showed the dialog deciding after a hook's
+     timeout anyway.
+
+   Codex stays show-only (Amendment A, item 2).
+
+   An agent the node took up from the holder after a restart holds no token on the node until its next launch, so its hook is
+   refused (`disabled`) and the tool's own dialog decides, as for its reports (t-12359, agent-279's read on blackview).
+
+The real-version smoke before the push (gmktec, Claude Code 2.1.353 on haiku in `default` mode, the rules of the checks above), on
+this build:
+- **The entry the node writes, against a stub node socket.** The hook sent `blocked` first, then one `agora/request_permission`
+  carrying the binding, the run's token, the session id, `tool` `Bash` and `input` `{command, description}`.
+  - Allow: the command ran.
+  - Deny: it did not run, and the deny line reached the screen.
+  - **A key in the dialog first:** the tool ran the command at once, but did not end the hook. Its connection stayed open until the
+    tool exited, 41 s later. So it is the node that closes the card, not the hook going away. Under a node, the key reaches the agent
+    through the node's terminal input, and the node closes the open card there and then as typed by the person
+    (`typed_by_person`, the control tests). Here the key was typed straight into the tool's terminal, with no node, so only
+    `PostToolUse`'s `end`, 0.5 s later, would have closed it. A Deny in the dialog runs no `PostToolUse`: that card closes by the
+    key, or by `Stop` or the next prompt.
+- **A person's own `PermissionRequest` hook beside ours** (agent-249's S2), answering at once the other way. The first answer
+  counts, whichever it is:
+  - their deny first, our allow 3 s later: the command did not run, and their message showed;
+  - their allow first, our deny 3 s later: it ran.
+
+  A hook of the person's that answers at once therefore always decides before a card can, and ours never overrides it. A hook of
+  theirs that waits longer than the person takes to answer the card would be decided by the card's answer instead.
+- **A scratch hub and node with the real Claude Code.** The node wrote the ask entry (timeout 610) into the run's hooks file. The
+  hub's store holds the agent's states as reported, in order: idle, working, blocked, working, idle. That is `SessionStart`, the
+  prompt, `PermissionRequest` through `agora agent ask`, `PostToolUse` and `Stop`. With no trusted device the node raised no card
+  (D1), the dialog decided ("1" typed through the node), and the command ran.
+
+Until ADR-0118 decision 19(b) is built (the maintainer's yes, 2026-12-21, t-12359), an agent that kept running through a restart
+or update of Agora on its machine has its permission questions answered in its own terminal until it is started again: the window
+can answer only an agent the running Agora started.
+
+Owed after the push:
+- the window, with a trusted device, on Linux: Allow, Deny, a key in the dialog first (Allow and Deny there: the card closes), a
+  card open more than 60 s, and the window focused again while a card is open;
+- WHITE: Claude Code's Git Bash entry and the native PowerShell file;
+- the Mac;
+- the phone.
