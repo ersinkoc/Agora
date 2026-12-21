@@ -3126,6 +3126,9 @@ fleet-tile-asks = İstediği: { $what }
 fleet-tile-stopped = Makinesiyle birlikte durdu
 fleet-tile-state-for = { $time } süredir: { $state }
 fleet-tile-ended = { $when } bitti
+# Ana sayfadaki Çalışıyor kartının ince çizgisinin yanında: ajanın bildirdiği planda biten adımlar. -said ekran okuyucunun duyduğu.
+fleet-tile-plan = { $done } / { $total }
+fleet-tile-plan-said = Plan: { $total } adımın { $done } tanesi tamam
 fleet-empty-title = İlk makinenizi bağlayın
 fleet-empty-text = Makine ajanlarınızı çalıştırır ve katılır katılmaz burada görünür. Agora'nın başladığı makinede bir katılma kodu alın, sonra eklemek istediğiniz makinede ikinci komutu çalıştırın.
 fleet-empty-step-code = Agora'nın başladığı makinede

@@ -40,7 +40,7 @@ import { visible } from './hidden';
 import { resourcesOf, withHistory, type AgentResourcesV } from './agentResources';
 import { JOB_CAPABILITY, jobOf, withJob, type JobV } from './jobs';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
-import { activityOf, shownActivity, type ActivityV } from './activity';
+import { activityOf, saysWhat, shownActivity, type ActivityV } from './activity';
 import { leaderOfLine } from './taskTransfer';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
@@ -1750,7 +1750,8 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       shared: sharing, git: selected ? !!selected.gitRoot : true, projectId: selected?.projectId ?? (wt ? v.checkouts.get(wt.checkoutId)?.projectId : undefined),
       state,
       preview: '',
-      ...(activity ? { activity } : {}),
+      ...(activity && saysWhat(activity) ? { activity } : {}),
+      ...(activity?.plan ? { plan: activity.plan } : {}),
       since: a.sinceMs || undefined,
       tokens: a.tokens,
       reportedBy: a.reported ? 'agent' : 'screen',

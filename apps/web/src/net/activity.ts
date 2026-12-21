@@ -14,27 +14,36 @@ export interface ActivityV {
   step: string; // the plan step in progress, the start kept when cut
   cut: boolean;
   sinceMs: number;
+  plan?: PlanCount; // the plan it reported this turn; absent when it reported none
 }
+
+/** Steps done of all in an agent's plan (ADR-0161 Amendment A), `total` at least 1. */
+export interface PlanCount { done: number; total: number }
 
 /** At most this many lines are kept (the hub's own bound per link is 4096 agents). */
 export const MAX_ACTIVITY = 4096;
 // The protocol's bounds, held again here: 256 bytes of path, 64 of tool, 120 characters of step (a few more chars than bytes is fine).
 const MAX_PATH = 256, MAX_TOOL = 64, MAX_STEP = 120, MAX_ID = 300;
+// The most plan steps counted, as the hub holds it.
+const MAX_PLAN = 999;
 
-/** The line in a frame or a snapshot, or none for a clear (the agent named, nothing else). */
+/** The line in a frame or a snapshot, or none for a clear (the agent named, nothing else). A plan's count alone is a line. */
 export function activityOf(line: agora.v1.AgentActivity.$Properties | null | undefined, now: number): ActivityV | undefined {
   if (!line) return undefined;
   const kind = callKindOf(line.toolKind);
   const path = visible((line.path ?? '').slice(-MAX_PATH));
   const tool = visible((line.tool ?? '').slice(0, MAX_TOOL));
   const step = visible((line.step ?? '').slice(0, MAX_STEP));
-  if (!kind && !path && !tool && !step) return undefined;
+  const total = Math.min(line.planTotal ?? 0, MAX_PLAN);
+  if (!kind && !path && !tool && !step && !total) return undefined;
   const since = Number(line.sinceMs?.toString() ?? 0) || 0;
-  return { ...(kind ? { kind } : {}), path, tool, step, cut: !!line.cut, sinceMs: Math.min(since, now) };
+  return { ...(kind ? { kind } : {}), path, tool, step, cut: !!line.cut, sinceMs: Math.min(since, now),
+    ...(total ? { plan: { done: Math.min(line.planDone ?? 0, total), total } } : {}) };
 }
 
 const same = (a: ActivityV, b: ActivityV) =>
-  a.kind === b.kind && a.path === b.path && a.tool === b.tool && a.step === b.step && a.cut === b.cut && a.sinceMs === b.sinceMs;
+  a.kind === b.kind && a.path === b.path && a.tool === b.tool && a.step === b.step && a.cut === b.cut && a.sinceMs === b.sinceMs
+  && a.plan?.done === b.plan?.done && a.plan?.total === b.plan?.total;
 
 /** Sets, replaces or clears an agent's line (by its hub-wide id) in `lines`; whether anything changed. A line for an agent the window
  *  does not know yet is kept too (the frame can come before the agent's start reaches the window): the surfaces show a line only for
@@ -58,6 +67,9 @@ export function shownActivity(
 ): ActivityV | undefined {
   return running && state === 'working' ? lines?.get(id) : undefined;
 }
+
+/** Whether a line has words to say; a plan's count alone has none, so the surfaces that word a line show what they show without one. */
+export const saysWhat = (a: ActivityV): boolean => !!(a.kind || a.path || a.tool || a.step);
 
 /** A path shown in at most `max` characters: its end kept (the file name), "…" before it when cut here or by the node. */
 export function shortPath(path: string, cut: boolean, max: number): string {

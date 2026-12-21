@@ -521,6 +521,14 @@ describe('live connection', () => {
     s.deliver(EVENT_KIND.AGENT_ACTIVITY, v1.AgentActivity.encode({ agentId: 'n/a', nodeId: 'n' }).finish());
     expect(latest?.activity?.has('n/a')).toBe(false);
     expect(tiles(latest as View)[0]?.activity).toBeUndefined();
+    // t-12306: a plan's count beside a call, then alone: alone it words nothing, so the tile has the plan and no line.
+    s.deliver(EVENT_KIND.AGENT_ACTIVITY, v1.AgentActivity.encode({ agentId: 'n/a', nodeId: 'n', toolKind: v1.ToolKind.TOOL_KIND_EDIT, path: 'src/auth.rs', planDone: 1, planTotal: 5 }).finish());
+    expect(tiles(latest as View)[0]).toMatchObject({ activity: { path: 'src/auth.rs' }, plan: { done: 1, total: 5 } });
+    s.deliver(EVENT_KIND.AGENT_ACTIVITY, v1.AgentActivity.encode({ agentId: 'n/a', nodeId: 'n', planDone: 2, planTotal: 5 }).finish());
+    expect(tiles(latest as View)[0]?.plan).toEqual({ done: 2, total: 5 });
+    expect(tiles(latest as View)[0]?.activity).toBeUndefined();
+    s.deliver(EVENT_KIND.AGENT_ACTIVITY, v1.AgentActivity.encode({ agentId: 'n/a', nodeId: 'n' }).finish());
+    expect(tiles(latest as View)[0]).not.toHaveProperty('plan');
     live.close();
   });
 

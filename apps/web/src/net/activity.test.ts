@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agora } from '../gen/agora.js';
-import { activityOf, activityWords, applyActivity, MAX_ACTIVITY, shortPath, shownActivity, type ActivityV } from './activity';
+import { activityOf, activityWords, applyActivity, MAX_ACTIVITY, saysWhat, shortPath, shownActivity, type ActivityV } from './activity';
 import { activityText } from './activityText';
 
 const v1 = agora.v1;
@@ -13,6 +13,30 @@ describe('ADR-0161 activity lines', () => {
     expect(activityOf({ agentId: 'n/a', nodeId: 'n' }, 100)).toBeUndefined();
     // A kind a newer node adds reads as none; the time is never later than this window's clock.
     expect(activityOf(line({ toolKind: 99 as agora.v1.ToolKind, path: '', step: 'Plan it', sinceMs: 500 }), 100)).toEqual({ path: '', tool: '', step: 'Plan it', cut: false, sinceMs: 100 });
+  });
+
+  it('reads a plan\'s counts, clamped, and keeps a count alone as a line without words', () => {
+    expect(activityOf(line(), 100)).not.toHaveProperty('plan');
+    expect(activityOf(line({ planDone: 2, planTotal: 5 }), 100)?.plan).toEqual({ done: 2, total: 5 });
+    expect(activityOf(line({ planDone: 7, planTotal: 5 }), 100)?.plan).toEqual({ done: 5, total: 5 });
+    expect(activityOf(line({ planDone: 4000, planTotal: 5000 }), 100)?.plan).toEqual({ done: 999, total: 999 });
+    const alone = activityOf({ agentId: 'n/a', nodeId: 'n', planDone: 0, planTotal: 3 }, 100);
+    expect(alone?.plan).toEqual({ done: 0, total: 3 });
+    expect(alone && saysWhat(alone)).toBe(false);
+    expect(saysWhat(activityOf(line(), 100)!)).toBe(true);
+    // Steps done of no plan are no plan: beside a call nothing is said, alone it is the clear.
+    expect(activityOf(line({ planDone: 3 }), 100)).not.toHaveProperty('plan');
+    expect(activityOf({ agentId: 'n/a', nodeId: 'n', planDone: 3 }, 100)).toBeUndefined();
+  });
+
+  it('takes a changed count as a changed line', () => {
+    const lines = new Map<string, ActivityV>();
+    expect(applyActivity(lines, line({ planDone: 1, planTotal: 5 }), 10)).toBe(true);
+    expect(applyActivity(lines, line({ planDone: 1, planTotal: 5 }), 10)).toBe(false);
+    expect(applyActivity(lines, line({ planDone: 2, planTotal: 5 }), 10)).toBe(true);
+    expect(applyActivity(lines, line({ planDone: 2, planTotal: 6 }), 10)).toBe(true);
+    expect(applyActivity(lines, line(), 10)).toBe(true);
+    expect(lines.get('n/a')?.plan).toBeUndefined();
   });
 
   it('shows hidden characters in the agent\'s words, never as they are', () => {

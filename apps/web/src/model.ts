@@ -1,5 +1,5 @@
 // Client-side view model. Components render this; rendering never mutates state (AGENTS.md: render is pure).
-import type { ActivityV } from './net/activity';
+import type { ActivityV, PlanCount } from './net/activity';
 
 // ADR-0058: one mode or model an agent offers. Name and description are the agent's own words.
 export interface SessionOptionModel { id: string; name: string; description: string; skipsPermissions: boolean }
@@ -93,6 +93,8 @@ export interface AgentTileModel {
   meshReach?: { reach: string; reason: string };
   // ADR-0161: what it is doing now, in one line, while it runs and works (net/activity.ts): the agent's own path, tool or step.
   activity?: ActivityV;
+  // ADR-0161 Amendment A: steps done of all in the plan it reported this turn, while it runs and works. Absent: it reported none.
+  plan?: PlanCount;
   sharedItems?: string[]; // ADR-0122 decision 7: the names of the shared items (Settings → Shared with agents) it was started with
   notGivenItems?: { name: string; code: string }[]; // ADR-0122 Amendment B decision 7: the shared items its machine did not give it, and why (its code)
   alwaysAllowed?: string[]; // ADR-0101: the actions of the "always" answers it holds (the "Asks less" chip), newest last

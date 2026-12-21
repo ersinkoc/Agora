@@ -50,10 +50,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   are unchanged, so only the comment is stale. It waits for the next schema edit with the maintainer's OK. Also left from t-12073:
   one recent WrongStack session file on blackview names two models in its `llm_response` lines. Whether that is a switch or a helper
   writing into the same file was not checked (content was not read). If it is a helper, the chip would show its model while it works.
-- **Home's Working cards have no progress line yet** (t-12121, ADR-0024 Amendment D decision 7.4, 2026-12-21). The mockup shows "steps
-  done of all" where the agent reports a plan, but a plan's steps reach the window only through an open chat's own stream
-  (`chat.subscribe`, chat agents only), and ADR-0161's activity line carries the step's words, not a count. Drawing it needs the count
-  beside the activity line (a schema change, with the maintainer's OK) or a per-agent plan summary the hub keeps; never a guess.
+- **A prompt just sent can come back as a draft when the person leaves the chat at once** (agent-69, 2026-12-22, gmktec, WebKit: seen
+  in 1 of 3 runs, with a second likely one, while writing `scripts/e2e-home-plan.mjs`). Send, then another place in the same moment:
+  the agent got the prompt and works on it, but back in its chat the box still holds the sent words, so it offers Send where Stop
+  belongs, and a press would send them again. Not looked into: where `PromptBox` lets the draft go against its unmount.
 
 - **A detached WrongStack helper used by just one agent can keep running after stop** (t-11976, Linux). After
   `agora agent stop`, a populated `agora-agent-…` scope can remain indefinitely for `wrongstack` or `wrongstack-acp`.

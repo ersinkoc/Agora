@@ -22,6 +22,8 @@
 //! - `rich`: ADR-0090: thinks (two chunks), runs a tool call `t3` (pending with a path, in progress, completed with text output), plans
 //!   with step status, says `done` and finishes. `rich-secret`: a tool call whose output holds a fake key and a very long text.
 //! - `burst`: updates one tool call and the plan several times back to back, then says `burst-done` and stops.
+//! - `slow-plan` (t-12306): reports a plan of 5 steps with 2 done, 6 s later the same plan with 3 done, and then waits as `slow` does
+//!   (no tool call), so a test sees the plan's count of a working agent change.
 //! - `cut-secret` (ADR-0111): a tool call `t-cut` whose line fits the bridge's 4 MiB input limit but whose line to the node would not
 //!   (its title fills the line and its arguments, written again as text, grow), so the bridge halves every long string of it; its
 //!   output (1000 bytes) holds [`CUT_SECRET`] across the place where that halving cuts it. Then says `cut-done` and finishes.
@@ -215,6 +217,29 @@ pub const CUT_SECRET: &str = "violet otter juniper maple quartz";
 
 /// The bridge's input line limit (`agora_adapters::host::MAX_LINE`, which this crate does not depend on).
 const BRIDGE_LINE_MAX: usize = 4 * 1024 * 1024;
+
+/// The `slow-plan` prompt's plan: five steps, the first `done` of them completed and the next one in progress.
+fn plan_of_five(done: usize) -> Value {
+    let entries: Vec<Value> = [
+        "read the code",
+        "write the test",
+        "fix the bug",
+        "run the tests",
+        "write it down",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, step)| {
+        let status = match i.cmp(&done) {
+            std::cmp::Ordering::Less => "completed",
+            std::cmp::Ordering::Equal => "in_progress",
+            std::cmp::Ordering::Greater => "pending",
+        };
+        json!({"content": step, "priority": "medium", "status": status})
+    })
+    .collect();
+    json!({"sessionUpdate": "plan", "entries": entries})
+}
 
 /// ADR-0111: the `cut-secret` update. The output is 1000 bytes with [`CUT_SECRET`] at 234..267; halving it keeps 250 bytes of head
 /// and 250 of tail, so the cut at 250 leaves the value's first 16 bytes. The title is control characters (six bytes each when
@@ -735,12 +760,18 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                             json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "burst-done"}}),
                         )?;
                     }
-                    "slow" => {
-                        update(
-                            out,
-                            &session,
-                            json!({"sessionUpdate": "tool_call", "toolCallId": "t4", "title": "sleep", "kind": "execute", "status": "in_progress"}),
-                        )?;
+                    "slow" | "slow-plan" => {
+                        if text == "slow-plan" {
+                            update(out, &session, plan_of_five(2))?;
+                            std::thread::sleep(Duration::from_secs(6));
+                            update(out, &session, plan_of_five(3))?;
+                        } else {
+                            update(
+                                out,
+                                &session,
+                                json!({"sessionUpdate": "tool_call", "toolCallId": "t4", "title": "sleep", "kind": "execute", "status": "in_progress"}),
+                            )?;
+                        }
                         // Wait for the client to cancel the turn (`session/cancel` is a notification): the turn ends `cancelled`.
                         let end = Instant::now() + Duration::from_secs(20);
                         for l in lines.by_ref() {

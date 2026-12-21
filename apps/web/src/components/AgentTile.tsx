@@ -41,9 +41,8 @@ export interface TileContext {
   // machine and project as two tags (and only the signs that warn: acting without asking, a plan near its limit).
   short?: boolean;
   // ADR-0024 Amendment D, move 4 (t-12121): Home's Working card. Who it is, where (machine · project), what it does now in a mono inset,
-  // its model · effort, and its state's word with how long it has worked; the signs that warn stay. No progress line yet: a plan's steps reach the window only
-  // through an open chat's own stream (`chat.subscribe`, chat agents only) and ADR-0161's line carries the step's words alone, so Home
-  // has no count of steps done for an agent; the card never invents one (docs/backlog/follow-ups.md).
+  // its model · effort, and its state's word with how long it has worked; the signs that warn stay. A progress line only while it reports a
+  // plan (t-12306, ADR-0161 Amendment A): steps done of all, never invented.
   working?: boolean;
 }
 
@@ -123,13 +122,14 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
   if (context.working) {
     const where = [agent.machine, agent.project || agent.workspace].filter(Boolean).map((x) => visible(x as string)).join(' · ');
     const brain = [agent.model, agent.effort].filter(Boolean).map((x) => visible(x as string)).join(' · ');
+    const plan = agent.state === 'working' && !agent.closed ? agent.plan : undefined;
     const worked = context.now !== undefined && agent.since && !context.stale ? span(context.now - agent.since) : undefined;
     return (
       <button
         type="button"
         className={`tile tile--work tile--${failed ? 'failed' : agent.state}${agent.closed ? ' tile--closed' : ''}`} data-working-card=""
         // The label names it; what it does now, its model and how long are read after it (the label replaces the button's content).
-        aria-describedby={[line && `${facts}-line`, brain && `${facts}-brain`, `${facts}-when`].filter(Boolean).join(' ')}
+        aria-describedby={[line && `${facts}-line`, plan && `${facts}-plan`, brain && `${facts}-brain`, `${facts}-when`].filter(Boolean).join(' ')}
         onClick={() => onOpen?.(agent.id)} {...menu}
         aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}` })}
       >
@@ -143,6 +143,12 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
           <FinishedMark agentId={agent.id} />
         </span>
         {line ? <span id={`${facts}-line`} className="tile__activity tile__activity--one" dir="auto">{visible(line)}</span> : null}
+        {plan ? (
+          <span id={`${facts}-plan`} className="tile__plan" role="img" aria-label={t('fleet-tile-plan-said', { done: plan.done, total: plan.total })}>
+            <span className="tile__plan-bar"><span className="tile__plan-done" style={{ width: `${(plan.done / plan.total) * 100}%` }} /></span>
+            <span className="tile__plan-count">{t('fleet-tile-plan', { done: plan.done, total: plan.total })}</span>
+          </span>
+        ) : null}
         <span className="tile__signs">
           <TileRole id={agent.id} />
           <NoAskBadge agent={agent} nested />

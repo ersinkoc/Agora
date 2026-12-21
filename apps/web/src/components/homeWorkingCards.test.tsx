@@ -2,8 +2,8 @@
 // ADR-0024 Amendment D, move 4 (t-12121; docs/ux/mockups/2026-12-nightfall/home-*.png): Home's Working list is cards. Each shows the agent
 // (avatar in its state's ring, and name), its machine · project, what it does now on one mono line, its model · effort, and its state's
 // word with how long it has worked; the signs
-// that warn stay. Decision 9: the other groups ("Stopped or idle") keep today's short cards. No progress line: the window has no plan's
-// step count, and nothing is invented.
+// that warn stay. Decision 9: the other groups ("Stopped or idle") keep today's short cards. A progress line only while the agent
+// reports a plan (t-12306, ADR-0161 Amendment A): nothing is invented.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -50,13 +50,28 @@ describe("Home's Working card", () => {
     expect(said).toBe('Running 128 tests | gpt-6 · medium | Working · 12 min');
   });
 
-  it('invents nothing: no line, model or time it does not have, and no progress line at all', () => {
+  it('invents nothing: no line, model or time it does not have, and no progress line without a plan', () => {
     const c = card(agent('sky', { activity: undefined, model: '', effort: '', since: undefined }));
     expect(c.querySelector('.tile__activity')).toBeNull();
     expect(c.querySelector('.tile__brain')?.textContent).toBe('');
     expect(c.querySelector('.tile__when')?.textContent).toBe('Working');
     expect(c.getAttribute('aria-describedby')?.split(' ').length).toBe(1);
-    expect(c.querySelector('[role=progressbar], progress')).toBeNull();
+    expect(c.querySelector('.tile__plan')).toBeNull();
+  });
+
+  it('draws the plan it reports as a line with "2 of 5" beside it, said to a screen reader', () => {
+    const c = card(agent('teal', { plan: { done: 2, total: 5 } }));
+    expect(c.querySelector('.tile__plan-count')?.textContent).toBe('2 of 5');
+    expect((c.querySelector('.tile__plan-done') as HTMLElement).style.width).toBe('40%');
+    const said = (c.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)).map((e) => e?.getAttribute('aria-label') ?? e?.textContent);
+    expect(said[1]).toBe('Plan: 2 of 5 steps done');
+    act(() => setLanguage('tr'));
+    expect(card(agent('teal', { plan: { done: 0, total: 3 } })).querySelector('.tile__plan-count')?.textContent).toBe('0 / 3');
+  });
+
+  it('draws no plan for an agent that does not work', () => {
+    expect(card(agent('teal', { state: 'needs-you', plan: { done: 2, total: 5 } })).querySelector('.tile__plan')).toBeNull();
+    expect(card(agent('teal', { closed: true, plan: { done: 2, total: 5 } })).querySelector('.tile__plan')).toBeNull();
   });
 
   it('gives no "for how long" while the link is not live (the state is as last known)', () => {

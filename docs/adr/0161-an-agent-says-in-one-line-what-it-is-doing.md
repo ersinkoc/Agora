@@ -89,6 +89,7 @@ Schema step (agent-58, t-12306 S1): `AgentActivity.plan_done` = 9 and `plan_tota
 `agora.v1.AgentActivity.plan`, `.plan_only` and `agora.v1.Snapshot.plan`, and the older-peer check in
 `crates/agora-protocol/tests/agent_activity.rs` ([protocol.md](../specs/protocol.md), "An agent's activity line"). Build: node, hub,
 then window.
+Window step (S4): Home's Working card draws the line and "2 of 5"; the counts are `AgentTileModel.plan`, apart from the line's words.
 Date: 2026-12-21
 Task: t-12306
 

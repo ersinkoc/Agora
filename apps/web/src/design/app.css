@@ -635,6 +635,17 @@
   .tile__sub { @apply min-w-0 truncate text-muted; font-size: var(--text-caption); }
   .tile__activity--one { @apply truncate; display: block; min-height: 0; background: var(--inset); }
   :root[data-layout='flat'] .tile__activity--one, :root[data-layout='flat'] [data-theme] .tile__activity--one { @apply bg-surface-0; }
+  /* t-12306: the plan the agent reports, a thin brand line with "2 of 5" beside it. */
+  .tile__plan { @apply flex min-w-0 items-center gap-2; }
+  .tile__plan-bar { @apply min-w-0 flex-1 overflow-hidden rounded-full; block-size: 0.25rem; background: color-mix(in oklab, var(--text) 12%, transparent); }
+  .tile__plan-done { @apply block h-full rounded-full; background: linear-gradient(to right, var(--brand-from), var(--brand-to)); }
+  :root[data-layout='flat'] .tile__plan-done { background: var(--accent); }
+  .tile__plan-count { @apply flex-none whitespace-nowrap tabular-nums text-muted; font-size: var(--text-caption); line-height: 1; }
+  @media (prefers-reduced-motion: no-preference) { .tile__plan-done { transition: width var(--duration-3) var(--ease-standard); } }
+  @media (forced-colors: active) {
+    .tile__plan-bar { box-shadow: inset 0 0 0 1px CanvasText; forced-color-adjust: none; background: Canvas; }
+    .tile__plan-done, :root[data-layout='flat'] .tile__plan-done { background: Highlight; }
+  }
   /* Under a request, the Working head stands a step above its cards (its list rows sat 1px apart). */
   .home-working > .fleet-grid--work { margin-block-start: var(--space-2); }
   .tile__signs { @apply flex min-w-0 flex-wrap items-center gap-1.5; }

@@ -3259,6 +3259,9 @@ fleet-tile-asks = Asks: { $what }
 fleet-tile-stopped = Stopped with its machine
 fleet-tile-state-for = { $state } for { $time }
 fleet-tile-ended = Ended { $when }
+# Beside the thin line on Home's Working card: the steps done of all in the plan the agent reports. -said is what a screen reader hears.
+fleet-tile-plan = { $done } of { $total }
+fleet-tile-plan-said = Plan: { $done } of { $total } steps done
 fleet-empty-title = Connect your first machine
 fleet-empty-text = A machine runs your agents and appears here as soon as it joins. Get a join code on the machine where Agora started, then run the second command on the machine you want to add.
 fleet-empty-step-code = On the machine where Agora started
