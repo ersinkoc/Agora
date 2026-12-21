@@ -590,8 +590,15 @@ or update of Agora on its machine has its permission questions answered in its o
 can answer only an agent the running Agora started.
 
 Owed after the push:
-- the window, with a trusted device, on Linux: Allow, Deny, a key in the dialog first (Allow and Deny there: the card closes), a
-  card open more than 60 s, and the window focused again while a card is open;
+- the window focused again while a card is open, on Linux with a real Claude Code;
 - WHITE: Claude Code's Git Bash entry and the native PowerShell file;
-- the Mac;
-- the phone.
+- the Mac.
+
+The window with a trusted device on Linux, with the fake agent and the real `agora agent ask` (`scripts/e2e-permission-ask.mjs`,
+t-12368; Chromium and WebKit):
+- Allow and Deny on Home print exactly the allow and deny objects;
+- a key typed in the agent's terminal first closes the card, and the hook prints nothing;
+- a card stays open past a minute and across a reload, and Allow still answers it;
+- Allow on the phone answers it.
+
+A red run whose kinds do not ask shows no card.

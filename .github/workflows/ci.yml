@@ -369,6 +369,9 @@ jobs:
       - name: An image pasted or dropped on an agent's terminal goes to its machine and its path is typed; a Shell takes none (ADR-0199, t-11708)
         run: node scripts/e2e-image-paste.mjs
         timeout-minutes: 10
+      - name: A terminal agent's permission prompt is answered from Needs you through its waiting hook, on Home and the phone (ADR-0200, t-12368)
+        run: node scripts/e2e-permission-ask.mjs
+        timeout-minutes: 10
       - name: A chat agent's unsent words and images stay when the window crosses the phone width, per agent (t-11898)
         run: node scripts/e2e-chat-draft-width.mjs
         timeout-minutes: 10
