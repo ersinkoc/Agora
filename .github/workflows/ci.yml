@@ -755,6 +755,10 @@ jobs:
         run: node scripts/e2e-office-fit.mjs
         timeout-minutes: 10
         if: ${{ !cancelled() }}
+      - name: 'A project''s 3D Office across three machines keeps moving while its agents work (t-6312, t-12195)'
+        run: node scripts/e2e-office-project-walk.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
       - name: 't-5500 (UI round 10, findings 1 and 6) in a real browser: a chat agent says something, the hub stops, and …'
         run: node scripts/e2e-offline-conversation.mjs
         timeout-minutes: 10
