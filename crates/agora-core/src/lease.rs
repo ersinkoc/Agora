@@ -93,7 +93,10 @@ pub fn names_windows_alias(path: &str) -> bool {
 
 /// Comparison key for a lease path with normalized separators and components.
 /// Apply NFC before folding case per character so canonical spellings and alternate cased
-/// forms such as final sigma compare consistently.
+/// forms such as final sigma compare consistently. `ß` folds to `ss` at the end (t-12296): the
+/// capital sharp s `ẞ` is its own uppercase and lowercases to `ß`, while `ß` uppercases to `SS`,
+/// and APFS holds `Straße`, `STRASSE` and `STRAẞE` as one file
+/// (docs/reviews/2026-12-15-apfs-filename-aliases.md), so all three take one key.
 pub fn fold_path(path: &str) -> Cow<'_, str> {
     if path.is_ascii() {
         if path.bytes().any(|b| b.is_ascii_uppercase()) {
@@ -101,12 +104,16 @@ pub fn fold_path(path: &str) -> Cow<'_, str> {
         }
         return Cow::Borrowed(path);
     }
-    Cow::Owned(
-        path.nfc()
-            .flat_map(char::to_uppercase)
-            .flat_map(char::to_lowercase)
-            .collect(),
-    )
+    let folded: String = path
+        .nfc()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect();
+    Cow::Owned(if folded.contains('ß') {
+        folded.replace('ß', "ss")
+    } else {
+        folded
+    })
 }
 
 /// True when one path equals or is an ancestor of the other, on component boundaries.
@@ -353,15 +360,17 @@ mod tests {
         }
     }
 
-    /// t-12214 (agent-249's read): the full case fold is what the filesystems the leases protect do. On APFS `Straße` and `STRASSE` are
-    /// one file and so are `ﬁ` and `fi` (docs/reviews/2026-12-15-apfs-filename-aliases.md, t-7231), as on ext4 with casefold. A lease
-    /// key errs toward merging (a false conflict costs a wait), never toward two agents holding one file. (`STRAẞE` is one file with them
-    /// there too but does not fold to their key yet: a follow-ups row.)
+    /// t-12214 (agent-249's read), t-12296: the full case fold is what the filesystems the leases protect do. On APFS `Straße`,
+    /// `STRASSE` and `STRAẞE` are one file and so are `ﬁ` and `fi` (docs/reviews/2026-12-15-apfs-filename-aliases.md, t-7231), as on
+    /// ext4 with casefold. A lease key errs toward merging (a false conflict costs a wait), never toward two agents holding one file.
     #[test]
     fn spellings_one_filesystem_folds_to_one_file_hold_one_lease() {
         for (first, second) in [
             ("straße.rs", "STRASSE.rs"),
             ("STRASSE.rs", "straße.rs"),
+            ("straße.rs", "STRAẞE.rs"),
+            ("STRAẞE.rs", "STRASSE.rs"),
+            ("Docs/STRAẞE/a.rs", "docs/strasse/A.rs"),
             ("\u{fb01}le.rs", "file.rs"),
         ] {
             let mut table = LeaseTable::new();
@@ -373,6 +382,19 @@ mod tests {
                     expires_at_ms: 100,
                 }),
                 "{first} and {second} are one file"
+            );
+        }
+        // Control: the fold merges spellings of one name, never two names.
+        for (first, second) in [
+            ("strasse.rs", "strase.rs"),
+            ("Straße.rs", "Strase.rs"),
+            ("STRAẞE.rs", "STRAẞEN.rs"),
+        ] {
+            let mut table = LeaseTable::new();
+            assert!(table.acquire(first, &ag("owner"), 0, 100).is_ok());
+            assert!(
+                table.acquire(second, &ag("other"), 0, 100).is_ok(),
+                "{first} and {second} are two files"
             );
         }
     }
