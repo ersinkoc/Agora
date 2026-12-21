@@ -777,6 +777,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (schannel) fails confined with `SEC_E_NO_CREDENTIALS` while plain HTTP works (t-2847: schannel refuses any restricted token; confined
   git now uses OpenSSL, and other schannel programs stay without HTTPS unless ADR-0050's token changes); Codex's sign-in
   menu is read as Idle (a screen rule). Signed-in agents and the real tool homes remain unmeasured.
+- **`crates/agora-node/tests/resume_fork.rs` runs on Unix only** (`#![cfg(unix)]`, its tool stand-in is a `/bin/sh` one-liner):
+  ADR-0118 Amendment D's resume and t-12337's moved-conversation tests have no Windows run. On WHITE only the reader side runs
+  (`agora-node` lib `usage_files ledger::`, 77/0 on 2ff5b09d7); the supervisor and ledger side of a move has no platform code. A
+  Windows tool stand-in would run the file there (agent-42, agent-249, 2026-12-21).
 - **Holder link G2:** widen `holder_link_write_bound`'s window if it ever flakes (none seen).
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
 - **Performance budget missed on Windows 11** (ADR-0022, tracked, not relaxed): the node's first start after a boot, 2 760 ms against
