@@ -55,10 +55,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   375 px the machine comes back and both are cut ("● Working lap… · Runni…" at 360 px). Showing it whole needs a move: the machine rule
   widened to about 375 px, the state pill as a dot only while an activity shows, or a two-line subtitle that makes the bar taller. The
   leader puts these to the maintainer; none is built.
-- **The TUI may not watch a terminal again after its node restarts** (t-12083, agent-249's read, 2026-12-21). A node that stops now
-  closes the streams of each held terminal it lets go (the window subscribes again and gets the screen from the next node), but the
-  TUI's preview takes a close as the end of what it shows (`TermEvent::Ended`, `Pumped::Ended`), as it took the exit before. Not a
-  regression, and not checked in the TUI; to build: subscribe again on a close, as the web window does.
 - **A program that sets only focus reporting loses it after an unclean take-up** (t-12031, agent-249's read, 2026-12-21). The node's
   kept terminal modes count 1004 alone as quiet, as a Windows pseudo console turns it on for every program at its start (counted, no
   Windows terminal was ever quiet and a take-up could write over the file it needs). So a program on Linux or macOS that set focus
