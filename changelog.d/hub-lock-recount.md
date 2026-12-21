@@ -1,0 +1,1 @@
+- After the hub-wide sign-in limit was reached, a right password or token that had been counted among the tries now lifts the lock when the count falls back under the limit, instead of leaving every remote sign-in locked out until it expires (ADR-0067).

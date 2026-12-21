@@ -635,6 +635,8 @@ impl Guard {
                     s.global.failures = s.global.failures.saturating_sub(1);
                     if s.global.until_ms == set_g.until_ms {
                         s.global.until_ms = prev_g.until_ms;
+                    } else {
+                        s.global.recount_lock(GLOBAL_FREE_FAILURES, MAX_LOCKOUT_MS);
                     }
                 }
             } else {
@@ -684,6 +686,8 @@ impl Guard {
                     s.global.failures = s.global.failures.saturating_sub(1);
                     if s.global.until_ms == set_g.until_ms {
                         s.global.until_ms = prev_g.until_ms;
+                    } else {
+                        s.global.recount_lock(GLOBAL_FREE_FAILURES, MAX_LOCKOUT_MS);
                     }
                 }
             } else {
@@ -1435,6 +1439,61 @@ mod tests {
             g.state.lock().unwrap().global_slots.len(),
             50,
             "no try's snapshot was taken by it"
+        );
+    }
+
+    /// t-12214: a try that counted as the 49th of the hub-wide tally, then another address's 50th that set the hub-wide lock, then the
+    /// first try proves a credential (a sign-in, or a metrics token taken back with `undo`): the tally goes back to 49, under the limit,
+    /// so the lock the 50th set is recounted away. It used to stay: the whole hub locked with 49 failures counted.
+    #[test]
+    fn giving_back_a_try_under_a_lock_another_set_recounts_the_lock() {
+        let from = |last: u8| Client::new(Some(IpAddr::from([198, 51, 100, last])), "ua");
+        for by_undo in [false, true] {
+            let g = Guard::new();
+            for i in 0..48u8 {
+                g.attempt(&from(100 + i), Scope::All, 1_000 + u64::from(i))
+                    .unwrap();
+            }
+            let mine = g.attempt_undoable(&from(1), Scope::All, 2_000).unwrap();
+            g.attempt(&from(2), Scope::All, 2_001).unwrap();
+            let locked = g.state.lock().unwrap().global;
+            assert_eq!(locked.failures, GLOBAL_FREE_FAILURES);
+            assert!(locked.until_ms > 2_001, "the 50th set the hub-wide lock");
+            if by_undo {
+                g.undo(mine);
+            } else {
+                g.succeeded(&from(1), Scope::All);
+            }
+            let after = g.state.lock().unwrap().global;
+            assert_eq!(after.failures, GLOBAL_FREE_FAILURES - 1, "undo {by_undo}");
+            assert_eq!(after.until_ms, 0, "no lock under the limit, undo {by_undo}");
+            assert!(
+                g.attempt(&from(200), Scope::All, 2_002).is_ok(),
+                "undo {by_undo}"
+            );
+        }
+        // The other side: still at the limit after the give-back (51 → 50), the lock stays, recounted one doubling shorter.
+        let g = Guard::new();
+        for i in 0..48u8 {
+            g.attempt(&from(100 + i), Scope::All, 1_000 + u64::from(i))
+                .unwrap();
+        }
+        g.attempt(&from(1), Scope::All, 2_000).unwrap();
+        g.attempt(&from(2), Scope::All, 2_001).unwrap();
+        // The 50th's lock runs out; a 51st fails after it and locks for twice as long.
+        let later = 2_001 + FIRST_LOCKOUT_MS + 1;
+        g.attempt(&from(3), Scope::All, later).unwrap();
+        assert_eq!(
+            g.state.lock().unwrap().global.failures,
+            GLOBAL_FREE_FAILURES + 1
+        );
+        g.succeeded(&from(1), Scope::All);
+        let after = g.state.lock().unwrap().global;
+        assert_eq!(after.failures, GLOBAL_FREE_FAILURES);
+        assert_eq!(
+            after.until_ms,
+            later + FIRST_LOCKOUT_MS,
+            "locked still, recounted for 50"
         );
     }
 
