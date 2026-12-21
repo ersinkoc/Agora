@@ -589,10 +589,15 @@ Until ADR-0118 decision 19(b) is built (the maintainer's yes, 2026-12-21, t-1235
 or update of Agora on its machine has its permission questions answered in its own terminal until it is started again: the window
 can answer only an agent the running Agora started.
 
-Owed after the push:
-- the window focused again while a card is open, on Linux with a real Claude Code;
-- WHITE: Claude Code's Git Bash entry and the native PowerShell file;
-- the Mac.
+Owed after the push: the window focused again while a card is open, on Linux with a real Claude Code.
+
+Checked after the push, on WHITE and the Mac:
+- WHITE (agent-134, with the person's yes there): a real Claude Code 2.1.353 (`-p`, default permission mode, a scratch config dir)
+  against a stand-in node on the pipe ran both entries as the writer words them: the Git Bash one and the native PowerShell file.
+  Allow made the file and Deny did not, in both shells; each time a blocked report came 15–20 ms before the `request_permission`
+  line, with the same session. `-p` shows no dialog, so a key in it was not tried there. `hooks` 7/0, `hooks_ask` 6/0, and the node
+  builds.
+- The Mac (agent-24): `agora --test hook_ask` 2/0 (run, not skipped), `hooks_ask` 6/0, the node's clippy 0.
 
 The window with a trusted device on Linux, with the fake agent and the real `agora agent ask` (`scripts/e2e-permission-ask.mjs`,
 t-12368; Chromium and WebKit):
