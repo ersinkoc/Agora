@@ -151,6 +151,9 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone .kit-tabs__tab--settings, .page-frame--phone .kit-tabs__tab--settings { margin-inline-start: 0; }
 /* A machine's frame colours: the label on its own line, so the four swatches stay in one row on a narrow phone. */
 .phone .machine-colour > span, .page-frame--phone .machine-colour > span { flex-basis: 100%; }
+.phone-preview .preview-inspect-setup[data-fade-end] {
+  mask-image: linear-gradient(black calc(100% - var(--space-6)), transparent);
+}
 .phone-preview { display: flex; flex: 1; min-height: 0; }
 /* The 3D Office fills the screen under its title bar; it lays itself out as in a narrow pane (stage over its list). */
 .phone-office { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
@@ -300,7 +303,24 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 /* What the agent changed and its files, one tap each (they open the review screen and the file browser full-screen). */
 .phone-tools { display: flex; flex: none; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-2) 0; }
 /* ADR-0168: with the Terminal | Conversation switch first, the row is one row; the other tools are icon buttons a finger wide. */
-.phone-tools--compact { flex-wrap: nowrap; align-items: stretch; }
+/* Let a narrow screen keep every tap target. Only an edge with more tools fades. */
+.phone-tools--compact {
+  flex-wrap: nowrap;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: none;
+  --tools-direction: to right;
+}
+@media (width < 22.5rem) {
+  .phone-tools--compact { gap: var(--space-1); padding-inline: var(--space-1); }
+}
+.phone-tools--compact:dir(rtl) { --tools-direction: to left; }
+.phone-tools--compact[data-fade-start] { --tools-start: transparent, black var(--space-6); }
+.phone-tools--compact[data-fade-end] { --tools-end: black calc(100% - var(--space-6)), transparent; }
+.phone-tools--compact:is([data-fade-start], [data-fade-end]) {
+  mask-image: linear-gradient(var(--tools-direction), var(--tools-start, black), var(--tools-end, black));
+}
+.phone-tools--compact button:focus-visible { outline-offset: -2px; }
 .phone-tools .pane-views > .pane-head__btn { min-inline-size: var(--tap); min-block-size: var(--tap); }
 .phone-tools__icon { min-width: var(--tap); justify-content: center; }
 /* With icon buttons beside it, the switch's other view is its icon alone (its word stays its name), so the row fits 390 px in every
@@ -309,7 +329,7 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-tools--compact:has(.phone-tools__icon) .pane-views > .pane-head__btn[aria-pressed='false'] > .pane-head__word {
   position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
-.phone-fold { border-radius: var(--radius-m); outline: none; }
+.phone-fold { min-width: 0; border-radius: var(--radius-m); outline: none; }
 /* A request folded to one line on an agent's screen: the needs tint and hairline, its kind's icon chip, the ask's title and a chevron. The
    whole line is the target; it opens the card in place. */
 .phone-fold__btn {

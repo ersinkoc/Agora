@@ -55,6 +55,47 @@ const open = async (ctx, hash) => {
   return page;
 };
 try {
+  // t-12411: the last tool must be reachable without scrolling the whole page.
+  for (const width of [320, 360, 390]) {
+    const ctx = await browser.newContext({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
+    const page = await ctx.newPage();
+    for (const id of ['a1', 'a8']) {
+      await page.goto(`${base}#/agent/${id}`);
+      const row = page.locator('.phone-tools--compact');
+      await row.waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      // Scroll events arrive on the next frame, after scrollLeft itself changes.
+      const scroll = end => row.evaluate((el, end) => {
+        el.scrollLeft = end ? el.scrollWidth : 0;
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      }, end);
+      await scroll(false);
+      const read = () => row.evaluate(el => {
+        const buttons = [...el.querySelectorAll('button')].map(b => b.getBoundingClientRect());
+        return { count: buttons.length, first: buttons[0].left, last: buttons.at(-1).right,
+          wide: el.scrollWidth > el.clientWidth + 1, start: el.hasAttribute('data-fade-start'), end: el.hasAttribute('data-fade-end'),
+          mask: getComputedStyle(el).maskImage !== 'none', taps: buttons.every(b => b.width >= 43.5 && b.height >= 43.5) };
+      });
+      if (id === 'a1') {
+        const folded = await page.locator('.phone-fold__btn').first().boundingBox();
+        check(folded && folded.x > 0 && Math.abs(width - folded.x * 2 - folded.width) <= 1,
+          `${width}: the folded request keeps both margins`);
+      }
+      const before = await read();
+      check(before.count === 6 && before.taps && before.first >= 0 && before.wide === before.end && before.mask === before.end,
+        `${width} ${id}: six tools, fade only on overflow ${JSON.stringify(before)}`);
+      if (shots && id === 'a1') for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme });
+        await page.waitForFunction(t => document.documentElement.dataset.theme === t, colorScheme);
+        await page.screenshot({ path: join(shots, `phone-tools-${width}-${colorScheme}.png`), animations: 'disabled' });
+      }
+      await scroll(true);
+      const after = await read();
+      check(after.last <= width + 0.5 && !after.end && after.start === before.wide && after.mask === after.start,
+        `${width} ${id}: last tool in view ${JSON.stringify(after)}`);
+    }
+    await ctx.close();
+  }
   for (const [w, h] of [[360, 740], [390, 844], [844, 390]]) {
     for (const [lang, choice] of [['en', ''], ['tr', ''], ['en', 'large-text']]) {
       for (const scheme of choice ? ['dark'] : ['dark', 'light']) {

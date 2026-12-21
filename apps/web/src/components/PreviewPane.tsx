@@ -1,3 +1,4 @@
+import { fadeSetup } from './kit/scrollFade';
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { getLanguage, t } from '../i18n';
 import type { PreviewActions, PreviewState } from '../layout/panels';
@@ -425,7 +426,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
       </div>}
       {error && <p role="alert" className="preview-error m-0 text-danger">{t(error, { machine: errorMachine ? machineName(errorMachine) : '' })}</p>}
       {/* Between the bar and the frame, never over the page: the app stays usable under it (preview-selection-bridge.md). */}
-      {current && inspectionMessage === 'unsupported' && <div className="preview-inspect-setup">
+      {current && inspectionMessage === 'unsupported' && <div ref={fadeSetup} className="preview-inspect-setup">
         <div className="flex items-center gap-2">
           <p role="status" className="m-0 flex-1">{t('preview-inspect-unsupported')}</p>
           <button type="button" className="ide-iconbtn" onClick={() => bridge.cancel()} aria-label={t('preview-inspect-dismiss')} title={t('preview-inspect-dismiss')}><Icon name="close" /></button>

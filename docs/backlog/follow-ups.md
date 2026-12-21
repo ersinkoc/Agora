@@ -706,10 +706,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   launch level for it, so `flow_check_confinement` refuses its checks. Its jobs now take that level from the session ledger (the entry's
   `confinement` for the same run, `Supervisor::job_check_confinement`); flow checks could do the same, but decision 4 lists a taken-up run
   as refused on purpose, so enabling them is an ADR change for the maintainer.
-- **At 320 px an agent's tools row puts its last button past the screen** (agent-272's read of t-12184, 2026-12-21). On the phone's
-  agent screen, `.phone-tools--compact` (the Terminal | Conversation switch, then the changes, files, clipboard and preview icon
-  buttons) does not wrap and does not scroll sideways, so with four tools beside the switch the last one is cut at the screen's edge
-  (demo agents a1 and a8, before and after t-12184 alike). It needs the row to scroll, wrap below 360 px, or fold a tool; a design call.
 
 ## Windows (**win**)
 
@@ -797,10 +793,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `PreviewList` and `PreviewClose { all }` must filter by the signing device: their answers name every forward (review of 7f16c518).
 - A local client that reads its control connection slowly still holds that connection's other streams while a preview send waits; the
   hub link avoids it with a local connection per preview connection.
-- **The phone's Preview setup card is clipped with no sign that it scrolls** (agent-272, on the shots of `db6c01c12` and the margin
-  after it). At 390 px the card's 192 px cap (`max-h-48`, overflow auto) cuts the open "How to enable" steps mid-line
-  (`installPreviewInspector({ parentOrigin:`). It scrolls, but a phone shows no scroll bar, so nothing says more follows: a fade at its
-  foot, or a taller cap on a phone, would.
 - **Hub step 3, left:** `PreviewSuggested` reaches the owner and, since 2026-11-30, the person who started the agent from a window
   (point 7; the hub remembers starters in memory only, the last 4096, so after a hub restart a suggestion goes to the owner alone until
   the agent is started again; an agent started on the node itself or by another agent has no starter but the owner).

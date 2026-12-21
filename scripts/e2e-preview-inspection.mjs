@@ -234,14 +234,28 @@ try {
   await showSetup();
   await button.click();
   assert.equal(await frame.locator('#save-count').innerText(), '1');
-  if (shots) {
+  {
     await capture('setup-wide');
     await page.setViewportSize({ width: 390, height: 844 });
     await openPhonePreview();
     await page.locator('.phone-preview').getByRole('button', { name: 'View', exact: true }).click();
     await app.waitFor();
     await showSetup();
-    await capture('setup-phone');
+    const card = pane.locator('.preview-inspect-setup');
+    for (const width of [390, 360, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await card.evaluate(el => { el.scrollTop = 0; });
+      await page.waitForFunction(() => {
+        const el = document.querySelector('.preview-inspect-setup');
+        return el && el.scrollHeight > el.clientHeight && getComputedStyle(el).maskImage !== 'none';
+      }, undefined, { timeout: 3000 });
+      await capture(width === 390 ? 'setup-phone' : `setup-phone-${width}`);
+      await card.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await page.waitForFunction(() => {
+        const el = document.querySelector('.preview-inspect-setup');
+        return el && el.scrollTop + el.clientHeight >= el.scrollHeight - 1 && getComputedStyle(el).maskImage === 'none';
+      }, undefined, { timeout: 3000 });
+    }
     await page.setViewportSize({ width: 1440, height: 900 });
     await pane.getByRole('button', { name: 'View', exact: true }).click();
     await app.waitFor();

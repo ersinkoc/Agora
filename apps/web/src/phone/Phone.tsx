@@ -1,3 +1,4 @@
+import { fadeTools } from '../components/kit/scrollFade';
 import { TerminalSurface } from '../components/TerminalSurface';
 import { GiveRefusedCards, useGiveNoticeCount } from '../components/GiveRefusedCard';
 import { TerminalHistory } from '../components/TerminalHistory';
@@ -756,7 +757,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {!agent.closed && (changed > 0 && loadDiff || files || switchable || onClipboard || onPreview) && (
           // Beside the Terminal | Conversation switch the row stays one row on a phone: changes and files become icon buttons (the
           // changes' count kept), their words in the label and the tooltip.
-          <div className={`phone-tools${switchable ? ' phone-tools--compact' : ''}`}>
+          <div ref={switchable ? fadeTools : undefined} className={`phone-tools${switchable ? ' phone-tools--compact' : ''}`}>
             {switchable && <TerminalChatSwitch view={asChat ? 'chat' : 'terminal'} onView={(v) => setChatFor(v === 'chat' ? agent.id : undefined)} />}
             {changed > 0 && loadDiff && (switchable
               ? <Button size="sm" className="phone-tools__icon" aria-label={t('changes-files', { count: changed })} title={t('changes-files', { count: changed })} onClick={() => setShown('changes')}><Icon name="diff" className="size-4" />{changed}</Button>
