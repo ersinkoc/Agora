@@ -107,4 +107,26 @@ describe('a removed browser starts again (audit F493)', () => {
     expect(again.publicKeyHex).toBe(fresh.publicKeyHex);
     expect(again.id).toBe(fresh.id);
   });
+
+  it('keeps the new device when an in-flight thisDevice was suspended before save (F517121)', async () => {
+    let saved: Awaited<ReturnType<KeyStore['load']>>;
+    let releaseLoad!: (v: Awaited<ReturnType<KeyStore['load']>>) => void;
+    let firstLoad = true;
+    const store: KeyStore = {
+      load: () => {
+        if (firstLoad) {
+          firstLoad = false;
+          return new Promise((r) => { releaseLoad = r; });
+        }
+        return Promise.resolve(saved);
+      },
+      save: async (d) => { saved = d; },
+    };
+    const pending = thisDevice(store);
+    const fresh = await newDevice(store);
+    releaseLoad(undefined);
+    const settled = await pending;
+    expect(settled.id).toBe(fresh.id);
+    expect((await thisDevice(store)).id).toBe(fresh.id);
+  });
 });

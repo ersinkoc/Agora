@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readTheme } from '../themes/file';
 import { BUILT_IN, baseTokens, contrast } from '../themes/tokens';
 import { mixHex, searchDecorations, toHex } from './searchColours';
 
@@ -52,5 +53,27 @@ describe('terminal search colours', () => {
     const d = searchDecorations('#ffffff', bg, text);
     expect(contrast(text, d.activeMatchBackground)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(d.activeMatchBackground, bg)).toBeGreaterThan(contrast(d.matchBackground, bg));
+  });
+
+  it('keeps the current match readable for an imported theme whose accent is brighter than its text', () => {
+    const read = readTheme({
+      'agora-theme': 1, name: 'Search contrast', scheme: 'dark',
+      tokens: {
+        'surface-0': '#1a1e2e', 'surface-1': '#1a1e2e', 'surface-2': '#1a1e2e',
+        text: '#66e5ff', 'text-muted': '#66e5ff', accent: '#ffffff', 'on-accent': '#000000',
+        'text-16': '16px', 'space-1': '4px', 'radius-xs': '2px', 'radius-s': '4px', 'radius-m': '8px', 'radius-l': '12px',
+        'font-ui': 'system-ui', 'font-mono': 'monospace',
+        'state-working': '#66e5ff', 'state-needs-you': '#ffd60a', 'state-finished': '#66e5ff', 'state-idle': '#66e5ff', 'state-unknown': '#66e5ff',
+      },
+    });
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    const { accent, 'surface-0': bg, text } = read.theme.tokens;
+    const d = searchDecorations(accent, bg, text);
+    // Control: the ordinary match is readable, so this exercises the current-match step-back.
+    expect(contrast(text, d.matchBackground)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(text, d.activeMatchBackground)).toBeGreaterThanOrEqual(4.5);
+    // Secondary branch of the fix: the clamp never mixes the current match past the ordinary match.
+    expect(contrast(d.activeMatchBackground, bg)).toBeGreaterThanOrEqual(contrast(d.matchBackground, bg));
   });
 });

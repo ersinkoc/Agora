@@ -33,7 +33,7 @@ export const ACTIVE_SHARE = 0.5;
 export function searchDecorations(accent: string, background: string, text: string) {
   const match = mixHex(accent, background, MATCH_SHARE);
   let share = ACTIVE_SHARE;
-  while (share > MATCH_SHARE + 0.1 && contrast(text, mixHex(accent, background, share)) < 4.5) share -= 0.05;
-  const active = mixHex(accent, background, share);
+  while (share > MATCH_SHARE && contrast(text, mixHex(accent, background, share)) < 4.5) share -= 0.05;
+  const active = mixHex(accent, background, Math.max(share, MATCH_SHARE));
   return { matchBackground: match, matchOverviewRuler: mixHex(accent, background, 0.6), activeMatchBackground: active, activeMatchBorder: accent, activeMatchColorOverviewRuler: accent };
 }

@@ -208,10 +208,12 @@ export interface KeyStore {
 const ALGORITHM = { name: 'ECDSA', namedCurve: 'P-256' } as const;
 
 const inFlight = new WeakMap<KeyStore, Promise<Device>>();
+const deviceGen = new WeakMap<KeyStore, number>();
 
 export async function thisDevice(store: KeyStore, subtle: SubtleCrypto = crypto.subtle): Promise<Device> {
   const existing = inFlight.get(store);
   if (existing) return existing;
+  const gen = deviceGen.get(store) ?? 0;
   const p = (async (): Promise<Device> => {
     let saved = await store.load();
     if (!saved) {
@@ -219,11 +221,21 @@ export async function thisDevice(store: KeyStore, subtle: SubtleCrypto = crypto.
       // 64 random bits (ids made before ADR-0061's review have 24 and stay valid: they are read back as stored).
       const suffix = toHex(crypto.getRandomValues(new Uint8Array(8)));
       saved = { id: `web-${suffix}`, keys };
+      // t-12214: a `newDevice` that ran while this one waited made this browser's device: take it, never save a second key over it.
+      // The check and the save start in one tick; a `newDevice` that starts after this save began is saved after it and wins, as
+      // before. Two `newDevice` calls at once both save: the last one stays, and the first caller holds a key that is not stored.
+      if ((deviceGen.get(store) ?? 0) !== gen) {
+        const current = await store.load();
+        if (current) {
+          const raw = new Uint8Array(await subtle.exportKey('raw', current.keys.publicKey));
+          return { id: current.id, keys: current.keys, publicKeyHex: toHex(raw) };
+        }
+      }
       await store.save(saved);
     }
     const raw = new Uint8Array(await subtle.exportKey('raw', saved.keys.publicKey));
     return { id: saved.id, keys: saved.keys, publicKeyHex: toHex(raw) };
-  })().finally(() => { inFlight.delete(store); });
+  })().finally(() => { if (inFlight.get(store) === p) inFlight.delete(store); });
   inFlight.set(store, p);
   return p;
 }
@@ -231,11 +243,18 @@ export async function thisDevice(store: KeyStore, subtle: SubtleCrypto = crypto.
 /** A new key and device id for this browser, saved in place of the old one: for a browser whose device the owner removed (a removed id
  *  is never registered again, audit F493). The new device is a new browser to the hub and the machines: it waits for approval. */
 export async function newDevice(store: KeyStore, subtle: SubtleCrypto = crypto.subtle): Promise<Device> {
-  const keys = await subtle.generateKey(ALGORITHM, false, ['sign', 'verify']);
-  const saved = { id: `web-${toHex(crypto.getRandomValues(new Uint8Array(8)))}`, keys };
-  await store.save(saved);
-  const raw = new Uint8Array(await subtle.exportKey('raw', keys.publicKey));
-  return { id: saved.id, keys, publicKeyHex: toHex(raw) };
+  const gen = (deviceGen.get(store) ?? 0) + 1;
+  deviceGen.set(store, gen);
+  inFlight.delete(store);
+  const p = (async (): Promise<Device> => {
+    const keys = await subtle.generateKey(ALGORITHM, false, ['sign', 'verify']);
+    const saved = { id: `web-${toHex(crypto.getRandomValues(new Uint8Array(8)))}`, keys };
+    await store.save(saved);
+    const raw = new Uint8Array(await subtle.exportKey('raw', keys.publicKey));
+    return { id: saved.id, keys, publicKeyHex: toHex(raw) };
+  })().finally(() => { if (inFlight.get(store) === p) inFlight.delete(store); });
+  inFlight.set(store, p);
+  return p;
 }
 
 // WebCrypto returns the 64-byte r||s form the node verifies.

@@ -155,12 +155,19 @@ function JobRow({ node, job: j, now, agent }: { node: string; job: JobV; now: nu
 function JobOutput({ node, job: j, name, now }: { node: string; job: JobV; name: string; now: number }) {
   const { tail } = useContext(JobActionsContext);
   const button = useRef<HTMLButtonElement>(null);
+  const loadGen = useRef(0);
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState<{ text: string; cut: boolean; at: number } | { refused: string }>();
+  useEffect(() => () => { loadGen.current += 1; }, []);
   const load = async () => {
     if (!tail) return;
-    try { const r = await tail(node, j.id); setRead({ text: visible(r.tail), cut: r.cut, at: Date.now() }); }
-    catch (e) {
+    const mine = ++loadGen.current;
+    try {
+      const r = await tail(node, j.id);
+      if (mine !== loadGen.current) return;
+      setRead({ text: visible(r.tail), cut: r.cut, at: Date.now() });
+    } catch (e) {
+      if (mine !== loadGen.current) return;
       const code = (e as { code?: string } | null)?.code;
       setRead({ refused: code === 'auth.forbidden' ? t('machine-jobs-output-forbidden') : code === 'job.unknown' ? t('machine-jobs-output-gone') : sharedRefusal('machine-jobs-output-failed', 'machine-jobs-output-failed', e) ?? t('machine-jobs-output-failed') });
     }
@@ -168,9 +175,9 @@ function JobOutput({ node, job: j, name, now }: { node: string; job: JobV; name:
   const label = t(`machine-jobs-output-${j.jobClass}`, { name });
   return <>
     <Button ref={button} size="sm" className="pointer-coarse:min-h-11" aria-expanded={open} aria-haspopup="dialog" data-job-output=""
-      onClick={() => { if (!open) { setRead(undefined); void load(); } setOpen((o) => !o); }}>{t('machine-jobs-output')}</Button>
+      onClick={() => { if (!open) { setRead(undefined); void load(); } else { loadGen.current += 1; } setOpen((o) => !o); }}>{t('machine-jobs-output')}</Button>
     {open && <Popover anchor={button} label={label} className="machine-jobs__output" data-job-output-panel=""
-      onClose={(refocus) => { setOpen(false); if (refocus) button.current?.focus(); }}>
+      onClose={(refocus) => { loadGen.current += 1; setOpen(false); if (refocus) button.current?.focus(); }}>
       <div className="grid gap-2">
         <h3 className="m-0 min-w-0 truncate text-[0.8125rem] font-semibold">{label}</h3>
         {!read ? <p className="m-0 text-xs text-muted" aria-busy="true">{t('machine-jobs-output-reading')}</p>

@@ -178,6 +178,23 @@ describe("a job's Output", () => {
     await settle();
     expect(panel()?.querySelector('[role=alert]')?.textContent).toMatch(/^Only the machine's owner/);
   });
+
+  it('ignores a stale tail response after close and reopen (F517120)', async () => {
+    const reqs: Array<{ resolve: (v: { tail: string; cut: boolean }) => void }> = [];
+    const tail = vi.fn(() => new Promise<{ tail: string; cut: boolean }>((resolve) => { reqs.push({ resolve }); }));
+    show(machine([job({ state: 'done', exit: 0, endedMs: NOW })]), { tail });
+    openEnded();
+    const btn = host.querySelector('[data-job-output]');
+    click(btn);
+    click(btn);
+    click(btn);
+    reqs[1]!.resolve({ tail: 'NEW_OUTPUT', cut: false });
+    await settle();
+    reqs[0]!.resolve({ tail: 'OLD_OUTPUT', cut: false });
+    await settle();
+    expect(panel()?.textContent).toContain('NEW_OUTPUT');
+    expect(panel()?.textContent).not.toContain('OLD_OUTPUT');
+  });
 });
 
 describe("the agent breakdown's jobs line", () => {
