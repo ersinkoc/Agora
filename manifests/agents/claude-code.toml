@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.20.1"
+version = "2026.12.21.1"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D).
 min_engine = 47
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
@@ -248,6 +248,11 @@ person_skip_flags = ["isMeta", "isCompactSummary"]
 format = "claude-code.jsonl.v1"
 
 # Screen rules, from screens captured on Claude Code 2.1.319 (manifests/agents/fixtures/claude-code/).
+# t-12312: a question rule's words can also be on screen as text: a command line, a file or an answer that quotes them (WHITE's
+# agent-134 read as blocked for 13 minutes while it ran a long step). While a question is open Claude Code draws neither its working
+# hint ("· esc to interrupt") nor its prompt box (a rule, the `❯` row, a rule) on any captured question, so each blocked rule below
+# gives way to either one (`quotes_dialog_working.screen`, `quotes_dialog_idle.screen`). Both are narrow on purpose: a blocked
+# missed is the costly direction (ADR-0117), and the hooks' `PermissionRequest` still says blocked for a real question.
 [[rules]]
 id = "trust_prompt"
 state = "blocked"
@@ -255,6 +260,7 @@ priority = 900
 region = "bottom_non_empty_lines(12)"
 # t-10364: Claude Code 2.1.351 writes the dialog's last line in lower case ("enter to confirm · esc to cancel"); 2.1.319 wrote "Enter".
 all = [{ contains = "Yes, I trust this folder" }, { regex = '(?i)enter\s+to\s+confirm' }]
+not = [{ contains = "· esc to interrupt" }, { regex = '^─{6,}(?:[^\n]*─)?\n❯(?s:.*?)\n─{20,}$' }]
 
 [[rules]]
 id = "permission_prompt"
@@ -262,6 +268,7 @@ state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
 all = [{ contains = "Do you want to proceed?" }, { contains = "Esc to cancel" }]
+not = [{ contains = "· esc to interrupt" }, { regex = '^─{6,}(?:[^\n]*─)?\n❯(?s:.*?)\n─{20,}$' }]
 
 # Questions the person answers in a menu, captured on Claude Code 2.1.336 (t-1109). Each has a selected row `❯ 1. …` that
 # `prompt_box` would read as idle, and under ADR-0118 decision 4 that idle replaced the hooks' blocked while the question was open.
@@ -275,6 +282,7 @@ state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
 all = [{ regex = '(?i)enter\s+to\s+select|space\s+to\s+toggle' }, { regex = '(?i)type\s+something' }]
+not = [{ contains = "· esc to interrupt" }, { regex = '^─{6,}(?:[^\n]*─)?\n❯(?s:.*?)\n─{20,}$' }]
 
 # The plan's approval when a plan is ready (`plan_approval.screen`).
 [[rules]]
@@ -283,6 +291,7 @@ state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
 all = [{ contains = "Would you like to proceed?" }, { contains = "Yes, and" }]
+not = [{ contains = "· esc to interrupt" }, { regex = '^─{6,}(?:[^\n]*─)?\n❯(?s:.*?)\n─{20,}$' }]
 
 # Any other confirm dialog, such as the new MCP server menu (`menu.screen`); after `trust_prompt`, which says the same state.
 [[rules]]
@@ -291,6 +300,7 @@ state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
 all = [{ contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
+not = [{ contains = "· esc to interrupt" }, { regex = '^─{6,}(?:[^\n]*─)?\n❯(?s:.*?)\n─{20,}$' }]
 
 # A first-run offer whose footer declines instead of cancelling, such as "Make auto mode your default permission mode?" with
 # "Enter to confirm · Esc to decline" (`automode_offer_statusline.screen`, Claude Code 2.1.340, t-5323): a question for the person,
@@ -301,6 +311,7 @@ state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
 all = [{ contains = "Enter to confirm" }, { contains = "Esc to decline" }]
+not = [{ contains = "· esc to interrupt" }, { regex = '^─{6,}(?:[^\n]*─)?\n❯(?s:.*?)\n─{20,}$' }]
 
 [[rules]]
 id = "esc_to_interrupt"

@@ -1,0 +1,1 @@
+- A Claude Code agent no longer shows "Needs you" for minutes while it works or waits, only because a command or an answer on its screen quotes the words of a question such as "Do you want to proceed?" (ADR-0117).

@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A real Claude Code question can still read as not waiting from the screen when quoted text sits in its last rows** (t-12312,
+  agent-249's read). The six blocked rules give way to "· esc to interrupt" or a whole prompt box (a rule, the `❯` row, a rule) in
+  the bottom 12 non-empty rows, and a real question draws neither, but a dialog short enough to leave quoted text of either above it
+  in those rows (the shortest captured one, `menu.screen`, has 6) reads as not blocked from the screen. The hooks' `PermissionRequest`
+  still says blocked for a permission question or AskUserQuestion. The same quoted words also keep the `[[ready]]` rules (which
+  exclude "Esc to cancel" and "Enter to confirm") from typing into an idle agent until its screen changes. Unverified on 2.1.353:
+  the exclusions rest on the 2.1.319–2.1.351 captures.
 - **The Classic row shows no acts-without-asking sign for a session switched into a mode that skips approvals** (t-12193, agent-249's
   review). Card designs show it (`CardNoAsk`, which follows `actsFreely(session)`); the plain row's `NoAskBadge` follows only how the agent
   was started, so a T15 sign is missing there. **decision**: whether Classic follows `CardNoAsk`. The hover tools' copy follows whichever
