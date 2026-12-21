@@ -571,3 +571,90 @@ Not covered:
 - a run the earlier node left running outside the holder, which the next node adopts from its spawn record (t-6465), not takes up.
 
 The next resume still forks the held id for those.
+
+## Amendment E (Proposed): a taken-up run keeps its report token through the holder
+
+Status: Proposed (t-12359, 2026-12-21). The maintainer said yes to decision 19 option (b) on 2026-12-21: "on a verified take-up the
+report token passes holder → node in memory only, never at rest". This text waits for his acceptance and for an independent review
+before anything is built.
+
+**What it means for running agents, plainly.** Only an agent started under a holder of the new version keeps its reports through
+a later update. A holder is replaced only when no agent runs (ADR-0079), so agents that run today keep today's behaviour until they
+are started again under the new holder.
+
+**Why.** Decision 2 (decision 19 (a), t-6784) gives a run taken up from the holder no report token, so its node refuses every report
+from it (`agent.report_refused`, reason `disabled`) until its next launch. Every node update is a take-up. On blackview, from 12-17
+to 12-21, the Claude Code agents' own reports stopped after a take-up (agent-279's refused live, by hand, on 12-21); their states
+came from the screen alone, and `agora agent report` exits 0 on a refusal, so nothing showed it. The same token carries more than
+states:
+- the hooks' `ask` (ADR-0200 layer 1), so after an update a person can no longer answer a taken-up agent's question from the window;
+- the stand and quota reports;
+- t-10311's fork binding above, which needs a taken-up run's own report to be taken: its test takes the run up within one
+  supervisor, which keeps the launch's token, so a real take-up through the holder never reaches it today.
+
+**Decision.**
+1. **The node gives the token to the holder, and only the holder keeps it.** On a holder link of the new version (9), after a start
+   the holder made for the node (`Started`, or `Spawned` and `Keep` for a confined start), the node sends `RunToken` (node to holder,
+   the next free tag, 22 at writing: `agent`, `pid`, `token`, 32 bytes). The holder keeps it in memory with that agent, bound to the
+   process it holds for it (the pid its `Terminal` frame names). It is refused (`BadRequest`, nothing kept) for an agent the holder
+   does not hold or a pid that is not that agent's current process. The holder never reads the token out of an environment, so a
+   start that carries none (`StartStep`) is covered in the same way.
+2. **The holder hands it back only with the terminal it belongs to.** In its answer to `Attach`, for each running agent whose
+   current process has a kept token, the holder sends `TerminalToken` (holder to node, the next free tag, 79 at writing: `agent`,
+   `pid`, `token`) right before that agent's `Terminal` (69) or, on Windows, `TerminalRef` (74) frame. It sends nothing for an ended
+   agent, and forgets the token when that
+   agent's process ends or a new `Start` for the same agent comes. It keeps it across `Attach`, so the next take-up gets it again.
+3. **The node takes it only on a verified take-up.** The node uses a `TerminalToken` only:
+   - on a link where it checked the holder's proof (ADR-0137); the holder's own peer check (the node's lock, or the lock holder's
+     direct child named `agora`) still decides who may attach at all;
+   - when the next frame is that agent's `Terminal` or `TerminalRef`, naming the same agent and pid;
+   - for an agent whose kind gets a token at launch (`[hooks]` or `[status_line]`).
+   Then the taken-up terminal gets the token as a launch's terminal does (`with_run_tokens`, the report token only), and each
+   method keeps its own gate (a quota report still needs `[status_line]`). Reports, asks, stands and quota reports from that run are
+   taken as before the update. The last accepted sequence is not passed on: the new node
+   starts from the take-up's wall-clock time in microseconds, the hooks' own default sequence, so a report made before the take-up
+   is refused as stale.
+4. **Never at rest, never shown.** The token is never written to the ledger, the spawn record, the hooks file, `hold.log`, the
+   node log, the doctor or any message to the hub. It lives in the agent's environment (as today), the holder's memory and the
+   current node's memory. The spec already keeps the environment out of `hold.log`; the build's tests check that no log line and
+   no file under the home holds the token after a start and a take-up.
+5. **What stays (a).** Every case where step 3 does not hold keeps today's behaviour, screen detection until the next launch:
+   - a holder of version 8 or older; it never learns tokens, so only agents started under a version 9 holder keep theirs, and the
+     holder is replaced only when no agent runs (ADR-0079);
+   - a node that ends between a start and its `RunToken`: the holder keeps no token for that run;
+   - a failed or partial take-up: a link that breaks before an agent's `TerminalToken` and `Terminal` arrive, an `adopt_held` that
+     fails (the node drops the token with the terminal), or a pid that differs;
+   - a run the earlier node adopted from its spawn record (t-6465), not taken up from the holder;
+   - a host-mode run (ADR-0190): its host protocol is still not known after a take-up;
+   - the open-URL token (ADR-0196), which is not passed.
+
+**Threat model.**
+- **Who can get the token.** Only a peer the holder admits (the node) on a link where the node checked the holder's proof. That
+  peer is an unconfined process of this user, who can already read the agent's environment (`/proc/<pid>/environ`) and do anything
+  the user can (T79). A confined agent cannot reach the `run` folder or the holder's endpoint (T47, ADR-0050). So nobody gets the
+  token who could not get it today.
+- **What it rides on.** ADR-0137's proof and the holder's peer check, both unchanged, plus the bind to the agent's current process
+  on both sides, so a token never moves to another run or another agent.
+- **What it changes.** The holder already receives the token in a `Start`'s environment (not in `StartStep`'s) and lets it go once
+  the agent runs; it now keeps 32 bytes per running agent for that agent's life. A holder's memory is the user's, like the agent's
+  own environment. A report taken after a take-up is a report the earlier node would have taken; decision 6 (only
+  the agent's own conversation) and Amendments B to D apply unchanged.
+
+**Not chosen: the node reads the taken-up process's own environment.** It needs no holder step, but it reads another process's
+memory in a different way on each system (`/proc/<pid>/environ`, `KERN_PROCARGS2`, the process block on Windows) and not at all
+into a confined namespace, and it takes the token from the process the token is meant to prove: a run that rewrote its environment
+would choose its own token.
+
+**Not a schema change.** The holder link is private to Agora and versioned in `docs/specs/holder-link.md`, not in `schema/`. Version
+9 adds two frames with golden fixtures; versions 1 to 8 stay as they are, and a holder speaks all of them. The version and tag
+numbers are the next free ones when it is built (9, 22 and 79 at writing).
+
+**Build order (after acceptance):**
+1. The holder link, version 9: the two frames, their fixtures, and the holder's keep, bind and forget rules, with tests.
+2. The node: `RunToken` after each start the holder made, and the take-up's check and use (step 3), with tests:
+   - a token reaches the taken-up terminal and a report is taken, red first on today's build;
+   - a token is refused on a pid mismatch, on a link without proof, and after a partial `Attach`;
+   - a version 8 holder gives the same result as today.
+   Plus the install and start-an-agent guides' sentences (31ca744f0) and agent-249's review before the push.
+3. A drill on blackview after the release that ships it, read as content-free counts: a node update with a Claude Code agent that
+   was started under a version 9 holder, and that agent's reported states and an ADR-0200 ask after it.
