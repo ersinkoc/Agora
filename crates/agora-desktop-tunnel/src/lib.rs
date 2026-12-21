@@ -152,23 +152,37 @@ fn fetch_site(head: &[u8], navigation: bool, entry: bool) -> bool {
         return false;
     };
     let field = |wanted: &str| {
-        text.split("\r\n")
-            .skip(1)
-            .take_while(|l| !l.is_empty())
-            .find_map(|l| {
-                let (name, value) = l.split_once(':')?;
-                name.eq_ignore_ascii_case(wanted)
-                    .then(|| value.trim().to_ascii_lowercase())
-            })
+        let mut found: Option<String> = None;
+        for l in text.split("\r\n").skip(1).take_while(|l| !l.is_empty()) {
+            let Some((name, value)) = l.split_once(':') else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case(wanted) {
+                if found.is_some() {
+                    return Some(Err(()));
+                }
+                found = Some(value.trim().to_ascii_lowercase());
+            }
+        }
+        found.map(Ok)
     };
-    match field("sec-fetch-site").as_deref() {
+    let site = match field("sec-fetch-site") {
+        None => None,
+        Some(Ok(v)) => Some(v),
+        Some(Err(())) => return false,
+    };
+    let one = |wanted: &str| match field(wanted) {
+        Some(Ok(v)) => Some(v),
+        None | Some(Err(())) => None,
+    };
+    match site.as_deref() {
         None | Some("none" | "same-origin") => true,
         Some("same-site") => {
             navigation
                 && text.starts_with("GET ")
-                && field("sec-fetch-mode").as_deref() == Some("navigate")
+                && one("sec-fetch-mode").as_deref() == Some("navigate")
                 && matches!(
-                    field("sec-fetch-dest").as_deref(),
+                    one("sec-fetch-dest").as_deref(),
                     Some("iframe" | "document")
                 )
         }
@@ -178,8 +192,8 @@ fn fetch_site(head: &[u8], navigation: bool, entry: bool) -> bool {
         Some("cross-site") => {
             entry
                 && text.starts_with("GET ")
-                && field("sec-fetch-mode").as_deref() == Some("navigate")
-                && field("sec-fetch-dest").as_deref() == Some("document")
+                && one("sec-fetch-mode").as_deref() == Some("navigate")
+                && one("sec-fetch-dest").as_deref() == Some("document")
         }
         Some(_) => false,
     }
@@ -516,6 +530,39 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         let s = dial(&format!("localhost:{port}")).await.unwrap();
         assert!(s.peer_addr().unwrap().is_ipv4());
+    }
+
+    #[test]
+    fn fetch_site_rejects_duplicate_conflicting_headers_f517140() {
+        // Controls
+        assert!(fetch_site(
+            b"GET /api HTTP/1.1\r\nHost: 127.0.0.1:7000\r\nSec-Fetch-Site: same-origin\r\n\r\n",
+            false,
+            false
+        ));
+        assert!(!fetch_site(
+            b"GET /api HTTP/1.1\r\nHost: 127.0.0.1:7000\r\nSec-Fetch-Site: cross-site\r\n\r\n",
+            false,
+            false
+        ));
+        // Failing case: duplicate Sec-Fetch-Site
+        let dup = b"GET /api HTTP/1.1\r\nHost: 127.0.0.1:7000\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Site: cross-site\r\n\r\n";
+        let allowed = fetch_site(dup, false, false);
+        assert!(!allowed, "duplicate Sec-Fetch-Site accepted");
+        // A same-site navigation: one Sec-Fetch-Mode is read; two (whatever they say) are none, so it is refused.
+        let nav = |mode: &str| {
+            format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:7000\r\nSec-Fetch-Site: same-site\r\n{mode}Sec-Fetch-Dest: iframe\r\n\r\n")
+        };
+        assert!(fetch_site(
+            nav("Sec-Fetch-Mode: navigate\r\n").as_bytes(),
+            true,
+            false
+        ));
+        assert!(!fetch_site(
+            nav("Sec-Fetch-Mode: navigate\r\nSec-Fetch-Mode: cors\r\n").as_bytes(),
+            true,
+            false
+        ));
     }
 
     /// A TLS server that answers a request with `hello <its request line>`, signed by `ca`, for `localhost`.

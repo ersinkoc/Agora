@@ -272,10 +272,13 @@ async fn enter(
         let mut chunk = [0u8; 1024];
         loop {
             if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                if end + 4 > MAX_HEAD {
+                    return None;
+                }
                 buf.truncate(end);
                 break;
             }
-            if buf.len() > MAX_HEAD {
+            if buf.len() >= MAX_HEAD {
                 return None;
             }
             let n = s.read(&mut chunk).await.ok()?;
@@ -756,5 +759,35 @@ mod tests {
         ] {
             assert!(through(t.local, &r(ok)).await.ends_with("ok"), "{ok:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn enter_refuses_response_head_over_max_head_f517141() {
+        let ca = Ca::generate("hub CA").unwrap();
+        let (cert, key) = ca.issue_server(&["localhost".to_string()]).unwrap();
+        let acceptor = agora_hub::tls::acceptor_with(&cert, &key, ca.cert_pem(), true).unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let token = "a".repeat(64);
+        let pad_len = MAX_HEAD + 100;
+        let head = format!(
+            "HTTP/1.1 302 Found\r\nSet-Cookie: agora_preview_7451={token}\r\nX-Pad: {}\r\n\r\n",
+            "p".repeat(pad_len)
+        );
+        tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            let mut s = acceptor.accept(s).await.unwrap();
+            let mut req = [0u8; 1024];
+            let _ = s.read(&mut req).await;
+            let _ = s.write_all(head.as_bytes()).await;
+            let _ = s.shutdown().await;
+        });
+        let tls = crate::connector(ca.cert_pem()).unwrap();
+        let name = rustls::pki_types::ServerName::try_from("localhost".to_string()).unwrap();
+        let got = enter(&tls, &name, &addr.to_string(), 7451, &"b".repeat(64)).await;
+        assert!(
+            matches!(got, Err(MirrorError::Entry)),
+            "enter accepted head over MAX_HEAD"
+        );
     }
 }
