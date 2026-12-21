@@ -127,14 +127,21 @@ try {
       await page.screenshot({ path: join(shots, `preview-inspection-${size}-${theme}.png`), animations: 'disabled' });
     }
   };
+  // A phone reaches Preview as a person does: the top bar's More, then its Preview row (the phone bar has no Tools menu since S7a). A
+  // window already at #/preview (a later pass) opens on the panel itself.
+  const openPhonePreview = async () => {
+    await page.locator('.phone-preview, [data-phone-more-link]').first().waitFor();
+    if (await page.locator('.phone-preview').count()) return;
+    await page.locator('[data-phone-more-link]').click();
+    await page.locator('[data-phone-more] [data-more-row]').filter({ hasText: 'Preview' }).click();
+    await page.locator('.phone-preview').waitFor();
+  };
   if (shots) {
     await pane.getByRole('checkbox', { name: 'Include the page’s text' }).check();
     await capture('wide');
     await page.setViewportSize({ width: 390, height: 844 });
     // The width change invalidates the first review. On phones the Preview tool is a full-screen panel.
-    const tools = page.locator('.phone__nav').filter({ hasText: 'Tools' });
-    await tools.click();
-    await page.getByRole('menuitem', { name: 'Preview', exact: true }).click();
+    await openPhonePreview();
     await pane.getByRole('button', { name: 'View', exact: true }).click();
     await app.waitFor();
     await arm();
@@ -230,6 +237,7 @@ try {
   if (shots) {
     await capture('setup-wide');
     await page.setViewportSize({ width: 390, height: 844 });
+    await openPhonePreview();
     await page.locator('.phone-preview').getByRole('button', { name: 'View', exact: true }).click();
     await app.waitFor();
     await showSetup();
