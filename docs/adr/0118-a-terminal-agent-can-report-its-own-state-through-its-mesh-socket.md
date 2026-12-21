@@ -572,11 +572,11 @@ Not covered:
 
 The next resume still forks the held id for those.
 
-## Amendment E (Proposed): a taken-up run keeps its report token through the holder
+## Amendment E (Accepted): a taken-up run keeps its report token through the holder
 
-Status: Proposed (t-12359, 2026-12-21). The maintainer said yes to decision 19 option (b) on 2026-12-21: "on a verified take-up the
-report token passes holder → node in memory only, never at rest". This text waits for his acceptance and for an independent review
-before anything is built.
+Status: Accepted (t-12359). The maintainer said yes to decision 19 option (b) on 2026-12-21: "on a verified take-up the report token
+passes holder → node in memory only, never at rest", and accepted this text the same day ("Yes, accept"), the up-front limit below
+included. agent-249 reviewed it before.
 
 **What it means for running agents, plainly.** Only an agent started under a holder of the new version keeps its reports through
 a later update. A holder is replaced only when no agent runs (ADR-0079), so agents that run today keep today's behaviour until they

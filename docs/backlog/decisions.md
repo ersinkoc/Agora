@@ -353,6 +353,7 @@ and “Türkçe arayüz resmi dil olsun”.
   - 17 (a), t-6715: on macOS, stop jobs across the session and check process identity immediately before each signal.
   - 18 (a), t-6783: stop taking v1/v2 holder links on Unix in the next minor release and name a refused holder in doctor.
   - 19 (a), t-6784 (shipped): a taken-up terminal agent uses screen detection until its next launch. The reporting token stays in runtime memory.
+    Changed to (b) on 2026-12-21 (the maintainer, t-12359): ADR-0118 Amendment E, the token passes holder to node on a verified take-up, in memory only.
   - 20 (b), t-6737: retain the append-only history after token revocation. The t-575 follow-up is closed by the maintainer's 2026-12-13 decision.
   - 21 (a), t-6701 (shipped in `666a6f554`): Codex skips its startup update check and uses the machine's agent update controls.
   - 22 (b), t-6767: record archive-tree and binary downloads as the install paths in place of npm-global, package-manager and vendor scripts.
