@@ -692,3 +692,17 @@ span.machine-jobs__agent { cursor: default; }
 :root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) :is(.kit-group:not(.machine-jobs__fold), .fleet-home-group__title) { font-size: calc(var(--text-16) * 0.9375); font-weight: 650; color: var(--text); }
 :root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) .fleet-home-group__count { color: var(--text-muted); }
 :root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) { padding: var(--space-8); }
+
+/* Nightfall's request card (ADR-0024 Amendment D decision 3, slice N2e-2): a request is told apart by a warm tone, not a line. Home's
+   request and each request card of the window (the right sidebar's, the chat's pinned one) are the "needs you" hue at 7 % over a card,
+   on the base tokens whatever a theme's card colours say (ADR-0113's floor: they hold Deny and Allow), with no outline (the theme's
+   edge, none on a canvas), and the change sits in the darker inset. With more contrast asked for or colours forced (the app's own
+   condition, `app.css`), and in a window drawn flat (Classic, High contrast), the lines stay as they are. The phone draws its own (phone.css). */
+:root:not([data-layout='flat']) .shell :is(.needs-page__card, .approval-req.kit-callout) {
+  --kit-tint: color-mix(in oklab, var(--state-needs-you) 7%, var(--surface-0));
+  background: var(--kit-tint); box-shadow: var(--shadow);
+}
+:root:not([data-layout='flat']) .shell .needs-page__card .approval-diff__part { background: var(--inset); }
+@media not ((prefers-contrast: more) or (forced-colors: active)) {
+  :root:not([data-layout='flat']) .shell :is(.needs-page__card, .approval-req.kit-callout, .needs-page__card .approval-diff__part) { border-color: var(--edge); }
+}

@@ -1,0 +1,1 @@
+- A request is a warm card with no outline in the default themes, its change in a darker box, and Allow (like every main button) in the brand gradient. Classic and High contrast keep theirs.

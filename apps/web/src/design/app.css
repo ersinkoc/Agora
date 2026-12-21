@@ -1440,6 +1440,11 @@
   .kit-btn--sm { height: 1.75rem; padding-inline: 0.625rem; font-size: var(--text-caption); }
   .kit-btn--primary, .kit-btn--danger { @apply border-transparent; }
   .kit-btn--primary { background: var(--accent); color: var(--on-accent); }
+  /* ADR-0024 Amendment D decision 2: on a canvas the primary button carries the brand gradient, with the ink it guarantees (N1a-1:
+     white at 4.5:1 or more on both ends). A flat window keeps the accent. */
+  :root:not([data-layout='flat']) .kit-btn--primary { background: linear-gradient(135deg, var(--brand-from), var(--brand-to)); color: var(--on-brand); }
+  /* Forced colours force the fill and the ink but not an image: the gradient goes, so the system's button colours stand alone. */
+  @media (forced-colors: active) { :root:not([data-layout='flat']) .kit-btn--primary { background-image: none; } }
   .kit-btn--danger { background: var(--danger); color: var(--on-danger); }
   .kit-btn--primary:hover:not(:disabled):not([aria-disabled='true']), .kit-btn--danger:hover:not(:disabled):not([aria-disabled='true']) { border-color: transparent; filter: brightness(1.08); }
   .kit-btn--ghost, .kit-btn--danger-ghost { @apply border-transparent bg-transparent; }
