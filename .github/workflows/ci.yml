@@ -719,6 +719,10 @@ jobs:
         run: node scripts/e2e-layout.mjs
         timeout-minutes: 10
         if: ${{ !cancelled() }}
+      - name: 'Tool panes, starting a terminal beside them and restoring the layout after reload'
+        run: node scripts/e2e-panes.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
       - name: 't-3451: a lease an agent holds on a shared project survives (a) a hub restart and (b) a restart of the …'
         run: node scripts/e2e-lease-restart.mjs
         timeout-minutes: 10

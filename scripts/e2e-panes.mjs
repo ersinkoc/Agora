@@ -72,6 +72,7 @@ try {
   await page.waitForTimeout(500);
 
   // A terminal started from the palette is a pane of the window, not a new page.
+  const windowUrl = page.url();
   await palette('Start a new terminal');
   const dialog = page.getByRole('dialog');
   await dialog.waitFor();
@@ -83,10 +84,10 @@ try {
   await dialog.getByRole('button', { name: 'Start', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[role=dialog]'), null, { timeout: 90000 });
   await page.locator('[data-pane] .xterm').first().waitFor({ timeout: 30000 });
-  check(page.url().endsWith('#/'), 'the window stayed (no full-page terminal)');
   // A terminal pane's header names its agent, not the word "Terminal": count the terminals in panes (the first shell's and this one).
   await page.waitForFunction(() => document.querySelectorAll('[data-pane] .xterm').length >= 2, null, { timeout: 30000 }).catch(() => {});
   check(await page.locator('[data-pane] .xterm').count() >= 2, 'the new terminal is a pane');
+  check(page.url() === windowUrl, 'the window stayed (no full-page terminal)');
   if (shotDir) { mkdirSync(shotDir, { recursive: true }); await page.screenshot({ path: join(shotDir, 'panes-real.png') }); }
 
   // Remembered on this device.
