@@ -73,4 +73,10 @@ sh "$(dirname "$0")/check-case.sh" || fail=1
 # Every scripts/e2e-*.mjs is run by a CI step or named, with why, in scripts/e2e-outside-ci.txt (t-12169: three board scripts went red
 # unseen while nothing ran them, t-12166).
 sh "$(dirname "$0")/check-e2e-listed.sh" || fail=1
+# Every shell script keeps its executable bit in git (100755): a commit made from a temporary index that wrote each file as 100644
+# dropped it from check-docs.sh and local-ci.sh (0cc9f1cc6) and from install.sh and test-install.sh (c44429b89), and `./install.sh`
+# from a checkout then says "permission denied". Read from the index, so a commit's own index is checked before it is made.
+git ls-files -s -- install.sh 'scripts/*.sh' | while read -r mode _ _ path; do
+  [ "$mode" = 100755 ] || echo "$path: mode $mode in git, not 100755 (git update-index --chmod=+x $path)"
+done | grep . && fail=1
 exit $fail
