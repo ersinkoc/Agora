@@ -378,10 +378,14 @@ fn send_frame(
     if stream.write_all(format!("{frame}\n").as_bytes()).is_err() {
         return None;
     }
-    reader
+    // macOS refuses the timeout on a socket its peer already closed (see `closes_within`).
+    if reader
         .get_ref()
         .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
+        .is_err()
+    {
+        return None;
+    }
     let mut line = String::new();
     match reader.read_line(&mut line) {
         Ok(0) | Err(_) => None,
@@ -396,15 +400,28 @@ fn send_frame(
     }
 }
 
-/// How long until the connection closes (the reader sees its end), at most `limit`; `None`: still open.
+/// How long until the connection closes (the reader sees its end), at most `limit`; `None`: still open. Only a timeout or an
+/// interrupted read means open; every other error is the end as each OS says it (CI 50873374283): a closed Windows pipe reads as
+/// `BrokenPipe`, and macOS refuses `set_read_timeout` (EINVAL) on a socket its peer has already closed.
 fn closes_within(reader: &mut BufReader<LocalStream>, limit: Duration) -> Option<Duration> {
     let start = Instant::now();
-    reader.get_ref().set_read_timeout(Some(limit)).unwrap();
+    if reader.get_ref().set_read_timeout(Some(limit)).is_err() {
+        return Some(start.elapsed());
+    }
     let mut rest = Vec::new();
     match reader.read_to_end(&mut rest) {
         Ok(_) => Some(start.elapsed()),
-        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => Some(start.elapsed()),
-        Err(_) => None,
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::Interrupted
+            ) =>
+        {
+            None
+        }
+        Err(_) => Some(start.elapsed()),
     }
 }
 
