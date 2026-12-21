@@ -17,6 +17,8 @@ import { BUILT_IN, type Scheme, hasScheme, schemesOf } from './tokens';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const STARTER = starterThemes();
+// The card looks the starters suggest (t-11470 step 5, build step 3).
+const CARDS: Record<string, unknown> = { aurora: { frame: 'aura', fill: 'tinted', logo: 'small' }, lagoon: { fill: 'agent-colour', logo: 'small' } };
 
 // Paths from apps/web, where the tests run (jsdom has no file URL for this module).
 const FOLDER = 'src/themes/starter';
@@ -41,17 +43,40 @@ describe('the starter theme files', () => {
     expect(BUILT_IN.length + STARTER.length).toBeGreaterThanOrEqual(30);
   });
 
-  it('are format 2, name their palette, set only colours (Classic also its corners and flat layout), and read back the same when exported', () => {
+  it('are format 2, name their palette, set only colours (Classic also its corners and flat layout, Aurora and Lagoon a card look), and read back the same when exported', () => {
     for (const f of STARTER_FILES) {
       const value = JSON.parse(f.text) as Record<string, unknown>;
       expect(value['agora-theme'], f.id).toBe(2);
-      const allowed = ['agora-theme', 'name', 'dark', 'light', ...(f.id === 'classic' ? ['shape', 'chrome'] : [])];
+      const allowed = ['agora-theme', 'name', 'dark', 'light', ...(f.id === 'classic' ? ['shape', 'chrome'] : []), ...(CARDS[f.id] ? ['card'] : [])];
       expect(Object.keys(value).filter((k) => !allowed.includes(k)), f.id).toEqual([]);
       expect(String(value.name).startsWith(f.source.project), f.id).toBe(true);
       const theme = STARTER.find((s) => s.id === `starter-${f.id}`)!;
       const again = readTheme(writeTheme(theme, theme.name));
       expect(again.ok && again.theme.looks, f.id).toEqual(theme.looks);
     }
+  });
+
+  // t-11470 step 5, build step 3 (ADR-0113 amendment of 2026-12-20): two of the project's own palettes suggest a card look, one in each
+  // scheme, so "Follow the theme" has something to follow; the third-party palettes stay colours only. The words are held here.
+  it('Aurora and Lagoon suggest a card look, read as written and kept on export; no other starter has one', () => {
+    for (const s of STARTER) expect(s.card, s.id).toEqual(CARDS[s.id.replace(/^starter-/, '')]);
+    for (const id of Object.keys(CARDS)) {
+      const s = STARTER.find((x) => x.id === `starter-${id}`)!;
+      expect(schemesOf(s), id).toEqual([id === 'aurora' ? 'dark' : 'light']);
+      const again = readTheme(writeTheme(s, s.name));
+      expect(again.ok && again.theme.card, id).toEqual(CARDS[id]);
+    }
+  });
+
+  it('keeps one card block object for the chosen starter, so the cards that follow it are drawn once', () => {
+    const store = createThemeStore({ kv: memory({ 'agora.theme': 'dark' }) });
+    store.choose('starter-aurora');
+    const card = store.active().card;
+    expect(card).toEqual(CARDS.aurora);
+    expect(store.active().card).toBe(card);
+    store.systemChanged();
+    store.reload();
+    expect(store.active().card).toBe(card);
   });
 
   // ADR-0113's amendment of 2026-12-20: Classic keeps the window as it was before Nightfall, in one click. Its values are frozen here,

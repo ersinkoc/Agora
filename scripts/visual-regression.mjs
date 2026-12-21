@@ -68,6 +68,15 @@ const pages = [
       'agora.plugins.grants.v1': JSON.stringify({ 'sample-agents': { version: '0.1.0', seen: ['agents.read', 'theme.read'], granted: ['agents.read', 'theme.read'] } }),
       'agora.workspace.v1': JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'split', direction: 'row', ratios: [0.6, 0.4], children: [{ type: 'pane', id: 'p1', panel: 'plugin.sample-agents.list' }, { type: 'pane', id: 'p2', panel: 'usage' }] } }, focus: 'p1', touched: true }),
     } },
+  // "Follow the theme" (t-11470 step 5, ADR-0113 amendment of 2026-12-20): the Agents list's cards in the look the starter theme of each
+  // scheme suggests, Aurora (dark) and Lagoon (light). A desktop only: the phone's Agents list has no address in the built demo (`#/demo`
+  // is its Home), so e2e-card-editor checks it at 390 px on the development server.
+  { name: 'cards-theme', hash: '#/demo', ready: '[data-agent-row][data-frame]', quiet: true, only: 'desktop',
+    storage: {
+      'agora.shell.place': 'agents',
+      'agora.theme.choice.v1': JSON.stringify({ dark: 'starter-aurora', light: 'starter-lagoon' }),
+      'fleet.cardThemes.v1': JSON.stringify({ custom: [], selected: 'theme' }),
+    } },
   // Theme packs (ADR-0113 decision 5, docs/ux/themes.md "Theme packs"): the theme editor's three dialogs, opened by `act` (a desktop only:
   // the editor is a pane). One of the person's themes, a saved layout and a key of their own, so each part has something to list.
   ...packPages(),

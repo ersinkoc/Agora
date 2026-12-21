@@ -411,6 +411,61 @@ try {
     await phone.close();
     console.log(`ok  ${scheme} phone gallery and selection`);
   }
+
+  // t-11470 step 5 (ADR-0113 amendment of 2026-12-20): "Follow the theme". The starters Aurora (dark) and Lagoon (light) suggest a card
+  // look; a theme with none (the built-in Dark) keeps Classic's rows. The choice is applied, kept across a reload, drawn from the first
+  // frame, and a design set for an agent still wins over it.
+  for (const [scheme, starter, frame, fill] of [['dark', 'aurora', 'aura', 'tinted'], ['light', 'lagoon', 'plain', 'agent-colour']]) {
+    const follow = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en', colorScheme: scheme });
+    await chooseFrame(follow, 'shell');
+    const page = await follow.newPage();
+    await page.goto(url);
+    await open(page);
+    await page.locator('[data-design-theme]').click();
+    // The built-in theme suggests none: the editor says so, and applying it keeps Classic's rows.
+    assert.equal(await page.locator('[data-theme-design] [data-frame]').count(), 0);
+    assert.equal(await page.locator('[data-design-theme]').evaluate(el => el.closest('.card-choice').querySelector('[data-design-pin]')), null);
+    await apply(page);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('fleet.cardThemes.v1')).selected), 'theme');
+    assert.equal(await page.locator('[data-agent-row][data-frame]').count(), 0);
+    // The starter is chosen for this scheme: from its first frame after a reload every row draws its look.
+    await page.evaluate(([s, id]) => localStorage.setItem('agora.theme.choice.v1', JSON.stringify({ [s]: `starter-${id}` })), [scheme, starter]);
+    await page.addInitScript(() => new MutationObserver((_, o) => {
+      const r = document.querySelector('[data-agent-row]');
+      if (r) { window.firstRow = r.dataset.frame ?? 'classic'; o.disconnect(); }
+    }).observe(document, { subtree: true, childList: true }));
+    await page.reload();
+    await page.locator('[data-agent-row]').first().waitFor();
+    assert.equal(await page.evaluate(() => window.firstRow), frame);
+    const looks = await page.locator('[data-agent-row]').evaluateAll(rows => rows.map(r => `${r.dataset.frame}/${r.dataset.fill}/${r.dataset.logo}`));
+    assert.ok(looks.length > 2 && looks.every(l => l === `${frame}/${fill}/small`), looks.join());
+    await open(page);
+    await page.locator('[data-design-theme]').click();
+    assert.equal(await page.locator('[data-theme-design] [data-frame]').getAttribute('data-frame'), frame);
+    if (shots) await page.screenshot({ path: join(shots, `cards-follow-${starter}.png`) });
+    await page.keyboard.press('Escape');
+    // A design set for one agent comes first.
+    const first = page.locator('[data-agent-row]').first();
+    const id = await first.getAttribute('data-agent-row');
+    await page.evaluate(([agent]) => {
+      const prefs = JSON.parse(localStorage.getItem('fleet.cardThemes.v1'));
+      localStorage.setItem('fleet.cardThemes.v1', JSON.stringify({ ...prefs, targets: { [`agent/${agent}`]: 'git' } }));
+    }, [id]);
+    await page.reload();
+    await page.locator(`[data-agent-row="${id}"]`).waitFor();
+    assert.notEqual(await page.locator(`[data-agent-row="${id}"]`).getAttribute('data-frame'), frame);
+    assert.equal(await page.locator(`[data-agent-row]:not([data-agent-row="${id}"])`).first().getAttribute('data-frame'), frame);
+    // The phone's Agents list at 390 px follows it too, and every card keeps to its row.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(url.replace('#/demo', '#/agents'));
+    await page.locator('.phone-agents [data-agent-row]').first().waitFor();
+    const phoneLooks = await page.locator('.phone-agents [data-agent-row]').evaluateAll(rows => rows.map(r => r.dataset.frame));
+    assert.ok(phoneLooks.filter(f => f === frame).length >= phoneLooks.length - 1, phoneLooks.join());
+    assert.ok(await page.locator('.phone-agents [data-agent-row]').evaluateAll(rows => rows.every(r => r.scrollWidth <= r.clientWidth + 1)));
+    if (shots) await page.screenshot({ path: join(shots, `cards-follow-${starter}-phone.png`) });
+    await follow.close();
+    console.log(`ok  ${scheme} follow the theme: ${starter}, first frame, reload, an agent's design first`);
+  }
 } finally {
   await browser.close();
   await server.close();

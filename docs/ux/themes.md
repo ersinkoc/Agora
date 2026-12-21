@@ -204,7 +204,8 @@ ADR-0113 amendment of 2026-12-20 (t-11470 step 5). A theme may suggest how agent
 never what a card shows: a card's lines and featured field are no keys here, so a file that names one is refused, as is a word off a
 list. The window applies it only when a person picks "Follow the theme" in Agent card designs (not the default); a design set per
 agent, project, machine or state still wins. A followed theme's cards show each agent's name, number and role, and its model, effort
-and context, in the shape the block suggests; a theme without a block draws Classic's row. No built-in theme has one.
+and context, in the shape the block suggests; a theme without a block draws Classic's row. No built-in theme has one; two starter themes do, one in each scheme: Aurora (dark: the `aura`
+frame on a `tinted` fill, with the small logo) and Lagoon (light: each agent's colour as the fill, with the small logo).
 
 | Key | Values | What it suggests |
 | --- | --- | --- |
@@ -358,7 +359,7 @@ out; a theme saved in the window keeps its own, since it is stored with every co
 The six built-in themes and 25 starter themes bring the collection to 31 themes. The starter themes include 20 project-original
 palettes and five well-known palettes (roadmap M5.2).
 Each starter theme is an ordinary format-2 file in `apps/web/src/themes/starter/` (no other field, no
-`inherits`; Classic alone also sets its corners in `shape` and `layout: flat`, `glow: none` in `chrome`), read by the same function as an imported file (`themes/starter.ts`), so the floor and every readability rule hold as
+`inherits`; Classic alone also sets its corners in `shape` and `layout: flat`, `glow: none` in `chrome`, and Aurora and Lagoon a `card` look), read by the same function as an imported file (`themes/starter.ts`), so the floor and every readability rule hold as
 for any theme; a test asks each file for **no problem and no warning** in the web window's reader and in the terminal client's. They
 are listed in the picker under **Starter themes** and in the command palette (**Theme: ⟨name⟩**), read-only like a built-in theme
 (**Customize** makes a copy), and named after their palette. The editor says where the colours come from and under which licence.

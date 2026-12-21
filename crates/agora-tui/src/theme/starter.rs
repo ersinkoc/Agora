@@ -237,6 +237,19 @@ mod tests {
         assert_eq!(starters().len(), FILES.len());
     }
 
+    /// t-11470 step 5, build step 3: Aurora and Lagoon suggest a card look, which this client lists as not used (its cards are its own);
+    /// no other starter has one.
+    #[test]
+    fn only_aurora_and_lagoon_name_a_card_look_not_used_here() {
+        for f in &FILES {
+            let Read::Ok { theme, .. } = f.read() else {
+                panic!("{}", f.id)
+            };
+            let card = theme.unused().contains(&super::super::Unused::Card);
+            assert_eq!(card, matches!(f.id, "aurora" | "lagoon"), "{}", f.id);
+        }
+    }
+
     /// The list is the web's: the same ids, projects and licences, in the same order, and every file in the folder is one of them.
     #[test]
     fn the_starter_files_are_the_webs() {

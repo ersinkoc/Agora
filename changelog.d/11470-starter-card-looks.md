@@ -1,0 +1,1 @@
+- Themes: the starter themes Aurora (dark) and Lagoon (light) suggest a look for agent cards, which your cards take when you pick "Follow the theme" in Agent card designs; the terminal client lists it as not used (t-11470).

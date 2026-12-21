@@ -17,5 +17,6 @@
       "state-idle": "#94a3a0",
       "state-unknown": "#8ba09b"
     }
-  }
+  },
+  "card": { "frame": "aura", "fill": "tinted", "logo": "small" }
 }

@@ -373,6 +373,15 @@ settled in the build:
 A window from before step 2 reads the selection `theme` as unknown and draws Classic; if it saves card designs it writes Classic back,
 so a person with an older window open beside a new one can lose the choice (and picks it again).
 
+Step 3, a theme to follow: no starter of the project's own has both schemes (Classic, which has, holds the window from before
+Nightfall), so two do, one in each: Aurora (dark) `{ frame: aura, fill: tinted, logo: small }` and Lagoon (light) `{ fill:
+agent-colour, logo: small }`. The small logo keeps the avatar Classic's row has; Lagoon parts its cards by colour alone, no outline
+(ADR-0024 Amendment D decision 3). The third-party palettes stay colours only. The Docker visual's `cards-theme` page chooses both,
+one per scheme, at the runner's desktop width (1280; the phone's Agents list has no address in the built demo); `e2e-card-editor`
+follows them, from the first frame and across a reload, with an agent's design first, and in the phone's list at 390 px. The terminal
+client lists the two blocks as not used. A copy or export of either now carries its `card` block, so a window or terminal client from before step 1
+refuses that file as having an unknown key, as decision 1 says for any newer word.
+
 ## Amendment: Nightfall's ground, brand and canvas are theme values (Accepted 2026-12-20, t-12053)
 
 Status: Accepted with [ADR-0024 Amendment D](0024-simplicity-and-visual-quality.md#amendment-d-2026-12-20-t-12053-nightfall-a-modern-window-told-apart-by-colour-instead-of-lines)
