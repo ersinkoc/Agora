@@ -60,6 +60,7 @@ pub fn ftl_ids(src: &str) -> BTreeSet<String> {
 pub fn ftl_junk(src: &str) -> Vec<usize> {
     let mut junk = Vec::new();
     let mut depth = 0_u32;
+    let mut in_select: Vec<bool> = Vec::new();
     let mut entry: Option<usize> = None;
     for (index, raw) in src.lines().enumerate() {
         let number = index + 1;
@@ -78,6 +79,7 @@ pub fn ftl_junk(src: &str) -> Vec<usize> {
                 junk.extend(entry);
             }
             depth = 0;
+            in_select.clear();
             entry = starts_entry.then_some(number);
             if !starts_entry {
                 continue;
@@ -99,20 +101,30 @@ pub fn ftl_junk(src: &str) -> Vec<usize> {
             line
         };
         let mut in_string = false;
-        let mut chars = body.chars();
+        let mut chars = body.chars().peekable();
         while let Some(c) = chars.next() {
             match c {
                 '\\' if in_string => {
                     chars.next();
                 }
-                '"' if depth > 0 => in_string = !in_string,
-                '{' if !in_string => depth += 1,
+                '-' if !in_string && depth > 0 && chars.peek() == Some(&'>') => {
+                    chars.next();
+                    // Entering a select expression's variant prose; quotes here are literal text.
+                    in_select.pop();
+                    in_select.push(true);
+                }
+                '"' if depth > 0 && in_select.last() == Some(&false) => in_string = !in_string,
+                '{' if !in_string => {
+                    depth += 1;
+                    in_select.push(false);
+                }
                 '}' if !in_string => {
                     if depth == 0 {
                         junk.push(number);
                         break;
                     }
                     depth -= 1;
+                    in_select.pop();
                 }
                 _ => {}
             }
@@ -563,6 +575,20 @@ mod tests {
     fn a_select_closed_at_column_zero_and_braces_in_strings_are_not_junk() {
         let src = "\u{feff}# c\n\nn = { $c ->\n    [one] a\n   *[other] z\n}\nm =\n    { $c ->\n[one] x\n*[other] y\n    }\n    .title = t\nq = { \"{\" } and { \"}\" } \"quoted\"\n-brand = B\n";
         assert_eq!(ftl_junk(src), Vec::<usize>::new());
+    }
+
+    /// t-12214: a quote in a select expression's variant text is prose, not a string literal: the select's `}` after it, on the same
+    /// line, still closes it. Counted as a string's start, it left the placeable open and the message was reported as junk.
+    #[test]
+    fn a_quote_in_a_variants_text_is_not_a_string() {
+        let src =
+            "n = { $c ->\n    [one] 1\" wide\n   *[other] { $c }\" wide }\nm = ok \"{ \"}\" }\"\n";
+        assert_eq!(ftl_junk(src), Vec::<usize>::new());
+        // Control: a select still left open is junk.
+        assert_eq!(
+            ftl_junk("n = { $c ->\n   *[other] 5\" wide\nm = ok\n"),
+            vec![1]
+        );
     }
 
     #[test]
