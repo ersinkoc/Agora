@@ -534,6 +534,20 @@ pub(crate) fn agent_folder(
     private_folder(&jobs, agent)
 }
 
+/// t-11636 slice 5b: [`agent_folder`] as it is now, made by nothing: `NotFound` when it (or the jobs folder) is not there. For a look at
+/// what a launch grants ([`crate::supervisor`]'s `ProfileMode::Look`), which writes nothing.
+pub(crate) fn existing_agent_folder(
+    data: &Path,
+    agent: &str,
+) -> std::io::Result<agora_platform::ConfinedDir> {
+    if !agent_name_ok(agent) {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    agora_platform::ConfinedDir::open_root(data)?
+        .subdir("jobs".as_ref(), false)?
+        .subdir(agent.as_ref(), false)
+}
+
 /// ADR-0197: `<data>/jobs/env`, where each run's job recipe is kept across a node restart ([`super::env::keep`]), made by the node and
 /// kept to its owner as the jobs' own folders are.
 pub(crate) fn kept_folder(data: &Path) -> std::io::Result<PathBuf> {

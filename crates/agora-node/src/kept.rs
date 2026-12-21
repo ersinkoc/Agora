@@ -39,18 +39,34 @@ impl KeptJobName {
 /// never dropped to make room, since a dropped entry is a grant nobody takes back while the holder runs.
 pub const KEPT_ENDS_MAX: usize = 64;
 
-/// A kept agent's confinement and hook settings grant, waiting for its job to be over. Its grants are taken back once the job is proven
-/// over by its name; while a process is left in it, it is asked again on the next supervision tick. One whose state cannot be told is
-/// let go: its grants stay for the sweep at the holder's end, the ledger naming the holder as their owner.
-pub struct KeptEnd {
-    pub confinement: agora_platform::KeptConfinement,
-    pub grant: Option<agora_platform::KeptGrant>,
-    pub job: KeptJobName,
+/// A kept agent's grants, waiting for its job to be over. Its grants are taken back once the job is proven over by its name; while a
+/// process is left in it, it is asked again on the next supervision tick. One whose state cannot be told is let go: its grants stay for
+/// the sweep at the holder's end, the ledger naming the holder as their owner.
+pub enum KeptEnd {
+    /// t-11636 slice 4b: one this node started kept: its confinement and hook settings grant.
+    /// Its parts boxed: far larger than the other kind (clippy's `large_enum_variant`).
+    Started {
+        confinement: Box<agora_platform::KeptConfinement>,
+        grant: Option<Box<agora_platform::KeptGrant>>,
+        job: KeptJobName,
+    },
+    /// t-11636 slice 5b (ADR-0160 Amendment C decision 4): one an earlier node started that this node took up after its check
+    /// ([`agora_platform::kept_take_up_check`]): the ACL ledgers that check found for it, owned by `holder` (pid and start time), which
+    /// stays their owner (the ADR's build note: the node takes over the duty to take them back, not the `#owner` line). Its hook
+    /// settings grant is not among them: the sweep at the holder's end takes it back (follow-ups).
+    TakenUp {
+        ledgers: Vec<std::path::PathBuf>,
+        holder: (u32, u64),
+        job: KeptJobName,
+    },
 }
 
 impl std::fmt::Debug for KeptEnd {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("KeptEnd")
+        f.write_str(match self {
+            Self::Started { .. } => "KeptEnd::Started",
+            Self::TakenUp { .. } => "KeptEnd::TakenUp",
+        })
     }
 }
 
@@ -77,22 +93,77 @@ impl Settle for KeptEnd {
 }
 
 impl KeptEnd {
-    /// The hook settings grant first (its record names the job too), then the confinement. Dropping `self` after `Done` takes the
-    /// grants back and removes the ledger. After `LeftToSweep`, one that was kept (the agent ran) takes nothing back: its grants wait for
-    /// the sweep at the holder's end, the ledger naming the holder. One parked before `Keep` (refused, or past its deadline) was never
-    /// kept, so dropping it takes its grants back at once: the safe side, as for a start of the node's own that failed.
+    /// The kept job's name.
+    pub fn job(&self) -> &KeptJobName {
+        match self {
+            Self::Started { job, .. } | Self::TakenUp { job, .. } => job,
+        }
+    }
+
+    /// `Started`: the hook settings grant first (its record names the job too), then the confinement. Dropping `self` after `Done`
+    /// takes the grants back and removes the ledger. After `LeftToSweep`, one that was kept (the agent ran) takes nothing back: its
+    /// grants wait for the sweep at the holder's end, the ledger naming the holder. One parked before `Keep` (refused, or past its
+    /// deadline) was never kept, so dropping it takes its grants back at once: the safe side, as for a start of the node's own that
+    /// failed. `TakenUp`: [`settle_taken_up`]; dropping one takes nothing back.
     pub fn settle(&mut self) -> Settled {
-        if let Some(grant) = &self.grant {
-            match grant.take_back() {
-                Ok(()) => self.grant = None,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Settled::Again,
-                Err(e) => return Settled::LeftToSweep(e.kind()),
+        match self {
+            Self::Started {
+                confinement,
+                grant,
+                job,
+            } => {
+                if let Some(g) = grant {
+                    match g.take_back() {
+                        Ok(()) => *grant = None,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Settled::Again,
+                        Err(e) => return Settled::LeftToSweep(e.kind()),
+                    }
+                }
+                match confinement.end(job.as_str()) {
+                    Ok(()) => Settled::Done,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => Settled::Again,
+                    Err(e) => Settled::LeftToSweep(e.kind()),
+                }
+            }
+            Self::TakenUp {
+                ledgers,
+                holder,
+                job,
+            } => {
+                let holder = *holder;
+                settle_taken_up(
+                    agora_platform::kept_job_ended(job.as_str()),
+                    ledgers,
+                    |path| agora_platform::take_back_kept_ledger(path, holder),
+                )
             }
         }
-        match self.confinement.end(self.job.as_str()) {
-            Ok(()) => Settled::Done,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Settled::Again,
-            Err(e) => Settled::LeftToSweep(e.kind()),
+    }
+}
+
+/// t-11636 slice 5b: a taken-up kept agent's step. Only a job proven over (`ended` is `Ok(true)`: agent-249's M2 of the slice 5 plan)
+/// lets its ledgers be taken back, each through `take_back` (which leaves one another owner holds now, or that is gone: its `Ok(true)`
+/// and `Ok(false)` are not told apart on purpose, since either way nothing of it is left for this node to take back); a process left in
+/// it is `Again`; any other answer takes nothing back and leaves them to the sweep at the holder's end. A ledger that cannot be taken
+/// back stops the step there: it and those after it are left to that sweep.
+pub(crate) fn settle_taken_up(
+    ended: io::Result<bool>,
+    ledgers: &mut Vec<std::path::PathBuf>,
+    mut take_back: impl FnMut(&std::path::Path) -> io::Result<bool>,
+) -> Settled {
+    match ended {
+        Ok(false) => Settled::Again,
+        Err(e) => Settled::LeftToSweep(e.kind()),
+        Ok(true) => {
+            while let Some(path) = ledgers.first() {
+                match take_back(path) {
+                    Ok(_) => {
+                        ledgers.remove(0);
+                    }
+                    Err(e) => return Settled::LeftToSweep(e.kind()),
+                }
+            }
+            Settled::Done
         }
     }
 }
@@ -171,7 +242,7 @@ impl std::fmt::Debug for KeptAgent {
 impl KeptAgent {
     pub fn new(end: KeptEnd, hub: Weak<HolderHub>) -> Self {
         Self {
-            job: end.job.clone(),
+            job: end.job().clone(),
             end: Mutex::new(Some(end)),
             hub,
         }
@@ -227,6 +298,53 @@ mod tests {
                 self.answers[0]
             }
         }
+    }
+
+    /// t-11636 slice 5b (agent-249's M2 of the slice 5 plan): a taken-up agent's ledgers are taken back only once its job is proven
+    /// over; an answer that is neither (an error) takes nothing back, and one that fails stops the step with the rest left.
+    #[test]
+    fn a_taken_up_agents_ledgers_are_taken_back_only_once_its_job_is_proven_over() {
+        let paths = || vec![std::path::PathBuf::from("a"), std::path::PathBuf::from("b")];
+        let taken = std::cell::RefCell::new(Vec::new());
+        let mut ledgers = paths();
+        let back = |p: &std::path::Path| {
+            taken.borrow_mut().push(p.to_path_buf());
+            Ok(true)
+        };
+        assert_eq!(
+            settle_taken_up(
+                Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+                &mut ledgers,
+                &back
+            ),
+            Settled::LeftToSweep(io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(
+            settle_taken_up(Ok(false), &mut ledgers, &back),
+            Settled::Again
+        );
+        assert!(
+            taken.borrow().is_empty(),
+            "nothing taken back before the job is over"
+        );
+        assert_eq!(ledgers, paths());
+        assert_eq!(
+            settle_taken_up(Ok(true), &mut ledgers, &back),
+            Settled::Done
+        );
+        assert_eq!(*taken.borrow(), paths());
+        assert!(ledgers.is_empty());
+        // One that fails stops there: it and the rest are left.
+        let mut ledgers = paths();
+        let mut calls = 0;
+        let got = settle_taken_up(Ok(true), &mut ledgers, |_| {
+            calls += 1;
+            Err(io::Error::from(io::ErrorKind::Other))
+        });
+        assert_eq!(
+            (got, calls, ledgers),
+            (Settled::LeftToSweep(io::ErrorKind::Other), 1, paths())
+        );
     }
 
     /// agent-249's M2: the list is bounded (a full one refuses new kept starts, it never drops one); an entry leaves it once its job

@@ -225,6 +225,16 @@ pub fn kept_ledgers_owned_by(_holder: (u32, u64)) -> Vec<(String, std::path::Pat
     Vec::new()
 }
 
+/// t-11636 slice 5b: a kept agent's SID (Windows only): none is read here.
+pub fn kept_agent_sid(_pid: u32, _holder: u32, _profile: &crate::Sandbox) -> Option<String> {
+    None
+}
+
+/// t-11636 slice 5b: whether a kept job is over (Windows only): it cannot be told here, so nothing is taken back by it.
+pub fn kept_job_ended(_job: &str) -> io::Result<bool> {
+    Err(unsupported())
+}
+
 /// Whether this node may ask its holder for a kept confined start: never here ([`crate::HOLDER_KEEPS_START`] is false).
 pub fn holder_keeps_start() -> bool {
     crate::HOLDER_KEEPS_START

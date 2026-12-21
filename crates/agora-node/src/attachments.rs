@@ -140,6 +140,16 @@ pub(crate) fn folder(data: &Path, agent: &str) -> Result<ConfinedDir, Error> {
     private_folder(&root(data)?, agent)
 }
 
+/// t-11636 slice 5b: [`folder`] as it is now, made by nothing (`NotFound` when it is not there), for a look at what a launch grants.
+pub(crate) fn existing_folder(data: &Path, agent: &str) -> Result<ConfinedDir, Error> {
+    if !agent_folder(agent) {
+        return Err(Error::Invalid);
+    }
+    Ok(ConfinedDir::open_root(data)?
+        .subdir("attachments".as_ref(), false)?
+        .subdir(agent.as_ref(), false)?)
+}
+
 pub(crate) struct Store {
     data: PathBuf,
     slots: Mutex<HashMap<String, Arc<Slot>>>,

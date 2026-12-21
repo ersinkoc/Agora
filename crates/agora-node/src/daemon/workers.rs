@@ -1732,23 +1732,90 @@ pub(super) fn ledger_state(word: &str) -> Option<agora_core::AgentState> {
 /// strict side: a policy that wants confined agents treats it as one that is not). The agent runs on either way. The Git file of
 /// its launch is taken over when it is the node's own and the process is the one the ledger recorded
 /// ([`crate::gitconfig::LaunchFile::take_over`]), so it goes when the agent ends; otherwise it is left where it is.
+///
+/// t-11636 slice 5b (ADR-0160 Amendment C decisions 4 and 5): a kept agent (`confined_by` [`agora_platform::CONFINED_BY_TOKEN`],
+/// Windows) whose SID was read before its take-up (`kept_sid`) keeps a confined level when [`kept_take_up`] passes; its terminal then
+/// holds its ledgers, taken back once its job is over (`KeptEnd::TakenUp`). Its endpoint admits that SID either way.
 fn take_up_confinement(
     sup: &mut Supervisor,
     ledger: &crate::ledger::Ledger,
     cfg: &NodeConfig,
     entry: &crate::ledger::Entry,
     pid: u32,
-    holder: u32,
+    holder: (u32, u64),
+    kept_sid: Option<&str>,
 ) -> bool {
     let id = AgentId::new(entry.agent_id.clone());
     let file = taken_launch_file(cfg, entry, pid);
-    if confined_take_up(entry, pid, holder) {
+    if confined_take_up(entry, pid, holder.0) {
         sup.take_up_confinement(&id, Some(entry.namespaced), file);
         return true;
     }
     sup.take_up_confinement(&id, None, file);
+    if let Some(sid) = kept_sid {
+        let recorded = (!entry.git_config.is_empty()).then(|| Path::new(&entry.git_config));
+        let ledgers = kept_take_up(
+            sid,
+            || recorded_process(entry, pid),
+            || {
+                let profile = sup
+                    .kept_take_up_profile(&id, recorded)
+                    .ok_or(agora_platform::KeptTakeUpRefusal::Wider)?;
+                agora_platform::kept_take_up_check(pid, holder, entry.kept_job.as_str(), &profile)
+            },
+        );
+        if let Some(ledgers) = ledgers {
+            let end = crate::kept::KeptEnd::TakenUp {
+                ledgers,
+                holder,
+                job: entry.kept_job.clone(),
+            };
+            if sup.take_up_kept(&id, end) {
+                return true;
+            }
+        }
+    }
     counted_unconfined(ledger, entry);
     false
+}
+
+/// t-11636 slice 5b: whether the kept take-up's arm runs: kept starts are on ([`crate::supervisor::kept_start_on`]) and this system's
+/// holder keeps them ([`agora_platform::holder_keeps_start`]). Off, no token is read and a kept agent is taken up as before.
+fn kept_arm_on() -> bool {
+    crate::supervisor::kept_start_on() && agora_platform::holder_keeps_start()
+}
+
+/// t-11636 slice 5b (agent-249's condition 1 of the 5b design): the SID a kept agent's endpoint is made again for, read by `read` only
+/// when the arm is on (`on`), `entry` records a kept start (its word, a level other than `off`, a job's name) and `recorded` says the
+/// holder's process is the one the ledger recorded; else `None` and no token is read (a fresh identity, as before).
+fn kept_sid_to_read(
+    on: bool,
+    entry: &crate::ledger::Entry,
+    recorded: impl FnOnce() -> bool,
+    read: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let kept = entry.confined_by == agora_platform::CONFINED_BY_TOKEN
+        && entry.confinement.as_deref().is_some_and(|l| l != "off")
+        && !entry.kept_job.is_empty();
+    if !(on && kept && recorded()) {
+        return None;
+    }
+    read()
+}
+
+/// t-11636 slice 5b (decision 5): a kept agent's check after its take-up: `check` (the platform's, on the profile the node gives it now)
+/// passes for the SID read before (`sid`), and `recorded` still holds after it, so both reads were of the very process the ledger
+/// recorded. Its ledgers, or `None`: it counts as unconfined, and its endpoint stays the one made for `sid`.
+fn kept_take_up(
+    sid: &str,
+    recorded: impl Fn() -> bool,
+    check: impl FnOnce() -> Result<agora_platform::KeptTakeUp, agora_platform::KeptTakeUpRefusal>,
+) -> Option<Vec<PathBuf>> {
+    if !recorded() {
+        return None;
+    }
+    let got = check().ok()?;
+    (got.sid == sid && recorded()).then_some(got.ledgers)
 }
 
 /// t-6584 step 5: whether the run the holder reports as `pid` is the very process the ledger recorded for `entry` (pid, start time,
@@ -1952,9 +2019,28 @@ pub(super) fn take_up_held(
             fork_of: entry.fork_of().map(str::to_string),
         };
         let held_pid = h.info.info.pid;
+        // t-11636 slice 5b (agent-249's condition 1): a kept agent's SID, read from its token before the take-up, so its endpoint is
+        // made again for the SID its token holds. Only for the very process its ledger recorded, and only while kept starts are on.
+        let kept_sid = kept_sid_to_read(
+            kept_arm_on(),
+            &entry,
+            || recorded_process(&entry, held_pid),
+            || {
+                sup.kept_agent_sid(&restore, |p| {
+                    agora_platform::kept_agent_sid(held_pid, session.pid, p)
+                })
+            },
+        );
         // A failed take-up consumes the terminal: the agent is ended by name below, like the others.
         if sup
-            .adopt_held(restore, h, &session, held_since(since_ms), Instant::now())
+            .adopt_held(
+                restore,
+                h,
+                &session,
+                held_since(since_ms),
+                Instant::now(),
+                kept_sid.clone(),
+            )
             .is_err()
         {
             ended.push(crate::holder_link::Held {
@@ -1974,7 +2060,15 @@ pub(super) fn take_up_held(
         }
         // ADR-0160 Amendment B decision 2: a confined terminal agent taken up after its fresh check is evidence that this keeper keeps
         // them (`holder_confined_terminals_offered`).
-        if take_up_confinement(sup, ledger, cfg, &entry, held_pid, session.pid) {
+        if take_up_confinement(
+            sup,
+            ledger,
+            cfg,
+            &entry,
+            held_pid,
+            (session.pid, session.start),
+            kept_sid.as_deref(),
+        ) {
             session.note_confined_kept();
         }
         // t-10311: the node before may have launched this run forked, under an id it wrote before the spawn and ended before recording.
@@ -2418,5 +2512,118 @@ mod tests {
             t.elapsed() >= bound,
             "git was not asked again after the rest"
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod kept_take_up_tests {
+    //! t-11636 slice 5b (agent-249's condition 5 of the 5b design): the kept take-up's order, with fakes for the platform's reads.
+    use super::*;
+    use crate::ledger::Entry;
+    use std::cell::Cell;
+
+    const SID: &str = "S-1-5-21-1-2-3-4";
+
+    fn kept_entry() -> Entry {
+        Entry {
+            confined_by: agora_platform::CONFINED_BY_TOKEN.to_string(),
+            confinement: Some("worktree".into()),
+            kept_job: crate::kept::KeptJobName::new(
+                "Local\\agora-keep-0123456789abcdef0123456789abcdef",
+            )
+            .unwrap(),
+            ..Entry::default()
+        }
+    }
+
+    fn passed(sid: &str) -> Result<agora_platform::KeptTakeUp, agora_platform::KeptTakeUpRefusal> {
+        Ok(agora_platform::KeptTakeUp {
+            sid: sid.into(),
+            ledgers: vec![PathBuf::from("ledger.acl")],
+        })
+    }
+
+    /// The token is read only for the very process the ledger recorded, of a kept start's record, while the arm is on (the dormancy
+    /// with `KEPT_START` false included): otherwise no SID, and the take-up makes a fresh identity as before.
+    #[test]
+    fn a_kept_agents_token_is_read_only_for_its_recorded_process_and_only_while_the_arm_is_on() {
+        let reads = Cell::new(0);
+        let read = || {
+            reads.set(reads.get() + 1);
+            Some(SID.to_string())
+        };
+        let kept = kept_entry();
+        assert_eq!(
+            kept_sid_to_read(true, &kept, || true, read),
+            Some(SID.to_string())
+        );
+        assert_eq!(reads.get(), 1);
+        // Not the recorded process: its token is never read.
+        assert_eq!(kept_sid_to_read(true, &kept, || false, read), None);
+        // The arm off (KEPT_START false: today), and records that are not a kept start's.
+        assert_eq!(kept_sid_to_read(false, &kept, || true, read), None);
+        let step = Entry {
+            confined_by: agora_platform::CONFINED_BY.to_string(),
+            ..kept_entry()
+        };
+        let off = Entry {
+            confinement: Some("off".into()),
+            ..kept_entry()
+        };
+        let no_job = Entry {
+            kept_job: crate::kept::KeptJobName::default(),
+            ..kept_entry()
+        };
+        for e in [&step, &off, &no_job] {
+            assert_eq!(kept_sid_to_read(true, e, || true, read), None, "{e:?}");
+        }
+        assert_eq!(reads.get(), 1, "no other token was read");
+        // No SID found in it (the platform's `agent_of` found none): none, so a fresh identity.
+        assert_eq!(kept_sid_to_read(true, &kept, || true, || None), None);
+        // Dormant today: the arm is off on every system while KEPT_START is false.
+        assert!(!kept_arm_on());
+    }
+
+    /// A pass is a check that holds for the SID read before, with the recorded process before and after it; anything else counts as
+    /// unconfined (the endpoint stays the one made for the read SID: the caller's).
+    #[test]
+    fn a_kept_agent_checks_out_only_for_the_sid_read_before_and_its_recorded_process() {
+        let ledgers = Some(vec![PathBuf::from("ledger.acl")]);
+        assert_eq!(kept_take_up(SID, || true, || passed(SID)), ledgers);
+        assert_eq!(
+            kept_take_up(SID, || true, || passed("S-1-5-21-9-9-9-9")),
+            None
+        );
+        assert_eq!(
+            kept_take_up(
+                SID,
+                || true,
+                || { Err(agora_platform::KeptTakeUpRefusal::Wider) }
+            ),
+            None
+        );
+        // Not the recorded process before: the check is never made.
+        let checked = Cell::new(false);
+        assert_eq!(
+            kept_take_up(
+                SID,
+                || false,
+                || {
+                    checked.set(true);
+                    passed(SID)
+                }
+            ),
+            None
+        );
+        assert!(!checked.get());
+        // The recorded process before, not after (another process under its pid since): unconfined.
+        let calls = Cell::new(0);
+        let recorded = || {
+            calls.set(calls.get() + 1);
+            calls.get() == 1
+        };
+        assert_eq!(kept_take_up(SID, recorded, || passed(SID)), None);
+        assert_eq!(calls.get(), 2);
     }
 }

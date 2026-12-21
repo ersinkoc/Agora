@@ -511,6 +511,8 @@ impl Supervisor {
     /// ADR-0079 decision 4: takes an agent the holder kept running while the node was away: it is put back as `r.id` with its terminal,
     /// which first shows what it printed meanwhile (`held.info.buffer`) and then gets a resize nudge, so full-screen agents redraw.
     /// Nothing is started. On failure nothing is left behind, and the agent stays in the holder.
+    /// t-11636 slice 5b: `kept_sid`, the agent SID read from a kept agent's token before its take-up (`Supervisor::kept_agent_sid`), is
+    /// the identity its endpoint is made for ([`take_up_identity`]).
     pub fn adopt_held(
         &mut self,
         r: Restore,
@@ -518,6 +520,7 @@ impl Supervisor {
         session: &std::sync::Arc<HolderSession>,
         started: Option<SystemTime>,
         now: Instant,
+        kept_sid: Option<String>,
     ) -> Result<(), SupervisorError> {
         let id = r.id.clone();
         let (kind, project, worktree) = (r.kind.clone(), r.project.to_string(), r.folder.clone());
@@ -566,11 +569,11 @@ impl Supervisor {
         // given at its launch. A restart of it is confined where this node confines
         // its kind, so the identity that restart will run under is made now, as `inject` makes one for a launch, and the endpoint
         // admits that identity too (ADR-0050 Amendment B on Windows). Without it a confined restart could not reach its endpoint.
-        let identity = if self.sandbox.level_for(&project, &kind) == crate::sandbox::Level::Off {
-            None
-        } else {
-            agora_platform::new_agent_identity()
-        };
+        let identity = take_up_identity(
+            kept_sid,
+            self.sandbox.level_for(&project, &kind) == crate::sandbox::Level::Off,
+            agora_platform::new_agent_identity,
+        );
         let extras = self.hook.as_ref().map(|hook| {
             let endpoint = hook(&Launching {
                 id: id.clone(),
@@ -2602,6 +2605,36 @@ impl Supervisor {
         }
     }
 
+    /// t-11636 slice 5b: [`Self::grant_job_logs`] for a look at what a launch grants: the folder only when it is there, never made.
+    pub(super) fn grant_job_logs_there(&self, id: &AgentId, profile: &mut agora_platform::Sandbox) {
+        let Some(data) = &self.jobs_data else {
+            return;
+        };
+        if let Ok(dir) =
+            crate::jobs::run::existing_agent_folder(data, id.as_str()).and_then(|d| d.real_path())
+        {
+            profile.read.push(dir.clone());
+            profile.node_reads.push(dir);
+        }
+    }
+
+    /// t-11636 slice 5b: [`Self::grant_attachments`] for a look at what a launch grants: the folder only when it is there, never made.
+    pub(super) fn grant_attachments_there(
+        &self,
+        id: &AgentId,
+        profile: &mut agora_platform::Sandbox,
+    ) {
+        let Some(data) = &self.attachments_data else {
+            return;
+        };
+        if let Ok(dir) = crate::attachments::existing_folder(data, id.as_str())
+            .and_then(|d| d.real_path().map_err(Into::into))
+        {
+            profile.read.push(dir.clone());
+            profile.node_reads.push(dir);
+        }
+    }
+
     /// ADR-0082, decision 4: where the node requires its control token, the file must lie outside every folder the agent may read or
     /// write, because Landlock cannot say "except" (`Sandbox::deny` is ignored there). ADR-0084: the same for the folder of stored
     /// secrets (only once it holds one): a grant that reaches it would hand a confined agent every secret in it. #1114: and, where
@@ -2782,6 +2815,25 @@ fn own_status_line(
 
 /// ADR-0134: an account a launch uses: its configuration variable, its folder and its id.
 pub(super) type AccountLaunch = (String, std::path::PathBuf, String);
+
+/// The identity a taken-up agent's endpoint admits ([`Supervisor::adopt_held`]). t-11636 slice 5b (agent-249's condition 1 of the 5b
+/// design): a kept agent's own SID, read from its token (`kept_sid`), whatever the node's level now: its token holds that SID, so its
+/// endpoint admits it as before the restart, and a restart of it runs under it again. Whether the agent counts as confined is the
+/// check's, after the take-up. Otherwise as before: none for a kind the node does not confine, else a fresh one (`fresh`), which only
+/// a confined restart of it runs under. No SID is read for a kind the node confines no more (`Supervisor::kept_agent_sid` needs its
+/// profile now): its endpoint then admits none of a confined agent's, so it is off the mesh until its next restart, which runs
+/// unconfined (agent-249's S3: a lost function, never a wider one).
+pub(super) fn take_up_identity(
+    kept_sid: Option<String>,
+    level_off: bool,
+    fresh: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    match kept_sid {
+        Some(sid) => Some(sid),
+        None if level_off => None,
+        None => fresh(),
+    }
+}
 
 /// ADR-0134 Amendment A, point 2: a confined launch with an account gets read and write on that account's folder and nothing else of
 /// the accounts: on Linux one more write path (checked as any grant); on macOS a write, reopened after the deny on the node's home (the

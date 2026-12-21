@@ -42,6 +42,7 @@ pub use lifecycle::Ending;
 mod report;
 pub use config::CheckConfinement;
 pub(crate) use config::{hook_journal, remove_hooks_files};
+pub(crate) use kept::kept_start_on;
 pub use report::MeshRoot;
 mod restart;
 use restart::{RestartWhat, RestartedTerminal};

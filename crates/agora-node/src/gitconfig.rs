@@ -311,6 +311,15 @@ pub fn write_for_result(data_dir: &Path) -> std::io::Result<PathBuf> {
     written
 }
 
+/// Whether `name` is one [`write_for`] gives a launch's file: `agent-` and 32 lowercase hex digits.
+pub(crate) fn launch_file_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .and_then(|n| n.strip_prefix("agent-"))
+        .is_some_and(|hex| {
+            hex.len() == 32 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
 /// One launch's generated file (#933): it is removed when this is dropped. The node keeps it beside what the launch started (the
 /// terminal's handle, the adapter's entry), and drops it once that process is ended and collected, is replaced by a restart (which
 /// writes a fresh file of its own), or never started (a start that fails after the file was written).
@@ -355,12 +364,7 @@ impl LaunchFile {
             return None;
         }
         let name = path.file_name()?;
-        let plain = name
-            .to_str()
-            .and_then(|n| n.strip_prefix("agent-"))
-            .is_some_and(|hex| {
-                hex.len() == 32 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-            });
+        let plain = launch_file_name(name);
         // The folder as a launch names it: the data folder's real path (`Sandboxes::git_config`).
         let data_dir = std::fs::canonicalize(data_dir).ok()?;
         if !plain || directory(&data_dir).join(name) != path {

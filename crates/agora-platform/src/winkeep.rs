@@ -714,6 +714,44 @@ pub fn kept_ledgers_owned_by(holder: (u32, u64)) -> Vec<(String, std::path::Path
     crate::winconfine::ledgers_owned_by(&crate::winconfine::kept_ledger_dir(), holder)
 }
 
+/// t-11636 slice 5b (agent-249's condition 1 of the 5b design): the agent SID of the process `pid`, read from its token's restricting list
+/// as [`kept_take_up_check`] reads it (`Everyone` and `Users` once each, this machine's program readers SID now at most once, and one
+/// SID of an agent SID's shape that is none of the node's own), in the form [`KeptTakeUp::sid`] gives. Nothing else is checked: this
+/// is only which SID the agent's mesh endpoint is made again for, since its token holds that SID whether or not the rest checks out.
+/// `None` for anything else, the holder's or this process's own pid, or a process or token that cannot be read.
+pub fn kept_agent_sid(pid: u32, holder: u32, profile: &crate::Sandbox) -> Option<String> {
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    if pid == holder || pid == std::process::id() {
+        return None;
+    }
+    // SAFETY: a plain open, not inherited; closed by `Handle`.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let process = Handle(process);
+    let theirs = Facts::of(process.0).ok()?;
+    // SAFETY: the pseudo handle of this process needs no closing.
+    let mine = Facts::of(unsafe { GetCurrentProcess() }).ok()?;
+    let readers = crate::winconfine::readers_sid_now(profile).ok()?;
+    let own: Vec<&str> = std::iter::once(mine.user.as_str())
+        .chain(mine.groups.iter().map(String::as_str))
+        .collect();
+    agent_of(&theirs.restricting, readers.as_deref(), &own)
+        .map(|sid| crate::winconfine::sid_key(&sid))
+}
+
+/// t-11636 slice 5b: whether the kept job named `job` is over, as [`KeptConfinement::end`] reads it (agent-249's M2 of the slice 5
+/// plan): `true` only when the name is gone or the job under it is plausibly ours with no process left; `false` while a process is
+/// in it; any other answer is an error of its kind, and the caller takes nothing back.
+pub fn kept_job_ended(job: &str) -> io::Result<bool> {
+    match crate::winconfine::kept_job_state(job) {
+        crate::winconfine::KeptJobState::Ended => Ok(true),
+        crate::winconfine::KeptJobState::Running => Ok(false),
+        crate::winconfine::KeptJobState::Unknown(kind) => Err(io::Error::new(kind, "kept job")),
+    }
+}
+
 /// The LUID of `SeChangeNotifyPrivilege`, the one privilege `DISABLE_MAX_PRIVILEGE` leaves.
 fn change_notify() -> Option<LUID> {
     let name = wide("SeChangeNotifyPrivilege");

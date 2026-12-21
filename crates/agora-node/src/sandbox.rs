@@ -838,6 +838,31 @@ impl SandboxPolicy {
         crate::gitconfig::write_for(&data_dir)
     }
 
+    /// t-11636 slice 5b: for a look at what a launch of this agent is given ([`Self::git_config`] writes nothing here): `recorded`, the
+    /// Git file the session ledger says its launch got, when [`Self::git_config`] would give one to `profile` now and `recorded` is a
+    /// file of that folder with a name [`crate::gitconfig::write_for`] gives, that is there. The ledger is not trusted for more: a name
+    /// of another shape or folder, or one that is gone, is `None`.
+    pub fn launch_git_config(
+        &self,
+        profile: &agora_platform::Sandbox,
+        recorded: &Path,
+    ) -> Option<PathBuf> {
+        if self.level == Level::Off || self.grants_gitconfig() {
+            return None;
+        }
+        let data_dir = std::fs::canonicalize(self.data_dir.as_ref()?).ok()?;
+        data_dir.to_str()?;
+        let directory = crate::gitconfig::directory(&data_dir);
+        let resolved = std::fs::canonicalize(&directory).unwrap_or(directory.clone());
+        if under_a_grant(&resolved, &profile.read) || under_a_grant(&resolved, &profile.write) {
+            return None;
+        }
+        let name = recorded.file_name()?;
+        let ours = crate::gitconfig::launch_file_name(name) && directory.join(name) == recorded;
+        let file = std::fs::symlink_metadata(recorded).is_ok_and(|m| m.file_type().is_file());
+        (ours && file).then(|| recorded.to_path_buf())
+    }
+
     /// The paths for one agent, or `None` when agents are not confined.
     pub fn profile(
         &self,

@@ -242,9 +242,23 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     and check (4a), and the node's kept start with its records and hook grant (4b, behind a node switch `KEPT_START` that is off).
     Left: the take-up (5), which must land before the switch flips, the docs and a real restart run (6).
   - **What the kept start leaves to slice 5** (t-11636 slice 4b, 2026-12-21, agent-249's read):
-    - A node takes up a kept agent's record (`confined_by: token`, the job's name) as unconfined today: `confined_take_up` reads only
-      the start step's and Seatbelt's words. Slice 5 checks it as decision 2 does, and revokes a ledger the live holder owns for an
-      agent it no longer lists (M3: a node that died between naming the holder and `Keep`).
+    - The take-up of a kept agent's record (`confined_by: token`, the job's name) is built (slice 5b, behind the same switch): the
+      SID read from its token, the endpoint made again for it, decision 5's check after the take-up, and its ledgers taken back once its
+      job is over. Left for 5c: revoking a ledger the live holder owns for an agent it no longer lists (M3: a node that died between
+      naming the holder and `Keep`).
+    - **A taken-up kept agent's hook settings grant is not taken over** (slice 5b, agent-249's S3 of the slice 5 plan): its journal
+      record names the holder, and the sweep at the holder's end takes it back. Until then it grants the live agent's own random SID,
+      and after the agent ends a SID no running token holds and none is given again (ADR-0050 decision 5).
+    - **A tool that moved since its launch fails the take-up's check** (slice 5b, agent-249's condition 3): the node's look at the
+      agent's profile resolves its program now (`launch_program`), so a tool that moved its own folder since (Claude Code moves its
+      version folder on an update) gives grants the agent's ledger does not hold the same way, and the agent counts as unconfined.
+      Measure in step D.
+    - **A taken-up kept agent's Git launch file is not taken over** (slice 5b): the node's look names it only when it is this node's
+      own launch file, so the check can match its grant, but `LaunchFile::take_over` is Unix only, so the file stays when the agent
+      ends, as a held agent's does on Windows today.
+    - **`set_unconfined` clears a kept agent's job name** (slice 5b, for 5c): a kept agent whose take-up check fails runs on, still in
+      its job, while its record no longer names the job. 5c's sweep keeps a ledger whose SID it finds in a recorded kept job, so it
+      must keep that name for such an agent (or read the holder's list) before it takes any ledger back.
     - A node that dies between `Keep` and its ledger record: the next session ends the agent it does not track
       (`end_unadopted_all`), and its grants wait for the sweep at the holder's end.
     - The node's list of kept agents' grants waiting for their job's end is memory only (64 at most; a full list refuses new kept

@@ -678,6 +678,17 @@ writes to the user's registry and profile, which WHITE keeps out of probes.
 - **`#owner` stays the holder across a take-up (decision 4).** "A node that takes the agent up takes its ledger over" means it takes
   over the duty to take the grants back at the agent's end (once its job is proven over by its recorded name), not the `#owner` line.
   A ledger owned by a node would be taken back by the next node's start (`recover_in`) under a live agent.
+- **The take-up's order and the endpoint (slice 5b, agent-249's conditions 1 and 3).** Only for the process the session ledger
+  recorded (pid, start time, boot), the node reads the agent SID from its token alone, as the check reads it, and makes the agent's
+  mesh endpoint again for that SID: the token holds it whether or not the rest checks out, so a failed check leaves the endpoint
+  admitting the same SID it admitted before the restart, and the agent is shown as unconfined. The node then looks at the profile a
+  launch of the agent gets now (making nothing: no folder, no Git file) and runs decision 5's check on it; the agent keeps a confined
+  level only when that check passes for the SID read before and the recorded process is still the one checked. What the session
+  ledger says can only narrow the profile: the account through the node's account registry, the Git file only when it is the node's
+  own launch file, the program through the launch resolver. The authority for that SID is the check of the process just made; it does
+  not stop the node's own user, who can build a restricted token with any SID and could act as the node anyway. A kind the node no
+  longer confines (its policy lowered to `off` across the restart) gets no SID read: its endpoint admits none of the kept agent's, so
+  that agent is off the mesh until its next restart, which runs unconfined (a lost function, never a wider one).
 - **Not asked of a running process.** Decision 2's one thread, its job holding only this process, and no impersonating thread are
   checks of a suspended start; a running agent has threads and children, and the process's own token is what is checked.
 

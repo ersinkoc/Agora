@@ -138,9 +138,10 @@ pub use nohold::{
 };
 #[cfg(not(windows))]
 pub use nokeep::{
-    handle_is_open_for_tests, holder_keeps_start, kept_jobs_sids, kept_ledgers_owned_by,
-    kept_take_up_check, take_back_kept_ledger, token_for_tests, ExportedKept, HolderToken,
-    KeptConfinement, KeptCopies, KeptGrant, KeptToken, PushedToken, Resumed, SuspendedStart,
+    handle_is_open_for_tests, holder_keeps_start, kept_agent_sid, kept_job_ended, kept_jobs_sids,
+    kept_ledgers_owned_by, kept_take_up_check, take_back_kept_ledger, token_for_tests,
+    ExportedKept, HolderToken, KeptConfinement, KeptCopies, KeptGrant, KeptToken, PushedToken,
+    Resumed, SuspendedStart,
 };
 #[cfg(unix)]
 pub use unixhold::{
@@ -149,9 +150,10 @@ pub use unixhold::{
 };
 #[cfg(windows)]
 pub use winkeep::{
-    handle_is_open_for_tests, holder_keeps_start, kept_jobs_sids, kept_ledgers_owned_by,
-    kept_take_up_check, take_back_kept_ledger, token_for_tests, ExportedKept, HolderToken,
-    KeptConfinement, KeptCopies, KeptGrant, KeptToken, PushedToken, Resumed, SuspendedStart,
+    handle_is_open_for_tests, holder_keeps_start, kept_agent_sid, kept_job_ended, kept_jobs_sids,
+    kept_ledgers_owned_by, kept_take_up_check, take_back_kept_ledger, token_for_tests,
+    ExportedKept, HolderToken, KeptConfinement, KeptCopies, KeptGrant, KeptToken, PushedToken,
+    Resumed, SuspendedStart,
 };
 
 /// ADR-0160 Amendment A (t-6584 step 2): whether the descriptors of a `StartStep` are what they must be before anything runs. In

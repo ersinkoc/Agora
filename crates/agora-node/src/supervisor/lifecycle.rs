@@ -13,11 +13,24 @@ pub(super) enum HeldConfined {
     NotTried,
 }
 
+/// t-11636 slice 5b: how [`Supervisor::terminal_profile`] assembles a terminal agent's confinement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProfileMode<'a> {
+    /// A launch, with what it makes: the agent's private temp folder (`Sandboxes::files`), its job-log and attachment folders, and a
+    /// new Git file for this launch ([`crate::gitconfig::write_for`]).
+    Launch,
+    /// A look at what a launch of this agent is given, for the take-up of a kept agent (ADR-0160 Amendment C decision 5): nothing is
+    /// written. The private temp folder its profile makes is the caller's to take back (`TempBefore`); the job-log and attachment
+    /// folders are granted only when they are there; the Git file only when `git_config` (the launch's record) names a file of this
+    /// node's own launch files that is there ([`crate::sandbox::SandboxPolicy::launch_git_config`]).
+    Look { git_config: Option<&'a Path> },
+}
+
 /// t-12031: the writes of terminal modes one supervision tick makes at most.
 const MODES_PER_TICK: usize = 8;
 
 impl Supervisor {
-    fn terminal_argv(&self, kind: &str, argv: &[String], confined: bool) -> Vec<String> {
+    pub(super) fn terminal_argv(&self, kind: &str, argv: &[String], confined: bool) -> Vec<String> {
         self.kinds
             .get(kind)
             .filter(|k| k.built_in_shell)
@@ -27,7 +40,7 @@ impl Supervisor {
 
     /// The program a terminal agent of `kind` is started with. ADR-0087 item 3: a program `agora agent install` made is found first,
     /// then the user's PATH (the node's own, as before), then (#1262) the kind's own install folders.
-    fn launch_program(&self, kind: &str, program: &str) -> String {
+    pub(super) fn launch_program(&self, kind: &str, program: &str) -> String {
         let dirs = self
             .kinds
             .get(kind)
@@ -103,6 +116,64 @@ impl Supervisor {
                 }
             }
         }
+    }
+
+    /// ADR-0047 decision 1: a terminal agent's confinement, by its project and kind (`None`: not confined), with what its launch gives
+    /// it, refused as every launch's is ([`Self::refuse_reachable`]). `mode` says whether it is a launch's (which makes the folders
+    /// and the Git file it grants) or a look at one ([`ProfileMode::Look`], which makes nothing but the private temp folder its caller
+    /// takes back). Every other step is the same in both: the account's folder (ADR-0134 Amendment A), the launch's files for the
+    /// agent, the node's own launcher files when it has a socket, the hooks file, the socket.
+    #[allow(clippy::too_many_arguments)] // each is one part of the launch
+    pub(super) fn terminal_profile(
+        &self,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+        worktree: &std::path::Path,
+        program: Option<&str>,
+        account: Option<&super::config::AccountLaunch>,
+        extras: &Extras,
+        mode: ProfileMode<'_>,
+    ) -> Result<Option<agora_platform::Sandbox>, SupervisorError> {
+        let Some(mut profile) = program.and_then(|p| self.sandbox_for(project, kind, worktree, p))
+        else {
+            return Ok(None);
+        };
+        // ADR-0134 Amendment A: a confined agent with an account gets that account's folder (checked below as every grant is).
+        super::config::grant_account(&mut profile, account);
+        match mode {
+            ProfileMode::Launch => {
+                self.grant_attachments(id, &mut profile);
+                self.grant_job_logs(id, &mut profile);
+            }
+            ProfileMode::Look { .. } => {
+                self.grant_attachments_there(id, &mut profile);
+                self.grant_job_logs_there(id, &mut profile);
+            }
+        }
+        profile.read.extend(extras.read.iter().cloned());
+        // Only the node's executable and its own launcher files, never the home or bin directory.
+        if let Some(browser) = self.browser.as_ref().filter(|_| extras.socket.is_some()) {
+            profile.read.extend(browser.files.iter().cloned());
+            profile.node_reads.extend(browser.files.iter().cloned());
+        }
+        // Every one is the node's own choice for this launch (its files for the agent, its program), never the agent's: macOS
+        // reopens those below the node's closed folders (`Sandbox::node_reads`).
+        profile.node_reads.extend(extras.read.iter().cloned());
+        // ADR-0050 Amendment D: the confined run's hooks file, granted by handle for as long as it lives (Windows).
+        profile.hook_settings = extras.hook_settings.clone();
+        own_socket(&mut profile, extras.socket.as_deref());
+        // Check the final ordinary grants before writing the file for this launch (ADR-0098).
+        self.refuse_reachable(project, kind, &mut profile)?;
+        let sb = self.sandbox.for_agent(project, kind);
+        profile.git_config = match mode {
+            ProfileMode::Launch => sb.git_config(&profile),
+            ProfileMode::Look { git_config } => {
+                git_config.and_then(|recorded| sb.launch_git_config(&profile, recorded))
+            }
+        };
+        crate::gitconfig::grant_companions(&mut profile);
+        Ok(Some(profile))
     }
 
     /// t-3447: the refusals of [`Self::refuse_reachable`] for the profile a terminal agent of `kind` will get in `worktree` (which
@@ -222,47 +293,33 @@ impl Supervisor {
         cfg.cols = self.cfg.terminal.size.cols;
         cfg.rows = self.cfg.terminal.size.rows;
         cfg.limits = self.cfg.limits.process;
-        // ADR-0047 decision 1: this agent's confinement, by its project and kind.
-        cfg.sandbox = program.and_then(|p| self.sandbox_for(project, kind, worktree, &p));
-        // ADR-0134 Amendment A: a confined agent with an account gets that account's folder (checked below as every grant is).
-        if let Some(profile) = &mut cfg.sandbox {
-            super::config::grant_account(profile, account.as_ref());
-        }
         cfg.identity = extras.identity.clone();
         cfg.env_remove = inherited_session_markers(std::env::vars_os().map(|(k, _)| k));
         // ADR-0118: a report token is this run's only; one the node itself inherited is never handed on.
         cfg.env_remove
             .extend(super::host_launch::HOST_ENV.map(String::from));
-        if let Some(profile) = &mut cfg.sandbox {
-            self.grant_attachments(id, profile);
-            self.grant_job_logs(id, profile);
-            profile.read.extend(extras.read.iter().cloned());
-            // Only the node's executable and its own launcher files, never the home or bin directory.
-            if let Some(browser) = self.browser.as_ref().filter(|_| extras.socket.is_some()) {
-                profile.read.extend(browser.files.iter().cloned());
-                profile.node_reads.extend(browser.files.iter().cloned());
-            }
-            // Every one is the node's own choice for this launch (its files for the agent, its program), never the agent's: macOS
-            // reopens those below the node's closed folders (`Sandbox::node_reads`).
-            profile.node_reads.extend(extras.read.iter().cloned());
-            // ADR-0050 Amendment D: the confined run's hooks file, granted by handle for as long as it lives (Windows).
-            profile.hook_settings = extras.hook_settings.clone();
-            own_socket(profile, extras.socket.as_deref());
+        // ADR-0047 decision 1: this agent's confinement, by its project and kind, refused before the file for this launch is written.
+        cfg.sandbox = self.terminal_profile(
+            id,
+            project,
+            kind,
+            worktree,
+            program.as_deref(),
+            account.as_ref(),
+            extras,
+            ProfileMode::Launch,
+        )?;
+        if cfg.sandbox.is_some() {
             // ADR-0083: what points at a socket the user's session offers is not inherited by a confined agent.
             cfg.env_remove.extend(sb.scrubbed_env());
         }
-        // Check the final ordinary grants before writing the file for this launch (ADR-0098). #933: the file lives exactly as long as
-        // the launch: a start that fails below drops (removes) it, a started one hands it to the terminal's handle.
-        let mut launch_file = None;
-        if let Some(profile) = &mut cfg.sandbox {
-            self.refuse_reachable(project, kind, profile)?;
-            profile.git_config = sb.git_config(profile);
-            crate::gitconfig::grant_companions(profile);
-            launch_file = profile
-                .git_config
-                .clone()
-                .map(crate::gitconfig::LaunchFile::new);
-        }
+        // #933: the file lives exactly as long as the launch: a start that fails below drops (removes) it, a started one hands it to the
+        // terminal's handle.
+        let launch_file = cfg
+            .sandbox
+            .as_ref()
+            .and_then(|p| p.git_config.clone())
+            .map(crate::gitconfig::LaunchFile::new);
         if let Some(k) = self.kinds.get(kind) {
             cfg.env = k
                 .manifest
@@ -2242,6 +2299,301 @@ impl Drop for Ending {
                 // and ends the others through their handles, never through an `Ending` with a scope.
                 end_scope_later(scope);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod profile_tests {
+    //! t-11636 slice 5b (agent-249's condition 2): the launch's profile is assembled by [`Supervisor::terminal_profile`] exactly as the
+    //! lines it replaced did, and a look at it ([`ProfileMode::Look`]) gives the same profile and makes nothing.
+    use super::*;
+    use crate::sandbox::{Level, SandboxPolicy};
+
+    struct Rig {
+        root: std::path::PathBuf,
+        worktree: std::path::PathBuf,
+        data: std::path::PathBuf,
+        sup: Supervisor,
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// The rig's root is in the cargo target folder (the test binary's), never under the temp folder: a profile grants the temp
+    /// folder itself on Linux (`/tmp`), which would reach the rig's data folder, a path of the node's own, and refuse the launch
+    /// (`protected_path_reachable`), as it must. A node's data folder is never under it. `None` (the test says it did not run) when the
+    /// test binary has no such folder above it.
+    fn rig(name: &str) -> Option<Rig> {
+        let Some(target) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.ancestors().nth(3).map(std::path::Path::to_path_buf))
+        else {
+            eprintln!("skipped: no cargo target folder above the test binary");
+            return None;
+        };
+        let root = target.join(format!("agora-profile-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let worktree = root.join("wt");
+        let data = root.join("data");
+        for d in [
+            &worktree,
+            &data,
+            &root.join("shared"),
+            &root.join("account"),
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let data = std::fs::canonicalize(&data).unwrap();
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.set_sandbox(SandboxPolicy {
+            level: Level::Worktree,
+            data_dir: Some(data.clone()),
+            ..Default::default()
+        });
+        sup.jobs_data = Some(data.clone());
+        sup.attachments_data = Some(data.clone());
+        sup.browser = Some(agora_platform::BrowserLauncher {
+            browser: root.join("browser"),
+            shims: None,
+            files: vec![root.join("browser-file")],
+        });
+        Some(Rig {
+            root,
+            worktree,
+            data,
+            sup,
+        })
+    }
+
+    fn extras(root: &std::path::Path) -> Extras {
+        Extras {
+            read: vec![root.join("shared")],
+            socket: Some(root.join("agent.sock")),
+            hook_settings: Some(agora_platform::HookSettings {
+                root: root.join("hooks"),
+                names: vec!["agent-1.json".into()],
+                journal: root.join("journal"),
+            }),
+            ..Extras::default()
+        }
+    }
+
+    /// The lines of `plan_terminal_once` that [`Supervisor::terminal_profile`] replaced, copied as they were (2026-12-21, de4dc5f15).
+    #[allow(clippy::too_many_arguments)]
+    fn inline(
+        sup: &Supervisor,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+        worktree: &std::path::Path,
+        program: Option<String>,
+        account: Option<super::super::config::AccountLaunch>,
+        extras: &Extras,
+    ) -> Result<Option<agora_platform::Sandbox>, SupervisorError> {
+        let sb = sup.sandbox.for_agent(project, kind);
+        let mut sandbox = program.and_then(|p| sup.sandbox_for(project, kind, worktree, &p));
+        if let Some(profile) = &mut sandbox {
+            super::super::config::grant_account(profile, account.as_ref());
+        }
+        if let Some(profile) = &mut sandbox {
+            sup.grant_attachments(id, profile);
+            sup.grant_job_logs(id, profile);
+            profile.read.extend(extras.read.iter().cloned());
+            if let Some(browser) = sup.browser.as_ref().filter(|_| extras.socket.is_some()) {
+                profile.read.extend(browser.files.iter().cloned());
+                profile.node_reads.extend(browser.files.iter().cloned());
+            }
+            profile.node_reads.extend(extras.read.iter().cloned());
+            profile.hook_settings = extras.hook_settings.clone();
+            own_socket(profile, extras.socket.as_deref());
+        }
+        if let Some(profile) = &mut sandbox {
+            sup.refuse_reachable(project, kind, profile)?;
+            profile.git_config = sb.git_config(profile);
+            crate::gitconfig::grant_companions(profile);
+        }
+        Ok(sandbox)
+    }
+
+    /// Each launch writes a Git file of its own: `new`'s name is read as `old`'s, so the rest is compared as it is.
+    fn renamed(mut p: agora_platform::Sandbox, new: &str, old: &str) -> agora_platform::Sandbox {
+        let swap = |q: &std::path::PathBuf| {
+            std::path::PathBuf::from(q.to_string_lossy().replace(new, old))
+        };
+        p.read = p.read.iter().map(swap).collect();
+        p.node_reads = p.node_reads.iter().map(swap).collect();
+        p.git_config = p.git_config.as_ref().map(swap);
+        p
+    }
+
+    fn file_name(p: &agora_platform::Sandbox) -> String {
+        p.git_config
+            .as_ref()
+            .and_then(|g| g.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .expect("a launch's Git file")
+    }
+
+    fn program() -> String {
+        std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn account(root: &std::path::Path) -> super::super::config::AccountLaunch {
+        ("ACCOUNT_DIR".into(), root.join("account"), "acc-1".into())
+    }
+
+    /// The oracle: every field of the launch's profile is what the replaced lines gave (with an account, the node's launcher files, a
+    /// hooks file and a socket), and neither confines anything without a program.
+    #[test]
+    fn a_launchs_profile_is_assembled_as_the_lines_it_replaced() {
+        let Some(r) = rig("oracle") else {
+            return;
+        };
+        let id = AgentId::new("agent-11636");
+        let x = extras(&r.root);
+        let old = inline(
+            &r.sup,
+            &id,
+            "p",
+            "k",
+            &r.worktree,
+            Some(program()),
+            Some(account(&r.root)),
+            &x,
+        )
+        .unwrap()
+        .expect("confined");
+        let new = r
+            .sup
+            .terminal_profile(
+                &id,
+                "p",
+                "k",
+                &r.worktree,
+                Some(&program()),
+                Some(&account(&r.root)),
+                &x,
+                ProfileMode::Launch,
+            )
+            .unwrap()
+            .expect("confined");
+        assert!(crate::gitconfig::launch_file_name(std::ffi::OsStr::new(
+            &file_name(&new)
+        )));
+        assert_eq!(
+            new.git_config.as_ref().and_then(|g| g.parent()),
+            old.git_config.as_ref().and_then(|g| g.parent())
+        );
+        let (new_name, old_name) = (file_name(&new), file_name(&old));
+        let new = renamed(new, &new_name, &old_name);
+        assert_eq!(new, old);
+        // Every field this slice's check reads is there, so equality above is not of two empty profiles.
+        assert!(new.write.iter().any(|w| w.ends_with("account")));
+        assert!(new.read.iter().any(|p| p.ends_with("shared")));
+        assert!(new.read.iter().any(|p| p.ends_with("browser-file")));
+        assert!(new.sockets.iter().any(|p| p.ends_with("agent.sock")));
+        assert!(new.hook_settings.is_some());
+        assert!(!new.programs.is_empty() || !cfg!(windows));
+        assert!(
+            new.read.iter().filter(|p| p.starts_with(&r.data)).count() >= 2,
+            "the job-log and attachment folders: {:?}",
+            new.read
+        );
+        assert_eq!(
+            r.sup
+                .terminal_profile(
+                    &id,
+                    "p",
+                    "k",
+                    &r.worktree,
+                    None,
+                    None,
+                    &x,
+                    ProfileMode::Launch
+                )
+                .unwrap(),
+            inline(&r.sup, &id, "p", "k", &r.worktree, None, None, &x).unwrap()
+        );
+    }
+
+    /// A look at a launched agent's profile, with the launch's Git file as its record, gives the launch's profile; a look makes no
+    /// folder and writes no Git file; a record that is not a launch file of this node's names none.
+    #[test]
+    fn a_look_gives_the_launchs_profile_and_makes_nothing() {
+        let Some(r) = rig("look") else {
+            return;
+        };
+        let id = AgentId::new("agent-11637");
+        let x = extras(&r.root);
+        let git_dir = crate::gitconfig::directory(&r.data);
+        let look = |sup: &Supervisor, recorded: Option<&std::path::Path>| {
+            let temp = crate::sandbox::TempBefore::of(&r.worktree);
+            let got = sup
+                .terminal_profile(
+                    &id,
+                    "p",
+                    "k",
+                    &r.worktree,
+                    Some(&program()),
+                    Some(&account(&r.root)),
+                    &x,
+                    ProfileMode::Look {
+                        git_config: recorded,
+                    },
+                )
+                .unwrap()
+                .expect("confined");
+            temp.take_back();
+            got
+        };
+        let before = look(&r.sup, None);
+        assert!(before.git_config.is_none());
+        assert!(!r.data.join("jobs").exists() && !r.data.join("attachments").exists());
+        assert!(
+            !git_dir.exists() || std::fs::read_dir(&git_dir).unwrap().next().is_none(),
+            "no Git file written"
+        );
+        let launched = r
+            .sup
+            .terminal_profile(
+                &id,
+                "p",
+                "k",
+                &r.worktree,
+                Some(&program()),
+                Some(&account(&r.root)),
+                &x,
+                ProfileMode::Launch,
+            )
+            .unwrap()
+            .expect("confined");
+        let file = launched.git_config.clone().expect("the launch's Git file");
+        let files = || std::fs::read_dir(&git_dir).unwrap().count();
+        let written = files();
+        assert_eq!(look(&r.sup, Some(&file)), launched);
+        assert_eq!(files(), written, "a look writes no Git file");
+        // Not the launch's file: another name in the folder, the right name elsewhere, a name that is gone.
+        let other = git_dir.join("agent-not-a-launch-file");
+        std::fs::write(&other, "x").unwrap();
+        let elsewhere = r.root.join(file.file_name().unwrap());
+        std::fs::write(&elsewhere, "x").unwrap();
+        let gone = git_dir.join(format!("agent-{:032x}", 0u128));
+        for wrong in [&other, &elsewhere, &gone] {
+            let got = look(&r.sup, Some(wrong));
+            assert!(got.git_config.is_none(), "{wrong:?}");
         }
     }
 }

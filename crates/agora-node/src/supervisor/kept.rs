@@ -8,9 +8,15 @@ use super::lifecycle::HeldConfined;
 use super::*;
 use crate::kept::{KeptAgent, KeptEnd, KeptJobName};
 
-/// Off until slice 5 is on main (a node that took up a kept agent today would count it unconfined: `confined_take_up` reads only
-/// [`agora_platform::CONFINED_BY`]). Pinned by `the_kept_start_is_off_until_its_take_up_is_built`.
+/// Off until slice 5 is on main and step D (a real run) checked it: slice 5b's take-up arm (`daemon::workers::take_up_held`) reads it
+/// too, so no token is read at a take-up while it is off. Pinned by `the_kept_start_is_off_until_its_take_up_is_built`.
 pub(super) const KEPT_START: bool = false;
+
+/// [`KEPT_START`], for the take-up (`daemon::workers`): a node whose switch is off takes a kept agent up as before (unconfined, a fresh
+/// identity) and reads no token.
+pub(crate) fn kept_start_on() -> bool {
+    KEPT_START
+}
 
 /// The node's share of the holder's 30 s for a kept start, from its `SpawnedKept` to the node's `Keep` (the holder's clock starts when
 /// it writes `SpawnedKept`, so the node's 20 s, counted from reading it, end first). `Instant` may not count a machine's sleep; a resume
@@ -399,9 +405,9 @@ impl KeptSteps for SessionSteps<'_> {
     }
 
     fn park(&mut self, conf: Self::Conf, grant: Option<Self::Grant>, job: KeptJobName) {
-        self.hub.kept_ends().park(KeptEnd {
-            confinement: conf,
-            grant,
+        self.hub.kept_ends().park(KeptEnd::Started {
+            confinement: Box::new(conf),
+            grant: grant.map(Box::new),
             job,
         });
     }
@@ -484,9 +490,9 @@ impl Supervisor {
             } => (conf, grant, job, spawn),
         };
         let kept = KeptAgent::new(
-            KeptEnd {
-                confinement: conf,
-                grant,
+            KeptEnd::Started {
+                confinement: Box::new(conf),
+                grant: grant.map(Box::new),
                 job,
             },
             Arc::downgrade(hub),
@@ -500,7 +506,7 @@ impl Supervisor {
                         &[],
                         None,
                         session.supports_vt(),
-                        // A fresh start: no kept modes (t-12031). Slice 5's take-up passes the file's modes here instead.
+                        // A fresh start: no kept modes (t-12031). A take-up reads them in `adopt_held` (`kept_for_take_up`).
                         None,
                     )
                 });
@@ -518,12 +524,151 @@ impl Supervisor {
     }
 }
 
+/// t-11636 slice 5b (ADR-0160 Amendment C decisions 4 and 5): the take-up of a kept agent an earlier node started, the parts that need
+/// the supervisor. The checks themselves are the caller's (`daemon::workers`), with the platform's.
+impl Supervisor {
+    /// The program a launch of `kind` in `project` starts with now: the kind's launch command (as a restart without a session gives it)
+    /// for a confined launch, through the launch resolver (`launch_program`). A tool that moved since gives another program, whose
+    /// grants the agent's ledger does not hold the same way: its check then refuses (follow-ups: measured in step D).
+    fn take_up_program(&self, project: &str, kind: &str) -> Option<String> {
+        let confined = self.sandbox.level_for(project, kind) != crate::sandbox::Level::Off;
+        let (argv, ..) = self.argv_for_resume(kind, None, false, false);
+        let argv = self.terminal_argv(kind, &argv, confined);
+        argv.first().map(|p| self.launch_program(kind, p))
+    }
+
+    /// agent-249's condition 1 of the 5b design: the agent SID of the kept agent the holder runs as `pid`, read by `read` (the
+    /// platform's [`agora_platform::kept_agent_sid`]) against this node's profile for it now (only its program readers file is read).
+    /// The caller has checked that `pid` is the process the ledger recorded. Its mesh endpoint is made again for this SID: its token
+    /// holds it, whether or not the rest checks out. `None` when the node confines it no more (no profile) or `read` finds none.
+    pub(crate) fn kept_agent_sid(
+        &self,
+        r: &Restore,
+        read: impl FnOnce(&agora_platform::Sandbox) -> Option<String>,
+    ) -> Option<String> {
+        let project = r.project.to_string();
+        let program = self.take_up_program(&project, &r.kind)?;
+        // Only a look: the private temp folder the profile makes, if it was not there, is taken back.
+        let temp = crate::sandbox::TempBefore::of(&r.folder);
+        let profile = self.sandbox_for(&project, &r.kind, &r.folder, &program);
+        temp.take_back();
+        read(&profile?)
+    }
+
+    /// agent-249's condition 2 of the 5b design: the profile a launch of the taken-up agent `id` is given now, looked at
+    /// ([`ProfileMode::Look`]): its kind, project and folder as adopted, its account through the node's registry (one it cannot use
+    /// now: `None`), the extras its take-up made, and the Git file `git_config` its record names when that is this node's own launch
+    /// file. `None`: not confined now, or refused; the agent then counts as unconfined.
+    pub(crate) fn kept_take_up_profile(
+        &self,
+        id: &AgentId,
+        git_config: Option<&std::path::Path>,
+    ) -> Option<agora_platform::Sandbox> {
+        let e = self.agents.get(id)?;
+        let (kind, project) = (e.agent.kind.clone(), e.agent.project.to_string());
+        let program = self.take_up_program(&project, &kind)?;
+        let account = self
+            .account_launch(&project, &kind, &self.account_choice(Some(id)))
+            .ok()?;
+        let temp = crate::sandbox::TempBefore::of(&e.worktree);
+        let profile = self.terminal_profile(
+            id,
+            &project,
+            &kind,
+            &e.worktree,
+            Some(&program),
+            account.as_ref(),
+            &e.extras,
+            super::lifecycle::ProfileMode::Look { git_config },
+        );
+        temp.take_back();
+        profile.ok().flatten()
+    }
+
+    /// A taken-up agent whose check passed: its terminal holds its kept end (`KeptEnd::TakenUp`), parked in this node's holder hub when
+    /// the terminal goes, so the tick takes its ledgers back once its job is over. Without a holder hub (none here) it is left as it is:
+    /// `false`, and the caller counts it unconfined.
+    pub(crate) fn take_up_kept(&mut self, id: &AgentId, end: KeptEnd) -> bool {
+        let Some(hub) = self.holder.as_ref().map(Arc::downgrade) else {
+            return false;
+        };
+        let Some(e) = self.agents.get_mut(id) else {
+            return false;
+        };
+        let Some(t) = e.terminal.take() else {
+            return false;
+        };
+        e.terminal = Some(t.kept_by(KeptAgent::new(end, hub)));
+        true
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    /// t-11636 slice 5b (agent-249's condition 1): a kept agent's endpoint admits the SID read from its token, whatever the node's level
+    /// now, and no fresh identity is made for it; without one, the identity is as before.
+    #[test]
+    fn a_kept_agents_endpoint_admits_its_own_sid_and_otherwise_as_before() {
+        use super::super::config::take_up_identity;
+        let made = Cell::new(0);
+        let fresh = || {
+            made.set(made.get() + 1);
+            Some("S-1-5-21-fresh".to_string())
+        };
+        let sid = "S-1-5-21-1-2-3-4".to_string();
+        assert_eq!(
+            take_up_identity(Some(sid.clone()), false, fresh),
+            Some(sid.clone())
+        );
+        assert_eq!(take_up_identity(Some(sid.clone()), true, fresh), Some(sid));
+        assert_eq!(made.get(), 0);
+        assert_eq!(take_up_identity(None, true, fresh), None);
+        assert_eq!(made.get(), 0);
+        assert_eq!(
+            take_up_identity(None, false, fresh),
+            Some("S-1-5-21-fresh".to_string())
+        );
+        assert_eq!(made.get(), 1);
+    }
+
+    /// t-11636 slice 5b (agent-249's condition 5): a taken-up agent's end is parked in its holder hub when its terminal goes, so the
+    /// tick asks its job; it is the taken-up kind, holding its ledgers and holder; a full list takes it all the same; a hub that is
+    /// gone leaves it to the sweep.
+    #[test]
+    fn a_taken_up_agents_end_is_parked_when_its_terminal_goes() {
+        let hub = Arc::new(HolderHub::new(crate::holder::HolderSetup {
+            home: std::env::temp_dir(),
+            exe: std::env::temp_dir(),
+        }));
+        let job = KeptJobName::new("Local\\agora-keep-0123456789abcdef0123456789abcdef").unwrap();
+        let end = || KeptEnd::TakenUp {
+            ledgers: vec![std::path::PathBuf::from("ledger.acl")],
+            holder: (7, 8),
+            job: job.clone(),
+        };
+        let kept = KeptAgent::new(end(), Arc::downgrade(&hub));
+        assert_eq!(kept.job(), &job);
+        assert!(hub.kept_ends().is_empty());
+        drop(kept);
+        assert_eq!(hub.kept_ends().len(), 1);
+        // A full list (agent-249's S2 of 5b): a taken-up end is parked past the bound, never dropped and none dropped for it.
+        while hub.kept_ends().has_room() {
+            hub.kept_ends().park(end());
+        }
+        let full = hub.kept_ends().len();
+        drop(KeptAgent::new(end(), Arc::downgrade(&hub)));
+        assert_eq!(hub.kept_ends().len(), full + 1);
+        let weak = Arc::downgrade(&hub);
+        drop(hub);
+        // No hub: nothing to park in, and nothing is taken back (dropping a taken-up end does nothing).
+        drop(KeptAgent::new(end(), weak));
+        assert_eq!(format!("{:?}", end()), "KeptEnd::TakenUp");
+    }
 
     fn all_yes() -> Wanted {
         Wanted {
