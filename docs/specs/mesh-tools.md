@@ -49,7 +49,7 @@ the run's start), a run whose launch skips permission prompts (`skips_permission
 (`board.unavailable`). Then the sequence: 0 answers the committed outcome (or `empty` with sequence 0), an older one is
 `task.pickup_stale` (`committed_seq`), the committed one gets its answer again. Then a claimed task the run already holds is `existing`
 (nothing new is claimed; a task in Review holds no slot), else the first open task the owner marked that the board lets the run claim, ordered by explicit rank, then
-descending priority, then creation order (ties by ID) (a dependency not accepted yet blocks it) is `claimed`, with the task as `task_list` shows
+descending priority, then creation order (ties by ID) (a dependency that is neither done nor waiting in Review blocks it) is `claimed`, with the task as `task_list` shows
 it, else `empty`. A claim, the hub's `TaskPickedUp` and the run's outcome row are stored in one transaction under the hub's lock, so a
 manual claim or the owner clearing a mark meanwhile wins; the rows of runs that are not running any more are dropped (at a take in the
 project and by the hub's sweep once a minute). The node's side: offered to the hub (`board.take_next.v1`) and listed to agents only
@@ -570,7 +570,7 @@ until the node answers or disconnects. New writes and staged promotions are stil
 room for any outstanding legacy replies.
 
 A node-local board has no archive: it keeps the newest 500 done cards of each project (newest by when each became done) and removes
-older done cards when a card of that project next changes (t-6162; the maintainer's decision of 2026-12-11). It never removes a card
+older done cards when a card of that project next changes (t-6162; the maintainer's decision of 2026-12-11). Cards completed before the node started recording completion order keep their order in the file. It never removes a card
 that a card not yet done depends on, is a child of or reviews, nor a card the change itself touched, nor the task or review task the
 project's flow run names, nor (except at the store bound's last step) a card that answered a transfer and keeps its receipts; while a
 promotion of the project waits for its outcome it removes nothing. Cards that are not done are never removed.
