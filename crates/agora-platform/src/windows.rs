@@ -1164,8 +1164,13 @@ fn ready_pipe_name(path: &Path) -> Option<Vec<u16>> {
 }
 
 pub fn connect(path: &Path) -> io::Result<Stream> {
+    connect_until(path, std::time::Instant::now() + CONNECT_BUSY_LIMIT)
+}
+
+/// [`connect`], waiting for a free instance no longer than `until` (t-12343), and never past [`CONNECT_BUSY_LIMIT`].
+pub fn connect_until(path: &Path, until: std::time::Instant) -> io::Result<Stream> {
     let name = ready_pipe_name(path).unwrap_or_else(|| pipe_name(path));
-    let end = std::time::Instant::now() + CONNECT_BUSY_LIMIT;
+    let end = until.min(std::time::Instant::now() + CONNECT_BUSY_LIMIT);
     loop {
         // SAFETY: valid NUL-terminated name; no attributes or template. The server may only identify this process, never act as it:
         // a pipe's server can otherwise impersonate its client, and one that squats a name (T79) with the privilege to impersonate
@@ -3702,6 +3707,34 @@ mod tests {
             waited >= CONNECT_BUSY_LIMIT && waited < CONNECT_BUSY_LIMIT + Duration::from_secs(2),
             "{waited:?}"
         );
+    }
+
+    #[test]
+    fn a_client_with_a_deadline_stops_waiting_for_a_free_instance_at_it() {
+        // t-12343: the one pending instance is taken by a client the server never accepts; a client with a deadline 300 ms ahead
+        // fails with os error 231 at that deadline, not after `CONNECT_BUSY_LIMIT`.
+        let p = path("deadline");
+        let _l = listen(&p).unwrap();
+        let _first = connect(&p).unwrap();
+        let t0 = std::time::Instant::now();
+        let second = connect_until(&p, t0 + Duration::from_millis(300));
+        let waited = t0.elapsed();
+        assert_eq!(
+            second.err().and_then(|e| e.raw_os_error()),
+            Some(ERROR_PIPE_BUSY as i32)
+        );
+        assert!(
+            waited >= Duration::from_millis(250) && waited < Duration::from_millis(1500),
+            "{waited:?}"
+        );
+        // A deadline already past still tries once and fails at once.
+        let t0 = std::time::Instant::now();
+        assert!(connect_until(&p, t0).is_err());
+        assert!(t0.elapsed() < Duration::from_millis(500));
+        // A free instance is taken whatever the deadline: a new listener has its first instance at once, so a past deadline connects.
+        let q = path("deadline-free");
+        let _m = listen(&q).unwrap();
+        assert!(connect_until(&q, std::time::Instant::now()).is_ok());
     }
 
     #[test]

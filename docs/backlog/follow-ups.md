@@ -691,14 +691,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
-- **On Windows a hook's connect to the agent's pipe waits up to 5 s whatever its own deadline (t-12291, agent-134's run of 9a5f810c1; card t-12343).**
-  `agora_platform::local_connect` (`windows::connect`) waits up to `CONNECT_BUSY_LIMIT` (5 s) for a free pipe instance and takes no
-  deadline. The node's endpoint accepts each connection on a thread of its own, so this only shows when the node stops accepting:
-  the listener keeps one pending instance at a time, made by `accept` (windows.rs `accept_once`), so a connect also waits while the
-  node's accept loop is between two instances.
-  Then `agora agent report` and `agora agent ask` can run up to 5 s past their budgets. Fix: a connect with a deadline (the busy wait
-  capped at the time left), used by both commands' `exchange`. Unix connects do not wait like this.
-
 - **`scripts/e2e-hub-restart.mjs` is close to its 3 s limit on WHITE (t-3387, t-4638, t-4652).** On an idle WHITE (release build,
   2026-12-09) its rounds take 1.3-2.9 s. An agent start takes 0.3 s alone (median of 20, worst 0.5 s) and 0.7 s when both
   machines start one at once (median of 40, worst 1.2 s); the 2-5 s starts seen on 2026-12-08 were the machine's load at the time,

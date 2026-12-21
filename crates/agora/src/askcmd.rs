@@ -191,7 +191,7 @@ fn exchange(socket: &Path, text: &str, until: Instant) -> Option<Vec<u8>> {
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())
     };
-    let mut stream = agora_platform::local_connect(socket).ok()?;
+    let mut stream = agora_platform::local_connect_until(socket, until).ok()?;
     stream.set_write_timeout(Some(left()?)).ok()?;
     stream.write_all(text.as_bytes()).ok()?;
     stream.set_read_timeout(Some(left()?)).ok()?;

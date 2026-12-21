@@ -226,7 +226,7 @@ pub(crate) fn exchange(socket: &Path, text: &str, until: Instant) -> Option<Vec<
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())
     };
-    let mut stream = agora_platform::local_connect(socket).ok()?;
+    let mut stream = agora_platform::local_connect_until(socket, until).ok()?;
     stream.set_write_timeout(Some(left()?)).ok()?;
     stream.write_all(text.as_bytes()).ok()?;
     stream.set_read_timeout(Some(left()?)).ok()?;
@@ -466,6 +466,18 @@ mod tests {
         let start = Instant::now();
         let _ = send(&quiet, &text, Instant::now() + Duration::from_millis(300));
         assert!(start.elapsed() < Duration::from_secs(2));
+        // t-12343: a node that has stopped accepting, its one free connection already taken: the command still gives up within its
+        // budget (on Windows the connect used to wait for a free pipe instance up to 5 s, whatever the budget).
+        let busy = dir.join("b.sock");
+        let _busy_listener = agora_platform::local_listen(&busy).unwrap();
+        let _taken = agora_platform::local_connect(&busy).unwrap();
+        let start = Instant::now();
+        assert!(send(&busy, &text, Instant::now() + Duration::from_millis(300)).is_none());
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
         // No socket at all: nothing, at once.
         assert!(send(&dir.join("none.sock"), &text, Instant::now() + BUDGET).is_none());
         let _ = std::fs::remove_dir_all(&dir);

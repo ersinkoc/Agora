@@ -2790,6 +2790,27 @@ pub fn visit_dir(
     }
 }
 
+/// [`local_connect`] that gives up waiting at `until` (t-12343). On Windows a client that finds every instance of the node's pipe busy
+/// waits for a free one, up to its own limit (#974); here no longer than `until`, so a command with a budget (`agora agent
+/// report`, `agora agent ask`) keeps it when the node's endpoint is not accepting. A deadline already past still tries once. Elsewhere
+/// a connect does not wait for the server, and this is [`local_connect`].
+pub fn local_connect_until(
+    path: &std::path::Path,
+    until: std::time::Instant,
+) -> io::Result<LocalStream> {
+    #[cfg(unix)]
+    {
+        let _ = until;
+        unix::local_connect(path)
+    }
+    #[cfg(windows)]
+    {
+        Ok(LocalStream {
+            inner: windows::connect_until(path, until)?,
+        })
+    }
+}
+
 /// Connect to a local socket.
 pub fn local_connect(path: &std::path::Path) -> io::Result<LocalStream> {
     #[cfg(unix)]
