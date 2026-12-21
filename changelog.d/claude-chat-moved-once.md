@@ -1,0 +1,1 @@
+- A Claude Code agent's Chat view no longer shows its earlier turns twice after Claude Code moved the conversation into a new file at a sign-in change (ADR-0168).

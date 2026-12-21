@@ -34,7 +34,9 @@ use std::time::Duration;
 
 use agora_adapters::host::ChatItem;
 use agora_adapters::manifest::ReplySpec;
-use agora_adapters::transcript::{place, position, read_line, Format, Piece, Said, Tasks};
+use agora_adapters::transcript::{
+    copied_from, place, position, read_line, Format, Piece, Said, Tasks,
+};
 use agora_core::AgentId;
 use agora_protocol::v1::ChatEntry;
 
@@ -244,6 +246,8 @@ impl TerminalChats {
         // The start of the line that ends where the later step began (read by that step, before its first line break).
         let mut tail: Vec<u8> = Vec::new();
         let mut too_long = false;
+        // The run's earlier file this one begins with copies of, if any (t-12392): the newest of them when the conversation moved twice.
+        let mut moved_from: Option<usize> = None;
         // Where the file's complete lines end (after its last line break): a last line with no line break yet is read by the ticks.
         // A partial line can span multiple steps. Locate its start without saving any of its
         // bytes here. The live reader will pick it up at the usual rate.
@@ -288,15 +292,27 @@ impl TerminalChats {
                 }
             };
             let mut pieces = Vec::new();
+            let mut copies = false;
             let mut at = first;
             while let Some(n) = buf[at..].iter().position(|&b| b == b'\n') {
                 let line = &buf[at..at + n];
                 if line.len() <= MAX_LINE {
-                    pieces.extend(self.read(f, ordinal, start + at as u64, line));
+                    match self.read(f, ordinal, start + at as u64, line) {
+                        Ok(own) => pieces.extend(own),
+                        Err(k) => {
+                            copies = true;
+                            moved_from = moved_from.max(Some(k));
+                        }
+                    }
                 } else {
                     too_long = true;
                 }
                 at += n + 1;
+            }
+            if copies && pieces.is_empty() {
+                // Only copies: nothing of this file's own comes before them.
+                end = 0;
+                break;
             }
             found += pieces.len();
             steps.push(pieces);
@@ -310,13 +326,28 @@ impl TerminalChats {
         let pieces: Vec<Piece> = steps.into_iter().rev().flatten().collect();
         // The task list begins again with each first look: first from the lines just before the window, then the window's own lines,
         // of which only those the ring keeps become plans.
-        f.tasks = Tasks::default();
-        if end > 0 {
-            let primer = prime(&mut file, end, &tail, |at, line| {
-                self.read(f, ordinal, at, line)
-            });
-            f.tasks.fold(primer, usize::MAX, 0);
+        let primer = if end > 0 {
+            prime(&mut file, end, &tail, |at, line| {
+                self.read(f, ordinal, at, line).unwrap_or_else(|k| {
+                    moved_from = moved_from.max(Some(k));
+                    Vec::new()
+                })
+            })
+        } else {
+            Vec::new()
+        };
+        match moved_from.filter(|k| *k < i) {
+            // The conversation goes on from the run's earlier file: that one is looked at first, so the ring holds its last turns (each
+            // once) and the task list carries on from it. Its index is lower, so this ends.
+            Some(k) => {
+                self.first_look(agent, f, k, now_ms);
+                f.file = Some(i);
+                f.carry.clear();
+                f.noticed = false;
+            }
+            None => f.tasks = Tasks::default(),
         }
+        f.tasks.fold(primer, usize::MAX, 0);
         let build_from = pieces.len().saturating_sub(MAX_ENTRIES);
         let mut pieces = f.tasks.fold(pieces, build_from, MAX_FILE_PLANS);
         if ordinal == 1 {
@@ -380,7 +411,7 @@ impl TerminalChats {
                 self.unavailable(agent, f, "too_long", now_ms);
                 continue;
             }
-            let pieces = self.read(f, ordinal, line_start, line);
+            let pieces = self.read(f, ordinal, line_start, line).unwrap_or_default();
             let mut pieces = f.tasks.fold(pieces, 0, usize::MAX);
             if ordinal == 1 {
                 number_first(&mut pieces, &mut f.first, &path, &f.glob, f.format, &f.spec);
@@ -480,6 +511,7 @@ impl TerminalChats {
                 format,
                 &spec,
                 &glob,
+                &known,
             );
             let (mut got, at_start) = match found {
                 Ok(x) => x,
@@ -529,11 +561,18 @@ impl TerminalChats {
     }
 
     /// The pieces of one line that starts at `offset` in the file `ordinal`.
-    fn read(&self, f: &Follow, ordinal: u64, offset: u64, line: &[u8]) -> Vec<Piece> {
+    /// `Err`: it is a copy of a record in that file of the run ([`line_pieces`]).
+    fn read(
+        &self,
+        f: &Follow,
+        ordinal: u64,
+        offset: u64,
+        line: &[u8],
+    ) -> Result<Vec<Piece>, usize> {
         let (Some(id), Ok(text)) = (position(ordinal, offset), std::str::from_utf8(line)) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        read_line(f.format, text.trim_end_matches('\r'), id, &f.spec)
+        line_pieces(f.format, text, id, &f.spec, &f.known)
     }
 
     /// Keeps a piece in the agent's ring, unless an earlier look kept it.
@@ -578,6 +617,27 @@ fn reason_of(e: &std::io::Error) -> &'static str {
     } else {
         "unreadable"
     }
+}
+
+/// The pieces of one line, or `Err` with the index in `known` of the run's own file it is a copy from (t-12392): Claude Code moves a
+/// running conversation into a new file that begins with copies of the old file's records, and both files are the run's, so each turn
+/// is shown once, from where it was first written. A copy of a session the run does not read (a conversation it was resumed from) is
+/// shown as before. A line that is no copy costs one search for the mark.
+fn line_pieces(
+    format: Format,
+    text: &str,
+    id: u64,
+    spec: &ReplySpec,
+    known: &[PathBuf],
+) -> Result<Vec<Piece>, usize> {
+    let text = text.trim_end_matches('\r');
+    if let Some(from) = copied_from(format, text) {
+        let own = |p: &PathBuf| p.file_stem().is_some_and(|s| s == from.as_str());
+        if let Some(k) = known.iter().position(own) {
+            return Err(k);
+        }
+    }
+    Ok(read_line(format, text, id, spec))
 }
 
 /// The fixed start of a `[usage.file]` glob (`{home}` put in): its folders before the first one with a `*`, as the file system
@@ -728,6 +788,8 @@ fn names_a_task_tool(line: &[u8]) -> bool {
 /// whether the file's start was reached. The line `end` falls inside of is read whole, so a page that begins after its first piece
 /// still gets the ones before. A line longer than [`MAX_LINE`] is left out. The file is opened as the live view opens it
 /// ([`open_bound`]); a refusal or a read that fails is the notice's reason.
+/// `known`: the run's files. A step that holds only copies of their records ([`line_pieces`]) counts as the file's start: a moved file
+/// begins with its copies, so nothing of its own comes before them, and the page goes on in the earlier file.
 #[allow(clippy::too_many_arguments)]
 fn older(
     path: &std::path::Path,
@@ -739,6 +801,7 @@ fn older(
     format: Format,
     spec: &ReplySpec,
     glob: &str,
+    known: &[PathBuf],
 ) -> Result<(Vec<Piece>, bool), &'static str> {
     let mut file = open_bound(path, glob)?;
     let len = file.metadata().map_err(|e| reason_of(&e))?.len();
@@ -775,6 +838,7 @@ fn older(
                 .map_or(buf.len(), |n| n + 1)
         };
         let mut pieces = Vec::new();
+        let mut copies = false;
         let mut at = first;
         while let Some(n) = buf[at..].iter().position(|&b| b == b'\n') {
             let line = &buf[at..at + n];
@@ -783,14 +847,17 @@ fn older(
                     position(ordinal, start + at as u64),
                     std::str::from_utf8(line),
                 ) {
-                    pieces.extend(
-                        read_line(format, text.trim_end_matches('\r'), id, spec)
-                            .into_iter()
-                            .filter(|p| p.id < below),
-                    );
+                    match line_pieces(format, text, id, spec, known) {
+                        Ok(own) => pieces.extend(own.into_iter().filter(|p| p.id < below)),
+                        Err(_) => copies = true,
+                    }
                 }
             }
             at += n + 1;
+        }
+        if copies && pieces.is_empty() {
+            end = 0;
+            break;
         }
         found += pieces.len();
         steps.push(pieces);
@@ -926,6 +993,13 @@ mod tests {
                 &format!(r#"{{"task":{{"id":"{n}","subject":"{subject}"}}}}"#),
             ),
         ]
+    }
+
+    /// t-12392: `line` as Claude Code copies it into the file it moves a conversation to, from the session `from`.
+    fn copy_of(line: &str, from: &str) -> String {
+        let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+        v["forkedFrom"] = serde_json::json!({"sessionId": from, "messageUuid": "u"});
+        v.to_string()
     }
 
     /// The plans in the ring, oldest first, as (text, status) lists.
@@ -2081,6 +2155,183 @@ mod tests {
             ["a", "second file", "first file"]
         );
         assert_eq!(older[2].entry_id, position(1, 0).unwrap());
+    }
+
+    /// t-12392: Claude Code 2.1.352 moves a running conversation into a new file at a login change: the new file begins with copies
+    /// of the earlier file's lines (each marked `forkedFrom`), then the turns after the move. Both files are the run's, so a copy is
+    /// never a piece: the Chat view shows the turns after the move, and its older pages each earlier turn once, from the first file.
+    #[test]
+    fn a_conversation_moved_into_a_new_file_shows_each_turn_once() {
+        let r = rig("moved");
+        append(
+            &r,
+            &(person("before the move") + "\n" + &agent_text("old answer") + "\n"),
+        );
+        let moved = r.dir.join("moved.jsonl");
+        let launch = r.file.file_stem().unwrap().to_string_lossy().into_owned();
+        std::fs::write(
+            &moved,
+            format!(
+                "{}\n{}\n{}\n{}\n",
+                copy_of(&person("before the move"), &launch),
+                copy_of(&agent_text("old answer"), &launch),
+                person("after the move"),
+                agent_text("new answer")
+            ),
+        )
+        .unwrap();
+        open(&r);
+        let (_s, sub) = r.board.follow(&r.agent);
+        r.files.set(HashMap::from([(
+            r.agent.clone(),
+            vec![r.file.clone(), moved],
+        )]));
+        r.chats.tick(2);
+        drop(sub);
+        let ring = r.board.snapshot(&r.agent);
+        assert_eq!(
+            ring.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+            [
+                "before the move",
+                "old answer",
+                "after the move",
+                "new answer"
+            ]
+        );
+        let older = all_pages(&r, ring[3].entry_id);
+        assert_eq!(
+            older.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+            ["after the move", "old answer", "before the move"]
+        );
+        // A copy of a session the run does not read (a conversation it was resumed from) is still shown.
+        let r2 = rig("moved-other");
+        append(
+            &r2,
+            &(copy_of(&person("from elsewhere"), "another-session")
+                + "\n"
+                + &person("mine")
+                + "\n"),
+        );
+        open(&r2);
+        assert_eq!(
+            r2.board
+                .snapshot(&r2.agent)
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect::<Vec<_>>(),
+            ["from elsewhere", "mine"]
+        );
+    }
+
+    /// t-12392: a view opened only after the move shows the earlier file's turns and its plan once each, and the task list goes on from
+    /// the earlier file: a change after the move still finds the tasks made before it.
+    #[test]
+    fn a_view_opened_after_the_move_keeps_the_plan() {
+        let r = rig("moved-plan");
+        let launch = r.file.file_stem().unwrap().to_string_lossy().into_owned();
+        let mut before = vec![person("before the move")];
+        before.extend(task_made(1, "Read the parser"));
+        before.extend(task_made(2, "Ship it"));
+        append(&r, &(before.join("\n") + "\n"));
+        let mut after: Vec<String> = before.iter().map(|l| copy_of(l, &launch)).collect();
+        after.push(task_update("u1", "1", r#","status":"completed""#));
+        // Its name sorts after the first file's, for a disk that gives both the same time.
+        let moved = r.dir.join("z-moved.jsonl");
+        std::fs::write(&moved, after.join("\n") + "\n").unwrap();
+        r.files.set(HashMap::from([(
+            r.agent.clone(),
+            vec![r.file.clone(), moved],
+        )]));
+        open(&r);
+        let step = |t: &str, s: ToolStatus| (t.to_string(), s as i32);
+        assert_eq!(
+            plans_of(&r),
+            [
+                vec![step("Read the parser", ToolStatus::Pending)],
+                vec![
+                    step("Read the parser", ToolStatus::Pending),
+                    step("Ship it", ToolStatus::Pending)
+                ],
+                vec![
+                    step("Read the parser", ToolStatus::Completed),
+                    step("Ship it", ToolStatus::Pending)
+                ],
+            ]
+        );
+        let said = |e: &ChatEntry| e.text == "before the move";
+        assert_eq!(
+            r.board
+                .snapshot(&r.agent)
+                .iter()
+                .filter(|e| said(e))
+                .count(),
+            1
+        );
+    }
+
+    /// t-12392: a conversation moved twice: the third file begins with copies from both earlier ones, and each turn is still shown once.
+    #[test]
+    fn a_conversation_moved_twice_shows_each_turn_once() {
+        let r = rig("moved-twice");
+        let launch = r.file.file_stem().unwrap().to_string_lossy().into_owned();
+        let one = person("one");
+        let two = person("two");
+        append(&r, &format!("{one}\n"));
+        // Names in the order of the moves, for a disk that gives the files the same time.
+        let second = r.dir.join("y-moved.jsonl");
+        let third = r.dir.join("z-moved.jsonl");
+        std::fs::write(&second, format!("{}\n{two}\n", copy_of(&one, &launch))).unwrap();
+        std::fs::write(
+            &third,
+            format!(
+                "{}\n{}\n{}\n",
+                copy_of(&one, &launch),
+                copy_of(&two, "y-moved"),
+                person("three")
+            ),
+        )
+        .unwrap();
+        r.files.set(HashMap::from([(
+            r.agent.clone(),
+            vec![r.file.clone(), second, third],
+        )]));
+        open(&r);
+        let ring = r.board.snapshot(&r.agent);
+        let texts = |e: &[ChatEntry]| e.iter().map(|e| e.text.clone()).collect::<Vec<_>>();
+        assert_eq!(texts(&ring), ["one", "two", "three"]);
+        assert_eq!(texts(&all_pages(&r, 0)), ["three", "two", "one"]);
+    }
+
+    /// t-12392: more copies than one page may read ([`REACH`]) do not look like the start of the conversation: the page goes on in the
+    /// earlier file, whose turns are still reached.
+    #[test]
+    fn a_long_run_of_copies_does_not_end_the_history() {
+        let r = rig("moved-long");
+        let launch = r.file.file_stem().unwrap().to_string_lossy().into_owned();
+        append(&r, &(person("the very first") + "\n"));
+        // Its name sorts after the first file's, for a disk that gives both the same time.
+        let moved = r.dir.join("z-moved.jsonl");
+        let line = copy_of(&agent_text(&"c".repeat(1024 * 1024)), &launch) + "\n";
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&moved).unwrap());
+        for _ in 0..=(REACH / line.len() as u64) {
+            out.write_all(line.as_bytes()).unwrap();
+        }
+        out.write_all((person("after the move") + "\n").as_bytes())
+            .unwrap();
+        out.into_inner().unwrap();
+        assert!(std::fs::metadata(&moved).unwrap().len() > REACH);
+        r.files.set(HashMap::from([(
+            r.agent.clone(),
+            vec![r.file.clone(), moved],
+        )]));
+        open(&r);
+        assert_eq!(
+            all_pages(&r, 0)
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect::<Vec<_>>(),
+            ["after the move", "the very first"]
+        );
     }
 
     #[test]

@@ -14,10 +14,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   until its next resume (which runs under a new id and heals it). On blackview no Claude agent's hook states have reached the hub
   since 12-17/18 (agent-279's count, m-…875); whether that is this or another cause is open. Measure at the next login-change fork:
   the session ledger's `session_mismatch` flag for that run says the hooks named another id.
-- **The Chat view and the last reply read the launch id's file after Claude Code moves a conversation in place** (t-12337). The
-  resume follows the moved file and the usage reader counts it (t-12333), but the transcript and `AgentLastReply` readers still open
-  the held id's file, which ends at the fork: an agent's chat shows nothing since the move until its next resume, and a "Continue
-  one" of that id from another agent shows only the turns before the fork.
+- **A "Continue one" of a conversation Claude Code moved in place, picked by its launch id, shows only the turns before the move**
+  (t-12337, t-12392). The agent's own resume follows the move and its Chat view and last reply read the moved file, but the session
+  list offers the launch id's file, which ends at the move; another agent that continues it gets the conversation up to there.
+- **A moved conversation whose earlier file is gone shows only the turns since the move** (t-12392, agent-305's S1). The Chat view
+  hides the copies in the moved file because the earlier file holds the originals. Claude Code cleans up old session files, and then
+  nothing shows those turns; before t-12392 the copies did. Show them as the moved file's own when the earlier file cannot be opened.
 - **A moved conversation Claude Code refuses to resume is retried until the restart limit** (t-12337, agent-249's S3). The node never
   falls back to the launch id, as that would silently lose the turns since the move; a person sees a resume failing as for any
   refused id. If it happens, a fallback that asks the person first would be the place to change it.

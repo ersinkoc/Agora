@@ -218,3 +218,14 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 - The threat-model row is T132 (`docs/security/threat-model.md`), not T129 (which is ADR-0166's, as ADR-0169 already says).
 - The pane head's "Chat" view is named "Conversation" in the window (`locales/en/web.ftl`, `chat-log`).
 - Amendment A (the first piece numbered from the file's start) has no Status line; it is built (`ea977733f`). Listed for the lead.
+
+Build note (t-12392, 2026-12-21): Claude Code 2.1.352 moves a running conversation into a new file at a login change; the new file
+begins with copies of the old file's records, each marked `forkedFrom: {sessionId, …}`. The usage reader binds both files to the run
+(t-12333), so the Chat view read the earlier turns twice, from the old file and again from the copies. A copied record whose
+`sessionId` names one of the run's own files is now no piece (`agora_adapters::transcript::copied_from`), so each turn shows once,
+from where it was first written; a copy of a session the run does not read (a conversation it was resumed from) is shown as before.
+A first look at a moved file looks at the file it was copied from first, so a view opened after the move holds the earlier turns, and
+the task list goes on from them; an older page that meets only copies goes on in the earlier file.
+That costs one look for each move, each at most 64 MiB, bounded by the number of files a run may have. Limit: when the earlier file
+is gone or cannot be read, its copies in the moved file stay hidden, so those turns are not shown.
+Copy last reply already read the newest of the run's files, the moved one.

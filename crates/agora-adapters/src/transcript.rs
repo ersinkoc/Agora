@@ -115,6 +115,19 @@ pub struct Piece {
     pub said: Said,
 }
 
+/// t-12392: the session a line was copied from, when it is a copy of an earlier session's record (Claude Code 2.1.352 moves a running
+/// conversation into a new file whose first records copy the old file's, each marked `forkedFrom: {sessionId, messageUuid}`). `None`
+/// for any other line, and for a format that marks no copies. Read only from a line that holds the mark, so other lines cost nothing.
+pub fn copied_from(format: Format, line: &str) -> Option<String> {
+    match format {
+        Format::ClaudeCodeJsonlV1 if line.contains("\"forkedFrom\"") => {
+            let record = serde_json::from_str::<Value>(line).ok()?;
+            text_of(record.get("forkedFrom")?, "sessionId")
+        }
+        _ => None,
+    }
+}
+
 /// What one line of a session file says (`id`: the line's [`position`]). Untrusted: the agent's tool, a model and its tools wrote it.
 pub fn read_line(format: Format, line: &str, id: u64, spec: &ReplySpec) -> Vec<Piece> {
     let Ok(record) = serde_json::from_str::<Value>(line) else {
@@ -1909,5 +1922,22 @@ mod tests {
         let c1 = js_string("\"\\u{+41}\"");
         let c2 = js_string("\"\\x+1\"");
         assert!(c1.is_none() && c2.is_none(), "signed hex escape accepted");
+    }
+
+    /// t-12392: a Claude Code record copied from an earlier session names it; any other line, and another format, names none.
+    #[test]
+    fn a_copied_record_names_the_session_it_was_copied_from() {
+        let copied = r#"{"type":"user","forkedFrom":{"sessionId":"aaa","messageUuid":"u"},"message":{"role":"user","content":"x"}}"#;
+        assert_eq!(
+            copied_from(Format::ClaudeCodeJsonlV1, copied).as_deref(),
+            Some("aaa")
+        );
+        assert_eq!(copied_from(Format::CodexRolloutV1, copied), None);
+        let own = r#"{"type":"user","message":{"role":"user","content":"forkedFrom"}}"#;
+        assert_eq!(copied_from(Format::ClaudeCodeJsonlV1, own), None);
+        assert_eq!(
+            copied_from(Format::ClaudeCodeJsonlV1, "not json \"forkedFrom\""),
+            None
+        );
     }
 }
