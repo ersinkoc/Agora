@@ -68,12 +68,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   quiet (counted, no Windows terminal would be quiet and a take-up could write over the file it needs). Telling a program's own 1004
   from the pseudo console's needs to know what ConPTY does with a program's `?1004h`: passes it on, or keeps it itself (agent-134 is
   capturing it on WHITE). If ConPTY keeps it, there is nothing to tell apart and the row goes. Harmless (a missed focus event).
-- **The macOS run of t-12344's socket numbers is owed** (2026-12-21, pushed with agent-249's OK, fix forward). On a Mac:
-  `cargo test -p agora-platform --lib listeners -- --nocapture` (its line "macOS: socket … then …" says whether the kernel gave the
-  reopened socket another `soi_so`), `cargo test -p agora-platform --lib listening_ports_tests` (each listening socket nonzero and its
-  own) and `cargo test -p agora-node --lib preview_notice`. A red there means `sockinfo::SO` (macos.rs) is at the wrong offset; the
-  product then reads every socket as unknown (0), which is the behaviour before t-12344, never a false card. Asked of agent-24 and
-  agent-30.
 - **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
   The node sends the image blocks with no text block, proved with `agora-fake-agent` only. A person's run per chat kind (claude-code,
   codex, gemini, opencode, ...) records whether each answers it or refuses it (`adapter.turn_failed`); the record goes into the ADR.
