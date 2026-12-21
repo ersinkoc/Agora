@@ -83,7 +83,7 @@ pub fn read_pack(value: &Value) -> PackRead {
     let name = clean_name(obj.get("name"));
     let name_ok = obj.get("name").is_some_and(Value::is_string)
         && !name.is_empty()
-        && name.chars().count() <= MAX_NAME
+        && name.encode_utf16().count() <= MAX_NAME
         && !is_unsafe(&name);
     if !name_ok {
         issues.push(Issue::PackName);
@@ -232,6 +232,16 @@ mod tests {
         assert!(got.iter().any(|i| matches!(i, Issue::InPackTheme { n: 2, problem } if matches!(problem.issue, Issue::Floor { item: FloorItem::Danger, .. }))));
         assert!(got.iter().any(|i| matches!(i, Issue::InPackTheme { n: 2, problem } if matches!(problem.issue, Issue::Unsafe(_)))));
         assert_eq!(got.last(), Some(&Issue::PackThemeFormat(3)));
+    }
+
+    /// t-12214: a pack's name is measured as the web measures it, in UTF-16 units: 40 characters outside the basic plane are 80 of
+    /// them, over the limit of 60, though only 40 characters.
+    #[test]
+    fn a_packs_name_is_counted_in_utf16_units_as_on_the_web() {
+        let wide: String = "\u{1F300}".repeat(40);
+        assert!(issues(&pack(serde_json::json!({ "name": wide }))).contains(&Issue::PackName));
+        let fits: String = "\u{1F300}".repeat(MAX_NAME / 2);
+        assert!(!issues(&pack(serde_json::json!({ "name": fits }))).contains(&Issue::PackName));
     }
 
     #[test]

@@ -206,7 +206,7 @@ pub const ANSI: [[Rgb; 16]; 2] = [
         [0xc0, 0x84, 0xfc],
         [0x22, 0xd3, 0xee],
         [0xd4, 0xd4, 0xd8],
-        [0x71, 0x71, 0x7a],
+        [0x82, 0x82, 0x8c],
         [0xfc, 0xa5, 0xa5],
         [0x86, 0xef, 0xac],
         [0xfd, 0xe6, 0x8a],
@@ -217,20 +217,20 @@ pub const ANSI: [[Rgb; 16]; 2] = [
     ],
     [
         [0x27, 0x27, 0x2a],
-        [0xb9, 0x1c, 0x1c],
-        [0x15, 0x80, 0x3d],
-        [0xa1, 0x62, 0x07],
+        [0x99, 0x1b, 0x1b],
+        [0x16, 0x65, 0x34],
+        [0x85, 0x4d, 0x0e],
         [0x1d, 0x4e, 0xd8],
         [0x7e, 0x22, 0xce],
-        [0x0e, 0x74, 0x90],
+        [0x15, 0x5e, 0x75],
         [0x52, 0x52, 0x5b],
         [0x52, 0x52, 0x5b],
-        [0xdc, 0x26, 0x26],
-        [0x16, 0xa3, 0x4a],
-        [0xca, 0x8a, 0x04],
+        [0xc4, 0x20, 0x20],
+        [0x13, 0x77, 0x3a],
+        [0x97, 0x5a, 0x06],
         [0x25, 0x63, 0xeb],
         [0x93, 0x33, 0xea],
-        [0x08, 0x91, 0xb2],
+        [0x0e, 0x74, 0x90],
         [0x18, 0x18, 0x1b],
     ],
 ];
@@ -820,6 +820,24 @@ mod tests {
         copy.name = "Mine".into();
         assert!(!draws_flat(&copy));
         assert_eq!(CHROME[C_LAYOUT].0, "layout");
+    }
+
+    /// t-12214: a terminal pane's default palette is the web's (`themes/look.ts` `ANSI`), read from that file, both schemes.
+    #[test]
+    fn the_default_terminal_palette_is_the_webs() {
+        let look = include_str!("../../../../apps/web/src/themes/look.ts");
+        for (scheme, word) in [(0, "dark"), (1, "light")] {
+            let line = look
+                .lines()
+                .find(|l| l.trim_start().starts_with(&format!("{word}: ['#")))
+                .unwrap();
+            let web: Vec<Rgb> = line
+                .split('\'')
+                .filter(|p| p.starts_with('#'))
+                .map(|h| colour::parse_hex(h).unwrap())
+                .collect();
+            assert_eq!(web, ANSI[scheme].to_vec(), "{word}");
+        }
     }
 
     /// The web's `tokens.css` is the source of Dark and Light; these values must stay equal to it.

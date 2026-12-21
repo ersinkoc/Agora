@@ -689,3 +689,46 @@ fn nightfall_words_are_read_and_derived_colours_are_refused() {
         }
     ));
 }
+
+/// t-12214: a font list is read as the web reads it (`themes/tokens.ts` `readValue`): family names separated by commas outside quotes,
+/// a quoted family opened and closed by the same quote, and no quote inside an unquoted one. Counting quote marks let `a"b"c` through,
+/// which CSS cannot parse.
+#[test]
+fn a_font_list_is_family_names_as_the_web_reads_them() {
+    for ok in [
+        "'Inter Variable', Inter, sans-serif",
+        "\"a, b\", c",
+        "monospace",
+    ] {
+        let r = read_value(&v2(
+            json!({ "inherits": "dark", "text": { "font-ui": ok } }),
+        ));
+        assert!(r.theme().is_some(), "{ok}: {:?}", issues(&r));
+    }
+    for bad in ["a\"b\"c", "'Inter\", x", "\"x\"y", "Inter,, x", "'a'b'"] {
+        let r = read_value(&v2(
+            json!({ "inherits": "dark", "text": { "font-ui": bad } }),
+        ));
+        assert!(r.theme().is_none(), "{bad} must be refused");
+    }
+}
+
+/// t-12214: a name is judged as it is shown, after its direction and control characters are taken out: hidden between them, `url(`
+/// is refused in a format-2 name, and a format-1 name keeps none of the pieces, also one that a first removal would leave behind.
+#[test]
+fn a_name_is_judged_as_shown_and_cleaned_until_nothing_unsafe_is_left() {
+    let r = read_value(&v2(
+        json!({ "name": "Night u\u{202e}rl(x)", "inherits": "dark" }),
+    ));
+    assert!(r.theme().is_none());
+    assert!(has(&r, &Issue::Unsafe(field("name"))), "{:?}", issues(&r));
+    let mut file = v1(json!({}));
+    file["name"] = json!("Old uurl(rl(x u;rl(y");
+    let r = read_value(&file);
+    let name = r.theme().map(|t| t.name.clone()).unwrap_or_default();
+    assert!(
+        !name.is_empty() && !crate::theme::is_unsafe(&name),
+        "{name:?}: {:?}",
+        issues(&r)
+    );
+}

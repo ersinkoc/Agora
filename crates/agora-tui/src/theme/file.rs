@@ -268,26 +268,33 @@ fn name_ok(name: &str) -> bool {
     n > 0 && n <= MAX_NAME
 }
 
-/// The pieces of a format-1 name that format 2 refuses, removed (a name of nothing else becomes a dash).
+/// The pieces of a format-1 name that format 2 refuses, removed until none remain (a name of nothing else becomes a dash).
 fn safe_name(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    let mut rest = name;
-    'scan: while let Some(c) = rest.chars().next() {
-        for piece in ["url(", "@import", "expression("] {
-            if rest.len() >= piece.len()
-                && rest.is_char_boundary(piece.len())
-                && rest[..piece.len()].eq_ignore_ascii_case(piece)
-            {
-                rest = &rest[piece.len()..];
-                continue 'scan;
+    let mut current = name.to_string();
+    loop {
+        let mut out = String::with_capacity(current.len());
+        let mut rest = current.as_str();
+        'scan: while let Some(c) = rest.chars().next() {
+            for piece in ["url(", "@import", "expression("] {
+                if rest.len() >= piece.len()
+                    && rest.is_char_boundary(piece.len())
+                    && rest[..piece.len()].eq_ignore_ascii_case(piece)
+                {
+                    rest = &rest[piece.len()..];
+                    continue 'scan;
+                }
             }
+            if !matches!(c, ';' | '}' | '<') {
+                out.push(c);
+            }
+            rest = &rest[c.len_utf8()..];
         }
-        if !matches!(c, ';' | '}' | '<') {
-            out.push(c);
+        if out == current {
+            break;
         }
-        rest = &rest[c.len_utf8()..];
+        current = out;
     }
-    let joined = words(&out);
+    let joined = words(&current);
     if joined.is_empty() {
         "\u{2014}".to_string()
     } else {
@@ -323,14 +330,52 @@ fn read_colour(v: &Value) -> Option<Rgb> {
     v.as_str().and_then(parse_hex)
 }
 
-/// A font list: family names, quoted or not, separated by commas; nothing that could end a CSS declaration.
+/// A font list: family names, quoted or not, separated by commas outside quotes; nothing that could end a CSS declaration.
 fn read_font(v: &Value) -> Option<String> {
     let f = words(v.as_str()?);
     let ok_chars = f.chars().all(|c| {
         c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '.' | ',' | '\'' | '"' | '-')
     });
-    let quotes = f.chars().filter(|c| matches!(c, '\'' | '"')).count();
-    (!f.is_empty() && f.len() <= MAX_FONT && ok_chars && quotes % 2 == 0).then_some(f)
+    if f.is_empty() || f.len() > MAX_FONT || !ok_chars {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut quote: Option<char> = None;
+    for c in f.chars() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+        } else if matches!(c, '\'' | '"') {
+            quote = Some(c);
+        } else if c == ',' {
+            parts.push(part);
+            part = String::new();
+            continue;
+        }
+        part.push(c);
+    }
+    if quote.is_some() {
+        return None;
+    }
+    parts.push(part);
+    for raw in parts {
+        let family = raw.trim();
+        if family.is_empty() {
+            return None;
+        }
+        let first = family.chars().next();
+        if matches!(first, Some('\'') | Some('"')) {
+            let q = first.unwrap_or('"');
+            if family.len() < 3 || !family.ends_with(q) || family[1..family.len() - 1].contains(q) {
+                return None;
+            }
+        } else if family.contains('\'') || family.contains('"') {
+            return None;
+        }
+    }
+    Some(f)
 }
 
 /// A size token's value: the number, or `"18px"` / `"18.5px"` (up to three digits, two decimals), within its range, as `Npx`.
@@ -660,7 +705,10 @@ fn read_format2(value: &Map<String, Value>) -> Read {
         }
     }
     let name = clean_name(value.get("name"));
-    if r.ok("name") && !name_ok(&name) {
+    if r.ok("name") && is_unsafe(&name) {
+        r.unsafe_paths.push("name".to_string());
+        r.issues.push(Issue::Unsafe("name".to_string()));
+    } else if r.ok("name") && !name_ok(&name) {
         r.issues.push(Issue::Name);
     }
 
