@@ -593,9 +593,11 @@ span.machine-jobs__agent { cursor: default; }
    width and scroll with the page; the Map fills what is left under the head and tabs. */
 .shell-machine-part, .shell-machines-tab { display: grid; align-content: start; gap: var(--space-3); padding-block-start: var(--space-3); min-width: 0; }
 .machine-health-side--main { overflow: visible; padding: 0; max-width: 48rem; }
-.shell-machines-mapped { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100%; min-height: 0; }
-.shell-machines-mapped > .shell-machines-tab { display: flex; flex-direction: column; min-height: 0; }
-.shell-machines-mapped > .shell-machines-tab > * { flex: 1 1 auto; min-height: 0; }
+/* Add a machine and fleet notices can each add rows. Only the map grows, and the page scrolls once its stage reaches 17rem. */
+.shell-machines-mapped { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; }
+.shell-machines-mapped > .shell-machines-tab { display: flex; flex-direction: column; flex: 1 0 auto; }
+.shell-machines-mapped > .shell-machines-tab > *, .shell-machines-mapped .fleet-map-frame { flex: 1 0 auto; }
+.shell-machines-mapped :is(.fleet-map, .office-shell) { min-height: 17rem; }
 /* A machine is a row of the group, as an agent is in the Agents list (a tile, so they count at a glance): its name, its reasons in words
    when it has any (critical red, a low disk amber, the rest in the text's colour), then CPU, memory and its fullest disk side by side. */
 .machine-health-row { display: grid; gap: var(--space-1); width: 100%; text-align: start; font: inherit; color: inherit; cursor: pointer; }
@@ -701,6 +703,9 @@ span.machine-jobs__agent { cursor: default; }
 :root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) :is(.kit-group:not(.machine-jobs__fold), .fleet-home-group__title) { font-size: calc(var(--text-16) * 0.9375); font-weight: 650; color: var(--text); }
 :root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) .fleet-home-group__count { color: var(--text-muted); }
 :root:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) { padding: var(--space-8); }
+
+/* Only the map runs edge to edge. Its head shares the other tabs' insets and scrolls with the map. */
+:root .shell-main[data-place='machines'] .shell-machines-mapped > .shell-scroll { flex: none; overflow: visible; padding-block-end: 0; }
 
 /* Nightfall's request card (ADR-0024 Amendment D decision 3, slice N2e-2): a request is told apart by a warm tone, not a line. Home's
    request and each request card of the window (the right sidebar's, the chat's pinned one) are the "needs you" hue at 7 % over a card,

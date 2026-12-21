@@ -40,6 +40,7 @@
     {"id": "machines.job-output", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-health-row]"}, {"click": "[data-machine-jobs] [data-machine-jobs-ended][aria-expanded=\"false\"]"}, {"click": "[data-machine-jobs] [data-job-output]"}], "expect": "[data-job-output-panel] h3", "wait": 60000},
     {"id": "gallery.machine-jobs", "steps": [{"hash": "#/gallery"}], "expect": "[data-gallery-jobs] [data-machine-jobs] [data-job]", "wait": 60000},
     {"id": "machines.map", "steps": [{"hash": "#/machines/map"}], "expect": "main[data-place=\"machines\"]"},
+    {"id": "machines.map.canvas", "steps": [{"hash": "#/machines/map"}, {"click": "[data-machines-tab=map] [role=group] > button:text-is('Map')"}], "expect": "[data-machines-tab=map] .fleet-map"},
     {"id": "machine.clean-up.folders", "steps": [{"hash": "#/machines"}, {"click": "main .machine-health-row"}, {"click": ".kit-tabs [data-tab=\"updates\"]"}, {"click": ".machine-card__actions button:has-text(\"Clean up workspaces\")"}], "expect": "[data-workspace-folders]"},
     {"id": "settings.appearance", "steps": [{"hash": "#/settings/appearance"}], "expect": "[data-settings-section=\"appearance\"]"},
     {"id": "settings.place-names", "steps": [{"hash": "#/settings/appearance"}], "expect": "[data-setting-row=\"place-names\"]"},

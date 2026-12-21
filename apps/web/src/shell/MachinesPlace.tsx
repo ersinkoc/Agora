@@ -150,10 +150,12 @@ function AllMachines({ tab, state, nav, host, head }: { tab: AllMachinesTab; hea
   const health = useMachineHealth(state.machines);
   return (
     <div className={tab === 'map' ? 'shell-machines-mapped' : 'shell-scroll'}>
-      {head}
-      {host.machine?.(undefined, 'overview')}
-      <DetailTabs label={t('shell-all-machines')} current={tab} onSelect={(x) => nav.go('machines', x === 'health' ? undefined : x)}
-        tabs={ALL_TABS.map((x) => ({ id: x, label: t(ALL_KEYS[x]) }))} />
+      <div className={tab === 'map' ? 'shell-scroll' : 'contents'}>
+        {head}
+        {host.machine?.(undefined, 'overview')}
+        <DetailTabs label={t('shell-all-machines')} current={tab} onSelect={(x) => nav.go('machines', x === 'health' ? undefined : x)}
+          tabs={ALL_TABS.map((x) => ({ id: x, label: t(ALL_KEYS[x]) }))} />
+      </div>
       <div className="shell-machines-tab" data-machines-tab={tab}>
         {tab === 'health' ? <HealthSide inMain health={health} machines={state.machines} now={state.now} live={state.link === 'live'} onOpenMachine={(id) => nav.go('machines', id)} />
           : tab === 'plans' ? <MachinesPlans fleet={state.fleet} machines={state.machines} />

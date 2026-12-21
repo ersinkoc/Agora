@@ -2,6 +2,7 @@
 // (Studio Mac) to the demo's own machines; it was drawn on the phone only, because the place read the plain demo list.
 // The demo pages are development pages (the dev server). With apps/web's dependencies installed and a Chromium:
 //   PW_DIR=<dir containing node_modules/playwright-core> CHROME=<chrome> node scripts/e2e-demo-machines.mjs
+import { launch } from './e2e-engine.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ const executablePath = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-play
 const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { host: '127.0.0.1', port: 0, watch: null } });
 await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
-const browser = await pw.chromium.launch({ executablePath, args: ['--no-sandbox'] });
+const browser = await launch(pw, { executablePath, args: ['--no-sandbox'] });
 const failures = [];
 try {
   for (const [label, viewport, touch] of [['desktop', { width: 1280, height: 860 }, false], ['phone', { width: 390, height: 844 }, true]]) {
@@ -30,6 +31,85 @@ try {
       if (!await page.getByText('Laptop').first().waitFor({ state: 'attached', timeout: 3000 }).then(() => true, () => false)) failures.push(`${label} ${flags}: the demo's own machine is gone`);
       await ctx.close();
     }
+  }
+  // t-12446: the update demo supplies a real fleet line above the tabs. Exercise both optional blocks independently.
+  for (const [width, height] of [[1440, 900], [1024, 700], [1024, 420], [390, 844]]) {
+    const phone = width === 390;
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
+    page.setDefaultTimeout(10000);
+    await page.goto(`${base}?demo-update&demo-lan#/machines/map`);
+    await page.getByText('Studio Mac').first().waitFor({ state: 'attached' });
+    await page.keyboard.press('Escape');
+    if (phone) {
+      // The phone's list has no All machines tabs. The map address must still open the list.
+      assert.equal(await page.locator('.shell-machines-mapped').count(), 0);
+      await page.close();
+      continue;
+    }
+    const add = page.locator('main .shell-main-head button[aria-expanded]');
+    for (const open of [false, true]) {
+      for (const lines of [true, false]) {
+        const sizes = [];
+        for (const tab of ['health', 'plans', 'map']) {
+          await page.locator(`main .kit-tabs [data-tab="${tab}"]`).click();
+          await page.locator(`[data-machines-tab="${tab}"]`).waitFor();
+          if ((await add.getAttribute('aria-expanded') === 'true') !== open) await add.click();
+          await page.locator('main .machines--lines').evaluate((el, show) => { el.style.display = show ? '' : 'none'; }, lines);
+          await page.evaluate(() => document.fonts.ready);
+          if (tab === 'map') {
+            await page.locator('main [data-machines-tab] [role=group] > button').first().click();
+            await page.locator('main .fleet-map').waitFor();
+          }
+          const size = await page.locator('main .kit-tabs').evaluate((tabs) => {
+            const main = tabs.closest('main');
+            const area = tabs.closest('main > .shell-scroll, .shell-machines-mapped');
+            area.scrollTop = 0;
+            const title = main.querySelector('.shell-main__title').getBoundingClientRect();
+            const strip = tabs.getBoundingClientRect();
+            const position = [title.left, title.top, strip.left, strip.top, strip.width];
+            const inset = main.querySelector('[data-machines-tab]').firstElementChild.getBoundingClientRect().top - strip.bottom;
+            if (area.matches('.shell-machines-mapped')) area.scrollTop = area.scrollHeight;
+            const frame = main.querySelector('.fleet-map-frame');
+            return { position, inset, height: tabs.offsetHeight, open: !!main.querySelector('.shell-machines-add').offsetHeight,
+              lines: !!main.querySelector('.machines--lines').offsetHeight, scroll: area.scrollTop,
+              gap: frame && Math.round(main.getBoundingClientRect().bottom - frame.getBoundingClientRect().bottom),
+              min: parseFloat(getComputedStyle(document.documentElement).fontSize) * 17, map: frame?.querySelector('.fleet-map').offsetHeight };
+          });
+          sizes.push(size);
+          const capture = async (name) => {
+            if (!process.env.AGORA_SCREENSHOTS || !lines) return;
+            await page.locator('main').evaluate((main) => { main.firstElementChild.scrollTop = 0; });
+            for (const colorScheme of ['light', 'dark']) {
+              await page.emulateMedia({ colorScheme });
+              await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
+              await page.screenshot({ path: join(process.env.AGORA_SCREENSHOTS, `${name}-${width}-${height}-${open}-${colorScheme}.png`), animations: 'disabled' });
+            }
+          };
+          if (tab !== 'plans') await capture(tab);
+          if (tab === 'map' && height >= 700) {
+            await page.locator('main [data-machines-tab] [role=group] > button').nth(1).click();
+            await page.locator('main .office-stage').waitFor();
+            const office = await page.locator('main .office-shell').evaluate((el) => {
+              const area = el.closest('.shell-machines-mapped');
+              area.scrollTop = area.scrollHeight;
+              return { gap: area.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom,
+                height: el.querySelector('.office-stage').offsetHeight };
+            });
+            if (Math.abs(office.gap) > 1 || office.height < size.min) failures.push(`3D ${width} add=${open} lines=${lines}: ${JSON.stringify(office)}`);
+            await capture('3d');
+            await page.locator('main [data-machines-tab] [role=group] > button').first().click();
+          }
+        }
+        const label = `${width}x${height} add=${open} lines=${lines}`;
+        const map = sizes[2];
+        if (!sizes.every((s) => s.height === map.height && s.position.every((v, i) => Math.abs(v - map.position[i]) <= 1) && s.open === open && s.lines === lines)
+          || Math.abs(map.inset - sizes[0].inset) > 1 || Math.abs(map.gap) > 1 || !(map.map >= map.min) || (height === 420 && open && !map.scroll)) {
+          failures.push(`${label}: ${JSON.stringify(sizes)}`);
+        }
+        console.log(label, sizes.map((s) => s.height), sizes.map((s) => s.inset), map.map, map.gap, map.scroll);
+      }
+    }
+    await page.close();
   }
   assert.deepEqual(failures, []);
   console.log('ok demo machines: the desktop place and the phone page list the same machines');
