@@ -83,7 +83,9 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   - **Phone:** has none.
   - **Needs you tab:** never repeats what the window shows (t-4267, UI round 3). On Home, whose list is the queue, the sidebar has no
     Needs you tab; it starts open there again (the maintainer's Q5, t-11691; t-11053 had folded it) and the person's own choice wins:
-    it opens on the next subject, without changing the one this browser saved (t-5470).
+    it opens on the next subject, without changing the one this browser saved (t-5470). On Home it opens as a quiet "Changes ·
+    Finished" column, its subjects one click away behind the top bar's panel icon (ADR-0024 Amendment D, move 2;
+    [shell-chrome.md](shell-chrome.md#right-sidebar)).
     Its cards follow Home's rule (t-4475): Allow only beside a request read whole there, else **Review**, which opens that request on
     Home, and **Deny** ([approvals.md](approvals.md)).
   The panes keep at least 480 px (t-4132): while they would not, the sidebar folds to its rail by itself, and the rail's open button
@@ -92,7 +94,8 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
 - **Main area:** the place's view. Home shows what its list chose (t-11053): the Overview is the fleet console without a request card, its
   agents under four headings by state, each with its count: **Needs you** (only while Home's list is folded; open, the list holds them
   and the head's "N need you" opens the first: the maintainer's (b), 2026-12-20), **Working** (an agent that waits is not counted here, as the
-  status bar does not; drawn as Working cards, docs/ux/shell-chrome.md), **Finished or failed** and **Stopped or idle**, most urgent first inside each, an empty group left out (ADR-0024
+  status bar does not; drawn as Working cards, docs/ux/shell-chrome.md), **Finished or failed** (only while Home's right sidebar is not its quiet column,
+  which holds them: ADR-0024 Amendment D, move 2) and **Stopped or idle**, most urgent first inside each, an empty group left out (ADR-0024
   Amendment B, K6; `homeGroups` in `net/fleet.ts`); a report shows its task with the Board's Read report, Accept and Return to Backlog; a machine
   asking to join, its card; a request is
   shown as the page, else the one that expires first (t-4271, t-4418, `NeedsRequest.tsx`): the ask as its title, the agent's

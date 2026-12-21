@@ -3,3 +3,7 @@
 import { createContext } from 'react';
 
 export const SideShownContext = createContext(false);
+
+// ADR-0024 Amendment D, move 2: whether Home's quiet right column is on screen holding "Finished or failed" (shell/homeSide.ts), so
+// Home's Overview leaves that group out; whenever the column is not drawn the group is back in the main area.
+export const EndedInSideContext = createContext(false);

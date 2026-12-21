@@ -30,6 +30,9 @@ try {
 
   const panel = page.locator('#inspector-panel');
   const openChanges = async () => {
+    // Home opens its sidebar as the quiet column (ADR-0024 Amendment D, move 2): the panel icon's next click shows the subjects.
+    await page.locator('[data-sidebar-switch]').waitFor();
+    if (await page.locator('[data-home-quiet]').count()) await page.locator('[data-sidebar-switch]').click();
     const rail = page.locator('.rail__btn[aria-label^="Changes"]').first();
     if (await rail.getAttribute('aria-selected') !== 'true') await rail.click();
     await panel.waitFor();

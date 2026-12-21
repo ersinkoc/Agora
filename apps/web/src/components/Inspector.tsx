@@ -30,6 +30,10 @@ import { badgeText, railItems, railLabel, resolveTab, type RailTab } from './rai
 import { useCommands } from '../keys/registry';
 import { ariaKey, shownKey, useKeymap } from '../keys/view';
 import { useSelectionSlide } from './kit/useSelectionSlide';
+import { AgentAvatar, ListGroup, ListRow, stateTone } from './kit';
+import { Mark } from './StateBadge';
+import { endedWithError } from '../model';
+import { agentKindOf, homeGroups } from '../net/fleet';
 
 type Tab = RailTab;
 
@@ -37,7 +41,7 @@ type Tab = RailTab;
 // time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; from 700 px up to
 // that it takes its own room and pushes the content aside, so it never covers a terminal (t-1149); below 700 px it is a drawer over the
 // content, so the rail never clips (app.css).
-export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, heldMessages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, tab, onTab, pairing, foldedNote, calm, without }: {
+export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, heldMessages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, quiet, onTabsAsked, tab, onTab, pairing, foldedNote, calm, without }: {
   // t-4267: what the Needs you tab says when it lists nothing because the main area shows what needs you ("Nothing else waits.").
   calm?: string;
   fleet?: readonly AgentTileModel[];
@@ -77,6 +81,10 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   pairing?: PairingUi;
   // t-5470: the subject the main area already is (Needs you on its own place), left out of the tabs; the saved choice is not changed.
   without?: RailTab;
+  // ADR-0024 Amendment D, move 2: Home draws the open sidebar as a quiet column (its Changes, and its agents that finished or failed)
+  // with no tab strip; a subject's key or rail button asks for the tabs (`onTabsAsked`), and the top bar's panel icon walks the steps.
+  quiet?: boolean;
+  onTabsAsked?: () => void;
 }) {
   // ADR-0155 Amendment B: a give that waits for the owner's OK to type is one more thing that needs the person.
   const gives = useGiveNoticeCount();
@@ -90,7 +98,8 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   const focusPanel = useRef(false);
   // In the tab form the tab unmounts with the panel: focus goes to its icon on the rail once that is drawn.
   const close = () => { onOpenChange(false); setTimeout(() => document.getElementById(`rail-${active}`)?.focus(), 0); };
-  const press = (id: RailTab) => { if (open && id === active) close(); else { focusPanel.current = true; onTab(id); onOpenChange(true); } };
+  // From the quiet column (or folded on Home) a subject asks for the tabs: it opens that subject, never folds the column.
+  const press = (id: RailTab) => { if (open && !quiet && id === active) close(); else { focusPanel.current = true; onTab(id); onOpenChange(true); onTabsAsked?.(); } };
   useEffect(() => { if (open && focusPanel.current) panel.current?.focus(); focusPanel.current = false; }, [open, active]);
   // Something new that needs the user wins over a subject that is quietly open; one that goes away does not pull the user back.
   const seen = useRef(needs);
@@ -136,8 +145,13 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
     </button>;
   };
 
-  return <aside className="inspector inspector--tabs" aria-label={t('console-activity')} data-open={open}>
-    {open && <section ref={panel} tabIndex={-1} className="inspector__panel" id="inspector-panel" role={across && !tabRow ? 'region' : 'tabpanel'} aria-labelledby={across && !tabRow ? 'inspector-title' : `rail-${active}`}
+  const shownQuiet = open && !!quiet;
+  return <aside className={`inspector inspector--tabs${shownQuiet ? ' inspector--quiet' : ''}`} aria-label={t('console-activity')} data-open={open}>
+    {shownQuiet && <section ref={panel} tabIndex={-1} className="inspector__panel" id="inspector-panel" role="region" aria-label={t('console-activity')} data-home-quiet=""
+      onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.contains(e.target as Node)) { e.stopPropagation(); close(); } }}>
+      <QuietColumn fleet={fleet} changed={changed} onOpen={onOpen} onReview={onReview} onPane={onPane} />
+    </section>}
+    {open && !quiet && <section ref={panel} tabIndex={-1} className="inspector__panel" id="inspector-panel" role={across && !tabRow ? 'region' : 'tabpanel'} aria-labelledby={across && !tabRow ? 'inspector-title' : `rail-${active}`}
       onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.contains(e.target as Node)) { e.stopPropagation(); close(); } }}>
       <div className="flex h-10 flex-none items-center justify-between gap-2 border-b border-edge ps-3 pe-1">
         <h2 id="inspector-title" className="panel-title">{label}</h2>
@@ -244,6 +258,31 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
     {tab === 'usage' && <SideUsage fleet={fleet} machines={machines ?? []} />}
     {tab === 'board' && kept.length === 0 && !machines?.some((m) => m.missingProjects?.length) && <EmptyState icon="folder" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
   </>;
+}
+
+// ADR-0024 Amendment D, move 2: Home's quiet column. Its Changes (the Changes subject's own list) and its agents that finished or failed
+// (Home's "Finished or failed" group, which the main area leaves out while this is drawn: shell/homeSide.ts), each under a quiet head with
+// its count, no tab strip and no close button: the top bar's panel icon walks Home's steps. A row opens its agent.
+function QuietColumn({ fleet, changed, onOpen, onReview, onPane }: {
+  fleet: readonly AgentTileModel[]; changed: readonly AgentTileModel[]; onOpen: (id: string) => void; onReview?: (id: string) => void; onPane?: (id: string) => void;
+}) {
+  const ended = homeGroups(fleet).find((g) => g.key === 'ended')?.agents ?? [];
+  return <div className="min-h-0 flex-1 overflow-y-auto p-3 grid content-start gap-4">
+    <section aria-label={t('ide-tab-changes')} data-home-quiet-changes="">
+      <ListGroup label={t('ide-tab-changes')} count={changed.length} />
+      <Details tab="changes" fleet={fleet} attention={[]} approvals={[]} changed={changed} boards={[]} messages={[]} onOpen={onOpen} onReview={onReview} onPane={onPane} />
+    </section>
+    {ended.length > 0 && <section aria-label={t('home-group-ended')} data-home-quiet-ended="">
+      <ListGroup label={t('home-group-ended')} count={ended.length} />
+      <div className="shell-list">{ended.map((a) => {
+        const failed = endedWithError(a);
+        const tone = failed ? 'danger' : stateTone(a.state);
+        return <ListRow key={a.id} leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />} label={visible(a.name)} onClick={() => onOpen(a.id)}
+          sub={<>{a.project && <>{visible(a.project)} · </>}<span className={`kit-word kit-tone-${tone}`}>{t(failed ? 'fleet-failed' : `state-${a.state}`)}</span></>}
+          meta={<span aria-hidden className={`kit-mark kit-tone-${tone}`}><Mark state={a.state} failed={failed} /></span>} />;
+      })}</div>
+    </section>}
+  </div>;
 }
 
 // A Changes row's two lines (t-5389, UI round 9): the title is what a person names the change by, never a file-system path: a shared

@@ -101,6 +101,12 @@ describe('the window shell', () => {
     expect(side().getAttribute('data-open')).toBe('false');
     go('Home');
     expect(side().getAttribute('data-open')).toBe('true'); // Home's default: open (Q5)
+    // ADR-0024 Amendment D, move 2: on Home it opens as the quiet column, the panel icon's next click shows its subjects, and the one
+    // after folds it.
+    expect(host.querySelector('[data-home-quiet]')).not.toBeNull();
+    act(() => sidebarSwitch().click());
+    expect(side().getAttribute('data-open')).toBe('true');
+    expect(host.querySelector('[data-home-quiet]')).toBeNull();
     act(() => sidebarSwitch().click());
     expect(side().getAttribute('data-open')).toBe('false');
     go('Projects');

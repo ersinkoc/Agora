@@ -400,7 +400,7 @@ export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, w
 
 // Home: the fleet as a console (docs/ux/visual-language.md, "Glance"). Everything is derived from the props (render is pure): the counts,
 // the queue of what needs you and the tiles are one memoised pass over the list; the clock only moves the times.
-export function FleetConsole({ fleet, machines, approvals, usage, link, now, onOpen, onStart, onResolve, onReview, onRetry, pairing, guest, watching, onMore, framed, queue = true, listed = false, onNeeds }: {
+export function FleetConsole({ fleet, machines, approvals, usage, link, now, onOpen, onStart, onResolve, onReview, onRetry, pairing, guest, watching, onMore, framed, queue = true, listed = false, endedAside = false, onNeeds }: {
   fleet: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   approvals: readonly ApprovalModel[];
@@ -431,6 +431,8 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   listed?: boolean;
   /** With `listed`: the head's "N need you" is a link that opens the first request. */
   onNeeds?: () => void;
+  /** Home's Overview while Home's quiet right column holds "Finished or failed" (ADR-0024 Amendment D, move 2): no such group here. */
+  endedAside?: boolean;
 }) {  const roles = useAgentRoles();
 
   const view = useMemo(() => fleetView(fleet, approvals, machines, pairing?.cards), [fleet, approvals, machines, pairing?.cards]);
@@ -492,7 +494,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
         {groups.length === 0 && <p className="muted m-0">{t('fleet-filter-none')}</p>}
         {/* t-4358: the frame's Home is short cards, most urgent first, each naming its machine and project; ADR-0024 Amendment B (K6)
             puts them under three headings by state: Working, Finished or failed, Stopped or idle. */}
-        {framed && groups.length > 0 && homeGroups(groups.flatMap((g) => g.agents)).filter((g) => !(listed && g.key === 'waiting')).map((g) => (
+        {framed && groups.length > 0 && homeGroups(groups.flatMap((g) => g.agents)).filter((g) => !(listed && g.key === 'waiting') && !(endedAside && g.key === 'ended')).map((g) => (
           <section key={g.key} className="fleet-home-group" aria-labelledby={`${groupId}-${g.key}`}>
             <h3 id={`${groupId}-${g.key}`} className="fleet-home-group__title">{t(`home-group-${g.key}`)}<span className="fleet-home-group__count">{g.agents.length}</span></h3>
             {/* ADR-0024 Amendment D, move 4 (t-12121): the Working group is cards (what each does, its model, how long); the others stay. */}

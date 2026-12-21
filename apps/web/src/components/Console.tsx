@@ -86,6 +86,8 @@ import { addressOfPlace } from '../net/placeAddress';
 import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, writeAddress, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useCanvasInset, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
 import { mainNeeds, sidebarHasNews, withoutMain } from '../shell/sidebarShown';
 import { homeNeedsItem } from '../net/homeItem';
+import { endedInSide, panelClick, sideForm } from '../shell/homeSide';
+import { EndedInSideContext } from '../shell/sideShown';
 import { ALL_BOARDS, type PlaceId, type PlaceProps, type SettingsHost, type ShellHost } from '../shell/place';
 
 const MAX_AUTO_PINNED = 4;
@@ -309,8 +311,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // t-4267 (UI round 3, R3-6): in the shell whether the right sidebar is open is remembered per place once the person opens or folds it
   // there. Settings and Team chat start folded, and other places with no choice follow the window's sidebar default (t-3974).
   const [placeSidebar, setPlaceSidebar] = useState<SidebarChoices>(() => loadSidebarChoices());
-  // Home's sidebar starts open again (the maintainer's Q5, 2026-12-20, t-11691; t-11053 had folded it): it holds its six subjects, and
-  // its Needs you is left out there (Home's list is the queue). The person's own choice on Home still wins.
+  // Home's sidebar starts open again (the maintainer's Q5, 2026-12-20, t-11691; t-11053 had folded it), as the quiet "Changes · Finished"
+  // column (ADR-0024 Amendment D, move 2); its subjects, without Needs you (Home's list is the queue), are the panel icon's next click.
+  // The person's own choice on Home still wins.
   const placeDefault = shellAt.place !== 'settings' && shellAt.place !== 'chat';
   const showHere = placeSidebar[shellAt.place] ?? (placeDefault && showDetails);
   const detailsShown = showHere && (endRoom || overFloor);
@@ -319,6 +322,15 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     setOverFloor(open && !endRoom);
     setPlaceSidebar((cur) => { const next = { ...cur, [shellAt.place]: open }; saveSidebarChoices(next); return next; });
   }, [endRoom, shellAt.place]);
+  // ADR-0024 Amendment D, move 2 (the maintainer's "evet", 2026-12-20): on Home the open sidebar is a quiet "Changes · Finished" column
+  // until the person asks for its subjects (the panel icon's second click, a subject's key or rail button). For this visit only: Home
+  // opens on the column again. Opening the sidebar from folded starts on the column.
+  const [homeTabs, setHomeTabs] = useState(false);
+  useEffect(() => { if (shellAt.place !== 'home') setHomeTabs(false); }, [shellAt.place]);
+  const quietSide = sideForm(shellAt.place, homeTabs) === 'quiet';
+  const endedSide = endedInSide(shellAt.place, detailsShown, homeTabs);
+  const openSide = useCallback((open: boolean) => { if (open && !detailsShown) setHomeTabs(false); setDetailsOpen(open); }, [detailsShown, setDetailsOpen]);
+  const clickPanel = () => { const next = panelClick(shellAt.place, detailsShown, homeTabs); setDetailsOpen(next.open); setHomeTabs(next.tabs); };
   // t-4478 (R6-4): while the shell's right sidebar is open it draws the requests, so the Office's campus column points to it instead of
   // listing them again; the way there opens the sidebar on Needs you.
   const sidebarNeeds = useMemo(() => (detailsShown ? () => { setRailTab('needs'); setDetailsOpen(true); } : undefined), [detailsShown, setRailTab, setDetailsOpen]);
@@ -632,7 +644,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const inspector = <Inspector fleet={fleet} machines={machines} now={now} pairing={sideNeeds.pairing} attention={sideNeeds.attention} approvals={sideNeeds.approvals}
           calm={shownInMain ? t('shell-sidebar-nothing-else') : undefined} without={shellAt.place === 'home' ? 'needs' : undefined} notice={notice} changed={changed} boards={boards} messages={messages} {...(heldMessages ? { heldMessages } : {})} usage={usage} projects={projects} onOpen={onOpen}
           onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined}
-          onRequest={(id) => goPlace('home', homeNeedsItem(id))} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={detailsShown} onOpenChange={setDetailsOpen} tab={railTab} onTab={setRailTab} foldedNote={foldedForRoom ? t('shell-sidebar-folded-for-room') : undefined} />
+          onRequest={(id) => goPlace('home', homeNeedsItem(id))} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={detailsShown} onOpenChange={openSide} quiet={quietSide} onTabsAsked={() => setHomeTabs(true)} tab={railTab} onTab={setRailTab} foldedNote={foldedForRoom ? t('shell-sidebar-folded-for-room') : undefined} />
   // A tool, a preset or the preview opens in the panes, and the panes are the Agents place: go there first.
   const inAgents = (items: MenuItem[]): MenuItem[] => items.map((item) => ({
     ...item, ...(item.run ? { run: () => { goPlace('agents'); item.run?.(); } } : {}), ...(item.items ? { items: inAgents(item.items) } : {}),
@@ -694,6 +706,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     <Arrangement.Provider value={arrangement}>
     <AgentMenuContext.Provider value={agentMenu}>
     <SidebarNeeds.Provider value={sidebarNeeds}>
+    <EndedInSideContext.Provider value={endedSide}>
       <Shell places={PLACES} props={shellProps} side={showAgents} onSide={setShowAgents} sideRoom={sideCap(windowWidth, frameBar, detailsShown ? rightWidth : RAIL_PX)}
         aside={<div ref={shellEnd} className="shell-end" data-open={detailsShown} style={{ ['--shell-end-w' as string]: `${rightWidth}px` }}>
           {detailsShown && <div className="shell-end__resize"><Resizer side="end" value={rightWidth} min={260} max={560} reset={320} onChange={setRightWidth} /></div>}
@@ -715,8 +728,10 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           {shellLayout.dialogs}
           {themeAsked > 0 && <ThemePicker key={themeAsked} trigger={false} open onOpenChange={(open) => { if (!open) setThemeAsked(0); }} />}
           {/* The right sidebar's switch (docs/ux/shell-chrome.md, top bar item 7): pressed while it is open. */}
-          <button type="button" className="ide-iconbtn" data-sidebar-switch aria-pressed={detailsShown} onClick={() => setDetailsOpen(!detailsShown)}
-            aria-label={t(detailsShown ? 'ide-hide-panel' : 'ide-show-details')} title={t(detailsShown ? 'ide-hide-panel' : 'ide-show-details')}><Icon name="panelRight" /></button>
+          {/* On Home it walks folded → the quiet column → its subjects → folded (move 2): it says "Show details", not pressed, until the
+              subjects show. */}
+          <button type="button" className="ide-iconbtn" data-sidebar-switch aria-pressed={detailsShown && !quietSide} onClick={clickPanel}
+            aria-label={t(detailsShown && !quietSide ? 'ide-hide-panel' : 'ide-show-details')} title={t(detailsShown && !quietSide ? 'ide-hide-panel' : 'ide-show-details')}><Icon name="panelRight" /></button>
           {/* One of the top bar's quiet end icons (ADR-0024 Amendment D decision 4): its word is its name, its sentence the tooltip. */}
           {onLock && <button type="button" className="ide-iconbtn" onClick={onLock} aria-label={t('lock-now')} title={t('lock-now-hint')}><Icon name="lock" /></button>}
         </>}
@@ -738,6 +753,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       {browsing && filesOf && find(browsing) && filesOf(find(browsing) as AgentTileModel) && <FilesDialog agent={find(browsing) as AgentTileModel} files={filesOf(find(browsing) as AgentTileModel) as WorkspaceFiles} load={loadDiff} held={heldFiles(boards, find(browsing) as AgentTileModel)} onClose={() => setBrowsing(undefined)} />}
       {removing && workspaces && <WorkspaceCleanup machine={{ id: removing.machineId ?? '', name: removing.machine }} actions={workspaces} only={{ branch: removing.worktree?.branch ?? '', folder: removing.worktree?.path ?? '' }} onClose={() => setRemoving(undefined)} />}
       {reviewing && loadDiff && find(reviewing) && <DiffDialog agent={find(reviewing) as AgentTileModel} load={loadDiff} read={filesOf?.(find(reviewing) as AgentTileModel)?.read} onClose={() => setReviewing(undefined)} />}
+    </EndedInSideContext.Provider>
     </SidebarNeeds.Provider>
     </AgentMenuContext.Provider>
     </Arrangement.Provider>

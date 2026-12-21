@@ -86,6 +86,11 @@ try {
     await tab.first().waitFor();
     await tab.first().click();
   };
+  // Home opens its sidebar as the quiet column (ADR-0024 Amendment D, move 2): the panel icon's next click shows the subjects.
+  const clipboardTab = async (page) => {
+    if (await page.locator('[data-home-quiet]').count()) await page.locator('[data-sidebar-switch]').click();
+    await page.locator('#rail-clipboard').click();
+  };
   await openPane(sender, 'fake-adapter');
   const draft = sender.getByRole('textbox', { name: 'What should it do?', exact: true })
     .or(sender.getByRole('combobox', { name: 'What should it do?', exact: true }));
@@ -99,7 +104,7 @@ try {
   };
   const plain = 'kubectl get pods -n staging';
   await copyFromDraft(plain);
-  await sender.locator('#rail-clipboard').click();
+  await clipboardTab(sender);
   const senderTab = sender.locator('#inspector-panel');
   const senderRow = (text) => senderTab.locator('[data-clipboard-item^="c:"]').filter({ hasText: text });
   await senderRow(plain).waitFor();
@@ -110,7 +115,7 @@ try {
   await openPane(receiver, 'shell');
   await receiver.locator('.xterm-rows').getByText('Clipboard tab fixture ready', { exact: false }).waitFor();
   await receiver.locator('.xterm-helper-textarea').locator('visible=true').first().focus();
-  await receiver.locator('#rail-clipboard').click();
+  await clipboardTab(receiver);
   const receiverTab = receiver.locator('#inspector-panel');
   const shared = receiverTab.locator('[data-clipboard-shared] [data-clipboard-item]');
   const item = shared.filter({ hasText: plain });

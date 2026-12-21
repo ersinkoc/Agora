@@ -174,6 +174,13 @@ Usage**. Changes, Projects, Team chat and Usage are places too, and stay here be
   It never repeats what the window shows (t-4267): on Home, whose list is the queue, it has no Needs you tab: it opens on the next
   subject, and the subject this browser chose stays saved (t-5470). A saved subject the sidebar does not offer now (Usage with nothing
   to measure) opens Needs you.
+- **On Home it is a quiet column** (ADR-0024 Amendment D, move 2; the maintainer's "evet", 2026-12-20). Open, it shows Home's
+  **Changes** and its agents that **Finished or failed**, each under a quiet head with its count, with no header, tab strip or close
+  button; a row opens its agent (a change opens its review, as the Changes tab's row does). The other subjects stay one click away:
+  the top bar's panel icon walks Home's steps, one click each, folded → the column → its subjects (today's header and tabs, without
+  Needs you) → folded, and says "Show details" until the subjects show. A subject's rail button or key (`Alt Shift 2…6`) opens that
+  subject. Home opens on the column again each visit. While the column is drawn, Home's Overview leaves "Finished or failed" out;
+  whenever it is not (folded, folded for room, the subjects open), the group is back in the Overview.
 - Below 1280 px it is closed by default (at 1200 px six panes beside it were too narrow for a chat); at the phone width there is
   none (the phone has its tabs).
 
