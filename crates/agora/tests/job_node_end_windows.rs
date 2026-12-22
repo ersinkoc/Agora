@@ -515,6 +515,7 @@ fn the_runner_enforces_the_cap_on_the_whole_tree() {
                 target_dir: None,
                 memory_cap: Some(cap),
                 memory_watch: None,
+                makes_scope: false,
                 scope_name: "windows-job-test".into(),
                 on_first: None,
                 on_alive: None,
