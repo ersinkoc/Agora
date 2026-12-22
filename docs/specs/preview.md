@@ -7,6 +7,9 @@ domain exist (`schema/agora/v1/preview.proto`, `docs/specs/protocol.md` "Preview
 offer `preview.v1`. The hub routes the window's open, close and list commands, checks who may enter a preview and issues
 `PreviewConnect` itself when a connection arrives on the preview's origin.
 
+A local client that needs its other streams to stay responsive should open a separate control connection for each preview, as the hub does.
+On Windows (t-12449, d206f6d7a, 40 runs per case), with one 256 KiB preview window in 16 KiB frames, a 32-byte reply on the same connection took 0.22 ms at p95 to reach a fast reader and 55.09 ms when the reader paused 2 ms after each 4 KiB read.
+
 ## What it is
 A **forward** is a named, owner-approved path from the window to one port on the **loopback** of one node (`127.0.0.1` or `::1`), for a limited time. The window
 shows the page in an isolated frame. Nothing else on the node's loopback becomes reachable.

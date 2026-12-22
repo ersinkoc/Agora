@@ -27,7 +27,7 @@ What exists:
   bound to this run by ADR-0042 point 2 and ADR-0060, for usage, and since ADR-0150 for **Copy last reply**, with `[reply]` rules that
   tell the person's turns from the tool's own notices (engines 14 to 16).
 - `agent.prompt` already types text and Enter into a terminal agent, behind the typing grants of ADR-0041.
-- A terminal agent's approvals already show as request cards (screen detection, `blocked`).
+- Screen detection (`blocked`) opens the agent from Needs you. An actionable request card requires a waiting permission hook (ADR-0200, layer 1).
 - `chat.subscribe` for a terminal agent today answers with an empty ring that never fills: the node only checks that the agent exists.
 
 The session file holds the whole conversation in a stable, structured form. The screen does not: a full-screen program redraws on the

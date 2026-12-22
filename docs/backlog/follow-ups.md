@@ -36,9 +36,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   review). Card designs show it (`CardNoAsk`, which follows `actsFreely(session)`); the plain row's `NoAskBadge` follows only how the agent
   was started, so a T15 sign is missing there. **decision**: whether Classic follows `CardNoAsk`. The hover tools' copy follows whichever
   the row draws.
-- **ADR-0168's context says a terminal agent's approvals already show as request cards** (`docs/adr/0168-…:30`); they do not: Needs you
-  shows such an agent only as a row that opens it (`HomeQueue.tsx:98-101`, found by t-12267). Correct the line (an Accepted ADR: a
-  one-line note pointing at ADR-0200) when ADR-0200's layer 1 lands.
 - **The desktop icon's strokes soften at 16 px** (t-12286, agent-272). The wing is recognisable, but its strokes are only
   1.07 px wide and run together. Try a dedicated 16 px drawing for the PNG and the matching ICO entry with a smaller inset
   and a stroke near 3.4 on the 24-unit grid. Compare it at native size on the taskbar before changing the other sizes.
@@ -163,9 +160,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   refused as busy until an administrator starts `agora-root-step.service` or the machine restarts (doctor says so). Letting the
   account withdraw a claimed submission once the applying phase has expired would need an Amendment B change and a root-side read
   of the pending record; decide before building it.
-- **xterm measures a character's width alone, per terminal** (t-10970, 2026-12-19). `apps/web/src/terminal/widthCache.ts` fills each
+- **xterm still measures an uncommon character once per font in a document** (t-10970, 2026-12-19). `apps/web/src/terminal/widthCache.ts` fills each
   terminal's width cache in one layout for 254 common characters and variants through xterm 6.0.0's private fields (`widthCache.test.ts` pins them).
-  Any other character is still measured alone the first time each terminal draws it, which forces the page's style (5 to 10 ms while
+  Any other character is still measured alone the first time a terminal with that font draws it in the document, which forces the page's style (5 to 10 ms while
   other panes redraw). Upstream, a batch measure or one cache shared by a page's terminals (xterm's own FIXME in `WidthCache.ts`) would
   cover every character and let `widthCache.ts` go; propose it to xterm.js, and drop ours when an xterm release has it.
   Since t-12075 the terminals of a page that share a font take the widths the first one measured (a page-wide map keyed by the
@@ -324,13 +321,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest
   supported hub offers `hub.replica.head.v1`.
-- **A confined start forks the whole node, which holds its descriptors for milliseconds** (agent-86, 2026-12-04; t-2936, 2026-12-06,
+- **Which starts still fork and briefly inherit descriptors** (agent-86, 2026-12-04; t-2936, 2026-12-06,
   measured on blackview). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd locks
   and files open for writing included, until it execs: 3.0 ms median, 6.6 ms p99 at the live node's size today (49 MB resident, 51
   threads), 6 to 7 ms and 12 ms at 120 MB, against 0.15 to 0.25 ms for std's `posix_spawn`, which copies no memory. t-2936 moved off
   the fork what forked for no step of its own: the Codex probe at each Codex start (a bare name with a `PATH` of its own;
   `agora_platform::command`), and `detach`'s descriptor loop (one `close_range`). On Linux a node now starts the terminal agents it
-  starts itself (confined ones always, unconfined ones when it has no holder) through `agora start-step` from its own image
+  starts itself (when it has no holder) through `agora start-step` from its own image
   ([ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) option (c), steps 1 to 3, t-3343), which copies no
   memory, and its adapters, confined or not, the same way (step 4), and its flow checks (step 4c, t-10811: measured on gmktec at
   the node's shape, 8.9 ms median through a fork, with another thread's mapping stalled 2.9 ms at p99, against 2.6 ms and 0.05 ms
@@ -531,10 +528,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   confinement, with Claude Code 2.1.337 and Codex 0.175.0 ([the confined run](../reviews/2026-12-09-confined-hooks-macos.md), t-5231).
   A Codex login run on macOS or Windows remains unchecked. Codex ignores an unknown hook event name without an error, so recheck
   the six names when Codex changes its hooks.
-- **Claude Code conversation switches on Windows** (t-7283, ADR-0118 Amendment B). On WHITE with Windows 11
-  and Claude Code 2.1.347, the `SessionStart` reporter ran three process levels below Claude in Git Bash and two
-  in PowerShell, for `startup`, `clear`, and `resume`. The current direct-parent check refuses the switch and
-  keeps the held session ID. Review the Windows ancestry proposal before implementation.
 - **Agent names beyond the person's windows** (kept per person by K21, 2026-12-03). ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
@@ -653,7 +646,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   an agent that needs the person. From there a person can't tell working agents from idle ones by movement, only by the summary's
   words. Decide whether a working robot should move more, or show something else that reads from afar.
 - **A node attests a pinned specialist revision once instruction delivery exists** (t-7148 step 09a, 2026-12-16; a decision for the maintainer). The node checks a pinned give's agent identity and run id; the revision is the hub's check (`check_pins`), because the node keeps no specialist table and nothing delivers specialist text to an agent yet. Option A: the owner-signed team statement carries each member's assigned revision (a team statement field, so schema) and the node compares it with the pin.
-- **A hub-only pause of a shared flow's run does not end the check on the node** (t-10412 part 2, 2026-12-18). Part 1 (`Sources::holds`) ends a running check when its agent restarts or exits; a pin cleared or edited in Team with no restart pauses the run on the hub, which tells the node nothing, so the check still runs to its end and its answer is dropped by the hub. Ending it needs a hub-to-node message (schema, the maintainer's OK first): [ADR-0191](../adr/0191-a-paused-flow-run-ends-its-running-check.md) (Proposed) lays out the options. A node that stops also leaves the check's shell behind: t-10418.
 - **A host's session switch in the middle of a run** (t-10435, ADR-0190, 2026-12-18). A host-mode run binds its first session id and
   refuses another (ADR-0118 decision 6). ADR-0118 Amendment B's switch on `resume` or `clear` needs a proof that the new id is this
   run's; WrongStack's ids are read from file contents, not chosen by the node or named by the file, so neither the `clear` proof
@@ -670,17 +662,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `confinement` for the same run, `Supervisor::job_check_confinement`); flow checks could do the same, but decision 4 lists a taken-up run
   as refused on purpose, so enabling them is an ADR change for the maintainer.
 
-## Windows (**win**)
-
-- **`scripts/e2e-hub-restart.mjs` is close to its 3 s limit on WHITE (t-3387, t-4638, t-4652).** On an idle WHITE (release build,
-  2026-12-09) its rounds take 1.3-2.9 s. An agent start takes 0.3 s alone (median of 20, worst 0.5 s) and 0.7 s when both
-  machines start one at once (median of 40, worst 1.2 s); the 2-5 s starts seen on 2026-12-08 were the machine's load at the time,
-  and did not come back idle. The node's own reconnect after a hub restart (t-4638: this machine's URLs dialled together,
-  `TOGETHER_AT_MOST` 16) is back in a median of 1.4 s, worst 1.9-2.1 s over 37 reconnects, against a median of 1.6 s and worst
-  2.9 s before. A round over 3 s on WHITE now means a loaded machine; look at what else ran before changing the redial waits.
-  The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
-  link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
-
 - **Per-agent namespaces for confined agents, what is left** (ADR-0151, built 2026-12-04/05 by gmktec/agent-2: 487e1e776, 99232c354,
   da23c54b1, 6e9da580b): on a system that refuses unprivileged user namespaces (stock Ubuntu 24.04 and later without
   `sudo agora confinement enable-namespaces`, a kernel switch, a zero limit) confined agents still share `/dev/shm`, and
@@ -692,6 +673,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `scripts/e2e-confined-namespaces.sh` passed but a new terminal (fixed by t-4050). t-4050's own red/green ran its test binaries under
   the installed step (kernel 7.0); `scripts/e2e-confined-namespaces.sh` (13/13) and `crates/agora/tests/node_start_step.rs` (10/10) passed
   under the root-installed 0.3.82 on gmktec (2026-12-17, `docs/reviews/2026-12-17-t6716-root-step-runs.md`); the same script, with t-10805's by-name check, 14/14 under the root-installed 0.3.86 (2026-12-18).
+
+## Windows (**win**)
+
+- **`scripts/e2e-hub-restart.mjs` is close to its 3 s limit on WHITE (t-3387, t-4638, t-4652).** On an idle WHITE (release build,
+  2026-12-09) its rounds take 1.3-2.9 s. An agent start takes 0.3 s alone (median of 20, worst 0.5 s) and 0.7 s when both
+  machines start one at once (median of 40, worst 1.2 s); the 2-5 s starts seen on 2026-12-08 were the machine's load at the time,
+  and did not come back idle. The node's own reconnect after a hub restart (t-4638: this machine's URLs dialled together,
+  `TOGETHER_AT_MOST` 16) is back in a median of 1.4 s, worst 1.9-2.1 s over 37 reconnects, against a median of 1.6 s and worst
+  2.9 s before. A round over 3 s on WHITE now means a loaded machine; look at what else ran before changing the redial waits.
+  The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
+  link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
+
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
   (W1, a resize after the console was closed, W2, the process running before it was in its job, and W3, a bare program name looked up
   on the caller's PATH, W4, a kill that skipped the job once the root exited, and W6, a pipe's name left free after a failed
@@ -758,8 +751,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   certificate); its owner can deny that port (`preview.denied_ports`), but nothing refuses it by itself.
 - If members ever get preview commands (today `command_allowed` refuses every `Preview*` command to a member), the node's
   `PreviewList` and `PreviewClose { all }` must filter by the signing device: their answers name every forward (review of 7f16c518).
-- A local client that reads its control connection slowly still holds that connection's other streams while a preview send waits; the
-  hub link avoids it with a local connection per preview connection.
 - **Hub step 3, left:** `PreviewSuggested` reaches the owner and, since 2026-11-30, the person who started the agent from a window
   (point 7; the hub remembers starters in memory only, the last 4096, so after a hub restart a suggestion goes to the owner alone until
   the agent is started again; an agent started on the node itself or by another agent has no starter but the owner).
@@ -839,49 +830,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   retry, 1 of 888 tests failed in one round. That round's output was not kept, so the test and the cause are unknown; it may not have
   been the 3 s `Missing`. Five later rounds under the same load showed 0 of 888. If one fails again, keep the panic before calling
   it the deadline.
-- Seven tests failed once each in agent-42's first workspace-test pass on gmktec (`e4ce46439`, load 47 to 72 from runaway `ssh-add`) and
-  passed alone. Checked on WHITE (agent-134, 2026-12-16), tests only, the test and busy threads pinned to one of 32 cores, 5 runs each:
-  - `agora-adapters` `host::tests::a_flood_past_the_start_cap_fails_the_start` (`host.rs:2852`, `took 11 s` against 10 s): reproduced (48
-    busy threads: 0 of 5, took 20 to 25 s; alone 5 of 5) and fixed: the start's time limit is 300 s and the bound 200 s, since a start ended
-    by the limit is not `StartTooLarge` anyway (after: 5 of 5 under the same load);
-  - `agora` `tests/restore_drill.rs:299` (`the restored hub's present took 6478 ms, over the 5 s recovery target`): that 5 s is the
-    approved recovery target of `docs/design/backup-restore.md`, measured in the test, so slower than 5 s under load is a finding, not a slip. Measured (agent-249, 2026-12-16): unloaded 0.5 s, with 8 busy processes
-    2.4 to 2.8 s, and a starved core goes over the 5 s target. That is a real performance bound, not a test slip, and the target is not
-    loosened (the maintainer, 2026-12-16: leave it as it is);
-  - `agora` `tests/acp.rs:958` (`cancelling_a_turn_keeps_the_queue_unless_told_to_drop_it`): reproduced on gmktec (agent-59, 2026-12-18:
-    8 copies and 16 busy loops pinned to two CPUs, 31 of 48 failed) and fixed in the test. A prompt's waiting mark clears when the
-    adapter acknowledges its send, at the supervisor's next tick, so the answer can be in the conversation a tick earlier; the test now
-    waits for both (after: 48 of 48 under the same load);
-  - `agora` `tests/hub_dial.rs:346` (the shared 20 s `wait`): not reproduced. The whole file under load on gmktec (agent-59, 2026-12-18:
-    4 copies and 8 busy loops on two CPUs, one round) never failed there. Under that load three tests failed at an agent start through
-    the hub instead: `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close` (its 20 s wait for the start's answer),
-    `a_registry_kind_that_fetches_starts_only_when_a_device_signed_its_start` and
-    `the_terminal_console_follows_a_chat_agents_conversation_sends_a_request_and_stops_it` (`node.timeout`). The relayed test alone,
-    8 copies: 40 of 40 with 4 busy loops, 0 of 40 with 16 (about 107 s a run). A start starved past its deadline far above the canary's
-    load; nothing changed. Where a start's time goes (agent-59, 2026-12-19, t-10916: temporary timing prints along the path, client →
-    hub → uplink → control socket → `execute` → back, never committed; 8 copies pinned to two CPUs): unloaded a start takes 0.49 s,
-    with 4 busy loops 3.8 to 4.1 s (8 of 8), with 16 busy loops 5.9 to 6.3 s (8 of 8 this time, 15 s a round). The hub never takes more
-    than 25 ms of it at any load (routing in, writing to the node, the answer back), nor does the uplink. About 90% of it is
-    `ControlContext::reload_manifests`, which every `AgentStart` (and `AgentKinds`, `AgentLaunch`, `AgentResume`, `AgentRestart`,
-    `AgentPromptLaunch`, `AgentPromptReview`) runs first: it parses all 48 kinds again (registry and built-in) and rebuilds every kind's
-    detector under the supervisor lock (`register_loaded`). With 4 loops that is 3.0 s of parsing plus 0.66 s under the lock; with 16,
-    4.3 s plus 1.2 s. Git and the spawn take the rest (0.2 to 0.45 s). So the failures were not a starvation in the hub's or the node's
-    start path: they came from the debug build's per-start manifest reload, slowed by a starved CPU. In a release build the same reload
-    costs 12 ms per start on a free CPU (7.4 ms of parsing, 4.6 ms of detectors under the supervisor lock), against `agora-bench
-    pipeline`'s 75 ms start. That is about 16% of a start, and its lock time holds up the supervisor tick and every command behind it.
-    No test timeout was widened. The product change is done (t-10929): a start reloads only when the manifests folder or the kept rule
-    list changed, and builds the detectors before taking the lock (`docs/design/performance.md`, "A start's manifest reload").
-- Three `agora-node` tests failed in one parallel run of the whole lib on WHITE (agent-134, 2026-12-15, tip `8196baa21`: 1808 passed,
-  4 failed, the fourth being the checkpoint-fetch test fixed with it), then passed alone (5 of 5 each), under every CPU-only
-  load tried (one core, up to 64 busy threads, 5 of 5 each) and in the same lib with `--test-threads=1` (1812 of 1812). Not reproduced under
-  CPU load on WHITE; needs I/O, socket or process-start pressure, so no fix from reading the code:
-  - `flow_checks::tests::a_check_past_its_limit_is_ended_with_what_it_started` at `flow_checks.rs:997` (`started.elapsed() < 3 s`: the
-    check's program runs 3 s and the bound is 3 s, so a slow start or kill fails it);
-  - `github::webhook::tests::webhook_queues_a_fifth_delivery_when_four_workers_are_busy` at `webhook.rs:955` (`read_to_string(..)
-    .unwrap()` got `ConnectionReset`; unproven: the receiver's 750 ms `HEADER_WINDOW` ran out while the test wrote its five headers);
-  - `uplink_client::tests::a_hub_that_goes_silent_is_dropped_after_the_deadline_so_the_node_dials_again` at `uplink_client.rs:5715`
-    (`Err(Suspended)`, not `Silent`; unproven: `FAST`'s 250 ms `suspended_after` was reached by a paused thread, as
-    `an_idle_hub_that_answers_pings_is_never_dropped` found before and fixed there with its own `Liveness`).
+- The shared 20 s wait in `crates/agora/tests/hub_dial.rs` failed once on gmktec under heavy load (`e4ce46439`).
+  Record the caller and load if it returns. Start delays were traced to manifest reloads (`c4263d047`, t-10929).
+  The adapter flood and cancellation tests were fixed in `3ddf8b051` and `6623e6311`. The separate restore drill
+  measured 0.5 s unloaded and 2.4–2.8 s with eight busy processes. A starved core can miss the approved 5 s target.
+  Keep that target (the maintainer, 2026-12-16).
+- Two `agora-node` tests failed in a parallel run on WHITE (`8196baa21`) and passed alone and under CPU load.
+  `webhook_queues_a_fifth_delivery_when_four_workers_are_busy` saw `ConnectionReset`.
+  `a_hub_that_goes_silent_is_dropped_after_the_deadline_so_the_node_dials_again` saw `Suspended` instead of `Silent`.
+  Capture I/O and scheduling delays on recurrence. The separate flow timeout check was fixed in `af1df23e3`.
 - **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}` are not byte-stable, but never fail** (blackview, agent-205,
   2026-12-08, t-4543, on 7bf84fc75 with current baselines). In three back-to-back `--update` runs, these six shots differed byte
   for byte between runs, and the other 20 never did. Each pair differed by 3–31 pixels, max channel Δ 1–4, and pixelmatch at the
@@ -904,34 +861,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `relaySocket`'s 15 s wait: the fake agent's relay never listened. A fresh rerun on dcc3e76a2 passed 8/8, and CI's web job
   passed it on 34827b88c. Not reproduced. If it shows again, print the fake agent's stderr and the node log for agent-1 before
   widening the wait.
-- **CI's "The same pane moves under WebKit (t-3078)"** (`E2E_ENGINE=webkit node scripts/e2e-pane-move.mjs`): run 47679689550 on
-  e23df23bc failed in `startStack`'s login, "page.waitForSelector: Timeout 10000ms exceeded" for "Start an agent", after only the
-  page's `interactive-widget` notice. The step passed in all 5 runs before it since it was added (the last on bf13e0577), and no
-  login or first-screen change lies between them. Not reproduced on blackview (t-3523; Playwright 1.64.0 and webkit-2370 as in CI, in
-  a container): 18/18 runs pass, the window shows 145–169 ms after submitting, 412–511 ms with one CPU, 198–273 ms with two, also
-  right after the WebKit plugin-sandbox step as in CI. A stall, not a slow first load, so the wait was not raised: the harness now
-  fails with how long it waited, the page's address, whether the hub and node still run, the requests that failed and the page's
-  text. Read that on the next red run.
-  The next red came in CI run 47718007661 on 6e87c908f (2026-12-07): "no "Start an agent" 10004 ms after submitting … at /; hub running,
-  node running; failed requests: none". The page still showed the sign-in form ("Sign in to your Agora … agora hub login … Code Sign
-  in"), so the window never left sign-in after the code was submitted, and no request failed. The next step is to find whether the
-  submit reached the hub. On a timeout, the harness should also print the sign-in request's status and the code field's value.
-  81978e09a added those (the code typed, the form's submit events, POST /api/session's count and answer). The Mac (agent-67,
-  2026-12-07, fda4366a4, Playwright 1.65.1 with webkit-2388, macOS's own WebKit) did not reproduce it in 38 runs: 15/15 idle
-  (8.0–8.1 s), 15/15 with all 10 cores busy (load ~16), and 8/8 in CI's order (the plugin sandbox under WebKit, then the pane moves)
-  with 40 busy loops (load ~50). CI's is Linux WebKit (1.64.0, webkit-2370), so a Linux-only stall may never show on a Mac. Read the
-  next red by the two ways the window stays on the form with no failed request: `SignInCard` sends POST /api/session only when its
-  React state `code.trim()` is set, and `signIn()` is a bare `fetch`. "POST sent 1x, answered no answer" means the request stalled in
-  WebKit's network stack. "submit events 1, POST sent 0x" with a code typed means the form's state was empty at submit: a remount or
-  the fill racing React's handler. Printing the field's value again after the timeout would tell those two apart (suggested to
-  agent-192's harness port).
-  CI runs 48140582386 (463abbdfd) and 48147149952 (5746e90b6), back to back on 2026-12-08, failed here with `code typed: "", submit
-  events: 1, POST /api/session sent 0x`: the field was read back empty straight after `page.fill`, so a render took the value and the
-  form submitted nothing (the second branch). Not reproduced on blackview (8/8 under WebKit 2388). `startStack` now fills the code
-  again until the field holds it 100 ms after a fill (up to 20 fills) and prints `the code field lost the code Nx` when it had to
-  (t-4513). Remove this item after CI's WebKit steps pass a few runs; if the refill line shows, find what re-renders the sign-in form.
-  (t-10669: the Mac's 60 s `waitForSelector` stalls under load in this script were not this sign-in: the first layout was written to
-  localStorage directly and the page's own 200 ms save overwrote it before the reload; fixed in 5c649d2a1.)
+- WebKit sign-in in `scripts/e2e-pane-move.mjs` (t-3078). The harness now retries a lost code (`7be6b55c3`).
+  Watch for `the code field lost the code` and trace sign-in form renders if it returns. Remove after several clean
+  CI WebKit runs. The separate Mac layout-seeding stall was fixed in `5c649d2a1`.
 - **`agora-node`'s `git::tests::a_checkpoint_is_reachable_only_with_every_commit_and_its_branch`** (WHITE, 2026-12-06, t-3387's
   full `cargo test -p agora-node`): it failed once at `git.rs:5152` (the `checkpoint_reach(...).expect("reach")` of the test's own
   repository); it passed alone right after. Probably a `git` child that was slow under the full run's load (Windows). Fix with a
@@ -977,16 +909,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   It failed before any node restart; 5 of 5 alone on WHITE (3 s each), the other 15 hold_node tests passed in that run. The failure
   now prints the state and the screen (dd5e0ef8); read them before widening the wait.
 
-- `apps/web` e2e "The same plugin sandbox checks under WebKit": `a plugin taking the focus while not in use cannot keep it` failed once
-  on CI run 46261157676 (88840a0c, a node-only commit): `stopped: ""; frames left 1`. Again on run 46306576945 (97e05651, a test-only
-  commit), the same words. On gmktec-ubuntu (t-2728, 2026-12-05, Playwright 1.64.0 and WebKit 27.2 WPE, web build from `40a3b2c1b`),
-  sandbox passed 46/46, gesture 15/15, and actions 21/21. In the full run and an isolated repeat, the frame held the keyboard in 0 of
-  20 samples and the shortcut opened `/?safe#/demo`. The two CI failures remain open.
-  The gmktec-ubuntu Chromium failures on 2026-12-01 were reproduced with the assertion from `02fbc08a` (t-2271, 2026-12-05).
-  That assertion required every Chromium run to stop the frame, even when the safe-mode shortcut worked. On Chromium 159.0.8154.6
-  the old check failed with one frame still mounted and the shortcut at `/?safe#/demo`. With `c0bc66fe9`'s assertion, the same browser
-  passed all 46 checks: the frame held the keyboard in 0 of 20 samples, and the shortcut opened safe mode. The old assertion already
-  allowed the frame to stay mounted on WebKit.
+- WebKit plugin focus failed twice in CI (46261157676, 46306576945). On recurrence record whether the frame
+  kept the keyboard and whether the shortcut opened `/?safe#/demo`. The Chromium assertion changed in `c0bc66fe9`.
+  WebKit already allowed the frame to stay mounted.
 
 - `crates/agora/tests/front_door.rs:330` `status_says_not_connected_while_the_hub_refuses_the_node` failed once on Windows CI (run on
   d9f36145, a doc-comment-only commit): "The node could not leave the job of the terminal that started it … did not start within 20 s".
@@ -1021,15 +946,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and published under the mesh lock. No repro on 2026-11-30 (64 runs alone, 8 at a time; 24 runs of the whole file, 4 at a time). Left:
   the run hook binding the inbox again (the shell ended, or another run). The failure now prints the files and the shell's events.
 
-- A start through `systemd-run --user --scope` that fails at once leaves the agent not running until its restart; it bit two tests
-  (6f40e075b, 343d16c62, the second being `agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper`). One cause is
-  found and fixed (t-3936): the scope was named by the agent id and the start's nanosecond only, so two nodes or supervisors in one
-  test process starting an agent of one id at once got one unit name, and systemd-run refused the second ("already loaded"). Seen in
-  `control::bound_prompt`'s fixture, 1 in 6 runs at 8 threads, none in 12 after the fix. If a start still fails at once with the
-  unique name, print systemd-run's error before anything else; a retry without systemd-run stays a fallback idea. Also seen once
-  beside a second cargo run (agent-191, 2026-12-07, 3/3 alone): `workspace_node.rs` line 214, the first `by_hand` check that both
-  worktrees are kept in use; its tests' nodes give their agents the same ids, so the fix may cover it. Not reproduced; the panic
-  line was not kept.
+- A Linux agent failed to start under `systemd-run --user --scope`. After `d22b45d6f` fixed duplicate scope names
+  (t-3936), capture systemd-run's error on any new immediate exit. One `workspace_node.rs` failure in the first
+  `by_hand` check with two cargo runs may be related. It passed 3/3 alone and the original panic was not kept.
 
 - `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full
   `agora-platform` + `agora-node` + `agora` run on WHITE (Windows, 2026-11-28, 19094f5d + the M2.6 Hello/watch fix, 6 jobs), then 3 of
@@ -1071,12 +990,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - Phone touch targets under 44 px, found by the visual pass's audit (t-6672, 2026-12-13, demo data): the Terminal / Conversation switch on an agent's
   screen is 38 px high, the four frame-colour dots on a Machines card are 16 × 16, "Leave safe mode" is 16 px high and a Settings "Off" button is
   39 px wide. Each is a layout decision for its screen; remove the line when the last is fixed. Re-run `scripts/screenshots-visual-pass.mjs --audit`.
-- The visual-pass script (`scripts/screenshots-visual-pass.mjs`) cannot yet take the Theme editor and import or the plugin panel on a desktop: their entries
-  open the old layout's panes, and the shell reaches Theme and plugins another way (t-6672, 2026-12-13). Find that way, update the three entries
-  (`theme-editor`, `theme-import`, `plugin-panel`), and remove this line; the phone's Theme shots already work.
 - The terminal client's layouts have not been read against the UI vocabulary or in Turkish (t-6672; its text has): run
   `cargo run -p agora-tui --example app_demo` on mac or WHITE, in English and with `AGORA_LANG=tr`, read every screen, remove this line.
-- **Hub fencing group (F2779, F2799, F2800), prepared, not pushed.** Proofs are graded in [the plan](../reviews/2026-12-13-fencing-takeover-drill-plan.md): 14a (a record's sole CA block, the superseded cache) is red/green proven; 14b (a fenced hub refuses enrollment, pairing, node queries; previous-CA expiry on an open connection) has one red-proven part and five parts that need red tests first. It waits for the takeover drill (t-6638) and goes in the next release with it; the diffs are in the pile hand-over.
 - **`credentials` tests failed once in a Codex agent's full-workspace run on gmktec** (2026-12-13; agora-node `a_grant_that_reaches_the_secrets_folder_refuses_the_start` and `..._adapter_start_and_resume`, c6a147357). Not reproducible from a normal shell, through cargo, under load or with the workspace's unified features; a grant spelled through a link is refused (9c336fdca); CI's Ubuntu is green. Suspect: the agent's own sandbox around the test process. If it shows again, run the test from a shell that is not an agent, or under `strace -f -e trace=landlock_create_ruleset,landlock_restrict_self`; remove this line then (details: `docs/reviews/2026-12-13-review-card-evidence.md`).
 - **A repository literally named `repo.git` folds into `repo`** (ADR-0115, 2026-12-15; suspected, no reported case). `fold_project_id` strips a lowercase `.git` as the transport suffix, so `owner/repo.git.git` and `owner/repo` become one project id. A fix that kept the literal name was pushed (366764f5c) and taken back: the web's fold, the TUI's board test and ADR-0115 all say a `.git` spelling names the same project, so the fix has to change the Rust and TypeScript folds and their tests together, with the ADR's wording.
 - **A paused or wedged hub is never taken over automatically** (t-6793 A5, 2026-12-14; proven, a decision for the maintainer). The standbys' probe of the old hub's addresses (`takeovercmd::probe`) is a TCP connect, which a SIGSTOPped (or deadlocked) process's kernel still completes, so both standbys log `old_hub_answers`, never ask for a vote, and no one takes over; the woken hub stays the hub (one hub, no split brain). The plan's A5 expected a takeover while it is paused. `a5_a_paused_hub_is_not_taken_over_because_its_kernel_still_answers` in `takeover_auto_drill.rs` pins what happens (A1, a killed hub, is the control: laptop takes over in 11.6 s). Decide: keep (the probe stays a connection; a wedged hub is the person's to restart), or make the probe need an answer (a TLS handshake that completes within a second) so a wedged hub counts as lost. Either way, change the test and the plan's A5 line in the same commit, and remove this line. A2 (a hub cut from its standbys) is still unbuilt: it needs a seam for the hub's lease clock and a root-free way to cut one process from the others.
