@@ -40,7 +40,10 @@ Compact control names follow the neutral convention for Turkish interfaces. Keep
 says “Bir klasör seçin.”
 
 One Turkish word names one thing. **Pano** is the clipboard (the shared one is **Paylaşılan pano**; the right sidebar's tab is **Kopyalar**),
-and the place of the projects and their tasks is **Projeler** (ADR-0024 Amendment C), never Pano. An agent's effort is **Efor** wherever it is shown.
+and the place of the projects and their tasks is **Projeler** (ADR-0024 Amendment C), never Pano. A shared board is
+**ortak görev listesi** and a machine's own board is **makinenin kendi görev listesi**.
+Use **görev tahtası** for a physical board drawn as an icon or visited in the Office.
+An agent's effort is **Efor** wherever it is shown.
 
 ### Complexity budget
 - At most **one primary action** per screen.

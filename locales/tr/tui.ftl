@@ -269,7 +269,7 @@ tui-role-leader = ★ Lider
 tui-role-developer = Geliştirici
 tui-role-reviewer = İnceleyen
 tui-role-communications = İletişim
-tui-role-board-keeper = Pano sorumlusu
+tui-role-board-keeper = Görev listesi sorumlusu
 tui-badge-asks-less = daha az sorar
 # ADR-0154: which conversation a start in a folder begins with. Needs a native read.
 tui-session-question = Hangi konuşmayla başlasın? Numarasına basın; Enter yeni bir konuşma başlatır.
@@ -448,7 +448,7 @@ tui-link-confirm = Bağlantı: { $url } (açmak için Ctrl+tıklamayı tekrarlay
 tui-link-opened = { $url } açıldı
 tui-link-failed = { $url } açılamadı. Bunun yerine terminalden kopyalayın.
 tui-typing-needs-ok = Ctrl-] ardından g: { $agent } için bir saatliğine yazmaya izin verin. Önce onayınız gerekiyor.
-# ADR-0095: terminal istemcisinde bir projenin panosu ve "Bir ajana ver".
+# ADR-0095: terminal istemcisinde proje görevleri ve "Bir ajana ver".
 tui-app-cmd-board = Seçili ajanın proje görevlerini aç (b)
 tui-board-no-project = Seçili ajanın projesi olmadığı için görev listesi gösterilemiyor.
 tui-board-title = Proje: { $project }
@@ -507,7 +507,7 @@ tui-board-local-keys = ↑↓ seç · r rapor · c konuşma · f dosyalar · h g
 tui-board-local-give-keys = ↑↓ seç · Enter/g ver · r rapor · c konuşma · f dosyalar · h geçmiş · q geri
 tui-board-partial = Görevlerin yalnızca bir bölümü gösteriliyor.
 tui-board-local-give-unavailable = Bu görevleri saklayan makine henüz bir ajana görev veremiyor.
-tui-board-frozen = Bu pano ortak panoya taşınırken yalnızca okunabilir.
+tui-board-frozen = Görevler ortak görev listesine taşınırken bu liste yalnızca okunabilir.
 tui-board-backlog-only = Yalnızca Bekleyen sütunundaki bir görev bir ajana verilebilir.
 tui-machine-name-id = { $name } · { $id }
 tui-give-title = Bir ajana ver
@@ -534,13 +534,13 @@ tui-give-refused-waiting = Bu ajanın, turunun bitmesini bekleyen bir görevi za
 tui-give-refused-limited = Son bir dakikada ajanlara { $limit } görev verdiniz. Biraz bekleyip yeniden deneyin.
 tui-give-refused-grant = Bu makine hâlâ önce izninizi istiyor. Hiçbir şey gönderilmedi.
 tui-give-refused-offline = O makine şu anda bağlı değil.
-tui-give-refused-local-board = Bu pano siz açtıktan sonra değişti, bu yüzden görev verilmedi. Panoyu yeniden açın.
+tui-give-refused-local-board = Görev listesi siz açtıktan sonra değiştiği için görev verilmedi. Listeyi yeniden açın.
 tui-give-refused-forbidden = Bu ajana görev verme izniniz yok.
 tui-give-refused-other-project = O ajan bu görevin projesine ait değil.
 tui-give-target-gone = O ajan durdu, kapatıldı ya da bu projeden ayrıldı. Hiçbir şey gönderilmedi; başka bir ajan seçin.
 tui-give-machine-unsupported = O ajanın makinesi henüz görev alamıyor; güncellenmesi gerekebilir. Hiçbir şey gönderilmedi.
 tui-give-grant-declined = Makinenin izni verilmedi, bu yüzden hiçbir şey gönderilmedi. Yeniden deneyebilirsiniz.
-tui-grant-ask-give = Bu pencerenin { $agent } ajanına bir saat boyunca pano görevi vermesine izin verilsin mi? İzin yalnızca buna yeter. İzin vermek için y tuşuna, iptal için başka bir tuşa basın.
+tui-grant-ask-give = Bu pencerenin bir saat boyunca { $agent } ajanına listeden görev vermesine izin verilsin mi? İzin yalnızca bu işlem için geçerlidir. İzin vermek için y tuşuna, iptal için başka bir tuşa basın.
 tui-give-too-small = Bu terminal onayın tamamını gösteremeyecek kadar küçük, bu yüzden görev buradan verilemez. Pencereyi büyütün ya da geri dönmek için n veya Esc tuşuna basın.
 
 # ADR-0113 adım 3: terminal istemcisinde temalar. Sorunlar web penceresinin sözcükleriyle (web.ftl theme-error-*).
@@ -923,7 +923,7 @@ tui-quota-span-hours = { $hours } sa { $minutes } dk
 tui-quota-span-minutes = { $minutes } dk
 # M8.9: the Shared tasks panel in the terminal client (read-only; the board opens with b).
 tui-tasks-none = Henüz görev yok. Ajanların bir projeye eklediği görevler burada görünür.
-tui-tasks-give = Ajan listesinde b, seçili ajanın panosunu açar.
+tui-tasks-give = Ajan listesinde b tuşu, seçili ajanın proje görevlerini açar.
 # M8.9: the board's Review column (ADR-0125), subtasks (ADR-0126) and the files its agents hold, as the web board shows them.
 tui-board-col-review = İnceleme ({ $count })
 tui-board-col-review-empty = İnceleme bekleyen görev yok.
@@ -938,7 +938,7 @@ tui-report-keys = a kabul et (Bitti) · x bekleyenlere geri gönder · q geri
 tui-report-keys-read = q geri
 tui-report-only = Okunacak raporu yalnızca İnceleme'deki bir görev taşır.
 tui-report-read-failed = Rapor yüklenemedi. Tekrar deneyin.
-tui-report-failed = Pano bunu reddetti ({ $code }).
+tui-report-failed = Görev listesi bu işlemi reddetti ({ $code }).
 # t-935: changed with the English text; needs a native read.
 tui-report-forbidden = Raporları yalnızca Agora'nızın sahibi okur ve karara bağlar.
 tui-report-accepted = Kabul edildi: görev bitti.
@@ -991,7 +991,7 @@ tui-settings-paused = Şimdilik duraklatıldı.
 tui-settings-hint = Sunmak için Bekleyen sütunundaki bir görevi m ile işaretleyin. Sormadan çalışan bir ajan hiçbirini almaz.
 tui-settings-keys = ↑↓ seç · Enter ya da Boşluk değiştir · q geri
 # t-935: changed with the English text; needs a native read.
-tui-settings-forbidden = Bir panonun ayarlarını yalnızca Agora'nızın sahibi değiştirir.
+tui-settings-forbidden = Görev listesinin ayarlarını yalnızca Agora'nızın sahibi değiştirebilir.
 tui-settings-saved = Kaydedildi.
 tui-board-offered = boştaki ajanlara sunuldu
 tui-board-offered-now = Boştaki ajanlara sunuldu.
@@ -1077,7 +1077,7 @@ tui-last-reply-unsupported = Agora bu türden bir ajanın yanıtlarını henüz 
 tui-last-reply-old = O makinede yanıtları okuyamayan eski bir Agora çalışıyor. Üzerindeki Agora'yı güncelleyin.
 tui-last-reply-failed = Yanıt okunamadı ({ $code }).
 
-# ADR-0148: paylaşılan pano görevleri ve geçmişi.
+# ADR-0148: ortak görev listesi ve geçmişi.
 tui-task-create-key = N görev ekle
 tui-task-detail-key = d ayrıntılar
 tui-task-title-input = Yeni görev · Başlık
@@ -1098,13 +1098,13 @@ tui-task-title-limit = 1–512 bayt arası bir başlık girin.
 tui-task-detail-limit = Açıklama en fazla 16 KiB olabilir.
 tui-task-label-limit = Her biri en fazla 32 bayt olan sekiz etiket kullanın. Gizli karakter kullanmayın.
 tui-task-dependencies-limit = En fazla 32 geçerli görev kimliği girin.
-tui-task-create-confirm = “{ $title }” görevi { $project } panosuna eklensin mi?
+tui-task-create-confirm = “{ $title }” görevi { $project } projesinin görev listesine eklensin mi?
 tui-task-confirm-keys = y onayla · Esc iptal
 tui-task-take-back-confirm = “{ $title }” geri alınıp bekleyen görevlere taşınsın mı?
 tui-task-created = Görev eklendi.
 tui-task-taken-back = Görev bekleyen görevlere döndü.
 tui-task-claim-changed = Atama değişti. Görevin ayrıntılarını yeniden açıp kontrol edin.
-tui-task-read-failed = Pano görev ayrıntılarını döndürmedi.
+tui-task-read-failed = Görev ayrıntıları alınamadı.
 tui-task-detail-title = Görev ayrıntıları · { $title }
 tui-task-detail-keys = ↑↓ kaydır · Boşluk/b sayfa · q geri
 tui-task-detail-owner-keys = t geri al · ↑↓ kaydır · Boşluk/b sayfa · q geri
@@ -1190,7 +1190,7 @@ tui-batch-start-key = Boşluk birkaçını seç
 tui-batch-keys = { $count } seçildi · Boşluk seç · * hepsi ya da hiçbiri · A kabul et · Esc seçmeyi bırak
 tui-batch-review-only = Yalnızca İnceleme'de bekleyen bir rapor seçilebilir.
 tui-batch-none = Henüz bir şey seçilmedi.
-tui-batch-no-key = Bu panonun kararları bu konsolun anahtarıyla imzalanır; anahtar okunamadı.
+tui-batch-no-key = Bu listedeki kararlar bu konsolun anahtarıyla imzalanır. Anahtar okunamadı.
 tui-batch-confirm-title = { $count } görev kabul edilsin mi?
 tui-batch-confirm-body = Her rapor, seçtiğiniz andaki haliyle kabul edilir. O zamandan beri değişen bir rapor kabul edilmez, atlanır.
 tui-batch-note-done = Bu { $count } görev Bitti'ye geçer.
@@ -1209,8 +1209,8 @@ tui-batch-result-all = Hepsi Bitti'de.
 tui-batch-why-stale = Siz seçtikten sonra daha yeni bir rapor geldi. Önce onu okuyun.
 tui-batch-why-gone = Artık İnceleme'de değil.
 tui-batch-why-grant = Makinesi önce buna izin vermenizi istiyor. Yanıtlayın, sonra yeniden kabul edin.
-tui-batch-why-refused = Bu panoda karar veremezsiniz.
+tui-batch-why-refused = Bu görev listesinde karar veremezsiniz.
 tui-batch-why-blocked = Henüz kabul edilmemiş bir göreve dayanıyor.
 tui-batch-why-failed = Kaydedilemedi. Tekrar deneyin.
 tui-batch-why-unsent = Gönderilmedi: siz önce durdurdunuz.
-tui-batch-result-keys = Herhangi bir tuş panoya döner.
+tui-batch-result-keys = Görev listesine dönmek için bir tuşa basın.
