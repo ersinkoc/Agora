@@ -1191,9 +1191,18 @@ pub fn token_for_tests() -> io::Result<u64> {
     Ok(value)
 }
 
-/// Test-only, for the holder's tests (agent-249's Q4): whether `value` names an open handle in this process's table. Reads the table
-/// only. A value closed and then reused for a handle another thread opened meanwhile reads as open, so a check that a handle was
-/// closed belongs in a test whose module runs one test at a time and that opens nothing else in between.
+/// Test-only. An open slot may since have been reused. Compare with a live copy of the
+/// original object when testing that a particular handle was closed.
+#[doc(hidden)]
+pub fn same_object_for_tests(value: u64, original: u64) -> bool {
+    // SAFETY: comparison only. A closed value or a different object does not match.
+    unsafe {
+        windows_sys::Win32::Foundation::CompareObjectHandles(value as HANDLE, original as HANDLE)
+            != 0
+    }
+}
+
+/// Test-only: whether a handle number in this process's table is occupied.
 #[doc(hidden)]
 pub fn handle_is_open_for_tests(value: u64) -> bool {
     let Ok(v) = usize::try_from(value) else {

@@ -2941,9 +2941,27 @@ mod kept_tests {
     use super::*;
     use agora_node::holder_link::LINK_VERSION_KEPT;
 
-    /// One test of this module at a time: the token test reads the handle table, where a value closed and reused by another test's
-    /// handle would read as still open (agent-249's N1).
+    /// Only this module is serialized. Other threads can reuse a closed handle number immediately.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A separate reference to the original object, held only for the test's comparison.
+    struct Witness(u64, std::os::windows::io::OwnedHandle);
+
+    impl Witness {
+        fn new(value: u64) -> Self {
+            use std::os::windows::io::BorrowedHandle;
+            // SAFETY: each call borrows a live handle created by this test before handing it off.
+            let original = unsafe { BorrowedHandle::borrow_raw(value as usize as _) };
+            let witness = Self(value, original.try_clone_to_owned().unwrap());
+            assert!(witness.still_open());
+            witness
+        }
+
+        fn still_open(&self) -> bool {
+            use std::os::windows::io::AsRawHandle;
+            agora_platform::same_object_for_tests(self.0, self.1.as_raw_handle() as u64)
+        }
+    }
 
     fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
         ONE_AT_A_TIME
@@ -3218,11 +3236,12 @@ mod kept_tests {
             };
             Request::StartKept { start, token }
         };
-        let open = agora_platform::handle_is_open_for_tests;
         let t = agora_platform::token_for_tests().unwrap();
+        let token = Witness::new(t);
         let (pid, _) = spawned(ask(&mut holder, &mut node, &with("c1", t)), "c1");
-        assert!(!open(t), "closed once the process exists");
+        assert!(!token.still_open(), "closed once the process exists");
         let t = agora_platform::token_for_tests().unwrap();
+        let token = Witness::new(t);
         assert!(matches!(
             ask(&mut holder, &mut node, &with("c1", t)),
             Reply::Refused {
@@ -3230,9 +3249,10 @@ mod kept_tests {
                 ..
             }
         ));
-        assert!(!open(t), "closed on AgentExists");
+        assert!(!token.still_open(), "closed on AgentExists");
         holder.capacity = holder.kept.len();
         let t = agora_platform::token_for_tests().unwrap();
+        let token = Witness::new(t);
         assert!(matches!(
             ask(&mut holder, &mut node, &with("c2", t)),
             Reply::Refused {
@@ -3240,14 +3260,17 @@ mod kept_tests {
                 ..
             }
         ));
-        assert!(!open(t), "closed when there is no room");
+        assert!(!token.still_open(), "closed when there is no room");
         holder.capacity = MAX_HELD_AGENTS;
         let file = std::fs::File::create(home.join("not-a-token")).unwrap();
         let v = file.as_raw_handle() as u64;
         write_frame(&mut node, &with("c3", v).encode(), None).unwrap();
         assert_eq!(holder.serve_node(), Some(false));
         assert!(holder.node.is_none(), "the link closed");
-        assert!(open(v), "a value that is no token is never closed");
+        assert!(
+            agora_platform::handle_is_open_for_tests(v),
+            "a value that is no token is never closed"
+        );
         drop(file);
         assert!(ends(pid, 10_000), "the closed link ended the unkept start");
         drop(holder);
@@ -3372,9 +3395,10 @@ mod kept_tests {
             assert!(agora_node::holder_link::kept_job_name_fits(&spawn.job_name));
             spawn.copies.check(token.planned()).unwrap();
             let (p, j) = spawn.copies.values_for_tests();
+            let copies = (Witness::new(p), Witness::new(j));
             drop(spawn.copies);
-            let closed = !agora_platform::handle_is_open_for_tests(p)
-                && !agora_platform::handle_is_open_for_tests(j);
+            let closed = !copies.0.still_open() && !copies.1.still_open();
+            drop(copies);
             c.keep_kept("n1").unwrap();
             drop(spawn.terminal);
             (closed, ends_with(c, "n1", 3))
@@ -3440,6 +3464,7 @@ mod kept_tests {
     /// whether a `Stop` came.
     struct Faked {
         result: Result<(u32, (u64, u64)), String>,
+        copies: Option<(Witness, Witness)>,
         process: u64,
         job: u64,
         token: u64,
@@ -3488,6 +3513,7 @@ mod kept_tests {
         };
         let mut faked = Faked {
             result: Err(String::new()),
+            copies: None,
             process: 0,
             job: 0,
             token,
@@ -3506,6 +3532,7 @@ mod kept_tests {
             let export = s.export_to(&node.watch).unwrap();
             faked.process = export.process();
             faked.job = export.job();
+            faked.copies = Some((Witness::new(faked.process), Witness::new(faked.job)));
             let true_answer = Reply::SpawnedKept {
                 agent: start.agent.clone(),
                 pid: s.pid(),
@@ -3630,9 +3657,9 @@ mod kept_tests {
                 f.result
             );
             assert!(f.stopped, "{what}: the start is ended with Stop");
+            let (process, job) = f.copies.unwrap();
             assert!(
-                !agora_platform::handle_is_open_for_tests(f.process)
-                    && !agora_platform::handle_is_open_for_tests(f.job),
+                !process.still_open() && !job.still_open(),
                 "{what}: the verified copies are closed"
             );
         }
@@ -3666,7 +3693,7 @@ mod kept_tests {
             f.result
         );
         assert!(
-            !agora_platform::handle_is_open_for_tests(f.process),
+            !f.copies.as_ref().unwrap().0.still_open(),
             "the verified process copy is closed"
         );
         assert!(
