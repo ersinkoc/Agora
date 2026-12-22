@@ -7362,6 +7362,24 @@ pub fn start_step() -> std::process::ExitCode {
     }
 }
 
+/// t-13471: raises this process's soft limit on open files to its hard one, at most 10,240, and answers the limit it was given and
+/// the one it has now; `None` where there is no such limit (Windows). The node, the holder, the hub and its standby call it once, first thing: a
+/// login gives 1,024 on Linux and may give 256 on macOS, and a node needs about eight for each agent and three for its connection.
+///
+/// Agents, adapters, checks, jobs, the holder and what else is started detached get the limit back that this process was given. What
+/// this process runs for itself and waits for (Git, `gh`, `curl`, `systemctl`, a version check) keeps the raised one: giving it back
+/// would fork this process for each, where std starts them without.
+pub fn raise_open_files() -> io::Result<Option<(u64, u64)>> {
+    #[cfg(unix)]
+    {
+        unix::raise_open_files().map(Some)
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(None)
+    }
+}
+
 /// ADR-0160: from now on this process starts its terminal agents ([`spawn`], [`spawn_in`]) through the start step, its own image
 /// run as `agora start-step` with `posix_spawn`, never by a fork of itself. The agora binary's node calls it once, before it starts
 /// anything; never the holder (it keeps its fork: small, and it outlives the node's updates) and never a process that is not the agora

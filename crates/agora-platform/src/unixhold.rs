@@ -2197,6 +2197,7 @@ impl HeldProcess {
                     crate::unix::keep_passed(fd)?;
                 }
                 cvt(libc::setsid())?;
+                crate::unix::give_files_back();
                 Ok(())
             });
         }

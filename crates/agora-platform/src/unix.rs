@@ -765,6 +765,76 @@ pub(crate) fn close_from(first: libc::c_int) {
     }
 }
 
+/// The most open files this process asks for: far more than any number of agents needs, and what macOS takes at most (`OPEN_MAX`).
+const OPEN_FILES: u64 = 10_240;
+
+/// The soft limit on open files this process was given, once it raised its own (0: not raised). Every agent, adapter, job and helper
+/// gets it back ([`give_files_back`]).
+static GIVEN_FILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The start step's own copy of [`GIVEN_FILES`]: the step is a program of its own, started with an empty environment but for this.
+#[cfg(target_os = "linux")]
+const GIVEN_FILES_VAR: &str = "AGORA_GIVEN_FILES";
+
+/// The soft and hard limit on open files. Async-signal-safe.
+fn file_limits() -> io::Result<libc::rlimit> {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: a valid out pointer.
+    cvt(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE as _, &mut lim) })?;
+    Ok(lim)
+}
+
+/// See [`crate::raise_open_files`].
+pub(crate) fn raise_open_files() -> io::Result<(u64, u64)> {
+    let mut lim = file_limits()?;
+    let given = lim.rlim_cur;
+    let want = lim.rlim_max.min(OPEN_FILES as libc::rlim_t);
+    if want <= given {
+        return Ok((given as u64, given as u64));
+    }
+    lim.rlim_cur = want;
+    // SAFETY: a valid rlimit; only the soft limit changes, to at most the hard one.
+    cvt(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE as _, &lim) })?;
+    GIVEN_FILES.store(given as u64, Ordering::SeqCst);
+    Ok((given as u64, want as u64))
+}
+
+/// In a process about to `exec` a program that is not Agora's: the soft limit on open files is again the one Agora was given, since
+/// a program that uses `select` breaks on a descriptor past 1023. Last of a start's steps: a fork of a process with more files open
+/// than that could open none in between. Lowering cannot fail, and a start never ends over it. Async-signal-safe.
+pub(crate) fn give_files_back() {
+    let given = GIVEN_FILES.load(Ordering::SeqCst);
+    if given == 0 {
+        return;
+    }
+    if let Ok(mut lim) = file_limits() {
+        lim.rlim_cur = lim.rlim_max.min(given as libc::rlim_t);
+        // SAFETY: a valid rlimit.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE as _, &lim) };
+    }
+}
+
+/// Tells the start step `cmd` runs what to give back ([`take_given_files`]).
+#[cfg(target_os = "linux")]
+pub(crate) fn pass_given_files(cmd: &mut Command) {
+    let given = GIVEN_FILES.load(Ordering::SeqCst);
+    if given != 0 {
+        cmd.env(GIVEN_FILES_VAR, given.to_string());
+    }
+}
+
+/// The start step's half of [`pass_given_files`]: nothing said, or no number, leaves the limit as it is.
+#[cfg(target_os = "linux")]
+pub(crate) fn take_given_files() {
+    let given = std::env::var(GIVEN_FILES_VAR).ok();
+    if let Some(given) = given.and_then(|v| v.parse().ok()) {
+        GIVEN_FILES.store(given, Ordering::SeqCst);
+    }
+}
+
 /// One past the highest descriptor number worth trying: the soft limit, at most 65536 (a limit of millions would take seconds).
 fn descriptor_limit() -> libc::c_int {
     let mut lim = libc::rlimit {
@@ -971,6 +1041,7 @@ pub(crate) unsafe fn apply_command_steps(
         // SAFETY: the caller's contract: a process about to `exec`.
         unsafe { keep_passed(fd)? };
     }
+    give_files_back();
     Ok(())
 }
 
@@ -1040,6 +1111,13 @@ pub(crate) fn start_piped(
             // SAFETY: runs between fork and exec; two system calls on integers.
             unsafe { cmd.pre_exec(|| crate::macos::lower_priority()) };
         }
+        // SAFETY: runs between fork and exec; two system calls on a value of its own stack.
+        unsafe {
+            cmd.pre_exec(|| {
+                give_files_back();
+                Ok(())
+            })
+        };
         git_config
     };
     cmd.stdin(Stdio::piped())
@@ -1361,6 +1439,7 @@ impl TerminalSteps {
                 }
                 r.enforce()?;
             }
+            give_files_back();
             Ok(())
         }
     }
@@ -2009,6 +2088,8 @@ pub(crate) fn detach(cmd: &mut Command) {
             // waiting. Marked rather than closed, so the runtime's own exec-error pipe still works. t-2936: in one call on Linux; a
             // call per descriptor up to the limit took the child 21 ms longer before its `exec` under a soft limit of 65,536 or more.
             cloexec_from(3);
+            // The holder and the hub raise their own.
+            give_files_back();
             Ok(())
         });
     }

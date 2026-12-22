@@ -959,6 +959,7 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
 }
 
 pub fn run(say: &Say, o: &Opts) -> ExitCode {
+    crate::raise_open_files("standby");
     let dir = standby_dir();
     if let Err(e) = agora_platform::ensure_private_dir(&dir) {
         say.err(

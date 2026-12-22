@@ -777,3 +777,10 @@ the link or of either process (Amendment C, threat model).
 
 Amendment C decision 6 now says "two new frames (Amendment D)", and decision 1 says "the node duplicates it into the holder
 (Amendment D)", changed in the commit that accepted this.
+
+## Note, 2026-12-22 (t-13471): one variable in the step's environment
+
+The step's environment (decision (c), and Amendment A) is empty but for `AGORA_GIVEN_FILES`, and that only when its starter, the node or
+the holder, raised its own soft limit on open files. It holds one number, the soft limit the starter was given. The step sets it again
+as its last act before the agent's `exec`. The agent's environment is still the plan's alone, so it does not see the variable, and
+nothing else of the starter's reaches the step. A step from before this note ignores it.

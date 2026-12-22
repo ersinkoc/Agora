@@ -66,6 +66,7 @@ fn with_terminal(reply: &Reply, terminal: &[u8]) -> Option<Reply> {
 pub(crate) fn hold(say: &Say, opts: &Opts) -> ExitCode {
     // First of all: what the starter handed this process (its pipes, its logs) is nobody's business here, and an agent must never get it.
     agora_platform::close_inherited_descriptors();
+    crate::raise_open_files("hold");
     let home = opts.home.clone().unwrap_or_else(home);
     // Its own session: not ended with the terminal or the process group that started it (decision 2). A process that leads a group
     // cannot, and a holder left in its starter's session would end with it: it refuses to start (the starter must detach it).

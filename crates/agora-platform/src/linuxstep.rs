@@ -702,7 +702,8 @@ fn descriptors(
     fds
 }
 
-/// The spawn half of [`start`]: `step start-step` by `posix_spawn` with an empty environment, `theirs` (the step's end of its
+/// The spawn half of [`start`]: `step start-step` by `posix_spawn` with an empty environment (but for the limit on open files the
+/// agent gets back, [`crate::unix::pass_given_files`]), `theirs` (the step's end of its
 /// socket) as its standard input and nothing on its output. This process keeps no copy of `theirs`.
 pub(crate) fn spawn(step: &std::path::Path, theirs: OwnedFd) -> io::Result<std::process::Child> {
     let mut cmd = std::process::Command::new(step);
@@ -711,6 +712,7 @@ pub(crate) fn spawn(step: &std::path::Path, theirs: OwnedFd) -> io::Result<std::
         .stdin(std::process::Stdio::from(theirs))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    crate::unix::pass_given_files(&mut cmd);
     let child = cmd.spawn()?;
     drop(cmd); // this process's copy of the step's end: the step's own copies are all that keep it open now
     Ok(child)
@@ -886,6 +888,7 @@ const FAILED: u8 = 127;
 
 fn become_agent(socket: &OwnedFd) -> Report {
     use std::os::unix::process::CommandExt;
+    crate::unix::take_given_files();
     let refused = |r| Report {
         stage: Stage::Refused(r),
         errno: 0,

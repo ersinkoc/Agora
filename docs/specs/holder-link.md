@@ -707,7 +707,8 @@ The holder answers a `StartStep` in this order, and runs nothing on any refusal 
 4. An id the holder keeps or is starting is `AgentExists`.
 5. It runs the image by its path `/proc/self/fd/N` as `agora start-step`:
    - the socket on standard input, standard output and error on `/dev/null`, as the node's own start does;
-   - an empty environment;
+   - an empty environment, but for `AGORA_GIVEN_FILES` when the holder raised its limit on open files (t-13471): the soft limit
+     the step sets again before it becomes the agent, whose own environment is the plan's alone;
    - every descriptor from 3 close-on-exec;
    - the parent-death signal `SIGHUP`, as a held terminal gets, with the holder's end caught by `getppid`.
 

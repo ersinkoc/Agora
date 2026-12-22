@@ -563,6 +563,7 @@ fn web_assets(o: &Opts) -> Option<Arc<dyn agora_hub::web::Assets>> {
 }
 
 pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
+    crate::raise_open_files("hub");
     let dir = hub_dir(o);
     // ADR-0067: a hub is never opened to the internet without the screen password.
     if let Err(code) =

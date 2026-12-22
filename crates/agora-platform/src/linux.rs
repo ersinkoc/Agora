@@ -9817,7 +9817,7 @@ pub(crate) fn fifo_end(fd: std::os::fd::RawFd) -> Option<bool> {
 }
 
 /// Starts `agora start-step` from `image`, the node's own program sent as a descriptor, with `socket` as its standard input, an empty
-/// environment, and its standard output and error on `/dev/null`, as the node's own start runs the step ([`crate::linuxstep::start`]).
+/// environment (but for [`crate::unix::pass_given_files`]), and its standard output and error on `/dev/null`, as the node's own start runs the step ([`crate::linuxstep::start`]).
 /// It runs by the path `/proc/self/fd/N`: std's spawn then returns the `Child` and reports an `exec` that failed, and AppArmor's
 /// profile attaches by the file as it does to an `execveat` of it (measured on gmktec, 2026-12-16). Every descriptor from 3 is marked
 /// close-on-exec in the child, so the step gets 0, 1 and 2 only; the step makes its own session in both modes, so none is made here. Like a held terminal (ADR-0079 decision 8) it gets `SIGHUP` when the thread that started it ends: call this from the
@@ -9853,6 +9853,7 @@ pub(crate) fn start_step_from_image(
             Ok(())
         });
     }
+    crate::unix::pass_given_files(&mut cmd);
     cmd.spawn()
 }
 
