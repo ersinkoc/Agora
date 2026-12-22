@@ -168,20 +168,20 @@ device-not_in_scope = { $device_id } cihazına güvenme izni { $node_id } makine
 device-revoked = { $device_id } cihazı onaylandıktan sonra kaldırıldı.
 device-trust_file_unreadable = { $node_id } makinesi { $file } dosyasını okuyamıyor. Dosya düzelene kadar o makine cihazlarınızın orada imzaladıklarını reddeder, cihaz onaylayamaz ya da kaldıramaz; bu yüzden kaldırdığınız bir cihaz orada hâlâ güvenilir olabilir. O makinede dosyadaki bozuk satırı düzeltin ya da çıkarın (diğerlerini koruyun) veya dosyayı bir yedekten geri yükleyin. Dosyanın tamamını silmeyin: diğer satırları o makinenin hangi cihazlara güvendiğini ya da hangilerini dışarıda tuttuğunu belirler.
 lease-held = { $path } dosyasını { $holder_agent_id }, { $expires_at } zamanına kadar kilitledi.
-board-unavailable = { $project_id } için ortak panoya şu anda ulaşılamıyor. Çalışmanız bu makinede devam ediyor.
+board-unavailable = { $project_id } projesinin ortak görev listesine şu anda ulaşılamıyor. Çalışmanız bu makinede devam ediyor.
 board-full = { $limit ->
-        [shared_active] { $project_id } panosu alabileceği { $max } karttan { $count } tanesini tutuyor ve arşivlenecek kadar bitmiş kart yok. Önce bazılarını bitirin ya da arşivleyin.
-        [shared_archive] { $project_id } panosunun arşivi, başka kartların hâlâ bağlandığı { $count } / { $max } kart tutuyor; bu yüzden hiçbir şey arşivlenemez. Önce bu bağlantıları kaldırın.
-        [legacy_join] { $project_id } panosunda, eski makinelerin hâlâ aktardığı kartlar dahil { $count } kart var; alabileceği en çok { $max }. O makineleri güncelleyin ya da bazı kartları bitirin.
-        [store_cards] Bu makinenin kendi panoları saklayabileceği { $max } karttan { $count } tanesini tutuyor. Yer açmak için panolarındaki bazı kartları bitirin.
-        [store_bytes] Bu makinenin kendi panoları saklayabileceği { $max } bayttan { $count } baytı kullanıyor. Panolarındaki büyük kartları kısaltın ya da bitirin.
+        [shared_active] { $project_id } projesinin ortak görev listesinde { $count } / { $max } kart var. Arşivlemeye yetecek kadar kart bitmedi. Önce birkaç kartı bitirin ya da arşivleyin.
+        [shared_archive] { $project_id } projesinin ortak görev listesi arşivinde başka kartların hâlâ başvurduğu { $count } / { $max } kart var. Yeni kart arşivlemek için önce bu bağlantıları kaldırın.
+        [legacy_join] { $project_id } projesinin ortak görev listesinde eski makinelerin hâlâ aktardığı kartlarla birlikte { $count } kart var. Sınır { $max } kart. O makineleri güncelleyin ya da bazı kartları bitirin.
+        [store_cards] Bu makinenin kendi görev listelerinde { $count } / { $max } kart var. Yer açmak için bazı kartları bitirin.
+        [store_bytes] Bu makinenin kendi görev listeleri { $count } / { $max } bayt kullanıyor. Büyük kartları kısaltın ya da bitirin.
         [team_storage] Bu makine { $project_id } için başka bir ekip ya da akış saklayamıyor. Deposu dolu.
-        [id] { $project_id } panosunda verilecek kart numarası kalmadı.
-       *[other] { $project_id } panosu dolu.
+        [id] { $project_id } projesinin görev listesinde verilecek kart numarası kalmadı.
+       *[other] { $project_id } projesinin görev listesi dolu.
     }
 board-not_allowed = Başkaları da bu Agora'yı kullanıyor, bu yüzden ajanlar yalnızca bazı makineleri ve ajanları görebilir. Sahibi bu ayarı değiştirebilir.
-board-recover_not_needed = { $project_id } projesinin panosu okunabiliyor, kurtarılacak bir şey yok.
-board-recover_mismatch = { $project_id } panosunun kayıtlı kopyası indirdiğiniz kopya değil. Hiçbir şey değiştirilmedi. Önce yeniden indirin.
+board-recover_not_needed = { $project_id } projesinin görev listesi okunabiliyor. Kurtarılacak bir şey yok.
+board-recover_mismatch = { $project_id } projesinin görev listesinin kayıtlı kopyası indirdiğiniz kopyayla eşleşmiyor. Hiçbir şey değiştirilmedi. Önce kopyayı yeniden indirin.
 mesh-recipient_unknown = { $to } adında bir ajan veya kanal yok.
 mesh-recipient_remote = { $to } bu makinedeki bir ajan değil; sorular yalnızca buradaki ajanlara ulaşır. Başka bir makineye ulaşmak için mesaj gönderin.
 mesh-rate_limited = Çok hızlı mesaj gönderiyorsunuz. Biraz sonra yeniden deneyin.
@@ -205,7 +205,7 @@ mesh-unavailable = Ajanlar arasındaki bağlantı yeniden kuruluyor. Biraz sonra
 mesh-start_denied = Başlatma reddedildi ({ $approval_id }).
 task-not_found = { $task_id } görevi bulunamadı.
 task-not_open = { $task_id } görevi zaten alınmış veya bitmiş.
-board-subtasks_unavailable = { $project_id } projesinin panosunda alt görevler kullanılamıyor.
+board-subtasks_unavailable = { $project_id } projesinin görev listesinde alt görevler kullanılamıyor.
 task-subtask_limit = Alt görev sınırı { $limit }.
 task-review_stale = { $task_id } görevinin bu incelemesi değişti. Güncel raporu açıp tekrar deneyin.
 task-review_pending = { $task_id } görevi hâlâ İnceleme'de bekliyor. İncelemeyi kapatmadan önce orada bekleyen görevleri kabul edin ya da geri gönderin.
@@ -221,7 +221,7 @@ task-checkpoint_unreachable = { $task_id } görevi devredilmedi: diğer ajanın 
 task-leases_held = { $task_id } görevi devredilmedi. Görevi üstlenen ajanın kilitlediği dosyalar var ({ $paths }).
 task-transfer_reused = { $task_id } görevi devredilmedi: bu istek daha önce başka bir devir için kullanıldı.
 # ADR-0155: needs a native read.
-team-joining = { $project_id } projesinin ekibi ortak panoya taşınıyor. Biraz sonra tekrar deneyin.
+team-joining = { $project_id } projesinin ekibi ortak görev listesine taşınıyor. Biraz sonra tekrar deneyin.
 team-not_leader = Bunu yalnızca { $project_id } projesinin lideri, sahibinin izniyle yapabilir.
 team-grant_expired = { $project_id } projesinde liderin izninin süresi doldu. Sahip izni yenileyebilir.
 team-grant_refused = { $reason ->
