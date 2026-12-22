@@ -39,6 +39,11 @@ not must be sure no agent can be started that way by accident, by the hub, or by
   "Bypass Permissions mode" screen in the past); that screen needs a `blocked` rule and a fixture, or the agent waits and nobody is told. Capturing it is a macOS task
   once this ADR is accepted.
 
+## Note (2026-12-22, t-12586): a tool whose own default does not ask
+- Decision 2 holds for the tool's own settings too. WrongStack 1.8.19 has auto-approve on in a new profile, so a start that only left
+  `--yolo` out ran without asking while the window said it asks, also on a machine whose policy is `forbid`. A kind's `off_args`
+  (`--no-yolo`), until now added on a resume only, are added to every launch of a terminal agent that does not have the option.
+
 ## Open questions (answers as decided above)
 - Default node policy: **`allow`** (decided by the maintainer; `forbid` and `confined_only` stay available per machine).
 - May a structured (ACP) agent's *mode* that skips permissions also be chosen at start (not only switched later)? (Proposed: yes, same confirmation.)

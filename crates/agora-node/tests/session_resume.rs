@@ -1178,6 +1178,42 @@ fn a_resume_that_does_not_restore_dont_ask_turns_it_off() {
     }
 }
 
+/// t-12586: a tool whose own settings skip permissions is told not to by a start that did not choose the option; one that did choose
+/// it gets the option alone.
+#[test]
+fn a_start_that_did_not_choose_dont_ask_turns_it_off() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("off-start");
+    let path = e.root.join("manifests/probe.toml");
+    let manifest = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("min_engine = 2", "min_engine = 45")
+        .replace(
+            "skips_permissions = true\n",
+            "skips_permissions = true\noff_args = [\"--no-yolo\"]\n",
+        );
+    std::fs::write(path, manifest).unwrap();
+    e.start();
+    for (options, on) in [(&[][..], 0), (&["skip"][..], 1)] {
+        for old in std::fs::read_dir(&e.root).unwrap().flatten() {
+            if old.file_name().to_string_lossy().starts_with("start-") {
+                std::fs::remove_file(old.path()).unwrap();
+            }
+        }
+        e.launch_with("probe", options);
+        e.wait("the start", |e| !e.reports("start-").is_empty());
+        let argv = args(&e.reports("start-")[0]);
+        let count = |word: &str| argv.iter().filter(|a| *a == word).count();
+        assert_eq!(
+            (count("--yolo"), count("--no-yolo")),
+            (on, 1 - on),
+            "{options:?}: {argv:?}"
+        );
+    }
+}
+
 #[test]
 fn a_cold_resume_obeys_the_machines_permission_policy() {
     if !supported() {

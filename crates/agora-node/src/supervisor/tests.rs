@@ -6357,6 +6357,41 @@ mod host_launch_tests {
         let _ = (&mut sup, std::fs::remove_dir_all(&root));
     }
 
+    /// t-12586: every launch of an agent turns off the permission option it was not given; one that has it, and a sign-in's command,
+    /// get nothing added.
+    #[test]
+    fn a_launch_turns_off_the_permission_option_it_was_not_given() {
+        let option = "[[launch.option]]\nid = \"skip\"\nlabel = \"Skip\"\nargs = [\"--yolo\"]\nskips_permissions = true\noff_args = [\"--no-yolo\"]\n";
+        let (root, repo, sup, _program) = rig_with("off-args", r#"{"version":"1.0"}"#, option);
+        let argv = |extras: &Extras| {
+            sup.plan_terminal(
+                &AgentId::new("agent-1"),
+                "p",
+                "hosty",
+                &["x".to_string()],
+                &repo,
+                extras,
+            )
+            .unwrap()
+            .argv()[1..]
+                .to_vec()
+        };
+        assert_eq!(argv(&Extras::default()), ["--no-yolo"]);
+        let options = |word: &str| Extras {
+            options: vec![word.to_string()],
+            ..Extras::default()
+        };
+        assert_eq!(argv(&options("--yolo")), ["--yolo"]);
+        assert_eq!(argv(&options("--no-yolo")), ["--no-yolo"]);
+        let sign_in = Extras {
+            argv: vec!["login".to_string()],
+            not_held: true,
+            ..Extras::default()
+        };
+        assert_eq!(argv(&sign_in), ["login"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A kind whose launch starts a wrapper (`npx tool`, `env tool`, `sh -c ...`) is probed as the wrapper: it cannot be a host, so it
     /// keeps the screen rules; the manifest's first launch word must be the tool itself.
     #[test]

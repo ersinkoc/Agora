@@ -207,6 +207,21 @@ pub(crate) fn permissions_off_args(manifest: &Manifest, restored: &LaunchChoice)
         .collect()
 }
 
+/// t-12586: the arguments that turn off each permission-skipping option of `manifest` that a launch with the option arguments `given`
+/// does not have. Judged on the arguments, which every launch of a run keeps (its start, its restarts, a resume); an `off_args` that
+/// is among them already is not added again.
+pub(crate) fn unchosen_off_args(manifest: &Manifest, given: &[String]) -> Vec<String> {
+    let holds =
+        |args: &[String]| !args.is_empty() && given.windows(args.len()).any(|part| part == args);
+    manifest
+        .launch
+        .option
+        .iter()
+        .filter(|o| o.skips_permissions && !holds(&o.args) && !holds(&o.off_args))
+        .flat_map(|o| o.off_args.iter().cloned())
+        .collect()
+}
+
 /// ADR-0179: only the two non-permission settings are eligible. Resolve values afresh, never replay saved argv.
 /// A setting removed by a manifest update must not discard the other one.
 pub(crate) fn resume_settings(manifest: &Manifest, saved: &[(String, String)]) -> LaunchChoice {
@@ -320,6 +335,16 @@ mod tests {
             ..LaunchChoice::default()
         };
         assert!(permissions_off_args(&m, &kept).is_empty());
+        // t-12586: a launch says it once, whether its options hold it already or not, and never beside the option itself.
+        let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(unchosen_off_args(&m, &[]), ["--no-yolo"]);
+        assert_eq!(
+            unchosen_off_args(&m, &words(&["--model", "x"])),
+            ["--no-yolo"]
+        );
+        assert!(unchosen_off_args(&m, &words(&["--model", "x", "--no-yolo"])).is_empty());
+        assert!(unchosen_off_args(&m, &m.launch.option[0].args).is_empty());
+        assert!(unchosen_off_args(&manifest(), &[]).is_empty());
         // A manifest without `off_args` adds nothing.
         assert!(permissions_off_args(&manifest(), &LaunchChoice::default()).is_empty());
     }

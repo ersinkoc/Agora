@@ -28,8 +28,8 @@ id = "skip-permissions"
 label = "option-skip-permissions"
 args = ["--yolo"]
 skips_permissions = true
-# t-11427: `wstack --help` (1.8.16) lists `--yolo | --no-yolo`. A resume that does not restore the option says `--no-yolo`, so the
-# tool never carries auto-approve across a resume the person did not confirm again.
+# t-11427: `wstack --help` (1.8.16) lists `--yolo | --no-yolo`. Every launch without the option says `--no-yolo` (t-12586): the
+# tool's own default, a saved profile or a resumed session may have auto-approve on, and a run nobody chose it for must ask.
 off_args = ["--no-yolo"]
 
 # ADR-0066 (t-10413): the provider, model and reasoning effort a run starts with, as WrongStack 1.8.16 lists them itself in

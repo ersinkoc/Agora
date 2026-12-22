@@ -210,6 +210,15 @@ impl SpawnPlan {
             .unwrap_or_default()
     }
 
+    /// The command line of the launch (a test reads it).
+    #[cfg(all(test, unix))]
+    pub(super) fn argv(&self) -> Vec<String> {
+        self.planned
+            .as_ref()
+            .map(|p| p.cfg.argv.clone())
+            .unwrap_or_default()
+    }
+
     /// Whether the launch goes through its own scope's helper, and the program it starts (a test reads them).
     #[cfg(test)]
     pub(super) fn scoped_start(&self) -> Option<(bool, String)> {

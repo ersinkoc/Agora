@@ -556,8 +556,9 @@ non-empty arguments without NUL; an option whose arguments contain a known "do n
 `--yolo-*`) must say `skips_permissions = true`; unknown keys are an error.
 
 `off_args` (engine 45, only with `skips_permissions = true`; no "do not ask" spelling; same limits as `args`) are the arguments that turn the
-option off. A resume of a conversation that keeps its options (`[sessions] launch_args`) adds them for every such option it does not
-restore, so a tool that keeps auto-approve in its own session does not carry it across a resume nobody confirmed again.
+option off. Every launch of a terminal agent (a start, a helper's start, a restart, a resume) adds them for every such option the run
+does not have, so a tool whose own settings or session turn auto-approve on does not use it in a run whose person did not choose it
+(ADR-0059: asking is the default; t-12586).
 
 An option with `skips_permissions = true` makes the agent act without asking. The window never preselects it and asks before it is
 used; the node allows it only as its owner's `skip_permissions` policy says (`forbid`, `allow`, `confined_only`; docs/specs/protocol.md)

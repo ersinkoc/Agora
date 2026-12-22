@@ -283,6 +283,15 @@ impl Supervisor {
             argv.splice(1..1, h.args.iter().cloned());
         }
         argv.extend(extras.options.iter().cloned());
+        // t-12586: what the person did not choose is off, also where the tool's own saved settings turn it on (WrongStack's default is
+        // auto-approve): ADR-0059, asking is the default. A resume has put the same arguments among its options already.
+        // A sign-in (the only launch that is `not_held`) runs the tool's sign-in command, which is no agent and has no such option.
+        if let Some(k) = self.kinds.get(kind).filter(|_| !extras.not_held) {
+            argv.extend(crate::launch_options::unchosen_off_args(
+                &k.manifest,
+                &extras.options,
+            ));
+        }
         if let Some(text) = &extras.prompt {
             if !self.accepts_prompt(kind) {
                 return Err(SupervisorError::UnknownKind(kind.into()));
