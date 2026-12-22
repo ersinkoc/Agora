@@ -26,7 +26,7 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-phone-frame.mjs
 //   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-phone-frame.mjs   # also writes phone-frame-{home,needs,agents,more,board,chat,machines}-{dark,light}.png
 import { createRequire } from 'node:module';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launch } from './e2e-engine.mjs';
@@ -389,6 +389,12 @@ try {
   // t-12865: the window's font may arrive after the row was scrolled to its current tab (`swap`); the tabs then grow, and the current one
   // stayed cut at the edge. The font is held back until the tab is drawn, so no engine's timing decides. A row the person scrolled
   // meanwhile stays where they left it.
+  // A system fallback can be wider than Inter (WebKit on Linux CI). Use the same two Turkish subsets at
+  // a smaller size as the fallback. The real fonts still load through the window's own swap and network requests.
+  const fallback = ['latin', 'latin-ext'].map((subset) => {
+    const data = readFileSync(join(web, 'src/design/fonts', `inter-${subset}.woff2`)).toString('base64');
+    return `@font-face { font-family: narrow-${subset}; font-weight: 100 900; size-adjust: 90%; src: url(data:font/woff2;base64,${data}); }`;
+  }).join('') + `nav.kit-tabs, nav.kit-tabs * { font-family: 'Inter Variable', narrow-latin, narrow-latin-ext; }`;
   for (const [w, hash] of [[390, '#/projects/demo-login/changes'], [320, '#/projects/demo-login/changes'], [320, '#/machines/laptop/settings']]) {
     const tag = `${w} tr ${hash}, the font late`;
     await net.part(tag, async () => {
@@ -397,6 +403,10 @@ try {
         ctx.on('weberror', (event) => check(false, `${tag}: uncaught page error: ${event.error()}`));
         await ctx.addInitScript((origin) => { if (location.origin !== origin) return; localStorage.setItem('ui.language', 'tr'); localStorage.setItem('agora.attention.mode', 'off'); }, new URL(base).origin);
         const page = await ctx.newPage();
+        await page.route(base, async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({ response, body: (await response.text()).replace('</head>', `<style>${fallback}</style></head>`) });
+        });
         let release;
         const held = new Promise((done) => { release = done; });
         await page.route(/\.woff2/, async (route) => { await held; await route.continue().catch(() => {}); });
