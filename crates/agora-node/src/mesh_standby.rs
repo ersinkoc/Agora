@@ -246,6 +246,9 @@ pub struct Standby {
     bound: BTreeMap<AgentId, [u8; 16]>,
     /// ADR-0167 Amendment A: runs the owner turned off, kept from the machine's `mesh.wake_terminal`.
     declined: BTreeMap<AgentId, [u8; 16]>,
+    /// The bound file, or the declined file, could not be read yet: it is read again at each look and not written over before.
+    unread_bound: bool,
+    unread_declined: bool,
     /// When the node first saw each live run (its clock), so a request older than the run is refused.
     first_seen: HashMap<[u8; 16], u64>,
     /// The requests folder's modification time at the last read: unchanged, it is not read again.
@@ -271,12 +274,11 @@ impl Standby {
         let dir = data.map(|d| d.join(DIR));
         let read = |name: &str| {
             dir.as_ref()
-                .and_then(|d| std::fs::read_to_string(d.join(name)).ok())
-                .map(|text| parse_bound(&text))
-                .unwrap_or_default()
+                .map_or(Some(BTreeMap::new()), |d| read_runs(d, name, false))
         };
-        let bound = read(BOUND);
-        let declined = read(DECLINED);
+        let (bound, declined) = (read(BOUND), read(DECLINED));
+        let (unread_bound, unread_declined) = (bound.is_none(), declined.is_none());
+        let (bound, declined) = (bound.unwrap_or_default(), declined.unwrap_or_default());
         // The files of an earlier run say nothing of this one.
         if let Some(d) = &dir {
             let _ = std::fs::remove_file(d.join(REACH));
@@ -287,8 +289,40 @@ impl Standby {
             loaded: bound.keys().chain(declined.keys()).cloned().collect(),
             bound,
             declined,
+            unread_bound,
+            unread_declined,
             ..Self::default()
         }
+    }
+
+    /// Reads a file that could not be read at the start; what the owner asked for since stands.
+    fn read_again(&mut self) {
+        let Some(dir) = &self.dir else {
+            return;
+        };
+        if self.unread_bound {
+            if let Some(read) = read_runs(dir, BOUND, true) {
+                self.unread_bound = false;
+                for (id, run) in read {
+                    if !self.declined.contains_key(&id) {
+                        self.loaded.insert(id.clone());
+                        self.bound.entry(id).or_insert(run);
+                    }
+                }
+            }
+        }
+        if self.unread_declined {
+            if let Some(read) = read_runs(dir, DECLINED, true) {
+                self.unread_declined = false;
+                for (id, run) in read {
+                    if !self.bound.contains_key(&id) {
+                        self.loaded.insert(id.clone());
+                        self.declined.entry(id).or_insert(run);
+                    }
+                }
+            }
+        }
+        self.dirty = true;
     }
 
     /// ADR-0167 point 4: how each agent of this node is reached now (`reach`: empty while no run is enrolled). Writes the reach file
@@ -364,7 +398,11 @@ impl Standby {
     /// Whether a look has anything to do: a binding to keep or drop, or a requests folder that changed since it was last read (one
     /// `stat`). When it has not, the caller need not ask the supervisor anything.
     pub fn wanted(&self) -> bool {
-        !self.bound.is_empty() || !self.declined.is_empty() || self.requests_changed().is_some()
+        !self.bound.is_empty()
+            || !self.declined.is_empty()
+            || self.unread_bound
+            || self.unread_declined
+            || self.requests_changed().is_some()
     }
 
     /// The requests folder's time, when it changed since the last read or changed only moments ago; `None` otherwise (or with no
@@ -385,9 +423,11 @@ impl Standby {
         run.is_some() && self.bound.get(id).copied() == run
     }
 
-    /// ADR-0167 Amendment A: whether the owner turned standby off for `id`'s run `run`.
+    /// ADR-0167 Amendment A: whether the owner turned standby off for `id`'s run `run`, or may have (their file cannot be read yet).
     pub fn declined(&self, id: &AgentId, run: Option<[u8; 16]>) -> bool {
-        run.is_some() && self.declined.get(id).copied() == run
+        run.is_some()
+            && (self.declined.get(id).copied() == run
+                || (self.unread_declined && !self.enrolled(id, run)))
     }
 
     /// The enrolled agents and their runs.
@@ -404,6 +444,9 @@ impl Standby {
         now_ms: u64,
     ) -> Vec<(AgentId, Outcome)> {
         self.note_runs(live.values().map(|l| l.run), now_ms);
+        if self.unread_bound || self.unread_declined {
+            self.read_again();
+        }
         let loaded_until = *self
             .loaded_until
             .get_or_insert(now_ms.saturating_add(LOADED_GRACE_MS));
@@ -544,11 +587,14 @@ impl Standby {
             self.dirty = true;
             return;
         }
-        let bound_written =
-            agora_platform::write_private(&dir.join(BOUND), text(&self.bound).as_bytes()).is_ok();
+        let bound_written = !self.unread_bound
+            && agora_platform::write_private(&dir.join(BOUND), text(&self.bound).as_bytes())
+                .is_ok();
         let declined = dir.join(DECLINED);
         // No declined run: no file.
-        let declined_written = if self.declined.is_empty() {
+        let declined_written = if self.unread_declined {
+            false
+        } else if self.declined.is_empty() {
             std::fs::remove_file(&declined).is_ok() || !declined.exists()
         } else {
             agora_platform::write_private(&declined, text(&self.declined).as_bytes()).is_ok()
@@ -556,6 +602,25 @@ impl Standby {
         if !(bound_written && declined_written) {
             // Tried again at the next look.
             self.dirty = true;
+        }
+    }
+}
+
+/// The runs in the file `name` of `dir` (none when there is no file); `None` while it cannot be read.
+/// Said in the node's log when it begins (`again` false) and when it ends, not at each look.
+fn read_runs(dir: &Path, name: &str, again: bool) -> Option<BTreeMap<AgentId, [u8; 16]>> {
+    match crate::if_there::text(&dir.join(name)) {
+        Ok(text) => {
+            if again {
+                crate::log_line!("mesh standby: {name} can be read again");
+            }
+            Some(parse_bound(&text.unwrap_or_default()))
+        }
+        Err(e) => {
+            if !again {
+                crate::log_line!("mesh standby: {name} cannot be read ({e}); it is left as it is");
+            }
+            None
         }
     }
 }
@@ -671,6 +736,46 @@ mod tests {
         assert!(read_reach(&tmp).is_empty());
         assert!(read_host_restarted(&tmp).is_empty());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Takes every right off `path`, or gives the owner's back.
+    #[cfg(unix)]
+    fn seal(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// F517900: what the owner turned off stays off while its file cannot be read, and the file is not written over.
+    #[cfg(unix)]
+    #[test]
+    fn a_decline_that_cannot_be_read_is_not_forgotten() {
+        let dir = std::env::temp_dir().join(format!("standby-sealed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        prepare(&dir).unwrap();
+        let mut l = live(&[("agent-1", RUN, false), ("agent-3", OTHER, false)]);
+        for a in ["agent-1", "agent-3"] {
+            l.get_mut(&id(a)).unwrap().terminal = true;
+        }
+        let mut s = Standby::open(Some(&dir));
+        s.decide(true, &l, &id("agent-1"), Some(Request::Off(1_600)), 1_600);
+        s.look(true, &l, 1_700);
+        let file = dir.join(DIR).join(DECLINED);
+        seal(&file, 0o000);
+        let mut s = Standby::open(Some(&dir));
+        let declined = s.declined(&id("agent-1"), Some(RUN));
+        s.look(true, &l, 1_800);
+        s.decide(true, &l, &id("agent-3"), Some(Request::On(1_900)), 1_900);
+        s.look(true, &l, 2_000);
+        let there = file.exists();
+        if there {
+            seal(&file, 0o600);
+        }
+        assert!(there, "the file was removed");
+        assert!(declined);
+        let mut s = Standby::open(Some(&dir));
+        s.look(true, &l, 3_000);
+        assert!(s.declined(&id("agent-1"), Some(RUN)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0167 Amendment A: a terminal agent the node can type a notice into is bound like a structured one; the owner's `off`
