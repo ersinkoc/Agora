@@ -108,7 +108,9 @@ when the app restarts.
 shell's own screen; any other navigation is refused (on macOS and Linux a frame's navigation is asked about too). A link the page
 opens in a new window (`target="_blank"`, `window.open`) never makes a window: an `http` or `https` address that
 `agora_platform::is_openable_url` takes goes to the system's opener (`open_url`: `open`, `rundll32`, `xdg-open`, exec'd with no
-shell), anything else (`javascript:`, `data:`, `file:`, `blob:`, `about:blank`) is dropped. Nothing here logs an address.
+shell), anything else (`javascript:`, `data:`, `file:`, `blob:`, `about:blank`) is dropped. On Linux WebKitGTK asks about a
+download as a navigation first, so a `blob:` of the hub's own page is let through there: that is how the page saves a file (t-13191).
+Nothing here logs an address.
 
 **Previews open in the browser** (ADR-0048 Amendment B, t-2321). The app reaches the hub through its own loopback tunnel, and the hub
 lets a preview in only on its own address and port, so the app's Preview pane shows no preview. It says previews open in the person's

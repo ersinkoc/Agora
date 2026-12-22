@@ -52,6 +52,29 @@ pub fn decide(url: &Url, tunnel: Option<u16>, app: Option<&Url>) -> Nav {
     Nav::Drop
 }
 
+/// t-13191: whether `url` is a blob the hub's page made itself, `blob:http://127.0.0.1:<tunnel>/…` (its origin read as an address, not
+/// as a text's beginning), where the webview asks about a download as a navigation first (`asks`, [`downloads_ask`]). The page saves
+/// every file so; refused, the download never begins and nobody is told. A plugin's frame has no origin (`blob:null`) and a preview's
+/// has another port, so theirs stay refused. The answer lets a blob link without `download` take the window as well: only the page's own
+/// script can make one, and it makes none (`apps/web/src/net/blobLinks.test.ts`).
+pub fn page_blob(url: &Url, tunnel: Option<u16>, asks: bool) -> bool {
+    asks && url.scheme() == "blob"
+        && Url::parse(url.path()).is_ok_and(|page| {
+            page.as_str() == url.path()
+                && page.scheme() == "http"
+                && page.host_str() == Some("127.0.0.1")
+                && tunnel.is_some_and(|p| page.port_or_known_default() == Some(p))
+                && page.username().is_empty()
+                && page.password().is_none()
+        })
+}
+
+/// Whether this system's webview asks the navigation rule about a download: WebKitGTK (Linux). On macOS wry looks first whether it is
+/// a download; Windows is left as it was.
+pub fn downloads_ask() -> bool {
+    agora_platform::platform_key().is_some_and(|k| k.starts_with("linux-"))
+}
+
 /// ADR-0194: whether `url` is a page of the loopback mirror of a preview the window has open: `http://127.0.0.1:<port>` for one of
 /// `ports` (the mirrors' ports). The window's frame of a preview goes there. It is a place only for the window's navigation rule, which
 /// asks about frames too: the preview's own frame is sandboxed without top navigation, so it never becomes the window's page.
@@ -218,6 +241,32 @@ mod tests {
                 Nav::Drop,
                 "{other}"
             );
+        }
+    }
+
+    #[test]
+    fn only_a_blob_of_the_hubs_own_page_is_a_download_to_begin() {
+        let own = url("blob:http://127.0.0.1:4100/0b6c1c1e-0000-4000-8000-000000000000");
+        assert!(page_blob(&own, Some(4100), true));
+        assert!(!page_blob(&own, Some(4100), false), "macOS, Windows");
+        assert!(!page_blob(&own, None, true), "no tunnel is open");
+        for other in [
+            "blob:null/0b6c1c1e-0000-4000-8000-000000000000",
+            "blob:http://127.0.0.1:41000/0b6c1c1e",
+            "blob:http://127.0.0.1:4101/0b6c1c1e",
+            "blob:http://127.0.0.1/0b6c1c1e",
+            "blob:https://127.0.0.1:4100/0b6c1c1e",
+            "blob:http://localhost:4100/0b6c1c1e",
+            "blob:http://127.0.0.1.example.org:4100/0b6c1c1e",
+            "blob:http://127.0.0.1:4100@example.org/0b6c1c1e",
+            "blob:http://user@127.0.0.1:4100/0b6c1c1e",
+            "blob:blob:http://127.0.0.1:4100/0b6c1c1e",
+            "blob:tauri://localhost/0b6c1c1e",
+            "blob:",
+            "http://127.0.0.1:4100/",
+            "data:text/html,http://127.0.0.1:4100/",
+        ] {
+            assert!(!page_blob(&url(other), Some(4100), true), "{other}");
         }
     }
 

@@ -1795,7 +1795,10 @@ fn main() {
                     }
                 });
                 builder
-                    .on_navigation(move |url| place(&navigating, url) == nav::Nav::Allow)
+                    .on_navigation(move |url| {
+                        place(&navigating, url) == nav::Nav::Allow
+                            || nav::page_blob(url, tunnel_port(&navigating), nav::downloads_ask())
+                    })
                     .on_new_window(move |url, _features| {
                         if new_window_opens(place(&opening, &url), &PAGE_OPENS, Instant::now()) {
                             // The opener may take a few seconds to answer; the window never waits for it.
