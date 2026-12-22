@@ -146,3 +146,20 @@ In a separate run a local shell was in front with 40 fake adapters behind it. Ea
 These single runs measure this workload on one machine. The commit counts vary with event batching. The idle controls help show how much key timing varies independently of streaming.
 
 At 40 streaming agents the p95 for a broad commit fell in both engines, but remained above 15 ms. The two frame p95 results moved in opposite directions. There is no consistent improvement in key timing here. The second profile still showed 760 action menu renders over 19 usage-only commits because team actions changed identity on every one.
+
+## How much work did the echo observer add?
+
+Reading `innerText` in the observer can force the browser to update style and layout. A Chromium trace on `7a428bef3` repeated the 40-stream test with that read, then with `textContent`, which also counts text in hidden descendants. Both runs detected all 250 echoes. The frame endpoint is the next animation callback after detection. It does not measure display presentation.
+
+The private trial moved the working symbol's opacity animation from the SVG to its sidebar wrapper and applied `contain: layout style` and `will-change: opacity` to that wrapper. The terminal host already has strict containment. Each row compares the same observer and engine, in milliseconds.
+
+| Engine and observer | DOM p95 baseline → trial | Frame median baseline → trial | Frame p95 baseline → trial |
+| --- | ---: | ---: | ---: |
+| Chromium, innerText, untraced | 34.1 → 29.2 | 29.9 → 30.0 | 44.1 → 37.9 |
+| Chromium, innerText, traced | 31.7 → — | 29.9 → — | 44.7 → — |
+| Chromium, textContent, traced | 17.4 → 13.9 | 30.0 → 29.9 | 40.6 → 36.5 |
+| WebKit, innerText, untraced | 16 → 17 | 28 → 28 | 34 → 35 |
+
+Changing the observer reduced the apparent DOM delay much more than the frame delay. In the baseline textContent trace, the slowest 13 keys averaged 25.4 ms overlapping UpdateLayoutTree and 0.7 ms overlapping Layout. The other 237 averaged 14.8 and 0.2 ms. Trace events can nest, so these durations should not be added. Only four Layout events exceeded 2 ms. Their root was the document, with 166–279 dirty objects out of about 2,245. UpdateLayoutTree exposed no element count. A separate 50-key trace recorded 10,208 animation invalidations on working state SVGs. This count motivated the trial but gives no duration per invalidation.
+
+Chromium frame p95 fell in both comparisons. The five untraced trial groups ranged from 31.9 to 51.1 ms at p95. The slowest 13 keys in the traced trial still averaged 27.8 ms in UpdateLayoutTree, against 14.7 ms for the others. WebKit showed no frame gain. With this spread and no clear reduction in style time, the trial CSS stayed out of the product.
