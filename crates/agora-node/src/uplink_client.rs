@@ -194,6 +194,8 @@ pub const REDIAL_SLOW_MAX: Duration = Duration::from_secs(30);
 /// A connection the hub accepted that lasted this long was healthy, and the next loss starts the schedule over. One that ended
 /// sooner (a hub that accepts and drops at once) keeps it going, so such a hub is not dialled every [`REDIAL_MIN`].
 const REDIAL_STEADY: Duration = Duration::from_secs(2);
+/// How often a wait between dials looks whether the node stops or the machine slept.
+const REDIAL_STEP: Duration = Duration::from_millis(100);
 
 /// How long to wait before redial `attempt` (0-based) when the hub has been away for `away`: doubling from [`REDIAL_MIN`] up to
 /// the cap for that time, then shortened by up to a fifth (`jitter` 0..=255) so many nodes do not all dial a hub that just came
@@ -1640,6 +1642,48 @@ impl Wake {
     /// Whether more than `limit` passed since this mark on either clock.
     fn jumped(&self, limit: Duration) -> bool {
         self.mono.elapsed() > limit || self.wall.elapsed().is_ok_and(|d| d > limit)
+    }
+}
+
+/// Ends once this machine slept, or the process was stopped, for more than `limit` while this ran ([`Wake`]; `now` reads the clocks).
+async fn slept(limit: Duration, now: impl Fn() -> Wake) {
+    loop {
+        let before = now();
+        tokio::time::sleep(REDIAL_STEP).await;
+        if before.jumped(limit) {
+            return;
+        }
+    }
+}
+
+/// [`slept`] until the hub took the connection (`accepted`). From then on the conversation watches for a sleep itself, and this neither
+/// ends nor wakes the node again.
+async fn slept_while_dialling(accepted: &AtomicBool, now: impl Fn() -> Wake) {
+    let taken = async {
+        while !accepted.load(Ordering::Acquire) {
+            tokio::time::sleep(REDIAL_STEP).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = taken => {}
+        () = slept(PING_EVERY, now) => return,
+    }
+    std::future::pending().await
+}
+
+/// Waits out `wait` before the next dial, less when the node stops. `true` when the machine slept meanwhile: the rest of the wait, made
+/// for a hub that was out of reach where the machine then was, says nothing about where it woke (F517950).
+async fn hold_off(wait: Duration, stop: &AtomicBool, now: impl Fn() -> Wake) -> bool {
+    let stopped = async {
+        while !stop.load(Ordering::Acquire) {
+            tokio::time::sleep(REDIAL_STEP).await;
+        }
+    };
+    tokio::select! {
+        () = tokio::time::sleep(wait) => false,
+        () = stopped => false,
+        () = slept(PING_EVERY, now) => true,
     }
 }
 
@@ -4791,10 +4835,13 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                 dialled_offers,
                                 &accepted,
                             );
+                            // F517950: a dial begun before the machine slept waits for an answer to where it was then; it is given
+                            // up. Once the hub took the connection, the conversation watches for a sleep itself.
                             tokio::select! {
                                 r = run => r,
                                 () = up => Ok(()),
                                 () = changed => Err(LinkError::OffersChanged),
+                                () = slept_while_dialling(&accepted, Wake::now) => Err(LinkError::Suspended),
                             }
                         };
                         // ADR-0200 layer 1 (D1): the run ended, whichever way.
@@ -4887,14 +4934,8 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                             }
                             redial.next(healthy || r.is_ok(), std::time::Instant::now(), jitter[0])
                         };
-                        // In short steps, so a node that is stopping does not wait out the whole schedule.
-                        let until = tokio::time::Instant::now() + wait;
-                        while !stop.load(Ordering::Acquire) {
-                            let left = until.saturating_duration_since(tokio::time::Instant::now());
-                            if left.is_zero() {
-                                break;
-                            }
-                            tokio::time::sleep(left.min(Duration::from_millis(100))).await;
+                        if hold_off(wait, &stop, Wake::now).await {
+                            redial = Redial::default();
                         }
                     }
                 });
@@ -6661,6 +6702,65 @@ mod tests {
             earlier.jumped(Duration::from_secs(10)),
             "the wall clock saw a sleep"
         );
+    }
+
+    /// F517950: the wait before the next dial ends when the machine slept during it, and only then before its time.
+    #[test]
+    fn a_wait_between_dials_ends_when_the_machine_wakes() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        // The wall clock moved on an hour while the monotonic clock stood still.
+        let woke = || Wake {
+            wall: std::time::SystemTime::now() - Duration::from_secs(3600),
+            ..Wake::now()
+        };
+        let (stop, stopping) = (AtomicBool::new(false), AtomicBool::new(true));
+        rt.block_on(async {
+            let took = |t: tokio::time::Instant| t.elapsed();
+            let (short, t) = (Duration::from_millis(400), tokio::time::Instant::now());
+            assert!(!hold_off(short, &stop, Wake::now).await);
+            assert!(took(t) >= short, "awake: the whole wait");
+            let t = tokio::time::Instant::now();
+            assert!(hold_off(REDIAL_SLOW_MAX, &stop, woke).await);
+            assert!(took(t) < REDIAL_SLOW_MAX / 3, "{:?}", took(t));
+            let t = tokio::time::Instant::now();
+            assert!(!hold_off(REDIAL_SLOW_MAX, &stopping, Wake::now).await);
+            assert!(
+                took(t) <= Duration::from_secs(1),
+                "a node that stops does not wait"
+            );
+        });
+    }
+
+    /// F517950: a sleep during a dial ends it; once the hub took the connection, a sleep is the conversation's to see, and nothing here
+    /// looks at the clocks any more.
+    #[test]
+    fn a_dial_is_given_up_when_the_machine_wakes_but_not_a_connection() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let looks = std::cell::Cell::new(0u32);
+        let woke = || {
+            looks.set(looks.get() + 1);
+            Wake {
+                wall: std::time::SystemTime::now() - Duration::from_secs(3600),
+                ..Wake::now()
+            }
+        };
+        let ends = |accepted: bool, within: Duration| {
+            let accepted = AtomicBool::new(accepted);
+            rt.block_on(async {
+                let dial = slept_while_dialling(&accepted, woke);
+                tokio::time::timeout(within, dial).await.is_ok()
+            })
+        };
+        assert!(ends(false, Duration::from_secs(10)), "still dialling");
+        assert_eq!(looks.replace(0), 1);
+        assert!(!ends(true, REDIAL_STEP * 6), "connected");
+        assert_eq!(looks.get(), 0);
     }
 
     /// #915: a mesh post the hub never answers (here: a hub that answers pings and nothing else) is not lost without a word. Its
