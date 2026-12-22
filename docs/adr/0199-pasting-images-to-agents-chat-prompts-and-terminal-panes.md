@@ -98,7 +98,7 @@ only one that needs no file on disk. It does nothing for a terminal pane.
    dropped on the pane does the same for an image and keeps today's path paste for any other file on this machine. Text paste is untouched.
    Desktop, web and phone (a picker button in the pane's menu: a phone has no paste key). Nothing is sent until the person pastes or drops.
 
-## Threat model (new rows, to be numbered in the build)
+## Threat model (the rows: T169, and T164 for Amendment A)
 
 - **An attached image is untrusted data.** It may carry text that tells the agent what to do (prompt injection through a screenshot). It goes
   to the agent the person chose, as the person's own input, and can approve nothing: approvals stay signed and verified on the node.
