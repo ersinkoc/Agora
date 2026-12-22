@@ -1,0 +1,1 @@
+- First-run instructions now reflect that setup can ask several questions (t-12988).

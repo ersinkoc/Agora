@@ -209,6 +209,21 @@ fn an_unknown_command_names_the_word_and_suggests_only_a_close_match() {
 }
 
 #[test]
+fn first_run_without_a_terminal_does_not_promise_just_one_question() {
+    let home = tmp("first-prompts");
+    for (lang, prompts) in [("en", "setup questions"), ("tr", "kurulum sorularını")] {
+        let out = agora(&home, &[]).env("AGORA_LANG", lang).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(
+            text.contains(prompts) && text.contains("machine.toml"),
+            "{text}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
 fn help_prints_usage_and_a_first_run_without_a_terminal_explains_itself() {
     let home = tmp("first");
     let (code, out, _) = run(&home, &["--help"]);
