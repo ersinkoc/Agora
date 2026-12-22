@@ -1517,6 +1517,76 @@ fn the_grant_floor_survives_a_snapshot_without_the_grants() {
     assert_eq!(grant_floor(&c, &g), 5, "not lowered by the deletion");
 }
 
+/// F517899: a standby goes on copying while the floor cannot be read, takes no withdrawal meanwhile, and raises the floor to what it
+/// saw then once it can be read.
+#[cfg(unix)]
+#[test]
+fn a_standby_goes_on_while_the_floor_cannot_be_read() {
+    use crate::standby_copy::grant_floor;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new("floor-owed");
+    let c = dir.0.join("c");
+    let mut copy = copy_in(&c);
+    copy.watch_grants("laptop").unwrap();
+    let g = "a".repeat(32);
+    let grant = |pos: u64, serial: u64| v1::ReplicaEvents {
+        events: vec![v1::PositionedEvent {
+            pos,
+            event: Some(v1::Event {
+                producer_id: "hub".into(),
+                seq: pos,
+                at_ms: pos,
+                body: Some(Body::StandbyGrantChanged(v1::StandbyGrantChanged {
+                    grant: Some(v1::StandbyGrant {
+                        group_id: g.clone(),
+                        node_id: "laptop".into(),
+                        allowed: true,
+                        serial,
+                        ..Default::default()
+                    }),
+                })),
+            }),
+        }],
+        head_pos: 0,
+    };
+    assert_eq!(copy.events(&grant(1, 5)).unwrap(), Ok(()));
+    let file = c.join(crate::standby_copy::SERIAL_FILE);
+    let mode = |m| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    let applied = copy.events(&grant(2, 7));
+    let meanwhile = grant_floor(&c, &g);
+    mode(0o600);
+    assert!(matches!(applied, Ok(Ok(()))));
+    assert_eq!(meanwhile, u64::MAX);
+    assert_eq!(copy.events(&v1::ReplicaEvents::default()).unwrap(), Ok(()));
+    assert_eq!(grant_floor(&c, &g), 7);
+}
+
+/// F517899: a floor that cannot be read is not 0: an older grant does not lower it, and an older withdrawal is below it.
+#[cfg(unix)]
+#[test]
+fn a_grant_floor_that_cannot_be_read_is_not_none() {
+    use crate::standby_copy::{grant_floor, raise_grant_floor};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new("floor-sealed");
+    let g = "a".repeat(32);
+    raise_grant_floor(&dir.0, &g, 5, &*plain_rename()).unwrap();
+    let file = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mode = |m| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    let floor = grant_floor(&dir.0, &g);
+    let raised = raise_grant_floor(&dir.0, &g, 3, &*plain_rename());
+    mode(0o600);
+    assert_eq!(grant_floor(&dir.0, &g), 5, "lowered");
+    assert!(floor > 3, "{floor}");
+    assert!(raised.is_err());
+}
+
 /// The hub's side of a conversation with a cold copy, driven by hand: the welcome, a snapshot's welcome, then for `ROUNDS` steps of
 /// `STEP` either one non-final snapshot chunk a step (`busy`) or nothing, answering the standby's pings. Returns the longest time
 /// between two frames that came from the standby (its replication hello counts as the first). The standby runs with `timing`.

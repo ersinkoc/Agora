@@ -187,6 +187,12 @@ pub struct Copy {
     incoming: Option<Incoming>,
     /// This conversation agreed on `hub.replica.head.v1` (ADR-0086 Amendment D): the hub's head comes with its events.
     head_on_stream: bool,
+    /// Serials (the highest of each group) not in the floor's file yet, as it cannot be read: raised once it can be. The conversation
+    /// goes on meanwhile: a standby that stopped copying for it would be worse off, and no withdrawal is taken until then
+    /// ([`grant_floor`]). A restart finds them again in the copy's log ([`Self::watch_grants`]).
+    owed: std::collections::BTreeMap<String, u64>,
+    /// That the floor cannot be read was said in the log.
+    owed_said: bool,
 }
 
 fn io(e: std::io::Error) -> StoreError {
@@ -230,6 +236,8 @@ impl Copy {
             pending: None,
             incoming: None,
             head_on_stream: false,
+            owed: Default::default(),
+            owed_said: false,
         })
     }
 
@@ -309,9 +317,34 @@ impl Copy {
             }
         }
         for (group, serial) in seen {
+            self.owe(group, serial);
+        }
+        self.raise_owed()
+    }
+
+    /// Raises the floor to every serial owed, or keeps them while its file cannot be read.
+    fn raise_owed(&mut self) -> Result<(), StoreError> {
+        for (group, serial) in std::mem::take(&mut self.owed) {
+            if let Err(e) = read_grant_floor(&self.dir, &group) {
+                self.owed.insert(group, serial);
+                if !std::mem::replace(&mut self.owed_said, true) {
+                    crate::log_line!(
+                        "standby: {SERIAL_FILE} cannot be read ({e}): no withdrawal is taken until it can be"
+                    );
+                }
+                continue;
+            }
+            if std::mem::take(&mut self.owed_said) {
+                crate::log_line!("standby: {SERIAL_FILE} can be read again");
+            }
             raise_grant_floor(&self.dir, &group, serial, &*self.replace)?;
         }
         Ok(())
+    }
+
+    fn owe(&mut self, group: String, serial: u64) {
+        let owed = self.owed.entry(group).or_default();
+        *owed = serial.max(*owed);
     }
 
     fn store(&self) -> Result<&SqliteStore, StoreError> {
@@ -565,7 +598,7 @@ impl Copy {
     }
 
     /// Events, at the positions the hub stored them, in one transaction ([`SqliteStore::append_replica`]).
-    pub fn events(&self, e: &v1::ReplicaEvents) -> Result<Result<(), Problem>, StoreError> {
+    pub fn events(&mut self, e: &v1::ReplicaEvents) -> Result<Result<(), Problem>, StoreError> {
         let stored: Vec<StoredEvent> = e
             .events
             .iter()
@@ -584,13 +617,14 @@ impl Copy {
         if let Err(p) = self.store()?.append_replica(&stored)? {
             return Ok(Err(Problem::Events(p)));
         }
-        if let Some(node) = &self.node {
+        if let Some(node) = self.node.clone() {
             for p in &e.events {
-                if let Some((group, serial)) = p.event.as_ref().and_then(|e| grant_of(e, node)) {
-                    raise_grant_floor(&self.dir, &group, serial, &*self.replace)?;
+                if let Some((group, serial)) = p.event.as_ref().and_then(|e| grant_of(e, &node)) {
+                    self.owe(group, serial);
                 }
             }
         }
+        self.raise_owed()?;
         Ok(Ok(()))
     }
 
@@ -802,15 +836,22 @@ fn grant_of(e: &v1::Event, node_id: &str) -> Option<(String, u64)> {
     }
 }
 
-/// The floor for `group` ([`SERIAL_FILE`]; 0 when none is kept for it).
+/// The floor for `group` ([`SERIAL_FILE`]; 0 when none is kept for it). While the file cannot be read every serial is below it, so no
+/// older withdrawal passes for a new one.
 pub fn grant_floor(dir: &Path, group: &str) -> u64 {
-    std::fs::read_to_string(dir.join(SERIAL_FILE))
-        .ok()
-        .and_then(|t| {
-            let mut it = t.split_whitespace();
-            (it.next()? == group).then(|| it.next()?.parse().ok())?
-        })
-        .unwrap_or(0)
+    read_grant_floor(dir, group).unwrap_or(u64::MAX)
+}
+
+fn read_grant_floor(dir: &Path, group: &str) -> std::io::Result<u64> {
+    let text = match std::fs::read_to_string(dir.join(SERIAL_FILE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        read => read?,
+    };
+    let mut it = text.split_whitespace();
+    let serial = (it.next() == Some(group))
+        .then(|| it.next()?.parse().ok())
+        .flatten();
+    Ok(serial.unwrap_or(0))
 }
 
 /// Raises the floor for `group` to `serial` when it is higher (a floor kept for another group is replaced: the machine follows one).
@@ -820,7 +861,7 @@ pub fn raise_grant_floor(
     serial: u64,
     replace: &Replace,
 ) -> Result<(), StoreError> {
-    if group.is_empty() || serial <= grant_floor(dir, group) {
+    if group.is_empty() || serial <= read_grant_floor(dir, group).map_err(io)? {
         return Ok(());
     }
     let tmp = dir.join(format!("{SERIAL_FILE}.new"));
