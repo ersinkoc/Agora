@@ -1,5 +1,7 @@
 # 0197. Agora runs agents' heavy jobs and shows what each agent uses
 Status: Accepted 2026-12-19 (the maintainer, relayed by agent-224: "önerilerine evet"; option A, the four questions as recommended)
+Amendment A (a confined agent's job on Linux gets a scope the node makes): Proposed 2026-12-22, at the end; not to be built until
+accepted.
 Date: 2026-12-19
 Task: t-11153
 
@@ -550,3 +552,77 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   refused unless that level is the node's now; the recipe file never says anything about it. Flow checks of such a run stay refused
   (ADR-0169 decision 4; a follow-ups row). A job whose agent's confinement cannot be put on it is refused `confinement`, never
   `agent_not_running`. Tested end to end by a real node restart with the holder (`job_runner.rs`).
+
+## Amendment A: a confined agent's job on Linux gets a scope the node makes (Proposed 2026-12-22, t-12772)
+
+Proposed by gmktec-ubuntu/agent-69 for the project leader (blackview/agent-305). Not to be built until the maintainer accepts it. No
+message and no setting changes.
+
+### Why
+
+On Linux a job of an agent that is not confined runs in a systemd scope of its own: its memory is capped, and whatever it started ends
+with it. A confined agent's job has no scope, because the job's own `systemd-run` would run inside the confinement. So today:
+
+- it has no memory cap, and its row says so;
+- after a time limit or a cancel, a process that left the job's tree (`setsid -f`) keeps running (the members still in the tree are ended
+  since t-12743);
+- after the job's own end, every child in a process group of its own keeps running.
+
+A confined job has Landlock only. It has no namespace: a program on pipes never gets ADR-0151's plan, which is for terminals.
+
+### Decision (recommended)
+
+The node makes the scope from outside the confinement, before anything of the job runs. The start step already waits on its socket for
+the plan (ADR-0160). While it waits, the node asks the user's service manager for a transient scope holding the step's process, with the
+job class's `MemoryMax`, and sends the plan only once the step is in that scope and the cap is read back. The step then confines itself and
+runs the job, so everything the job starts is in the scope. From there it is an unconfined job's scope: found by its exact name, read for
+figures, and what is left in it ended on every end.
+
+When it cannot be made:
+
+- **No user service manager on the machine:** as today. Jobs are off there unless the owner set `jobs.uncapped = on`; then the job runs
+  without a scope and its row says it has no cap.
+- **There is one, but it refuses the scope, or the step is not in it with its cap in force within 5 s:** the job does not start, and ends
+  as `memory_cap`, as an unconfined job's does now. It never runs on without the cap its row would show.
+
+### Measured (gmktec, Ubuntu, Linux 7.0, systemd 259)
+
+With a stand-in, not with Agora's step: a Python process that waits, is put in a scope through `busctl` (`StartTransientUnit` with its
+process id), confines itself with Landlock and runs `bash`.
+
+| What | Result |
+| --- | --- |
+| Time to be in the scope, 10 runs | median 14.4 ms, at most 17.6 ms: what a confined job's start would take longer |
+| A `setsid -f` child and a `set -m` child, after an early end and after the job's own end | both alive before the scope was ended, both gone within 1.2 ms of it, 10 of 10 |
+| A job that takes 200 MB | killed under a 64 MiB cap, finished under 1 GiB |
+| The job writing itself into the scope's parent | refused |
+
+### What stays
+
+- A confined program that reaches the user service manager's socket can ask it to start something outside the scope and the
+  confinement. ADR-0083 names this gap; this amendment neither closes nor widens it.
+- A machine with no user service manager keeps what t-12743 left.
+- macOS and Windows do not change.
+
+### Considered: a process namespace for the job
+
+The kernel ends everything in a process namespace with its first process, `setsid -f` included (seen in a container). Not recommended:
+
+- it needs a user namespace first, which stock Ubuntu refuses to an ordinary program: it failed on gmktec, and there would work only
+  through the root-installed step of `agora confinement enable-namespaces` (ADR-0151);
+- it brings no memory cap;
+- by reading, not measured: the job would need a `/proc` of its own and a first process that collects ended children, and the process
+  ids it prints would not be the node's.
+
+### To check in the build
+
+- That a job ended at its cap is told as `memory_cap` for a scope made this way. The record is read today for a scope `systemd-run`
+  made.
+- The time to start again, with Agora's own step.
+- Red tests first: `setsid -f` after a time limit, a cancel and the job's own end; a cap in force for a confined job; a refused scope
+  leaving nothing running.
+
+### Question for the maintainer
+
+On Linux, may Agora give a confined agent's heavy job the same memory limit and the same clean end as any other agent's job, if that
+job then starts about 15 ms later, and does not start at all when the limit cannot be put on it? Recommended: yes.
