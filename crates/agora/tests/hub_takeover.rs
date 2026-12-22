@@ -215,56 +215,181 @@ fn a_takeover_is_refused_before_anything_changes() {
     let _ = std::fs::remove_dir_all(&s.root);
 }
 
+/// The takeover from `export` into `hub_dir` at a terminal: once it asks, `meanwhile` runs, then `typed` is the answer.
+fn at_the_question(
+    s: &Setup,
+    export: &Path,
+    hub_dir: &Path,
+    meanwhile: impl FnOnce(),
+    typed: &[u8],
+) -> (bool, String) {
+    use agora_platform::{spawn, PtyConfig};
+    use std::time::{Duration, Instant};
+    let mut cfg = PtyConfig::new(vec![
+        AGORA.into(),
+        "hub".into(),
+        "takeover".into(),
+        "--from".into(),
+        export.display().to_string(),
+        "--listen".into(),
+        "192.0.2.10:7443".into(),
+        "--name".into(),
+        "mac.example".into(),
+        "--hub-dir".into(),
+        hub_dir.display().to_string(),
+    ]);
+    cfg.env
+        .push(("AGORA_HOME".into(), s.home.display().to_string()));
+    cfg.env.push(("AGORA_LANG".into(), "en".into()));
+    let mut p = spawn(&cfg).expect("spawn takeover");
+    let mut seen = String::new();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !seen.contains("type the previous machine’s name") {
+        assert!(Instant::now() < end, "never asked; got: {seen:?}");
+        if let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(100)) {
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    }
+    meanwhile();
+    // An answer sooner than a person could read is ignored (the prompt's own rule).
+    std::thread::sleep(Duration::from_millis(900));
+    p.write_input(typed).unwrap();
+    let status = p.wait().unwrap();
+    while let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(300)) {
+        seen.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    (status.success(), seen)
+}
+
 /// At a terminal the person confirms by typing the old hub's name: another name changes nothing, the right one takes over.
 #[test]
 fn the_person_types_the_old_hubs_name_to_confirm() {
-    use agora_platform::{spawn, PtyConfig};
-    use std::time::{Duration, Instant};
     if !agora_platform::PTY_SUPPORTED {
         return;
     }
     let s = setup("terminal", true, true);
     let hub_dir = s.root.join("hub");
-    let answer = |typed: &[u8]| -> (bool, String) {
-        let mut cfg = PtyConfig::new(vec![
-            AGORA.into(),
-            "hub".into(),
-            "takeover".into(),
-            "--from".into(),
-            s.export.display().to_string(),
-            "--listen".into(),
-            "192.0.2.10:7443".into(),
-            "--name".into(),
-            "mac.example".into(),
-            "--hub-dir".into(),
-            hub_dir.display().to_string(),
-        ]);
-        cfg.env
-            .push(("AGORA_HOME".into(), s.home.display().to_string()));
-        cfg.env.push(("AGORA_LANG".into(), "en".into()));
-        let mut p = spawn(&cfg).expect("spawn takeover");
-        let mut seen = String::new();
-        let end = Instant::now() + Duration::from_secs(20);
-        while !seen.contains("type the previous machine’s name") {
-            assert!(Instant::now() < end, "never asked; got: {seen:?}");
-            if let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(100)) {
-                seen.push_str(&String::from_utf8_lossy(&chunk));
-            }
-        }
-        // An answer sooner than a person could read is ignored (the prompt's own rule).
-        std::thread::sleep(Duration::from_millis(900));
-        p.write_input(typed).unwrap();
-        let status = p.wait().unwrap();
-        while let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(300)) {
-            seen.push_str(&String::from_utf8_lossy(&chunk));
-        }
-        (status.success(), seen)
-    };
+    let answer = |typed: &[u8]| at_the_question(&s, &s.export, &hub_dir, || (), typed);
     let (ok, seen) = answer(b"mac\r");
     assert!(ok, "{seen}");
     no_hub(&s);
     let (ok, seen) = answer(b"blackview\r");
     assert!(ok, "{seen}");
     assert_eq!(record_in(&hub_dir.join("hub.db")).unwrap().epoch, 2);
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// The record of a takeover made elsewhere (epoch 2, its own CA), of the export's Agora and signed as the export's record is.
+fn elsewhere(s: &Setup) -> HubRecord {
+    let ca = agora_hub::ca::Ca::generate("elsewhere").unwrap();
+    let mut r = record_in(&s.export).unwrap();
+    r.epoch = 2;
+    r.hub_name = "elsewhere".into();
+    r.ca_cert_pem = ca.cert_pem().to_string();
+    r.ca_fingerprint = agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap();
+    r
+}
+
+/// This machine's node keeps the record of a takeover made elsewhere (epoch 2). The export of epoch 1 would make another epoch 2, which
+/// this machine's own node refuses: with nobody to ask it is refused, naming the newer hub. A kept record that cannot be read could be
+/// that newer one: refused too.
+#[test]
+fn an_export_older_than_the_record_this_machine_follows_is_refused_unattended() {
+    let s = setup("kept-newer", true, true);
+    let data = s.home.join("data");
+    agora_node::hub_record::keep(&data, &elsewhere(&s)).unwrap();
+    let (code, out) = takeover(&s, &["--yes", "--old-hub", "blackview"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("follows a newer Agora, on \"elsewhere\" (epoch 2)"),
+        "{out}"
+    );
+    no_hub(&s);
+    std::fs::write(data.join(agora_node::hub_record::FILE), b"\xff not one").unwrap();
+    let (code, out) = takeover(&s, &["--yes", "--old-hub", "blackview"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("cannot be read"), "{out}");
+    no_hub(&s);
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// The newer record arrives while the question stands: the person was not told of it, so nothing is taken over.
+#[test]
+fn a_newer_record_that_comes_during_the_question_stops_the_takeover() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let s = setup("newer-meanwhile", true, true);
+    let keep = || agora_node::hub_record::keep(&s.home.join("data"), &elsewhere(&s)).unwrap();
+    let (ok, seen) = at_the_question(&s, &s.export, &s.root.join("hub"), keep, b"blackview\r");
+    assert!(!ok, "{seen}");
+    assert!(seen.contains("newer address"), "{seen}");
+    no_hub(&s);
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// The hub of epoch 2 is lost for good, this machine follows its record, and only the export of epoch 1 is left: a person told so takes
+/// over from it, then from an export of what that made. This machine refuses the first record and follows the second (epoch 3).
+#[test]
+fn an_old_export_leads_past_a_lost_newer_hub_in_two_steps() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let s = setup("lost-newer", true, true);
+    let data = s.home.join("data");
+    let lost = elsewhere(&s);
+    agora_node::hub_record::keep(&data, &lost).unwrap();
+    std::fs::write(s.home.join("link").join("ca.pem"), &lost.ca_cert_pem).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(AGORA)
+            .args(args)
+            .env("AGORA_HOME", &s.home)
+            .env("AGORA_LANG", "en")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text)
+    };
+    let follow = |dir: &Path, r: &HubRecord| {
+        let file = dir.join(format!("hub-record-epoch{}.bin", r.epoch));
+        run(&[
+            "node",
+            "follow",
+            file.to_str().unwrap(),
+            "--yes",
+            "--fingerprint",
+            &r.ca_fingerprint,
+        ])
+    };
+    let (first_dir, second_dir) = (s.root.join("hub"), s.root.join("hub2"));
+    let (ok, seen) = at_the_question(&s, &s.export, &first_dir, || (), b"blackview\r");
+    assert!(ok, "{seen}");
+    // Said before the question.
+    let warned = seen.find("a second time").expect(&seen);
+    assert!(warned < seen.find("type the previous").unwrap(), "{seen}");
+    let first = record_in(&first_dir.join("hub.db")).unwrap();
+    assert_eq!(first.epoch, 2);
+    let (ok, out) = follow(&first_dir, &first);
+    assert!(!ok, "{out}");
+    let export = s.root.join("first.export");
+    let (ok, out) = run(&[
+        "hub",
+        "export",
+        export.to_str().unwrap(),
+        "--hub-dir",
+        first_dir.to_str().unwrap(),
+    ]);
+    assert!(ok, "{out}");
+    let typed = format!("{}\r", first.hub_name);
+    let (ok, seen) = at_the_question(&s, &export, &second_dir, || (), typed.as_bytes());
+    assert!(ok, "{seen}");
+    assert!(!seen.contains("a second time"), "{seen}");
+    let second = record_in(&second_dir.join("hub.db")).unwrap();
+    assert_eq!(second.epoch, 3);
+    let (ok, out) = follow(&second_dir, &second);
+    assert!(ok, "{out}");
+    assert_eq!(agora_node::hub_record::epoch(&data), 3);
     let _ = std::fs::remove_dir_all(&s.root);
 }

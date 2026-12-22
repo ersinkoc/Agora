@@ -410,6 +410,44 @@ pub(crate) fn take_over_from(
         .keyless_nodes()
         .unwrap_or_default();
     drop(old);
+    // F517603: an export older than the record this machine's node keeps makes another record of an epoch that is taken, which every
+    // machine that kept the newer one refuses. It is only a first step past a newer hub that is lost for good (docs/design/hub-takeover.md),
+    // so a person decides, told so before the question; without one it is refused. A kept record that cannot be read is refused for both.
+    let mut told = None;
+    if matches!(source, Source::Export) {
+        match check_kept(&data, &before) {
+            Ok(()) => {}
+            Err(Refusal::Newer) => {
+                let kept = agora_node::hub_record::read(&data);
+                let args = [
+                    (
+                        "name",
+                        kept.as_ref()
+                            .map(|k| agora_node::device_trust::shown(&k.hub_name, 64))
+                            .unwrap_or_default()
+                            .into(),
+                    ),
+                    (
+                        "kept",
+                        kept.as_ref()
+                            .map_or(0, |k| i64::try_from(k.epoch).unwrap_or(i64::MAX))
+                            .into(),
+                    ),
+                    (
+                        "epoch",
+                        i64::try_from(before.epoch).unwrap_or(i64::MAX).into(),
+                    ),
+                ];
+                if o.yes {
+                    say.err(key!("cli-takeover-export-newer"), &args);
+                    return Err(ExitCode::from(1));
+                }
+                say.err(key!("cli-takeover-export-newer-warn"), &args);
+                told = kept;
+            }
+            Err(r) => return Err(r.said(say)),
+        }
+    }
     if let Source::Standby(facts) = source {
         // Refused, nothing changed, when the node keeps a newer record or one it cannot read ([`check_kept`]). The node's folder is found
         // as the node finds it: `--data`, else `<Agora folder>/data`.
@@ -645,8 +683,10 @@ pub(crate) fn take_over_from(
     }
     // Looked at again after the question: another machine may have taken over while the person read it, and this machine's node have
     // taken that record; going on would make a second hub of the same epoch (t-12881).
-    if matches!(source, Source::Standby(_)) {
-        check_kept(&data, &before).map_err(|r| r.said(say))?;
+    match check_kept(&data, &before) {
+        // The one the person was told of before the question, and no other.
+        Err(Refusal::Newer) if told.is_some() && agora_node::hub_record::read(&data) == told => {}
+        looked => looked.map_err(|r| r.said(say))?,
     }
     let Some(signature) = device.sign(&agora_protocol::hub_record::signed_message(&record)) else {
         say.err(key!("cli-follow-failed"), &[]);

@@ -40,6 +40,19 @@ already signed in as the owner with `agora tui` and the local service trusts tha
 3. On a machine that cannot discover the replacement, run `agora node follow FILE` with that **record file**.
    Check the fingerprint against the replacement hub before confirming. Check the connection with `agora status`.
 
+### If only an export from before the last takeover is left
+
+A takeover from such an export is not followed by machines that already follow the newer hub. The command says so and, with `--yes`,
+refuses. Use an export of the newer hub if there is one. If that hub is lost for good:
+
+1. Run the takeover above at a terminal, with `--hub-dir FIRST` and an empty folder, and confirm it. Do not start this hub:
+   machines that follow the lost one refuse it.
+2. Run `agora hub export NEWFILE --hub-dir FIRST`.
+3. Run `agora hub takeover --from NEWFILE --listen ADDRESS:PORT --hub-dir SECOND` with another empty folder. Type the name it asks for,
+   which is now this machine's own.
+4. Start the hub from the SECOND folder, and follow its record file on each machine as in step 3 above.
+5. Every machine then has to [join again](add-a-machine.md) with a new code. Changes after the old export are lost.
+
 ## Check hub settings from a terminal
 
 Use these checks before changing a setting. For example, if the window shows an installed plugin

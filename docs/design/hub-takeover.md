@@ -81,6 +81,20 @@ imports, rotates the CA, signs and publishes the record, then starts the hub uni
 
 The step also writes `<hub dir>/hub-record-epoch<E>.bin` (the signed record) for `agora node follow` (section 2, iv).
 
+**An export older than the record this machine keeps (F517603, t-12881).** Its takeover makes a second record of an epoch that is
+taken, and every machine that kept the newer record refuses it. So:
+- with `--yes` it is refused, and nothing changes;
+- at a terminal it is said before the question, with what follows from it, and the typed name decides;
+- a newer record that arrives while the question stands is refused, since the person was not told of it;
+- a kept record that cannot be read is refused.
+
+The right way is an export of the newer hub. When that hub is lost for good, the old export still leads past it, in two steps: take
+over from it into a fresh folder, `agora hub export` that folder, and take over from the new export into a second fresh folder. The
+second record is of the epoch after the lost hub's, so the machines follow it. Measured on Linux on 2026-12-22: the hub it makes
+refuses the certificate a machine got from the first hub (it trusts only the CA of the record right before its own, here the one the
+first step made), and the machine connects again once it is enrolled again with a new code. After one takeover the same machine
+connects without that.
+
 **From a standby copy (step 4).** On a machine that keeps a standby copy of the hub, `agora hub takeover --from-standby` takes the
 place of `--from EXPORT`: the copy is exported into the hub folder and this same takeover runs on it, with the standby's own refusals
 and its lag check (`docs/design/hub-replication.md` section 7). The RPO is then the copy's lag, seconds, not an export's age. Beside
