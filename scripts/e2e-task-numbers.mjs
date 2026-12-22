@@ -85,7 +85,7 @@ try {
   check(await details.count() === 0, 'and opens nothing');
   if (shots) await page.screenshot({ path: join(shots, 'task-numbers-e2e-board.png') });
   await checkA11y(page, { include: '[data-board-frame]', label: "a project's tasks with task numbers", themes: ['dark', 'light'] });
-  const filter = page.getByPlaceholder('Filter by number, title, agent or machine');
+  const filter = page.getByRole('searchbox', { name: 'Filter tasks' });
   await filter.fill(notes.id.slice(2));
   const narrowed = await number(parser).waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false);
   check(narrowed && await number(notes).isVisible(), `the Board filter finds ${notes.id} by "${notes.id.slice(2)}" alone`);

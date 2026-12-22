@@ -392,6 +392,19 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add, side 
   /** The window's second area holds the agent, machine, role, label and priority filters, the order and the grouping (t-4304, t-4357). */
   side?: boolean;
 }) {
+  // The field can be narrow even on a desktop with both sidebars open. Keep the full hint available at every width.
+  const input = useRef<HTMLInputElement>(null);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const field = input.current;
+    if (!field || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(([entry]) => {
+      if (entry) setCompact(entry.contentRect.width < 27 * (parseFloat(getComputedStyle(field).fontSize) || 16));
+    });
+    watch.observe(field);
+    return () => watch.disconnect();
+  }, []);
+  const hint = t('board-filter-placeholder');
   const withFacets = !side;
   const facets = (by: 'agent' | 'machine', items: BoardIdentity[]) => items.length > 0 &&
     <div role="group" aria-label={t(`board-filter-${by}`)} className="flex min-w-0 flex-wrap items-center gap-1">
@@ -411,7 +424,8 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add, side 
   const ranked = hasPriority || tasks.some(task => task.fields?.rank);
   return (
     <div data-board-tools="" className="flex max-h-[45%] flex-none flex-wrap items-center gap-x-3 gap-y-2 overflow-auto border-b border-line bg-surface-0 px-3 py-2">
-      <FilterField value={query.text} maxLength={FILTER_MAX} label={t('board-filter-label')} placeholder={t('board-filter-placeholder')}
+      <FilterField inputRef={input} value={query.text} maxLength={FILTER_MAX} label={t('board-filter-label')}
+        placeholder={compact ? undefined : hint} aria-description={hint} title={hint}
         className="flex-[1_1_14rem]" onChange={(text) => onChange({ ...query, text })} />
       {add}
       {!side && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">

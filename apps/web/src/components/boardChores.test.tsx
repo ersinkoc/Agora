@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import type { AgentTileModel } from '../model';
@@ -117,6 +117,31 @@ describe('the board\'s tools', () => {
   });
   const radio = (group: string, name: string) => [...host.querySelectorAll(`[role=radiogroup][aria-label="${group}"] [role=radio]`)].find((r) => r.textContent === name) as HTMLElement;
   const cards = () => [...host.querySelectorAll('[data-task-id]')].map((c) => c.getAttribute('data-task-id'));
+
+  it('shortens the hint for a narrow field without losing the full filter instructions', () => {
+    let resize!: (width: number) => void;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe(el: Element) {
+        if (el.matches('input[type=search]')) resize = (width) => this.callback([{ contentRect: { width } }]);
+      }
+      disconnect() {}
+    });
+    try {
+      act(() => root.render(<BoardColumns board={board} />));
+      const input = host.querySelector('input[type=search]') as HTMLInputElement;
+      const hint = t('board-filter-placeholder');
+      act(() => resize(324));
+      expect(input.placeholder).toBe('Filter tasks');
+      expect(input.getAttribute('aria-description')).toBe(hint);
+      expect(input.title).toBe(hint);
+      typeInto(input, 'fix');
+      act(() => resize(560));
+      expect(input.placeholder).toBe(hint);
+      expect(input.getAttribute('aria-label')).toBe('Filter tasks');
+      expect(input.value).toBe('fix');
+    } finally { vi.unstubAllGlobals(); }
+  });
 
   it('filters, says how many match, and clears from the empty state', () => {
     act(() => root.render(<BoardColumns board={board} />));
