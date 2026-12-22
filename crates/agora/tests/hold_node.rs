@@ -488,6 +488,75 @@ fn a_quiet_screen_and_mouse_tracking_survive_two_clean_node_restarts() {
     }
 }
 
+/// t-13437: as above, for a program that wrote more than the recording holds (about 1.2 MiB of lines) before its last screen, and then
+/// stays quiet, as a long-running agent does: its last line and its mouse modes are there after each of two node restarts. On
+/// Windows this is the screen the console host hands over (ConPTY), not the bytes the program wrote.
+#[test]
+fn a_quiet_screen_after_more_than_the_recording_holds_survives_two_clean_node_restarts() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new(
+        "quiet-big",
+        &agent_ps(
+            concat!(
+                r#"awk 'BEGIN{for(i=0;i<15000;i++)printf "filler %05d %s\n", i, "................................................................"}'; "#,
+                r"printf '\033[?1002h\033[?1006hlast-screen-line'; sleep 600"
+            ),
+            concat!(
+                r#"$k=Add-Type -PassThru -Name K -Namespace W -MemberDefinition '"#,
+                r#"[DllImport("kernel32.dll")]public static extern IntPtr GetStdHandle(int h);"#,
+                r#"[DllImport("kernel32.dll")]public static extern bool GetConsoleMode(IntPtr h,out uint m);"#,
+                r#"[DllImport("kernel32.dll")]public static extern bool SetConsoleMode(IntPtr h,uint m);'; "#,
+                r#"$h=$k::GetStdHandle(-10); $m=0; [void]$k::GetConsoleMode($h,[ref]$m); [void]$k::SetConsoleMode($h,($m -bor 0x200)); "#,
+                r#"$d='.'*64; $f=(0..14999 | ForEach-Object { 'filler {0:d5} {1}' -f $_,$d }) -join [char]10; [Console]::Write($f+[char]10); "#,
+                r#"$esc=[char]27; [Console]::Write(($esc+'[?1002h'+$esc+'[?1006hlast-screen-line')); Start-Sleep 600"#,
+            ),
+        ),
+    );
+    let mut node = rig.node();
+    let id = rig.launch(&node);
+    assert!(held(&node, &id));
+    wait_for("the last screen", || {
+        screen(&node, &id).contains("last-screen-line")
+    });
+    let snap = |node: &Node| {
+        node.supervisor
+            .lock()
+            .unwrap()
+            .terminal(&AgentId::new(&id))
+            .unwrap()
+            .snapshot()
+    };
+    let original = snap(&node);
+    let pid = pid_of(&node, &id);
+    assert_eq!(original.modes.mouse_tracking, agora_vt::MouseTracking::Drag);
+    assert_eq!(original.modes.mouse_encoding, agora_vt::MouseEncoding::Sgr);
+    for restart in 1..=2 {
+        drop(node);
+        node = rig.node();
+        assert_eq!(pid_of(&node, &id), pid);
+        wait_for("the last screen again", || {
+            screen(&node, &id).contains("last-screen-line")
+        });
+        let after = snap(&node);
+        assert!(
+            after.lines.iter().any(|l| l.contains("last-screen-line")),
+            "restart {restart}: {:?}",
+            after.lines
+        );
+        assert_eq!(
+            after.modes.mouse_tracking, original.modes.mouse_tracking,
+            "restart {restart}"
+        );
+        assert_eq!(
+            after.modes.mouse_encoding, original.modes.mouse_encoding,
+            "restart {restart}"
+        );
+    }
+}
+
 #[test]
 fn an_agent_outlives_its_node_and_the_next_node_takes_it_up_with_the_output_written_meanwhile() {
     if !holder_here() {
