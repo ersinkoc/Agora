@@ -96,6 +96,12 @@ fn read_seen(data: &Path) -> Vec<(u32, u64, u64)> {
     seen
 }
 
+/// Whether all that is left are processes that were just refused an end (one that runs as another user, as `sudo` starts them): another
+/// round would be refused too.
+fn only_refused(left: &[ProcessIdentity], refused: &[ProcessIdentity]) -> bool {
+    left.iter().all(|m| refused.contains(m))
+}
+
 /// Whether `members`, the processes now in the session numbered `job.pid`, are the job's, as said above. `holder`: the process that has
 /// that pid now; `seen`: the moment kept for this job; `now`: the clock.
 fn are_the_jobs(
@@ -161,11 +167,14 @@ fn end_one(job: &First, seen: Option<u64>) -> usize {
                 .any(|m| m.pid == pid && agora_platform::process_still_running(m))
         };
         let mut in_session = 0;
+        let mut refused = Vec::new();
         asked += super::run::end_with_apart(&pids, job.pid, still, || {
-            in_session = members
-                .iter()
-                .filter(|m| agora_platform::kill_process_if_same(m).unwrap_or(false))
-                .count();
+            for m in &members {
+                match agora_platform::kill_process_if_same(m) {
+                    Ok(ended) => in_session += usize::from(ended),
+                    Err(_) => refused.push(m.clone()),
+                }
+            }
         });
         asked += in_session;
         std::thread::sleep(Duration::from_millis(20));
@@ -173,6 +182,9 @@ fn end_one(job: &First, seen: Option<u64>) -> usize {
         // Emptied, the number is free: whoever makes a session of it then holds the pid.
         if members.is_empty() || holder().is_some_and(|h| !job.is(&h)) {
             members.clear();
+            break;
+        }
+        if only_refused(&members, &refused) {
             break;
         }
     }
@@ -204,6 +216,17 @@ mod tests {
             started: 100,
             boot: "b".into(),
         }
+    }
+
+    #[test]
+    fn a_round_is_the_last_when_only_refused_processes_are_left() {
+        let (root, other) = (p(71, 150), p(72, 160));
+        let refused = std::slice::from_ref(&root);
+        assert!(only_refused(refused, refused));
+        assert!(!only_refused(&[root.clone(), other.clone()], refused));
+        assert!(!only_refused(std::slice::from_ref(&other), &[]));
+        // The same number, another process.
+        assert!(!only_refused(&[p(71, 900)], refused));
     }
 
     /// The rules above, one by one: the job started at 100 and its node last saw it running at 200.

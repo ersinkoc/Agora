@@ -66,7 +66,11 @@ pub(crate) fn name(pid: u32) -> io::Result<String> {
     // SAFETY: the buffer is valid for `buf.len()` bytes.
     let n = unsafe { libc::proc_name(pid as i32, buf.as_mut_ptr().cast(), buf.len() as u32) };
     if n <= 0 {
-        return Err(io::Error::last_os_error());
+        let e = io::Error::last_os_error();
+        return match record_if_refused(pid, e)? {
+            r if r.name.is_empty() => Err(io::Error::from(io::ErrorKind::InvalidData)),
+            r => Ok(r.name),
+        };
     }
     Ok(String::from_utf8_lossy(&buf[..n as usize]).into_owned())
 }
@@ -145,8 +149,9 @@ pub(crate) fn cwd(pid: u32) -> io::Result<PathBuf> {
 /// t-11228, t-11530: one reading of the machine's process table. `proc_listchildpids` (one call per process, [`children`]) is no
 /// cheap call on macOS: it costs about 50 µs on a machine of 1,000 processes, so a tree walked member by member is quadratic again
 /// (55 ms for 50 agents of 20 processes, measured), and the ADR-0197 reading would spend 0.5 % of a core on it. A reading is one
-/// `proc_listallpids` and one `PROC_PIDTBSDINFO` per process for its parent (about 1 µs each, 2 ms for the same machine, whatever the
-/// number of trees asked for). A process that cannot be read (another user's, or gone) has no parent here, so it is under no tree.
+/// `proc_listallpids` and one `PROC_PIDT_SHORTBSDINFO` per process for its parent (whatever the number of trees asked for). The short
+/// record, not `PROC_PIDTBSDINFO`: the system gives it for every user's processes, so a tree goes on below a setuid program (F517800),
+/// and it takes a quarter of the time (246 µs against 906 µs for 900 processes). A process that is gone is under no tree.
 pub(crate) struct Table {
     children: std::collections::HashMap<u32, Vec<u32>>,
 }
@@ -187,21 +192,21 @@ pub(crate) fn table() -> io::Result<Table> {
     let mut children: std::collections::HashMap<u32, Vec<u32>> =
         std::collections::HashMap::with_capacity(n as usize);
     for &pid in pids.iter().take(n as usize).filter(|p| **p > 0) {
-        // SAFETY: an all-zero proc_bsdinfo is a valid buffer for the kernel to fill.
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
-        // SAFETY: the buffer is a live proc_bsdinfo of `size` bytes.
+        // SAFETY: an all-zero proc_bsdshortinfo is a valid buffer for the kernel to fill.
+        let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as i32;
+        // SAFETY: the buffer is a live proc_bsdshortinfo of `size` bytes.
         let r = unsafe {
             libc::proc_pidinfo(
                 pid,
-                libc::PROC_PIDTBSDINFO,
+                libc::PROC_PIDT_SHORTBSDINFO,
                 0,
-                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                (&mut info as *mut libc::proc_bsdshortinfo).cast(),
                 size,
             )
         };
-        if r == size && info.pbi_pid == pid as u32 {
-            children.entry(info.pbi_ppid).or_default().push(pid as u32);
+        if r == size && info.pbsi_pid == pid as u32 {
+            children.entry(info.pbsi_ppid).or_default().push(pid as u32);
         }
     }
     for kids in children.values_mut() {
@@ -1111,15 +1116,99 @@ pub(crate) fn opened_path(file: &std::fs::File) -> io::Result<PathBuf> {
     Ok(PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..len])))
 }
 
-/// Process group and start time (microseconds since the epoch, `proc_bsdinfo`) of a running process.
-pub(crate) fn identity(pid: u32) -> io::Result<crate::ProcessIdentity> {
+/// What the system says of one process, whoever's it is.
+struct Record {
+    parent: u32,
+    group: u32,
+    /// Wall-clock microseconds since the epoch.
+    started: u64,
+    zombie: bool,
+    /// At most 16 bytes, from [`kernel_record`] only ([`name`] asks for the longer one first).
+    name: String,
+}
+
+/// `<sys/sysctl.h>`'s `struct kinfo_proc` (`libc` has no binding for it), read as bytes at the offsets the header gives (checked with
+/// `offsetof`; the same on both macOS targets).
+mod kinfo {
+    pub const SIZE: usize = 648;
+    /// `kp_proc.p_starttime`: seconds, then microseconds.
+    pub const START: usize = 0;
+    pub const START_USEC: usize = 8;
+    pub const STAT: usize = 36;
+    pub const PID: usize = 40;
+    /// `kp_proc.p_comm`, `MAXCOMLEN + 1` bytes.
+    pub const COMM: std::ops::Range<usize> = 243..260;
+    pub const PPID: usize = 560;
+    pub const PGID: usize = 564;
+}
+
+/// SZOMB in `<sys/proc.h>`: a process that ended and waits to be reaped is not running.
+const SZOMB: u32 = 5;
+
+/// F517800: `KERN_PROC_PID`, the kernel's record of a process, which it gives for every user's (what `ps` lists). The person's own setuid
+/// programs (measured with `top`) are among those `proc_pidinfo` refuses, and a process that cannot be read must not be taken for gone:
+/// the person, and so Agora, may still end one whose real user they are. Start time, parent, group and state are the same numbers in
+/// both (compared for every process that both give).
+fn kernel_record(pid: u32) -> io::Result<Record> {
+    let gone = || io::Error::from(io::ErrorKind::NotFound);
+    let wanted = libc::c_int::try_from(pid).map_err(|_| gone())?;
+    let mut buf = [0u8; kinfo::SIZE];
+    let mut len = buf.len();
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, wanted];
+    // SAFETY: `mib` has 4 entries, and the out-buffer is `buf`, valid for `len` bytes; nothing is written to the system.
+    let r = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            4,
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // A pid nobody has is an empty answer, not an error.
+    if len == 0 {
+        return Err(gone());
+    }
+    let word = |at: usize| u32::from_ne_bytes([buf[at], buf[at + 1], buf[at + 2], buf[at + 3]]);
+    let mut sec = [0u8; 8];
+    sec.copy_from_slice(&buf[kinfo::START..kinfo::START + 8]);
+    if len != kinfo::SIZE || word(kinfo::PID) != pid {
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
+    }
+    let comm = &buf[kinfo::COMM];
+    let end = comm.iter().position(|b| *b == 0).unwrap_or(comm.len());
+    Ok(Record {
+        parent: word(kinfo::PPID),
+        group: word(kinfo::PGID),
+        started: u64::from_ne_bytes(sec) * 1_000_000 + u64::from(word(kinfo::START_USEC)),
+        zombie: u32::from(buf[kinfo::STAT]) == SZOMB,
+        name: String::from_utf8_lossy(&comm[..end]).into_owned(),
+    })
+}
+
+/// [`kernel_record`] when `proc_pidinfo` refused `pid` (`EPERM`: another user's process, or a setuid one); any other error stays.
+fn record_if_refused(pid: u32, e: io::Error) -> io::Result<Record> {
+    match e.raw_os_error() {
+        Some(libc::EPERM) => kernel_record(pid),
+        _ => Err(e),
+    }
+}
+
+/// `proc_pidinfo(PROC_PIDTBSDINFO)`, and [`kernel_record`] where that is refused.
+fn record(pid: u32) -> io::Result<Record> {
+    let number =
+        libc::c_int::try_from(pid).map_err(|_| io::Error::from(io::ErrorKind::NotFound))?;
     // SAFETY: an all-zero proc_bsdinfo is a valid buffer for the kernel to fill.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
     // SAFETY: the buffer is a live proc_bsdinfo of `size` bytes.
     let n = unsafe {
         libc::proc_pidinfo(
-            pid as i32,
+            number,
             libc::PROC_PIDTBSDINFO,
             0,
             (&mut info as *mut libc::proc_bsdinfo).cast(),
@@ -1127,63 +1216,41 @@ pub(crate) fn identity(pid: u32) -> io::Result<crate::ProcessIdentity> {
         )
     };
     if n < size {
-        return Err(io::Error::last_os_error());
+        return record_if_refused(pid, io::Error::last_os_error());
     }
-    // SZOMB = 5: a process that ended and waits to be reaped is not running.
-    if info.pbi_status == 5 {
+    Ok(Record {
+        parent: info.pbi_ppid,
+        group: info.pbi_pgid,
+        started: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+        zombie: info.pbi_status == SZOMB,
+        name: String::new(),
+    })
+}
+
+/// Process group and start time (microseconds since the epoch) of a running process.
+pub(crate) fn identity(pid: u32) -> io::Result<crate::ProcessIdentity> {
+    let r = record(pid)?;
+    if r.zombie {
         return Err(io::Error::new(io::ErrorKind::NotFound, "zombie"));
     }
     Ok(crate::ProcessIdentity {
         pid,
-        group: info.pbi_pgid,
-        started: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+        group: r.group,
+        started: r.started,
         // The start time is wall-clock time to the microsecond: another boot cannot give a process the same one.
         boot: String::new(),
         name: name(pid)?,
     })
 }
 
-/// See [`crate::descends_from`]: the parent `proc_pidinfo` reports (`pbi_ppid`), `None` when the process cannot be read.
+/// See [`crate::descends_from`]: the parent the system reports, `None` when the process is gone.
 pub(crate) fn parent(pid: u32) -> Option<u32> {
-    // SAFETY: an all-zero proc_bsdinfo is a valid buffer for the kernel to fill.
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
-    // SAFETY: the buffer is a live proc_bsdinfo of `size` bytes.
-    let n = unsafe {
-        libc::proc_pidinfo(
-            i32::try_from(pid).ok()?,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&mut info as *mut libc::proc_bsdinfo).cast(),
-            size,
-        )
-    };
-    if n < size {
-        return None;
-    }
-    Some(info.pbi_ppid)
+    record(pid).ok().map(|r| r.parent)
 }
 
-/// See [`crate::process_start_time`]: the start time `proc_pidinfo` reports, in microseconds; a zombie counts as ended.
+/// See [`crate::process_start_time`]: the start time the system reports, in microseconds; a zombie counts as ended.
 pub(crate) fn start_time(pid: u32) -> Option<u64> {
-    // SAFETY: an all-zero proc_bsdinfo is a valid buffer for the kernel to fill.
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
-    // SAFETY: the buffer is a live proc_bsdinfo of `size` bytes.
-    let n = unsafe {
-        libc::proc_pidinfo(
-            i32::try_from(pid).ok()?,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&mut info as *mut libc::proc_bsdinfo).cast(),
-            size,
-        )
-    };
-    // SZOMB is 5 in <sys/proc.h>.
-    if n < size || info.pbi_status == 5 {
-        return None;
-    }
-    Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    record(pid).ok().filter(|r| !r.zombie).map(|r| r.started)
 }
 
 extern "C" {
@@ -3593,7 +3660,8 @@ struct MemberOps {
     /// `proc_signal_with_audittoken`, where the system has it.
     by_token: Option<SignalWithAuditToken>,
     start_of: fn(libc::pid_t) -> Option<u64>,
-    by_pid: fn(libc::pid_t),
+    /// The error of a signal that was refused; `None` when it went, or nobody was there.
+    by_pid: fn(libc::pid_t) -> Option<libc::c_int>,
 }
 
 /// Sends `SIGKILL` to `pid` if it is in session `sid`. Where the system signals by audit token, the identity is
@@ -3601,7 +3669,7 @@ struct MemberOps {
 /// reused after the capture has another identity, and the kernel refuses (`ESRCH`). Once a token was captured,
 /// no signal by bare PID follows, whatever the token signal answered (t-12059). A bare-PID signal is left only
 /// where there is no token to hold: the call is missing on an older system, or the process cannot be named.
-/// Returns the answer of a token signal that was neither success nor `ESRCH` (the process was gone or is not the
+/// Returns the answer of a signal that was neither success nor `ESRCH` (the process was gone or is not the
 /// one captured), so a token call that stops working is reported by the caller instead of masked: that is the cost
 /// of never falling back to the PID.
 fn kill_member(pid: libc::pid_t, sid: libc::pid_t, ops: &MemberOps) -> Option<libc::c_int> {
@@ -3625,12 +3693,12 @@ fn kill_member(pid: libc::pid_t, sid: libc::pid_t, ops: &MemberOps) -> Option<li
     }
     if (ops.start_of)(pid) == Some(before) {
         // On this fallback a PID can still be reused after the last read.
-        (ops.by_pid)(pid);
+        return (ops.by_pid)(pid);
     }
     None
 }
 
-/// The one line a cleanup leaves when members' token signals were refused: how many, and the distinct answers. No
+/// The one line a cleanup leaves when members' signals were refused: how many, and the distinct answers. No
 /// process ids.
 fn refused_line(answers: &[libc::c_int]) -> Option<String> {
     if answers.is_empty() {
@@ -3640,13 +3708,43 @@ fn refused_line(answers: &[libc::c_int]) -> Option<String> {
     distinct.sort_unstable();
     distinct.dedup();
     Some(format!(
-        "agora-platform: {} session member(s) were not ended, the signal by audit token answered errno {:?}",
+        "agora-platform: {} session member(s) were not ended, the signal answered errno {:?}",
         answers.len(),
         distinct
     ))
 }
 
-/// F1805: send `SIGKILL` to the members of session `sid`. The caller collects the leader.
+/// How often a session's members are looked for at most ([`end_members`]), and the pause between two looks.
+const SESSION_LOOKS: usize = 8;
+const SESSION_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// F517801: signals the live members `look` finds, and looks again until it finds none: a member that starts a child after the look and
+/// before its own signal leaves that child behind (3 or 4 of 30 ends, measured, with one that starts a child a millisecond). A few looks
+/// at most, and none after one in which every signal was refused (a program that runs as another user, as `sudo` starts them): it
+/// would be refused again. The answers of the last look's refused signals.
+fn end_members(
+    mut look: impl FnMut() -> Vec<libc::pid_t>,
+    mut kill: impl FnMut(libc::pid_t) -> Option<libc::c_int>,
+) -> Vec<libc::c_int> {
+    let mut refused = Vec::new();
+    for n in 0..SESSION_LOOKS {
+        if n > 0 {
+            std::thread::sleep(SESSION_PAUSE);
+        }
+        let members = look();
+        if members.is_empty() {
+            return Vec::new();
+        }
+        let found = members.len();
+        refused = members.into_iter().filter_map(&mut kill).collect();
+        if refused.len() == found {
+            break;
+        }
+    }
+    refused
+}
+
+/// F1805: send `SIGKILL` to the members of session `sid`. The caller collects the leader, afterwards, so the number stays the session's.
 /// With audit-token signaling, the kernel checks the process identity again when delivering the signal.
 /// If the OS cannot signal by audit token, check start times on either side of the session lookup.
 pub(crate) fn kill_session_members(sid: libc::pid_t) {
@@ -3657,33 +3755,41 @@ pub(crate) fn kill_session_members(sid: libc::pid_t) {
         token_of: process_audit_token,
         by_token: signal_by_token,
         start_of: |pid| start_time(pid as u32),
-        by_pid: |pid| unsafe {
-            libc::kill(pid, libc::SIGKILL);
+        by_pid: |pid| {
+            (unsafe { libc::kill(pid, libc::SIGKILL) } != 0)
+                .then(|| io::Error::last_os_error().raw_os_error())
+                .flatten()
+                .filter(|errno| *errno != libc::ESRCH)
         },
     };
     let mut pids = vec![0i32; 4096];
-    let count = loop {
-        let bytes = (pids.len() * std::mem::size_of::<i32>()) as i32;
-        // SAFETY: the buffer is valid for `bytes` bytes.
-        let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
-        if n <= 0 {
-            return;
-        }
-        // The call returns the number of pids; a result that fills the buffer may have been cut short.
-        if (n as usize) < pids.len() {
-            break n as usize;
-        }
-        pids = vec![0i32; pids.len() * 2];
+    let look = || {
+        let count = loop {
+            let bytes = (pids.len() * std::mem::size_of::<i32>()) as i32;
+            // SAFETY: the buffer is valid for `bytes` bytes.
+            let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+            if n <= 0 {
+                return Vec::new();
+            }
+            // The call returns the number of pids; a result that fills the buffer may have been cut short.
+            if (n as usize) < pids.len() {
+                break n as usize;
+            }
+            pids = vec![0i32; pids.len() * 2];
+        };
+        pids[..count]
+            .iter()
+            .copied()
+            // A member that ended and waits to be collected is nobody to signal.
+            .filter(|pid| {
+                *pid > 1
+                    && *pid != sid
+                    && (ops.session_of)(*pid) == sid
+                    && (ops.start_of)(*pid).is_some()
+            })
+            .collect()
     };
-    let mut refused = Vec::new();
-    for &pid in &pids[..count] {
-        if pid <= 1 || pid == sid {
-            continue;
-        }
-        if let Some(answer) = kill_member(pid, sid, &ops) {
-            refused.push(answer);
-        }
-    }
+    let refused = end_members(look, |pid| kill_member(pid, sid, &ops));
     if let Some(line) = refused_line(&refused) {
         eprintln!("{line}");
     }
@@ -4137,7 +4243,10 @@ mod member_tests {
             token_of: |_| Some([0; 8]),
             by_token: None,
             start_of: |_| Some(5),
-            by_pid: |pid| PID_SIGNALS.with(|v| v.borrow_mut().push(pid)),
+            by_pid: |pid| {
+                PID_SIGNALS.with(|v| v.borrow_mut().push(pid));
+                Some(TOKEN_ANSWER.with(Cell::get)).filter(|answer| *answer != 0)
+            },
         };
         let ops = MemberOps {
             by_token: have_call.then_some(by_token as SignalWithAuditToken),
@@ -4179,6 +4288,11 @@ mod member_tests {
     fn without_a_token_the_start_time_walk_signals_a_member() {
         assert_eq!(run(700, false, false, 0), (0, vec![4242], None));
         assert_eq!(run(700, true, false, 0), (0, vec![4242], None));
+        // A refusal by number is handed back too.
+        assert_eq!(
+            run(700, true, false, libc::EPERM),
+            (0, vec![4242], Some(libc::EPERM))
+        );
     }
 
     #[test]
@@ -4335,6 +4449,143 @@ mod member_tests {
         assert_eq!(
             std::os::unix::process::ExitStatusExt::signal(&status),
             Some(libc::SIGKILL)
+        );
+    }
+
+    /// F517800: a setuid program the person started is theirs to end, though `proc_pidinfo` refuses to describe it: it is in the tree, it
+    /// has a name, a parent and an identity, and a session's cleanup and an end by identity reach it.
+    #[test]
+    fn a_setuid_program_of_the_person_is_not_taken_for_gone() {
+        use std::os::unix::process::CommandExt;
+        let top = || {
+            let mut cmd = std::process::Command::new("/usr/bin/top");
+            cmd.args(["-l", "0", "-s", "5"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null());
+            Scratch(cmd.process_group(0).spawn().unwrap())
+        };
+        // The refusal this is about, once the program runs (before its `exec` the child is still an ordinary process).
+        let refused = |pid: u32| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            // SAFETY: a buffer of the size passed.
+            while unsafe {
+                let mut info: libc::proc_bsdinfo = std::mem::zeroed();
+                let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+                libc::proc_pidinfo(
+                    pid as i32,
+                    libc::PROC_PIDTBSDINFO,
+                    0,
+                    (&mut info as *mut libc::proc_bsdinfo).cast(),
+                    size,
+                )
+            } > 0
+            {
+                assert!(
+                    std::time::Instant::now() < until,
+                    "the system describes it: pick another program for this test"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let mut one = top();
+        let pid = one.0.id();
+        refused(pid);
+        let me = std::process::id();
+        assert!(crate::process_tree(me)
+            .unwrap()
+            .iter()
+            .any(|p| p.pid == pid && p.ppid == me && p.name == "top"));
+        assert!(crate::descends_from(pid, me, 1));
+        let id = identity(pid).unwrap();
+        assert_eq!((id.group, id.name.as_str()), (pid, "top"));
+        assert_eq!(start_time(pid), Some(id.started));
+        // Another start time under the same pid is another process: untouched.
+        let other = crate::ProcessIdentity {
+            started: id.started + 1,
+            ..id.clone()
+        };
+        assert!(!crate::kill_process_if_same(&other).unwrap());
+        assert!(one.0.try_wait().unwrap().is_none());
+        assert!(crate::kill_process_if_same(&id).unwrap());
+        let ended =
+            |c: &mut Scratch| std::os::unix::process::ExitStatusExt::signal(&c.0.wait().unwrap());
+        assert_eq!(ended(&mut one), Some(libc::SIGKILL));
+        assert_eq!(start_time(pid), None, "gone is still gone");
+
+        // In a session of its own, beside its leader.
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args(["-c", "/usr/bin/top -l 0 -s 5 >/dev/null & echo $!; wait"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped());
+        // SAFETY: between fork and exec; `setsid` is a plain, async-signal-safe system call.
+        unsafe {
+            cmd.pre_exec(|| crate::unix::cvt(libc::setsid()).map(drop));
+        }
+        let mut shell = Scratch(cmd.spawn().unwrap());
+        let mut line = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(shell.0.stdout.take().unwrap()),
+            &mut line,
+        )
+        .unwrap();
+        let member: u32 = line.trim().parse().unwrap();
+        refused(member);
+        let id = identity(member).unwrap();
+        kill_session_members(shell.0.id() as libc::pid_t);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while crate::process_still_running(&id) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let left = crate::process_still_running(&id);
+        let _ = crate::kill_process_if_same(&id);
+        assert!(!left, "the session's cleanup left it running");
+    }
+
+    /// The kernel's record says of this process what `proc_pidinfo` says, and a pid nobody has is gone.
+    #[test]
+    fn the_kernels_record_agrees_with_the_longer_reading() {
+        let me = std::process::id();
+        let (long, short) = (record(me).unwrap(), kernel_record(me).unwrap());
+        assert_eq!(
+            (long.parent, long.group, long.started, long.zombie),
+            (short.parent, short.group, short.started, short.zombie)
+        );
+        let full = name(me).unwrap();
+        assert!(!short.name.is_empty() && full.starts_with(&short.name));
+        let gone = kernel_record(99_999_999).err().unwrap();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// F517801: a child that a member started after the look is found by the next one, a look that finds nobody is the last, one in which
+    /// every signal was refused is too, and members that keep coming are given up after a few.
+    #[test]
+    fn a_sessions_members_are_looked_for_until_none_is_left() {
+        let run = |looks: &[&[libc::pid_t]], refuse: libc::pid_t| {
+            let (mut n, mut signalled) = (0, Vec::new());
+            let refused = end_members(
+                || {
+                    n += 1;
+                    looks.get(n - 1).or(looks.last()).unwrap().to_vec()
+                },
+                |pid| {
+                    signalled.push(pid);
+                    (pid == refuse).then_some(libc::EPERM)
+                },
+            );
+            (n, signalled, refused)
+        };
+        assert_eq!(run(&[&[]], 0), (1, vec![], vec![]));
+        assert_eq!(run(&[&[7, 8], &[]], 0), (2, vec![7, 8], vec![]));
+        assert_eq!(run(&[&[7, 8], &[9], &[]], 0), (3, vec![7, 8, 9], vec![]));
+        assert_eq!(run(&[&[7]], 7), (1, vec![7], vec![libc::EPERM]));
+        // One that may be ended beside it: looked at once more, for what that one started.
+        assert_eq!(
+            run(&[&[7, 8], &[7]], 7),
+            (2, vec![7, 8, 7], vec![libc::EPERM])
+        );
+        assert_eq!(
+            run(&[&[8]], 0),
+            (SESSION_LOOKS, vec![8; SESSION_LOOKS], vec![])
         );
     }
 }
