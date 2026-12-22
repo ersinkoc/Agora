@@ -38,7 +38,7 @@ Chrome · Linux (web-927d644ffa65f886) · registered 2026-12-03 16:44 UTC
 fingerprint 3056-9be6-7dda-831b-e490-dd0e
 Trust these devices on this machine? [y/N]
 ```
-In the window, open **Settings** (at the bottom of the bar on the left), then **Devices and trust** under **Security**: **Name and
+In the window, open **Settings** (at the bottom of the bar on the left), then **Devices and trust** under **You**. **Name and
 fingerprint** shows this browser's **Fingerprint**, such as `3056-9be6-7dda-831b-e490-dd0e`. If it is the same,
 type `y` and press Enter. You see `Trusted Chrome · Linux (...) on this machine.`
 

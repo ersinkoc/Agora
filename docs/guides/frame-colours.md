@@ -21,7 +21,7 @@ Your choice is kept. It does not change when another machine joins.
 ## On your other devices
 
 A colour you choose follows you to your other devices. It shows there the next time that window comes back into view. This is
-part of the switch **Keep my themes the same on my devices** (**Settings** → **This device** → **Appearance**):
+part of the switch **Keep my themes the same on my devices** (**Settings** → **This window** → **Appearance** → **More**):
 
 - **On** (the default): your themes, packs, theme choice and frame colours are the same on every device where you sign in. If two
   devices chose a colour for the same machine, the later choice wins.
