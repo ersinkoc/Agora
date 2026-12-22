@@ -684,3 +684,39 @@ after a manual takeover; the real run showed blackview's and desk's nodes stayin
 Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-12-12-adr-sweep-0001-0099.md`); no decision is changed.
 
 - The Consequences' "amends ADR-0056 decision 1" is not recorded in ADR-0056, which carries no "amended by ADR-0086" note (ADR-0056 is in the 0036-0070 sweep, t-6777).
+
+## Amendment F. Keep the hub role after a manual takeover
+
+Status: Proposed (t-13359, F518370, awaiting the maintainer's decision)
+Date: 2026-12-22
+
+A replacement that joined as a node still has only that role after a manual takeover from an export or a standby copy.
+The signed record survives a restart. The foreground hub exits with its terminal or on shutdown, and starting the configured
+roles then leaves the machine waiting for a hub. Automatic takeover already saves the hub role under Amendment E.
+
+### Proposed choice
+
+1. At manual takeover, show the replacement machine, hub folder, listener and existing startup settings. Ask the local
+   owner separately whether this machine should run the hub from now on. Default to no, including without a terminal.
+   The existing confirmation of the old machine's name or `--yes` covers the takeover alone. A no leaves the foreground
+   startup instructions in force.
+2. On yes, only after the new signed record is committed, atomically save the hub role once in `machine.toml`, the absolute
+   `hub_dir`, the confirmed `hub_listen` and the confirmed hub names. Keep the node, its projects and unrelated preferences.
+   Retire the promoted standby as today. Refuse to replace an unrelated hub configuration or service. Show any conflict
+   before confirmation.
+3. Start the configured hub and verify its record and listener. Follow the signed record locally. Use an existing opt-in
+   to login services for this installation only. Otherwise explain that the role starts with `agora` and ask separately
+   before registering login startup. Report each failed step and give the foreground recovery command for that folder.
+   Retrying startup must reuse the committed record without signing another epoch.
+
+### Returning the old machine to service
+
+Keep the previous hub stopped while it learns the newer signed record. A machine that has seen a higher epoch must refuse
+to serve the older one on every restart. Remove its superseded hub startup entry and role, preserve its data and node
+settings, and have it follow the replacement. To move back, first bring its copy up to date, stop the replacement hub
+and perform a fresh signed takeover to a higher epoch. Retire the replacement's hub startup in the same way.
+
+A saved role grants no authority to reuse another machine's identity or to override fencing. Never start the same signed
+hub identity on two machines. The partition limit in section 4 remains. A disconnected old hub can still serve its own
+earlier epoch until it learns of the takeover. Test reconnection and restart on both sides, a failed role write, a service
+conflict, refusal of the extra prompt, unattended takeover and a move back before shipping this change.
