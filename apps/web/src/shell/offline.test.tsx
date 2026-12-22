@@ -68,6 +68,28 @@ describe('the shell while the link is down (t-4151)', () => {
     expect(linkMark()).toBe('live');
   });
 
+  it('announces one loss through retries and re-arms only after recovery', () => {
+    draw('live');
+    const region = () => host.querySelector('[data-link-notice][aria-live="polite"]');
+    const mounted = region();
+    expect(mounted?.textContent).toBe('');
+    draw('connecting');
+    expect(region()?.textContent).toBe('');
+    draw('offline');
+    expect(region()).toBe(mounted);
+    const message = region()?.firstElementChild;
+    expect(message?.textContent).toBe('Cannot reach your Agora. Retrying…');
+    for (const link of ['connecting', 'offline', 'offline'] as const) {
+      draw(link);
+      expect(region()?.firstElementChild).toBe(message);
+    }
+    draw('live');
+    expect(region()?.textContent).toBe('');
+    draw('offline');
+    expect(region()?.firstElementChild).not.toBe(message);
+    expect(region()?.textContent).toBe('Cannot reach your Agora. Retrying…');
+  });
+
   it('shows no card while it is only connecting', () => {
     draw('connecting');
     expect(card()).toBeNull();

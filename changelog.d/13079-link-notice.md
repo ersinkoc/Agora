@@ -1,0 +1,1 @@
+- Screen readers announce a lost connection once, without repeating the message at each retry (t-13079).

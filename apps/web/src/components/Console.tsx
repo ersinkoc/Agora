@@ -1,5 +1,5 @@
 import { SidebarNeeds } from '../office/sidebarNeeds';
-import { LinkChip } from './LinkChip';
+import { LinkChip, LinkNotice } from './LinkChip';
 import type { ActionResult } from '../net/refusal';
 import { copyOrSay } from '../net/copyRefused';
 import { useToastRoom } from '../shell/toastRoom';
@@ -711,6 +711,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     <AgentMenuContext.Provider value={agentMenu}>
     <SidebarNeeds.Provider value={sidebarNeeds}>
     <EndedInSideContext.Provider value={endedSide}>
+      <LinkNotice state={link} />
       <Shell places={PLACES} props={shellProps} side={showAgents} onSide={setShowAgents} sideRoom={sideCap(windowWidth, frameBar, detailsShown ? rightWidth : RAIL_PX)}
         aside={<div ref={shellEnd} className="shell-end" data-open={detailsShown} style={{ ['--shell-end-w' as string]: `${rightWidth}px` }}>
           {detailsShown && <div className="shell-end__resize"><Resizer side="end" value={rightWidth} min={260} max={560} reset={320} onChange={setRightWidth} /></div>}
