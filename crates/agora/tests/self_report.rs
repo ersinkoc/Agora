@@ -263,6 +263,7 @@ fn rig_in(
         repo: repo.clone(),
         _dir: dir,
     };
+    let log = rig.home.join("node.err");
     rig.node = Some(
         Command::new(AGORA)
             .args(["node", "run", "--project"])
@@ -281,7 +282,7 @@ fn rig_in(
             // ADR-0091 step 4: where `STATUS_LINE` finds the person's own settings.
             .env("HOOKY_CONFIG_DIR", status_config_dir())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(std::fs::File::create(&log).unwrap())
             .spawn()
             .expect("start node"),
     );
@@ -292,7 +293,8 @@ fn rig_in(
         std::thread::sleep(Duration::from_millis(50));
     }
     let (code, out, err) = rig.cli(&["agent", "start", "hooky", "--project", "demo"]);
-    assert_eq!(code, 0, "{out}{err}");
+    let node = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(code, 0, "{out}{err}\nthe node's log:\n{node}");
     Some(rig)
 }
 
