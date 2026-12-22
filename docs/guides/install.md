@@ -52,6 +52,10 @@ already running.
   If the installer printed a different path, use that path between the quotes. Add the folder containing `agora.exe` to your
   user `PATH`, then open a new terminal.
 
+Windows PowerShell 5.1 can garble accented letters when redirecting output to a file. If `agora --help > help.txt`
+does this, run `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)` in that PowerShell session before trying
+the command again. This tells PowerShell to read the program's output as UTF-8.
+
 ## 2. Set up this machine
 
 If you already have a project in Git with at least one commit, open its checkout in your terminal so it appears under **Known
