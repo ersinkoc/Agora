@@ -1885,6 +1885,7 @@ where
     // gave a new connection.
     let (preview_tx, mut preview_rx) = tokio::sync::mpsc::channel::<(u64, Frame)>(PREVIEW_QUEUE);
     let mut previews: std::collections::HashMap<u32, u64> = std::collections::HashMap::new();
+    let mut budget = PreviewBudget::new();
     let mut next_preview: u64 = 0;
     let mut relays = Relays::default();
     // The worker for commands whose order matters; it ends when this connection (and so `ordered`) is dropped.
@@ -2400,6 +2401,8 @@ where
             .await?;
             last_ping = tokio::time::Instant::now();
         }
+        let pacing = budget.active();
+        let probe_due = pacing && budget.probe_due();
         waited = Wake::now();
         let received = tokio::select! {
             biased;
@@ -2423,11 +2426,22 @@ where
                 waited = Wake::now();
                 continue;
             }
-            Some((generation, f)) = preview_rx.recv(), if relay_rx.is_empty() && answers.is_empty() => {
+            // Recheck terminal priority before a probe too. Never wait here for its reply.
+            _ = std::future::ready(()), if probe_due && relay_rx.is_empty() && answers.is_empty() => {
                 if waited.jumped(live.suspended_after) {
                     return Err(LinkError::Suspended);
                 }
-                if previews.get(&f.stream_id) == Some(&generation) {
+                put(&mut conn, budget.ping(), limit).await?;
+                waited = Wake::now();
+                continue;
+            }
+            // Keep FIFO order. Each bridge has one blocking producer, so a
+            // queued small response gets its turn even during a large download.
+            item = budget.next(&mut preview_rx, &previews, pacing), if relay_rx.is_empty() && answers.is_empty() => {
+                if waited.jumped(live.suspended_after) {
+                    return Err(LinkError::Suspended);
+                }
+                if let Some(f) = item {
                     let closes = f.kind == STREAM_CLOSE;
                     put(&mut conn, &f, limit).await?;
                     // The node closed the stream toward the hub: nothing later of this connection may follow, so it is forgotten now
@@ -2520,6 +2534,7 @@ where
             Ok(Ok(None)) => return Err(LinkError::Closed),
             Ok(Err(e)) => return Err(e.into()),
             Ok(Ok(Some(f))) => match (f.stream_id, f.kind) {
+                (STREAM_CONTROL, kinds::PONG) => budget.pong(&f.payload),
                 (STREAM_EVENTS, kinds::EVENT_ACK) => {
                     if let Ok(a) = EventAck::decode(f.payload.as_slice()) {
                         up.on_ack(a.up_to_seq)?;
@@ -2866,6 +2881,12 @@ where
                                 | command_request::Command::TerminalResize(_)
                         )
                     ) {
+                        if matches!(
+                            req.command,
+                            Some(command_request::Command::TerminalInput(_))
+                        ) {
+                            budget.typed = Some(tokio::time::Instant::now());
+                        }
                         let _ = ordered.send((socket, req, tx));
                     } else {
                         let grants = grants.clone();
@@ -3151,6 +3172,225 @@ impl Drop for Relays {
 
 /// How many preview streams' generations are kept before those whose relay ended are forgotten.
 const PREVIEW_STREAMS_KEPT: usize = 1024;
+
+/// A single writer owns this state. IDs are cumulative offsets in the current
+/// connection, never reused after a pause. A reply is only a delivery hint.
+struct PreviewBudget {
+    typed: Option<tokio::time::Instant>,
+    pending: Option<tokio::time::Instant>,
+    sent: u64,
+    confirmed: u64,
+    probed: u64,
+    probe: Frame,
+    retry: Option<tokio::time::Instant>,
+    paused: Option<tokio::time::Instant>,
+    starting: bool,
+    held: Option<(u64, Frame)>,
+    epoch: tokio::time::Instant,
+    last_least: Duration,
+    window: u64,
+    least: Duration,
+    sample: Option<(u64, tokio::time::Instant)>,
+    interval: Option<(u64, tokio::time::Instant)>,
+    previous: u64,
+}
+
+impl PreviewBudget {
+    const LIMIT: u64 = 48 * 1024;
+    const BATCH: u64 = 16 * 1024;
+    fn new() -> Self {
+        Self {
+            typed: None,
+            pending: None,
+            sent: 0,
+            confirmed: 0,
+            probed: 0,
+            probe: frame(STREAM_CONTROL, kinds::PING, vec![0; 8]),
+            retry: None,
+            paused: None,
+            starting: true,
+            held: None,
+            epoch: tokio::time::Instant::now(),
+            last_least: Duration::MAX,
+            window: Self::LIMIT,
+            least: Duration::MAX,
+            sample: None,
+            interval: None,
+            previous: 0,
+        }
+    }
+
+    fn active(&mut self) -> bool {
+        let Some(typed) = self.typed else {
+            return false;
+        };
+        let now = tokio::time::Instant::now();
+        if self.retry.is_some_and(|t| t > now) {
+            self.typed = None;
+            return false;
+        }
+        // A probe follows whatever was already in flight at the first key.
+        // Fail open for an unresponsive peer and retry even on a long-lived link.
+        let lost = self
+            .pending
+            .is_some_and(|t| now.duration_since(t) >= Duration::from_secs(4));
+        if lost || now.duration_since(typed) >= Duration::from_secs(2) {
+            self.retry = lost.then(|| now + Duration::from_secs(5));
+            self.pending = None;
+            self.confirmed = self.sent;
+            self.probed = self.sent;
+            self.typed = None;
+            self.sample = None;
+            self.interval = None;
+            self.paused = (!lost).then_some(typed);
+            if lost {
+                self.reset_path(now);
+            }
+            return false;
+        }
+        if self
+            .paused
+            .take()
+            .is_some_and(|last| now.duration_since(last) >= Duration::from_secs(10))
+        {
+            self.reset_path(now);
+        }
+        true
+    }
+
+    fn reset_path(&mut self, now: tokio::time::Instant) {
+        self.window = Self::LIMIT;
+        self.previous = 0;
+        self.epoch = now;
+        self.last_least = Duration::MAX;
+        self.least = Duration::MAX;
+        self.starting = true;
+    }
+
+    fn probe_due(&self) -> bool {
+        self.sent > self.probed
+            && (self.held.is_some()
+                || self.sent - self.probed >= self.batch()
+                || (self.least == Duration::MAX && self.pending.is_none()))
+    }
+
+    // Only the preview branch is pending. The writer continues polling incoming
+    // frames and higher priorities. Even in silence TICK reevaluates active().
+    async fn next(
+        &mut self,
+        rx: &mut tokio::sync::mpsc::Receiver<(u64, Frame)>,
+        live: &std::collections::HashMap<u32, u64>,
+        pacing: bool,
+    ) -> Option<Frame> {
+        if let Some((generation, f)) = &self.held {
+            if pacing && live.get(&f.stream_id) == Some(generation) && !self.fits(f.payload.len()) {
+                return std::future::pending().await;
+            }
+        }
+        let (generation, f) = match self.held.take() {
+            Some(item) => item,
+            None => rx.recv().await?,
+        };
+        if live.get(&f.stream_id) != Some(&generation) {
+            return None;
+        }
+        if pacing && f.kind == kinds::PREVIEW_DATA {
+            if !self.fits(f.payload.len()) {
+                self.held = Some((generation, f));
+                return None;
+            }
+            self.sent += f.payload.len() as u64;
+        }
+        Some(f)
+    }
+
+    // Two ten-second buckets forget a short old path after 10–20 seconds.
+    fn observe(&mut self, now: tokio::time::Instant, rtt: Duration) {
+        let age = now.duration_since(self.epoch);
+        if age >= Duration::from_secs(10) {
+            self.last_least = if age < Duration::from_secs(20) {
+                self.least
+            } else {
+                Duration::MAX
+            };
+            self.epoch = if age < Duration::from_secs(20) {
+                self.epoch + Duration::from_secs(10)
+            } else {
+                now
+            };
+            self.least = Duration::MAX;
+        }
+        self.least = self.least.min(rtt);
+    }
+
+    fn fits(&self, n: usize) -> bool {
+        self.sent - self.confirmed + n as u64 <= self.window
+    }
+
+    fn batch(&self) -> u64 {
+        // Grow the probe interval too. Keep sampling a single 256 KiB stream.
+        (self.window / 5).clamp(Self::BATCH, 128 * 1024)
+    }
+
+    fn estimate(bytes: u64, elapsed: Duration, least: Duration) -> u64 {
+        let span = least.saturating_add(Duration::from_millis(30));
+        let target = u128::from(bytes).saturating_mul(span.as_nanos()) / elapsed.as_nanos().max(1);
+        u64::try_from(target).unwrap_or(u64::MAX).max(Self::LIMIT)
+    }
+
+    fn ping(&mut self) -> &Frame {
+        self.probed = self.sent;
+        self.sample
+            .get_or_insert_with(|| (self.sent, tokio::time::Instant::now()));
+        self.pending.get_or_insert_with(tokio::time::Instant::now);
+        self.probe.payload.copy_from_slice(&self.sent.to_be_bytes());
+        &self.probe
+    }
+
+    fn pong(&mut self, data: &[u8]) {
+        let Ok(raw) = data.try_into() else { return };
+        let offset = u64::from_be_bytes(raw);
+        if self.confirmed < offset && offset <= self.probed {
+            let now = tokio::time::Instant::now();
+            let mut raise = false;
+            if let Some((id, start)) = self.sample {
+                if offset >= id {
+                    let trip = now.duration_since(start);
+                    let least = self.least.min(self.last_least);
+                    // The first reply establishes the baseline. Grow at most once
+                    // per measured trip, only when this window held a frame.
+                    if self.starting && least != Duration::MAX {
+                        if trip > least + Duration::from_millis(10) {
+                            self.starting = false;
+                        } else if self.held.is_some() {
+                            raise = true;
+                        }
+                    }
+                    self.observe(now, trip);
+                    self.sample = None;
+                }
+            }
+            // Measure actual delivery across replies, never bytes accepted by the local socket.
+            // One preceding interval smooths bursts separated by a credit renewal.
+            let (base, start) = *self.interval.get_or_insert((offset, now));
+            let elapsed = now.duration_since(start);
+            if raise {
+                self.window = self.window.saturating_mul(2);
+                self.previous = self.window;
+                self.interval = Some((offset, now));
+            } else if elapsed >= Duration::from_millis(20) && self.least != Duration::MAX {
+                let target =
+                    Self::estimate(offset - base, elapsed, self.least.min(self.last_least));
+                self.window = target.max(self.previous);
+                self.previous = target;
+                self.interval = Some((offset, now));
+            }
+            self.confirmed = offset;
+            self.pending = (offset < self.probed).then(tokio::time::Instant::now);
+        }
+    }
+}
+
 /// How many preview frames wait for the hub at most, all connections together (16 KiB each at most).
 const PREVIEW_QUEUE: usize = 16;
 /// What the hub may have sent toward the node on one preview connection and the bridge has not written yet: its credit (one window,
@@ -7390,5 +7630,164 @@ mod tests {
             assert!(reaches(&bundle, &new));
             assert!(!reaches(&bundle, &rogue));
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod budget_tests {
+    use super::*;
+    use tokio::time::Instant;
+
+    #[test]
+    fn rate_times_trip_plus_slack() {
+        let ms = Duration::from_millis;
+        assert_eq!(PreviewBudget::estimate(12500, ms(20), ms(40)), 49152);
+        assert_eq!(PreviewBudget::estimate(250000, ms(20), ms(2)), 400000);
+        assert_eq!(PreviewBudget::estimate(1000000, ms(80), ms(80)), 1375000);
+    }
+
+    #[test]
+    fn shared_limit_and_replies() {
+        let mut b = PreviewBudget::new();
+        assert!(!b.active());
+        b.typed = Some(Instant::now());
+        assert!(b.active());
+        for i in 1..=3u64 {
+            assert!(b.fits(16384));
+            b.sent += 16384;
+            assert_eq!(b.ping().payload, (i * 16384).to_be_bytes());
+        }
+        assert!(!b.fits(1));
+        for data in [&[][..], &[1, 2], &u64::MAX.to_be_bytes()] {
+            b.pong(data);
+            assert!(!b.fits(1));
+        }
+        b.pong(&16384u64.to_be_bytes());
+        b.pong(&16384u64.to_be_bytes());
+        assert!(b.fits(16384));
+        assert!(!b.fits(16385));
+        b.pong(&b.sent.to_be_bytes());
+        assert!(b.pending.is_none());
+        assert!(b.fits(49152));
+    }
+
+    #[test]
+    fn typing_expires_and_late_probe_cannot_return_new_credit() {
+        let mut b = PreviewBudget::new();
+        b.typed = Some(Instant::now() - Duration::from_secs(3));
+        b.sent = 49152;
+        b.ping();
+        assert!(!b.active());
+        b.typed = Some(Instant::now());
+        assert!(b.active());
+        b.sent += 49152;
+        b.ping();
+        b.pong(&49152u64.to_be_bytes());
+        assert!(!b.fits(1));
+    }
+
+    #[test]
+    fn slow_reply_keeps_pacing_and_a_missing_reply_retries_after_a_pause() {
+        let mut b = PreviewBudget::new();
+        b.typed = Some(Instant::now());
+        b.sent = 49152;
+        b.ping();
+        b.pending = Some(Instant::now() - Duration::from_secs(2));
+        assert!(b.active());
+        b.pong(&49152u64.to_be_bytes());
+        assert!(b.fits(49152));
+        b.sent += 49152;
+        b.ping();
+        b.pending = Some(Instant::now() - Duration::from_secs(5));
+        assert!(!b.active());
+        b.typed = Some(Instant::now());
+        assert!(!b.active());
+
+        b.retry = Some(Instant::now() - Duration::from_secs(1));
+        b.typed = Some(Instant::now());
+        assert!(b.active());
+        assert!(b.fits(49152));
+    }
+
+    #[test]
+    fn old_path_ages_out_and_only_a_long_pause_resets_estimates() {
+        let mut b = PreviewBudget::new();
+        let t = b.epoch;
+        b.observe(t, Duration::from_millis(2));
+        b.observe(t + Duration::from_secs(11), Duration::from_millis(80));
+        assert_eq!(b.last_least, Duration::from_millis(2));
+        b.observe(t + Duration::from_secs(22), Duration::from_millis(90));
+        assert_eq!(b.least.min(b.last_least), Duration::from_millis(80));
+        b.typed = Some(t - Duration::from_secs(3));
+        assert!(!b.active());
+        b.typed = Some(t);
+        assert!(b.active());
+        assert_eq!(b.least.min(b.last_least), Duration::from_millis(80));
+        b.typed = Some(t - Duration::from_secs(11));
+        assert!(!b.active());
+        b.typed = Some(t);
+        assert!(b.active());
+        assert_eq!(b.least.min(b.last_least), Duration::MAX);
+    }
+
+    #[test]
+    fn only_a_blocked_window_on_an_uncongested_trip_grows_quickly() {
+        let mut b = PreviewBudget::new();
+        b.observe(Instant::now(), Duration::from_millis(80));
+        for (blocked, ms, multiple) in
+            [(false, 80, 1), (true, 81, 2), (true, 110, 2), (true, 80, 2)]
+        {
+            b.held = blocked.then(|| (1, frame(1000, kinds::PREVIEW_DATA, vec![42])));
+            b.sent += 16384;
+            b.ping();
+            b.sample = Some((b.sent, Instant::now() - Duration::from_millis(ms)));
+            b.interval = None;
+            b.pong(&b.sent.to_be_bytes());
+            assert_eq!(b.window, PreviewBudget::LIMIT * multiple);
+        }
+        assert!(!b.starting);
+    }
+
+    #[test]
+    fn held_preview_is_discarded_on_close_or_released_on_idle_tick() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+                let mut live = std::collections::HashMap::new();
+                for close in [true, false] {
+                    let mut b = PreviewBudget::new();
+                    b.sent = 49152;
+                    b.typed = Some(Instant::now());
+                    live.insert(1000, 1);
+                    tx.send((1, frame(1000, kinds::PREVIEW_DATA, vec![42])))
+                        .await
+                        .unwrap();
+                    assert!(b.next(&mut rx, &live, true).await.is_none());
+                    assert!(b.probe_due());
+                    b.ping();
+                    assert!(!b.probe_due());
+                    // Simulate the incoming close or a tick crossing the idle deadline.
+                    b.typed = Some(Instant::now() - Duration::from_millis(1990));
+                    tokio::select! {
+                        _ = tokio::time::sleep(TICK) => {},
+                        _ = b.next(&mut rx, &live, true) => panic!("data escaped budget"),
+                    }
+                    if close {
+                        live.remove(&1000);
+                        b.typed = Some(Instant::now());
+                    }
+                    let active = b.active();
+                    assert_eq!(active, close);
+                    let out = tokio::time::timeout(TICK, b.next(&mut rx, &live, active))
+                        .await
+                        .unwrap();
+                    assert_eq!(out.map(|f| f.payload), (!close).then(|| vec![42]));
+                    assert!(b.held.is_none());
+                }
+            });
     }
 }

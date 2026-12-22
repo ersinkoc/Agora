@@ -2629,3 +2629,94 @@ The median of the three per-round HEAD medians was 0.58 / 3.28 / 21.70 / 43.85 m
 download added 350.1 ms. The frame timings show most of the delay was present before rendering.
 These are simulated links on one machine. The next comparison (t-12953) is aggregate preview pacing
 versus the current relay, measuring the cost to page and download times too. No product pacing changed.
+
+### Pacing previews while typing (t-12953, 2026-12-22)
+
+Same gmktec setup as t-12641. Two debug builds from a private export of `3b2b8d558`, with and without
+the prototype, used the same web assets and fixtures. Times below are milliseconds. Run
+`scripts/perf-preview-echo.mjs` as above on each binary, adding arguments `long` (100 Mbit/s, 80 ms)
+and `2` (2 Mbit/s, 60 ms). The 5 Mbit/s run also measures one key after a 2.5 s pause, 3.5 s into
+another page load. At 2 Mbit/s, typing resumes and continues after that first key. The 2 Mbit/s and
+`browser` checks are single runs. Other rows pool echoes across three rounds and report median load time.
+
+The first queue measurement used the t-12641 binary and an instrumented relay at 5 Mbit/s, 40 ms.
+During a page load its FIFO held a median 150 KiB (p95 242 KiB) and during a download 181 KiB
+(p95 237 KiB), sampled every 20 ms. Linux reported no unsent TCP bytes in 4,344 samples about
+55 ms apart. At estimated echo enqueue time (keydown plus 22 ms) the queue had a median 253 ms
+of serialization left on the page and 351 ms on the download. Samples can miss short spikes.
+
+The prototype shares a window across preview streams on one node uplink for two seconds after
+terminal input. A 48 KiB fixed window added 36% to the page time at 100 Mbit/s, 2 ms.
+The adaptive window uses the acknowledged rate multiplied by (recent minimum round trip + 30 ms),
+with a floor of 48 KiB. Generation 1 hubs have echoed the PING payload since the first release
+(`v0.1.0`, node handler in `c19113a1d`). Normal heartbeats keep their own schedule. Any valid
+frame still counts for liveness. After four seconds without progress the node allows normal preview
+traffic and retries pacing on input after five seconds. The node samples recent trips in two
+ten-second buckets and keeps its estimate when typing resumes within ten seconds of the last key.
+At startup the window can double when it holds back data and the measured trip is within 10 ms of
+the minimum. The first longer trip ends that growth. Diagnostic builds logged these decisions.
+All three 5 Mbit/s runs ended growth without doubling (42 to 74, 43 to 68 and 43 to 67 ms).
+The 100 Mbit/s, 80 ms runs doubled the window eleven times in total.
+
+| Mbit/s, RTT | Phase | Build | Keys | Frame p50 / p95 / p99 / max | Display p50 / p95 / p99 / max | Load p50 |
+| --- | --- | --- | ---: | --- | --- | ---: |
+| Direct | before | base | 120 | 2.6 / 3.2 / 12.0 / 12.1 | 16.8 / 19.7 / 34.2 / 34.2 | — |
+| Direct | before | paced | 120 | 2.5 / 3.2 / 11.8 / 12.0 | 16.8 / 33.0 / 33.9 / 34.1 | — |
+| Direct | page | base | 50 | 3.6 / 6.3 / 11.7 / 11.7 | 17.3 / 18.0 / 33.2 / 33.2 | 596.0 |
+| Direct | page | paced | 55 | 4.3 / 6.6 / 7.4 / 7.4 | 17.0 / 19.1 / 33.0 / 33.0 | 648.1 |
+| Direct | download | base | 41 | 4.2 / 7.0 / 18.4 / 18.4 | 17.5 / 34.0 / 50.6 / 50.6 | 498.5 |
+| Direct | download | paced | 40 | 4.1 / 6.0 / 10.2 / 10.2 | 17.2 / 33.5 / 34.2 / 34.2 | 479.0 |
+| 100, 2 ms | before | base | 120 | 5.1 / 6.1 / 14.9 / 17.6 | 16.9 / 17.7 / 33.4 / 33.7 | — |
+| 100, 2 ms | before | paced | 120 | 5.1 / 5.9 / 14.2 / 14.5 | 17.0 / 30.1 / 33.6 / 36.6 | — |
+| 100, 2 ms | page | base | 98 | 12.7 / 22.2 / 26.9 / 26.9 | 17.7 / 50.9 / 51.4 / 51.4 | 1400.1 |
+| 100, 2 ms | page | paced | 97 | 12.9 / 22.0 / 30.4 / 30.4 | 17.6 / 51.2 / 51.4 / 51.4 | 1374.4 |
+| 100, 2 ms | download | base | 175 | 14.9 / 21.7 / 23.7 / 26.5 | 17.9 / 51.0 / 51.3 / 51.3 | 2754.4 |
+| 100, 2 ms | download | paced | 182 | 14.4 / 21.7 / 22.4 / 22.5 | 17.9 / 50.9 / 51.4 / 55.3 | 2750.0 |
+| 100, 80 ms | before | base | 120 | 83.5 / 84.2 / 84.7 / 92.5 | 100.0 / 100.9 / 116.5 / 117.1 | — |
+| 100, 80 ms | before | paced | 120 | 83.6 / 84.2 / 84.4 / 93.7 | 100.1 / 100.8 / 116.6 / 116.8 | — |
+| 100, 80 ms | page | base | 187 | 84.1 / 88.4 / 90.0 / 91.6 | 100.3 / 101.6 / 117.3 / 117.8 | 7340.7 |
+| 100, 80 ms | page | paced | 190 | 84.2 / 87.6 / 88.7 / 88.9 | 100.3 / 101.7 / 117.7 / 118.3 | 7429.0 |
+| 100, 80 ms | download | base | 317 | 84.3 / 91.4 / 93.0 / 93.6 | 100.3 / 101.3 / 117.2 / 117.8 | 12234.6 |
+| 100, 80 ms | download | paced | 318 | 84.1 / 91.1 / 93.2 / 94.6 | 100.3 / 101.3 / 117.4 / 117.7 | 12412.3 |
+| 20, 20 ms | before | base | 120 | 23.5 / 24.6 / 32.9 / 33.2 | 50.2 / 51.0 / 51.5 / 51.7 | — |
+| 20, 20 ms | before | paced | 120 | 23.5 / 25.1 / 33.1 / 43.6 | 50.2 / 50.9 / 59.1 / 66.6 | — |
+| 20, 20 ms | page | base | 168 | 99.3 / 134.4 / 141.7 / 145.9 | 108.8 / 150.0 / 151.2 / 151.4 | 6496.0 |
+| 20, 20 ms | page | paced | 242 | 53.1 / 67.7 / 73.2 / 76.8 | 66.9 / 83.6 / 84.2 / 84.6 | 6477.3 |
+| 20, 20 ms | download | base | 387 | 78.8 / 87.2 / 88.7 / 98.5 | 84.1 / 101.1 / 101.6 / 102.5 | 13610.3 |
+| 20, 20 ms | download | paced | 499 | 55.1 / 64.8 / 73.8 / 79.2 | 67.0 / 68.7 / 84.0 / 84.6 | 13635.5 |
+| 5, 40 ms | before | base | 120 | 43.5 / 44.8 / 61.0 / 62.1 | 50.4 / 67.2 / 67.8 / 70.2 | — |
+| 5, 40 ms | before | paced | 120 | 43.5 / 45.2 / 53.1 / 53.4 | 50.5 / 67.2 / 67.5 / 67.7 | — |
+| 5, 40 ms | page | base | 213 | 298.0 / 543.2 / 614.8 / 617.0 | 317.2 / 550.6 / 617.2 / 634.2 | 25797.0 |
+| 5, 40 ms | page | paced | 911 | 61.5 / 81.9 / 95.2 / 123.7 | 67.6 / 100.1 / 100.8 / 133.6 | 27272.1 |
+| 5, 40 ms | download | base | 393 | 394.6 / 403.2 / 404.5 / 415.1 | 400.5 / 417.5 / 433.8 / 434.0 | 54115.3 |
+| 5, 40 ms | download | paced | 1581 | 77.7 / 102.9 / 110.6 / 122.2 | 83.7 / 117.3 / 117.9 / 134.3 | 54340.9 |
+| 5, 40 ms | pause | base | 3 | 155.0 / 170.8 / 170.8 / 170.8 | 166.5 / 183.0 / 183.0 / 183.0 | 25679.3 |
+| 5, 40 ms | pause | paced | 3 | 171.5 / 194.7 / 194.7 / 194.7 | 182.5 / 216.7 / 216.7 / 216.7 | 25729.2 |
+| 2, 60 ms | before | base | 40 | 65.3 / 65.9 / 83.7 / 83.7 | 67.0 / 83.3 / 100.3 / 100.3 | — |
+| 2, 60 ms | before | paced | 40 | 65.3 / 68.1 / 75.0 / 75.0 | 67.1 / 83.5 / 88.7 / 88.7 | — |
+| 2, 60 ms | page | base | 51 | 1358.3 / 1370.6 / 1619.6 / 1619.6 | 1366.7 / 1398.8 / 1651.2 / 1651.2 | 66356.7 |
+| 2, 60 ms | page | paced | 363 | 167.7 / 180.5 / 183.4 / 214.6 | 183.1 / 184.7 / 200.9 / 217.5 | 64069.4 |
+| 2, 60 ms | resume | base | 59 | 1036.1 / 1368.3 / 1368.9 / 1368.9 | 1050.1 / 1383.7 / 1383.9 / 1383.9 | 64593.7 |
+| 2, 60 ms | resume | paced | 343 | 168.0 / 180.5 / 183.4 / 221.7 | 183.2 / 184.5 / 200.9 / 232.5 | 64224.6 |
+| Browser 5, 40 ms | before | base | 40 | 43.8 / 53.2 / 62.0 / 62.0 | 50.4 / 67.5 / 68.5 / 68.5 | — |
+| Browser 5, 40 ms | page | base | 94 | 290.2 / 437.9 / 444.4 / 444.4 | 299.8 / 450.4 / 467.2 / 467.2 | 27555.7 |
+
+The first key after a pause still waits behind bytes already sent. The browser check puts the bottleneck
+between the hub and the browser after sign-in and warmup. The node connects directly. All browser
+connections share one 256 KiB FIFO per direction, with the same chunk size and rate as the node relay.
+The node's window measures delivery to the hub. It cannot remove a queue that forms farther along the
+path to a phone or another remote browser.
+
+At 5 Mbit/s median display during the page fell from 317.2 to 67.6 ms. Loading took 5.7% longer.
+At 2 Mbit/s the paced page still added over 100 ms above idle. For resumed typing at that rate
+the median over the last 50 keys was 183.3 ms, down from 1034.5 ms. At 100 Mbit/s and 80 ms,
+the page took 1.2% longer and the download 1.5% longer. The first direct comparison showed
+an 8.7% increase in page time, above the 3% target.
+A back-to-back direct repeat on the same binaries (three more runs each) took 554.8 and
+569.4 ms respectively (+2.6%). Across all six direct runs the medians were 575.4 and 588.4 ms
+(+2.3%). These short runs vary enough that they do not establish a precise regression size.
+
+Final check without diagnostic logging, one page run on each link, Linux debug build from
+`d75a9fa13` with the reviewed change (binary SHA-256 prefix `c501a6872f2f92f9`). On a direct link,
+18 keys had median display 17.1 ms, p95 18.2 ms, page 608.4 ms. At 5 Mbit/s and 40 ms,
+295 keys had median display 83.0 ms, p95 100.6 ms, page 27453.1 ms.

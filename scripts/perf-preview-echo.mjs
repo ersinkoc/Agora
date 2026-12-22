@@ -1,5 +1,6 @@
 // t-12641. Run with the prerequisites of browser-harness.mjs, locally first.
-// node scripts/perf-preview-echo.mjs [100|20|5] for a direct run or a simulated uplink in Mbit/s.
+// node scripts/perf-preview-echo.mjs [0|100|20|5|2|long|browser]. Long uses 100 Mbit/s at 80 ms.
+// Browser puts the 5 Mbit/s relay on the browser side only, across all of its connections.
 // Chromium and the scratch node run together. Two pages share a device and the node's uplink.
 // The Python stand-in echoes a numbered marker so unrelated redraws cannot finish a sample.
 import assert from 'node:assert/strict';
@@ -172,15 +173,17 @@ async function terminal(page) {
 }
 
 assert(!process.env.AGORA_REMOTE_ORIGIN, 'use only a local scratch hub');
-const mbps = Number(process.argv[2] ?? 0);
-const rtt = new Map([[0, 0], [100, 2], [20, 20], [5, 40]]).get(mbps);
-assert(rtt !== undefined, 'expected 100, 20 or 5 Mbit/s, or omit for direct');
+const browserLink = process.argv[2] === 'browser';
+const long = process.argv[2] === 'long';
+const mbps = browserLink ? 5 : long ? 100 : Number(process.argv[2] ?? 0);
+const rtt = long ? 80 : new Map([[2, 60], [0, 0], [100, 2], [20, 20], [5, 40]]).get(mbps);
+assert(rtt !== undefined, 'expected 0, 100, 20, 5, 2, long or browser');
 const capacity = 256 * 1024;
 let worker;
 let nodePort;
-async function nodeRelay(port) {
-  worker = new Worker(new URL('./perf-preview-link.mjs', import.meta.url), {
-    workerData: { port, mbps, rtt, capacity },
+async function nodeRelay(port, previewPort) {
+  worker = new Worker(new URL(browserLink ? './preview-browser-link.mjs' : './perf-preview-link.mjs', import.meta.url), {
+    workerData: { port, previewPort, mbps, rtt, capacity },
   });
   [nodePort] = await once(worker, 'message');
   return nodePort;
@@ -191,19 +194,34 @@ try {
   console.log(JSON.stringify({ mbps: mbps || 'direct', rtt, queueBytes: mbps ? capacity : 0 }));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  stack = await startStack({ shellLaunch: ['python3', '-c', program], nodeRelay: mbps ? nodeRelay : undefined });
+  stack = await startStack({ shellLaunch: ['python3', '-c', program], browserRelay: browserLink ? nodeRelay : undefined, nodeRelay: mbps && !browserLink ? nodeRelay : undefined });
   const { page, origin } = stack;
   const frame = await openPreview(page, origin, server.address().port);
   await stack.start('Shell');
   const key = await terminal(page);
   for (let i = 0; i < 5; i++) await key();
+  if (browserLink) { worker.postMessage(true); await once(worker, 'message'); }
+  const phases = browserLink ? ['before', 'page']
+    : mbps === 2 ? ['before', 'page', 'resume']
+      : ['before', 'page', 'after', 'download', ...(mbps === 5 ? ['pause'] : [])];
+  const rounds = browserLink || mbps === 2 ? 1 : 3;
   const summary = new Map();
-  for (let round = 1; round <= 3; round++) {
-    console.log(JSON.stringify({ round, headMs: await baseline(nodePort ?? stack.port, stack.hubDir) }));
-    for (const phase of ['before', 'page', 'after', 'download']) {
+  for (let round = 1; round <= rounds; round++) {
+    console.log(JSON.stringify({ round, headMs: await baseline(browserLink ? nodePort[0] : nodePort ?? stack.port, stack.hubDir) }));
+    for (const phase of phases) {
       const samples = [];
       let traffic;
-      if (phase === 'page' || phase === 'download') {
+      if (phase === 'resume') {
+        await sleep(2500);
+        let done = false;
+        const resume = (async () => { await sleep(3500); while (!done) samples.push(await key()); })();
+        [traffic] = await Promise.all([load(frame, 'page', round + 3).finally(() => { done = true; }), resume]);
+        console.log(JSON.stringify({ first: samples[0], last: stats(samples.slice(-50).map(s => s.ms)) }));
+      } else if (phase === 'pause') {
+        await sleep(2500);
+        const first = (async () => { await sleep(3500); samples.push(await key()); })();
+        [traffic] = await Promise.all([load(frame, 'page', round + 3), first]);
+      } else if (phase === 'page' || phase === 'download') {
         let done = false;
         const typing = (async () => { while (!done) samples.push(await key()); })();
         [traffic] = await Promise.all([load(frame, phase, round).finally(() => { done = true; }), typing]);
@@ -223,8 +241,14 @@ try {
   }
   for (const [phase, { samples, loads }] of summary) {
     const frames = samples.map(s => s.frame).filter(Number.isFinite);
-    console.log(JSON.stringify({ phase, rounds: 3, displayMs: stats(samples.map(s => s.ms)),
+    console.log(JSON.stringify({ phase, rounds, displayMs: stats(samples.map(s => s.ms)),
       frameMs: frames.length ? stats(frames) : null, loadMs: loads.length ? stats(loads) : undefined }));
+  }
+  if (browserLink) {
+    worker.postMessage(true);
+    const [transferred] = await once(worker, 'message');
+    assert(transferred.main > 0 && transferred.preview >= files * fileBytes, 'both browser ports use the relay');
+    console.log(JSON.stringify({ transferred }));
   }
   assert.deepEqual(stack.errors, []);
 } finally {

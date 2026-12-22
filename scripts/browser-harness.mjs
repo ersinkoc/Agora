@@ -125,7 +125,7 @@ export function collectPageErrors(page, errors, webkit = process.env.E2E_ENGINE 
   });
 }
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], shellManifest = '', manifests = {}, nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn, localAlias = false, nodeRelay } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], shellManifest = '', manifests = {}, nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn, localAlias = false, nodeRelay, browserRelay } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -149,6 +149,12 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
   // The device QR is hidden on localhost. Use a reserved test name only inside Chromium, keeping the hub on loopback.
   if (localAlias && (remote || webkit)) throw new Error('localAlias requires a local Chromium stack');
   const aliasArgs = localAlias ? ['--host-resolver-rules=MAP rc.test 127.0.0.1', '--no-proxy-server'] : [];
+  if (browserRelay && remote) throw new Error('local relay only');
+  const previewPort = browserRelay ? await freePort() : undefined;
+  if (browserRelay) {
+    const [main, preview] = await browserRelay(port, previewPort);
+    aliasArgs.push(`--host-resolver-rules=MAP localhost:${port} 127.0.0.1:${main}, MAP localhost:${previewPort} 127.0.0.1:${preview}`, '--no-proxy-server');
+  }
   const origin = remote ? remote.origin : `https://${localAlias ? 'rc.test' : 'localhost'}:${port}`;
   const work = mkdtempSync(join(tmpdir(), 'agt-')); // short: Unix socket paths are limited to about 100 bytes
   const home = join(work, 'h');
@@ -204,7 +210,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
     // The hub can be stopped and started again on the same data and port (outage scripts); `close` stops whichever runs.
     let hub;
-    const startHub = remote ? () => {} : (assets = web) => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(assets ? ['--web', assets] : [])], { env, stdio: output('hub') }); children.push(hub); };
+    const startHub = remote ? () => {} : (assets = web) => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(browserRelay ? ['--preview-ports', `${previewPort}-${previewPort}`] : []), ...(assets ? ['--web', assets] : [])], { env, stdio: output('hub') }); children.push(hub); };
     const stopHub = remote ? async () => {} : () => new Promise(resolve => { if (hub.exitCode !== null || hub.signalCode !== null) { resolve(); return; } hub.once('exit', () => resolve()); hub.kill('SIGKILL'); });
     startHub();
     // Wait until the hub accepts connections (a slow runner needs more than a fixed pause), then give it a moment to write its files.
