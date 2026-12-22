@@ -1151,6 +1151,7 @@ frontdoor-lock-not-yours = { $path } (or its folder) belongs to another user, so
 frontdoor-role-hub = Agora service
 frontdoor-address-busy = { $addr } is in use. Free that port or choose another with `agora --listen 127.0.0.1:PORT` (replace PORT with a free port number).
 status-hub-busy = The Agora service is not running here. { $addr } is in use.
+status-hub-manual = The Agora service started by hand is running at { $addr }.
 status-hub-unverified = { $addr } is in use. It could be an Agora service started by hand or another program.
 frontdoor-role-node = local service
 frontdoor-role-standby = standby copy

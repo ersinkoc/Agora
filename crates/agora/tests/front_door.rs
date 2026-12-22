@@ -561,8 +561,126 @@ fn a_hub_started_by_hand_in_this_home_can_still_take_its_node() {
     assert_eq!(code, 0, "{out}{err}{}", logs(&home));
     assert!(home.join("link/node-id").exists());
     assert!(!home.join("run/hub.lock").exists());
+    // The signing CA can be second in a bundle during rotation.
+    let path = hub.join("ca.pem");
+    let signing = std::fs::read_to_string(&path).unwrap();
+    let other = agora_hub::ca::Ca::generate("other").unwrap();
+    std::fs::write(&path, format!("{}\n{signing}", other.cert_pem())).unwrap();
     let (_, status, _) = run(&home, &["status"]);
-    assert!(status.contains("started by hand"), "{status}");
+    assert!(status.contains("started by hand is running"), "{status}");
+}
+
+fn previous_hub(home: &Path, addr: &str) -> agora_hub::ca::Ca {
+    machine_at(home, addr);
+    let hub = home.join("hub");
+    std::fs::create_dir_all(&hub).unwrap();
+    let ca = agora_hub::ca::Ca::generate("this home").unwrap();
+    std::fs::write(hub.join("listen"), addr).unwrap();
+    std::fs::write(hub.join("ca.pem"), ca.cert_pem()).unwrap();
+    ca
+}
+
+fn assert_busy(home: &Path) {
+    let _down = Down(home.to_owned());
+    let (_, status, _) = run(home, &["status"]);
+    assert!(
+        status.contains("Agora service is not running") && status.contains("in use"),
+        "{status}"
+    );
+    let (code, out, err) = run(home, &[]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(err.contains("agora --listen"), "{err}");
+    assert!(!home.join("link/node-id").exists());
+    assert!(!home.join("run/node.lock").exists());
+}
+
+#[test]
+fn a_stale_listener_that_closes_or_stays_silent_is_busy() {
+    for close in [true, false] {
+        let home = tmp(if close { "closed" } else { "silent" });
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        previous_hub(&home, &listener.local_addr().unwrap().to_string());
+        listener.set_nonblocking(true).unwrap();
+        let (stop, ending) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            while ending.recv_timeout(Duration::from_millis(10))
+                == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                if let Ok((stream, _)) = listener.accept() {
+                    if !close {
+                        held.push(stream);
+                    }
+                }
+            }
+        });
+        assert_busy(&home);
+        drop(stop);
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn a_stale_listener_with_an_unreadable_ca_is_unverified() {
+    let home = tmp("unknown");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    previous_hub(&home, &listener.local_addr().unwrap().to_string());
+    let ca = home.join("hub/ca.pem");
+    std::fs::remove_file(&ca).unwrap();
+    for _ in 0..2 {
+        let (_, status, _) = run(&home, &["status"]);
+        assert!(status.contains("could be"), "{status}");
+        std::fs::write(&ca, "not a certificate").unwrap();
+    }
+}
+
+#[test]
+fn a_stale_listener_used_by_another_hub_is_busy() {
+    let home = tmp("ours");
+    let other = tmp("theirs");
+    let addr = format!("127.0.0.1:{}", free_port(23900));
+    previous_hub(&home, &addr);
+    let hub = other.join("hub");
+    let _hub = Client(
+        agora(
+            &other,
+            &[
+                "hub",
+                "run",
+                "--listen",
+                &addr,
+                "--name",
+                "localhost",
+                "--hub-dir",
+            ],
+        )
+        .arg(&hub)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap(),
+    );
+    wait_for("the second hub", Duration::from_secs(30), || {
+        std::fs::read_to_string(hub.join("listen")).is_ok_and(|s| s.trim() == addr)
+    });
+    assert_busy(&home);
+}
+
+#[test]
+fn a_stale_listener_with_a_certificate_for_a_different_name_is_busy() {
+    let home = tmp("wrong-name");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let ca = previous_hub(&home, &listener.local_addr().unwrap().to_string());
+    let (cert, key) = ca.issue_server(&["other.invalid".into()]).unwrap();
+    let acceptor = agora_hub::tls::acceptor_with(&cert, &key, ca.cert_pem(), true).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _server = rt.spawn(async move {
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        while let Ok((tcp, _)) = listener.accept().await {
+            let _ = acceptor.accept(tcp).await;
+        }
+    });
+    assert_busy(&home);
 }
 
 #[test]

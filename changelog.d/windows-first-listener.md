@@ -1,2 +1,2 @@
-- If another program is using the address you chose during setup, Agora tells you how to pick another port.
-  `agora status` also explains when it cannot tell what is using that address (t-13349).
+- If another program takes the address you chose, `agora` and `agora status` say so within seconds.
+  You can choose another port without waiting 20 seconds for the connection to fail (t-13349).

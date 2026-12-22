@@ -1092,6 +1092,7 @@ frontdoor-lock-not-yours = { $path } (ya da klasörü) başka bir kullanıcıya 
 frontdoor-role-hub = Agora
 frontdoor-address-busy = { $addr } kullanımda. Bu bağlantı noktasını boşaltın ya da `agora --listen 127.0.0.1:PORT` komutunda PORT yerine boş bir bağlantı noktası numarası yazın.
 status-hub-busy = Agora burada çalışmıyor. { $addr } kullanımda.
+status-hub-manual = Elle başlatılan Agora { $addr } adresinde çalışıyor.
 status-hub-unverified = { $addr } kullanımda. Bu adresi elle başlatılmış bir Agora ya da başka bir program kullanıyor olabilir.
 frontdoor-role-node = yerel hizmet
 frontdoor-role-standby = yedek kopya

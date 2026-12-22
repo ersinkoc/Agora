@@ -1283,10 +1283,80 @@ fn supervisor_command(
     Ok(cmd)
 }
 
-/// A hub started by hand writes its bound address in this folder but holds no supervisor lock.
-/// The file can outlive it. Keep the existing connection checks and don't call it a live hub on this evidence.
-fn possible_manual_hub(m: &Machine) -> bool {
-    crate::hubcli::own_hub_addr(&m.hub_dir).is_some_and(|addr| Some(addr) == m.local_addr())
+/// An expired or not-yet-valid certificate can be our own, including when the clock is off.
+fn manual_hub_error(err: &std::io::Error) -> Option<bool> {
+    use tokio_rustls::rustls::{CertificateError as Cert, Error};
+    match err.get_ref().and_then(|e| e.downcast_ref::<Error>()) {
+        Some(Error::InvalidCertificate(
+            Cert::Expired
+            | Cert::ExpiredContext { .. }
+            | Cert::NotValidYet
+            | Cert::NotValidYetContext { .. },
+        )) => None,
+        _ => Some(false),
+    }
+}
+
+/// A hub started by hand writes its bound address but holds no supervisor lock. The address
+/// outlives it. Check the server against this home's CA without sending a client identity or
+/// application data. None means a local problem prevented the check, so keep the usual startup path.
+fn manual_hub(m: &Machine) -> Option<bool> {
+    use std::sync::Arc;
+    use tokio_rustls::rustls::{
+        self,
+        pki_types::{pem::PemObject, CertificateDer, ServerName},
+    };
+
+    let listen: SocketAddr = m.hub_listen.parse().ok()?;
+    let addr: SocketAddr = m.local_addr()?.parse().ok()?;
+    if crate::hubcli::own_hub_addr(&m.hub_dir) != m.local_addr() {
+        return Some(false);
+    }
+    let pem = std::fs::read(m.hub_dir.join("ca.pem")).ok()?;
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_slice_iter(&pem) {
+        roots.add(cert.ok()?).ok()?;
+    }
+    if roots.is_empty() {
+        return None;
+    }
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .ok()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(cfg));
+    let name = if listen.ip().is_unspecified() || listen.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST) {
+        ServerName::try_from("localhost").ok()?
+    } else {
+        ServerName::from(listen.ip())
+    };
+    // ensure can also run from a takeover inside another runtime.
+    std::thread::Builder::new()
+        .name("agora-hub-check".into())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .ok()?;
+            rt.block_on(async {
+                let check = async {
+                    let tcp = tokio::net::TcpStream::connect(addr).await.ok()?;
+                    match connector.connect(name, tcp).await {
+                        Ok(_) => Some(true),
+                        Err(e) => manual_hub_error(&e),
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(3), check)
+                    .await
+                    .unwrap_or(Some(false))
+            })
+        })
+        .ok()?
+        .join()
+        .ok()?
 }
 
 /// Starts `role` detached under its supervisor unless it runs already, then waits for it to answer. The lock is this process's
@@ -1302,7 +1372,8 @@ pub(crate) fn ensure(
     let log = role.log(home);
     let unheld = holder(home, role).is_none();
     let answers = unheld && role_answers(home, m, role);
-    if answers && role == Role::Hub && !possible_manual_hub(m) && holder(home, role).is_none() {
+    if answers && role == Role::Hub && manual_hub(m) == Some(false) && holder(home, role).is_none()
+    {
         say.err(
             key!("frontdoor-address-busy"),
             &[("addr", m.hub_listen.clone().into())],
@@ -1916,10 +1987,10 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                 }
             },
             (None, true) if role == Role::Hub => say.out(
-                if possible_manual_hub(&m) {
-                    key!("status-hub-unverified")
-                } else {
-                    key!("status-hub-busy")
+                match manual_hub(&m) {
+                    Some(true) => key!("status-hub-manual"),
+                    Some(false) if holder(&h, role).is_none() => key!("status-hub-busy"),
+                    _ => key!("status-hub-unverified"),
                 },
                 &[("addr", m.hub_listen.clone().into())],
             ),
@@ -2250,6 +2321,16 @@ fn offered_project(cwd: &Path) -> Vec<PathBuf> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_certificate_time_error_does_not_identify_a_different_hub() {
+        use tokio_rustls::rustls::{CertificateError as Cert, Error};
+        let check =
+            |reason| manual_hub_error(&std::io::Error::other(Error::InvalidCertificate(reason)));
+        assert_eq!(check(Cert::Expired), None);
+        assert_eq!(check(Cert::NotValidYet), None);
+        assert_eq!(check(Cert::UnknownIssuer), Some(false));
+    }
     use agora_i18n::Catalog;
 
     fn say() -> Say {
