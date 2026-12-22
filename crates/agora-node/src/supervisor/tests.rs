@@ -6229,7 +6229,7 @@ mod host_launch_tests {
 
     /// ADR-0197 (t-11275): a job of an agent gets, by provenance, only the kind's own variables on top of the node's environment;
     /// whatever the node set for the agent's run (here the open-url pair and the browser it names) is taken out, inherited or not.
-    /// Composed from this process's environment, every name a job gets, its agent got too.
+    /// For shell variable names inherited from this process, every name a job gets, its agent got too.
     #[test]
     fn a_jobs_environment_is_the_kinds_own_and_never_more_than_its_agents() {
         if !agora_platform::PTY_SUPPORTED {
@@ -6271,7 +6271,17 @@ mod host_launch_tests {
             .skip(1)
             .filter_map(|l| l.split_once('=').map(|(k, _)| k))
             .collect();
-        let job = recipe.compose(std::env::vars_os());
+        // The probe runs env through /bin/sh, which can discard names such as BASH_FUNC_one%%
+        // before env sees them. Give the recipe only inputs the probe can report. Check every output.
+        let inherited = std::env::vars_os().filter(|(k, _)| {
+            k.to_str().is_some_and(|name| {
+                !name.is_empty()
+                    && name.bytes().enumerate().all(|(i, b)| {
+                        b == b'_' || b.is_ascii_alphabetic() || (i > 0 && b.is_ascii_digit())
+                    })
+            })
+        });
+        let job = recipe.compose(inherited);
         for (k, _) in &job {
             assert!(
                 agent.contains(k.as_str()),
