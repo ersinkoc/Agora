@@ -874,8 +874,11 @@ the list. Never `doing`, a label, a task, a message or a file name.
 (stopped)` (`this workspace` when both are in the same folder on the same machine); its `provenance` names the agent the notice is
 about. One notice per agent per change (a restart that keeps the endpoint, or an exit after a stop, says nothing more); at most 10
 per inbox per minute, the tenth saying that more agents joined or left and to call `workspace_status`. Notices are data in the
-inbox, never typed into a terminal (ADR-0031), and are not audited as messages (nobody sent them). Agents on other machines joining
-or leaving are not announced yet; `workspace_status` lists them.
+inbox, never typed into a terminal (ADR-0031), and are not audited as messages (nobody sent them). A `presence` item whose body is
+`{"board":"lease_ended","paths":[...],"holder":"<machine>/<agent>"}` (`holder` only when the hub's answer named one) tells an
+agent that a lease of its on a shared project ended though it did not release it: a renewal was refused, or none got through before its
+end. One per lease; it wakes nothing, and none comes for a lease that ran out as asked, nor for one that ended while the node itself
+was stopped. Agents on other machines joining or leaving are not announced yet; `workspace_status` lists them.
 
 ## Implementation status
 `agora-mesh::broker::Mesh` implements the tools' logic as deterministic in-memory state: registry, messages with

@@ -335,6 +335,19 @@ impl Scene {
         answer["lease_id"].as_str().unwrap().to_string()
     }
 
+    /// What the agent's inbox says of its leases.
+    fn told(&mut self) -> Vec<Value> {
+        let (items, failed) = self.client.tool("inbox", json!({}));
+        assert!(!failed, "{items}");
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["kind"] == "presence")
+            .filter_map(|i| serde_json::from_str(i["body"].as_str()?).ok())
+            .collect()
+    }
+
     /// The agent's process ends (its input closes) and the node takes it off the mesh.
     fn end_agent(&mut self) {
         drop(self.agent.take());
@@ -442,6 +455,33 @@ fn a_node_cut_off_from_the_hub_loses_the_lease_at_its_ttl_and_does_not_take_it_b
         "the lease outlived its TTL with no renewal"
     );
     assert!(!s.exited.load(Ordering::SeqCst), "the agent kept running");
+    // F517954: it is told, once, and by nobody's name: the hub was not asked who holds them now.
+    let told = s.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0], json!({"board": "lease_ended", "paths": [PATH]}));
+}
+
+/// F517954: the lease ended at the hub (its clock went on while this machine slept) and another agent took the path: the renewal is
+/// refused, and the agent hears it once, with who holds the path. A lease it released itself says nothing.
+#[test]
+fn an_agent_is_told_that_another_took_the_paths_of_its_lease() {
+    let mut s = Scene::new();
+    let id = s.acquire();
+    let (_, failed) = s.client.tool("lease_release", json!({"lease_id": id}));
+    assert!(!failed);
+    s.acquire();
+    s.board
+        .mesh
+        .lock()
+        .unwrap()
+        .expire_leases(now_ms() + 3_600_000);
+    assert!(s.board.probe().is_ok(), "another agent takes the path");
+    std::thread::sleep(Duration::from_millis(TTL_S * 1000));
+    let told = s.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["paths"], json!([PATH]));
+    // As the agent can write to it: the machine and the agent.
+    assert_eq!(told[0]["holder"], "n2/b");
 }
 
 /// Review of #1243 (F2): an agent the next run of the node takes up again (from the holder, after a restart) keeps having its

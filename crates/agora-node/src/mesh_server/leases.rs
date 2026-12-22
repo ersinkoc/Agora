@@ -255,6 +255,18 @@ pub(super) fn renew_due(slot: &Arc<LeaseRenewals>, remote: &RemoteSlot) {
     }
 }
 
+/// F517954: tells each agent whose lease ended without its doing, once for each lease.
+pub(super) fn tell_lost(slot: &LeaseRenewals, mesh: &Mutex<Mesh>) {
+    let lost = slot.lock().take_lost();
+    if lost.is_empty() {
+        return;
+    }
+    let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+    for l in lost {
+        m.lease_ended(&l.agent, &l.paths, l.holder.as_ref(), now_ms());
+    }
+}
+
 /// The board granted the agent's own `lease_acquire` (its MCP tool result): the lease is renewed from now on.
 pub(super) fn note_granted(
     renewals: &LeaseRenewals,

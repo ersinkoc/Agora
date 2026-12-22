@@ -34,6 +34,7 @@ impl MeshServer {
                             m.message_ids_left()
                         };
                         renew_due(&renewals, &remote);
+                        tell_lost(&renewals, &mesh);
                         // Off the message path: a range near its end, or none had, is reserved here (file I/O, not under the lock).
                         if left.is_some_and(|n| n < IDS_PER_RESERVATION / 2) {
                             let file = ids_file.lock().unwrap_or_else(|e| e.into_inner()).clone();

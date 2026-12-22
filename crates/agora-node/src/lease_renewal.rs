@@ -18,7 +18,9 @@
 //! TTL of at least 30 s is renewed (so at most once every 15 s; a shorter one ends as asked). An agent has at most 256 paths and 64
 //! grants renewed; a grant beyond that ends at its TTL. A renewal that fails for a reason that may pass (the hub cannot be reached,
 //! it timed out, the board is taking over a project's work) is tried again every second until the grant's end as the node reckons
-//! it; after that the lease is gone (a node that was offline does not take it back on reconnect). One that the board refuses
+//! it; after that the lease is gone (a node that was offline does not take it back on reconnect). The monotonic clock stands still
+//! while a Mac or a Linux machine sleeps, so after a sleep the node may still ask for a lease the hub has ended: it gets it back when
+//! nobody else took the paths, and loses it otherwise. One that the board refuses
 //! (another agent holds the path, the agent no longer runs in the hub's view, or the board no longer has the project) ends the
 //! grant at once.
 
@@ -81,10 +83,19 @@ pub struct Renewal {
 pub enum Outcome {
     /// Granted again under this id, for the grant's TTL.
     Renewed { lease_id: String },
-    /// The board refused it for good: the lease is gone, stop renewing.
-    Lost,
+    /// The board refused it for good: the lease is gone, stop renewing. Who holds the paths now, when the answer says so.
+    Lost(Option<AgentId>),
     /// Not decided (the hub could not be asked, timed out, or the board is busy): try again until the grant's end.
     Retry,
+}
+
+/// A lease that ended although its agent neither released it nor asked for so short a one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostLease {
+    pub agent: AgentId,
+    pub paths: Vec<String>,
+    /// Who holds one of the paths now, when the board said so.
+    pub holder: Option<AgentId>,
 }
 
 /// A board grant as it is kept across a node restart (the clock is the monotonic one of the run that holds it).
@@ -188,22 +199,22 @@ pub fn classify(reply: Result<(bool, &str), &str>) -> Outcome {
     };
     // The board no longer has the project: it holds no live lease, so this one ended.
     if !shared {
-        return Outcome::Lost;
+        return Outcome::Lost(None);
     }
     let Some((body, is_error)) = tool_body(result_json) else {
-        return Outcome::Lost;
+        return Outcome::Lost(None);
     };
     if is_error {
         return match error_code(&body) {
             Some(code) if retryable(code) => Outcome::Retry,
-            _ => Outcome::Lost,
+            _ => Outcome::Lost(holder(&body)),
         };
     }
     match body.get("lease_id").and_then(Value::as_str) {
         Some(id) if id_ok(id) => Outcome::Renewed {
             lease_id: id.to_string(),
         },
-        _ => Outcome::Lost,
+        _ => Outcome::Lost(None),
     }
 }
 
@@ -229,6 +240,16 @@ fn tool_body(result_json: &str) -> Option<(Value, bool)> {
         body,
         result.get("isError").and_then(Value::as_bool) == Some(true),
     ))
+}
+
+/// Who holds a path the board refused (`lease.held`).
+fn holder(body: &Value) -> Option<AgentId> {
+    let id = body
+        .get("error")?
+        .get("params")?
+        .get("holder_agent_id")?
+        .as_str()?;
+    id_ok(id).then(|| AgentId::new(id))
 }
 
 fn error_code(body: &Value) -> Option<&str> {
@@ -264,6 +285,7 @@ pub struct Renewals {
     next_key: u64,
     /// What is kept on disk changed since [`Self::take_dirty`].
     dirty: bool,
+    lost: Vec<LostLease>,
 }
 
 impl Renewals {
@@ -525,8 +547,13 @@ impl Renewals {
             }
         }
         let before = (self.grants.len(), self.pending.len());
-        self.grants
-            .retain(|g| g.in_flight_since.is_some() || now_ms < g.ends_at());
+        let (kept, ended) = std::mem::take(&mut self.grants)
+            .into_iter()
+            .partition(|g| g.in_flight_since.is_some() || now_ms < g.ends_at());
+        self.grants = kept;
+        for g in ended {
+            self.lose(g, None);
+        }
         self.pending.retain(|r| {
             ttl_ms(&r.ttl_s).is_some_and(|t| now_ms < r.granted_at_ms.saturating_add(t))
         });
@@ -554,6 +581,23 @@ impl Renewals {
             }
         }
         out
+    }
+
+    /// F517954: `g` is gone though its agent did not release it: the agent is to be told ([`Self::take_lost`]). Never for one that ran
+    /// out as asked (not renewed: on the node's own broker, or too short), one being released, or one whose paths the agent took again.
+    fn lose(&mut self, g: Grant, holder: Option<AgentId>) {
+        if g.renew_at(&self.policy).is_some() && !g.paths.is_empty() {
+            self.lost.push(LostLease {
+                agent: g.agent,
+                paths: g.paths,
+                holder,
+            });
+        }
+    }
+
+    /// The leases lost since the last call, one entry for each grant.
+    pub fn take_lost(&mut self) -> Vec<LostLease> {
+        std::mem::take(&mut self.lost)
     }
 
     /// The answer to the renewal `key` sent at `sent_at_ms`. Ignored when the grant is gone (released, or its agent ended). A late
@@ -585,16 +629,18 @@ impl Renewals {
                 g.not_before_ms = now_ms.saturating_add(RETRY_MS);
             }
             Outcome::Retry if awaited => {
-                self.grants.remove(i);
+                let g = self.grants.remove(i);
+                self.lose(g, None);
                 self.dirty = true;
             }
             // A failure of a renewal given up on changes nothing: the one on its way now (or the next) decides.
             Outcome::Retry => {}
-            Outcome::Lost if newer => {
-                self.grants.remove(i);
+            Outcome::Lost(holder) if newer => {
+                let g = self.grants.remove(i);
+                self.lose(g, holder);
                 self.dirty = true;
             }
-            Outcome::Lost => {}
+            Outcome::Lost(_) => {}
         }
     }
 
@@ -883,7 +929,7 @@ mod tests {
         let mut r = Renewals::with_policy(short());
         grant(&mut r, "l-1", &["a"], json!(10), 0);
         let d = r.due(5_000);
-        r.answered(d[0].key, Outcome::Lost, 5_000, 5_100);
+        r.answered(d[0].key, Outcome::Lost(None), 5_000, 5_100);
         assert!(r.is_empty());
         assert!(r.due(6_000).is_empty());
     }
@@ -932,7 +978,12 @@ mod tests {
         // The given-up first renewal answers after the second: an id the board already replaced, or a failure, is ignored.
         r.answered(first[0].key, renewed("l-9"), first[0].sent_at_ms, 400_001);
         assert_eq!(r.release_target(&a(), "l-1").as_deref(), Some("l-10"));
-        r.answered(first[0].key, Outcome::Lost, first[0].sent_at_ms, 400_002);
+        r.answered(
+            first[0].key,
+            Outcome::Lost(None),
+            first[0].sent_at_ms,
+            400_002,
+        );
         r.answered(first[0].key, Outcome::Retry, first[0].sent_at_ms, 400_003);
         assert_eq!(r.len(), 1);
         assert!(
@@ -1239,7 +1290,11 @@ mod tests {
     fn the_boards_answer_is_read_as_renewed_lost_or_retry() {
         let ok = tool(json!({"lease_id": "l-4", "expires_at": 1}), false);
         assert_eq!(classify(Ok((true, &ok))), renewed("l-4"));
-        assert_eq!(classify(Ok((false, &ok))), Outcome::Lost, "not shared");
+        assert_eq!(
+            classify(Ok((false, &ok))),
+            Outcome::Lost(None),
+            "not shared"
+        );
         assert_eq!(classify(Err("node.offline")), Outcome::Retry);
         assert_eq!(classify(Err("node.timeout")), Outcome::Retry);
         for code in [
@@ -1260,7 +1315,7 @@ mod tests {
             "x",
         ] {
             let e = tool(json!({"error": {"code": code, "params": {}}}), true);
-            assert_eq!(classify(Ok((true, &e))), Outcome::Lost, "{code}");
+            assert_eq!(classify(Ok((true, &e))), Outcome::Lost(None), "{code}");
         }
         for bad in [
             "not json".to_string(),
@@ -1269,7 +1324,7 @@ mod tests {
             tool(json!({"lease_id": ""}), false),
             tool(json!({"lease_id": "x".repeat(MAX_ID_BYTES + 1)}), false),
         ] {
-            assert_eq!(classify(Ok((true, &bad))), Outcome::Lost, "{bad}");
+            assert_eq!(classify(Ok((true, &bad))), Outcome::Lost(None), "{bad}");
         }
     }
 

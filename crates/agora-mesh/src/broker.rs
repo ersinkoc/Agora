@@ -2951,6 +2951,54 @@ impl Mesh {
         }
     }
 
+    /// F517954: tells `agent` that its lease on `paths` ended though it did not release it, in the shape of the board's notices:
+    /// `{"board": "lease_ended", "paths": [...], "holder": ...}` (`holder` only when known). A `presence` notice, so never counted
+    /// unread and never a wake. Nothing when the agent is not here.
+    pub fn lease_ended(
+        &mut self,
+        agent: &AgentId,
+        paths: &[String],
+        holder: Option<&AgentId>,
+        now_ms: u64,
+    ) {
+        let Some(info) = self.agents.get(agent) else {
+            return;
+        };
+        if !self.message_ids_open() {
+            return;
+        }
+        let provenance = Provenance {
+            from: info.id.clone(),
+            kind: info.kind.clone(),
+            node: info.node.clone(),
+            project: info.project.clone(),
+            name: String::new(),
+        };
+        let mut body = serde_json::json!({"board": "lease_ended", "paths": paths});
+        if let Some(h) = holder {
+            body["holder"] = h.as_str().into();
+        }
+        let m = Message {
+            id: self.id("m"),
+            provenance,
+            to: agent.as_str().to_string(),
+            body: body.to_string(),
+            refs: Vec::new(),
+            at_ms: now_ms,
+            reply_to: None,
+            kind: "presence",
+            task_acceptance: None,
+            remote: None,
+            post_id: None,
+            broadcast: None,
+        };
+        let inbox = self.inboxes.entry(agent.clone()).or_default();
+        inbox.push_back(m);
+        while inbox.len() > self.limits.inbox_capacity {
+            inbox.pop_front();
+        }
+    }
+
     /// ADR-0147: the mark kept with `agent`'s run, put back (a node restart that took the run up again); never lowers it.
     pub fn restore_read_mark(&mut self, agent: &AgentId, n: u64) {
         self.mark_read_upto(agent, n);
