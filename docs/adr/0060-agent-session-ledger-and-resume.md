@@ -168,3 +168,38 @@ ended agent is that, not a second button.
 
 A person's stop ends the agent and, by default on Linux, what is left in the agent's own scope after two seconds (helpers that left its process
 group), as ADR-0079's note says. What the ledger records for the stop, and what resume and restart do, are unchanged.
+
+## Amendment D (Proposed, 2026-12-22, t-13332): an agent whose last state could not be written is not brought back by itself
+
+Proposed by gmktec-ubuntu/agent-69 for the project leader. Nothing of it is built; it waits for the maintainer's decision.
+
+**What happens today.** Shown on 2026-12-22 on a small file system of its own (build of `c2ccd1305`, one run): 14 agents ran, a person
+stopped 11 of them while the node's disk was full, the node was killed, and there was room again. The ledger on disk still had all 14
+running, so a start with `--resume auto` brought all 14 back, the 11 stopped ones among them. This breaks the rule of Amendment C that a
+stop is a no to anything that is not a person's command. A failed ledger write that is tried again by itself (t-13332, no decision
+changed) ends this once there is room before the node dies. It does not help a node killed while its disk is still full.
+
+**Proposal.** One sentence is added to decision 4:
+
+> An agent whose last state the node could not write is not brought back by itself, not by `resume = auto` or `--resume auto` and not for
+> mail; it is offered with its Resume button, and the node's log says why.
+
+1. **The node says that its ledger is late with something that should need no room.** Beside the ledger it keeps a small file made while
+   there is room. When a ledger write fails it renames that file (`ledger-kept` to `ledger-late`), and renames it back once the ledger
+   is written.
+2. **Only `ledger-late` means something.** When neither file is there, nothing is late: so the first start after an update, when no such
+   file was ever made, does as today.
+3. **The mark is on each agent, not on one start.** A node that starts and finds `ledger-late` marks every agent its ledger has as not
+   ended. The mark is kept in the ledger, or the next start would bring back what this one did not. It goes when a person resumes,
+   starts again or clears the agent.
+4. **Resume for mail obeys the mark** as `auto` does. A person's Resume does not ask about it.
+5. **If the rename fails too**, the node goes on as today and its log says that the ledger is late. The case stays open there.
+
+**What it costs.** After a node died with a full disk, a person who has `auto` on resumes the agents by hand once, also those that really
+ran. In every other case nothing changes.
+
+**Open question.** Does the rename work with no free block and no free inode on ext4 and btrfs? It is not measured: it needs a mounted
+file system of that kind, which needs root. On tmpfs it can be measured without. If it fails on one of them, point 5 applies there.
+
+**Not chosen.** A reserve file that is given up when the disk is full would also save the events waiting in memory, but it takes space on
+every machine, and another program can take the room it gives up first.
