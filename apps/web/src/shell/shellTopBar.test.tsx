@@ -8,6 +8,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { demoData } from '../demoData';
 import { setLanguage, t } from '../i18n';
 
 
@@ -57,7 +58,8 @@ describe('the shell\'s top bar (t-3974)', () => {
   it('keeps quiet icons after the centred search, and Preview, Layout, Tools and the theme in More (t-4268, Amendment D move 3)', async () => {
     window.location.hash = '#/';
     await act(async () => { root.render(<App />); });
-    await wait(0);
+    // More only offers Preview once the demo's lazy import has supplied its state.
+    await act(async () => { await vi.waitFor(() => expect(demoData()?.demoPreviewState).toBeDefined()); });
     expect(place()).toBe('home');
     expect(top().querySelector('.shell-top__search')?.textContent).toContain(t('ide-command'));
     // Before move 3: Tools ▾ and the theme button sat here, at widths where they fit.
