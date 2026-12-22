@@ -2,7 +2,7 @@
 // pane bar above it (Workspace.tsx) carries the plugin's name and the "plugin" marker; the frame draws only inside the pane body, and
 // nothing it does can reach outside that box. The bridge answers only this frame, only the capabilities the person granted, and only
 // from the plugin view (projection.ts): never the built-in panels' context, state or actions.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { directionOf, getLanguage, t } from '../i18n';
 import { Button } from '../components/kit';
 import { mergeLines, type ChatLine } from '../net/chat';
@@ -105,7 +105,9 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
     pluginPresentation.forgetOutput(m.id);
     return stopFrameLinks(plugin, pane);
   }, [stopped, m.id, pane, plugin]);
-  useEffect(() => {
+  // The loader sends boot once. Register its window during commit, before the browser
+  // can deliver that message while passive effects are still pending.
+  useLayoutEffect(() => {
     const win = frame.current?.contentWindow;
     if (!win) return;
     const filter = frameFilter(undefined, (why) => { alive = false; setStopped(why === 'rate' ? 'messages' : 'unreadable'); });

@@ -5,7 +5,7 @@
 // in for a built-in panel. Safe mode and the frame's page policy are checked here too.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
@@ -58,6 +58,23 @@ function draw(start: WorkspaceState, panels: PanelRegistry) {
 }
 
 describe('a plugin panel in the window', () => {
+  it('hears the frame’s single boot before passive effects run', async () => {
+    const p = await loaded('Meter');
+    const view = viewOf({ pane: 'p1', kind: 'global', fleet, boards: [], now: 0 });
+    const post = vi.fn();
+    function EarlyBoot() {
+      // Child layout effects have run. Deliver the loader's one message before the passive effects.
+      useLayoutEffect(() => {
+        const source = host.querySelector('iframe')!.contentWindow!;
+        source.postMessage = post;
+        window.dispatchEvent(new MessageEvent('message', { source, data: { agora: 1, type: 'boot' } }));
+      }, []);
+      return <PluginFrame plugin={p.plugin} panel={p.plugin.manifest.panels[0]!} granted={p.granted} view={view} dev />;
+    }
+    act(() => root.render(<EarlyBoot />));
+    expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'load' }), '*');
+  });
+
   it('is named by the plugin\'s own name as text, never as one of the window\'s words, with the marker beside it', async () => {
     // A plugin named like a Fluent key of the window ("Needs you") is shown as exactly that text.
     const reg = withPlugins(BUILTIN_REGISTRY, [await loaded('attention-title')]);
