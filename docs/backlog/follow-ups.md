@@ -60,6 +60,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   variables its manifest sets (t-12713); one that a WrongStack outside Agora started stays 300 s. So nothing stays for good.
   `end_own_scope` stays false: true would end helpers another agent uses two seconds after the stop. Not measured on Windows and macOS.
 
+- **Check terminal scrolling on an iPhone and an Android phone** (t-12031). In WrongStack, drag down for earlier messages and up
+  for newer ones. Check that a tap or sideways drag does not scroll and that a long press still selects text. The desktop browser
+  tests simulate touch events and cannot check native selection on a phone.
+- **A quiet terminal can reopen blank after a node crash** (t-13213, ADR-0079 decision 4). After a forced stop following 1.2 MiB
+  of output, none of 20 Mac runs showed the earlier rows within 15 seconds. The holder starts reading after the old node exits.
+  It cannot replay output the old node already read. A clean stop hands over the screen. A full-screen program can redraw on
+  resize, and new output still arrives. Do not send a key to force a redraw. A past frame in a live pane could mislead someone
+  about the current prompt. Revisit a labelled read-only view or a waiting message only with reliable crash and run identity.
 - **On Windows a program that sets only focus reporting loses its focus events after an unclean take-up** (a known limit, harmless;
   t-12031, t-12310 fixed Linux and macOS). ConPTY's capture (t-12320, WHITE): it sends its own `?1004h` first, passes a program's
   `?1004h` on, never its `?1004l`, and drops our focus reports while the program has 1004 off. If it is ever reported as a real

@@ -171,6 +171,23 @@ try {
   const notch = await mouse.measure(async () => { await page.mouse.move(pointer.x, pointer.y); await sleep(300); await page.mouse.wheel(0, -100); });
   assert.equal(notch.bytes, `\x1b[<64;${cell}`, 'W2 a wheel notch is one report');
   console.log('ok   W2 a wheel notch is one report');
+  // The desktop engines do not all construct TouchEvents. Deliver the same touch list to the mounted terminal.
+  const drag = await mouse.measure(() => page.evaluate(({ x, y, ch }) => {
+    const target = document.elementFromPoint(x, y);
+    const send = (type, dx, dy) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const point = { target, clientX: x + dx, clientY: y + dy, screenX: x + dx, screenY: y + dy };
+      Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : [point] });
+      target.dispatchEvent(event);
+    };
+    send('touchstart', 0, 0);
+    send('touchmove', 4 * ch, 2 * ch);
+    send('touchend', 0, 0);
+    send('touchstart', 0, 0);
+    send('touchmove', 0, 2.1 * ch);
+    send('touchend', 0, 0);
+  }, { ...pointer, ch: g.ch }));
+  assert.equal(drag.bytes, '\x1b[<64;11;9M'.repeat(2), 'W2 only the downward drag reports two steps towards older text');
   await mouse.quit();
 
   // W3: the alternate screen without mouse reporting.

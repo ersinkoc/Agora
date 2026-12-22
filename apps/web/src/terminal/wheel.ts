@@ -139,21 +139,34 @@ export class Wheel {
   }
 }
 
-// A finger dragging over the terminal (a phone or a tablet) moves the history one line for each row height the finger covers, the
-// content following the finger. On the alternate screen the same drag is arrow keys; with mouse reporting on, taps are the program's
-// and a drag does nothing.
+// A vertical drag follows the finger. Only mouse reports share a frame budget across gestures.
 export class TouchScroll {
   private last: number | undefined;
+  private startX = 0;
+  private startY = 0;
+  private mouse?: boolean;
   private carry = 0;
+  private sent = 0;
 
-  start(y: number): void { this.last = y; this.carry = 0; }
+  start(y: number, x = 0, mouse?: boolean): void {
+    this.startX = x;
+    this.startY = this.last = y;
+    this.carry = 0;
+    this.mouse = mouse;
+  }
   end(): void { this.last = undefined; }
+  nextFrame(): void { this.sent = 0; }
 
-  move(y: number, s: WheelState): WheelAction {
+  move(y: number, s: WheelState, x = 0): WheelAction {
     if (this.last === undefined) return { kind: 'ignore' };
     const delta = this.last - y;
     this.last = y;
-    if (s.mouse) {
+    const previous = this.mouse;
+    if (previous !== s.mouse) this.carry = 0;
+    // Do not turn a drag begun in local history into input when the program takes the mouse.
+    if (previous === false && s.mouse) return { kind: 'ignore' };
+    this.mouse = s.mouse;
+    if (s.mouse && Math.abs(x - this.startX) >= Math.abs(y - this.startY)) {
       this.carry = 0;
       return { kind: 'ignore' };
     }
@@ -162,6 +175,12 @@ export class TouchScroll {
     const whole = Math.trunc(this.carry / rowHeight);
     if (whole === 0) return { kind: 'ignore' };
     this.carry -= whole * rowHeight;
+    if (s.mouse) {
+      const count = Math.min(Math.abs(whole), s.rows - this.sent);
+      if (count <= 0) return { kind: 'ignore' };
+      this.sent += count;
+      return { kind: 'reports', count, up: whole < 0 };
+    }
     if (s.altScreen) return { kind: 'arrows', count: Math.min(Math.abs(whole), s.rows), up: whole < 0 };
     return { kind: 'scroll', lines: whole };
   }

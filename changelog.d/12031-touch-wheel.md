@@ -1,0 +1,1 @@
+- On a phone, drag up or down to scroll a terminal program that tracks the mouse (t-12031).

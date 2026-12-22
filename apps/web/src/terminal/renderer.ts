@@ -131,6 +131,7 @@ export class XtermRenderer implements TerminalRenderer {
   private searchAddon = new SearchAddon();
   private wheel = new Wheel();
   private touch = new TouchScroll();
+  private touchFrame?: number;
   private keys = new KeyboardProtocols();
   // Ends the listeners put on the element this renderer was mounted in: the element outlives it (a new source mounts a new renderer
   // there), and an old wheel listener would take every event before the new terminal saw it.
@@ -385,13 +386,13 @@ export class XtermRenderer implements TerminalRenderer {
 
   // The program gets `count` wheel reports at the pointer: xterm.js sends one report for each wheel event of one line, in the encoding
   // the program asked for (SGR, SGR pixels, urxvt through mouse.ts, or the classic one), so it is handed that many, made from `from`.
-  private reportWheel(count: number, up: boolean, from: WheelEvent) {
+  private reportWheel(count: number, up: boolean, from: WheelEvent | Touch) {
     const target = from.target ?? this.term.element;
     if (!target) return;
     for (let i = 0; i < count; i++) {
       const step = new WheelEvent('wheel', {
         deltaY: up ? -1 : 1, deltaMode: WheelEvent.DOM_DELTA_LINE, clientX: from.clientX, clientY: from.clientY,
-        screenX: from.screenX, screenY: from.screenY, altKey: from.altKey, metaKey: from.metaKey, bubbles: true, cancelable: true,
+        screenX: from.screenX, screenY: from.screenY, altKey: 'altKey' in from && from.altKey, metaKey: 'metaKey' in from && from.metaKey, bubbles: true, cancelable: true,
       });
       this.ownWheel.add(step);
       target.dispatchEvent(step);
@@ -536,11 +537,24 @@ export class XtermRenderer implements TerminalRenderer {
       const bounds = el.getBoundingClientRect();
       this.menuCb(bounds.left, bounds.top, this.term.hasSelection(), this.term.textarea);
     }, { capture: true, signal });
-    // A finger drags the history (the terminal's own handling does not on a touch screen).
-    el.addEventListener('touchstart', (e) => { if (e.touches.length === 1) this.touch.start(e.touches[0]?.clientY ?? 0); else this.touch.end(); }, { passive: true, signal });
+    el.addEventListener('touchstart', (e) => {
+      const point = e.touches[0];
+      if (point && e.touches.length === 1) this.touch.start(point.clientY, point.clientX, this.term.modes.mouseTrackingMode !== 'none');
+      else this.touch.end();
+    }, { passive: true, signal });
     el.addEventListener('touchmove', (e) => {
-      if (e.touches.length !== 1) return;
-      this.apply(this.touch.move(e.touches[0]?.clientY ?? 0, this.wheelState()));
+      const point = e.touches[0];
+      if (!point || e.touches.length !== 1) return;
+      const action = this.touch.move(point.clientY, this.wheelState(), point.clientX);
+      if (action.kind === 'reports') {
+        if (this.touchFrame === undefined) {
+          this.touchFrame = requestAnimationFrame(() => {
+            this.touchFrame = undefined;
+            this.touch.nextFrame();
+          });
+        }
+        this.reportWheel(action.count, action.up, point);
+      } else this.apply(action);
       if (e.cancelable) e.preventDefault();
     }, { passive: false, signal });
     el.addEventListener('touchend', () => this.touch.end(), { passive: true, signal });
@@ -694,6 +708,7 @@ export class XtermRenderer implements TerminalRenderer {
   }
 
   dispose(): void {
+    if (this.touchFrame !== undefined) cancelAnimationFrame(this.touchFrame);
     this.pasteGate.dispose();
     window.removeEventListener('agora-theme', this.repaint);
     this.listeners.abort();

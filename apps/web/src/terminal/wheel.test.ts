@@ -188,14 +188,40 @@ describe('a finger dragging over the terminal', () => {
     expect(t.move(258, state())).toEqual({ kind: 'ignore' }); // 4 px more, plus 4 left over: not a line yet
     expect(t.move(300, state())).toEqual({ kind: 'scroll', lines: -2 }); // finger down: older lines
   });
-  it('sends arrows on the alternate screen, and nothing while the program has the mouse', () => {
+  it('sends arrows on the alternate screen and drops the step when mouse mode changes', () => {
     const t = new TouchScroll();
     t.start(300);
     expect(t.move(246, state({ altScreen: true }))).toEqual({ kind: 'arrows', count: 3, up: false });
     expect(t.move(300, state({ altScreen: true }))).toEqual({ kind: 'arrows', count: 3, up: true });
     expect(t.move(100, state({ mouse: true }))).toEqual({ kind: 'ignore' });
   });
-  it('discards movement while the program has the mouse', () => {
+  it('keeps a local drag local when the program takes the mouse, even before the first move', () => {
+    const t = new TouchScroll();
+    t.start(100, 30, false);
+    expect(t.move(145, state({ mouse: true }), 30)).toEqual({ kind: 'ignore' });
+    expect(t.move(190, state({ mouse: true }), 30)).toEqual({ kind: 'ignore' });
+  });
+  it('reports vertical drags at most one screen per frame, even across touches', () => {
+    const t = new TouchScroll();
+    const mouse = state({ mouse: true, rows: 4 });
+    t.start(100, 30);
+    expect(t.move(137, mouse, 32)).toEqual({ kind: 'reports', count: 2, up: true });
+    expect(t.move(250, mouse, 33)).toEqual({ kind: 'reports', count: 2, up: true });
+    t.end();
+    t.start(250, 30);
+    expect(t.move(200, mouse, 30)).toEqual({ kind: 'ignore' });
+    t.nextFrame();
+    expect(t.move(182, mouse, 30)).toEqual({ kind: 'reports', count: 1, up: false });
+  });
+  it('ignores taps and mostly sideways drags with mouse tracking', () => {
+    const t = new TouchScroll();
+    const mouse = state({ mouse: true, altScreen: true });
+    t.start(100, 20);
+    expect(t.move(100, mouse, 20)).toEqual({ kind: 'ignore' });
+    expect(t.move(125, mouse, 90)).toEqual({ kind: 'ignore' });
+    expect(t.move(145, mouse, 91)).toEqual({ kind: 'ignore' });
+  });
+  it('discards movement when the program releases the mouse', () => {
     const t = new TouchScroll();
     const alt = state({ altScreen: true });
     t.start(100);
