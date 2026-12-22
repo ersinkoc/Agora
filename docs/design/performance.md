@@ -159,6 +159,35 @@ marker appeared in headless Chromium, 903 samples before and 914 after gave p50 
 p99 75.2 → 71.6 ms and maximum 115.5 → 95.5 ms. This route includes the loopback hub, fake agent and browser
 rendering. The 16 ms direct-path budget needs its own measurement.
 
+#### Waiting for a Mesh connection on Windows (t-13314)
+
+On WHITE at `ccdb9f8dc`, 40 idle agents made about 398 accept attempts per second. In two instrumented
+release runs the per-agent listener loops used 22.86% and 22.15% of node cycles, including 18.97% and 18.36%
+in the timed wait and wake. These are inclusive thread cycle deltas divided by process cycles over the
+last 120 seconds of each 150-second sample. Selected scopes covered about 82% of node cycles.
+
+The Windows listener now waits for either a named pipe connection or a manual-reset stop event. With no
+connections it has a five-second fallback. With connections open it still checks for finished workers every
+100 ms. A timeout keeps the pending connection in place. Stopping wakes the listener before joining it.
+Linux and macOS still use the polling loop.
+
+In four separate release runs without those counters, 40 idle fake agents on WHITE settled for 20 seconds
+before each 120-second sample. Node CPU as a percentage of one core, in run order, was **3.426 before, 2.554 after, 2.631 after, 3.349 before**.
+That saves about 0.795 percentage points on average. The node remains over the 1% target.
+
+A separate **debug** fixture used 40 local Mesh endpoints. The first connection, initialization, message and
+reply after one idle minute took 38.305 → 4.031 ms (one observation per build). Both builds delivered all
+400 messages. The table shows milliseconds. Stopping followed a 10 ms pause after each registration.
+
+| Operation | Count | p50 before → after | p95 before → after | p99 before → after |
+| --- | ---: | ---: | ---: | ---: |
+| New connection through reply | 100 | 83.213 → 0.910 | 96.992 → 1.518 | 100.657 → 2.996 |
+| Message on an open connection | 300 | 0.200 → 0.202 | 0.321 → 0.366 | 0.407 → 0.596 |
+
+The open-connection tail rose in this sample. Stop time fell from 90.880 to 0.559 ms at p50, 92.052 to
+1.012 ms at p95 and 97.418 to 1.958 ms at maximum. Process handle counts before and after 200 start/stop
+cycles were 123 → 123 in the original build and 119 → 119 with the change.
+
 ### History replay (ADR-0100 step 2, 2026-11-22)
 
 `cargo run --release -p agora-bench -- history` (Linux, development machine, 30 runs). The lock figures are the capture that runs under
