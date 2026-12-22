@@ -9,6 +9,8 @@ use std::process::ExitCode;
 
 use agora_i18n::key;
 use agora_node::hub_record::{self, Taken};
+use agora_protocol::hub_record::is_newer;
+use agora_protocol::{Error, ErrorCode};
 
 use crate::{home, Opts, Say};
 
@@ -70,14 +72,25 @@ pub fn node_follow(say: &Say, o: &Opts) -> ExitCode {
         &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
     );
     let kept = hub_record::read(&data);
-    let taken = hub_record::check_follow(
-        &r,
-        kept.as_ref(),
-        &pinned,
-        &devices,
-        agora_node::grants::now_ms(),
-    );
-    let new_ca = match taken {
+    let check = |kept: Option<&agora_protocol::v1::HubRecord>| {
+        let taken =
+            hub_record::check_follow(&r, kept, &pinned, &devices, agora_node::grants::now_ms());
+        // An older takeover's record names a CA this machine no longer pins, which the check reads as another Agora's: the person is
+        // told what it is, a record older than the one kept.
+        match (taken, kept) {
+            (Err(e), Some(k))
+                if e.code == ErrorCode::HubRecordOtherGroup
+                    && k.group_id == r.group_id
+                    && is_newer(k, &r) =>
+            {
+                Err(Error::new(ErrorCode::HubRecordStale)
+                    .with("epoch", k.epoch.to_string().as_str())
+                    .with("serial", k.serial.to_string().as_str()))
+            }
+            (taken, _) => taken,
+        }
+    };
+    let new_ca = match check(kept.as_ref()) {
         Err(e) => {
             say.remote_error(&e.to_info());
             return ExitCode::from(1);
@@ -146,6 +159,16 @@ pub fn node_follow(say: &Say, o: &Opts) -> ExitCode {
         );
         return ExitCode::from(2);
     }
+    // Checked again on what is kept now: while the person read the question, this machine's node may have taken a newer record from its
+    // hub, which is never replaced by an older one (t-12881).
+    let new_ca = match check(hub_record::read(&data).as_ref()) {
+        Err(e) => {
+            say.remote_error(&e.to_info());
+            return ExitCode::from(1);
+        }
+        Ok(Taken::Same) => new_ca,
+        Ok(Taken::New { new_ca, .. }) => new_ca,
+    };
     // The order an offered record follows: kept first (durable), then the CA pinned, under the link folder's guard.
     if hub_record::keep(&data, &r).is_err() {
         say.err(key!("cli-follow-failed"), &[]);

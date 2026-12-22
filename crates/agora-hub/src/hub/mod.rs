@@ -180,6 +180,15 @@ pub struct Subscription {
     pub live: Receiver<Delivered>,
 }
 
+/// The record a hub stepped down for, and when this process saw it.
+type SteppedDown = (agora_protocol::v1::HubRecord, std::time::Instant);
+/// [`SteppedDown`] as the hub caches it: the outer `None` until its settings were read.
+type Superseded = Option<Option<SteppedDown>>;
+
+/// Test only: what [`Hub::at_between`] runs.
+#[cfg(test)]
+type Between = Box<dyn FnOnce() + Send>;
+
 struct Inner {
     /// Test only: how many times the grant sweep said a team's end was not stored (t-3669).
     #[cfg(test)]
@@ -334,7 +343,10 @@ pub struct Hub {
     refused_notice: Mutex<std::collections::HashMap<String, (u64, bool)>>,
     /// ADR-0086 step 3: the record this hub stepped down for (read from its settings once: the outer `None` until then), and when this
     /// process saw it.
-    superseded: Mutex<Option<Option<(agora_protocol::v1::HubRecord, std::time::Instant)>>>,
+    superseded: Mutex<Superseded>,
+    /// Test only: run once between a hub record's check and its write (a step down, a publish), to show what a second one does there.
+    #[cfg(test)]
+    between: Mutex<Option<Between>>,
     /// ADR-0086 step 3: where a hub that steps down keeps its database as `superseded-<epoch>.db` (its folder; set by the program
     /// that runs it). Unset: nothing is written there.
     hub_dir: std::sync::OnceLock<std::path::PathBuf>,
@@ -750,6 +762,8 @@ impl Hub {
             reach_cache: tokio::sync::Mutex::new(None),
             refused_notice: Mutex::new(std::collections::HashMap::new()),
             superseded: Mutex::new(None),
+            #[cfg(test)]
+            between: Mutex::new(None),
             hub_dir: std::sync::OnceLock::new(),
             lease: crate::lease_watch::LeaseGate::default(),
             record_gate: crate::hub_record::RecordGate::default(),
@@ -1374,18 +1388,24 @@ impl Hub {
 
     /// [`Hub::superseded`] and when this process saw it.
     pub fn superseded_since(&self) -> Option<(agora_protocol::v1::HubRecord, std::time::Instant)> {
-        use prost::Message;
         let mut g = self.superseded.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(cached) = g.as_ref() {
-            return cached.clone();
+        self.superseded_in(&mut g).ok()?
+    }
+
+    /// [`Hub::superseded_since`] under its own lock, which the caller holds.
+    fn superseded_in(&self, held: &mut Superseded) -> Result<Option<SteppedDown>, StoreError> {
+        use prost::Message;
+        if let Some(cached) = held.as_ref() {
+            return Ok(cached.clone());
         }
         // Cache a value only after reading the store successfully, so a transient failure can be retried.
-        let raw = self.store.setting(crate::hub_record::SUPERSEDED_KEY).ok()?;
-        let current = raw
+        let current = self
+            .store
+            .setting(crate::hub_record::SUPERSEDED_KEY)?
             .and_then(|b| agora_protocol::v1::HubRecord::decode(b.as_slice()).ok())
             .map(|r| (r, std::time::Instant::now()));
-        *g = Some(current.clone());
-        current
+        *held = Some(current.clone());
+        Ok(current)
     }
 
     /// ADR-0086 steps 2 and 3: the public key of one of the hub owner's own devices (the person `owner`), when `device_id` is one and is
@@ -1400,6 +1420,24 @@ impl Hub {
             .into_iter()
             .find(|d| d.device_id == device_id && d.revoked_ms == 0)
             .map(|d| d.public_key)
+    }
+
+    /// Test only: `f` runs once, between the next hub record's check and its write.
+    #[cfg(test)]
+    pub(crate) fn set_between(&self, f: Between) {
+        *self.between.lock().unwrap_or_else(|p| p.into_inner()) = Some(f);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at_between(&self) {
+        let f = self
+            .between
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        if let Some(f) = f {
+            f();
+        }
     }
 
     /// ADR-0086 step 3: a machine (`peer`) showed a takeover's record. When it holds ([`crate::hub_record::check_proof`]) this hub
@@ -1423,11 +1461,21 @@ impl Hub {
         let group = self.group_id().map_err(internal)?;
         let key = self.owner_device_key(&r.signer_device_id);
         crate::hub_record::check_proof(r, &group, self.hub_epoch(), key.as_deref())?;
-        self.store
-            .set_setting(crate::hub_record::SUPERSEDED_KEY, &r.encode_to_vec())
-            .map_err(internal)?;
-        *self.superseded.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some(Some((r.clone(), std::time::Instant::now())));
+        {
+            // Looked at again and written under one lock: of two step downs at once (two machines, each with another takeover's record)
+            // the higher epoch stays, whichever comes first (t-12881). The hub's own lock is never taken in here.
+            let mut held = self.superseded.lock().unwrap_or_else(|p| p.into_inner());
+            let down = self.superseded_in(&mut held).map_err(internal)?;
+            if down.is_some_and(|(s, _)| s.epoch >= r.epoch) {
+                return Ok(false);
+            }
+            #[cfg(test)]
+            self.at_between();
+            self.store
+                .set_setting(crate::hub_record::SUPERSEDED_KEY, &r.encode_to_vec())
+                .map_err(internal)?;
+            *held = Some(Some((r.clone(), std::time::Instant::now())));
+        }
         // K14: the open minutes of terminal input go into the trail before it is kept (the copy below never misses them).
         self.flush_audit_rollup(now_ms, true);
         let _ = crate::audit::Audit::new(&self.store).record(
@@ -1565,6 +1613,37 @@ impl Hub {
             }),
             now_ms,
         )
+    }
+
+    /// ADR-0086 step 2: `record` published when `check`, given the record in force, says it is new; `check`'s answer. Under the hub's
+    /// lock from the check to the write, so of two records signed for the same serial only one is ever taken (t-12881). `check` never
+    /// asks this hub anything.
+    pub(crate) fn publish_checked(
+        &self,
+        record: &agora_protocol::v1::HubRecord,
+        now_ms: u64,
+        check: impl FnOnce(
+            Option<&agora_protocol::v1::HubRecord>,
+        ) -> Result<crate::hub_record::Publish, agora_protocol::Error>,
+    ) -> Result<crate::hub_record::Publish, agora_protocol::Error> {
+        let mut g = self.lock();
+        let decided = check(g.view.hub_record.as_ref())?;
+        if matches!(decided, crate::hub_record::Publish::New) {
+            #[cfg(test)]
+            self.at_between();
+            self.emit(
+                &mut g,
+                Body::HubRecordPublished(agora_protocol::v1::HubRecordPublished {
+                    record: Some(record.clone()),
+                }),
+                now_ms,
+            )
+            .map_err(|_| {
+                agora_protocol::Error::new(agora_protocol::ErrorCode::Internal)
+                    .with("incident_id", "hub-record")
+            })?;
+        }
+        Ok(decided)
     }
 
     /// ADR-0086 Amendment B (t-947): the standby grant this hub would take next for `node_id`, for the owner's device to sign: refused

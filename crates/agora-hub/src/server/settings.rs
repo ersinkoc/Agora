@@ -562,22 +562,19 @@ fn hub_record_publish(
     let group = hub.group_id().map_err(internal)?;
     // The signer: one of the owner's own devices, not revoked (the same set a step down is proven with, ADR-0086 step 3).
     let key = hub.owner_device_key(&record.signer_device_id);
-    let current = hub.hub_record();
     let takeover = takeover_facts(hub, record, now_ms());
-    match crate::hub_record::check_publish_with_takeover(
-        record,
-        &group,
-        &facts,
-        current.as_ref(),
-        key.as_deref(),
-        &takeover,
-    )? {
-        crate::hub_record::Publish::Same => {}
-        crate::hub_record::Publish::New => {
-            hub.publish_hub_record(record.clone(), now_ms())
-                .map_err(internal)?;
-            offer_hub_record(hub, None);
-        }
+    let decided = hub.publish_checked(record, now_ms(), |current| {
+        crate::hub_record::check_publish_with_takeover(
+            record,
+            &group,
+            &facts,
+            current,
+            key.as_deref(),
+            &takeover,
+        )
+    })?;
+    if matches!(decided, crate::hub_record::Publish::New) {
+        offer_hub_record(hub, None);
     }
     Ok(command_ok::Result::Empty(v1::Empty {}))
 }

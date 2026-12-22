@@ -91,7 +91,8 @@ this section's refusals it refuses:
   `older_epoch`, `other_group`) stays refused (`standby/fenced`) even when it said `down` since, and a `state` that is there but not a
   state refuses too;
 - a hub record kept by this machine's node with a newer epoch than the copy's, and, failing closed, a kept record that is there but
-  cannot be read, or a node folder that cannot be looked in;
+  cannot be read, or a node folder that cannot be looked in; looked at again once the person confirmed, since the node may take that
+  record while the question stands;
 - `--replace` (a standby machine has no hub of its own: a folder in use takes `--from EXPORT --replace`);
 - unattended (`--yes`): a lag that cannot be told, any position behind beyond `--max-behind-positions`, and an old hub that answers or
   cannot be asked.

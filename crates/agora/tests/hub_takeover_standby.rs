@@ -1476,3 +1476,61 @@ fn a_standby_stops_while_reconnecting_to_a_silent_hub() {
     drop(silent);
     assert!(ok && !rig.m.standby_running(), "{out}");
 }
+
+/// While the person reads the takeover's question, this machine's node takes the record of another machine's takeover: the right name
+/// then takes nothing over (two hubs of one epoch, two CAs), and the machine is as it was.
+#[test]
+fn a_takeover_made_elsewhere_while_the_question_stands_stops_this_one() {
+    use agora_platform::{spawn, PtyConfig};
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let rig = AutoRig::new("elsewhere-meanwhile");
+    let base = agora(&rig.laptop, &[]);
+    let mut cfg = PtyConfig::new(vec![
+        AGORA.into(),
+        "hub".into(),
+        "takeover".into(),
+        "--from-standby".into(),
+        "--listen".into(),
+        "192.0.2.10:7443".into(),
+        "--name".into(),
+        "laptop.example".into(),
+    ]);
+    // What a command on this machine runs with (`Machine::agora`): no login service, scratch folders.
+    let mut with = base;
+    with.env("HOME", rig.root.join("fake-home"))
+        .env("XDG_CONFIG_HOME", rig.root.join("fake-config"));
+    for (k, v) in with.get_envs() {
+        if let Some(v) = v {
+            cfg.env.push((
+                k.to_string_lossy().into_owned(),
+                v.to_string_lossy().into_owned(),
+            ));
+        }
+    }
+    let mut p = spawn(&cfg).expect("spawn takeover");
+    let mut seen = String::new();
+    let end = Instant::now() + Duration::from_secs(40);
+    while !seen.contains("type the previous machine\u{2019}s name") {
+        assert!(Instant::now() < end, "never asked; got: {seen:?}");
+        if let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(100)) {
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    }
+    // Another machine took over meanwhile: the node keeps that record (its signature was the node's to check).
+    let mut other = rig.record.clone();
+    other.epoch = 2;
+    other.hub_name = "mac".into();
+    agora_node::hub_record::keep(&rig.laptop.join("data"), &other).unwrap();
+    std::thread::sleep(Duration::from_millis(900));
+    p.write_input(b"blackview\r").unwrap();
+    let status = p.wait().unwrap();
+    while let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(300)) {
+        seen.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    let hub_db = rig.laptop.join("hub").join("hub.db");
+    assert!(!hub_db.exists(), "a second hub of epoch 2 was made: {seen}");
+    assert!(!status.success(), "{seen}");
+    rig.m.as_it_was(&seen);
+}

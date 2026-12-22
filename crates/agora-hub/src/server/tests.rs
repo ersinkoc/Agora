@@ -2869,6 +2869,48 @@ mod hub_record_tests {
         d.record.unwrap()
     }
 
+    /// Two of the owner's windows publish the next record at once, each signed for the same serial with other addresses: one is taken, the
+    /// other refused as a conflict, and the record in force is the one taken. Both taken would leave machines on the one offered first
+    /// (they refuse another record of the same serial) and the hub on the other.
+    #[test]
+    fn two_publishes_of_the_same_serial_at_once_take_only_one() {
+        let hub = Arc::new(hub());
+        let mine = Key::new();
+        crate::devices::Devices::new(hub.store())
+            .register("owner", &mine.register("browser-1", "Laptop", 1), 1)
+            .unwrap();
+        let publish = |hub: &Hub, r: v1::HubRecord| {
+            answer(
+                hub,
+                &owner(),
+                command_request::Command::HubRecordPublish(v1::HubRecordPublish {
+                    record: Some(r),
+                }),
+            )
+            .map(|_| ())
+            .map_err(|e| e.code)
+        };
+        let one = signed(&mine, "browser-1", draft(&hub));
+        let mut two = one.clone();
+        two.addresses.truncate(1);
+        let two = signed(&mine, "browser-1", two);
+        let (done, finished) = std::sync::mpsc::channel();
+        let (other, theirs) = (Arc::clone(&hub), two.clone());
+        hub.set_between(Box::new(move || {
+            std::thread::spawn(move || {
+                let _ = done.send(publish(&other, theirs));
+            });
+            std::thread::sleep(Duration::from_millis(500));
+        }));
+        let first = publish(&hub, one.clone());
+        let second = finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            [first, second],
+            [Ok(()), Err("hub.record_conflict".to_string())]
+        );
+        assert_eq!(hub.hub_record(), Some(one));
+    }
+
     /// ADR-0086 step 2: only the owner's full window drafts and publishes; the record is signed by one of the owner's own devices, not
     /// revoked, and offered to the nodes that keep one; a resend changes nothing; a window never offers one.
     #[tokio::test]
@@ -5424,6 +5466,45 @@ mod takeover_tests {
         assert!(rows
             .iter()
             .any(|r| r.action == "hub.superseded[epoch=2]" && r.node == "n1"));
+    }
+
+    /// Two machines show the records of two takeovers at once: whichever comes to its write first, the hub ends stepped down for the
+    /// higher epoch, in its settings (what a restart reads) and in memory. The second one runs from between the first one's check and
+    /// its write, where it gets a moment to finish; held out until the first is written, it ends after it.
+    #[test]
+    fn two_step_downs_at_once_leave_the_higher_epoch() {
+        use crate::store::EventStore as _;
+        let (hub, mine, _, second) = setup();
+        let mut third = second.clone();
+        third.epoch = 3;
+        let third = signed(&mine, "browser-1", third);
+        let (done, finished) = std::sync::mpsc::channel();
+        let (other, theirs) = (Arc::clone(&hub), third.clone());
+        hub.set_between(Box::new(move || {
+            std::thread::spawn(move || {
+                let _ = done.send(other.step_down(&theirs, "n3", 5));
+            });
+            std::thread::sleep(Duration::from_millis(500));
+        }));
+        assert_eq!(hub.step_down(&second, "n2", 5), Ok(true));
+        assert_eq!(
+            finished.recv_timeout(Duration::from_secs(10)).unwrap(),
+            Ok(true)
+        );
+        assert_eq!(hub.superseded().map(|r| r.epoch), Some(3), "in memory");
+        let stored = hub
+            .store()
+            .setting(crate::hub_record::SUPERSEDED_KEY)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            crate::hub_record::decode(&stored).map(|r| r.epoch),
+            Some(3),
+            "in the settings"
+        );
+        // The lower epoch, shown again: nothing changes.
+        assert_eq!(hub.step_down(&second, "n2", 6), Ok(false));
+        assert_eq!(hub.superseded().map(|r| r.epoch), Some(3));
     }
 
     /// One set signs a hub record, for a publish and for a step down: the hub owner's own devices (the person `owner`), the set the

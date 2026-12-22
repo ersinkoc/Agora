@@ -643,6 +643,11 @@ pub(crate) fn take_over_from(
         );
         return Err(ExitCode::from(1));
     }
+    // Looked at again after the question: another machine may have taken over while the person read it, and this machine's node have
+    // taken that record; going on would make a second hub of the same epoch (t-12881).
+    if matches!(source, Source::Standby(_)) {
+        check_kept(&data, &before).map_err(|r| r.said(say))?;
+    }
     let Some(signature) = device.sign(&agora_protocol::hub_record::signed_message(&record)) else {
         say.err(key!("cli-follow-failed"), &[]);
         return Err(ExitCode::from(1));

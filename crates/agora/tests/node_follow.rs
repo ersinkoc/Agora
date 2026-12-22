@@ -308,3 +308,79 @@ fn a_person_at_the_terminal_confirms_the_new_hub() {
     assert_eq!(pinned(&m), r.ca_cert_pem);
     let _ = std::fs::remove_dir_all(&m.root);
 }
+
+/// While the person reads the question, this machine's node takes a newer record from the hub (epoch 3): the answer then keeps nothing.
+/// A machine follows the highest epoch it has seen, never one below it.
+#[test]
+fn a_newer_record_taken_while_the_question_stands_is_not_replaced() {
+    use agora_platform::{spawn, PtyConfig};
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let m = machine("newer-meanwhile");
+    let data = m.home.join("data");
+    // This machine follows epoch 1 already.
+    let old = |epoch: u64| {
+        let (mut r, _) = takeover(&m, &m.owner, "web-owner");
+        r.epoch = epoch;
+        r.ca_cert_pem = m.old_ca.clone();
+        r.ca_fingerprint = agora_node::hub_record::fingerprints(&m.old_ca)[0].clone();
+        r.signature = m
+            .owner
+            .sign(
+                &SystemRandom::new(),
+                &agora_protocol::hub_record::signed_message(&r),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        r
+    };
+    agora_node::hub_record::keep(&data, &old(1)).unwrap();
+    let newer = old(3);
+    let (_, file) = takeover(&m, &m.owner, "web-owner");
+    let mut cfg = PtyConfig::new(vec![
+        AGORA.into(),
+        "node".into(),
+        "follow".into(),
+        file.display().to_string(),
+    ]);
+    cfg.env
+        .push(("AGORA_HOME".into(), m.home.display().to_string()));
+    cfg.env.push(("AGORA_LANG".into(), "en".into()));
+    let mut p = spawn(&cfg).expect("spawn follow");
+    let mut seen = String::new();
+    let end = Instant::now() + Duration::from_secs(15);
+    while !seen.contains("[y/N]") {
+        assert!(Instant::now() < end, "never asked; got: {seen:?}");
+        if let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(100)) {
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    }
+    // The node's own way of taking the hub's offer.
+    let place = agora_node::hub_record::Place {
+        dir: data.clone(),
+        ca_pem: m.old_ca.clone(),
+        pin: None,
+    };
+    let devices = agora_node::device_trust::DeviceTrust::new(
+        "laptop",
+        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+    );
+    agora_node::hub_record::offer(&place, &devices, &newer, agora_node::grants::now_ms()).unwrap();
+    std::thread::sleep(Duration::from_millis(900));
+    p.write_input(b"y\r").unwrap();
+    let status = p.wait().unwrap();
+    while let Ok(chunk) = p.output().recv_timeout(Duration::from_millis(300)) {
+        seen.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    assert_eq!(agora_node::hub_record::epoch(&data), 3, "{seen}");
+    assert_eq!(pinned(&m), m.old_ca, "{seen}");
+    assert!(!status.success(), "{seen}");
+    assert!(seen.contains("hub.record_stale"), "{seen}");
+    // Handed over again, it is still said for what it is.
+    let (code, out) = follow(&m, &[file.to_str().unwrap()]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("hub.record_stale"), "{out}");
+    let _ = std::fs::remove_dir_all(&m.root);
+}
