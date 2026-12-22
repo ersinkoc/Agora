@@ -55,11 +55,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   variables its manifest sets (t-12713); one that a WrongStack outside Agora started stays 300 s. So nothing stays for good.
   `end_own_scope` stays false: true would end helpers another agent uses two seconds after the stop. Not measured on Windows and macOS.
 
-- **On a narrow phone the top bar's activity is still cut short** (agent-272's read of t-11904, measured in t-12056, 2026-12-21): at
-  320 px a working agent's subtitle reads "● Working · Running a…" (76 px, a clean ellipsis, nothing overlaps); from 341 px to about
-  375 px the machine comes back and both are cut ("● Working lap… · Runni…" at 360 px). Showing it whole needs a move: the machine rule
-  widened to about 375 px, the state pill as a dot only while an activity shows, or a two-line subtitle that makes the bar taller. The
-  leader puts these to the maintainer; none is built.
 - **On Windows a program that sets only focus reporting loses it after an unclean take-up** (t-12031, agent-249's read; Linux and
   macOS fixed by t-12310). A Windows pseudo console turns 1004 on for every program at its start, so there 1004 alone still counts as
   quiet (counted, no Windows terminal would be quiet and a take-up could write over the file it needs). Telling a program's own 1004
