@@ -16,6 +16,7 @@ import { TeamContext } from '../components/ProjectTeam';
 import { FlowContext } from '../flows/flowSource';
 import { fixedFlowSource } from '../flows/flowDemo';
 import { phoneScreen } from './nav';
+import { removeProject, resetProjectList } from '../net/projectList';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
@@ -229,6 +230,32 @@ describe("the phone's Board", () => {
     expect(board.textContent).toContain('Run the API suite against the new schema');
     // A place of the bottom bar: no Back.
     expect(host.querySelector('button[aria-label="Back to the list"]')).toBeNull();
+  });
+
+  // F518664 (t-13484): taken off the list in another window, a project stayed the one the phone opened on.
+  it('does not open on a project the person took off their list, keeps it under Removed, and puts it back', () => {
+    localStorage.clear(); resetProjectList();
+    const show = (boards = demoBoards, project?: string) => act(() => root.render(<PhoneDetails tab="board" {...(project ? { project } : {})} agents={fleet} machines={machines} boards={boards} messages={[]}
+      onOpen={() => undefined} onBack={() => undefined} bottom={<span data-bar />} />));
+    const pick = () => host.querySelector('select[data-phone-board-project]') as HTMLSelectElement;
+    const notice = () => host.querySelector('[data-phone-board-removed]');
+    show();
+    expect(pick().selectedOptions[0]?.textContent).toBe('login-fix');
+    expect(notice()).toBeNull();
+    act(() => removeProject('demo-login'));
+    expect(pick().selectedOptions[0]?.textContent).toBe('api-tests');
+    expect([...pick().querySelectorAll('optgroup[label="Removed"] option')].map((o) => o.textContent)).toEqual(['login-fix']);
+    expect(notice()).toBeNull();
+    show(demoBoards, 'demo-login'); // a link still opens it
+    expect(pick().selectedOptions[0]?.textContent).toBe('login-fix');
+    expect(notice()?.textContent).toContain('You took this project off your list.');
+    act(() => (notice()?.querySelector('button') as HTMLButtonElement).click());
+    expect(notice()).toBeNull();
+    expect(pick().querySelector('optgroup')).toBeNull();
+    act(() => removeProject('demo-login'));
+    show(demoBoards.filter((b) => b.projectId === 'demo-login')); // the only one: shown, and said
+    expect(notice()).not.toBeNull();
+    localStorage.clear(); resetProjectList();
   });
 
   // S7b (t-11055): a project's tabs are the window's row, in its order, each a link to the window's address; nothing is in a menu.

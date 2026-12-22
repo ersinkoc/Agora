@@ -2719,6 +2719,7 @@ phone-back-chat = Back to Team chat
 phone-offline = offline
 phone-no-agents = No agents on this machine.
 phone-needs = Needs you · { $count }
+phone-board-removed = You took this project off your list.
 phone-answer-below = Answer with the buttons at the bottom of the screen.
 phone-ask-fold = Fold this request to one line
 phone-next = Next · { $count }

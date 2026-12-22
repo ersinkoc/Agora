@@ -191,6 +191,8 @@
     {"id": "phone.project.address.changes", "steps": [{"hash": "#/projects/{project}/changes"}], "expect": "[data-phone-board] [data-project-view=\"changes\"][aria-current=\"page\"]"},
     {"id": "phone.project.address.settings", "steps": [{"hash": "#/projects/{project}/settings"}], "expect": "[data-phone-board] [data-project-view=\"settings\"][aria-current=\"page\"]"},
     {"id": "phone.project.address.place", "steps": [{"hash": "#/projects"}], "expect": "a[data-phone-tab=\"projects\"][aria-current=\"page\"]"},
+    {"id": "phone.project.removed", "steps": [{"hash": "#/board"}, {"projectOffList": true}], "expect": "[data-phone-board-removed] button"},
+    {"id": "phone.project.removed.put-back", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board-removed] button"}], "expect": "[data-phone-board]:not(:has([data-phone-board-removed]))"},
     {"id": "phone.machine.overview", "steps": [{"hash": "#/machines"}, {"click": ".machine-card__actions a[href^=\"#/machines/\"]"}, {"click": "[data-machine-part=\"overview\"]"}], "expect": "[data-machine-part=\"overview\"][aria-current=\"page\"]"},
     {"id": "phone.machine.updates", "steps": [{"hash": "#/machines"}, {"click": ".machine-card__actions a[href^=\"#/machines/\"]"}, {"click": "[data-machine-part=\"updates\"]"}], "expect": "[data-machine-part=\"updates\"][aria-current=\"page\"]"},
     {"id": "phone.machine.permissions", "steps": [{"hash": "#/machines"}, {"click": ".machine-card__actions a[href^=\"#/machines/\"]"}, {"click": "[data-machine-part=\"permissions\"]"}], "expect": "[data-machine-part=\"permissions\"][aria-current=\"page\"]"},

@@ -98,7 +98,9 @@ the top one first, by the rules Escape has there: a dialog that is busy stays. O
    - **Projects** (`#/board`, which keeps the bar and the other tabs' top bar: its title, Search and the theme, t-4501; screens
      `screens/phone-frame-board-{dark,light}.png`). It shows a project's
      tasks as the window's Board draws them (t-4361).
-     - The project is a choice: the last one chosen on this device, else the first.
+     - The project is a choice: the last one chosen on this device, else the first. A project the person took off their list, on any
+       device, is not opened on while another is left; it stands last in the choice under Removed. Opened by a link, or as the only
+       one, it says that it was taken off the list and has **Put back** (F518664).
      - Under its name are the window's project tabs (ADR-0024 Amendment C, S7b): Overview, Tasks, Flow, Team, Workspaces, Changes,
        GitHub and Project settings last, each where the project has it. They are one row that scrolls sideways with a fade at the edge
        that has more; no tab is in a menu, each takes a finger, and the current one is scrolled into view. The screen opens on

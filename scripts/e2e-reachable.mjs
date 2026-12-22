@@ -73,6 +73,13 @@ try {
         name: i ? `dot-${i}.png` : 'dot.png', mimeType: 'image/png', buffer: Buffer.from(DOT_PNG, 'base64'),
       })));
     }
+    // The open project taken off the person's list, as another window does it: the mark is in this browser's copy when it loads (F518664).
+    else if (s.projectOffList) {
+      const href = await page.locator('[data-phone-board] a[data-project-view="overview"]').getAttribute('href');
+      await page.evaluate((id) => localStorage.setItem('agora.projects.v1', JSON.stringify({ 'agora-projects': 1, projects: { [id]: { removed: true, at: Date.now() } } })),
+        decodeURIComponent(href.slice('#/projects/'.length)));
+      await page.reload();
+    }
     else if (s.fill) await page.locator(s.fill).locator('visible=true').first().fill(s.text ?? '');
     else throw new Error(`unknown step ${JSON.stringify(s)}`);
     await page.waitForTimeout(150);

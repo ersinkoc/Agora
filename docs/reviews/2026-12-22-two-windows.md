@@ -22,6 +22,11 @@ person and both trusted. **No real phone was used.** Rows were walked in Chromiu
 | The phone signed out | its sign-in page after 1.4 s, the same place after signing in again; its unsent words are gone (both) | right |
 | Two tabs of one browser, each with a draft, both loaded again | each has its own words (both) | right |
 
+| "Allow always" given on the computer (Chromium) | the phone's buttons go at once, both say "Permission given; the agent remembers it" | right |
+| The owner and a member answer one request together (Chromium) | the later one is told that it was already answered and how | right, with F518660 |
+| A project taken off the list | **the phone kept opening on it, also after a reload, though it had the mark** (both) | F518664 |
+| A project taken off the list while its agent asks (Chromium) | the request stays on Home in both, the phone answers it, the agent stands under Other agents | right |
+
 ## Fixed
 
 - **F518660.** The second one is told that the request was already answered, and whether it was allowed or denied. The words stay where
@@ -32,6 +37,8 @@ person and both trusted. **No real phone was used.** Rows were walked in Chromiu
   explanation was taken away at once, since the window's list of trusted devices, 68 ms behind in the run that was logged, still named the
   phone. The explanation now stays until the trust is really back. Seen in WebKit in 4 of 26 runs of the window before; after it 8 of 8
   were right with one tap, and a unit test has the order of events.
+- **F518664.** The phone's Projects place did not read the person's list. It opens on a project that is still listed, keeps the others
+  under Removed in its choice, and offers Put back on one that is open. The mark reaches a window when it is looked at again.
 
 `scripts/e2e-two-windows.mjs`, both engines, red against the window before. By hand until it has its step in CI.
 
@@ -48,8 +55,8 @@ person and both trusted. **No real phone was used.** Rows were walked in Chromiu
 
 ## Not tried
 
-- "Allow always" given in one window; a project removed; a machine renamed or gone (gone: `e2e-machine-away.mjs`, one window).
-- Two people answering at once. (One person's rights were changed while they worked, in Chromium: given a project, made a viewer, the
+- A machine renamed or gone (gone: `e2e-machine-away.mjs`, one window).
+- Two people beyond the one request above. (One person's rights were changed while they worked, in Chromium: given a project, made a viewer, the
   project taken, removed. Their window followed within 3 to 4 s each time and said why.)
 - A phone asleep for an hour. One try froze the page for 45 s in Chromium and it was right at once, but whether the page really
   stopped was not checked.

@@ -94,6 +94,7 @@ import type { BoardPage } from '../shell/projectPage';
 import { BoardColumns } from '../components/BoardView';
 import { projectSpread } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
+import { isProjectRemoved, putBackProject, useProjectList } from '../net/projectList';
 import './phone.css';
 
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -937,15 +938,21 @@ function phoneBoardId(board: BoardModel) {
 // Workspaces, Changes, GitHub, Settings last) as the window's row (DetailTabs), which scrolls sideways and folds nothing into a menu. It
 // opens on Tasks from the bar (on a phone a project is opened to act; the window opens on Overview); an address names its tab
 // (`#/projects/<id>/<tab>`, as the window writes it), and a tab chosen here writes that address, so Back and a link work as in the window.
-function PhoneBoard({ boards, machines, agents, approvals, project, asked, onOpen, openFlow }: {
+// F518664: a project the person took off their list (on any device) is not the one the place opens on, and stands last in the choice under
+// Removed, as in the window's list; opened, it says so and can be put back.
+function PhoneBoard({ boards: every, machines, agents, approvals, project, asked, onOpen, openFlow }: {
   openFlow: boolean; boards: readonly BoardModel[]; machines: readonly MachineModel[]; agents: readonly AgentTileModel[];
   approvals: readonly ApprovalModel[]; project?: string; asked?: BoardPage; onOpen: (id: string) => void;
 }) {
+  const list = useProjectList();
+  const kept = useMemo(() => every.filter((b) => !isProjectRemoved(list, b.projectId)), [every, list]);
+  const removed = useMemo(() => every.filter((b) => isProjectRemoved(list, b.projectId)), [every, list]);
+  const boards = useMemo(() => [...kept, ...removed], [kept, removed]);
   const [chosen, setChosen] = useState<string | undefined>(() => { try { return localStorage.getItem(PHONE_BOARD_KEY) ?? undefined; } catch { return undefined; } });
   const picked = boards.find(b => phoneBoardId(b) === chosen) ?? boards.find(b => b.projectId === chosen) ?? (chosen ? boards.find(b => sameProject(b.projectId, chosen)) : undefined);
   // The project the address names wins over the last one chosen; a board of it that was chosen (one machine's of several) stays chosen.
   const named = project === undefined ? undefined : picked && sameProject(picked.projectId, project) ? picked : boards.find(b => sameProject(b.projectId, project));
-  const board = named ?? picked ?? boards[0];
+  const board = named ?? (picked && !(kept.length > 0 && removed.includes(picked)) ? picked : boards[0]);
   const remember = (next: BoardModel) => {
     setChosen(phoneBoardId(next));
     try { localStorage.setItem(PHONE_BOARD_KEY, next.projectId); } catch { /* holds for this visit */ }
@@ -975,17 +982,23 @@ function PhoneBoard({ boards, machines, agents, approvals, project, asked, onOpe
     remember(next);
     window.location.hash = phoneProjectHash(next.projectId, page);
   };
+  const option = (b: BoardModel) => <option key={phoneBoardId(b)} value={phoneBoardId(b)}>
+    {visible(b.project)}{b.writer && ` · ${visible(b.writer.name)}`}
+  </option>;
   return <div className="phone-board" data-phone-board>
     <div className="phone-board__head">
       {boards.length > 1 && <label className="phone-board__pick"><span className="sr-only">{t('shell-board-project')}</span>
         <select value={phoneBoardId(board)} onChange={(e) => choose(boards[e.target.selectedIndex])} data-phone-board-project>
-          {boards.map((b) => <option key={phoneBoardId(b)} value={phoneBoardId(b)}>
-            {visible(b.project)}{b.writer && ` · ${visible(b.writer.name)}`}
-          </option>)}
+          {kept.map(option)}
+          {removed.length > 0 && <optgroup label={t('shell-board-removed')}>{removed.map(option)}</optgroup>}
         </select>
       </label>}
       {boards.length === 1 && <h2 className="phone-section__title"><span className="truncate">{visible(board.project)}</span></h2>}
     </div>
+    {removed.includes(board) && <div className="flex flex-wrap items-center gap-2 pb-2" data-phone-board-removed>
+      <span className="min-w-0 flex-1 text-body text-muted">{t('phone-board-removed')}</span>
+      <Button onClick={() => putBackProject(board.projectId, board.project)} aria-label={t('project-put-back-named', { name: visible(board.project) })}>{t('project-put-back')}</Button>
+    </div>}
     <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', href: phoneProjectHash(board.projectId, id), ...(id === 'changes' ? { count: changed.length } : {}) }))}
       current={page} label={t('projects-tabs')} onSelect={open} attrs={(id) => ({ 'data-project-view': id })} />
     {page === 'columns' ? <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} onOpenFlow={() => open('flow')} />
