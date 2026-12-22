@@ -31,9 +31,9 @@ How the machine decides, step by step:
    `agoraVersions` (`[1, 2]` since WrongStack 1.8.16, `[1, 2, 3]` since 1.8.19) and `features` (manifest `[host]`,
    ADR-0190 decision 1).
 2. **The choice.** If `agoraVersions` holds a version the machine speaks, from `min = 1` up to the machine's highest, the start
-   command gets `--from-agora`. Otherwise WrongStack runs as a screen agent, as before. `agora doctor` says which was chosen: its
-   `host-protocol` line names the kind, the version the tool reported, and `host` or `screen`. It also says when the host advertises
-   support for starting a turn on wake.
+   command gets `--from-agora`. Otherwise WrongStack runs as a screen agent, as before. Run `agora doctor` and look for
+   “wrongstack runs in host mode” or “wrongstack runs on its screen rules”. The host line gives the protocol version
+   and says when the host advertises support for starting a turn on wake. The screen line explains the fallback.
 3. **The version.** The machine speaks version 2 (ADR-0190 Amendment A). A tool that lists `[1, 2]` or `[1, 2, 3]` gets 2. One that
    lists only `[1]` gets 1.
 4. **The four variables.** A host run gets exactly these (`HOST_ENV`, `crates/agora-node/src/supervisor/host_launch.rs`):
@@ -129,11 +129,11 @@ WrongStack answers with `agora/notify_ack` on the report socket: `{token, notice
 - `accepted: true` with `turn_started: true` means WrongStack started a turn because of the wake.
 - `reason` is one of `ok`, `busy`, `approval_pending`, `disabled` or `rate_limited`.
 - With no answer within 5 s, the machine sends once more. If that also goes unanswered, it records `unreached`. A host run is **never**
-  typed into instead: the sender is told, and `agora doctor` names the run (`mesh-host-unreached`).
+  typed into instead: the sender is told. Look for “the last notice of their waiting messages did not reach them” in `agora doctor`.
 - **After Agora restarts or updates**, a WrongStack that was running stays reachable: messages wake it, and its state, model and effort
   go on being shown (ADR-0190 Amendment D). It must have been started by a version with t-12464, under a terminal holder that keeps report
   tokens (t-12359). One an older Agora started gets no wake until it is started again: it keeps working and reads its inbox when it
-  looks, `agora doctor` names it (`mesh-host-restarted`), and `agents_list` says `reach_reason: host_restarted`. The holder is replaced
+  looks, `agora doctor` says it cannot wake the agent for messages, and `agents_list` says `reach_reason: host_restarted`. The holder is replaced
   only once no agent runs on the machine, so an older one goes on after the update and even an agent started since is not woken after the
   next restart. When you can stop the machine's agents, run `agora down --agents` and then `agora` once.
 - A declined wake (`busy`, `approval_pending`, `rate_limited`) is tried again after the 5 minute gap, not at once. Every wake that
@@ -231,8 +231,8 @@ The model inside WrongStack reaches other agents through the `agora-mesh` MCP se
   the window, or `agora agent resume ID` on the machine (ADR-0060 Amendment C). Nothing automatic does this: a stop stays a no for
   the automatic resume and for mail.
 - **After the local service restarts.** From 0.3.93, a kept run can still receive notifications if the keeper preserved its
-  host mode and report token. See [The wake](#the-wake) for agents held by an older keeper and the `mesh-host-restarted`
-  check. Rebooting the computer ends the process. Resuming a conversation starts a new process.
+  host mode and report token. See [The wake](#the-wake) for the warning in `agora doctor` about agents held
+  by an older keeper. Rebooting the computer ends the process. Resuming a conversation starts a new process.
 
 ## 5. In the window
 

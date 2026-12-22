@@ -19,6 +19,10 @@ when Agora restarts or updates. What survives depends on the system and the type
 | macOS | kept | stops, then comes back as Resume says |
 | Windows | kept for eligible starts with Windows confinement enabled and a compatible keeper | stops, then comes back as Resume says |
 
+The built-in **Shell** is an exception. When confined, it runs in the local service and stops with it.
+For example, after `agora down` and `agora`, `agora agent list` shows the old confined Shell as
+`interrupted`. Use a terminal coding agent to check whether the keeper works.
+
 On Windows, 0.3.92 does not keep confined terminal agents. Support starts with 0.3.93. Windows confinement is off by
 default. It requires `AGORA_WINDOWS_CONFINEMENT=1` in the local service's environment. Keeping a confined terminal
 also requires `sandbox.hold = on` (the default) and a compatible keeper. An older keeper or a login passed on a
@@ -38,8 +42,8 @@ right for it yet. So such a program can ask a service that runs as you, such as 
 confinement. This is so with `sandbox = worktree` and with `sandbox = worktree-offline`. Checked on 2026-12-22 (Ubuntu, Linux 7.0): in
 both, a confined agent had the user's systemd run a program that does nothing.
 
-For work you do not trust, use a machine or an account of its own. `agora doctor` says what each machine can refuse
-(**sockets-abstract**, **sockets-none**).
+For work you do not trust, use a machine or an account of its own. With confinement on, look for “unix sockets” in
+`agora doctor`. It says which connections the machine can restrict.
 
 ## Go back
 
@@ -57,8 +61,12 @@ run `agora down --agents`.
 
 ## Check it
 
-On Linux and macOS, run `agora doctor`. Windows does not print the following keeper checks.
-**confined-held** says it is on by default and how to turn it off. **confined-not-held** says your policy
-turned it off. **confined-held-old-keeper** says an older keeper (from before this was possible) is still running and cannot hold
-confined agents yet; it goes when none of its agents run any more, or when you run `agora down --agents` and then `agora` while
-those agents can stop. **confined-held-no-step-keeper** says the same of a Mac keeper old enough to refuse every confined start, found once a confined agent has been asked for.
+On Linux and macOS, run `agora doctor` on the machine that runs the agents. The keeper checks appear only
+when confinement is enabled. With the default `sandbox` policy of `off`, or on Windows, these lines are absent.
+
+- “Confined agents start through this machine's agent keeper” means keeping is enabled.
+- “Confined agents start in the local service” means keeping is off. Check the `sandbox.hold` line and any
+  warning about a policy line the machine could not understand.
+- “The agent keeper running now” warns that an older keeper cannot handle these starts yet. This includes
+  a Mac keeper that refused a confined start. Wait for its agents to finish. If you can stop all of them,
+  run `agora down --agents`, then `agora`.
