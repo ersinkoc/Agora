@@ -4,6 +4,17 @@ Run these commands as the owner on the machine that runs the hub. Begin with `ag
 which services are running. If you use a custom hub folder, pass the same `--hub-dir DIR` to each hub
 command. Replace FILE and DIR with your own paths. Quote paths that contain spaces.
 
+In Windows PowerShell, use the actual hub folder named by `hub_dir` in `machine.toml`. For the default,
+[find the settings folder](install.md#find-your-settings-in-powershell), then check the hub's public certificate path.
+
+```powershell
+$hubDir = Join-Path $agoraHome 'hub'
+agora hub ca path --hub-dir $hubDir
+```
+
+PowerShell passes `$hubDir` as one argument even when it contains spaces. For a literal path, use quotes,
+for example `agora hub ca path --hub-dir 'D:\Team files\hub'`.
+
 ## Restore an earlier database on the same machine
 
 1. While the hub is running, run `agora hub backup` and save the path it prints. The hub keeps the newest
@@ -70,3 +81,7 @@ but the gallery looks empty, check both the installed list and the community cat
 | Installed plugins | `agora hub plugin list` | Plugins installed on this hub and their IDs |
 | Community plugins | `agora hub plugins status` | Whether the plugin catalog is enabled |
 | Community themes | `agora hub themes status` | Whether the theme catalog is enabled |
+
+For a plugin on disk, [check the package](../manual/plugins.md) before adding it. In PowerShell, for example,
+`agora plugin check 'D:\Team files\panel.json'` checks that package locally. `agora hub plugin list` shows the
+plugins already installed on the hub.

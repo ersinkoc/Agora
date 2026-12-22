@@ -91,8 +91,9 @@ If it now asks, point to the lock to see why. The machine may require approval, 
 turned off restoration, or the agent may no longer offer the saved option.
 
 The machine owner can turn off restoration with `resume.restore_permissions = false` in
-`~/.agora/data/policy` on the machine that runs the agent. See `agora manual files` for the policy and
-how to restore the default.
+`~/.agora/data/policy` on the machine that runs the agent. In PowerShell, [find the settings folder](install.md#find-your-settings-in-powershell)
+and use `Join-Path $agoraHome 'data\policy'`. If the service uses `--data DIR`, the file is `policy` inside that folder.
+See `agora manual files` for the policy and how to restore the default.
 
 ## Read a running terminal agent's conversation
 
@@ -181,7 +182,7 @@ Start with `agora doctor`. Apply only the fix it identifies on the affected mach
 - **Ubuntu** — If AppArmor blocks user namespaces, an administrator can use
   `sudo agora confinement enable-namespaces` for the installed program. It adds a profile for that path.
   To remove that profile, use `sudo agora confinement disable-namespaces`.
-- **Windows** — If the project folder cannot take the required label, `agora confinement prepare-folder PATH`
+- **Windows** — Confinement is off by default. If it is enabled and the project folder cannot take the required label, `agora confinement prepare-folder PATH`
   changes its permissions and those inherited below it. Use a dedicated project folder, never a whole drive
   or a shared folder. Review the proposed changes first. Use `agora confinement prepare-folder PATH --undo`
   to undo the preparation.

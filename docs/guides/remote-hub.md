@@ -72,6 +72,11 @@ The button is on this card, under **Settings** → **Sign-in and lock** (not und
 
 ## What you need
 
+If you are connecting from Windows to a Linux server, open PowerShell and run `ssh user@server` with your own login
+and server name. Run the server commands in that SSH session. In particular, `sudo loginctl` in section B configures
+the Linux server. For a hub on your Windows computer, use [the local network steps](add-a-machine.md#1-let-your-agoras-machine-listen-on-your-network)
+for access from the same network.
+
 - A server you can reach by SSH (Linux, with `systemd`; the commands below are for it), and the `agora` binary on its `PATH`.
 - For the Tailscale way: Tailscale installed and signed in on the server and on your phone or laptop (`tailscale up`), with
   MagicDNS and HTTPS certificates turned on for your tailnet (the Tailscale admin page, DNS tab).

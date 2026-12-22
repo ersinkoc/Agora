@@ -45,7 +45,8 @@ There are two ways. The second works on every machine, including one you reach o
 
   Run the one you want as the user that runs the machine's Agora. `agora node flow status` says what is set now. If the machine keeps
   its Agora data in a custom folder, add the same `--data DIR` that you start it with. Below the commands, the path of the policy file
-  (`~/.agora/data/policy`, or `%USERPROFILE%\.agora\data\policy` on Windows) is shown: you can also add one line, `flow = give` or
+  (by default `~/.agora/data/policy`) is shown. On Windows, [check the settings folder](install.md#find-your-settings-in-powershell)
+  if the path differs from `%USERPROFILE%\.agora\data\policy`. You can also add one line, `flow = give` or
   `flow = give_and_check`, or replace the machine's existing `flow` line, by hand. Any other word keeps the permission off and is
   reported as a line Agora did not understand.
 

@@ -59,14 +59,32 @@ To see messages and tasks work before you rely on a real agent, start two **Shel
 `agora agent start shell --cwd FOLDER` twice) and read their ids with `agora agent list`, for example `agent-1` and `agent-2`.
 
 The mesh speaks only to the agent's own processes, so run the call **inside the first agent's terminal**, not in another window. In
-`agent-1`'s terminal, send a message to `agent-2`:
+`agent-1`'s terminal, send a message to `agent-2`. Use the actual IDs from the list.
 
-```
+**Linux or macOS**
+
+```sh
 ( printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"try","version":"0"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send_message","arguments":{"to":"agent-2","body":"hello"}}}'; sleep 3 ) | agora mesh stdio --socket ~/.agora/m/agent-1.sock
 ```
 
+**Windows PowerShell**
+
+In the first agent's PowerShell session, set `$agoraHome` using [the settings folder instructions](install.md#find-your-settings-in-powershell).
+Use the same home as the local service. The bridge translates the socket path to a named pipe on Windows.
+
+```powershell
+$socket = Join-Path $agoraHome 'm\agent-1.sock'
+& {
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"try","version":"0"}}}'
+    '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send_message","arguments":{"to":"agent-2","body":"hello"}}}'
+    Start-Sleep -Seconds 3
+} | agora mesh stdio --socket $socket
+```
+
 You see `{"message_id":"m-..."}` in the answer. Run the same line in `agent-2`'s terminal with its own socket
-(`~/.agora/m/agent-2.sock`) and the tool `inbox` (`"name":"inbox","arguments":{}`) to read the message. The same way, `task_create` with
+(`~/.agora/m/agent-2.sock` on Linux or macOS) and the tool `inbox` (`"name":"inbox","arguments":{}`) to read the message.
+In the second PowerShell session, set `$agoraHome` again and use `$socket = Join-Path $agoraHome 'm\agent-2.sock'`.
+The same way, `task_create` with
 `{"title":"Try the board"}` adds a card to the project's board. With `AGORA_HOME` set, the sockets are in `$AGORA_HOME/m`.
 
 ## When something goes wrong

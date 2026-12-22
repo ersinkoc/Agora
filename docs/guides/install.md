@@ -26,11 +26,11 @@ for the Agora install.
 curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh
 ```
 **Windows (PowerShell):**
-```
-irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1 | iex
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1)))
 ```
 
-You see something like this. The version is the release you install, and the folder is your own:
+The following example is from Linux. Your version and folder may differ.
 ```
 Downloading agora 0.3.63 for x86_64-unknown-linux-gnu
 Checksum and release signature verified
@@ -40,8 +40,9 @@ Next: run 'agora' to set this machine up (it asks whether to start agora when yo
 Open a new terminal (or run: export PATH="/home/you/.local/bin:$PATH") to use agora.
 ```
 The startup files named on the `Added ... to PATH` lines depend on your shell. On macOS with Zsh they include `~/.zshrc` and
-`~/.profile`. On Windows the program goes to
-`%LOCALAPPDATA%\Programs\agora`, and the line says `Added ... to your user PATH`.
+`~/.profile`. On Windows the default folder is `%LOCALAPPDATA%\Programs\agora`. If `agora.exe` is already on `PATH`
+inside your user profile, the installer updates that copy in place. `-Dir` or `AGORA_INSTALL_DIR` selects a different folder.
+After opening a new PowerShell window, check which copy runs with `(Get-Command agora.exe).Source`.
 The installer checks the download's checksum and the release signature before it changes anything. It never stops an Agora that is
 already running.
 
@@ -55,6 +56,27 @@ already running.
 Windows PowerShell 5.1 can garble accented letters when redirecting output to a file. If `agora --help > help.txt`
 does this, run `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)` in that PowerShell session before trying
 the command again. This tells PowerShell to read the program's output as UTF-8.
+
+### Find your settings in PowerShell
+
+In these guides, `~/.agora` stands for the program's home folder. To find the folder the command will use in this session,
+run the following in PowerShell. Use the same account and environment as the local service.
+
+```powershell
+$agoraHome = if ($env:AGORA_HOME) {
+    $env:AGORA_HOME
+} elseif ($env:HOME) {
+    Join-Path $env:HOME '.agora'
+} else {
+    Join-Path $env:USERPROFILE '.agora'
+}
+$agoraHome
+```
+
+The machine settings are in `machine.toml` there. The default local policy is in `data\policy` and the default hub policy
+is in `hub\hub-policy.toml`. A custom `--data` or `--hub-dir` changes the corresponding folder. Use a full path in a native
+command, especially in Windows PowerShell 5.1. For example, `Join-Path $agoraHome 'hub\ca.pem'` gives the default public
+certificate path. In PowerShell, write `$env:LOCALAPPDATA` for the folder File Explorer calls `%LOCALAPPDATA%`.
 
 ## 2. Set up this machine
 
@@ -121,13 +143,13 @@ program, on the [releases page](https://github.com/ersinkoc/Agora/releases):
 
 **With the install script.** The script installs the app for this system beside the program, checked the same way before anything
 changes (its `.sha256`, its release signature, from 0.3.63 the release's signed desktop manifest, which names each installer's size and
-SHA-256 for that version, and on macOS and Windows that it is the release's version). You add nothing:
-```
-curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1)))
-```
-Add `--no-desktop` (Windows: `-NoDesktop`; or `AGORA_DESKTOP=0`) to install the program alone. `--desktop` (`-Desktop`) is still accepted
-and asks for the app: where it cannot be installed the script then stops instead of leaving it out; the two options together are refused.
+SHA-256 for that version, and on macOS and Windows that it is the release's version).
+Use the [install command for your system](#1-install-the-program).
+
+To install the program alone, pass `--no-desktop` to the Linux or macOS installer. In PowerShell, append `-NoDesktop`
+to the command in step 1. If you saved `install.ps1` locally, use `& .\install.ps1 -NoDesktop`.
+To require the app, use `--desktop` (`-Desktop` on Windows). The script then stops if the app cannot be installed.
+Choose only one of these options.
 
 On Linux (x86_64) it puts the AppImage in `~/.local/bin`, runnable; the `.deb` needs root and stays your own step. On a Mac with Apple
 silicon it copies `Agora.app` from the disk image to `/Applications` when you may write there, else to `~/Applications`. On Windows it
@@ -138,10 +160,14 @@ environment installed: a server you reach over SSH; a desktop computer you reach
 Mac is left as it is: the script says so, installs the program, and you run it again once the app is closed. On Linux the running
 AppImage keeps its file until it is closed, and the next start uses the new one.
 
-**By hand.** Each file has a `.sha256` and a release signature (`.sig`) beside it. Check them before you install, as `agora update` does
+**By hand (Linux shell).** Each file has a `.sha256` and a release signature (`.sig`) beside it. Check them before you install, as `agora update` does
 for the program: `sha256sum -c agora-desktop-….sha256`, then, with the release key from
 [docs/security/release-key.pub](../security/release-key.pub) in a file `allowed_signers` as `agora-release <key>`:
 `ssh-keygen -Y verify -f allowed_signers -I agora-release -n file -s FILE.sig < FILE`.
+
+PowerShell does not support the `< FILE` input redirection above. On Windows, use the PowerShell installer in step 1
+for the verified download. It checks the setup program before running it. Close a running desktop app first, or the script
+leaves that app in place.
 
 The installers are not signed with an Apple or Microsoft code-signing identity yet, so macOS asks you to open the app from
 right-click > Open the first time, and Windows SmartScreen asks you to choose More info > Run anyway.
@@ -336,17 +362,20 @@ transaction once the installed release is newer than the pending version.
 
 ## Remove Agora
 
-Agora has no uninstaller: you undo what the installer did. Stop it first, while the program is still there.
+Stop the command-line program before removing it. The Windows desktop app is a separate installation.
 
 1. **Stop it.** Run `agora service remove` if Agora starts when you log in, then `agora down --agents`. Without `--agents` the
    agents keep running.
 2. **Delete the program.** On Linux and macOS, delete `~/.local/bin/agora` (or the folder named on the `Installed ...` line the
    installer printed). On Linux also delete `~/.local/bin/agora-desktop-linux-x86_64.AppImage`. On macOS delete `Agora.app` from
-   `/Applications` or `~/Applications`. On Windows, delete the folder `%LOCALAPPDATA%\Programs\agora`.
+   `/Applications` or `~/Applications`. On Windows, use `(Get-Command agora.exe).Source` to locate the program before removing it.
+   Remove the installation folder only if it is dedicated to Agora. Keep unrelated files in a shared tools folder. If you also
+   installed the desktop app, close it and uninstall it separately from **Settings → Apps → Installed apps**.
 3. **Take the folder off `PATH`.** On Linux and macOS, delete the line that ends with `# added by the agora installer` from
    `~/.profile` and from `~/.bashrc`, `~/.bash_profile` or `~/.zshrc`, and with Fish delete `~/.config/fish/conf.d/agora.fish`.
-   On Windows, remove the folder from your user `PATH`.
-4. **Keep or delete your data.** The `.agora` folder in your home folder holds this machine's identity, settings and logs, and
+   On Windows, remove the folder from your user `PATH` only if no other tools use it.
+4. **Keep or delete your data.** The [settings folder](#find-your-settings-in-powershell) (`~/.agora` by default)
+   holds this machine's identity, settings and logs, and
    on the machine that runs your Agora the sign-ins and history. Delete it only when you will not use this Agora again: it
    cannot be brought back.
 

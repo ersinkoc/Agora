@@ -1,7 +1,7 @@
 # Guides
 
-Short, step-by-step guides for people new to Agora, in the order you will need them. Each one says what to type on Linux, macOS and
-Windows, what you should see, and what to do when a step fails.
+Short, step-by-step guides for people new to Agora, in the order you will need them. On Windows, start with
+[PowerShell paths](install.md#find-your-settings-in-powershell). The server setup in the remote access guide assumes Linux.
 
 1. [Install Agora and open it](install.md): from nothing to the window, on one machine.
 2. [Start an agent](add-an-agent.md): choose a folder and an agent, and trust your browser once.
@@ -16,9 +16,13 @@ Windows, what you should see, and what to do when a step fails.
 11. [See your plan limits in Usage](usage-plan-limits.md): what a card shows, and one login on several machines.
 12. [Save a conversation as a Markdown file](conversation-download.md): History, what is in the file and how long it can be.
 13. [Tell your machines and projects apart by colour](frame-colours.md): choose a frame colour and keep it on your devices.
-14. [Keep confined agents running through a restart or update](keep-confined-agents-running.md): on by default; how to go back.
+14. [Keep confined agents running through a restart or update](keep-confined-agents-running.md): which agents stay running on each system.
 15. [WrongStack and Agora](wrongstack.md): how WrongStack reports, takes mail and is woken without a model, its mesh tools, resume
     and auto-approve, and what is still open.
+
+Looking for builds and tests that agents submit to the machine? [Heavy jobs](../manual/mesh.md#heavy-jobs-the-owners-switch)
+are off by default, including on Windows. The owner enables them in the local policy and restarts the local service.
+For web panels, see [Plugins](../manual/plugins.md).
 
 The guides follow the current release. The full reference for each subject is in [Get started](../getting-started.md),
 [the board manual](../manual/board.md) and `agora manual` (it prints the topics an agent needs).

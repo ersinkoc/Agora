@@ -1,13 +1,12 @@
 # Keep confined agents running through a restart or update
 
 If you run agents with a sandbox (`sandbox` and its `sandbox.*` lines in the machine's policy), the machine can keep them running
-when Agora restarts or updates. This is on by default. This page says what it covers, and how to go back.
+when Agora restarts or updates. What survives depends on the system and the type of agent. Check the table below.
 
 ## What changes, and for whom
 
 - **Nothing**, on a machine that runs no confined agent. That is the default: no `sandbox` lines.
-- Otherwise, a confined agent started from now on is kept by a small program that outlives the restart (the keeper). The restart or
-  update of Agora no longer ends it.
+- For the starts marked **kept** below, a small program (the keeper) holds the agent through a restart or update.
 - **The update that turns this on still ends the confined agents that were running at that moment.** They were started the old way.
   They come back as the machine's Resume setting says, and the kept way starts with the next confined start.
 - Nobody is asked anything, no agent is restarted for this, and the policy file is not rewritten.
@@ -18,7 +17,16 @@ when Agora restarts or updates. This is on by default. This page says what it co
 |---|---|---|
 | Linux | kept | kept |
 | macOS | kept | stops, then comes back as Resume says |
-| Windows | stops, then comes back as Resume says | stops, then comes back as Resume says |
+| Windows | kept for eligible starts with Windows confinement enabled and a compatible keeper | stops, then comes back as Resume says |
+
+On Windows, 0.3.92 does not keep confined terminal agents. Support starts with 0.3.93. Windows confinement is off by
+default. It requires `AGORA_WINDOWS_CONFINEMENT=1` in the local service's environment. Keeping a confined terminal
+also requires `sandbox.hold = on` (the default) and a compatible keeper. An older keeper or a login passed on a
+file descriptor can leave the local service responsible for the agent. In that case restarting the service ends
+the run and the Resume setting applies.
+
+After a restart the local service checks the identity of each kept Windows agent. If it cannot verify the
+confinement, the process keeps running with its existing restrictions, but the service counts it as unconfined.
 
 A kept agent keeps the confinement it started with. A narrower policy reaches it at its next start.
 
@@ -49,7 +57,8 @@ run `agora down --agents`.
 
 ## Check it
 
-Run `agora doctor`. **confined-held** says it is on by default and how to turn it off. **confined-not-held** says your policy
+On Linux and macOS, run `agora doctor`. Windows does not print the following keeper checks.
+**confined-held** says it is on by default and how to turn it off. **confined-not-held** says your policy
 turned it off. **confined-held-old-keeper** says an older keeper (from before this was possible) is still running and cannot hold
 confined agents yet; it goes when none of its agents run any more, or when you run `agora down --agents` and then `agora` while
 those agents can stop. **confined-held-no-step-keeper** says the same of a Mac keeper old enough to refuse every confined start, found once a confined agent has been asked for.
