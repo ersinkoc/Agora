@@ -1506,6 +1506,11 @@ impl Spawner {
             name: format!("{}-{stamp:x}h{n}", r.kind),
             base: None,
         };
+        // t-12549: asked and waited for a short time with no lock held.
+        let ask = self.sup().host_ask(&r.kind);
+        if let Some(ask) = ask {
+            ask.ready();
+        }
         let mut sup = self.sup();
         // Read under the lock the stop takes before it lets the agents go: a start either comes before it or not at all.
         self.stopping()?;

@@ -3,12 +3,14 @@
 //! The probe runs the kind's own program with its manifest's fixed `[host] probe` arguments: no shell, the node's environment less the
 //! agent variables, at most [`PROBE_WAIT`] and [`MAX_PROBE_OUTPUT`] of output, never confined (it is the tool's own `--version`). Its
 //! JSON answer must hold an integer at `version_path` and a list of integers at `versions_path`; anything else is "not a host". The
-//! answer is kept in memory per program file and asked again when the file changes (path, size, modification time).
+//! answer is kept in memory per program file and asked again when the file changes (path, size, modification time), or
+//! by a start [`RETRY_FAILED`] after a probe that did not answer. A start waits for a missing answer at most [`LAUNCH_WAIT`], holding no lock
+//! ([`HostAsk::ready`], t-12549).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use agora_adapters::manifest::HostSpec;
 
@@ -28,8 +30,14 @@ pub fn ceiling(spec: &HostSpec) -> u32 {
         HOST_PROTOCOL
     }
 }
-/// How long the probe may take.
-pub const PROBE_WAIT: Duration = Duration::from_secs(3);
+
+/// How long the probe may take. It runs on a thread of its own, so a slow first run of a large program (WrongStack answers in 1.6 to
+/// 2.2 s on a warm Windows machine) is waited for, not taken for a tool that is no host.
+pub const PROBE_WAIT: Duration = Duration::from_secs(15);
+/// The longest a start waits for an answer that is not there yet; after it the start goes on as the screen kinds do.
+pub const LAUNCH_WAIT: Duration = Duration::from_secs(5);
+/// How long a probe that did not start, failed or did not end counts for its unchanged program file: after it a start asks again.
+pub const RETRY_FAILED: Duration = Duration::from_secs(60);
 /// The most output the probe may write; more is "not a host".
 pub const MAX_PROBE_OUTPUT: usize = 64 * 1024;
 
@@ -165,13 +173,50 @@ fn stamp(program: &Path) -> Option<(u64, SystemTime)> {
 
 // The same probe can be interpreted through different manifest paths or minimum versions.
 type Key = (PathBuf, HostSpec);
-type Kept = HashMap<Key, ((u64, SystemTime), Choice)>;
+type Kept = HashMap<Key, Answer>;
+
+/// One kept answer: the file it was for, the choice, and when it was given.
+#[derive(Debug, Clone, Copy)]
+struct Answer {
+    stamp: (u64, SystemTime),
+    choice: Choice,
+    at: Instant,
+}
+
+impl Answer {
+    /// Whether it still holds at `now`: a probe that failed says nothing lasting about the program.
+    fn holds(&self, stamp: (u64, SystemTime), now: Instant) -> bool {
+        let failed = matches!(
+            self.choice,
+            Choice::Screen {
+                why: NotHost::Failed,
+                ..
+            }
+        );
+        self.stamp == stamp && (!failed || now.saturating_duration_since(self.at) < RETRY_FAILED)
+    }
+}
 
 /// The probes' answers, kept per program file and host specification while the file is unchanged, and the probes running now.
 #[derive(Default)]
 pub struct Probes {
     kept: Mutex<Kept>,
     running: Mutex<HashSet<Key>>,
+    /// Told when a probe started by [`Self::warm`] ended.
+    ended: Condvar,
+}
+
+/// Takes a probe out of `running` however its thread ends, so a start never waits for one that is gone.
+struct Running {
+    probes: std::sync::Arc<Probes>,
+    key: Key,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        locked(&self.probes.running).remove(&self.key);
+        self.probes.ended.notify_all();
+    }
 }
 
 fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -192,8 +237,8 @@ impl Probes {
         let key = (program.to_path_buf(), spec.clone());
         locked(&self.kept)
             .get(&key)
-            .filter(|(at, _)| *at == now)
-            .map(|(_, choice)| *choice)
+            .filter(|answer| answer.holds(now, Instant::now()))
+            .map(|answer| answer.choice)
     }
 
     /// The choice for `program` under `spec`: the kept one while the file is unchanged, else a new probe's, run on this thread (at
@@ -215,21 +260,39 @@ impl Probes {
         if !locked(&self.running).insert(key.clone()) {
             return;
         }
-        let (probes, program, spec, mine) = (
-            self.clone(),
-            program.to_path_buf(),
-            spec.clone(),
-            key.clone(),
-        );
-        let started = std::thread::Builder::new()
+        let (program, spec) = (program.to_path_buf(), spec.clone());
+        let running = Running {
+            probes: self.clone(),
+            key,
+        };
+        // A thread that cannot start drops the closure, and `running` with it.
+        let _ = std::thread::Builder::new()
             .name("agora-host-probe".into())
             .spawn(move || {
-                probes.run(&program, &spec);
-                locked(&probes.running).remove(&mine);
+                running.probes.run(&program, &spec);
             });
-        if started.is_err() {
-            locked(&self.running).remove(&key);
-        }
+    }
+
+    /// Whether the node's own look has something to ask: `program` was never asked, or its file changed since. An answer that failed is
+    /// not asked again here, or a broken program would be started for ever; a start does that ([`Answer::holds`]).
+    fn unasked(&self, program: &Path, spec: &HostSpec) -> bool {
+        let Some(now) = stamp(program) else {
+            return false;
+        };
+        locked(&self.kept)
+            .get(&(program.to_path_buf(), spec.clone()))
+            .is_none_or(|answer| answer.stamp != now)
+    }
+
+    /// [`Self::warm`], then waits at most `limit` for that probe. For a thread that holds no lock.
+    fn wait(self: &std::sync::Arc<Self>, program: &Path, spec: &HostSpec, limit: Duration) {
+        self.warm(program, spec);
+        let key = (program.to_path_buf(), spec.clone());
+        let running = locked(&self.running);
+        drop(
+            self.ended
+                .wait_timeout_while(running, limit, |running| running.contains(&key)),
+        );
     }
 
     /// Runs the probe and keeps its choice under the file's stamp taken before it ran (a file changed meanwhile is asked again).
@@ -242,8 +305,55 @@ impl Probes {
         };
         let answer = probe(program, spec);
         let choice = choose(spec, answer.as_deref().map_err(|why| *why));
-        locked(&self.kept).insert((program.to_path_buf(), spec.clone()), (before, choice));
+        locked(&self.kept).insert(
+            (program.to_path_buf(), spec.clone()),
+            Answer {
+                stamp: before,
+                choice,
+                at: Instant::now(),
+            },
+        );
         choice
+    }
+}
+
+/// What a caller needs to ask for a kind's program without the supervisor's lock: taken under it
+/// ([`crate::supervisor::Supervisor::host_ask`]), used after it is let go (finding the program reads the disk).
+pub struct HostAsk {
+    pub(crate) probes: std::sync::Arc<Probes>,
+    pub(crate) spec: HostSpec,
+    pub(crate) first: String,
+    pub(crate) dirs: Vec<PathBuf>,
+}
+
+impl HostAsk {
+    /// The file a launch of the kind would start, found as `Supervisor::host_program` finds it.
+    fn program(&self) -> Option<PathBuf> {
+        let home = agora_adapters::package::agora_home();
+        let start = crate::doctor::start_program_with(&home, &self.first, &self.dirs);
+        crate::doctor::locate_with(&home, &start, &self.dirs).map(|f| f.path().to_path_buf())
+    }
+
+    /// The node's own look, at its start and once a minute: starts the probe when the program was never asked or its file changed. Never
+    /// waits, and never asks a program again that failed ([`Self::ready`] does).
+    pub fn warm(&self) {
+        if let Some(program) = self.program() {
+            if self.probes.unasked(&program, &self.spec) {
+                self.probes.warm(&program, &self.spec);
+            }
+        }
+    }
+
+    /// t-12549: before a start. Without it the first run after the program changed (a tool that updates itself) is a screen run for
+    /// its whole life. Waits at most [`LAUNCH_WAIT`], and not at all while an answer holds.
+    pub fn ready(&self) {
+        self.ready_within(LAUNCH_WAIT);
+    }
+
+    pub(crate) fn ready_within(&self, limit: Duration) {
+        if let Some(program) = self.program() {
+            self.probes.wait(&program, &self.spec, limit);
+        }
     }
 }
 
@@ -568,7 +678,7 @@ mod tests {
         );
         let started = std::time::Instant::now();
         assert_eq!(not_host("sleep 30"), NotHost::Failed);
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started.elapsed() < PROBE_WAIT + Duration::from_secs(10));
         assert_eq!(
             Probes::default().choice(&dir.join("missing"), &spec(1)),
             Choice::Screen {
@@ -625,6 +735,116 @@ mod tests {
                 why: NotHost::Missing
             })
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-12549: a probe that failed is asked again after a while, an answer is not; both only for the file they were for.
+    #[test]
+    fn a_failed_probe_does_not_count_for_long() {
+        let at = Instant::now();
+        let stamp = (1, SystemTime::UNIX_EPOCH);
+        let kept = |why| Answer {
+            stamp,
+            choice: Choice::Screen {
+                reported: None,
+                why,
+            },
+            at,
+        };
+        let later = at + RETRY_FAILED;
+        let just_before = later - Duration::from_millis(1);
+        assert!(kept(NotHost::Failed).holds(stamp, just_before));
+        assert!(!kept(NotHost::Failed).holds(stamp, later));
+        assert!(kept(NotHost::NoVersion).holds(stamp, later));
+        assert!(!kept(NotHost::NoVersion).holds((2, SystemTime::UNIX_EPOCH), at));
+    }
+
+    /// t-12549: the node's look asks a program once for each file it had, however its probe ended; a start asks one that failed again once
+    /// its failure no longer counts.
+    #[cfg(unix)]
+    #[test]
+    fn the_look_never_asks_a_failed_program_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("agora-host-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (program, calls) = (dir.join("tool"), dir.join("calls"));
+        let write = |end: &str| {
+            let tmp = dir.join("tool.new");
+            let text = format!("#!/bin/sh\nprintf x >> '{}'\n{end}\n", calls.display());
+            std::fs::write(&tmp, text).unwrap();
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::rename(&tmp, &program).unwrap();
+        };
+        write("exit 1");
+        let ask = HostAsk {
+            probes: std::sync::Arc::default(),
+            spec: spec(1),
+            first: program.display().to_string(),
+            dirs: Vec::new(),
+        };
+        // Waits for the probe the look started, if it started one; says how many ran so far.
+        let ran = || {
+            let running = locked(&ask.probes.running);
+            let limit = Duration::from_secs(30);
+            drop(
+                ask.probes
+                    .ended
+                    .wait_timeout_while(running, limit, |running| !running.is_empty()),
+            );
+            std::fs::read_to_string(&calls).unwrap_or_default().len()
+        };
+        ask.warm();
+        assert_eq!(ran(), 1, "never asked");
+        let long_ago = Instant::now().checked_sub(RETRY_FAILED);
+        for answer in locked(&ask.probes.kept).values_mut() {
+            answer.at = long_ago.unwrap();
+        }
+        ask.warm();
+        ask.warm();
+        assert_eq!(
+            ran(),
+            1,
+            "a failure no longer counts, and the look leaves it"
+        );
+        ask.ready_within(Duration::from_secs(30));
+        assert_eq!(ran(), 2, "a start asks again");
+        write("exit 11");
+        ask.warm();
+        assert_eq!(ran(), 3, "its file changed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-12549: the wait ends with the probe or at its limit, and there is none while an answer holds.
+    #[cfg(unix)]
+    #[test]
+    fn a_start_waits_for_a_missing_answer_and_no_longer_than_its_limit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("agora-host-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("tool");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\nsleep 1\nprintf '{\"hostProtocol\":{\"version\":1,\"agoraVersions\":[1]}}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let ask = HostAsk {
+            probes: std::sync::Arc::default(),
+            spec: spec(1),
+            first: program.display().to_string(),
+            dirs: Vec::new(),
+        };
+        ask.ready_within(Duration::from_millis(50));
+        assert_eq!(ask.probes.cached(&program, &ask.spec), None, "its limit");
+        ask.ready_within(Duration::from_secs(30));
+        assert!(matches!(
+            ask.probes.cached(&program, &ask.spec),
+            Some(Choice::Host { protocol: 1, .. })
+        ));
+        std::fs::remove_file(&program).unwrap();
+        ask.ready_within(Duration::from_secs(30)); // A program that is gone: nothing to wait for.
         let _ = std::fs::remove_dir_all(&dir);
     }
 

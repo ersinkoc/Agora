@@ -50,9 +50,9 @@ impl Supervisor {
     }
 
     /// ADR-0190 decision 1 (slice 2): whether a launch of `kind` runs in host mode: the kind has `[host]`, this run has its own mesh socket
-    /// and self reporting is on, and the tool's program says it speaks a protocol version the node does. Never waits: a program whose probe
-    /// has no answer yet is [`HostPlan::Unasked`], probed on a thread of its own once the launch is planned, and this launch runs as the
-    /// screen kinds do (the next one has the answer).
+    /// and self reporting is on, and the tool's program says it speaks a protocol version the node does. Never waits (it is under the
+    /// supervisor's lock; a start waits before it, [`crate::host_probe::HostAsk::ready`]): a program whose probe has no answer yet is
+    /// [`HostPlan::Unasked`], probed on a thread of its own once the launch is planned, and this launch runs as the screen kinds do.
     fn host_launch(&self, kind: &str, program: Option<&str>, extras: &Extras) -> HostPlan {
         let Some(spec) = self.kinds.get(kind).and_then(|k| k.manifest.host.as_ref()) else {
             return HostPlan::Screen;
@@ -100,22 +100,26 @@ impl Supervisor {
             .map(|found| found.path().to_path_buf())
     }
 
-    /// ADR-0190 decision 1: starts the probe of every kind with `[host]` on a thread of its own, so the first launch after the node
-    /// starts finds the answer (a launch never waits for a probe). Never for a kind from the ACP registry (ADR-0190 Security: never for
-    /// a kind the owner may have turned off; such a kind is probed after a launch of it was planned). Harmless to call again.
-    pub fn warm_host_probes(&self) {
-        for (kind, entry) in &self.kinds {
-            if self.registry_kinds.contains(kind) {
-                continue;
-            }
-            if let (Some(spec), Some(first)) =
-                (&entry.manifest.host, entry.manifest.process.launch.first())
-            {
-                if let Some(program) = self.host_program(kind, &self.launch_program(kind, first)) {
-                    self.host_probes.warm(&program, spec);
-                }
-            }
+    /// t-12549: what asks for `kind`'s program without this supervisor's lock ([`crate::host_probe::HostAsk`]): `None` for a kind that
+    /// is never a host here, and for one from the ACP registry (ADR-0190 Security: never probed for a kind the owner may have turned
+    /// off; such a kind is probed after a launch of it was planned). Reads no disk.
+    pub fn host_ask(&self, kind: &str) -> Option<crate::host_probe::HostAsk> {
+        if self.self_report_off || self.registry_kinds.contains(kind) {
+            return None;
         }
+        let manifest = &self.kinds.get(kind)?.manifest;
+        Some(crate::host_probe::HostAsk {
+            probes: Arc::clone(&self.host_probes),
+            spec: manifest.host.clone()?,
+            first: manifest.process.launch.first()?.clone(),
+            dirs: crate::manifests::install_dirs(manifest, &self.sandbox.node_paths()),
+        })
+    }
+
+    /// [`Self::host_ask`] of every kind: warmed at the node's start and looked at again while it runs, so a program that changed has
+    /// its answer before its next launch.
+    pub fn host_asks(&self) -> Vec<crate::host_probe::HostAsk> {
+        self.kinds.keys().filter_map(|k| self.host_ask(k)).collect()
     }
 
     /// ADR-0047 decision 1: a terminal agent's confinement, by its project and kind (`None`: not confined), with what its launch gives

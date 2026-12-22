@@ -260,7 +260,11 @@ All four as recommended ("hepsine önerdiklerin ile evet", relayed by agent-224)
 
 - **Launch (slice 2).** The probe asks the file the node finds for `launch[0]` (installed by Agora, the node's `PATH`, the kind's
   install folders, as `agora doctor` finds it), so `launch[0]` must be the tool itself: a wrapper (`sh -c`) is never a host. A launch
-  never waits for a probe: the first launch after the node starts or after the program changed may run as the screen kinds do.
+  never waits for a probe under the supervisor's lock. **Since t-12549** a start or resume waits before it takes that lock, at most
+  5 s and only while the program has no answer; a probe not done by then leaves that run on the screen. The probe itself may take
+  15 s; one that failed is asked again by a start 60 s later or more; and the node looks once a minute whether a `[host]` program changed. Before, the
+  first run after a tool updated itself was a screen run, and one slow probe kept the kind there until the file changed again.
+  A restart the node makes by itself after a crash does not wait.
   Probes are warmed at node start for every `[host]` kind not from the ACP registry; a registry kind is probed only after a launch of
   it passed the owner's policy.
 - **Who reports (decision 6, answer 2).** The host sends `agora/report_state` and `agora/notify_ack` itself on the socket;

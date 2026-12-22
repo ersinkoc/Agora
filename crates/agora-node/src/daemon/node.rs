@@ -267,7 +267,9 @@ impl Node {
             sup.register_loaded(l);
         }
         // ADR-0190: a kind with `[host]` is probed ahead, so its first launch can run in host mode.
-        sup.warm_host_probes();
+        for ask in sup.host_asks() {
+            ask.warm();
+        }
 
         let mut projects = Vec::new();
         let mut missing_projects = Vec::new();
@@ -1995,6 +1997,12 @@ impl Node {
                         if overdue_looked.elapsed() >= OVERDUE_LOOK_EVERY {
                             overdue_looked = Instant::now();
                             mesh.tell_overdue(now_ms());
+                            // t-12549: a `[host]` program that changed meanwhile (a tool that updates itself) is asked again. The
+                            // lock is let go before the disk is read.
+                            let asks = sup.lock().unwrap_or_else(|e| e.into_inner()).host_asks();
+                            for ask in asks {
+                                ask.warm();
+                            }
                         }
                         spawner.tick();
                         // ADR-0122: the hub's shared items, asked for and verified; what this node refused is said.

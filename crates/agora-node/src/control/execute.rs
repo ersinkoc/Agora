@@ -977,6 +977,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             // worktree made: about half of a start's 75 ms, measured by `agora-bench pipeline`), nor (t-6088 B) while the agent's
             // process is spawned. The lock is held again from the put-back until the start is answered, as before.
             let checkout = crate::supervisor::start_checkout(&req.checkout);
+            wait_for_host(ctx, &a.kind);
             let prepared = ctx.sup().prepare_start(&req, checkout, &requested);
             let p = prepared.map_err(sup_err)?;
             let made = p.make_worktree();
@@ -1814,6 +1815,15 @@ pub(super) fn stop_survivor(
     Ok(())
 }
 
+/// t-12549: before a start or resume of `kind`, with no lock held: a `[host]` kind whose program has no answer that holds is asked,
+/// and waited for a short time ([`crate::host_probe::LAUNCH_WAIT`]).
+fn wait_for_host(ctx: &ControlContext, kind: &str) {
+    let ask = ctx.sup().host_ask(kind);
+    if let Some(ask) = ask {
+        ask.ready();
+    }
+}
+
 /// ADR-0060: brings back an agent the session ledger holds as interrupted, under the same id, in the same folder and project, with its
 /// own session (`new_session` false: the kind's `[resume]` argv or the adapter's session load) or a new one ("Start again"). Refused
 /// when the ledger does not hold it as interrupted, when Resume is asked without a session the kind can continue, when the folder is
@@ -2068,6 +2078,7 @@ fn resume_agent_who(
         // t-12337: a move is resumed through `resume_from` above, never carried further.
         moved: None,
     };
+    wait_for_host(ctx, &entry.kind);
     let (events, views, has_terminal, carried) = {
         let mut sup = ctx.sup();
         // t-6088 B3: judged and prepared under the lock, its process started without it, then put back under it again.
@@ -3030,6 +3041,7 @@ fn launch_checked(
     // Record only an explicitly confirmed identity. A failed process never owns or removes the existing directory.
     bindings.confirm(&info)?;
     drop(bindings);
+    wait_for_host(ctx, &a.kind);
     let mut sup = ctx.sup();
     if let Some(plan) = restart {
         let id = reuse.ok_or_else(|| invalid("agent.restart"))?;
