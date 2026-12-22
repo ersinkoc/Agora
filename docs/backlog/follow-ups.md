@@ -697,6 +697,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `used` and `size` only (the context's level), never input or output tokens or a cost, and writes no `sessions/*/*.jsonl` that
   `[usage.file]` could read, as the terminal version does. Seen with a stand-in model in a sandbox: four turns, four `usage_update`,
   and the released 0.3.93 node passed the level on. It needs WrongStack to report them; the bridge already takes a `cost`.
+  Looked up on 2026-12-22 (t-13262): ACP's published schema (`schema/v1/schema.json`) has no token counts, and its draft takes `usage`
+  out of the `session/prompt` answer, because agents filled it with different things. The draft's way is a `token_usage` update per
+  model call, asked for with `clientCapabilities.session.tokenUsage`, and `cumulativeUsage` on `usage_update`
+  (`docs/rfds/token-usage.mdx` there). Read those once they are in the published schema; not the prompt answer's field.
 
 ## Windows (**win**)
 
