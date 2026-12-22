@@ -11,7 +11,7 @@
 // window says nothing they cannot see; so, unlike sounds, there is no "also while in front"); at most one request every 2 s, what came
 // meanwhile going with the next one (`gate`), and each agent at most once per change of its state (net/finished.ts).
 import { plainName } from './attention';
-import { bounded, type Gate, type SoundEvent, type SoundKind, type SoundPresence, inFront } from './sounds';
+import { bounded, gapOver, type Gate, type SoundEvent, type SoundKind, type SoundPresence, inFront } from './sounds';
 
 export interface DesktopNotifyPrefs { on: boolean; finished: boolean; needsYou: boolean }
 export const DESKTOP_NOTIFY_DEFAULTS: DesktopNotifyPrefs = Object.freeze({ on: false, finished: true, needsYou: true });
@@ -59,7 +59,7 @@ export const NOTIFY_GAP_MS = 2000;
 export function gate(g: Gate, evs: readonly SoundEvent[], nowMs: number): { send?: SoundEvent[]; waitMs?: number; next: Gate } {
   const all = bounded([...g.pending, ...evs]);
   if (all.length === 0) return { next: g };
-  if (g.lastMs === undefined || nowMs - g.lastMs >= NOTIFY_GAP_MS) return { send: all, next: { lastMs: nowMs, pending: [] } };
+  if (g.lastMs === undefined || gapOver(g.lastMs, nowMs, NOTIFY_GAP_MS)) return { send: all, next: { lastMs: nowMs, pending: [] } };
   return { waitMs: g.lastMs + NOTIFY_GAP_MS - nowMs, next: { lastMs: g.lastMs, pending: all } };
 }
 

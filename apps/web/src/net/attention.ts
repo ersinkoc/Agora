@@ -5,6 +5,7 @@
 import { decidableInline } from './fleet';
 import type { AttentionItem } from './fleet';
 import { hasHidden } from './hidden';
+import { gapOver } from './sounds';
 import { visible } from './view';
 
 // How the window gets the person's attention. `modal`: a card over the window for a request that can be answered or reviewed; `banner`:
@@ -113,10 +114,10 @@ export function isTypingTarget(el: Element | null | undefined): boolean {
 export interface Presence { focused: boolean; typing: boolean; lastKeyMs: number; nowMs: number }
 // A modal may open only when the window is focused and the person is not typing: not in a field or a terminal, and not within
 // TYPING_QUIET_MS of a key in one. Otherwise it waits (the banner and the list show it) and nothing takes a keystroke.
-export const mayInterrupt = (p: Presence): boolean => p.focused && !p.typing && p.nowMs - p.lastKeyMs >= TYPING_QUIET_MS;
+export const mayInterrupt = (p: Presence): boolean => p.focused && !p.typing && gapOver(p.lastKeyMs, p.nowMs, TYPING_QUIET_MS);
 
 // When a notification may go out: 0 now, else after this many milliseconds (one trailing notification at the end of the window).
-export const notifyDelay = (lastMs: number | undefined, nowMs: number): number => (lastMs === undefined ? 0 : Math.max(0, lastMs + NOTIFY_WINDOW_MS - nowMs));
+export const notifyDelay = (lastMs: number | undefined, nowMs: number): number => (lastMs === undefined || gapOver(lastMs, nowMs, NOTIFY_WINDOW_MS) ? 0 : lastMs + NOTIFY_WINDOW_MS - nowMs);
 
 // What a notification says: message ids and parameters only, never anything the agent wrote. `named` adds the agent's and machine's display
 // names, and only when each is a plain name (letters, digits, spaces, . _ - @ and the middle dot of "claude · amber", at most NAME_MAX

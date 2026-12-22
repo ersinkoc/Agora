@@ -110,6 +110,10 @@ export const URGENCY: Record<SoundKind, number> = { 'needs-you': 2, finished: 1 
 export const mostUrgent = (evs: readonly SoundEvent[]): SoundEvent | undefined =>
   evs.reduce<SoundEvent | undefined>((best, e) => (!best || URGENCY[e.kind] > URGENCY[best.kind] ? e : best), undefined);
 
+// Whether `gapMs` passed since `lastMs`. A last time still to come means the clock was set back since: how long ago it was is not known,
+// and waiting for the clock to get there again would keep the window silent for hours (F517952).
+export const gapOver = (lastMs: number, nowMs: number, gapMs: number): boolean => nowMs < lastMs || nowMs - lastMs >= gapMs;
+
 // At most one sound in this long.
 export const SOUND_GAP_MS = 1000;
 // What waits for the end of the gap, bounded for each kind (only the most urgent of it plays): many "finished" never push a "needs you"
@@ -129,7 +133,7 @@ export const openGate = (): Gate => ({ pending: [] });
 export function gate(g: Gate, evs: readonly SoundEvent[], nowMs: number): { play?: SoundEvent; waitMs?: number; next: Gate } {
   const all = bounded([...g.pending, ...evs]);
   if (all.length === 0) return { next: g };
-  if (g.lastMs === undefined || nowMs - g.lastMs >= SOUND_GAP_MS) return { play: mostUrgent(all), next: { lastMs: nowMs, pending: [] } };
+  if (g.lastMs === undefined || gapOver(g.lastMs, nowMs, SOUND_GAP_MS)) return { play: mostUrgent(all), next: { lastMs: nowMs, pending: [] } };
   return { waitMs: g.lastMs + SOUND_GAP_MS - nowMs, next: { lastMs: g.lastMs, pending: all } };
 }
 

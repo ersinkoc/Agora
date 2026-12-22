@@ -37,6 +37,11 @@ describe('the rules', () => {
 });
 
 describe('the rate', () => {
+  it('goes at once after the clock is set back (F517952)', () => {
+    const last = gate(openGate(), [fin('a')], 10_000_000).next;
+    expect(gate(last, [needs('b')], 10_000).send).toEqual([needs('b')]);
+  });
+
   it('sends a burst as one request, and at most one request in the gap; nothing is dropped', () => {
     const t0 = 1_000_000;
     const first = gate(openGate(), [fin('a'), needs('b')], t0);

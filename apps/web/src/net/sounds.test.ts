@@ -127,6 +127,11 @@ describe('a burst is one sound', () => {
     expect(r.next.lastMs).toBe(11_000);
   });
 
+  it('plays at once after the clock is set back (F517952)', () => {
+    const last = gate(openGate(), [fin('a')], 10_000_000).next;
+    expect(gate(last, [asks('b')], 10_000).play).toEqual(asks('b'));
+  });
+
   it('plays the most urgent of a burst: needs you before finished', () => {
     expect(gate(openGate(), [fin('a'), asks('b'), fin('c')], 0).play).toEqual(asks('b'));
     const held = gate(gate(openGate(), [fin('a')], 0).next, [fin('b'), asks('c')], 500);

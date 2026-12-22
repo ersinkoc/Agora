@@ -54,6 +54,11 @@ describe('isTypingTarget', () => {
 });
 
 describe('mayInterrupt and notifyDelay', () => {
+  it('go on after the clock is set back (F517952)', () => {
+    const last = 10 * 3_600_000, back = last - 3 * 3_600_000;
+    expect(notifyDelay(last, back)).toBe(0);
+    expect(mayInterrupt({ focused: true, typing: false, lastKeyMs: last, nowMs: back })).toBe(true);
+  });
   const p = { focused: true, typing: false, lastKeyMs: 0, nowMs: TYPING_QUIET_MS };
   it('needs focus, no typing and a quiet period', () => {
     expect(mayInterrupt(p)).toBe(true);
