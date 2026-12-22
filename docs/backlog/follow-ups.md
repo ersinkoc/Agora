@@ -871,10 +871,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   wait. One real miss was found and fixed on the way: a socket seen before the supervisor put its agent in place (t-6088) was cached
   as no-one's for its whole life (`ListenerScan::forget_unowned`). If the script fails again, keep the node log (`AGORA_E2E_LOGS`)
   before widening the wait.
-- `a_host_s_events_say_its_state_and_only_its_own_process_gets_its_mail` (`crates/agora-node/tests/host_reports.rs`) failed once on
-  blackview while the machine was overloaded (2026-12-22, load about 19), then passed 12 of 12: the third `turn_end` was accepted without
-  its waiting message. The message was not lost: the next stop's answer counted it. A likely cause, not proven, is the 1 s an answer
-  has (`hook_mail::ANSWER_WITHIN`): a later one says no mail on purpose. The test asks for the mail at a stop whatever the time took.
 - The shared 20 s wait in `crates/agora/tests/hub_dial.rs` failed once on gmktec under heavy load (`e4ce46439`).
   The caller was not recorded. On blackview (t-13417), four concurrent copies of the whole file on three CPUs
   passed 56/56 each (224 checks, one test thread per copy). That gives only four trials per caller.
