@@ -41,10 +41,16 @@ None of 1 to 4 is in 0.3.93.
 - macOS, because the screen was locked and a click does not reach a window behind the lock: full screen in the Office, the file picker.
   Reading the clipboard was left out because it would read the person's own.
 - Linux: the window after a hub update, the file picker and pasting are asked of agent-69.
-- Windows: the whole table. No agent ran the built app there for this round.
+- Windows: the whole table, not run. A run with the window never shown, driven over CDP only, was stopped by its own guard on
+  2026-12-22 at 19:45 before its first step: the debug build is a console program, and its console window became visible (see
+  below). The rows go to the maintainer's half hour on WHITE with a release build: saving and where it went, the reload after a hub
+  update, a `confirm` question, the file picker, a link to the browser, full screen, and a passkey. By reading: on Windows the shell
+  leaves a save to WebView2 (`saved.rs`), so the page's own notice is not expected there; WebView2's download list is.
 
 ## How it was run
 
-The built app with a scratch home, identifier and hub, driven by scripts. For the macOS runs of saving and of the hub
+The built app with a scratch home, identifier and hub, driven by scripts. On Windows use a release build: a debug build of the app is a console program
+(`windows_subsystem = "windows"` is set for release only), so it opens a console window, also when started hidden with Windows
+Terminal as the default terminal; and give it `AGORA_HOME` explicitly, as on WHITE the person's own is set for the whole account. For the macOS runs of saving and of the hub
 update the screen was locked: the scripts started the saves and pressed Reload in the page, not with a mouse. The tunnel is also checked in CI now
 (`scripts/e2e-desktop-tunnel.mjs`, 127e7ed0f), which would have caught 3, but not 1, 2 or 4: those are the webview's own.
