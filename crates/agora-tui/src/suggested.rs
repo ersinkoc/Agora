@@ -8,7 +8,7 @@
 //! The agent's note is never shown here: it is untrusted text (ADR-0088), and the window shows it with the card. Its presence only
 //! picks the wording, as in the window.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use agora_i18n::{key, Arg};
@@ -46,6 +46,20 @@ pub struct Said {
 }
 
 impl Said {
+    /// One free footer slot. Skip repeats without consuming the next distinct suggestion.
+    pub(crate) fn next_for_footer(
+        &mut self,
+        waiting: &mut VecDeque<Suggested>,
+        now: Instant,
+    ) -> Option<Suggested> {
+        while let Some(s) = waiting.pop_front() {
+            if self.take(&s, now) {
+                return Some(s);
+            }
+        }
+        None
+    }
+
     /// Whether to say this suggestion now; when it is, it is remembered.
     pub fn take(&mut self, s: &Suggested, now: Instant) -> bool {
         self.at
@@ -182,6 +196,26 @@ mod tests {
         ));
         // A minute later it is said again.
         assert!(said.take(&first, at + REPEAT_QUIET));
+    }
+
+    #[test]
+    fn two_servers_in_one_batch_get_separate_footer_lines() {
+        let mut said = Said::default();
+        let at = Instant::now();
+        let first = suggested("n1", "agent-3", 4101, false);
+        let second = suggested("n1", "agent-3", 4102, false);
+        let mut waiting = VecDeque::from([
+            first.clone(),
+            suggested("n1", "agent-3", 4101, true),
+            second.clone(),
+        ]);
+        assert_eq!(said.next_for_footer(&mut waiting, at), Some(first.clone()));
+        assert_eq!(waiting.len(), 2);
+        assert_eq!(said.at.len(), 1);
+        assert_eq!(said.next_for_footer(&mut waiting, at), Some(second));
+        waiting.push_back(first);
+        assert_eq!(said.next_for_footer(&mut waiting, at), None);
+        assert!(waiting.is_empty());
     }
 
     #[test]

@@ -1257,6 +1257,15 @@ impl Session {
         self.seen.suggestions.drain(..).collect()
     }
 
+    /// Take one new suggestion only when the console has a free footer line.
+    pub fn next_preview(
+        &mut self,
+        said: &mut crate::suggested::Said,
+        now: std::time::Instant,
+    ) -> Option<crate::suggested::Suggested> {
+        said.next_for_footer(&mut self.seen.suggestions, now)
+    }
+
     /// ADR-0196 (t-11453): the addresses agents asked to open since the last call, oldest first.
     pub fn take_offers(&mut self) -> Vec<crate::offered::Offered> {
         self.seen.offers.drain(..).collect()

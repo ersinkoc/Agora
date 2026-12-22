@@ -159,7 +159,8 @@ machine explicitly selected in the manual chooser goes offline, the window asks 
 The terminal client (`agora tui`, `crates/agora-tui/src/suggested.rs`; t-11018) cannot show a page. A `PreviewSuggested` that comes
 after its snapshot is one footer line, in the window's words, ending "Open it from Preview in the window". It never shows the agent's
 note and opens nothing. A machine and port said within the minute are not said again (the node's repeat that brings a note), and no line
-is put over a long notice open above the footer.
+is put over a long notice open above the footer. Suggestions wait for a free footer and appear one at a time, oldest
+first. At most 16 wait. A new arrival at that limit displaces the oldest waiting suggestion.
 
 An agent's open (ADR-0196, `crates/agora-tui/src/offered.rs`; t-11453) is a footer line too: "<agent> wants to open <host/path>.
 Shift+O opens it here." Shift+O (`open-url.open`) asks the machine for the full address (`OpenUrlTake`) and opens it on the computer the

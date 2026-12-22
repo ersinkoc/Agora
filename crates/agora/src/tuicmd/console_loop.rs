@@ -190,19 +190,6 @@ pub(super) fn console(
             c.notice = pair_result_line(say, &name, ended);
             redraw = true;
         }
-        // ADR-0088 (t-11018): a machine saw an agent's server listening. A terminal cannot show the page, so the footer says who
-        // started it, where, and that the window's Preview opens it; nothing is opened here. Not over a long notice open above it.
-        for x in session.take_suggestions() {
-            if c.note.open {
-                continue;
-            }
-            if let Some(s) = c.snapshot.as_ref() {
-                if c.suggested.take(&x, Instant::now()) {
-                    c.notice = agora_tui::suggested::line(s, &x, &text);
-                    redraw = true;
-                }
-            }
-        }
         // ADR-0196 (t-11453): an agent asked its machine to open an address. The footer names it and Shift+O opens it here; a loopback
         // one is the machine's own port, and the line sends the person to Preview in the window. Not over a long notice open above it.
         for x in session.take_offers() {
@@ -214,6 +201,15 @@ pub(super) fn console(
                 c.notice_at = Instant::now();
                 c.offered = (!x.loopback).then_some(x);
                 redraw = true;
+            }
+        }
+        // ADR-0088: one preview per free footer. Leave the others queued behind it or an open offer.
+        if !c.note.open && c.notice.is_empty() && c.typing_refused.is_none() {
+            if let Some(s) = c.snapshot.as_ref() {
+                if let Some(x) = session.next_preview(&mut c.suggested, Instant::now()) {
+                    c.notice = agora_tui::suggested::line(s, &x, &text);
+                    redraw = true;
+                }
             }
         }
         // ADR-0090: the settings the open chat agent reported (the effort on its line, what `/effort` and `/set` take).
