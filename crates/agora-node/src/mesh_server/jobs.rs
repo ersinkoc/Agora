@@ -188,6 +188,20 @@ fn queue(row: &mut Value, position: u32, waits_for: Option<WaitsFor>) {
     }
 }
 
+/// The word for an end that is not the job's own. Nothing of a job that was `not_started_*` ran, nor of a confined one that was
+/// `memory_cap_not_set`.
+fn end_reason(ended: &Ended) -> Option<String> {
+    Some(match ended {
+        Ended::Exit(_) | Ended::Cancelled => return None,
+        Ended::Timeout { .. } => "time_limit".into(),
+        Ended::MemoryCap => "memory_cap".into(),
+        Ended::NodeRestart => "node_restart".into(),
+        Ended::AgentGone => "agent_gone".into(),
+        Ended::Refused("memory_cap") => "memory_cap_not_set".into(),
+        Ended::Refused(why) => format!("not_started_{why}"),
+    })
+}
+
 struct Local {
     runner: Arc<Runner>,
     identities: Arc<IdentitiesSlot>,
@@ -212,6 +226,14 @@ impl Local {
         }
         if let Some(Ended::Exit(exit)) = &job.ended {
             row["exit"] = json!(exit);
+        }
+        // Why it ended without an exit of its own (t-13310): `ended` alone does not tell an agent whether anything of it ran.
+        if let Some(reason) = job.ended.as_ref().and_then(end_reason) {
+            row["reason"] = json!(reason);
+        }
+        // Null: the system holds it to no cap (a watched one, macOS, may still be ended over its limit).
+        if job.started_ms.is_some() {
+            row["memory_cap_bytes"] = json!(job.memory_cap_bytes);
         }
         if let Some(peak) = job.memory_peak_bytes {
             row["memory_peak_bytes"] = json!(peak);
@@ -547,6 +569,24 @@ mod tests {
             );
         }
         let status = local.status(&job);
+        assert!(status.get("reason").is_none(), "{status}");
+        assert_eq!(status.get("memory_cap_bytes"), Some(&Value::Null));
+        for (ended, word) in [
+            (Ended::Timeout { limit_s: 60 }, Some("time_limit")),
+            (Ended::MemoryCap, Some("memory_cap")),
+            (Ended::NodeRestart, Some("node_restart")),
+            (Ended::AgentGone, Some("agent_gone")),
+            (Ended::Refused("memory_cap"), Some("memory_cap_not_set")),
+            (Ended::Refused("checkout"), Some("not_started_checkout")),
+            (Ended::Cancelled, None),
+        ] {
+            let mut job = job.clone();
+            job.ended = Some(ended);
+            job.memory_cap_bytes = Some(5);
+            let row = local.status(&job);
+            assert_eq!(row["reason"].as_str(), word, "{row}");
+            assert_eq!(row["memory_cap_bytes"], 5);
+        }
         let owner = agora_core::team::AgentIdentity {
             node: agora_core::NodeId::new("fixture"),
             agent: job.agent.clone(),

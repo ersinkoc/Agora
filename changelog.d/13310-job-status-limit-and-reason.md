@@ -1,0 +1,1 @@
+- `job_status` and `job_wait` now tell an agent the memory limit in force on its job and why a job ended that did not end by itself (t-13310).

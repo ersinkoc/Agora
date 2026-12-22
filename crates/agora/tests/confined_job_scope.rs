@@ -11,7 +11,6 @@ const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 mod fake_agent_bin;
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -38,10 +37,25 @@ fn wait<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bus {
     Real,
-    /// None there, beside a `systemd-run` that works until the test makes the file `no-manager`.
-    Gone,
-    /// One that never answers whole, beside such a `systemd-run`.
+    /// The real one, by a link in the test's folder that it can take away ([`Rig::bus_goes`]).
+    Linked,
+    /// None at that path, while `systemd-run` works: it has a way to the manager that needs no bus.
+    Missing,
+    /// One at that path that takes every connection and never answers whole, while `systemd-run` works.
     Silent,
+}
+
+/// The path of the user's real bus, as the node would find it.
+fn real_bus() -> PathBuf {
+    let named = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
+    match named
+        .split(',')
+        .next()
+        .and_then(|a| a.strip_prefix("unix:path="))
+    {
+        Some(path) => path.into(),
+        None => PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap()).join("bus"),
+    }
 }
 
 struct Rig {
@@ -127,33 +141,14 @@ impl Rig {
         .unwrap();
         let mut cmd = Command::new(AGORA);
         if bus != Bus::Real {
-            let shim = dir.join("shim");
-            std::fs::create_dir(&shim).unwrap();
-            let run = shim.join("systemd-run");
-            std::fs::write(
-                &run,
-                format!("#!/bin/sh\n[ ! -e '{}' ] || exit 1\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n", dir.join("no-manager").display()),
-            )
-            .unwrap();
-            std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let path = std::env::var("PATH").unwrap();
-            cmd.env("PATH", format!("{}:{path}", shim.display())).env(
+            cmd.env(
                 "DBUS_SESSION_BUS_ADDRESS",
                 format!("unix:path={}", dir.join("s/bus").display()),
             );
-            if bus == Bus::Silent {
-                // Takes every connection, says one byte a second and never a whole word.
-                let l = std::os::unix::net::UnixListener::bind(dir.join("s/bus")).unwrap();
-                std::thread::spawn(move || {
-                    for c in l.incoming().map_while(Result::ok) {
-                        std::thread::spawn(move || {
-                            let mut c = c;
-                            while c.write_all(b"O").is_ok() {
-                                std::thread::sleep(Duration::from_secs(1));
-                            }
-                        });
-                    }
-                });
+            match bus {
+                Bus::Linked => std::os::unix::fs::symlink(real_bus(), dir.join("s/bus")).unwrap(),
+                Bus::Silent => silent_bus(&dir.join("s/bus")),
+                Bus::Real | Bus::Missing => {}
             }
         }
         let node = cmd
@@ -237,7 +232,42 @@ impl Rig {
     }
 }
 
+/// A bus that takes every connection, says one byte a second and never a whole word.
+fn silent_bus(at: &std::path::Path) {
+    let l = std::os::unix::net::UnixListener::bind(at).unwrap();
+    std::thread::spawn(move || {
+        for c in l.incoming().map_while(Result::ok) {
+            std::thread::spawn(move || {
+                let mut c = c;
+                while c.write_all(b"O").is_ok() {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            });
+        }
+    });
+}
+
 impl Rig {
+    fn bus_goes(&self) {
+        std::fs::remove_file(self.dir.join("s/bus")).unwrap();
+    }
+
+    /// Submits jobs until one ran in a scope of its own (`scoped`) or without one; refused ones and those that ran the other way pass.
+    /// That one's end.
+    fn until_a_job_runs(&self, scoped: bool) -> Value {
+        wait("a job that runs that way", || {
+            let _ = std::fs::remove_file(self.dir.join("out/ran-in"));
+            let end = self.end_of(&self.submit("cat /proc/self/cgroup > ran-in", 60));
+            let cgroup = std::fs::read_to_string(self.dir.join("out/ran-in")).ok()?;
+            assert_eq!(
+                (&end["state"], &end["exit"]),
+                (&json!("done"), &json!(0)),
+                "{end}"
+            );
+            (cgroup.contains("agora-job-") == scoped).then_some(end)
+        })
+    }
+
     /// No unit of this node's jobs is left with the user manager, a failed one included (their names end in the node's process id).
     fn left_no_unit(&self) {
         let out = Command::new("systemctl")
@@ -316,46 +346,75 @@ fn a_confined_job_over_its_cap_is_ended_there() {
     assert!(rig.dir.join("out/ran").exists(), "{end}");
     assert_eq!(end["state"], "ended", "not told as ended at its cap: {end}");
     assert!(end["exit"].is_null(), "{end}");
+    assert_eq!(end["reason"], "memory_cap", "{end}");
+    assert_eq!(end["memory_cap_bytes"], CAP, "{end}");
     let peak = end["memory_peak_bytes"].as_u64().unwrap();
     assert!(peak <= CAP, "{end}");
 }
 
-/// The user manager goes away while the node lives: the job that finds it gone is refused, and the ones after it run without a scope, as
-/// on a machine that never had one (`jobs.uncapped = on` here), never refused until the node starts again.
+/// t-13310: a machine whose `systemd-run` works (over the manager's own socket) and that has no usable user bus, a server or a container:
+/// a confined job runs as on a machine without scopes, from the first one on, and its row and its end say that there is no cap. Before,
+/// each one was refused.
 #[test]
-fn a_confined_job_whose_scope_is_refused_never_runs_and_later_ones_find_the_manager_gone() {
-    let Some(rig) = Rig::new("refused", Bus::Gone) else {
+fn a_confined_job_runs_without_a_scope_where_there_is_no_user_bus() {
+    for bus in [Bus::Missing, Bus::Silent] {
+        let tag = if bus == Bus::Missing { "nobus" } else { "mute" };
+        let Some(rig) = Rig::new(tag, bus) else {
+            return;
+        };
+        for _ in 0..3 {
+            let job = rig.submit("cat /proc/self/cgroup > ran-in", 60);
+            let end = rig.end_of(&job);
+            assert_eq!(end["state"], "done", "{tag}: {end}");
+            assert_eq!(
+                end.get("memory_cap_bytes"),
+                Some(&Value::Null),
+                "{tag}: {end}"
+            );
+            assert!(end["memory_peak_bytes"].is_null(), "{tag}: {end}");
+            let cgroup = std::fs::read_to_string(rig.dir.join("out/ran-in")).unwrap();
+            assert!(!cgroup.contains("agora-job-"), "{tag}: {cgroup}");
+        }
+        rig.left_no_unit();
+    }
+}
+
+/// The user bus goes away while the node lives: the job that finds it gone is refused with that name, never run without its cap; the ones
+/// after it run without a scope, as on a machine that never had one; and once the bus is back they get their scopes again.
+#[test]
+fn a_confined_job_whose_scope_is_refused_never_runs_and_later_ones_find_the_bus_gone() {
+    let Some(rig) = Rig::new("refused", Bus::Linked) else {
         return;
     };
+    rig.until_a_job_runs(true);
+    rig.bus_goes();
     let job = rig.submit("touch ran", 60);
     let end = rig.end_of(&job);
     assert_eq!(end["state"], "ended", "{end}");
     assert!(end["exit"].is_null(), "{end}");
+    assert_eq!(end["reason"], "memory_cap_not_set", "{end}");
     assert!(!rig.dir.join("out/ran").exists(), "it ran: {end}");
     rig.left_no_unit();
 
-    // `systemd-run` still answered then, so the node's look said yes again; from now on it fails as the bus does.
-    std::fs::write(rig.dir.join("no-manager"), "").unwrap();
-    let end = wait("a job that runs again", || {
-        let job = rig.submit("cat /proc/self/cgroup > later", 60);
-        let end = rig.end_of(&job);
-        (end["state"] == "done").then_some(end)
-    });
-    assert_eq!(end["exit"], 0, "{end}");
+    let end = rig.until_a_job_runs(false);
     assert!(
         end["memory_peak_bytes"].is_null(),
         "no scope's figures: {end}"
     );
-    let cgroup = std::fs::read_to_string(rig.dir.join("out/later")).unwrap();
-    assert!(!cgroup.contains("agora-job-"), "{cgroup}");
+    std::os::unix::fs::symlink(real_bus(), rig.dir.join("s/bus")).unwrap();
+    rig.until_a_job_runs(true);
+    rig.left_no_unit();
 }
 
-/// A bus that answers a little at a time holds a job no longer than the scope may take, and a cancel in that time is told as one.
+/// A bus that stops answering whole holds a job no longer than the scope may take, and a cancel in that time is told as one.
 #[test]
 fn a_cancel_while_the_scope_is_being_made_ends_the_job_before_it_runs() {
-    let Some(rig) = Rig::new("silent", Bus::Silent) else {
+    let Some(rig) = Rig::new("silent", Bus::Linked) else {
         return;
     };
+    rig.until_a_job_runs(true);
+    rig.bus_goes();
+    silent_bus(&rig.dir.join("s/bus"));
     let job = rig.submit("touch ran", 60);
     wait("the job running", || {
         let now = rig.tool("job_status", &json!({"job_id": job}))?;

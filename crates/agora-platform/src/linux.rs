@@ -3615,6 +3615,53 @@ fn scopes_now(state: &'static std::sync::atomic::AtomicU8, probe: fn() -> bool) 
     }
 }
 
+/// Whether [`put_in_job_scope`] works for this process, as [`SCOPES`]. An answer of its own (t-13310): `systemd-run` reaches the user's
+/// manager over the manager's own socket, a confined job's scope is asked for over the user's bus, and a machine can have the one without
+/// the other (a server without a user bus, a container).
+static JOB_SCOPES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(SCOPES_UNKNOWN);
+
+/// [`crate::confined_job_scopes`] on Linux. Never waits, as [`user_scopes`]. After a no each call asks again beside itself, so a bus that
+/// came or came back is found by a later job and not only by the node's next start.
+pub(crate) fn job_scopes() -> bool {
+    job_scopes_now(&JOB_SCOPES, probe_job_scopes)
+}
+
+fn job_scopes_now(state: &'static std::sync::atomic::AtomicU8, probe: fn() -> bool) -> bool {
+    scopes_now(state, probe) || {
+        start_probe(state, SCOPES_NO, probe);
+        false
+    }
+}
+
+/// [`crate::recheck_confined_job_scopes`] on Linux.
+pub(crate) fn recheck_job_scopes() -> bool {
+    start_probe(&JOB_SCOPES, SCOPES_YES, probe_job_scopes)
+}
+
+/// Puts a program that only waits in a capped job scope, by the very way a confined job takes, within its time limit. Its unit is named as
+/// this process's jobs are, so one that a manager kept although it answered too late is cleared with theirs.
+fn probe_job_scopes() -> bool {
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let asked = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let Ok(mut child) = std::process::Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let scope = crate::JobScope {
+        unit: job_unit_of(&format!("agora-job-check-{asked}-{}", std::process::id())),
+        memory_max: Some(64 << 20),
+    };
+    let made = put_in_job_scope(child.id(), &scope).is_ok();
+    drop(child.stdin.take()); // its input ends, and it with it
+    let _ = child.kill();
+    let _ = child.wait();
+    made
+}
+
 /// [`crate::own_scopes`] on Linux.
 pub(crate) fn own_scopes() -> bool {
     user_scopes()
@@ -3643,6 +3690,7 @@ pub(crate) fn in_service(cgroup: &str) -> bool {
 /// [`crate::prepare_own_scopes`] on Linux.
 pub(crate) fn prepare_own_scopes() {
     let _ = user_scopes();
+    let _ = job_scopes();
 }
 
 /// The agents' own scopes the user manager still lists although nothing runs in them any more: a program that ends in the moment its
@@ -4766,6 +4814,19 @@ mod scope_tests {
             "a no is not rechecked"
         );
         WORKS.store(SCOPES_NO, Ordering::Release);
+    }
+
+    /// t-13310: a confined job's scopes are off after a no, and each later question asks again beside itself, one at a time.
+    #[test]
+    fn a_no_for_confined_jobs_scopes_is_asked_again() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        static WORKS: AtomicU8 = AtomicU8::new(SCOPES_UNKNOWN);
+        assert!(!job_scopes_now(&WORKS, || false), "not while checking");
+        assert_eq!(settle(&WORKS), SCOPES_NO);
+        assert!(!job_scopes_now(&WORKS, || true), "still the old answer");
+        assert_eq!(settle(&WORKS), SCOPES_YES);
+        assert!(job_scopes_now(&WORKS, || unreachable!()));
+        assert_eq!(WORKS.load(Ordering::Acquire), SCOPES_YES);
     }
 
     /// A program that is not there is never wrapped: its start must fail at once, not start systemd-run and fail inside it.

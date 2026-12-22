@@ -1342,7 +1342,12 @@ The connection checks pending waits without blocking on each pass through its lo
 The runner answers status with `job_id` and `state` (`waiting`, `running`, `done`, `ended` or `cancelled`).
 A waiting job includes its position and, when known, `waits_for` (`slot`, `cpu`, `memory` or `exclusive`).
 The answer includes `started_ms`, `exit`, `duration_ms`, `memory_peak_bytes`, `cpu_ms`, `tail` and `log` when
-available. A status query for another agent's job returns an empty list. Cancellation is limited to the submitting
+available. Once a job started, `memory_cap_bytes` is the memory limit the system holds it to, or null for
+none. On macOS the system has none and the node watches the job instead: there it is null too, and a job over its limit is still ended,
+with the reason `memory_cap`. A job that did not end by itself says
+why in `reason`: `time_limit`, `memory_cap` (ended at its limit), `memory_cap_not_set` (its limit could not be put in force; nothing of a
+confined job ran), `node_restart`, `agent_gone`, or `not_started_` and `checkout`, `confinement` or `start`. A cancelled one says so in
+`state`. (t-13310; a node before 0.3.94 sends neither.) A status query for another agent's job returns an empty list. Cancellation is limited to the submitting
 agent. Errors use `job.unknown`, `job.not_yours`, `job.limit` or `job.refused` with a fixed reason code (error-codes.md lists them).
 An agent refused `agent_restart_needed` runs, but its node took it up after a restart without a kept record of how it was launched
 (it was started while jobs were off, or by an older node);

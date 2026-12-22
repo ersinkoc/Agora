@@ -643,14 +643,19 @@ The kernel ends everything in a process namespace with its first process, `setsi
   (`StartTransientUnit` with the step's process id), and sends the plan only once `/proc` shows the step in the scope and `memory.max`
   reads as asked. One limit of 5 s holds for all of it.
 - Whether a confined job gets a scope is decided once, when the job is admitted, so its row and its run never differ.
-- A refused scope makes the node ask again whether there is a user manager. When it went away while the node ran, the job that finds it
-  gone ends as `memory_cap`, and later ones run as on a machine without one.
-  While it asks (up to 2 s), other confined jobs start without a scope, and their rows say so.
+- Whether confined jobs get scopes is asked by making one, over the user's bus with a cap, as a job's is made (t-13310). `systemd-run` is no
+  witness for it: it reaches the manager over the manager's own socket, and a server without a user bus or a container has the one and not
+  the other. Asked by `systemd-run`, as first built, every confined job was refused there. Such a machine now counts as one without scopes
+  for confined jobs: they run with no cap, and `memory_cap_bytes` says null. Other jobs keep their cap, so jobs are on there without
+  `jobs.uncapped`, as in 0.3.93.
+- A refused scope makes the node ask again. When the bus went away while the node ran, the job that finds it gone ends with the reason
+  `memory_cap_not_set`, and later ones run without a scope. Each of those makes the node ask again beside it, so a bus that is back is found.
+  While it asks (up to 5 s), other confined jobs start without a scope, and `memory_cap_bytes` says so.
 - A cancel that comes while the scope is being made is told as a cancel; nothing of the job ran.
 - A job ended at its cap is told as `memory_cap` for a scope made this way too.
 - From a job's admission to its first command, 21 jobs one after the other: median 38 ms with the scope, 31 ms before it. Two or three
   of each 21 took 250 to 500 ms, with and without the scope.
-- Tests: `crates/agora/tests/confined_job_scope.rs`, a real node with the fake agent. All four fail on the code before.
+- Tests: `crates/agora/tests/confined_job_scope.rs`, a real node with the fake agent. All four fail on the code before. A fifth has no usable bus from the start (t-13310).
 
 ### Question for the maintainer
 

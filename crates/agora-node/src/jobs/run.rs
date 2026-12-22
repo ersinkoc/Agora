@@ -418,10 +418,10 @@ pub fn run(
             return done(Ended::Refused("confinement"), String::new())
         }
         Err(e) if agora_platform::scope_not_made(&e) => {
-            // Never on without the cap its row shows. A user manager that went away since it was last asked is asked again, so the
+            // Never on without the cap its row shows. A user bus that went away since it was last asked is asked again, so the
             // next job finds the truth; what the manager may still keep of this scope is cleared.
             crate::log_line!("job scope not made: {e}");
-            agora_platform::recheck_own_scopes();
+            agora_platform::recheck_confined_job_scopes();
             if let Some(u) = &unit {
                 agora_platform::job_scope_ended_by_memory(u, Duration::ZERO);
             }

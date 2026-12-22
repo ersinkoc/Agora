@@ -771,12 +771,13 @@ pub fn confined_job_scope(name: &str, memory_max: Option<u64>) -> Option<JobScop
     }
 }
 
-/// Whether a confined job started now is to get a scope of its own: a user manager that answered when it was last asked
-/// ([`recheck_own_scopes`]), and a start through the start step.
+/// Whether a confined job started now is to get a scope of its own: the user's bus gave one when it was last asked
+/// ([`recheck_confined_job_scopes`]), and a start through the start step. Not [`own_scopes`]' answer, which a machine without a user bus
+/// can give too (t-13310).
 pub fn confined_job_scopes() -> bool {
     #[cfg(target_os = "linux")]
     {
-        unix::own_step().is_some() && linux::user_scopes()
+        unix::own_step().is_some() && linux::job_scopes()
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -1273,6 +1274,18 @@ pub fn recheck_own_scopes() -> bool {
     #[cfg(target_os = "linux")]
     {
         linux::recheck_own_scopes()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// A confined job's scope could not be made ([`scope_not_made`]): as [`recheck_own_scopes`], for [`confined_job_scopes`].
+pub fn recheck_confined_job_scopes() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::recheck_job_scopes()
     }
     #[cfg(not(target_os = "linux"))]
     {
