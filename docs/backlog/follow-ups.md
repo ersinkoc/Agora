@@ -938,7 +938,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
   t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
   `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
-  in 17.01 s. The source of the interruption is unknown.
+  in 17.01 s. The source of the interruption is unknown. On Linux (t-13417), six of eight concurrent copies failed at
+  startup when they picked the same ports. Letting the OS choose the port passed 200/200 on two CPUs. The collision
+  caused assertion failures, which do not explain the earlier SIGTERM. Keep the runner's termination log if it recurs.
 
 - `crates/agora/tests/hold_node.rs` `a_reattached_idle_agent_is_idle_not_unknown_even_when_its_screen_says_nothing`: "timed out waiting
   for the idle state" (the 20 s `wait_for`) once on Windows CI (run on 1aa60f2e, a test-only change to another test), after passing on

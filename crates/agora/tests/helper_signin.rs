@@ -52,13 +52,13 @@ fn git(dir: &Path, args: &[&str]) {
         .success());
 }
 
-fn free_port(from: u16) -> u16 {
-    (from..from + 500)
-        .find(|p| {
-            std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()
-                && std::net::TcpStream::connect(("127.0.0.1", *p)).is_err()
-        })
-        .expect("a free port")
+fn free_port() -> u16 {
+    // Scanning from 18300 lets parallel runs pick the same port before either hub starts.
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 fn toml_string(s: &str) -> String {
@@ -149,7 +149,7 @@ fn a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps() {
         ),
     )
     .unwrap();
-    let port = free_port(18300);
+    let port = free_port();
     std::fs::write(
         home.join("machine.toml"),
         format!(
