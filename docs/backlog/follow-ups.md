@@ -792,6 +792,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- On Linux, the pinned visual check timed out once on plugin desktop light waiting for the login project counts to fold
+  (`scripts/visual-regression.mjs`, 2026-12-22, t-12960). The full repeat matched all 28 screens. At 1280 × 900, 30 more
+  light draws folded correctly (10 normal, 10 with 4× CPU slowdown, 5 with the font delayed 1.7 s, 5 with both). On the
+  277 px row, the full counts grew from 136 to 141 px as the font arrived and folded without a resize. Capture the row,
+  font state and counts width at the next timeout before changing the wait or the measurement.
 - `E2E_ENGINE=webkit node scripts/e2e-agent-use.mjs` on Linux (2026-12-22, t-12872) measured five controls under
   2 px just after switching to 480 px, once in three runs of the same build. The row was already flex and the next
   check found all three sort buttons. Both repeats measured zero tiny controls. Capture the boxes and frame timing
