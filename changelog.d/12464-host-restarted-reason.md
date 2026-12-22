@@ -1,1 +1,2 @@
-- A WrongStack agent that was running when Agora restarted cannot be woken for messages until it is started again. `agora doctor` now names such agents, and an agent that writes to one is told why no wake follows (t-12464).
+- `agora doctor` names the WrongStack agents that cannot be woken for messages because an older Agora started them before it
+  restarted, and an agent that writes to one is told why no wake follows (t-12464).

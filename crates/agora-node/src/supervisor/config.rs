@@ -520,11 +520,32 @@ impl Supervisor {
             .is_some_and(|k| k.manifest.hooks.is_some() || k.manifest.status_line.is_some())
     }
 
+    /// ADR-0190 Amendment D decision 3: the report token and the host protocol version a run of `kind` taken up from the holder goes on
+    /// with. A `[host]` kind's run is in host mode only with both the version its launch was recorded with (`host`, one this node speaks
+    /// with the kind) and its token; with one missing it keeps neither, and no wake reaches it until its next launch
+    /// ([`Self::host_restarted`]). Any other kind keeps its token when a launch of it gets one, and never a version.
+    pub(super) fn taken_up_mode(
+        &self,
+        kind: &str,
+        token: Option<String>,
+        host: Option<u32>,
+    ) -> (Option<String>, Option<u32>) {
+        let spec = self.kinds.get(kind).and_then(|k| k.manifest.host.as_ref());
+        let Some(spec) = spec else {
+            return (token.filter(|_| self.reports_at_launch(kind)), None);
+        };
+        let spoken = host.filter(|v| (spec.min..=crate::host_probe::ceiling(spec)).contains(v));
+        match (token, spoken) {
+            (Some(token), Some(version)) => (Some(token), Some(version)),
+            _ => (None, None),
+        }
+    }
+
     /// ADR-0079 decision 4: takes an agent the holder kept running while the node was away: it is put back as `r.id` with its terminal,
     /// which first shows what it printed meanwhile (`held.info.buffer`) and then gets a resize nudge, so full-screen agents redraw.
     /// Nothing is started. On failure nothing is left behind, and the agent stays in the holder.
-    /// t-11636 slice 5b: `kept_sid`, the agent SID read from a kept agent's token before its take-up (`Supervisor::kept_agent_sid`), is
-    /// the identity its endpoint is made for ([`take_up_identity`]).
+    /// `kept` is what was read of its process before: the identity its endpoint is made for ([`take_up_identity`]) and its host mode
+    /// ([`Self::taken_up_mode`]).
     pub fn adopt_held(
         &mut self,
         r: Restore,
@@ -532,7 +553,7 @@ impl Supervisor {
         session: &std::sync::Arc<HolderSession>,
         started: Option<SystemTime>,
         now: Instant,
-        kept_sid: Option<String>,
+        kept: super::KeptRun,
     ) -> Result<(), SupervisorError> {
         let id = r.id.clone();
         let (kind, project, worktree) = (r.kind.clone(), r.project.to_string(), r.folder.clone());
@@ -548,11 +569,10 @@ impl Supervisor {
         };
         // ADR-0118 Amendment E: the run's report token, handed back by a holder that proved itself (version 9) for this very agent
         // and process, goes on only for a kind that gets one at launch and while self reports are on; otherwise it is dropped here.
-        let token = token
-            .filter(|_| !self.self_report_off && self.reports_at_launch(&kind))
-            .map(|t| t.to_hex());
+        let token = token.filter(|_| !self.self_report_off).map(|t| t.to_hex());
+        let (token, host_protocol) = self.taken_up_mode(&kind, token, kept.host);
         self.restore(r)?;
-        let kept = self.kept_for_take_up(&id, info.info.pid, snapshot.is_some());
+        let modes = self.kept_for_take_up(&id, info.info.pid, snapshot.is_some());
         let made = agora_platform::held_pty(master, info.info.pid, session.control_of(id.as_str()))
             .and_then(|pty| {
                 TerminalHandle::start_held(
@@ -561,7 +581,7 @@ impl Supervisor {
                     &info.buffer,
                     snapshot,
                     session.supports_vt(),
-                    kept,
+                    modes,
                 )
             })
             // #925: the process started under the earlier node; files it wrote then are still its own.
@@ -569,8 +589,8 @@ impl Supervisor {
                 Some(bound) => t.started_after(bound),
                 None => t,
             })
-            // ADR-0190 decision 3: how it was started (host mode or not) is not known here.
-            .map(TerminalHandle::into_taken_up)
+            // ADR-0190 Amendment D: in host mode only with both its version and its token; else how it was started is not known.
+            .map(|t| t.into_taken_up().with_host_protocol(host_protocol))
             // ADR-0118 Amendment E: the report token only; the open-URL token (ADR-0196) is not passed.
             .map(|t| match token {
                 Some(token) => t.with_run_tokens(Some(token), None),
@@ -593,7 +613,7 @@ impl Supervisor {
         // its kind, so the identity that restart will run under is made now, as `inject` makes one for a launch, and the endpoint
         // admits that identity too (ADR-0050 Amendment B on Windows). Without it a confined restart could not reach its endpoint.
         let identity = take_up_identity(
-            kept_sid,
+            kept.sid,
             self.sandbox.level_for(&project, &kind) == crate::sandbox::Level::Off,
             agora_platform::new_agent_identity,
         );
@@ -1313,8 +1333,9 @@ impl Supervisor {
         StartupGate::Gated
     }
 
-    /// Whether `e`'s run is a `[host]` kind's, taken up from the holder after a node restart and not known to be in host mode: no notice
-    /// and no wake reaches it until its next launch (ADR-0190 slice 4; t-12464 says so to senders and `agora doctor`).
+    /// Whether `e`'s run is a `[host]` kind's, taken up from the holder after a node restart without its mode and token (ADR-0190
+    /// Amendment D decision 6: an older node or holder started it): no notice and no wake reaches it until its next launch. Senders and
+    /// `agora doctor` are told so (t-12464).
     pub(super) fn host_restarted(&self, e: &Entry) -> bool {
         e.terminal
             .as_ref()
@@ -1342,8 +1363,8 @@ impl Supervisor {
             if self.host_protocol(id).is_some() {
                 return mcp.then_some((crate::mesh_notice::Route::Host, starting));
             }
-            // A `[host]` kind's run taken up from the holder after a node restart: whether it was started in host mode is not known
-            // (the node keeps no mode for it, and the probe's answer now says nothing of how it was launched), so it is never typed
+            // A `[host]` kind's run taken up from the holder after a node restart without its mode (Amendment D decision 3): whether it
+            // was started in host mode is not known (the probe's answer now says nothing of how it was launched), so it is never typed
             // into and its host is unreachable until its next launch. A run this node launched keeps the mode of its launch: one
             // started as the screen kinds are (before the probe answered, or from an older program) is still typed into.
             if self.host_restarted(e) {

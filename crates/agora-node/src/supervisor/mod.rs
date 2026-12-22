@@ -307,6 +307,15 @@ pub struct Restore {
     pub moved: Option<String>,
 }
 
+/// What the node read of a kept run's own process before it takes it up ([`Supervisor::adopt_held`]).
+#[derive(Debug, Clone, Default)]
+pub struct KeptRun {
+    /// t-11636 slice 5b: the agent SID in a kept agent's token (`Supervisor::kept_agent_sid`): what its endpoint is made for.
+    pub sid: Option<String>,
+    /// ADR-0190 Amendment D: the host protocol version the ledger recorded for this very process.
+    pub host: Option<u32>,
+}
+
 /// Something that happened to an agent. Plain data, ready to become protocol events.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupervisorEvent {

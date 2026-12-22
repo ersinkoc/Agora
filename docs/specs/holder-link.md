@@ -1073,10 +1073,11 @@ token (`ReportToken`), so no log line made from a frame holds one. Golden fixtur
 ### How the node uses it
 - After each start the holder made (and kept), the node sends `RunToken` with the run's token, on the session it holds then; a
   refusal is logged without the token (`holder: … keeps no report token`) and the run is read from its screen after a take-up. A
-  host-mode run (ADR-0190) is never given one.
+  host-mode run's token is given too (ADR-0190 Amendment D); its mode is in the node's ledger, never on this link.
 - In `Attach`, a `TerminalToken` is taken only when the next frame is the `Terminal` of the same agent and pid, with its terminal; any
   other next frame drops it. The take-up then gives it to the run's terminal (the report token only, not the open-URL token of ADR-0196)
-  when self reports are on and the agent's kind gets a token at launch (`[hooks]` or `[status_line]`); otherwise it is dropped. The
+  when self reports are on and the agent's kind gets a token at launch (`[hooks]` or `[status_line]`, or for a `[host]` kind when the
+  ledger also has the run's mode); otherwise it is dropped. The
   link it came on is one whose holder proved itself (ADR-0137).
 - The last accepted sequence is not passed on: the run's reports start above the take-up's wall-clock time in microseconds, the hooks'
   own default sequence, and the first `stale` refusal of a run is logged once.

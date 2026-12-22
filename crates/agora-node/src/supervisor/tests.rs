@@ -6126,6 +6126,9 @@ mod host_launch_tests {
             sup.notice_route(&a).map(|(route, _)| route),
             Some(crate::mesh_notice::Route::Host)
         );
+        let runs = sup.host_runs();
+        assert_eq!(runs.len(), 1);
+        assert_eq!((&runs[0].0, runs[0].2), (&a, 2));
         let told = |sup: &Supervisor| sup.list().iter().any(|v| v.id == a && v.host_restarted);
         assert!(!told(&sup));
         // As a node restart leaves a run it takes up from the holder (`adopt_held`): the mode is not known any more.
@@ -6135,6 +6138,29 @@ mod host_launch_tests {
         assert_eq!(sup.host_protocol(&a), None);
         assert_eq!(sup.notice_route(&a), None);
         assert!(told(&sup), "t-12464: its view says why");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-0190 Amendment D decision 3: a taken-up run of a `[host]` kind is in host mode only with both its token and a version this node
+    /// speaks with the kind; with one missing it keeps neither. A kind that is no host never gets a version.
+    #[test]
+    fn a_taken_up_host_run_keeps_its_mode_and_token_together_or_neither() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, _repo, sup, _program) = rig("upmode", HOST);
+        let t = || Some("aa".repeat(32));
+        assert_eq!(sup.taken_up_mode("hosty", t(), Some(2)), (t(), Some(2)));
+        for (token, host) in [
+            (t(), None),
+            (None, Some(2)),
+            (t(), Some(0)),
+            // Above what this node speaks with a kind that does not turn answers on.
+            (t(), Some(3)),
+        ] {
+            assert_eq!(sup.taken_up_mode("hosty", token, host), (None, None));
+        }
+        assert_eq!(sup.taken_up_mode("no-such-kind", t(), Some(2)).1, None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -6178,6 +6204,8 @@ mod host_launch_tests {
         assert_eq!(sup.host_protocol(&a), None);
         let typed = Some(crate::mesh_notice::Route::Terminal);
         assert_eq!(sup.notice_route(&a).map(|(route, _)| route), typed);
+        // ADR-0190 Amendment D: the ledger is given no mode for it, so a take-up never makes it a host run.
+        assert_eq!(sup.host_runs(), []);
         // The program is upgraded to a host version while the run goes on: the probe says so now.
         let _ = std::fs::remove_file(&program);
         tool(&root, HOST);

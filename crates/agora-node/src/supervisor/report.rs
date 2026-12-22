@@ -914,6 +914,18 @@ impl Supervisor {
             .collect()
     }
 
+    /// ADR-0190 Amendment D (t-12464): the running terminal agents in host mode, each with its process and the version it speaks, for the
+    /// ledger ([`crate::ledger::Ledger::set_run_host`]).
+    pub fn host_runs(&self) -> Vec<(AgentId, u32, u32)> {
+        self.agents
+            .iter()
+            .filter_map(|(id, e)| {
+                let t = e.terminal.as_ref()?;
+                Some((id.clone(), t.pid(), t.host_protocol()?))
+            })
+            .collect()
+    }
+
     pub fn running_pids(&self) -> Vec<u32> {
         self.agents
             .values()

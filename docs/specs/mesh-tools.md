@@ -143,9 +143,10 @@ identities, bodies, subjects, references and paths stay in the inbox.
   `rate_limited`), or one never reached, is not woken again for the repeat time. A wake that reached the host counts in a standby run's
   hourly budget (ADR-0167) whether it took it or not; one that found no connection does not. When its unread count drops to 0 the host
   is told `"unread":0` once, outside that budget. A host-mode run's own first `working` report is its first turn (it is never typed
-  into, so Amendment C's first turn comes from it). Any run of a `[host]` kind taken up from the holder after a node restart, one
-  started as the screen kinds are included, keeps no token or mode (how it was launched is not known): it is neither typed into nor
-  woken until its next launch.
+  into, so Amendment C's first turn comes from it). A run of a `[host]` kind taken up from the holder after a node restart
+  goes on in host mode when the node that started it recorded its mode and the holder kept its token (ADR-0190 Amendment D): it is woken
+  as before, on its new mesh connection. Any other, one started as the screen kinds are included, keeps no token or mode: it is neither
+  typed into nor woken until its next launch (`host_restarted`).
 - While a notice is being typed into a terminal agent (from the rule's first look to its Enter), a person's `AgentPrompt` waits for it
   (at most 3 s, then `agent.blocked` with `reason = not_ready`, nothing typed) and a held dispatch prompt is not pasted, so neither
   shares the input box with it; a write the rule queued and then gave up on before it began is never made later. The other way round,
@@ -982,8 +983,8 @@ approval, lease, task or grant follows from it.
 
 A terminal agent whose kind has `[hooks]` (`docs/specs/agent-manifest.md`) is given two variables at each launch, unless the node's
 policy says `agents.self_report = off`: `AGORA_AGENT_SOCKET`, the path of its own mesh socket, and `AGORA_REPORT_TOKEN`, 32 random bytes
-in hex for this process only (a restarted or resumed process gets a new one; a process taken up from the holder has none and is read
-from its screen until its next launch). The node never hands on those variables from its own environment.
+in hex for this process only (a restarted or resumed process gets a new one; a process taken up from the holder keeps
+its own when the holder kept it, ADR-0118 Amendment E, and else is read from its screen until its next launch). The node never hands on those variables from its own environment.
 
 The hooks run `agora agent report --state STATE [--event NAME] [--session-from PATH] [--seq N]`. It sends one line on a connection of
 its own to that socket, and the node answers it and closes the connection:
@@ -1153,8 +1154,9 @@ before its answer, or of a program that answers no version, runs as the screen k
   with no choices: nothing to pick, the line shows what the run runs. A version 1 run sends none. Each start of the agent (a resume, a
   restart) begins its line again from its launch settings, as for any agent (ADR-0104), until its new run says its own.
 - **Its wake** is a notification on its own mesh connection, which it acknowledges (above, "A run in host mode", and
-  `agora/notify_ack`); it is never typed into. A run of a `[host]` kind taken up from the holder after a node restart is neither typed
-  into nor woken until its next launch.
+  `agora/notify_ack`); it is never typed into. After a node restart it goes on for a run whose mode and token were kept
+  (ADR-0190 Amendment D); any other run of a `[host]` kind is neither typed into nor woken until its next launch. Its `seq` must be
+  wall-clock microseconds: after the restart a report numbered below the take-up's time is refused as `stale`.
 - **Its approvals answered from the window** (ADR-0190 Amendment C, version 3, only for a kind with `[host] answers = true`; dormant
   until a shipped manifest sets it). A run told `AGORA_HOST_PROTOCOL=3` may put its prompt in `params.request` of an
   `approval_request` or `input_request` line, which may then be up to 128 KiB with its newline (every other line keeps 4 KiB). The node
@@ -1191,7 +1193,7 @@ before its answer, or of a program that answers no version, runs as the screen k
     its way, is `approval.answered_elsewhere`, and no frame is written for it.
 - `agora doctor` says, per `[host]` kind, which mode a launch would use and why (`host-protocol`), names runs whose last wake did
   not reach them (`mesh-host-unreached`), names the running agents that no wake reaches because they were started before the node
-  last restarted (`mesh-host-restarted`, from `<data>/mesh-standby/host-restarted`), and counts, per run, the event words hosts reported in the last hour that this node does
+  last restarted and their mode was not kept (`mesh-host-restarted`, from `<data>/mesh-standby/host-restarted`), and counts, per run, the event words hosts reported in the last hour that this node does
   not know, naming the newest (`host-events-unknown`): the same word in two runs counts twice. Each such word is recorded once per run
   and word, at most 8 per run (a report naming one is taken from any process inside the agent, so a child tool cannot fill the file),
   only for a report the node took, as `<ms> host_event <agent> count=1 unknown event=<word>` in `<data>/mesh-notices.log`; the word

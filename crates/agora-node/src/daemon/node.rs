@@ -509,9 +509,9 @@ impl Node {
             // window shows matches `skips_permissions_now`.
             events.supervisor_events(&sup.session_events(id), &views);
             let kept_session = ledger.kept_session(id.as_str());
-            // ADR-0190 Amendment A (t-11892): a terminal run that said its provider, model and effort in host mode keeps no host mode
-            // once taken up, so it never says them again; the hub cleared them on the `AgentStarted` above, and they are said from the
-            // ledger: its kept options, config and commands (none is ever recorded for a terminal). An adapter's come from the
+            // ADR-0190 Amendment A (t-11892): a terminal run that said its provider, model and effort in host mode says them again only
+            // when they change, or never when its mode was not kept (Amendment D); the hub cleared them on the `AgentStarted` above, and
+            // they are said from the ledger: its kept options, config and commands (none is ever recorded for a terminal). An adapter's come from the
             // supervisor (above).
             if !sup.is_adapter_agent(id) {
                 for b in kept_session.bodies() {
@@ -1575,6 +1575,7 @@ impl Node {
                             status_quota,
                             restarts,
                             grant_projects,
+                            host_runs,
                             command_kinds,
                             login_kinds,
                         )) = ({
@@ -1603,6 +1604,7 @@ impl Node {
                                     s.take_quota_reports(),
                                     s.take_restarts(),
                                     s.start_grant_projects(),
+                                    s.host_runs(),
                                     s.quota_commands(),
                                     s.login_identities(),
                                 ))
@@ -1736,6 +1738,11 @@ impl Node {
                             agora_platform::process_identity,
                             now_ms(),
                         );
+                        // ADR-0190 Amendment D (t-12464): beside its process, the mode a host run was started in, so the node that takes
+                        // it up from the holder can still wake it.
+                        for (agent, pid, protocol) in &host_runs {
+                            ledger_tick.set_run_host(agent.as_str(), *pid, *protocol, now_ms());
+                        }
                         // t-6465: a spawn's row goes once the ledger holds its process, or once the process is gone (nothing to do
                         // but one look while none is recorded, which is nearly always).
                         if !spawned_tick.is_empty() {

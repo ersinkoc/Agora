@@ -1938,6 +1938,12 @@ fn recorded_process(entry: &crate::ledger::Entry, pid: u32) -> bool {
     })
 }
 
+/// ADR-0190 Amendment D decision 1: the host protocol version the ledger recorded for the run the holder reports as `pid`, only when
+/// that is the very process it was recorded for ([`recorded_process`]); `None` for another one, and for a run not in host mode.
+fn recorded_mode(entry: &crate::ledger::Entry, pid: u32) -> Option<u32> {
+    Some(entry.host_protocol).filter(|p| *p != 0 && recorded_process(entry, pid))
+}
+
 /// t-6584 steps 5 and 6: whether a taken-up run keeps a confined level (see [`take_up_confinement`]): recorded as started confined
 /// through the start step, at a level other than `off`, and the process the ledger recorded both before and after the confinement
 /// check (which reads its own start time before and after too), so both checks are of the same process.
@@ -2157,7 +2163,10 @@ pub(super) fn take_up_held(
                 &session,
                 held_since(since_ms),
                 Instant::now(),
-                kept_sid.clone(),
+                crate::supervisor::KeptRun {
+                    sid: kept_sid.clone(),
+                    host: recorded_mode(&entry, held_pid),
+                },
             )
             .is_err()
         {
@@ -2524,6 +2533,34 @@ pub(super) fn record_new_processes(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0190 Amendment D decision 1: a host run's mode is passed on for the process the ledger recorded only: with another start time,
+    /// boot or pid (another process under the same id) there is none.
+    #[test]
+    fn a_host_runs_mode_is_passed_on_for_its_recorded_process_only() {
+        let pid = std::process::id();
+        let me = agora_platform::process_identity(pid).unwrap();
+        let entry = crate::ledger::Entry {
+            pid,
+            process_group: me.group,
+            process_started: me.started,
+            process_boot: me.boot.clone(),
+            process_name: me.name.clone(),
+            host_protocol: 2,
+            ..Default::default()
+        };
+        let with = |f: &dyn Fn(&mut crate::ledger::Entry)| {
+            let mut e = entry.clone();
+            f(&mut e);
+            recorded_mode(&e, pid)
+        };
+        assert_eq!(with(&|_| ()), Some(2));
+        assert_eq!(with(&|e| e.process_started += 1), None);
+        assert_eq!(with(&|e| e.process_boot.push('x')), None);
+        assert_eq!(with(&|e| e.pid += 1), None);
+        assert_eq!(with(&|e| e.host_protocol = 0), None);
+        assert_eq!(recorded_mode(&entry, pid + 1), None);
+    }
 
     /// t-9709: a kept adapter session is taken up only for the run it was written for, when that run is the process the holder
     /// reports; one with no binding (a node from before wrote it) is taken up as then, one whose binding does not read is not.

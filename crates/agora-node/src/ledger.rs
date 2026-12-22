@@ -142,6 +142,10 @@ pub struct Entry {
     /// ([`Ledger::set_process`]): what a node that takes the agent up from the holder knows of when it started, for session discovery
     /// (#925). 0: not known (never a time the node only saw it at).
     pub process_since_ms: u64,
+    /// ADR-0190 Amendment D (t-12464): the host protocol version the node started that process to speak ([`Ledger::set_run_host`]); 0:
+    /// not in host mode, or not known (an entry from before). Holds for the recorded process only: a new process or an end clears it, and
+    /// a node that takes the run up uses it only after checking that the process is that one. No secret: a small number.
+    pub host_protocol: u32,
     /// ADR-0062 item 4: when the node last brought it back by itself (0: never), so an agent interrupted again soon after (a crash
     /// loop) is not brought back again by itself.
     pub auto_resumed_at_ms: u64,
@@ -289,7 +293,7 @@ impl State {
 
 /// ADR-0093 (#932): the last `AgentSessionOptions`, `AgentSessionConfig` and `AgentCommands` the node recorded for an agent: an adapter
 /// agent's, or the provider, model and effort a host-mode terminal reported (ADR-0190 Amendment A). Neither reports them again after
-/// the holder kept it (an adapter is not initialised again; a run taken up keeps no host mode), so a node that takes it up shows them
+/// the holder kept it (an adapter is not initialised again; a run taken up says them only when they change), so a node that takes it up shows them
 /// from here: its modes and settings, and whether one in use makes it act without asking.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct KeptSession {
@@ -765,6 +769,10 @@ impl Entry {
         if let (false, Some(o)) = (self.kept_job.is_empty(), v.as_object_mut()) {
             o.insert("kept_job".into(), json!(self.kept_job.as_str()));
         }
+        // t-12464: only for a run in host mode, for the same reason.
+        if let (true, Some(o)) = (self.host_protocol != 0, v.as_object_mut()) {
+            o.insert("host_protocol".into(), json!(self.host_protocol));
+        }
         // t-9709: only for a kept adapter session, for the same reason. One that did not read stays one that does not read.
         if let Some(o) = v.as_object_mut() {
             match self.adapter_run {
@@ -935,6 +943,7 @@ impl Entry {
             process_boot: field(v, "process_boot"),
             process_name: field(v, "process_name"),
             process_since_ms: number(v, "process_since_ms"),
+            host_protocol: u32::try_from(number(v, "host_protocol")).unwrap_or(0),
             auto_resumed_at_ms: number(v, "auto_resumed_at_ms"),
             mail_resumes_ms: v
                 .get("mail_resumes_ms")
@@ -1395,6 +1404,30 @@ impl Ledger {
             e.process_name,
         ) = now;
         e.process_since_ms = if e.pid == 0 { 0 } else { since_ms };
+        e.host_protocol = 0;
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// ADR-0190 Amendment D (t-12464): the process recorded for `agent_id` was started in host mode speaking `protocol`. Written when it
+    /// changed, and only while the recorded process is `pid`: `false` when it is not (yet, or any more), so the caller asks again at its
+    /// next look. A node that goes before the write leaves a run that no wake reaches after its take-up, as one from before this was kept.
+    pub fn set_run_host(&self, agent_id: &str, pid: u32, protocol: u32, now_ms: u64) -> bool {
+        let mut st = self.st();
+        let Some(e) = st
+            .entries
+            .get_mut(agent_id)
+            .filter(|e| pid > 1 && e.pid == pid)
+        else {
+            return false;
+        };
+        if e.host_protocol == protocol {
+            return true;
+        }
+        e.host_protocol = protocol;
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -1943,6 +1976,7 @@ impl Ledger {
             bounded(&p.name),
         );
         e.process_since_ms = r.since_ms;
+        e.host_protocol = 0;
         e.adapter_session = session.to_string();
         e.adapter_capabilities = capabilities.to_vec();
         e.adapter_run = AdapterRun::Bound(r.run);
@@ -2595,6 +2629,7 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 e.interrupted_at_ms = 0;
                 (e.pid, e.process_group, e.process_started) = (0, 0, 0);
                 e.process_since_ms = 0;
+                e.host_protocol = 0;
                 e.process_boot.clear();
                 e.process_name.clear();
                 e.updated_at_ms = now;
@@ -3060,6 +3095,55 @@ mod tests {
         assert!(l.set_unconfined("agent-1", 32));
         let e = l.get("agent-1").unwrap();
         assert!(e.kept_job.is_empty() && e.confined_by.is_empty());
+    }
+
+    /// ADR-0190 Amendment D (t-12464): the mode of a host run is kept for the recorded process only, through a restart; a new process, an
+    /// end and an entry from before have none, and an entry without one stays as long as it was.
+    #[test]
+    fn a_host_runs_mode_is_kept_for_its_own_process_only() {
+        let p = |pid: u32| agora_platform::ProcessIdentity {
+            pid,
+            group: pid,
+            started: 7,
+            boot: "b".into(),
+            name: "k".into(),
+        };
+        let dir = temp("run-host");
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let said = |l: &Ledger| l.get("agent-1").unwrap().host_protocol;
+        let l = Ledger::open(&dir, 1).unwrap();
+        assert!(!l.set_run_host("agent-1", 100, 2, 1), "no entry yet");
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        assert!(!l.set_run_host("agent-1", 100, 2, 2), "no process yet");
+        assert!(l.set_process("agent-1", Some(p(100)), 0, 2));
+        assert!(!std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("host_protocol"));
+        assert!(!l.set_run_host("agent-1", 101, 2, 3), "another process");
+        assert_eq!(said(&l), 0);
+        assert!(l.set_run_host("agent-1", 100, 2, 3));
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        assert_eq!(said(&l), 2);
+        // The same process written again (the next node's tick) keeps it; a new one, with the same pid too, does not.
+        assert!(l.set_process("agent-1", Some(p(100)), 0, 21));
+        assert_eq!(said(&l), 2);
+        let again = agora_platform::ProcessIdentity {
+            started: 8,
+            ..p(100)
+        };
+        assert!(l.set_process("agent-1", Some(again), 0, 22));
+        assert_eq!(said(&l), 0);
+        assert!(l.set_run_host("agent-1", 100, 3, 23));
+        l.observe(
+            &Body::AgentExited(v1::AgentExited {
+                agent_id: "agent-1".into(),
+                exit_code: 0,
+                ..Default::default()
+            }),
+            24,
+        );
+        assert_eq!(said(&l), 0);
     }
 
     /// t-11636 slice 5c (agent-249's condition 2): a kept agent whose take-up check failed counts as unconfined (no word, level `off`)

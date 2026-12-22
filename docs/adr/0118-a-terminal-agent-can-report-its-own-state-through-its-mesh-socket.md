@@ -682,6 +682,7 @@ points the text above did not settle:
   take-up makes afresh (`extras_for` writes a new hooks file for a later restart), while the running tool keeps the one it read at its
   launch; so a taken-up run's question is still refused (`binding`) and its own dialog decides, as before. Passing the binding is
   outside this amendment.
-- The token is not given to a host-mode run (ADR-0190): a taken-up run's mode is not known.
+- The token is not given to a host-mode run (ADR-0190): a taken-up run's mode is not known. Changed on 2026-12-22 by
+  ADR-0190 Amendment D: the ledger keeps the mode, so the token is given and taken back too.
 - The holder turns `PR_SET_DUMPABLE` off right before it keeps its first token, not at its start: a holder with no token keeps
   nothing it did not before, and the holder tests that check its descriptors through `/proc` keep working.

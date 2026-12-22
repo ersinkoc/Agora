@@ -1432,7 +1432,7 @@ fn probe_args(rig: &Rig, pid: u32) -> Vec<String> {
 }
 
 /// ADR-0190 Amendment A (t-10413, t-11892): a host-mode run at version 2 says the provider, model and effort it runs. A run the next
-/// node takes up from the holder keeps no host mode, so it never says them again; the hub, whose view the take-up's `AgentStarted`
+/// node takes up from the holder says them again only when they change; the hub, whose view the take-up's `AgentStarted`
 /// left without them, still shows the values the run last said, from what the ledger kept.
 #[test]
 fn a_host_runs_provider_model_and_effort_are_still_shown_after_its_node_restarts() {
@@ -1520,8 +1520,8 @@ fn a_host_runs_provider_model_and_effort_are_still_shown_after_its_node_restarts
             .lock()
             .unwrap()
             .host_protocol(&AgentId::new(id.clone())),
-        None,
-        "a run taken up keeps no host mode"
+        Some(2),
+        "a run taken up keeps its host mode (Amendment D)"
     );
     let view = hub_view(&node);
     assert!(
@@ -2165,27 +2165,48 @@ fn a_held_agent_started_just_before_its_node_went_is_taken_up_not_ended() {
     eprintln!("case not reached: the tick wrote the holder first in every try");
 }
 
-/// t-12464 (ADR-0190 Amendment D, first step), through a real holder, `agora mesh stdio` and the fake host: a host run is woken by a
-/// message and acknowledges it; its node restarts and takes it up, and no message wakes it any more. A sender and `agora doctor`'s file
-/// now say why (`host_restarted`); before, its reach was `unread` with no reason.
+/// ADR-0190 Amendment D (t-12464), through a real holder, `agora mesh stdio` and the fake host: a host run is woken by a message and
+/// acknowledges it; its node restarts and takes it up with its mode and token, the next message wakes it too, and its reports are taken.
+/// Before, no message woke it any more. Its token is written to no file under the node's home.
 #[cfg(unix)]
 #[test]
-fn a_host_run_its_restarted_node_cannot_wake_says_why() {
+fn a_host_run_is_woken_again_after_its_node_restarted() {
+    host_run_after_a_restart("hostmail", true);
+}
+
+/// ADR-0190 Amendment D decisions 3 and 6: the same run when the ledger has no mode for it (as a node from before leaves it): neither its
+/// mode nor its token is taken up, no message wakes it, nothing is typed into it, and a sender and `agora doctor`'s file say why.
+#[cfg(unix)]
+#[test]
+fn a_host_run_whose_mode_was_not_kept_is_not_woken_and_says_why() {
+    host_run_after_a_restart("hostold", false);
+}
+
+#[cfg(unix)]
+fn host_run_after_a_restart(tag: &str, kept: bool) {
     use agora_node::mesh_notice::Route;
     if !holder_here() || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
     let _serial = serial();
-    let rig = Rig::new("hostmail", &[]);
+    let rig = Rig::new(tag, &[]);
     std::fs::write(rig.root.join("data/policy"), "mesh.wake_terminal = any\n").expect("policy");
     let log = rig.root.join("host.log");
     std::env::set_var("AGORA_FAKE_HOST_LOG", &log);
     let script = rig.root.join("host.toml");
-    std::fs::write(
-        &script,
-        "[[step]]\nreport = \"turn_start\"\n[[step]]\nreport = \"turn_end\"\n",
-    )
-    .expect("script");
+    let stale = rig.root.join("stale-now");
+    let mut steps =
+        "[[step]]\nreport = \"turn_start\"\n[[step]]\nreport = \"turn_end\"\n".to_string();
+    if kept {
+        // After the restart: a report numbered below the take-up.
+        steps += &format!(
+            "[[step]]\nwait_file = '{}'\n[[step]]\nraw_report = '{}'\n",
+            stale.display(),
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_state",
+                "params": {"token": "@TOKEN@", "state": "blocked", "seq": 1}})
+        );
+    }
+    std::fs::write(&script, steps).expect("script");
     let bridge = rig.root.join("bridge.json");
     let command = format!("exec '{AGORA}' mesh stdio --socket \"$AGORA_AGENT_SOCKET\"");
     let config = serde_json::json!({"mcpServers": {"agora-mesh": {"command": "sh", "args": ["-c", command]}}});
@@ -2284,9 +2305,27 @@ fn a_host_run_its_restarted_node_cannot_wake_says_why() {
     wait_for("the holder in the ledger", || {
         node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
     });
+    wait_for("the mode in the ledger", || {
+        node.ledger.get(&id).is_some_and(|e| e.host_protocol == 2)
+    });
+    let token = node.supervisor.lock().unwrap().report_token(&agent);
+    let token = token.expect("a host run has a token");
     node.mesh.unregister(&agent);
     drop(node);
     assert!(alive(pid), "the agent ended with its node");
+    let data = rig.root.join("data");
+    let on_disk = files_holding(&data, token.as_bytes());
+    assert!(on_disk.is_empty(), "the token is written to {on_disk:?}");
+    if !kept {
+        // As a node from before writes the entry: without the mode.
+        let holding = files_holding(&data, b"\"host_protocol\"");
+        assert!(!holding.is_empty(), "no file holds the mode");
+        for file in holding {
+            let text = std::fs::read_to_string(&file).expect("ledger");
+            std::fs::write(&file, text.replace("\"host_protocol\"", "\"not_known\""))
+                .expect("ledger");
+        }
+    }
 
     let node = rig.node();
     quick(&node);
@@ -2299,34 +2338,74 @@ fn a_host_run_its_restarted_node_cannot_wake_says_why() {
         .iter()
         .filter(|u| u["params"]["unread"] != 0)
         .count();
+    let acks = || {
+        logged("ack")
+            .iter()
+            .filter(|a| a["answer"]["result"]["accepted"] == true)
+            .count()
+    };
+    let (acked, reports) = (acks(), logged("report").len());
     mail(&node, &id);
-    std::thread::sleep(took * 4 + Duration::from_secs(8));
+    if kept {
+        wait_for("the wake after the restart and its acknowledgement", || {
+            acks() > acked
+        });
+    } else {
+        std::thread::sleep(took * 4 + Duration::from_secs(8));
+    }
     let after = logged("unread")
         .iter()
         .filter(|u| u["params"]["unread"] != 0)
         .count();
     let s = node.supervisor.lock().unwrap();
     let route = s.notice_route(&agent);
-    let (mode, token) = (s.host_protocol(&agent), s.report_token(&agent).is_some());
+    let (mode, now) = (s.host_protocol(&agent), s.report_token(&agent));
     drop(s);
     let reach = connected
         .lock()
         .unwrap()
         .reach_for(&AgentId::new("sender"), &agent);
-    eprintln!("first wake after {took:?}; after the restart: wakes {before} -> {after}, route {route:?}, mode {mode:?}, token {token}, reach {reach:?}, alive {}", alive(pid));
-    assert_eq!(
-        after, before,
-        "it was woken: Amendment D is built, and this test's second half with it"
-    );
-    assert_eq!(
-        (route, mode, token, reach),
-        (None, None, false, ("unread", Some("host_restarted")))
-    );
-    let data = rig.root.join("data");
-    assert_eq!(
-        agora_node::mesh_standby::read_host_restarted(&data),
-        std::slice::from_ref(&id)
-    );
+    eprintln!("first wake after {took:?}; after the restart: wakes {before} -> {after}, reports {reports} -> {}, route {route:?}, mode {mode:?}, token kept {}, reach {reach:?}", logged("report").len(), now.is_some());
+    let told = agora_node::mesh_standby::read_host_restarted(&data);
+    if kept {
+        assert!(after > before);
+        assert_eq!(route.map(|(r, _)| r), Some(Route::Host));
+        assert_eq!((mode, now.as_deref()), (Some(2), Some(token.as_str())));
+        assert_eq!(told, Vec::<String>::new());
+        assert_ne!(reach.1, Some("host_restarted"));
+        // One numbered below the take-up is refused as stale, not as lacking a token.
+        std::fs::write(&stale, b"").expect("stale-now");
+        wait_for("the stale report's answer", || {
+            !logged("raw_report").is_empty()
+        });
+        assert_eq!(
+            logged("raw_report")[0]["answer"]["error"]["data"]["reason"],
+            "stale"
+        );
+        // Its own reports count again: a person's line starts and ends a turn, and both are taken.
+        type_into(&node, &id, "go\r");
+        wait_for("the reports of a turn after the restart", || {
+            logged("report")
+                .iter()
+                .skip(reports)
+                .filter(|r| r["answer"]["result"]["accepted"] == true)
+                .count()
+                >= 2
+        });
+    } else {
+        assert_eq!(after, before, "a run with no known mode was woken");
+        assert_eq!(
+            (route, mode, now, reach),
+            (None, None, None, ("unread", Some("host_restarted")))
+        );
+        assert_eq!(told, std::slice::from_ref(&id));
+        // A line typed into it would have started a turn.
+        assert_eq!(
+            logged("report").len(),
+            reports,
+            "something was typed into it"
+        );
+    }
     assert!(alive(pid));
     std::env::remove_var("AGORA_FAKE_HOST_LOG");
 }

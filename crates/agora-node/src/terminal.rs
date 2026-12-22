@@ -1138,15 +1138,16 @@ impl TerminalHandle {
         self
     }
 
-    /// ADR-0190 decision 3 (slice 4): this process was taken up from the holder after a node restart: whether it was started in host
-    /// mode is not known (its [`Self::host_protocol`] is `None` either way). A process this node launched, restarts included, is not.
+    /// ADR-0190 decision 3 (slice 4): this process was taken up from the holder after a node restart: it is known to be in
+    /// host mode only when its [`Self::host_protocol`] says so (ADR-0190 Amendment D). A process this node launched, restarts included, is
+    /// not taken up.
     pub fn taken_up(&self) -> bool {
         self.taken_up
     }
 
     /// ADR-0190: the host protocol version this process speaks, as its launch here decided; `None` for a process started as the screen
-    /// kinds are. A process taken up from the holder after a node restart is `None` here even when it was started in host mode: what
-    /// such a run is (and how it is woken) is decided by the wake's slice (S4), not here.
+    /// kinds are. One taken up from the holder after a node restart keeps it when the ledger recorded it for that process and
+    /// the holder kept its token (Amendment D); otherwise it is `None` here even when it was started in host mode.
     pub fn host_protocol(&self) -> Option<u32> {
         self.host_protocol
     }

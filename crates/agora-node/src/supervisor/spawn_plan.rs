@@ -405,12 +405,7 @@ fn spawn_planned(
             Supervisor::launch_held(hub, terminal, &id, terminal_agent, &cfg, folder)
         {
             return started.map(|t| {
-                give_token(
-                    hub,
-                    &id,
-                    &t,
-                    report_token.as_deref().filter(|_| host_protocol.is_none()),
-                );
+                give_token(hub, &id, &t, report_token.as_deref());
                 t.scoped(scoped)
                     .with_run_tokens(report_token, open_only)
                     .with_host_protocol(host_protocol)
@@ -428,12 +423,7 @@ fn spawn_planned(
     {
         match Supervisor::launch_kept_confined(hub, terminal, &id, &cfg, folder) {
             super::lifecycle::HeldConfined::Kept(t) => {
-                give_token(
-                    hub,
-                    &id,
-                    &t,
-                    report_token.as_deref().filter(|_| host_protocol.is_none()),
-                );
+                give_token(hub, &id, &t, report_token.as_deref());
                 return Ok((*t)
                     .with_launch_file(launch_file)
                     .scoped(scoped)
@@ -450,12 +440,7 @@ fn spawn_planned(
     {
         match Supervisor::launch_held_confined(hub, terminal, &id, &cfg, folder) {
             super::lifecycle::HeldConfined::Kept(t) => {
-                give_token(
-                    hub,
-                    &id,
-                    &t,
-                    report_token.as_deref().filter(|_| host_protocol.is_none()),
-                );
+                give_token(hub, &id, &t, report_token.as_deref());
                 // t-6584 step 5: recorded as checked (`launch_held_confined` checked these namespaces), for the next node's take-up.
                 return Ok((*t)
                     .confined_in_holder(agora_platform::namespaces_planned(&cfg))
@@ -533,8 +518,8 @@ fn spawn_planned(
 
 /// ADR-0118 Amendment E: gives the holder that just started (and kept) `id` its run's report token, so the next node's take-up of
 /// the run keeps it. Only a holder of link version 9 is sent one; on the session that made the start, or the holder refuses it and
-/// the run is read from its screen after a take-up, as before. A host-mode run's token is never given: what a taken-up run was
-/// started as is not known (ADR-0190 decision 3). Nothing of the token is logged.
+/// the run is read from its screen after a take-up, as before. A host-mode run's token is given too: the ledger keeps the mode beside
+/// it (ADR-0190 Amendment D). Nothing of the token is logged.
 fn give_token(
     hub: &crate::holder::HolderHub,
     id: &AgentId,
