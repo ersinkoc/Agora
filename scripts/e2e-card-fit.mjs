@@ -63,14 +63,18 @@ try {
       p.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') note(`console ${m.type()}: ${m.text().slice(0, 300)}`); });
       p.on('framenavigated', (f) => { if (f === p.mainFrame()) note(`navigated: ${f.url()}`); });
       p.on('load', () => note('load'));
+      // A page that starts to leave drops its requests with the same ERR_ABORTED (CI run 50942254515: the network process lived).
+      p.on('request', (q) => { if (q.isNavigationRequest() && q.frame() === p.mainFrame()) note(`asks for a page: ${q.url()}`); });
+      p.on('crash', () => note('the page crashed'));
+      p.on('websocket', (w) => w.on('close', () => note(`socket closed: ${w.url().split('?')[0]}`)));
       p.on('requestfailed', (q) => note(`request failed: ${q.url()} ${q.failure()?.errorText ?? ''}`));
       p.on('response', (q) => { if (q.status() >= 400) note(`response ${q.status()}: ${q.url()}`); });
       return p;
     };
     let page = await open();
     await page.goto(`${base}#/agents`);
-    // Runs one step on the page. A step that fails after Chromium's network process died in it or in the step before is done again on a new page; any other failure
-    // says what the page did, and stands. A page that answers nothing for a minute has failed too. Every step sets the state it needs
+    // Runs one step on the page. A step that fails after Chromium's network process died in it or in the step before is done again on a new
+    // page; any other failure says what the page did, and stands. A page that answers nothing for a minute has failed too. Every step sets the state it needs
     // (the design, the language, the dialog it opens), so a step done again starts clean.
     const step = (what, run) => net.step(`${label} ${what}`,
       () => within(run(), 60_000, () => { throw new Error(`${label} ${what}: the page did not answer in 60 s`); }), {
@@ -83,6 +87,11 @@ try {
           console.log(`FAIL ${label} ${what} (${ids}): the page did this (last ${seen.length} events):\n  ${seen.join('\n  ')}`);
           const body = await within(page.evaluate(() => document.body?.innerText ?? '').catch(() => '?'), 5000, () => 'the page did not answer in 5 s');
           console.log(`  its body: ${JSON.stringify(body.slice(0, 600))}`);
+          // Which side went silent: the server, or the page alone.
+          const at = Date.now();
+          const server = await fetch(base, { signal: AbortSignal.timeout(5000) }).then((a) => `answers ${a.status} in ${Date.now() - at} ms`, (e) => `does not answer: ${e.message}`);
+          const other = await within(ctx.newPage().then((q) => q.goto(base)).then((a) => `loads (${a?.status()})`, (e) => `does not load: ${e.message.split('\n')[0]}`), 5000, () => 'does not load in 5 s');
+          console.log(`  the server ${server}; a new page beside it ${other}`);
         },
       });
     const failures = [];
