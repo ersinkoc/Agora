@@ -59,7 +59,7 @@ const wordsFor = (hub: unknown) => hub
   : WORDS;
 
 type Call = [string, Record<string, unknown> | undefined];
-function start(saved: typeof SAVED | null, asked: { hub: string; ca_pem: string | null } | null, connectAnswer?: string, failWords = false) {
+function start(saved: typeof SAVED | null, asked: { hub: string; ca_pem: string | null } | null, connectAnswer?: string | ((n: number) => Promise<string>), failWords = false) {
   const calls: Call[] = [];
   document.documentElement.innerHTML = html.replace(/^[\s\S]*?<html[^>]*>/, '').replace(/<\/html>\s*$/, '');
   const invoke = (cmd: string, args?: Record<string, unknown>) => {
@@ -72,7 +72,8 @@ function start(saved: typeof SAVED | null, asked: { hub: string; ca_pem: string 
         const pem = String(args?.caPem ?? '');
         return pem.startsWith('-----BEGIN CERTIFICATE-----') ? Promise.resolve(`print of ${pem.slice(27).trim()}`) : Promise.reject(new Error('bad'));
       }
-      case 'connect': return connectAnswer ? Promise.resolve(connectAnswer) : Promise.reject('unreachable');
+      case 'discover_hub_certificate': return Promise.resolve({ ca_pem: ASKED.ca_pem, fingerprint: 'print of NEW' });
+      case 'connect': return typeof connectAnswer === 'function' ? connectAnswer(connects(calls).length) : connectAnswer ? Promise.resolve(connectAnswer) : Promise.reject('unreachable');
       default: return Promise.resolve(null);
     }
   };
@@ -196,6 +197,89 @@ describe('the way back and the busy port (t-11056)', () => {
     await flush();
     expect(connects(calls)).toEqual(['old-hub:7444', 'other-hub:7443']);
     expect(calls.filter(([c]) => c === 'connect').map(([, a]) => a?.cause)).toEqual(['saved', 'submit']);
+  });
+
+  // The saved port is the page's origin, where its sign-in and device key are (apps/desktop/README.md). F517450: Connect on the saved
+  // hub, after it did not answer at start, asked for no port, so the hub came back signed out, and the new port was saved for good.
+  it('connects the saved hub on its saved port with Connect too, and another hub or certificate on one of its own', async () => {
+    for (const [hub, pem, port] of [
+      [PINNED.hub, PINNED.ca_pem, 4321], [` ${PINNED.hub} `, `${PINNED.ca_pem}\n`, 4321], [PINNED.hub, ASKED.ca_pem, null], [ASKED.hub, PINNED.ca_pem, null],
+    ] as const) {
+      const calls = start(PINNED, null);
+      await flush();
+      $('hub').value = hub;
+      $('ca').value = pem;
+      $('ca').dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      ($('form') as unknown as HTMLFormElement).requestSubmit();
+      await flush();
+      expect(calls.filter(([c]) => c === 'connect').map(([, a]) => a?.port)).toEqual([4321, port]);
+    }
+  });
+
+  it('says so when Connect finds the saved hub\'s port taken by another program, as the start does', async () => {
+    const calls = start(PINNED, null, (n) => n === 1 ? Promise.reject('unreachable') : Promise.resolve('http://127.0.0.1:53123/'));
+    await flush();
+    ($('form') as unknown as HTMLFormElement).requestSubmit();
+    await flush();
+    expect(calls.filter(([c]) => c === 'connect').map(([, a]) => a?.port)).toEqual([4321, 4321]);
+    expect(shown('note') && $('note').textContent).toBe(WORDS.busyFallback);
+    expect(shown('error')).toBe(false);
+  });
+
+  it('has Connect enabled once the start settles: no saved hub, one that fails, or the words missing', async () => {
+    for (const [saved, failWords] of [[null, false], [null, true], [PINNED, false], [PINNED, true]] as const) {
+      start(saved, null, undefined, failWords);
+      await flush();
+      expect(($('go') as unknown as HTMLButtonElement).disabled).toBe(false);
+    }
+  });
+
+  // F517451: two connects at once end in either order, and the last one's tunnel replaces the one under the page already open.
+  it('makes no second connect while the saved hub is still being connected', async () => {
+    let refuse: (code: string) => void = () => {};
+    const calls = start(PINNED, null, (n) => new Promise((_, no) => { if (n === 1) refuse = no; }));
+    await flush();
+    const go = $('go') as unknown as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    $('hub').value = ASKED.hub;
+    $('hub').dispatchEvent(new Event('input', { bubbles: true }));
+    $('ca').value = ASKED.ca_pem;
+    $('ca').dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    ($('form') as unknown as HTMLFormElement).requestSubmit();
+    await flush();
+    expect(connects(calls)).toEqual([PINNED.hub]);
+    refuse('unreachable');
+    await flush();
+    expect(go.disabled).toBe(false);
+    ($('form') as unknown as HTMLFormElement).requestSubmit();
+    await flush();
+    expect(connects(calls)).toEqual([PINNED.hub, PINNED.hub]);
+  });
+
+  it('connects with a certificate fetched over the busy-port note, not the page held for the old one (F517452)', async () => {
+    const calls = start(PINNED, null, 'http://127.0.0.1:53123/');
+    await flush();
+    expect(shown('note')).toBe(true);
+    $('discover').click();
+    await flush();
+    expect(shown('note')).toBe(false);
+    $('fingerprint-confirmed').click();
+    ($('form') as unknown as HTMLFormElement).requestSubmit();
+    await flush();
+    expect(calls.filter(([c]) => c === 'connect').map(([, a]) => a?.caPem)).toEqual([PINNED.ca_pem, ASKED.ca_pem]);
+  });
+
+  it('takes the note about the asked hub away with Cancel, also when the saved hub still does not answer (F517453)', async () => {
+    start(PINNED, ASKED);
+    await flush();
+    $('use-other').click();
+    await flush();
+    expect(shown('note')).toBe(true);
+    $('cancel').click();
+    await flush();
+    expect([$('hub').value, shown('note'), shown('error')]).toEqual([PINNED.hub, false, true]);
   });
 
   it('falls back to the English words when the app does not answer, and wires the screen anyway', async () => {

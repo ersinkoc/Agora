@@ -91,7 +91,9 @@ const words = askedFor.then((a) =>
   function updateControls() {
     $('discover').disabled = loadingSaved || fetching || connecting || !$('hub').value.trim();
     $('discover-status').hidden = !fetching;
-    $('go').disabled = fetching || connecting || Boolean(fetched && (!shownPem || !$('fingerprint-confirmed').checked));
+    // While the saved hub is still being connected (up to 20 s) a second connect would race it: whichever ended last would be the
+    // tunnel and the saved hub, under the other one's page (F517451).
+    $('go').disabled = loadingSaved || fetching || connecting || Boolean(fetched && (!shownPem || !$('fingerprint-confirmed').checked));
     // A way back (t-11056): with a saved hub, a form that is not it — the hub `agora desktop` asked for, or an edit — can be undone.
     // In the busy-port note the form already is the saved hub: Connect opens the page that is open, and there is nothing to undo.
     $('cancel').hidden = !savedHub || loadingSaved || fetching || connecting ||
@@ -132,13 +134,24 @@ const words = askedFor.then((a) =>
     } catch { /* The empty fingerprint keeps the form unconfirmed. */ }
   }
 
+  // The held page belonged to the form as it was; an edit or another certificate leaves it.
+  function dropPendingPage() {
+    if (!pendingPage) return;
+    pendingPage = undefined;
+    $('note').hidden = true;
+  }
+
+  // The saved hub's own port, so the page keeps its origin, where its sign-in and device key are (F517450); null for another hub or
+  // another certificate, which gets an origin of its own. Two texts of one certificate are one (compared by fingerprint).
+  async function savedPort(address, pem) {
+    if (savedHub?.hub !== address) return null;
+    const print = (caPem) => invoke('ca_fingerprint', { caPem });
+    try { return (await print(savedHub.ca_pem)) === (await print(pem)) ? savedHub.port : null; } catch { return null; }
+  }
+
   function edited(clearPem) {
     fetching = false;
-    if (pendingPage) {
-      // The held page belonged to the form as it was; an edit leaves it.
-      pendingPage = undefined;
-      $('note').hidden = true;
-    }
+    dropPendingPage();
     if (clearPem) clearFetched(true);
     else $('fingerprint-confirmed').checked = false;
     $('error').hidden = true;
@@ -171,6 +184,7 @@ const words = askedFor.then((a) =>
     const address = $('hub').value.trim();
     const request = ++revision;
     const previous = fetched?.fingerprint;
+    dropPendingPage();
     fetching = true;
     $('fingerprint-confirmed').checked = false;
     $('error').hidden = true;
@@ -206,10 +220,14 @@ const words = askedFor.then((a) =>
       return;
     }
     const address = $('hub').value.trim();
-    if (!shownPem || shownPem !== $('ca').value || (fetched && fetched.address !== address)) return fail(t.badca);
+    const pem = shownPem;
+    if (!pem || pem !== $('ca').value || (fetched && fetched.address !== address)) return fail(t.badca);
     connecting = true;
     updateControls();
-    try { arrived(await open(address, shownPem, null, 'submit'), null); }
+    try {
+      const port = await savedPort(address, pem);
+      arrived(await open(address, pem, port, 'submit'), port);
+    }
     catch (err) { fail(reason(err)); }
     finally { connecting = false; updateControls(); }
   });
@@ -218,7 +236,7 @@ const words = askedFor.then((a) =>
   $('cancel').addEventListener('click', async () => {
     if (!savedHub || loadingSaved || fetching || connecting) return;
     pendingPage = undefined;
-    $('other').hidden = $('use-other').hidden = $('error').hidden = true;
+    $('other').hidden = $('use-other').hidden = $('error').hidden = $('note').hidden = true;
     $('hub').value = savedHub.hub;
     $('ca').value = savedHub.ca_pem;
     clearFetched(false);
@@ -240,6 +258,8 @@ const words = askedFor.then((a) =>
     updateControls();
     note(a.ca_pem ? t.asked : t.askedca);
   }
+
+  updateControls();
 
   // A hub chosen before opens again without asking (what `agora desktop` asked for never replaces it by itself). If it cannot be
   // reached now, the form is filled in with it (fingerprint shown, so Connect works) and says why. Below the error, apart from the
