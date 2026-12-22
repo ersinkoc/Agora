@@ -1,0 +1,1 @@
+- A machine whose disk is full no longer shows as offline again and again while its agents go on working (t-13332).

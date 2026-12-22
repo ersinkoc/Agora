@@ -112,9 +112,9 @@ fn connect(
             match hub.event(&payload).unwrap() {
                 Ingest::Applied { acked, .. } | Ingest::Resynced { acked, .. } => {
                     applied += 1;
-                    up.on_ack(acked)?;
+                    up.on_ack(acked);
                 }
-                Ingest::Duplicate { acked } => up.on_ack(acked)?,
+                Ingest::Duplicate { acked } => up.on_ack(acked),
                 Ingest::Gap { expected } => {
                     if let Replay::Resync { .. } = up.on_gap(expected)? {
                         hub.snapshot_required(0).unwrap();
@@ -137,6 +137,39 @@ fn all_events_arrive_in_order_and_the_node_trims_its_buffer() {
     assert_eq!(sink.acked(), total, "the node learned what the hub holds");
     // A second connection has nothing left to send.
     assert_eq!(connect(&store, &sink, "n1", None).unwrap(), 0);
+}
+
+/// t-13332: the hub acknowledged, the node could not keep it (here a folder stands where its temporary goes, as a full disk refuses
+/// it) and was killed. The next one sends those events again from its old acknowledgement, and the hub holds each once, in order.
+#[test]
+fn a_node_killed_before_it_kept_the_acknowledgement_makes_no_second_entry() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let dir = tmp("unkept-ack");
+    let sink = node(&dir, "n1");
+    let total = sink.next_seq() - 1;
+    std::fs::create_dir(dir.join("ack.tmp")).unwrap();
+    // The link lives on: everything is sent over the one connection.
+    assert_eq!(connect(&store, &sink, "n1", None).unwrap() as u64, total);
+    assert_eq!((store.acked("n1").unwrap(), sink.acked()), (total, 0));
+    // Killed: nothing is said or synced at the end. Room again, and a new node on the same folder.
+    drop(sink);
+    std::fs::remove_dir(dir.join("ack.tmp")).unwrap();
+    let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+    assert_eq!((sink.acked(), sink.next_seq()), (0, total + 1));
+    sink.node_resources("n1", 1, 1, 0);
+    assert_eq!(
+        connect(&store, &sink, "n1", None).unwrap(),
+        1,
+        "the new one"
+    );
+    assert_eq!(sink.acked(), total + 1);
+    let seqs: Vec<u64> = store
+        .events_after(0, 100)
+        .unwrap()
+        .iter()
+        .map(|e| e.seq)
+        .collect();
+    assert_eq!(seqs, (1..=total + 1).collect::<Vec<_>>());
 }
 
 #[test]
@@ -398,10 +431,10 @@ mod shared_board {
             for payload in batch {
                 match hub.ingest(&mut session, &payload).unwrap() {
                     Ingest::Applied { acked, .. } | Ingest::Resynced { acked, .. } => {
-                        up.on_ack(acked).unwrap();
+                        up.on_ack(acked);
                         each(hub, &v1::Event::decode(payload.as_slice()).unwrap());
                     }
-                    Ingest::Duplicate { acked } => up.on_ack(acked).unwrap(),
+                    Ingest::Duplicate { acked } => up.on_ack(acked),
                     Ingest::Gap { expected } => {
                         if let Replay::Resync { .. } = up.on_gap(expected).unwrap() {
                             session.snapshot_required(0).unwrap();

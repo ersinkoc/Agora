@@ -3520,3 +3520,34 @@ mod hook_ask_taker_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod full_disk_tests {
+    use super::*;
+
+    /// t-13332 (F518311): an acknowledgement that cannot be written (here a folder stands where its temporary goes) is no reason to end
+    /// the hub link: the events stay, and a later one is written. Before, each ended it and the machine went offline every second.
+    #[test]
+    fn an_ack_that_cannot_be_kept_does_not_end_the_link() {
+        let dir = tempfile_dir("full-ack");
+        let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+        for _ in 0..3 {
+            sink.record(Body::AgentExited(v1::AgentExited::default()));
+        }
+        let up = crate::uplink::Uplink::new(Arc::clone(&sink), "test", &[]);
+        std::fs::create_dir(dir.join("ack.tmp")).unwrap();
+        up.on_ack(2);
+        assert_eq!((sink.acked(), sink.events_after(0).len()), (0, 3));
+        std::fs::remove_dir(dir.join("ack.tmp")).unwrap();
+        up.on_ack(3);
+        assert_eq!(sink.acked(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn tempfile_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("agora-ev-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+}

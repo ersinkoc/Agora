@@ -217,6 +217,8 @@ pub struct RemoteParent {
 pub struct EventSink {
     producer: String,
     log: Mutex<DiskEventLog>,
+    /// The hub's last acknowledgement could not be written ([`EventSink::ack`]).
+    ack_unkept: AtomicBool,
     /// Says again what the hub must know about this node, see [`EventSink::announce`].
     announcer: Mutex<Option<Announcer>>,
     /// See [`Reported`]. Never held together with `log`.

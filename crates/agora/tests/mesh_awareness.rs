@@ -68,7 +68,7 @@ fn link(hub: &Hub, sink: &Arc<EventSink>, node: &str) {
             match hub.ingest(&mut session, &payload).unwrap() {
                 Ingest::Applied { acked, .. }
                 | Ingest::Resynced { acked, .. }
-                | Ingest::Duplicate { acked } => up.on_ack(acked).unwrap(),
+                | Ingest::Duplicate { acked } => up.on_ack(acked),
                 Ingest::Gap { .. } => panic!("gap"),
             }
         }

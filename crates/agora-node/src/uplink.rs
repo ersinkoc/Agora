@@ -266,10 +266,9 @@ impl Uplink {
     }
 
     /// The hub acknowledged everything up to `up_to_seq` (ADR-0026 `EventAck`): the buffer may drop it.
-    pub fn on_ack(&self, up_to_seq: u64) -> Result<(), UplinkError> {
-        self.sink
-            .ack(up_to_seq)
-            .map_err(|e| UplinkError::Io(e.to_string()))
+    /// Never ends the link: one that cannot be written stays the hub's to give again (t-13332).
+    pub fn on_ack(&self, up_to_seq: u64) {
+        self.sink.ack(up_to_seq);
     }
 }
 
@@ -839,7 +838,7 @@ mod tests {
         assert!(sent.last().unwrap().body.as_ref().is_some_and(is_mark));
         // Acknowledged, the announcement is under the cap's rule again.
         let last = sent.last().unwrap().seq;
-        up.on_ack(last).unwrap();
+        up.on_ack(last);
         for i in 0..150 {
             s.node_resources("n1", i, i, 0);
         }

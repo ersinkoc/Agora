@@ -83,7 +83,8 @@ producer (it ran as `local` before it was enrolled, was enrolled again under a n
 replays them. It renames the log to
 `events.<old id>.<unix seconds>.log` (and its ack file to `.ack`) in the same folder, never deleting it, starts a fresh log
 numbered from 1, and says so in its output (`cli-node-events-set-aside`). The hub would refuse them anyway (section 3, hub node
-session). The log is size-capped (oldest events dropped first). If the hub asks for events the node no longer
+session). The log is size-capped (oldest events dropped first). An acknowledgement that cannot be written (a full disk) does not end the
+link: the one before it stays, and the next is tried again (t-13332). If the hub asks for events the node no longer
 has (unacknowledged events dropped by the cap, or a hub restored from a backup older than what the node has trimmed), the
 node resynchronizes instead of stalling (ADR-0054): it appends a resync announcement to its buffer, sends
 `SnapshotRequired`, and replays from its oldest retained event. The announcement states facts (ADR-0055): the

@@ -2591,7 +2591,7 @@ where
                 (STREAM_CONTROL, kinds::PONG) => budget.pong(&f.payload),
                 (STREAM_EVENTS, kinds::EVENT_ACK) => {
                     if let Ok(a) = EventAck::decode(f.payload.as_slice()) {
-                        up.on_ack(a.up_to_seq)?;
+                        up.on_ack(a.up_to_seq);
                     }
                 }
                 // t-6238: the hub holds another event at this number and ends the link after this frame; the node keeps the event in
@@ -5759,10 +5759,10 @@ mod tests {
         });
         tokio::time::sleep(START_HELD_POLL * 3).await;
         assert!(!waiting.is_finished());
-        sink.ack(start - 1).unwrap();
+        sink.ack(start - 1);
         tokio::time::sleep(START_HELD_POLL * 3).await;
         assert!(!waiting.is_finished(), "an earlier start does not count");
-        sink.ack(start).unwrap();
+        sink.ack(start);
         assert!(tokio::time::timeout(Duration::from_secs(5), waiting)
             .await
             .unwrap()

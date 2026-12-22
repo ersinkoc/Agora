@@ -118,6 +118,7 @@ impl EventSink {
         Ok(Self {
             producer: producer.to_string(),
             log: Mutex::new(log),
+            ack_unkept: AtomicBool::new(false),
             announcer: Mutex::new(None),
             reported: Mutex::new(Reported::default()),
             last_online: AtomicU64::new(0),
@@ -1981,9 +1982,22 @@ impl EventSink {
         self.log.lock().unwrap_or_else(|e| e.into_inner()).acked()
     }
 
-    /// The hub acknowledged everything up to `seq`: the buffer may drop it.
-    pub fn ack(&self, seq: u64) -> io::Result<()> {
-        self.log.lock().unwrap_or_else(|e| e.into_inner()).ack(seq)
+    /// The hub acknowledged everything up to `seq`: the buffer may drop it. t-13332: an acknowledgement the disk refuses is no failure
+    /// of the link. The one before stays, the events after it stay with it, and the hub's next one is tried again; a node that starts
+    /// meanwhile sends those events again, which the hub knows by their numbers.
+    pub fn ack(&self, seq: u64) {
+        let kept = self.log.lock().unwrap_or_else(|e| e.into_inner()).ack(seq);
+        let unkept = self.ack_unkept.swap(kept.is_err(), Ordering::Relaxed);
+        // Operational log, not UI text: once when it begins and once when it ends.
+        match kept {
+            Err(e) if !unkept => {
+                crate::log_line!("events: the hub's acknowledgement was not kept: {e}");
+            }
+            Ok(()) if unkept => {
+                crate::log_line!("events: the hub's acknowledgement is kept again");
+            }
+            _ => {}
+        }
     }
 
     /// Lowest sequence number still retained.
