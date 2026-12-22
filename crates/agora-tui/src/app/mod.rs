@@ -993,9 +993,9 @@ fn welcome(
     Paragraph::new(lines).render(inner, buf);
 }
 
-/// A tree row's label, the gap and its state, fitted to `width` columns (the marker's two included), in display columns. The state
-/// stays at the right edge: "needs you" whole, the label shortened for it; any other state keeps the label at least 10 columns and
-/// is shortened itself ("stopped with its m…"), dropped only when fewer than 3 columns are left for it.
+/// Fit the label, gap and right-aligned state to the row's display width, including two marker cells.
+/// A waiting agent keeps room for its name even in a narrow tree. Other labels keep up to ten
+/// columns before the state, which disappears when fewer than three columns remain for it.
 fn tree_row_fit(
     width: usize,
     label: &str,
@@ -1006,15 +1006,26 @@ fn tree_row_fit(
     if state.is_empty() {
         return (clip_to(label, room), 0, String::new());
     }
-    let state = if needs_you {
-        clip_to(state, room)
+    let (label, state) = if needs_you {
+        // The marker already signals attention. Don't spend the last name cells on indentation.
+        let keep = (room / 2).min(6);
+        let label = if room < text_width(state) + 1 + keep {
+            label.trim_start()
+        } else {
+            label
+        };
+        if room < 4 {
+            return (clip_to(label, room), 0, String::new());
+        }
+        let state_room = room.saturating_sub(keep.min(text_width(label)) + 1);
+        (label, clip_to(state, state_room))
     } else {
         let keep = text_width(label).min(10);
         let state_room = room.saturating_sub(keep + 1);
         if state_room < 3 {
             return (clip_to(label, room), 0, String::new());
         }
-        clip_to(state, state_room)
+        (label, clip_to(state, state_room))
     };
     let label_room = room.saturating_sub(text_width(&state) + 1);
     let label = if label_room == 0 {

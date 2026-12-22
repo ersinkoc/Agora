@@ -1,0 +1,1 @@
+- The terminal client’s narrow sidebar now keeps space for the names of agents waiting for you (t-12532).

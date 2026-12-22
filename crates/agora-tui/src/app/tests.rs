@@ -1243,6 +1243,44 @@ mod app_tests {
     }
 
     #[test]
+    fn narrow_trees_identify_waiting_agents_even_with_a_long_translated_state() {
+        let app = App::default();
+        for locale in ["en", "tr"] {
+            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let translate = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            let mut rows = rows();
+            for (row, name) in rows.iter_mut().zip(["Ada", "Bob"]) {
+                row.label = format!(" {name}");
+                row.state = translate("tui-state-needs-you", &[]);
+                row.needs_you = true;
+            }
+            for (width, columns) in [(22, 1), (30, 9), (33, 12), (80, 28)] {
+                let tree = app.areas(Rect { width, ..AREA }).tree;
+                assert_eq!(tree.width, columns);
+                let lines = draw_at(&app, &rows, None, ColorMode::Mono, None, width, &translate);
+                for (i, name) in ["Ada", "Bob"].iter().enumerate() {
+                    let line = lines[usize::from(tree.y) + i]
+                        .chars()
+                        .skip(usize::from(tree.x))
+                        .take(usize::from(tree.width))
+                        .collect::<String>();
+                    assert!(line.starts_with('!'), "{line}");
+                    if columns > 1 {
+                        assert!(line.contains(name), "{line}");
+                        assert!(
+                            line.contains(if locale == "tr" { "Si" } else { "Ne" }),
+                            "{line}"
+                        );
+                    }
+                    if width == 80 {
+                        assert!(line.ends_with(&rows[i].state), "{line}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_row_keeps_needs_you_and_shortens_its_label_instead() {
         // 28 columns: both fit with a one-column gap (the old rule wanted two and dropped the state).
         let (label, gap, state) = tree_row_fit(28, "acp-fake · amber", "Needs you", true);
@@ -1269,10 +1307,8 @@ mod app_tests {
         );
         // Very narrow: an ordinary state goes, "needs you" stays.
         assert_eq!(tree_row_fit(10, "shell · amber", "Idle", false).2, "");
-        assert_eq!(
-            tree_row_fit(10, "shell · amber", "Needs you", true).2,
-            "Needs y…"
-        );
+        let (label, gap, state) = tree_row_fit(10, "shell · amber", "Needs you", true);
+        assert_eq!((label.as_str(), gap, state.as_str()), ("she…", 1, "Ne…"));
         // Display width, not characters: a wide name is cut by columns.
         // (Too narrow for "Idle" too: the label takes the row, four wide characters and the ellipsis in 10 columns.)
         let (label, _, state) = tree_row_fit(12, "東京東京東京", "Idle", false);
