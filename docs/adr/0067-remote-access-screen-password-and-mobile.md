@@ -128,3 +128,55 @@ warning. New rows, written when each part is built:
 Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-12-12-adr-sweep-0001-0099.md`); no decision is changed.
 
 - Decision 4 names `agora remote cloudflare` and a supervised `cloudflared`. The built commands are `agora remote tailscale|proxy|status|off`, and Amendment A4 says Agora runs no `cloudflared` and holds no Cloudflare credentials.
+
+## Amendment B — Authorising the proxy in A4 (Proposed, 2026-12-22, t-6761)
+
+A4 needs the owner to sign the public name and the client address header. The shipped
+[A3 request](../specs/protocol.md#turn-tailscale-access-on-or-off-from-the-window-adr-0067-amendment-a3-t-6760) signs only the machine, operation, port, expiry and nonce.
+Its `off` also removes tailnet names and handles the recorded Serve rule. Leave that request, its signing
+vectors and the CLI unchanged. This proposal replaces only A4's choice of request.
+
+**Negotiation.** Add a `RemoteProxy` command and a `RemoteProxyResult` (success or a stable refusal code
+and parameters) under `remote.proxy.v1` on the hub–node link. Only the unscoped owner can address the
+node on the hub's machine. The owner’s `GET /api/reach` gains an optional `proxyFromWindow`, true only
+while that node is connected and offers the capability. An older hub omits the flag. With an older node
+the new hub reports false and refuses a command with `protocol.capability_missing` before forwarding.
+For a missing or false flag the window shows the local CLI instructions and sends nothing. Never infer
+support from `fromWindow` or retry with A3.
+
+**Signed bytes.** The device signs the following concatenation using A3's ES256 encoding (64 bytes,
+32 each for r and s). The first line is literal ASCII followed by one zero byte. Line breaks, indentation
+and spaces between fields contribute no bytes.
+
+```text
+agora-remote-proxy-v1
+F(node_id) F(signer_device_id) F(operation) F(header) F(host) F(expires_at_ms) F(nonce)
+```
+
+`F(x)` is the ASCII decimal byte length of x, a colon byte and the UTF-8 bytes of x. Use the exact
+device id and the target node's own id. Operations are ASCII `proxy-on` and `proxy-off`. Both bind one
+host and one header. Before signing, the window applies the CLI's `checked_host` (lowercase, one final
+dot removed, at most 253 bytes, no scheme, port or wildcard) and lowercases the validated header
+(`valid_header`, at most 64 ASCII bytes). Hub and node independently reject invalid or noncanonical
+values. Use unsigned decimal milliseconds since the Unix epoch, no leading zeros in any decimal,
+and the 16 nonce bytes as 32 lowercase hex characters. Keep A3's device trust and scope checks,
+five-minute expiry limit, durable single-use nonce, local `remote.from_window` policy and audit on
+both machines. Require a screen password before enabling.
+
+**One local connector.** Serialize the check and write with local proxy changes. Enable only when
+the proxy record is absent. Disable only when the record matches the signed host and header exactly
+and has no extra names or peer addresses. If the record is already absent, a fresh signed `proxy-off`
+returns success. Refuse a changed, damaged or more complex record and
+leave it to the local CLI. Remove only `remote-proxy`. A1 recomputes the allowed names from all
+remaining sources, including `public-url`. Neither operation changes Serve or runs `cloudflared`.
+
+**Threats.** A stolen session could try to add a name pointing at an attacker's site to the hub's
+Host and Origin list. The node requires the trusted device's signature over the exact change. Show
+the name and header before signing. Control of an unlocked signing device remains a risk, so the
+machine owner can disable window changes locally. A forwarded address header identifies no user.
+Without Access, strangers may reach the sign-in page. Require the owner to acknowledge that warning
+before enabling, keep the screen password and proxy peer checks, and never claim the tick verifies
+Access. The window only supplies ingress text to copy. It collects no provider credentials.
+
+**Maintainer decision.** May the window add or remove one Cloudflare address for this hub, each time
+signed by your device? This needs one new protocol message and its reply. I recommend yes.
