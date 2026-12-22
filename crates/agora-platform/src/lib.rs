@@ -2906,7 +2906,55 @@ pub fn local_connect(path: &std::path::Path) -> io::Result<LocalStream> {
     }
 }
 
+/// A stop signal for a local listener that can wait for both a client and a stop.
+#[derive(Clone)]
+pub struct LocalAcceptStop {
+    #[cfg(windows)]
+    inner: windows::AcceptStop,
+}
+
+impl LocalAcceptStop {
+    pub fn signal(&self) {
+        #[cfg(windows)]
+        self.inner.signal();
+    }
+}
+
 impl LocalListener {
+    /// Where available, a signal that interrupts an idle accept without opening a connection.
+    pub fn accept_stop(&self) -> io::Result<Option<LocalAcceptStop>> {
+        #[cfg(windows)]
+        {
+            Ok(Some(LocalAcceptStop {
+                inner: windows::AcceptStop::new()?,
+            }))
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(None)
+        }
+    }
+
+    /// Like `accept_timeout`, returning `None` also when the stop signal wakes the wait.
+    /// A client may race the stop. Check the stop flag before serving it.
+    pub fn accept_until_stop(
+        &self,
+        timeout: std::time::Duration,
+        stop: &LocalAcceptStop,
+    ) -> io::Result<Option<LocalStream>> {
+        #[cfg(windows)]
+        {
+            self.inner
+                .accept_until_stop(timeout, Some(&stop.inner))
+                .map(|s| s.map(|inner| LocalStream { inner }))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = stop;
+            self.accept_timeout(timeout)
+        }
+    }
+
     /// Wait for the next client. The stream it returns blocks (its reads wait, up to their timeout), whether or not this listener
     /// does.
     pub fn accept(&self) -> io::Result<LocalStream> {

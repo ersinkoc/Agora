@@ -780,6 +780,22 @@ impl Drop for Handle {
 /// A manual-reset event for one operation.
 struct Event(Handle);
 
+/// One manual-reset event for the lifetime of an accept loop. A stop before
+/// the listener starts waiting stays visible to that wait.
+#[derive(Clone)]
+pub(crate) struct AcceptStop(std::sync::Arc<Event>);
+
+impl AcceptStop {
+    pub(crate) fn new() -> io::Result<Self> {
+        Event::new().map(|event| Self(std::sync::Arc::new(event)))
+    }
+
+    pub(crate) fn signal(&self) {
+        // SAFETY: this reference keeps the event alive through the call.
+        unsafe { SetEvent(self.0 .0 .0) };
+    }
+}
+
 impl Event {
     fn new() -> io::Result<Self> {
         // SAFETY: plain call; null attributes and name.
@@ -1037,7 +1053,7 @@ impl Listener {
         };
         // Clients that left before they were accepted are skipped, however many there were.
         loop {
-            if let Some(s) = self.accept_once(wait)? {
+            if let Some(s) = self.accept_once(wait, None)? {
                 return Ok(s);
             }
         }
@@ -1047,12 +1063,20 @@ impl Listener {
     /// had already left). The connect started here stays pending between calls, so a client arriving between two of them is
     /// picked up by the next one. Ignores [`Self::set_nonblocking`].
     pub fn accept_timeout(&self, timeout: Duration) -> io::Result<Option<Stream>> {
+        self.accept_until_stop(timeout, None)
+    }
+
+    pub(crate) fn accept_until_stop(
+        &self,
+        timeout: Duration,
+        stop: Option<&AcceptStop>,
+    ) -> io::Result<Option<Stream>> {
         // Rounded up, so a wait shorter than a millisecond still waits instead of spinning; below INFINITE, which never ends.
         let ms = timeout
             .as_nanos()
             .div_ceil(1_000_000)
             .min(u128::from(INFINITE - 1)) as u32;
-        match self.accept_once(ms) {
+        match self.accept_once(ms, stop) {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
             r => r,
         }
@@ -1060,7 +1084,7 @@ impl Listener {
 
     /// One accept, waiting up to `wait_ms` for a client (`WouldBlock` when none came); `None` when the instance's client had
     /// already left (the instance is reset for the next one).
-    fn accept_once(&self, wait_ms: u32) -> io::Result<Option<Stream>> {
+    fn accept_once(&self, wait_ms: u32, stop: Option<&AcceptStop>) -> io::Result<Option<Stream>> {
         let mut st = self
             .state
             .lock()
@@ -1096,8 +1120,20 @@ impl Listener {
             let Some(p) = st.pending.as_ref() else {
                 return Err(io::Error::other("no pending connection"));
             };
-            // SAFETY: a live event handle.
-            let w = unsafe { WaitForSingleObject(p.event.0 .0, wait_ms) };
+            let w = if let Some(stop) = stop {
+                let events = [stop.0 .0 .0, p.event.0 .0];
+                // SAFETY: the caller holds the stop event and the listener lock keeps
+                // the pending operation and its event alive throughout the wait.
+                match unsafe { WaitForMultipleObjects(2, events.as_ptr(), 0, wait_ms) } {
+                    // Leave the pending operation in place. Drop cancels and drains it.
+                    WAIT_OBJECT_0 => return Ok(None),
+                    n if n == WAIT_OBJECT_0 + 1 => WAIT_OBJECT_0,
+                    other => other,
+                }
+            } else {
+                // SAFETY: a live event handle.
+                unsafe { WaitForSingleObject(p.event.0 .0, wait_ms) }
+            };
             if w == WAIT_TIMEOUT {
                 return Err(io::Error::from(io::ErrorKind::WouldBlock));
             }
@@ -3308,6 +3344,68 @@ mod tests {
         assert!(bind_loopback_exclusive(port).is_err());
         drop(l);
         assert!(bind_loopback_exclusive(port).is_ok());
+    }
+
+    #[test]
+    fn a_stop_wakes_a_pending_accept_and_drops_the_pipe() {
+        let path = std::env::temp_dir().join(format!("agora-stop-{}.sock", std::process::id()));
+        let listener = listen(&path).unwrap();
+        let stop = AcceptStop::new().unwrap();
+        let wake = stop.clone();
+        let (ready, waiting) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            assert!(listener.accept_timeout(Duration::ZERO).unwrap().is_none());
+            ready.send(()).unwrap();
+            assert!(listener
+                .accept_until_stop(Duration::from_secs(30), Some(&stop))
+                .unwrap()
+                .is_none());
+        });
+        waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let start = std::time::Instant::now();
+        wake.signal();
+        worker.join().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(!path.exists());
+        drop(listen(&path).unwrap());
+    }
+
+    #[test]
+    fn stop_and_connect_ready_together_leave_no_pending_operation() {
+        let path =
+            std::env::temp_dir().join(format!("agora-stop-race-{}.sock", std::process::id()));
+        let listener = listen(&path).unwrap();
+        let stop = AcceptStop::new().unwrap();
+        assert!(listener.accept_timeout(Duration::ZERO).unwrap().is_none());
+        let client = connect(&path).unwrap();
+        stop.signal();
+        assert!(listener
+            .accept_until_stop(Duration::from_secs(5), Some(&stop))
+            .unwrap()
+            .is_none());
+        drop(listener);
+        drop(client);
+        drop(listen(&path).unwrap());
+    }
+
+    #[test]
+    fn an_interrupted_wait_can_time_out_and_accept_the_next_two_clients() {
+        let path =
+            std::env::temp_dir().join(format!("agora-stop-idle-{}.sock", std::process::id()));
+        let listener = listen(&path).unwrap();
+        let signal = AcceptStop::new().unwrap();
+        assert!(listener
+            .accept_until_stop(Duration::from_millis(10), Some(&signal))
+            .unwrap()
+            .is_none());
+        for _ in 0..2 {
+            let _client = connect(&path).unwrap();
+            let _stream = listener
+                .accept_until_stop(Duration::from_secs(5), Some(&signal))
+                .unwrap()
+                .expect("connected");
+        }
     }
 
     /// W6 (t-582 review): after a connect fails, the pipe's name stays this listener's, so no other process can create the first instance

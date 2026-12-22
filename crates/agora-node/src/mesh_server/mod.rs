@@ -2008,7 +2008,9 @@ impl Fleet {
 }
 
 struct AgentServer {
+    // Whoever sets stop must then signal accept_stop to wake an idle listener before joining.
     stop: Arc<AtomicBool>,
+    accept_stop: Option<agora_platform::LocalAcceptStop>,
     thread: Option<JoinHandle<()>>,
     path: PathBuf,
     /// How many times a person typed into the agent or prompted it ([`MeshServer::person_input`]); its connections' `inbox_wait`

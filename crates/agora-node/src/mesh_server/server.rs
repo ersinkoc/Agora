@@ -3245,6 +3245,7 @@ impl MeshServer {
             }
         };
         listener.set_nonblocking(true)?;
+        let accept_stop = listener.accept_stop()?;
         let project = info.project.clone();
         {
             let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -3269,6 +3270,7 @@ impl MeshServer {
         let stands = Arc::new(AtomicU64::new(0));
         let typed_at = Arc::new(AtomicU64::new(0));
         let thread = {
+            let accept_stop = accept_stop.clone();
             let typed = Arc::clone(&typed);
             let stands = Arc::clone(&stands);
             let typed_at = Arc::clone(&typed_at);
@@ -3310,8 +3312,18 @@ impl MeshServer {
                         // Finished connections first, on every pass (a refused one too): their closers are descriptors, and
                         // giving them back before the next accept and clone is what lets those succeed when descriptors are short.
                         conns.retain(|(h, _)| !h.is_finished());
-                        match listener.accept() {
-                            Ok(stream) => {
+                        // With open connections keep the old cadence for releasing their
+                        // closers. With none, only a stop or a new connection needs attention.
+                        let next = if let Some(signal) = &accept_stop {
+                            let wait = if conns.is_empty() { Duration::from_secs(5) } else { POLL };
+                            listener.accept_until_stop(wait, signal)
+                        } else {
+                            listener.accept().map(Some)
+                        };
+                        match next {
+                            Ok(None) => continue,
+                            Ok(Some(_)) if stop.load(Ordering::Acquire) => break,
+                            Ok(Some(stream)) => {
                                 // ADR-0158 follow-up (agent-192's review of t-2445): at most `MAX_AGENT_CONNECTIONS` at once on
                                 // one agent's socket. A connection waiting for its agent's root holds a thread until the endpoint
                                 // stops, so a process could otherwise park any number of them; one past the cap is closed with
@@ -3435,6 +3447,7 @@ impl MeshServer {
                 id,
                 AgentServer {
                     stop,
+                    accept_stop,
                     thread: Some(thread),
                     path: path.clone(),
                     typed,
@@ -3795,6 +3808,9 @@ impl MeshServer {
         };
         if let Some(mut s) = server {
             s.stop.store(true, Ordering::Release);
+            if let Some(signal) = &s.accept_stop {
+                signal.signal();
+            }
             if let Some(t) = s.thread.take() {
                 let _ = t.join();
             }
