@@ -929,19 +929,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `start_attach_stop_from_the_command_line` (`crates/agora/tests/cli.rs`) lost the first letter of its typed `stty size` (the shell ran
   `tty size`). It passes alone, 3 of 3. It looks like timing under load (a key sent before the shell reads input), not a code change;
   fix with a proof if it shows on another machine or in CI.
-- `crates/agora-node/tests/agent_spawn.rs:1538` `a_helper_acts_without_asking_only_when_the_signed_decision_names_it`: the signed
-  decision's resolve answered `protocol.invalid_message {field: approval_id}` (the request had left the queue) once in a full local
-  `cargo test -p agora-node` on blackview (2026-12-04, 2a27afea4's tree, 4 test threads); 3 of 3 alone, the file 21/21, the next full
-  run green. Mechanism proven (agora-86, by injection: the parent probe killed after the refused signatures gives exactly this, with
-  `AgentExited` then `ApprovalResolved {approved: false}` then a new `AgentStarted`): the parent exits, so its waiting start is withdrawn
-  (ADR-0057, `daemon/node.rs`, a crash the supervisor restarts included), so the decision finds no request and is refused; product as
-  built. Why the parent exited is still open; not reproduced in 63 runs (loaded whole file, 8 single runs in parallel). On a failed
-  decision the test now prints the node's events for the request and the parent (its exit code, a restart) and what still waits. The
-  named candidate is fixed (t-3688): the fake probe ended with success on a byte of its input that is not UTF-8 (`read_line` into a
-  `String`), and now reads its input as bytes (`agora-fake-agent` `tests/cli.rs`
-  `the_probe_stays_up_on_input_that_is_not_utf8`, red before the fix). Nothing in this test is known to type such a byte to the
-  parent, so the flake's cause is not proven: if it fails again, the exit code it prints says whether the probe still ended on its own
-  (0: the end of its input or a read error) or was ended.
 - `crates/agora/tests/front_door.rs:1356` `a_stop_that_reaches_the_node_twice_at_once_still_stops_it_cleanly` (blackview,
   2026-12-05, agent-113): failed once in a `cargo test --workspace` run beside the local-ci browser steps (machine loaded, about
   1 GB free memory), on 471f726f8 plus t-2305; 3 of 3 alone, and the full local-ci workspace run on 789db3b82 passed it. Cause
@@ -983,20 +970,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the other suite's hub (`BadSignature`) or a hub never started (no `ca.pem`); one suite at a time, as CI runs it, cannot do that. Most
   likely left: the supervisor giving up on the front door's handover (`supervise-handoff-lost` in `node.log`, 5 s `HANDOFF`) on a slow
   runner. Still: read `node.log` on the next sighting first.
-
-- `tests/self_report.rs:281` `a_question_on_screen_replaces_a_hook_working_at_once`: the screen said `Unknown` before `Blocked`
-  (`seen` was `[(Unknown, false), (Blocked, false)]`), once in a full local `cargo test -p agora-node` run (2026-11-30, alongside
-  other cargo work); passed five times alone after. Not a tick that read the screen before the question was drawn: while the hook's
-  working holds, a screen with no opinion changes nothing and sends no event (`Agent::screen_over_hook`), and every run has such ticks
-  during its `sleep 1`. In this test only a node fact sends `(Unknown, false)`: the program exiting non-zero and being restarted. No
-  repro on gmktec-ubuntu (2026-11-30: 60 runs, 12 at a time; 96 runs of the file, 16 at a time beside 20 busy loops). The failure
-  now prints every event (exit, restart) as well; read that on the next sighting.
-
-- CI run 46218523033 on 2ad100e4 (a TUI-only commit), once: `agora-node` `tests/agent_spawn.rs`
-  `a_helper_acts_without_asking_only_when_the_signed_decision_names_it` on Ubuntu (line 1450: `agent.not_found` where
-  `agent.option_invalid` was expected, the first `agent_start` right after the parent's launch; the same family as the
-  `agent.not_found` races below). No repro on gmktec-ubuntu (2026-11-30): the whole of `agent_spawn.rs` 24 times, 6 at a time beside
-  12 busy loops, all green.
 
 - A Linux agent failed to start under `systemd-run --user --scope`. After `d22b45d6f` fixed duplicate scope names
   (t-3936), capture systemd-run's error on any new immediate exit. One `workspace_node.rs` failure in the first
