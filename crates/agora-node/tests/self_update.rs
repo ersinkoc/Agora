@@ -76,7 +76,9 @@ fn bed_npm(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool, 
         .join(format!("kk{}", std::env::consts::EXE_SUFFIX));
     // A hard link, not a copy: a copy is a file this process just wrote, and on Linux another test's fork can still hold it open for
     // writing when it is run ("text file busy"). A link opens nothing for writing; a copy only where links are not possible.
-    if std::fs::hard_link(fake_agent_bin::path_buf(), &real).is_err() {
+    // On macOS a copy always: when another test removes its link to the same file while this one starts, the system kills the start
+    // (signal 9, about one in two runs of these tests).
+    if cfg!(target_os = "macos") || std::fs::hard_link(fake_agent_bin::path_buf(), &real).is_err() {
         std::fs::copy(fake_agent_bin::path_buf(), &real).unwrap();
     }
     let exe = match shim {
@@ -88,7 +90,9 @@ fn bed_npm(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool, 
         let npm = dir
             .join("npm")
             .join(format!("npm{}", std::env::consts::EXE_SUFFIX));
-        if std::fs::hard_link(fake_agent_bin::path_buf(), &npm).is_err() {
+        if cfg!(target_os = "macos")
+            || std::fs::hard_link(fake_agent_bin::path_buf(), &npm).is_err()
+        {
             std::fs::copy(fake_agent_bin::path_buf(), &npm).unwrap();
         }
         npm
