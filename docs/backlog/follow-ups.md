@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Start and remove on a login service that macOS loaded itself at login: not tried** (t-13285, agent-36). Agora now knows such a job
+  as its own (`path = (submitted by smd.<pid>)`), so `agora service remove` reaches `launchctl bootout` and a start `kickstart`. Only a
+  real login makes such a job; try both on a test account's own entry after logging out and in.
 - **Check both Git outputs if an unreadable path appears deleted again** (t-13036, F517860). With long paths disabled on
   Windows, Git exited successfully for a 357-character path the node could read. The patch said `deleted file mode` and the
   raw list said `D`. Enabling long paths for the command fixed that case. A directory warning alone can concern an unrelated

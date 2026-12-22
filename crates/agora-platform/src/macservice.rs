@@ -10,7 +10,8 @@
 //! - The job gets one variable, `PATH`, with only the full-path entries of the installing shell's ([`crate::service_path_variable`]).
 //! - Every file Agora writes starts with [`MARKER`]. A file at the job's place without it (a LaunchAgent made by hand or by another
 //!   tool), a link or a folder there, or a job of the same label that launchd loaded from another file, is never replaced, stopped
-//!   nor removed: [`crate::ServiceProblem::NotOurs`] / [`crate::ServiceProblem::InTheWay`].
+//!   nor removed: [`crate::ServiceProblem::NotOurs`] / [`crate::ServiceProblem::InTheWay`]. A job macOS loaded itself at login names
+//!   no file; it is Agora's when Agora's file is in place and the command is the one in it ([`loaded_at_login`]).
 //! - `RunAtLoad`: it starts at login. `KeepAlive = { SuccessfulExit = false }` when asked: launchd starts the supervisor again after
 //!   it failed (a non-zero exit, or killed by any signal: `kill -9` and the out-of-memory killer too). Under a service the supervisor
 //!   exits 0 for every end it decides itself (a give-up, a refusal, a clean stop), so those are not restarted. launchd waits its
@@ -316,11 +317,16 @@ fn at_place(path: &Path) -> io::Result<AtPlace> {
 /// The file launchd loaded the job `name` from, when it has it loaded in this user's session (`path = ...` of `launchctl print`).
 /// `Some(None)` when it is loaded but `print` names no file.
 fn loaded_from(name: &str) -> io::Result<Option<Option<PathBuf>>> {
+    Ok(listing(name)?.map(|l| read_print_path(&l)))
+}
+
+/// What `launchctl print` says of the job `name`; `None` when launchd does not have it loaded.
+fn listing(name: &str) -> io::Result<Option<String>> {
     let out = launchctl(&["print", &target(name)])?;
-    if !out.status.success() {
-        return Ok(None);
-    }
-    Ok(Some(read_print_path(&String::from_utf8_lossy(&out.stdout))))
+    Ok(out
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned()))
 }
 
 /// The job's own `path = ...` line of `launchctl print` (at one tab: nested blocks are indented further).
@@ -334,6 +340,46 @@ pub(crate) fn read_print_path(listing: &str) -> Option<PathBuf> {
     })
 }
 
+/// The words of the job's command after its program, the first two (`supervise node`), as `launchctl print` lists them.
+fn read_print_command(listing: &str) -> Vec<&str> {
+    listing
+        .lines()
+        .skip_while(|l| *l != "\targuments = {")
+        .skip(1)
+        .map_while(|l| l.strip_prefix("\t\t"))
+        .skip(1)
+        .take(2)
+        .collect()
+}
+
+/// The same two words in a job file Agora wrote (still XML-escaped, as [`plist`] writes them).
+fn read_file_command(body: &str) -> Vec<&str> {
+    body.lines()
+        .skip_while(|l| *l != "\t<key>ProgramArguments</key>")
+        .skip(2)
+        .map_while(|l| l.strip_prefix("\t\t<string>")?.strip_suffix("</string>"))
+        .skip(1)
+        .take(2)
+        .collect()
+}
+
+/// Whether `listing` is the job macOS itself loaded at login from the file `body`. ServiceManagement hands launchd the user's
+/// LaunchAgents then, and `print` names no file for them, only `path = (submitted by smd.<pid>)` (seen on macOS 27.2.1). An app can
+/// register an agent of its own the same way, so the command has to be the one in Agora's file as well; the program and the folder
+/// may differ, since the file can have been written anew after the login.
+fn loaded_at_login(listing: &str, body: &str) -> bool {
+    let by_macos = read_print_path(listing)
+        .is_some_and(|p| p.to_string_lossy().starts_with("(submitted by smd."))
+        && listing
+            .lines()
+            .any(|l| l == "\tmanaged_by = com.apple.xpc.ServiceManagement");
+    let loaded: Vec<String> = read_print_command(listing)
+        .into_iter()
+        .map(xml_escape)
+        .collect();
+    by_macos && loaded.len() == 2 && loaded == read_file_command(body)
+}
+
 /// Whether launchd has the job loaded from a file other than `ours`; that file is named (the label, when `print` names none).
 fn loaded_elsewhere(name: &str, ours: &Path) -> io::Result<Option<PathBuf>> {
     let same = |a: &Path| {
@@ -342,10 +388,18 @@ fn loaded_elsewhere(name: &str, ours: &Path) -> io::Result<Option<PathBuf>> {
                 .ok()
                 .is_some_and(|a| fs::canonicalize(ours).ok() == Some(a))
     };
-    Ok(match loaded_from(name)? {
-        Some(Some(p)) if !same(&p) => Some(p),
-        Some(None) => Some(PathBuf::from(name)),
-        _ => None,
+    let Some(listing) = listing(name)? else {
+        return Ok(None);
+    };
+    Ok(match read_print_path(&listing) {
+        Some(p) if same(&p) => None,
+        Some(p) => match at_place(ours)? {
+            AtPlace::Ours(body) if loaded_at_login(&listing, &String::from_utf8_lossy(&body)) => {
+                None
+            }
+            _ => Some(p),
+        },
+        None => Some(PathBuf::from(name)),
     })
 }
 
@@ -835,6 +889,53 @@ mod tests {
             read_print_path("gui/501/x = {\n\tstate = running\n}\n"),
             None
         );
+    }
+
+    /// As macOS 27.2.1 lists a LaunchAgent it loaded itself at login.
+    fn at_login(command: &str) -> String {
+        format!(
+            "gui/501/agora-node = {{\n\tactive count = 0\n\tpath = (submitted by smd.343)\n\ttype = Submitted\n\
+             \tmanaged_by = com.apple.xpc.ServiceManagement\n\tstate = not running\n\n\
+             \tprogram = /Users/a b/.local/bin/agora\n\targuments = {{\n\t\t/Users/a b/.local/bin/agora\n{command}\t}}\n\n\
+             \tworking directory = /Users/a&b <c>/.agora\n}}\n"
+        )
+    }
+
+    #[test]
+    fn a_job_macos_loaded_at_login_is_agoras_only_with_agoras_command() {
+        let ours = plist(&spec()).unwrap();
+        let same =
+            at_login("\t\tsupervise\n\t\tnode\n\t\t--home\n\t\t/Users/a&b <c>/.agora\n\t\t--log\n");
+        assert!(loaded_at_login(&same, &ours));
+        // The file was written anew for another folder since the login: still the same service.
+        assert!(loaded_at_login(
+            &at_login("\t\tsupervise\n\t\tnode\n\t\t--home\n\t\t/elsewhere\n"),
+            &ours
+        ));
+        // Another role's command, an app's own agent of the same label, and one with no arguments.
+        for other in [
+            "\t\tsupervise\n\t\thub\n",
+            "\t\t--agent\n\t\tnode\n",
+            "\t\tsupervise\n",
+            "",
+        ] {
+            assert!(!loaded_at_login(&at_login(other), &ours), "{other:?}");
+        }
+        // Not handed over by macOS: a file elsewhere, and a job submitted by hand.
+        assert!(!loaded_at_login(
+            &same.replace("(submitted by smd.343)", "/elsewhere/agora-node.plist"),
+            &ours
+        ));
+        assert!(!loaded_at_login(
+            &same.replace("(submitted by smd.343)", "(submitted by launchctl.77)"),
+            &ours
+        ));
+        assert!(!loaded_at_login(
+            &same.replace("\tmanaged_by = com.apple.xpc.ServiceManagement\n", ""),
+            &ours
+        ));
+        // A file without a command proves nothing.
+        assert!(!loaded_at_login(&at_login(""), MARKER));
     }
 
     #[test]
