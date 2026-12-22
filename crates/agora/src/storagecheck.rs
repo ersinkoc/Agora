@@ -107,11 +107,10 @@ pub(crate) fn say_if_unwritable(say: &Say, dir: &Path) -> bool {
     true
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn scratch(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("agora-storage-{tag}-{}", std::process::id()));
@@ -120,8 +119,11 @@ mod tests {
         d
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_this_user_cannot_write_is_found_and_a_writable_one_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+
         let ok = scratch("ok");
         assert_eq!(probe(&ok), None, "control: a writable folder");
         assert_eq!(probe(&ok.join("not/made/yet")), None, "control: made later");
