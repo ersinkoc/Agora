@@ -437,6 +437,12 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   (its limit, a timeout, a cancel) also ends the members of its tree that are in a process group of their own, by pid and start time:
   a signal to the job's group alone left them running. What survives on macOS: a process that left the tree by a double fork, which is
   neither counted nor ended, and what a job that ended by itself left in another group.
+- **A node that stops** (t-12903; a stop, an update, a restart). Its running jobs were left to the watcher `end_with_parent` forks, which
+  sends one `SIGTERM` to the job's group: a child in a group of its own and one that ignores `SIGTERM` went on (seen on macOS and, in the
+  job's scope, on Linux: a scope does not end with its first process), while the next node said the job had ended. Now the node tells each
+  running job to end first thing in its stop, and the job's own thread ends it as a cancel does; the stop waits for that until about 4.5 s
+  after it began, under `agora node`'s 5 s. No waiting job starts any more. Neither is recorded by the stopping node: the next one tells
+  both once, as ended with the node. A node killed outright still leaves such processes running.
 - **A job with no scope on Linux** (t-12743; a confined agent's, or any where there is no user manager). Its confinement has no pid namespace,
   so a signal to the job's group left a `setsid` child or one of bash's job control running after a time limit and a cancel (seen on
   gmktec). Both now end such members as on macOS above. What survives there: a process that left the tree (`setsid -f`), and after the

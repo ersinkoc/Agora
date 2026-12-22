@@ -1615,6 +1615,8 @@ pub struct Node {
     devices_watch: Option<JoinHandle<()>>,
     /// ADR-0088: the preview forwards (the binary adds the places its own ports are written, [`crate::preview::Previews::add_sources`]).
     pub previews: Arc<crate::preview::Previews>,
+    /// ADR-0197: the agents' heavy jobs, which end with the node (t-12903).
+    jobs: Arc<crate::jobs::Runner>,
     /// ADR-0088: ends each forward at its expiry and says so.
     preview_watch: Option<JoinHandle<()>>,
     /// ADR-0089: writes the chat history of structured agents (`crate::transcript`).

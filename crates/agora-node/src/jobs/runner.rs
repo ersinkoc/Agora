@@ -157,6 +157,8 @@ struct State {
     generation: u64,
     /// Running jobs stopped because their agent went: they end as [`Ended::AgentGone`], not as cancelled.
     gone: BTreeSet<JobId>,
+    /// t-12903: running jobs ended by the node's own stop, not by a cancel before it: this node records no end for them.
+    with_node: BTreeSet<JobId>,
     /// How many running jobs use each target folder: never swept while it is used, marked before its job starts.
     targets: BTreeMap<String, usize>,
 }
@@ -185,6 +187,11 @@ pub struct Inner {
     /// over the budget, nothing can be over it, and no folder is walked.
     started_since_sweep: AtomicBool,
     last_targets_total: Mutex<u64>,
+    /// t-12903: the node is stopping: no job starts any more, and a running one that ends because of it is not recorded as ended here.
+    stopping: AtomicBool,
+    /// How many started jobs' threads have not come back yet, for [`Inner::stop_all`].
+    threads: Mutex<usize>,
+    thread_back: Condvar,
 }
 
 /// What the dispatching thread does next.
@@ -232,6 +239,7 @@ impl Inner {
                 untold: BTreeSet::new(),
                 generation: 0,
                 gone: BTreeSet::new(),
+                with_node: BTreeSet::new(),
                 targets: BTreeMap::new(),
             };
             for v in &recovered {
@@ -270,6 +278,9 @@ impl Inner {
                 sweeping: AtomicBool::new(false),
                 started_since_sweep: AtomicBool::new(true),
                 last_targets_total: Mutex::new(u64::MAX),
+                stopping: AtomicBool::new(false),
+                threads: Mutex::new(0),
+                thread_back: Condvar::new(),
             }
         });
         // The kept file now holds only what is recovered, until the first handler is told it.
@@ -612,6 +623,10 @@ impl Inner {
         let now = (self.sources.now_ms)();
         let starts: Vec<(JobId, Entry)> = {
             let mut st = self.lock();
+            // Read under the lock `stop_all` takes after setting it: a job is either stopped by it or never started.
+            if self.stopping.load(Ordering::SeqCst) {
+                return;
+            }
             let ids = st.queue.admit(machine, now);
             let mut starts = Vec::new();
             for id in ids {
@@ -640,6 +655,7 @@ impl Inner {
                 // Marked in use before the job starts, under the lock the target sweep takes too.
                 *st.targets.entry(key).or_insert(0) += 1;
                 starts.push((id, entry));
+                *self.threads.lock().unwrap_or_else(|e| e.into_inner()) += 1;
                 self.told(&view);
             }
             // Each waiting job's place and reason, told when they change.
@@ -674,10 +690,14 @@ impl Inner {
         }
         for (id, entry) in starts {
             let me = Arc::clone(self);
-            let started = (self.sources.spawn)(Box::new(move || me.run_one(id, entry)));
+            let started = (self.sources.spawn)(Box::new(move || {
+                let _back = ThreadBack(Arc::clone(&me));
+                me.run_one(id, entry);
+            }));
             // A start that gets no thread ends here, and its end runs an admission pass of its own: a thread start that keeps failing
             // ends every waiting job in one cascade, at most as deep as the jobs that wait (64).
             if started.is_err() {
+                self.thread_back();
                 self.end(&id, finished(Ended::Refused("start")));
             }
         }
@@ -726,11 +746,56 @@ impl Inner {
         let redact = Arc::clone(&self.sources.redact);
         let mut outcome =
             (self.sources.run)(&entry.job, &place, file, &|s: &str| redact(s), &entry.stop);
+        // t-12903: ended because the node stops: its record stays in the kept file as it is, and the next node tells its end once
+        // ([`Ended::NodeRestart`]). One cancelled before, or that ended by itself in that moment, is recorded as it ended.
+        if outcome.ended == Ended::Cancelled && self.lock().with_node.contains(&id) {
+            return;
+        }
         // A stop set by `forget_agent` is the agent's going, not a cancel.
         if outcome.ended == Ended::Cancelled && self.gone(&id) {
             outcome.ended = Ended::AgentGone;
         }
         self.end_with(&id, outcome, Some(log));
+    }
+
+    fn thread_back(&self) {
+        let mut n = self.threads.lock().unwrap_or_else(|e| e.into_inner());
+        *n = n.saturating_sub(1);
+        self.thread_back.notify_all();
+    }
+
+    /// t-12903: the node is stopping. No waiting job starts any more, and each running one is ended by its own thread with all it
+    /// started, as a cancel does it. Returns at once; [`Inner::wait_stopped`] waits for it.
+    pub fn stop_all(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        let mut st = self.lock();
+        let mut ended = BTreeSet::new();
+        for (id, e) in &st.jobs {
+            if e.view.started_ms.is_some()
+                && e.view.ended.is_none()
+                && !e.stop.swap(true, Ordering::SeqCst)
+            {
+                ended.insert(*id);
+            }
+        }
+        st.with_node = ended;
+    }
+
+    /// Waits until every running job's thread is back, until `until` at most; whether all are.
+    pub fn wait_stopped(&self, until: std::time::Instant) -> bool {
+        let mut n = self.threads.lock().unwrap_or_else(|e| e.into_inner());
+        while *n > 0 {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            n = self
+                .thread_back
+                .wait_timeout(n, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        true
     }
 
     fn gone(&self, id: &JobId) -> bool {
@@ -899,6 +964,15 @@ impl Inner {
 
     fn current_run(&self, agent: &AgentId) -> Option<[u8; 16]> {
         (self.sources.agent)(agent).and_then(|p| p.first_run)
+    }
+}
+
+/// Counts a job's thread back however it ends (a panic too).
+struct ThreadBack(Arc<Inner>);
+
+impl Drop for ThreadBack {
+    fn drop(&mut self) {
+        self.0.thread_back();
     }
 }
 
@@ -1823,6 +1897,68 @@ mod tests {
         assert!(third_seen.lock().unwrap().is_empty());
         assert!(third.status(&a(1), None).is_empty());
         release.store(true, Ordering::SeqCst);
+    }
+
+    /// t-12903: a node that stops ends its running job through the job's own thread and starts no waiting one; neither is told as cancelled
+    /// or run by it, and the next node tells both once, as ended with the node.
+    #[test]
+    fn a_stopping_node_ends_its_jobs_and_the_next_one_tells_them() {
+        let dir = Dir::new("stopping");
+        let release = Arc::new(AtomicBool::new(false));
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let first = runner_at(&dir, &release, Some(Arc::clone(&told)));
+        let running = first.submit(&a(1), req("block")).unwrap().job_id;
+        let waiting = first.submit(&a(1), req("ok")).unwrap().job_id;
+        assert!(
+            !first.wait_stopped(std::time::Instant::now()),
+            "one job's thread is out"
+        );
+        first.stop_all();
+        assert!(first.wait_stopped(std::time::Instant::now() + Duration::from_secs(10)));
+        // What still comes before the process ends starts nothing.
+        first.admit();
+        let late = first.submit(&a(1), req("ok")).unwrap().job_id;
+        assert!(first.wait_stopped(std::time::Instant::now()));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            told.lock().unwrap().iter().all(|v| v.ended.is_none()),
+            "an end was told by the stopping node"
+        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let _second = runner_at(&dir, &release, Some(Arc::clone(&seen)));
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while seen.lock().unwrap().len() < 3 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let seen: Vec<_> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|v| (v.id, v.started_ms.is_some(), v.ended.clone()))
+            .collect();
+        for (id, ran) in [(running, true), (waiting, false), (late, false)] {
+            assert!(
+                seen.contains(&(id, ran, Some(Ended::NodeRestart))),
+                "{seen:?}"
+            );
+        }
+    }
+
+    /// t-12903: a job cancelled just before the node stops is recorded as cancelled, not as ended with the node.
+    #[test]
+    fn a_cancel_before_the_stop_keeps_its_reason() {
+        let dir = Dir::new("cancel-first");
+        let release = Arc::new(AtomicBool::new(false));
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let first = runner_at(&dir, &release, Some(Arc::clone(&told)));
+        let id = first.submit(&a(1), req("block")).unwrap().job_id;
+        first.lock().jobs[&id].stop.store(true, Ordering::SeqCst);
+        first.stop_all();
+        assert!(first.wait_stopped(std::time::Instant::now() + Duration::from_secs(10)));
+        assert_eq!(
+            first.status(&a(1), Some(id))[0].ended,
+            Some(Ended::Cancelled)
+        );
     }
 
     /// A cap is shown only where it is in force: an unconfined job (its scope) shows its class's cap while it runs; a confined one

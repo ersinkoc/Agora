@@ -660,6 +660,8 @@ impl Drop for Node {
             std::mem::forget(Arc::clone(&self.supervisor));
             return;
         }
+        // t-12903 (ADR-0197): jobs never outlive the node, nor does anything they started. Told now, waited for at the end.
+        self.jobs.stop_all();
         // ADR-0088: forwards never outlive the node; said before the event log is written below.
         for f in self.previews.stop_all() {
             self.events.preview_changed(f);
@@ -736,12 +738,15 @@ impl Drop for Node {
                     s.end_confined();
                 }
             }
+            // Nearly always over by now: they ended beside all the above.
+            self.wait_jobs(began + JOBS_WAIT);
             // The process ends right after: the other threads (a Git or device watcher may wait on a slow command) are not waited for,
             // and as with `crash` the supervisor, which owns the agents' processes, is never dropped, so none is ended.
             std::mem::forget(supervisor);
             return;
         }
         self.join_threads();
+        self.wait_jobs(Instant::now() + JOBS_WAIT);
         self.events.node_offline(&self.node_id);
         // The agents end with the node, now (other parts of the node may still hold the supervisor, so its own drop is not relied on).
         // Its hooks go too: they hold the mesh, which (through the helpers) holds the supervisor, so in a process that goes on the
@@ -772,6 +777,14 @@ impl Node {
         self.events.flush_all_usage();
         let _ = self.ledger.flush_all();
         let _ = self.events.sync();
+    }
+
+    /// Waits for the jobs told to end at the start of the stop, until `until` at most.
+    fn wait_jobs(&self, until: Instant) {
+        if !self.jobs.wait_stopped(until) {
+            // Operational log, not UI text.
+            crate::log_line!("jobs: a running job had not ended when the node did");
+        }
     }
 
     /// Joins the node's threads (each ends on the stop flag); the transcript writer is woken first.
@@ -1114,6 +1127,11 @@ pub const LOCK_RETRY_UNTIL: Duration = Duration::from_secs(2);
 
 /// ADR-0104 O2: how long a node that stops waits at most for its supervision loop's last round, after it let the held adapters go.
 pub const LOOP_WAIT: Duration = Duration::from_secs(1);
+
+/// t-12903: until when, from the start of a stop, the node's running jobs are waited for: they are told to end at its start, and end
+/// beside the rest of it. About half a second under `agora node`'s 5 s stop deadline, which counts from the signal: the control server
+/// has ended by the time this one starts. Nothing is lost when the deadline cuts it short: all is written before the wait.
+pub const JOBS_WAIT: Duration = Duration::from_millis(4500);
 
 /// ADR-0104 O2: how long a node that stops waits at most for the readers of the adapters the holder runs to hand over what they read.
 /// A read of a holder that does not answer waits up to the link's frame time (5 s); the stop does not. Lines the holder hands such a

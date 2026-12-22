@@ -274,6 +274,18 @@ impl Runner {
         }
     }
 
+    /// t-12903: the node is stopping: no job starts any more and every running one is told to end, with all it started.
+    pub fn stop_all(&self) {
+        if let Some(r) = self.inner.get() {
+            r.stop_all();
+        }
+    }
+
+    /// Waits until every running job has ended after [`Runner::stop_all`], until `until` at most; whether all have.
+    pub fn wait_stopped(&self, until: std::time::Instant) -> bool {
+        self.inner.get().is_none_or(|r| r.wait_stopped(until))
+    }
+
     /// Takes `req` into the queue for `agent`: the published limits, the variables it may set and its folder checked here, whoever calls.
     pub fn submit(&self, agent: &AgentId, req: JobRequest) -> Result<Submitted, SubmitRefused> {
         match self.inner.get() {

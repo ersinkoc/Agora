@@ -674,6 +674,7 @@ impl Node {
         let runner = Arc::new(crate::jobs::Runner::new());
         mesh.set_jobs(Arc::clone(&runner), Arc::clone(&chat), &events);
         let jobs_runner = Arc::clone(&runner);
+        let node_jobs = Arc::clone(&runner);
         // The policy as read once at the start (S2): the supervisor's grant above and the runner here agree.
         let jobs_policy = policy.jobs.clone();
         if !jobs_policy.on {
@@ -2689,6 +2690,7 @@ impl Node {
             devices,
             devices_watch: Some(devices_watch),
             previews,
+            jobs: node_jobs,
             preview_watch: Some(preview_watch),
             transcript_writer,
             node_id: cfg.node_id.clone(),
