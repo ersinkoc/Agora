@@ -6156,7 +6156,14 @@ mod tests {
 
     #[test]
     fn a_hub_that_goes_silent_is_dropped_after_the_deadline_so_the_node_dials_again() {
-        let (r, took) = talk("stalls", Hub::Stalls, Duration::from_secs(10));
+        // A scheduling gap on a busy runner must not turn this silence test into the
+        // suspension test below. Keep the silence deadline and both time bounds.
+        let stop = Duration::from_secs(10);
+        let live = Liveness {
+            suspended_after: stop,
+            ..FAST
+        };
+        let (r, took) = talk_frozen("stalls", Hub::Stalls, stop, None, live);
         assert!(matches!(r, Err(LinkError::Silent)), "{r:?}");
         assert!(took >= FAST.deadline, "{took:?}");
         assert!(took < Duration::from_secs(5), "{took:?}");
