@@ -51,9 +51,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **WrongStack's shared helpers live in the scope of the agent that started them** (t-11976; measured again for t-12405 on Linux with
   WrongStack 1.8.19, a sandbox home and a stub model, 2026-12-22). A stopped agent leaves its six helpers to the other clients, which keep
   the same helpers, and its scope stays only while they run. After the last client they end by themselves: 1.0 s for five and 5.0 s for
-  the session catalog when `--from-agora` started them, and the scope ends with them; 300 s for one started without the flag
-  (`wrongstack-acp`, t-12713, or a WrongStack outside Agora). So nothing stays for good. `end_own_scope` stays false: true would end
-  helpers another agent uses two seconds after the stop. Not measured on Windows and macOS.
+  the session catalog when `--from-agora` started them, and the scope ends with them. `wrongstack-acp`'s end after 1 s too, by the
+  variables its manifest sets (t-12713); one that a WrongStack outside Agora started stays 300 s. So nothing stays for good.
+  `end_own_scope` stays false: true would end helpers another agent uses two seconds after the stop. Not measured on Windows and macOS.
 
 - **On a narrow phone the top bar's activity is still cut short** (agent-272's read of t-11904, measured in t-12056, 2026-12-21): at
   320 px a working agent's subtitle reads "● Working · Running a…" (76 px, a clean ellipsis, nothing overlaps); from 341 px to about
