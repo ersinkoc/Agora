@@ -175,8 +175,7 @@ The machine keeps the copy in its Agora folder (`standby/`) and updates it as yo
 including at login if you set that up. The standby copy has no network listener. Use `agora status` to check whether the copy is
 following your Agora and how recently it updated.
 
-So the machine can take over later, sign in there once as the owner with `agora tui` while your Agora runs. Trust your devices on
-the machine with `agora node trust --from-hub` (step 4). Your device on this machine signs the takeover.
+Before you need to take over, [sign in on the joined machine](#sign-in-on-the-joined-machine) while the original hub still runs.
 
 The machine checks your device's signature before deleting its copy after you withdraw permission. If your Agora removes the machine
 or refuses it for another reason, the machine keeps the copy and `agora status` and `agora doctor` explain why. Use
@@ -185,6 +184,18 @@ asks you before deleting it.
 
 If you manage the standby process yourself, `agora hub standby run` runs it in the foreground.
 Skip this command when the standby service is already running.
+
+### Sign in on the joined machine
+
+The terminal client on this machine signs the takeover. On a freshly joined machine, `agora tui` alone asks where to connect.
+
+1. On the machine running your Agora, run `agora hub login` as the owner. Keep the one-time sign-in code private.
+2. On the joined machine, replace HOST:PORT with the address you joined, FILE with its copy of the CA certificate
+   (normally `~/.agora/link/ca.pem`) and CODE with that sign-in code. Run
+   `agora tui --hub HOST:PORT --ca FILE --code CODE`. Enter the screen password if asked.
+3. Press `v` to read this terminal's fingerprint, then `q` to quit. On the same machine, run `agora node trust --from-hub`.
+   Compare the fingerprints as in step 4. If the list includes a device you cannot verify, answer `n`. To trust just this
+   terminal, replace FINGERPRINT with the value you verified and run `agora node trust --from-hub --yes --fingerprint FINGERPRINT`.
 
 ### If you lose the machine running your Agora
 

@@ -42,7 +42,8 @@ machines' trust. With a new certificate authority, plan to [join the machines ag
 
 If you have a [standby copy](add-a-machine.md#if-you-lose-the-machine-running-your-agora), start there.
 Otherwise, use a recent export that contains a signed hub record. Choose a joined machine where you
-already signed in as the owner with `agora tui` and the local service trusts that device.
+already [signed in as the owner and trusted the terminal](add-a-machine.md#sign-in-on-the-joined-machine)
+while the original hub was running.
 
 1. Make sure the old hub is out of service. On the replacement machine, with its hub stopped, run
    `agora hub takeover --from FILE --listen ADDRESS:PORT` using the export and an address the other machines
