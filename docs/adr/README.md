@@ -218,3 +218,4 @@ Date: YYYY-MM-DD
 | 0199 | Pasting images to agents: chat prompts and terminal panes | Accepted |
 | 0200 | Needs you answers a terminal agent's question in place | Accepted |
 | 0201 | Save changed terminal modes on the next tick | Proposed |
+| 0202 | A keeper that answers late does not cost a machine its agents | Proposed |
