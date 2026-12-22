@@ -36,6 +36,9 @@ pub struct Hub {
 pub enum ClientError {
     /// The hub could not be reached or spoke something else (connection, TLS, framing).
     Unreachable,
+    /// This system had no way to the hub's address, or would not take it. On macOS that is also what a program without the Local Network
+    /// permission is told; the caller words it (F517958).
+    NoRoute,
     /// The code or the token was not accepted.
     Refused,
     /// Too many wrong codes: the hub asks to wait.
@@ -108,13 +111,22 @@ async fn tls(hub: &Hub) -> Result<TlsStream<TcpStream>, ClientError> {
     .with_no_client_auth();
     let connector = TlsConnector::from(Arc::new(cfg));
     for name in server_names(&hub.addr) {
-        let Ok(Ok(tcp)) = tokio::time::timeout(
+        let tcp = match tokio::time::timeout(
             Duration::from_secs(10),
             agora_protocol::dial::connect(&hub.addr),
         )
         .await
-        else {
-            return Err(ClientError::Unreachable);
+        {
+            Ok(Ok(tcp)) => tcp,
+            Ok(Err(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::HostUnreachable | std::io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                return Err(ClientError::NoRoute)
+            }
+            _ => return Err(ClientError::Unreachable),
         };
         if let Ok(Ok(stream)) =
             tokio::time::timeout(Duration::from_secs(10), connector.connect(name, tcp)).await
@@ -135,6 +147,8 @@ pub fn sign_in(hub: &Hub, code: &str) -> Result<String, ClientError> {
 pub enum SignInError {
     /// The hub could not be reached or spoke something else.
     Unreachable,
+    /// As [`ClientError::NoRoute`]: the code was not sent.
+    NoRoute,
     /// The code, or the screen password when one was sent, was not accepted; the hub never says which (ADR-0067).
     Refused,
     /// Too many wrong tries from this address: the hub's `Retry-After`, in seconds, when it said one.
@@ -146,6 +160,7 @@ impl SignInError {
     pub fn client(self) -> ClientError {
         match self {
             Self::Unreachable => ClientError::Unreachable,
+            Self::NoRoute => ClientError::NoRoute,
             Self::Refused => ClientError::Refused,
             Self::TooMany { .. } => ClientError::TooMany,
         }
@@ -174,8 +189,10 @@ pub fn sign_in_with(hub: &Hub, code: &str, password: Option<&str>) -> Result<Str
     if let Some(p) = password {
         body["password"] = serde_json::Value::from(p);
     }
-    let (status, text) =
-        http(hub, "POST", Some(&body.to_string())).map_err(|_| SignInError::Unreachable)?;
+    let (status, text) = http(hub, "POST", Some(&body.to_string())).map_err(|e| match e {
+        ClientError::NoRoute => SignInError::NoRoute,
+        _ => SignInError::Unreachable,
+    })?;
     match status.as_str() {
         "200" => serde_json::from_str::<serde_json::Value>(&text)
             .ok()
@@ -4706,6 +4723,25 @@ mod runtime_tests {
         assert!(matches!(got, Err(ClientError::Unreachable)));
         let took = start.elapsed();
         assert!(took < Duration::from_secs(3), "took {took:?}");
+    }
+
+    /// F517958: `0.0.0.1` has no route, which macOS answers at once, as it answers a LAN address to a program without the Local
+    /// Network permission; the code was not sent. The other systems answer it in other ways, never as a refused code.
+    #[test]
+    fn a_dial_with_no_route_is_told_apart() {
+        let hub = Hub {
+            addr: "0.0.0.1:7443".into(),
+            ca_pem: String::new(),
+        };
+        let got = sign_in_with(&hub, "code", None);
+        if agora_platform::NETWORK_SEND_NEEDS_PERMISSION {
+            assert_eq!(got, Err(SignInError::NoRoute));
+        } else {
+            assert!(matches!(
+                got,
+                Err(SignInError::NoRoute | SignInError::Unreachable)
+            ));
+        }
     }
 }
 

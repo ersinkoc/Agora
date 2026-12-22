@@ -4168,10 +4168,31 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
             say.err(key!("cli-enroll-answer-invalid"), &[("what", what.into())]);
             ExitCode::from(1)
         }
+        Err(EnrollFailure::Link(reason)) => {
+            let key = enroll_link_key(&reason, agora_platform::NETWORK_SEND_NEEDS_PERMISSION);
+            say.err(
+                key,
+                &[("address", url.as_str().into()), ("reason", reason.into())],
+            );
+            ExitCode::from(1)
+        }
         Err(EnrollFailure::Other(reason)) => {
             say.err(key!("cli-hub-failed"), &[("reason", reason.into())]);
             ExitCode::from(1)
         }
+    }
+}
+
+/// The words for an enrollment whose connection failed: on macOS (`needs_permission`) a refused dial names the Local Network permission.
+fn enroll_link_key(reason: &str, needs_permission: bool) -> &'static str {
+    use agora_node::link_state::{
+        code_for_transport, no_route, NOT_PERMITTED, REFUSED, UNREACHABLE,
+    };
+    match code_for_transport(reason) {
+        UNREACHABLE if needs_permission && no_route(reason) => key!("cli-enroll-kept-off"),
+        NOT_PERMITTED if needs_permission => key!("cli-enroll-kept-off"),
+        UNREACHABLE | NOT_PERMITTED | REFUSED => key!("cli-enroll-unreachable"),
+        _ => key!("cli-hub-failed"),
     }
 }
 
@@ -4182,6 +4203,8 @@ pub(crate) enum EnrollFailure {
     /// The hub's answer is not one this machine may keep (t-832 F2300): the named check of
     /// [`agora_node::uplink_client::check_enroll_answer`] failed. Nothing was written.
     AnswerInvalid(&'static str),
+    /// The hub was not reached, or the connection failed: the system's own text (F517957).
+    Link(String),
     Other(String),
 }
 
@@ -4250,6 +4273,9 @@ fn enroll_into(
             Ok(Some(r.devices))
         }
         Err(LinkError::Refused(code)) => Err(EnrollFailure::Refused(code)),
+        Err(LinkError::Transport(text)) => Err(EnrollFailure::Link(text)),
+        Err(LinkError::Silent) => Err(EnrollFailure::Link("timed out".into())),
+        Err(LinkError::Bad(text)) => Err(EnrollFailure::Other(text)),
         Err(e) => Err(EnrollFailure::Other(format!("{e:?}"))),
     }
 }
@@ -5266,6 +5292,46 @@ fn link_files(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// F517957: an enrollment whose dial failed says so in words; only a refusal by macOS names its permission.
+    #[test]
+    fn an_enrollment_that_reached_nothing_says_why() {
+        for (reason, mac, other) in [
+            (
+                "No route to host (os error 65)",
+                "cli-enroll-kept-off",
+                "cli-enroll-unreachable",
+            ),
+            (
+                "Operation not permitted (os error 1)",
+                "cli-enroll-kept-off",
+                "cli-enroll-unreachable",
+            ),
+            (
+                "Host is down (os error 64)",
+                "cli-enroll-unreachable",
+                "cli-enroll-unreachable",
+            ),
+            (
+                "timed out",
+                "cli-enroll-unreachable",
+                "cli-enroll-unreachable",
+            ),
+            (
+                "Connection refused (os error 61)",
+                "cli-enroll-unreachable",
+                "cli-enroll-unreachable",
+            ),
+            (
+                "invalid peer certificate: UnknownIssuer",
+                "cli-hub-failed",
+                "cli-hub-failed",
+            ),
+        ] {
+            assert_eq!(enroll_link_key(reason, true), mac, "{reason}");
+            assert_eq!(enroll_link_key(reason, false), other, "{reason}");
+        }
+    }
 
     #[test]
     fn hub_restarts_reuse_only_an_intact_published_pair() {

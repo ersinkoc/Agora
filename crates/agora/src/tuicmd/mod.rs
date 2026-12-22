@@ -484,6 +484,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
     let mut cost = 0u64;
     // ADR-0060: the first press of u / U, waiting for the same key again (see `resume_key`).
     let mut armed: Option<Armed> = None;
+    let mut was_connected = false;
     loop {
         // No terminal left to show anything in: stop trying to connect.
         if terminal_gone() {
@@ -507,13 +508,14 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                         _ => return Err(ClientError::Refused),
                     };
                     let signed = sign_in_with(&hub, &code, password.as_deref());
-                    if !matches!(signed, Err(SignInError::Unreachable)) {
+                    if !matches!(signed, Err(SignInError::Unreachable | SignInError::NoRoute)) {
                         code_used = true;
                         password = None;
                     }
                     signed.map_err(|e| {
                         let client = match e {
                             SignInError::Unreachable => ClientError::Unreachable,
+                            SignInError::NoRoute => ClientError::NoRoute,
                             SignInError::Refused => ClientError::Refused,
                             SignInError::TooMany { .. } => ClientError::TooMany,
                         };
@@ -555,10 +557,18 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                 std::thread::sleep(Duration::from_secs(2));
                 continue;
             }
-            Err(ClientError::Unreachable) => {
+            Err(e @ (ClientError::Unreachable | ClientError::NoRoute)) => {
+                // F517958: "lost" only for a connection there was.
+                let key = match e {
+                    ClientError::NoRoute if agora_platform::NETWORK_SEND_NEEDS_PERMISSION => {
+                        key!("tui-kept-off")
+                    }
+                    _ if was_connected => key!("tui-lost"),
+                    _ => key!("tui-no-answer"),
+                };
                 match console_state.as_mut() {
-                    Some(c) => show_notice(say, c, say.text(key!("tui-lost"), &hub_arg)),
-                    None => say.err(key!("tui-lost"), &hub_arg),
+                    Some(c) => show_notice(say, c, say.text(key, &hub_arg)),
+                    None => say.err(key, &hub_arg),
                 }
                 first = false;
                 std::thread::sleep(Duration::from_secs(2));
@@ -566,6 +576,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
             }
         };
         first = false;
+        was_connected = true;
         if let Some(c) = console_state.as_mut() {
             connected_again(
                 say,
@@ -1107,9 +1118,13 @@ fn connected_again(
     pair: &mut agora_tui::pair::Book,
     role: &mut agora_tui::picker::Role,
 ) {
-    if *notice == say.text(key!("tui-connecting"), hub_arg)
-        || *notice == say.text(key!("tui-lost"), hub_arg)
-    {
+    let waiting = [
+        key!("tui-connecting"),
+        key!("tui-lost"),
+        key!("tui-no-answer"),
+        key!("tui-kept-off"),
+    ];
+    if waiting.iter().any(|k| *notice == say.text(k, hub_arg)) {
         notice.clear();
         give_lacking.clear();
         pair.lost();

@@ -151,7 +151,7 @@ pub(crate) fn connect_for(say: &Say, o: &Opts, missing: &str) -> Result<Session,
 /// A stable word for why the hub could not be used, printed in the sentence as data (never Rust's own text).
 fn reason(e: &ClientError) -> &'static str {
     match e {
-        ClientError::Unreachable => "unreachable",
+        ClientError::Unreachable | ClientError::NoRoute => "unreachable",
         ClientError::Refused => "refused",
         ClientError::TooMany => "too_many",
     }

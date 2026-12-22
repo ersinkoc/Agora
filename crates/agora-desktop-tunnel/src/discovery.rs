@@ -11,6 +11,8 @@ const MAX_CERTIFICATE_BYTES: usize = 64 * 1024;
 pub enum DiscoveryError {
     Address,
     Unreachable,
+    /// As `TunnelError::KeptOff`.
+    KeptOff,
     NoHubCertificate,
 }
 
@@ -25,6 +27,7 @@ pub async fn discover_ca(hub: &str) -> Result<String, DiscoveryError> {
     )
     .await
     .map_err(|err| match err {
+        tls_bootstrap::Error::Dial(e) if super::kept_off(&e) => DiscoveryError::KeptOff,
         tls_bootstrap::Error::Dial(_) | tls_bootstrap::Error::Timeout => {
             DiscoveryError::Unreachable
         }

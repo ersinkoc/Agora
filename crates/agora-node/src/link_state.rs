@@ -54,6 +54,13 @@ pub enum LinkState {
     Down { code: &'static str, param: String },
 }
 
+/// Whether an [`UNREACHABLE`] detail is what macOS answers a program it keeps off the local network (`EHOSTUNREACH`, at once). A machine
+/// that is off is "timed out" or "host is down" there, and no network at all "network is unreachable" (F517956).
+pub fn no_route(detail: &str) -> bool {
+    let t = detail.to_lowercase();
+    t.contains("no route to host") || t.contains("os error 65)")
+}
+
 /// Maps a transport error text to a code. Matches the OS error number and the text, for the three systems Agora runs on.
 pub fn code_for_transport(text: &str) -> &'static str {
     let t = text.to_lowercase();
@@ -71,6 +78,7 @@ pub fn code_for_transport(text: &str) -> &'static str {
     } else if has("no route to host")
         || has("network is unreachable")
         || has("host is unreachable")
+        || has("host is down")
         || has("timed out")
         || has("os error 65)")
         || has("os error 51)")
@@ -225,6 +233,7 @@ mod tests {
             ("Operation not permitted (os error 1)", NOT_PERMITTED),
             ("Permission denied (os error 13)", NOT_PERMITTED),
             ("timed out", UNREACHABLE),
+            ("Host is down (os error 64)", UNREACHABLE),
             ("Connection refused (os error 111)", REFUSED),
             ("Connection refused (os error 61)", REFUSED),
             ("invalid peer certificate: UnknownIssuer", CERTIFICATE),

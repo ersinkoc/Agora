@@ -795,6 +795,8 @@ cli-hub-user-not-granted = { $id } kullanıcısının { $project } projesine eri
 cli-hub-code = Kayıt kodu: { $code } (10 dakika geçerli). Diğer makinede şunu çalıştırın: agora node enroll --hub wss://ADRES:PORT --ca { $ca } --code { $code } --id AD
 cli-enrolled = Bu makine { $id } adıyla kaydedildi. "agora node run" ile başlatın; Agora'ya kendiliğinden bağlanır. Kayıt yeri: { $dir }.
 cli-enroll-refused = Agora bu makineyi kaydetmeyi reddetti ({ $code }). Kod yanlış, süresi dolmuş veya zaten kullanılmış olabilir.
+cli-enroll-unreachable = { $address } adresindeki Agora'nıza ulaşılamadı ({ $reason }). Çalışıyor mu, adres doğru mu? Hiçbir şey kaydedilmedi.
+cli-enroll-kept-off = { $address } adresindeki Agora'nıza ulaşılamadı: macOS "{ $reason }" diye cevap verdi. Agora'nız çalışıyorsa bu Mac, `agora`nın yerel ağa ulaşmasına izin vermemiş: Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ'da `agora`ya izin verin, sonra komutu yeniden çalıştırın. Hiçbir şey kaydedilmedi.
 cli-enroll-answer-invalid = Agora bu makinenin kullanamayacağı bir sertifikayla yanıt verdi ({ $what }); hiçbir şey saklanmadı. CA dosyasının Agora'nın kendisine ait olduğunu (Agora'da `agora hub fingerprint`) ve bu makinenin saatinin doğru olduğunu denetleyip yeniden kaydedin.
 cli-hub-notify-added = { $file } dosyasına eklendi. Kullanmak için Agora'yı yeniden başlatın.
 cli-hub-notify-none = Henüz bildirim hedefi yok. --ntfy URL ya da --webhook URL ile ekleyin ({ $file }).
@@ -1057,6 +1059,7 @@ cli-panel-port-taken = Panelin { $port } numaralı portunu başka bir program ku
 cli-panel-no-port = Panel bu makinede bir port açamadı.
 cli-panel-port-unsaved = Panelin portu kaydedilemedi; bir sonraki "agora panel" başka bir port kullanabilir ve tarayıcınız bunu yeni bir cihaz sayıp yeniden giriş ister. Bu makinedeki node klasörünün yazılabilir olduğunu kontrol edin.
 cli-panel-unreachable = Agora bu makineden yanıt vermiyor, açılacak panel yok. Buradaki ajanlar çalışmaya devam eder.
+cli-panel-kept-off = macOS `agora`yı yerel ağınızdan uzak tutuyor; Agora'nıza ulaşılamıyor, açılacak panel yok. Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ'da `agora`ya izin verin, sonra `agora panel` komutunu yeniden çalıştırın. Buradaki ajanlar çalışmaya devam eder.
 cli-panel-untrusted = Agora'nın sertifikası bu makinenin kaydolduğu sertifikadan değil, panel açılmadı.
 cli-panel-opened = Tarayıcınızda açıldı.
 

@@ -287,7 +287,7 @@ fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
     let addr = own_hub_addr(&dir).unwrap_or_else(|| DEFAULT_LISTEN.to_string());
     Session::connect(&Hub { addr, ca_pem }, token.trim()).map_err(|e| {
         let reason = match e {
-            ClientError::Unreachable => "unreachable",
+            ClientError::Unreachable | ClientError::NoRoute => "unreachable",
             ClientError::Refused => "refused",
             ClientError::TooMany => "too_many",
         };

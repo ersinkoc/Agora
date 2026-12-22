@@ -29,6 +29,7 @@ const EN = {
   failed: 'Could not connect. Check the address and the certificate.',
   badca: 'That is not a certificate.',
   unreachable: 'Your Agora did not answer. Check the address and that it is running.',
+  keptOff: 'macOS kept this app off your local network. If your Agora is running, turn this app on in System Settings > Privacy & Security > Local Network, then try again.',
   untrusted: "The Agora at this address is not signed by this certificate. Check that you pasted your Agora's CA certificate.",
   asked: '“agora desktop” filled this in for your Agora on this machine. Check the fingerprint against the one it printed, then connect.',
   askedca: "“agora desktop” named a certificate file that is not a certificate (or is larger than 64 KB). Paste your Agora's ca.pem here.",
@@ -67,7 +68,7 @@ const words = askedFor.then((a) =>
   const fail = (msg) => { $('error').textContent = msg; $('error').hidden = false; };
   const note = (text) => { $('note').textContent = text; $('note').hidden = false; };
   // The shell's `connect` answers with a stable code; anything else is the general message.
-  const reason = (e) => t[e === 'unreachable' || e === 'untrusted' ? e : 'failed'];
+  const reason = (e) => t[e === 'kept-off' ? 'keptOff' : e === 'unreachable' || e === 'untrusted' ? e : 'failed'];
 
   // `cause` says which caller connects (`submit`, `saved`, `cancel`): the shell writes it to its connect log with its process id
   // (t-4542). Nothing connects here by itself.
@@ -201,7 +202,7 @@ const words = askedFor.then((a) =>
       $('confirm-fetched').hidden = false;
       displayFingerprint(result.fingerprint, result.ca_pem);
     } catch (error) {
-      if (request === revision) fail(t[error === 'address' ? 'addressError' : error === 'unreachable' ? 'unreachable' : 'certificateUnavailable']);
+      if (request === revision) fail(t[error === 'address' ? 'addressError' : error === 'unreachable' ? 'unreachable' : error === 'kept-off' ? 'keptOff' : 'certificateUnavailable']);
     } finally {
       if (request === revision) {
         fetching = false;

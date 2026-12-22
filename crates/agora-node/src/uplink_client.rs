@@ -1163,7 +1163,7 @@ pub enum LinkError {
 impl LinkError {
     /// What `agora status` shows for this error: a stable code and the detail as a parameter.
     pub fn link_state(&self) -> crate::link_state::LinkState {
-        use crate::link_state::{LinkState, CLOSED, OTHER};
+        use crate::link_state::{LinkState, CLOSED, OTHER, UNREACHABLE};
         match self {
             Self::Transport(t) | Self::Bad(t) => LinkState::down_transport(t),
             Self::Refused(c) => LinkState::down_hub_refused(c),
@@ -1173,9 +1173,9 @@ impl LinkError {
             Self::RecordUnreadable(why) => {
                 LinkState::down(crate::link_state::RECORD_UNREADABLE, why)
             }
-            Self::Closed | Self::Silent | Self::Suspended | Self::OffersChanged => {
-                LinkState::down(CLOSED, "")
-            }
+            // Nothing answered, so nothing was ended by the hub: a dial that hung, or a link that went quiet (F517956).
+            Self::Silent => LinkState::down(UNREACHABLE, "timed out"),
+            Self::Closed | Self::Suspended | Self::OffersChanged => LinkState::down(CLOSED, ""),
             Self::Uplink(e) => LinkState::down(OTHER, &format!("{e:?}")),
         }
     }

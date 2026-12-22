@@ -31,6 +31,7 @@ pub fn cause(word: Option<&str>) -> &'static str {
 pub fn code(error: &str) -> &'static str {
     match error {
         "unreachable" => "unreachable",
+        "kept-off" => "kept-off",
         "untrusted" => "untrusted",
         "failed" => "failed",
         _ => "other",

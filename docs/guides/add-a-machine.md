@@ -115,6 +115,8 @@ in **My machines**, or select it as the **Machine** in **Start an agent**.
 
 **macOS:** the first time, macOS asks whether `agora` may find devices on your local network. Allow it (System Settings > Privacy &
 Security > Local Network), or the machine cannot reach your Agora: `agora status` then says the local service is not connected, and why.
+`agora join`, `agora node enroll`, `agora tui --hub`, `agora panel` and the desktop app name this permission too when macOS stops them. The desktop
+app has a line of its own in that list.
 
 If agents on the new machine will take tasks from a flow, open **Machines**, choose the machine, then open **Manage** and
 **Flow permission**. See [Let a machine take part in a flow](flow-permission.md) to choose which permission it needs and set it locally.

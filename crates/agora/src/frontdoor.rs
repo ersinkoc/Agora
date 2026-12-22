@@ -1437,9 +1437,9 @@ fn enroll_self(say: &Say, home: &Path, m: &Machine) -> Result<(), ExitCode> {
     let id = node_id_from(agora_platform::hostname());
     match enroll_unless_linked(&own_hub_url(listen), &ca_pem, &code, &id) {
         Ok(_) => Ok(()),
-        Err(EnrollFailure::Refused(code)) | Err(EnrollFailure::Other(code)) => {
-            Err(failed(say, &code))
-        }
+        Err(
+            EnrollFailure::Refused(code) | EnrollFailure::Other(code) | EnrollFailure::Link(code),
+        ) => Err(failed(say, &code)),
         Err(EnrollFailure::AnswerInvalid(what)) => {
             say.err(key!("cli-enroll-answer-invalid"), &[("what", what.into())]);
             Err(ExitCode::from(1))
@@ -1566,6 +1566,8 @@ pub(crate) fn link_line(
         ),
         Some(LinkState::Connecting) => say.text(key!("status-node-connecting"), &args("")),
         Some(LinkState::Down { code, param }) => {
+            // Only "no route" is macOS's own refusal: a machine that is off, or no network at all, is not its doing (F517956).
+            let macos = macos && (code != link_state::UNREACHABLE || link_state::no_route(&param));
             let key = match (code, macos) {
                 (link_state::UNREACHABLE, true) => key!("status-node-link-unreachable-macos"),
                 (link_state::UNREACHABLE, false) => key!("status-node-link-unreachable"),
@@ -2632,6 +2634,17 @@ mod tests {
             refused.contains("nothing is listening") && !refused.contains("Local Network"),
             "{refused}"
         );
+        for gone in [
+            "timed out",
+            "Host is down (os error 64)",
+            "Network is unreachable (os error 51)",
+        ] {
+            let off = line(Some(Some(LinkState::down_transport(gone))), true).unwrap();
+            assert!(
+                off.contains("cannot reach it") && off.contains(gone) && !off.contains("macOS"),
+                "{off}"
+            );
+        }
         let tr = link_line(
             &Say(Catalog::for_locale("tr")),
             Some(("wss://h:1".into(), "m".into())),

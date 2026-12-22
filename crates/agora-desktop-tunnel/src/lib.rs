@@ -276,6 +276,12 @@ async fn dial(hub: &str) -> std::io::Result<tokio::net::TcpStream> {
     Err(last)
 }
 
+/// Whether a failed dial is this system asking for a permission first (macOS: Privacy & Security > Local Network), not a hub that is
+/// not there (F517955).
+fn kept_off(e: &std::io::Error) -> bool {
+    agora_platform::NETWORK_SEND_NEEDS_PERMISSION && agora_platform::connect_refused_by_system(e)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum TunnelError {
     /// The CA is not a readable PEM certificate.
@@ -286,6 +292,8 @@ pub enum TunnelError {
     Listen,
     /// Nothing answered at the hub address in time.
     Unreachable,
+    /// This system kept the connection off the local network until the person allows it ([`kept_off`]); the hub may well be there.
+    KeptOff,
     /// The hub answered, but its certificate is not signed by the pinned CA for this address (or the TLS handshake failed).
     Untrusted,
 }
@@ -566,6 +574,7 @@ pub async fn check(hub: &str, ca_pem: &str) -> Result<(), TunnelError> {
     let tls = connector(ca_pem)?;
     let tcp = match tokio::time::timeout(Duration::from_secs(10), dial(hub)).await {
         Ok(Ok(tcp)) => tcp,
+        Ok(Err(e)) if kept_off(&e) => return Err(TunnelError::KeptOff),
         _ => return Err(TunnelError::Unreachable),
     };
     match tokio::time::timeout(Duration::from_secs(10), tls.connect(name, tcp)).await {
@@ -1096,6 +1105,24 @@ mod tests {
         // The user pinned `real`; the server at the address is signed by someone else.
         let t = open(&addr.to_string(), real.cert_pem(), 0).await.unwrap();
         assert_eq!(ask(t.local, "page").await, "");
+    }
+
+    /// F517955: `0.0.0.1` has no route, which macOS answers at once, as it answers a LAN address to an app without the Local Network
+    /// permission. Elsewhere it is a hub that is not there.
+    #[tokio::test]
+    async fn a_dial_the_system_keeps_off_the_network_is_told_apart() {
+        let ca = Ca::generate("hub CA").unwrap();
+        let mac = agora_platform::NETWORK_SEND_NEEDS_PERMISSION;
+        let want = if mac {
+            TunnelError::KeptOff
+        } else {
+            TunnelError::Unreachable
+        };
+        assert_eq!(check("0.0.0.1:7443", ca.cert_pem()).await, Err(want));
+        assert_eq!(
+            discovery::discover_ca("0.0.0.1:7443").await == Err(DiscoveryError::KeptOff),
+            mac
+        );
     }
 
     #[tokio::test]

@@ -1450,6 +1450,7 @@ async fn discover_hub_certificate(hub: String) -> Result<HubCertificate, String>
         match error {
             DiscoveryError::Address => "address",
             DiscoveryError::Unreachable => "unreachable",
+            DiscoveryError::KeptOff => "kept-off",
             DiscoveryError::NoHubCertificate => "certificate-unavailable",
         }
         .to_string()
@@ -1489,6 +1490,7 @@ const CONNECT_WORDS: &[(&str, &str)] = &[
     ("failed", "desktop-connect-failed"),
     ("badca", "desktop-connect-badca"),
     ("unreachable", "desktop-connect-unreachable"),
+    ("keptOff", "desktop-connect-kept-off"),
     ("untrusted", "desktop-connect-untrusted"),
     ("asked", "desktop-connect-asked"),
     ("askedca", "desktop-connect-askedca"),
@@ -1558,7 +1560,7 @@ fn saved(app: tauri::AppHandle) -> Option<Saved> {
 
 /// Checks that the hub at `hub` presents a certificate from `ca_pem`, then opens the tunnel, remembers the choice, and returns the
 /// address the page loads, with `safe` in it when the shell was asked for safe mode. A hub that does not answer or is not signed by
-/// that CA is not remembered; the error is a stable code (`unreachable`, `untrusted`, otherwise `failed`) the connect screen turns
+/// that CA is not remembered; the error is a stable code (`unreachable`, `kept-off`, `untrusted`, otherwise `failed`) the connect screen turns
 /// into words. `cause` is why the connect screen called it (`submit`, `saved`); each call, how it ended and the write of `hub.json` go
 /// to the connect log (t-4542).
 #[tauri::command]
@@ -1591,10 +1593,11 @@ async fn connect(
 /// `connect` answers with one of these stable codes, never an error's text (`ui/shell.js` words them; t-5869).
 const FAILED: &str = "failed";
 
-/// The stable code for a tunnel error: `unreachable`, `untrusted`, or the general `failed`.
+/// The stable code for a tunnel error: `unreachable`, `kept-off`, `untrusted`, or the general `failed`.
 fn tunnel_code(e: &TunnelError) -> String {
     match e {
         TunnelError::Unreachable => "unreachable",
+        TunnelError::KeptOff => "kept-off",
         TunnelError::Untrusted => "untrusted",
         _ => FAILED,
     }
@@ -1915,6 +1918,7 @@ mod tests {
         use agora_desktop_tunnel::TunnelError as E;
         for (e, code) in [
             (E::Unreachable, "unreachable"),
+            (E::KeptOff, "kept-off"),
             (E::Untrusted, "untrusted"),
             (E::BadCa, "failed"),
             (E::BadAddress, "failed"),

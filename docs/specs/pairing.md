@@ -554,6 +554,7 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   refused when every limited broadcast (`255.255.255.255`) and every multicast send was, even if a directed broadcast went out. A dial to a typed or
   chosen address that the system refused (`agora_platform::connect_refused_by_system`: there "no route to host" too, elsewhere only "not permitted",
   since a machine that is off answers "no route") is told the same way (`join-dial-refused-macos`, `join-dial-refused`), not as "is the hub running?".
+  `agora node enroll`, `agora tui --hub`, `agora panel` and the desktop app's connect screen tell that dial apart in the same way on macOS (F517955 to F517959).
   The responder, while open,
   has a second socket on `[::]:7446` that carries IPv6 only (`agora_platform::bind_udp_v6only`, `IPV6_V6ONLY` set before the bind, so it never takes the
   IPv4 path) and joins the group on each such interface; an interface the system will not join is skipped quietly (the switch opens all the same, and

@@ -81,6 +81,7 @@ desktop-connect-connect = Bağlan
 desktop-connect-failed = Bağlanılamadı. Adresi ve sertifikayı kontrol edin.
 desktop-connect-badca = Bu bir sertifika değil.
 desktop-connect-unreachable = Agora'nız yanıt vermedi. Adresi ve çalıştığını kontrol edin.
+desktop-connect-kept-off = macOS bu uygulamayı yerel ağınızdan uzak tuttu. Agora'nız çalışıyorsa Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ'da bu uygulamayı açın, sonra yeniden deneyin.
 desktop-connect-untrusted = Bu adresteki Agora bu sertifikayla imzalanmamış. Agora'nızın CA sertifikasını yapıştırdığınızı kontrol edin.
 desktop-connect-asked = “agora desktop” bunu bu makinedeki Agora'nız için doldurdu. Parmak izini onun yazdırdığıyla karşılaştırın, sonra bağlanın.
 desktop-connect-askedca = “agora desktop” sertifika olmayan (ya da 64 KB’tan büyük) bir sertifika dosyası verdi. Agora'nızın ca.pem dosyasını buraya yapıştırın.

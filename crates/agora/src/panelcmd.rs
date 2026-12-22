@@ -40,6 +40,8 @@ pub(crate) enum PanelError {
     NoPort,
     /// The hub does not answer.
     HubUnreachable,
+    /// macOS keeps this program off the local network until the person allows it (F517959).
+    KeptOff,
     /// The hub's certificate is not from the pinned CA.
     HubUntrusted,
 }
@@ -106,6 +108,7 @@ pub(crate) async fn start(dir: &Path, preferred: u16) -> Result<Panel, PanelErro
     check(&hub, &ca).await.map_err(|e| match e {
         TunnelError::Untrusted => PanelError::HubUntrusted,
         TunnelError::BadCa | TunnelError::BadAddress => PanelError::BrokenLink,
+        TunnelError::KeptOff => PanelError::KeptOff,
         TunnelError::Unreachable | TunnelError::Listen => PanelError::HubUnreachable,
     })?;
     let tunnel = match stored_port(dir) {
@@ -167,6 +170,7 @@ pub fn panel(say: &Say) -> ExitCode {
                     ),
                     PanelError::NoPort => (key!("cli-panel-no-port"), vec![]),
                     PanelError::HubUnreachable => (key!("cli-panel-unreachable"), vec![]),
+                    PanelError::KeptOff => (key!("cli-panel-kept-off"), vec![]),
                     PanelError::HubUntrusted => (key!("cli-panel-untrusted"), vec![]),
                 };
                 say.err(id, &args);
@@ -533,7 +537,16 @@ mod tests {
             start(&down, 0).await.err(),
             Some(PanelError::HubUnreachable)
         );
-        for d in [&empty, &dir, &wrong, &down] {
+        // F517959: `0.0.0.1` has no route, which macOS answers as it does without its Local Network permission.
+        let kept = enrolment("kept", gone_addr, &ca);
+        std::fs::write(kept.join("url"), "wss://0.0.0.1:7443").unwrap();
+        let want = if agora_platform::NETWORK_SEND_NEEDS_PERMISSION {
+            PanelError::KeptOff
+        } else {
+            PanelError::HubUnreachable
+        };
+        assert_eq!(start(&kept, 0).await.err(), Some(want));
+        for d in [&empty, &dir, &wrong, &down, &kept] {
             let _ = std::fs::remove_dir_all(d);
         }
     }

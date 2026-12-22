@@ -87,6 +87,7 @@ desktop-connect-connect = Connect
 desktop-connect-failed = Could not connect. Check the address and the certificate.
 desktop-connect-badca = That is not a certificate.
 desktop-connect-unreachable = Your Agora did not answer. Check the address and that it is running.
+desktop-connect-kept-off = macOS kept this app off your local network. If your Agora is running, turn this app on in System Settings > Privacy & Security > Local Network, then try again.
 desktop-connect-untrusted = The Agora at this address is not signed by this certificate. Check that you pasted your Agora's CA certificate.
 desktop-connect-asked = “agora desktop” filled this in for your Agora on this machine. Check the fingerprint against the one it printed, then connect.
 desktop-connect-askedca = “agora desktop” named a certificate file that is not a certificate (or is larger than 64 KB). Paste your Agora's ca.pem here.

@@ -851,6 +851,8 @@ cli-hub-user-not-granted = { $id } has no access to { $project }.
 cli-hub-code = Enrollment code: { $code } (valid for 10 minutes). On the other machine run: agora node enroll --hub wss://HOST:PORT --ca { $ca } --code { $code } --id NAME
 cli-enrolled = This machine is enrolled as { $id }. Start it with "agora node run"; it will connect to your Agora by itself. Saved in { $dir }.
 cli-enroll-refused = Your Agora refused to enroll this machine ({ $code }). The code may be wrong, expired or already used.
+cli-enroll-unreachable = Could not reach your Agora at { $address } ({ $reason }). Is it running, and is the address right? Nothing was saved.
+cli-enroll-kept-off = Could not reach your Agora at { $address }: macOS answered "{ $reason }". If your Agora is running, this Mac has not let `agora` reach the local network: allow `agora` in System Settings > Privacy & Security > Local Network, then run the command again. Nothing was saved.
 cli-enroll-answer-invalid = Your Agora answered with a certificate this machine cannot use ({ $what }), so nothing was kept. Check that the CA file is your Agora’s own (`agora hub fingerprint` on your Agora) and that this machine's clock is right, then enroll again.
 cli-hub-notify-added = Added to { $file }. Restart your Agora to use it.
 cli-hub-notify-none = No notification targets yet. Add one with --ntfy URL or --webhook URL ({ $file }).
@@ -1116,6 +1118,7 @@ cli-panel-port-taken = The panel's port { $port } is taken by another program. C
 cli-panel-no-port = The panel could not open a port on this machine.
 cli-panel-port-unsaved = The panel's port could not be saved, so the next "agora panel" may use another port, and your browser would treat it as a new device and ask you to sign in again. Check that the local service folder is writable.
 cli-panel-unreachable = Your Agora does not answer from this machine, so there is no panel to open. The agents here keep running.
+cli-panel-kept-off = macOS keeps `agora` off your local network, so your Agora cannot be reached and there is no panel to open. Allow `agora` in System Settings > Privacy & Security > Local Network, then run `agora panel` again. The agents here keep running.
 cli-panel-untrusted = The certificate for your Agora is not from the certificate this machine was enrolled with, so the panel was not opened.
 cli-panel-opened = Opened it in your browser.
 
