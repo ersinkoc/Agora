@@ -17,3 +17,8 @@ The crops retain the terminal styling and cursor movements. They omit the
 project path, side panel, status line and window title. Replaying the full
 captures and the crops gave the same result. Both are idle. Only the first
 accepts a new prompt, and the second must contain exactly the text above.
+
+The three `refin*@80x24` screens come from WrongStack's main at 71869512cd (after 1.8.19), run on Linux on 22 December 2026 in a sandbox
+with no network, an empty home, a scratch repository and a stand-in model (`wstack --skip --tui --provider vllm --model stub-model
+--no-yolo`). Each is everything the terminal received up to that moment after `Run the command.` and Enter: the countdown, the rewrite,
+and its failure (the stand-in answers every rewrite with text WrongStack refuses).

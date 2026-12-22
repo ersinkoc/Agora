@@ -1,6 +1,6 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.21.1"
+version = "2026.12.22.1"
 # Engine 46: [host] features_path (ADR-0190 Amendment B); 45: `[[launch.option]] off_args` (t-11427); 42: `[host]` (ADR-0190).
 min_engine = 48
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
@@ -198,6 +198,24 @@ priority = 900
 region = "bottom_non_empty_lines(24)"
 all = [{ contains = "Connect a provider, then choose your default model" }, { contains = "[q to quit]" }]
 
+# WrongStack has its model rewrite a prompt of three words or more before the turn (its "prompt refiner", on by default): a countdown, then
+# up to 90 s in a panel that takes the input box's place. When that fails it waits for a choice, and the prompt has not been sent. Seen on
+# its main at 71869512cd (after 1.8.19). A host run reports nothing for either, so before these rules the agent stayed `idle`.
+[[rules]]
+id = "refine_failed"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(24)"
+regex = '│ \S+ +REFINEMENT FAILED [^\n]*│\n'
+all = [{ contains = "Esc sends your message as-is" }]
+
+[[rules]]
+id = "refining"
+state = "working"
+priority = 800
+region = "bottom_non_empty_lines(24)"
+regex = '│ \S+ +PROMPT REFINER [^\n]*(?:refining in \d+s…|WORKING [0-9.ms ]+) │\n'
+
 [[rules]]
 id = "title_spinner"
 state = "working"
@@ -230,7 +248,8 @@ region = "bottom_non_empty_lines(12)"
 # The `Enter send` hint is checked on the box's own bottom border, not anywhere on screen.
 regex = 'WRONGSTACK(?: v[0-9.]+)? .*(?:idle|Ready) ─╮[^\n]*\n│[^\S\n]+❯[^\S\n]+[^\s│][^\n]*\n(?:│[^\n]*\n)*╰─[^╯\n]*Enter send[^╯\n]*╯'
 all = [{ contains = "Enter send" }]
-not = [{ contains = "APPROVAL REQUIRED" }]
+# While the rewrite counts down the box still holds the text, but its Enter was taken.
+not = [{ contains = "APPROVAL REQUIRED" }, { contains = "PROMPT REFINER" }]
 
 # ADR-0166: the tool's own updater, run by the node only for a wstack the owner installed outside Agora's folder, at the owner's signed
 # word. Checked on blackview (2026-12-10): `wstack update` and `wstack update --check-only`; `wstack --version` prints `WrongStack 1.8.5`.
