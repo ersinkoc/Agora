@@ -290,7 +290,8 @@ fn what_is_typed_while_the_link_is_away_never_reaches_the_agent_and_the_client_s
     link.down.store(false, SeqCst);
     wait("the link back", || link.carried.load(SeqCst) > before);
     c.types(b"tail\r\x1b[201~");
-    c.until_shows("may not have reached this machine");
+    // 120 columns leave no room for the long sentence: the short one, whole.
+    c.until_shows("Typing may be lost. Look before you type it again.");
     // The line stays in the footer: a box would cover the screen it asks to look at, and take the next key.
     std::thread::sleep(Duration::from_millis(500));
     assert!(

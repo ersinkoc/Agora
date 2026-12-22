@@ -1,0 +1,1 @@
+- On a narrow terminal, the line about typing that may be lost is shown whole, in fewer words (t-13411).

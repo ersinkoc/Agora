@@ -1010,8 +1010,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the message (schema: the maintainer's OK).
 - **A laptop that changes its Wi-Fi with a window and an agent open was never tried** (t-13271, 2026-12-22; a person's check). By reading,
   the window and the machine are back within about 25 s without a reload. Look for: the machine Online again, the terminal current.
-- **On a narrow terminal the client's footer cuts "What you typed last may not have reached this machine…"** (F518222, 2026-12-22). At 120
-  columns it ends at "Look at the screen befor…". A way: a shorter sentence below some width; never the box, which covers the screen.
 - **A hub that slept may serve for up to a second after it wakes** (F517950 round, 2026-12-22, read, not run; only with automatic takeover,
   which no release build has). ADR-0086 Amendment E has the hub count its members again before it serves anything after a sleep, but
   `LeaseGate::lapsed` judges the age of the last look by the monotonic clock, which stands still in sleep on macOS and Linux. So the last

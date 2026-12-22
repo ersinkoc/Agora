@@ -46,6 +46,16 @@ pub(super) fn conversation_lines(say: &Say, c: &Console, p: &ChatPane, pane: Are
     lines
 }
 
+/// What the footer says for `notice` in a window `width` columns wide. The sentence about typing that may be lost never opens in a box (it
+/// would cover the screen it asks the person to look at), so where the footer would cut it, a shorter one stands (t-13411, F518222).
+pub(super) fn footer_notice(say: &Say, notice: &str, width: u16) -> String {
+    let cut = agora_tui::app::text_width(notice) > usize::from(width) * 2 / 3;
+    if cut && notice == say.text(key!("tui-typing-lost"), &[]) {
+        return say.text(key!("tui-typing-lost-short"), &[]);
+    }
+    notice.to_string()
+}
+
 // The screens it draws come from three places (the agent in front, its chat, the other panes of a tiled layout): one argument each.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_console(
@@ -109,7 +119,7 @@ pub(super) fn draw_console(
             )
         })
     } else {
-        c.notice.clone()
+        footer_notice(say, &c.notice, area.width)
     };
     let term = preview
         .filter(|p| Some(p.agent.as_str()) == c.app.active_agent())

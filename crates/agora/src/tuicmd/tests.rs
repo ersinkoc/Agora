@@ -1437,6 +1437,28 @@ mod forget_tests {
         assert!(!line.contains(['\u{1b}', '\n', '\u{202e}']));
     }
 
+    /// F518222 (t-13411): the sentence about typing that may be lost is whole in the footer of an 80-column window too, in each language.
+    #[test]
+    fn the_lost_typing_sentence_is_never_cut_in_an_80_column_window() {
+        for lang in ["en", "tr"] {
+            let say = Say(agora_i18n::Catalog::for_locale(lang));
+            let whole = say.text(key!("tui-typing-lost"), &[]);
+            let short = say.text(key!("tui-typing-lost-short"), &[]);
+            for width in [80_u16, 100, 120, 200] {
+                let shown = footer_notice(&say, &whole, width);
+                assert!(
+                    agora_tui::app::text_width(&shown) <= usize::from(width) * 2 / 3,
+                    "{lang}, {width} columns: {shown}"
+                );
+                assert_eq!(shown == whole, width == 200, "{lang}, {width} columns");
+                assert!(shown == whole || shown == short);
+            }
+            // Any other notice is as it was (it has the box).
+            let other = "x".repeat(100);
+            assert_eq!(footer_notice(&say, &other, 80), other);
+        }
+    }
+
     #[test]
     fn an_agent_that_waits_counts_once_in_the_footer() {
         let blocked = |id: &str| agora_protocol::v1::AgentSnapshot {

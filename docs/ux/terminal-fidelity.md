@@ -435,7 +435,8 @@ the owner's OK wait on, and while that bar shows this line does not. The pointer
 The line never shows what was typed (it may be a password). It lies over the terminal, which keeps its size: on top as the bar above, or
 over the bottom when the cursor is in the upper half, so it does not cover what the person is asked to look at.
 
-The terminal client says the second sentence in its footer (F518222, `tuicmd/blind.rs`). From a lost link until it has drawn a live screen
+The terminal client says the second sentence in its footer (F518222, `tuicmd/blind.rs`), or, where the footer would cut it, a shorter one:
+"Typing may be lost. Look before you type it again." (t-13411, `footer_notice`). From a lost link until it has drawn a live screen
 again (the new snapshot and, with an agent in front, its screen or conversation; at most 5 s after the snapshot) it throws away what is
 typed, its own keys as well, and a paste or key sequence over that edge goes whole. Only the quit key counts meanwhile, never inside a
 paste; from an agent's tab, Ctrl-] comes before it. A routine refresh keeps its keys: the person sees a live screen there.

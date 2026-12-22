@@ -451,6 +451,8 @@ tui-link-opened = { $url } açıldı
 tui-link-failed = { $url } açılamadı. Bunun yerine terminalden kopyalayın.
 tui-typing-needs-ok = Ctrl-] ardından g: { $agent } için bir saatliğine yazmaya izin verin. Önce onayınız gerekiyor.
 tui-typing-lost = Son yazdıklarınız bu makineye ulaşmamış olabilir. Yeniden yazmadan önce ekrana bakın.
+# Aynısı, alt satır dar olduğunda: en çok 53 sütun.
+tui-typing-lost-short = Yazdığınız ulaşmamış olabilir. Önce ekrana bakın.
 # ADR-0095: terminal istemcisinde proje görevleri ve "Bir ajana ver".
 tui-app-cmd-board = Seçili ajanın proje görevlerini aç (b)
 tui-board-no-project = Seçili ajanın projesi olmadığı için görev listesi gösterilemiyor.
