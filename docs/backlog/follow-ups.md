@@ -834,6 +834,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **`hub_takeover_standby`: a_standby_started_again_in_the_outage_does_not_take_over** (macOS, 2026-12-22, once): "The standby copy did not
+  start within 20 s" at `hub standby enable`, right after a fresh build and beside three other suites. Then green 5 of 5 alone and in 3
+  whole-file runs beside other suites; green on Linux. Cause not found; the standby's log went with the scratch folder.
 - On Linux, `cards-theme-desktop-dark` differed by 28,552 pixels once (t-13301, 2026-12-22). The saved HTML
   had no folded count for `demo-login` where the matching draw had `data-folded` and `data-group-counts-one`.
   All changed pixels were in the project list. Compare load and font timing with the plugin case below before
