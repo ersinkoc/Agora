@@ -1,0 +1,101 @@
+# Long sessions in the web client, 22 December 2026
+
+## What repeated
+
+Four fresh sessions completed 200 rounds each without page errors. Neither engine showed steady heap growth after warm-up in both runs. The increase in visible rows tracks the closed agents that the person can still reopen or remove. Chromium took longer to echo a key at the end in both runs. A new window on the same hub showed the same variation. These runs give no evidence that age itself slows the window.
+
+## After collection
+
+C is Chromium and W is WebKit. Each row samples the Agents view with one shell pane after four collection requests. Heap is MiB of V8 used heap or JavaScriptCore snapshot node sizes. Compare within an engine. Elements are attached to the document. CDP columns count native DOM nodes and event listeners in Chromium. JS counts live registrations through addEventListener excluding once handlers. Detached counts removed element roots still reachable through weak references and disconnected at sampling time. This does not count every native detached descendant.
+
+Every sample had one open or connecting WebSocket, seven intervals, no attached canvas, one live canvas context and zero WebGL contexts. Timers include the seven intervals. The Office view mounted a canvas during the rounds.
+
+| Run | Round | Heap | Elements | CDP nodes | JS listeners | CDP listeners | Detached | Timers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| C1 | 0 | 15.6 | 890 | 1105 | 292 | 400 | 0 | 9 |
+| C1 | 25 | 27.1 | 1006 | 2418 | 435 | 695 | 1 | 9 |
+| C1 | 50 | 28.4 | 1026 | 2449 | 435 | 699 | 1 | 9 |
+| C1 | 75 | 29.4 | 1046 | 2480 | 435 | 703 | 1 | 9 |
+| C1 | 100 | 30.2 | 1085 | 2540 | 435 | 711 | 1 | 9 |
+| C1 | 125 | 30.5 | 1106 | 2573 | 435 | 715 | 1 | 9 |
+| C1 | 150 | 30.6 | 1126 | 2606 | 435 | 850 | 1 | 9 |
+| C1 | 175 | 30.3 | 1146 | 2635 | 435 | 723 | 1 | 9 |
+| C1 | 200 | 30.6 | 1185 | 2695 | 435 | 731 | 1 | 9 |
+| W1 | 0 | 31.2 | 890 | — | 292 | — | 0 | 9 |
+| W1 | 25 | 37.4 | 1003 | — | 435 | — | 1 | 9 |
+| W1 | 50 | 42.9 | 1026 | — | 435 | — | 1 | 8 |
+| W1 | 75 | 42.6 | 1046 | — | 435 | — | 1 | 9 |
+| W1 | 100 | 59.6 | 1085 | — | 435 | — | 1 | 9 |
+| W1 | 125 | 41.7 | 1106 | — | 435 | — | 1 | 9 |
+| W1 | 150 | 35.7 | 1126 | — | 435 | — | 1 | 9 |
+| W1 | 175 | 38.9 | 1146 | — | 435 | — | 1 | 9 |
+| W1 | 200 | 38.9 | 1185 | — | 435 | — | 1 | 8 |
+| C2 | 0 | 15.5 | 890 | 1105 | 292 | 400 | 0 | 9 |
+| C2 | 25 | 27.7 | 1004 | 2424 | 435 | 694 | 5 | 10 |
+| C2 | 50 | 28.4 | 1026 | 2449 | 435 | 699 | 1 | 9 |
+| C2 | 75 | 30.0 | 1046 | 2480 | 435 | 703 | 1 | 9 |
+| C2 | 100 | 30.3 | 1085 | 2540 | 435 | 711 | 1 | 9 |
+| C2 | 125 | 30.6 | 1106 | 2582 | 435 | 715 | 5 | 10 |
+| C2 | 150 | 30.0 | 1126 | 2604 | 435 | 719 | 1 | 9 |
+| C2 | 175 | 30.7 | 1146 | 2635 | 435 | 723 | 1 | 9 |
+| C2 | 200 | 31.4 | 1185 | 2695 | 435 | 731 | 1 | 9 |
+| W2 | 0 | 31.3 | 890 | — | 292 | — | 0 | 9 |
+| W2 | 25 | 44.2 | 1004 | — | 435 | — | 1 | 9 |
+| W2 | 50 | 57.8 | 1026 | — | 435 | — | 1 | 8 |
+| W2 | 75 | 41.3 | 1046 | — | 435 | — | 1 | 9 |
+| W2 | 100 | 54.4 | 1085 | — | 435 | — | 1 | 9 |
+| W2 | 125 | 48.3 | 1106 | — | 435 | — | 1 | 9 |
+| W2 | 150 | 34.1 | 1126 | — | 435 | — | 1 | 9 |
+| W2 | 175 | 41.0 | 1146 | — | 435 | — | 1 | 9 |
+| W2 | 200 | 46.2 | 1185 | — | 435 | — | 1 | 9 |
+
+Round zero precedes lazy loading and the two extra chats. Compare rounds 50 and 200 at equal language and theme. In the three runs with a per-section inventory (C2, W1, W2), all 159 net additional elements were in navigation. Eight more list items match eight agents stopped between those checkpoints. The closed section in `Explorer.tsx` retains those rows until removal under ADR-0053. Chromium counted 32 more native listeners in both runs. The spike to 850 in C1 and the five detached roots in C2 both subsided.
+
+## Idle cost and local shell echo
+
+Each pair goes from start to finish. CPU is the sum of browser process user and system ticks in the test unit over eight seconds, as a percentage of one core. Bringing a blank tab forward did not hide the page in either headless engine. The hidden column exercises the application's visibility handler with document.hidden and visibilityState overridden and visibilitychange dispatched. It includes the blank tab and cannot measure operating system background throttling.
+
+Each echo sample uses 50 synthetic keydown events in the focused terminal. DOM measures to the first observed increase in terminal row text. Frame measures to the following animation callback, which precedes display. This quiet shell is separate from the 16 flooding panes in the performance backlog.
+
+| Run | Visible CPU % | Simulated hidden CPU % | DOM p95 ms | Frame p95 ms |
+| --- | --- | --- | --- | --- |
+| C1 | 0.37 → 2.5 | 3 → 3.62 | 10.4 → 16.6 | 13.3 → 22.8 |
+| W1 | 3.62 → excluded | 2.12 → excluded | 14 → excluded | 29 → excluded |
+| C2 | 0.25 → 2.37 | 2.87 → 3.87 | 12.1 → 19 | 13.9 → 24.5 |
+| W2 | 4.12 → 3.87 | 2 → 2 | 14 → 14 | 29 → 29 |
+
+Release preparation overlapped W1's last timing interval. Only W2 supplies a quiet WebKit pair.
+
+## Repeating the workload
+
+On blackview, use the production web build and release binaries for `agora` and `agora-fake-agent` at `56a1a14d6`. Run the browser harness on a disposable local hub and node. Open a shell alongside ten fake chat agents. Add two more chats in the first split. In each round split right, alternate between those chats, visit Changes, return to chat, close the split, open and dismiss the palette, visit Office and Settings → Appearance, then return to Agents. Send a prompt every fifth round starting at one. Switch English/dark and Turkish/light every five rounds. Stop and replace one other chat every 20 rounds. Restart the hub and wait for the live indicator at rounds 25, 75, 125 and 175.
+
+Sample after 1.5 seconds of settling every 25 rounds. Track removed elements with a MutationObserver and weak references. Track timers, listeners, contexts and sockets before page startup. Use Runtime.getHeapUsage and Memory.getDOMCounters on Chromium and sum the size field of Heap.snapshot on WebKit. Keep only aggregates. Repeat from scratch in each engine.
+
+## Same-hub control
+
+A fifth 200-round run in Chromium completed with no page errors. The local shell frame p95 rose from 14.9 to 16.5 ms and visible idle CPU from 0.25% to 2.75%. For repeated trials after Ctrl+U the observer counted occurrences of the typed character because clearing a line can leave its total padded length unchanged.
+
+The old window stayed frozen while a second page in the same context showed the same 13 running and 10 closed agents. The browser process totals include that extra page. Renderer task time is the change in CDP TaskDuration divided by elapsed time, expressed as a percentage. It excludes other processes. After closing the fresh page we resumed the original one, then used Clear closed on the disposable hub.
+
+| Window | Closed | Browser CPU % | Renderer task % | DOM p95 ms | Frame p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 10 | 2.00 | 1.01 | 17.0 | 20.1 |
+| Fresh | 10 | 2.00 | 0.58 | 22.5 | 29.8 |
+| Fresh again | 10 | 2.75 | 0.33 | 12.4 | 13.8 |
+| Original resumed | 10 | 1.12 | 0.53 | 19.8 | 25.1 |
+| Original cleared | 0 | 1.25 | 0.68 | 20.2 | 29.9 |
+| Original cleared again | 0 | 0.87 | 0.50 | 20.6 | 29.9 |
+
+The 14–30 ms spread includes both extremes in the fresh window alone. Removing closed rows did not reliably lower the tail. A separate ten-key CPU profile sampled input, the socket callback and frame handling. It did not isolate a single expensive application function. The profiler and the observation script add work, so that trace is excluded from the timing table.
+
+## Idle rendering
+
+In a 31 second idle Chromium profile, 98,514 of 99,245 samples were idle. Inclusive sample counts included App (68), tiles (33), approvalList (18), ExplorerRows (16) and TabStrip's measurement callback (14). These counts overlap. A separate React DevTools hook counted function component fibers marked as having performed work in each commit, skipping shared child subtrees. These counts estimate render work, not pixels painted.
+
+| Sample of 31 s | Commits | Commits with broad component work | Function components in each broad commit |
+| --- | ---: | ---: | ---: |
+| Original, 10 closed | 18 | 11 | 519–532 |
+| Original, closed cleared | 20 | 11 | 386–398 |
+
+In both samples, work clustered around seconds 6 and 21. The 15 second timers were the connection probe, the Console clock and the device directory refresh. Pairing polled every 20 seconds and usage every 30. A session poll at 60 seconds also fired once in the first sample. The timers alone do not identify which updates reached App. The next check is to trace state changes and distinguish unchanged replies from fresh readings with 40 agents.
