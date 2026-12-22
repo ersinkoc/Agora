@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **What a phone still loses when it drops the page** (t-13424). The words of the chat on screen come back; a draft of a chat already
+  left and images waiting to be sent do not. A message held by a silent link also says nothing for about 10 seconds. None of it was
+  tried on a real phone. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).
 - **The hub is not told that events were dropped on a full disk** (t-13332). A node keeps up to 4 MiB of events in memory while its
   disk refuses them. Past that it drops the oldest and says its agents' state afresh, but nothing tells the hub or the person that
   something is missing in between. See the [full disk report](../reviews/2026-12-22-full-disk.md).
