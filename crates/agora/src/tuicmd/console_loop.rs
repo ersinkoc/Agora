@@ -1084,6 +1084,11 @@ pub(super) fn read_keys(
         }
         return false;
     }
+    // The console keeps its parser across a reconnect. A byte already waiting on the first
+    // turn must not turn a lone Escape from the previous connection into an Alt shortcut.
+    if typed_at.is_none() {
+        events.extend(parser.take_lone_escape());
+    }
     *typed_at = Some(now);
     events.extend(parser.push(&bytes));
     true

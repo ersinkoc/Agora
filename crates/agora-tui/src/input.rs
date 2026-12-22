@@ -30,6 +30,17 @@ enum Step {
 }
 
 impl Parser {
+    /// Finish an isolated Escape at a session boundary without flushing a partial paste,
+    /// a longer escape sequence or a UTF-8 character.
+    pub fn take_lone_escape(&mut self) -> Option<Event> {
+        if self.paste.is_none() && self.buf == b"\x1b" {
+            self.buf.clear();
+            Some(Event::Key(Key::Esc))
+        } else {
+            None
+        }
+    }
+
     /// Adds bytes and returns the events they complete.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Event> {
         self.buf.extend_from_slice(bytes);

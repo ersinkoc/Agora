@@ -1,0 +1,1 @@
+- In the terminal client, Escape pressed just before a reconnect no longer turns the next letter into an Alt shortcut (t-12969).

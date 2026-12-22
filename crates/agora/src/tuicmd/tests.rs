@@ -1521,6 +1521,28 @@ mod read_keys_tests {
         AppEvent::Key(k)
     }
 
+    #[test]
+    fn reconnect_separates_a_lone_escape_but_keeps_framed_input() {
+        let reconnect = |first: &[u8], rest: &[u8]| {
+            let mut keys = Keys::new();
+            assert!(keys.turn(0, first).is_empty());
+            // console() starts again with its parser intact and no local typing time.
+            keys.typed_at = None;
+            keys.turn(2000, rest)
+        };
+        assert_eq!(reconnect(b"\x1b", b"x"), [k(Key::Esc), k(Key::Char('x'))]);
+        assert_eq!(reconnect(b"\x1b[", b"A"), [k(Key::Up)]);
+        assert_eq!(reconnect(b"\xc3", b"\xa7"), [k(Key::Char('ç'))]);
+        assert_eq!(
+            reconnect(b"\x1b[200~\x1b", b"x\x1b[201~"),
+            [AppEvent::Paste("\x1bx".into())]
+        );
+        assert_eq!(
+            Keys::new().turns(&[(0, b"\x1b"), (1, b"x")]),
+            [k(Key::Alt('x'))]
+        );
+    }
+
     /// Checks every case, printing each, and fails at the end if any differed.
     fn check(cases: Vec<(&str, Vec<AppEvent>, Vec<AppEvent>)>) {
         let mut failed = Vec::new();
