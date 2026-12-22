@@ -242,6 +242,9 @@ Use the wheel to scroll WrongStack. On a phone, drag down for earlier messages o
   window (`manifests/agents/icons/`, `docs/ux/visual-language.md`). Its terminal and chat versions are one row
   (`docs/ux/main-window.md`).
 - **What it runs.** Its provider, model and effort follow what the run reports (version 2), then its start settings.
+- **How full its context is.** The chat version says it after every answer, when WrongStack knows the model's size (a local model
+  needs `maxContext` in WrongStack's own provider settings). It reports no token counts and no cost, so Usage shows none for it; the
+  terminal version's tokens are counted (WrongStack 1.8.20, t-13188).
 - **Its role.** Team roles (leader, developer, reviewer) show on its row as on any agent's.
 - **Wake outcome.** The unread count's explanation says whether the wake started a turn.
 - **Links.** A program in an agent's terminal or a Shell that opens a web link offers it in your window: "<agent> wants to open

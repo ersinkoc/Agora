@@ -686,6 +686,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the installed step (kernel 7.0); `scripts/e2e-confined-namespaces.sh` (13/13) and `crates/agora/tests/node_start_step.rs` (10/10) passed
   under the root-installed 0.3.82 on gmktec (2026-12-17, `docs/reviews/2026-12-17-t6716-root-step-runs.md`); the same script, with t-10805's by-name check, 14/14 under the root-installed 0.3.86 (2026-12-18).
 
+- **WrongStack's chat version counts no tokens in Usage (t-13188, 2026-12-22).** `wstack acp serve` 1.8.20 sends ACP `usage_update` with
+  `used` and `size` only (the context's level), never input or output tokens or a cost, and writes no `sessions/*/*.jsonl` that
+  `[usage.file]` could read, as the terminal version does. Seen with a stand-in model in a sandbox: four turns, four `usage_update`,
+  and the released 0.3.93 node passed the level on. It needs WrongStack to report them; the bridge already takes a `cost`.
+
 ## Windows (**win**)
 
 - **A kept agent's take-back looks its folders up under the ledger lock** (F517903, 866c01f8a; agent-305). Recovery at a node start

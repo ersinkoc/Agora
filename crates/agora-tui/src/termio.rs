@@ -718,6 +718,24 @@ mod tests {
     }
 
     #[test]
+    fn what_the_node_writes_when_a_program_ends_gives_the_mouse_back() {
+        // The mode part of `exit_reset` in agora-node's terminal.rs (t-12332), for a program that was killed on its full-screen view.
+        let reset = b"\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1004l\x1b[?1007h\x1b[?2004l\x1b[?1l\x1b>\x1b[?7h\
+            \x1b[4l\x1b[20l\x1b[<32u\x1b[=0;1u\x1b[?9l\x1b[?1015l\x1b[?25h\x1b[0 q\x1b[0m";
+        for track in ["9", "1000", "1002", "1003"] {
+            for encoding in ["1005", "1006", "1015"] {
+                let on = format!("\x1b[?1049h\x1b[?1004h\x1b[?{track}h\x1b[?{encoding}h");
+                assert_ne!(scan(&[on.as_bytes()]), ProgramModes::default());
+                assert_eq!(
+                    scan(&[on.as_bytes(), reset]),
+                    ProgramModes::default(),
+                    "{track} {encoding}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_sequence_split_between_chunks_is_still_read() {
         let m = scan(&[b"text\x1b", b"[?10", b"06;10", b"00h", b" more"]);
         assert_eq!((m.track, m.encoding), (Track::Normal, Encoding::Sgr));
