@@ -53,6 +53,82 @@ poll for commands, and the supervisor copied a full screen per agent per tick ju
 resize and kill now go straight to the PTY on the caller's thread (`PtyControl`), the actor blocks on output, and
 the supervisor reads the exit status without copying anything.
 
+### Windows node, hub and terminal holder under load (t-13076, 2026-12-22)
+
+**Idle CPU exceeds the 1% node budget (F517980).** At 14 agents the node used 1.885% and 2.34% of one logical CPU,
+and at 40 it used 3.15% and 3.36%. One agent was close to the limit (1.039% and 1.008%). Both zero-agent runs stayed
+below it. The Linux Phase 2 result above (0.2–0.4% for 50 terminals) measures an in-process supervisor. This run also
+includes the node's background workers and its live connection to the hub. It cannot isolate the cost of the OS.
+
+WHITE, Ryzen 9 9950X3D, 32 logical processors, Windows, release build of `d75a9fa13` with the web assets embedded.
+Each run used a fresh home, loopback hub, one node and a single Git folder. Start with `--ui none`, launch the scripted
+fake agents in that folder, settle for 20 seconds, then sample the same processes every 10 seconds for ten minutes.
+CPU and write rates use each process's actual sample interval (599.38–600.05 seconds across 61 samples).
+Idle agents wrote one line and slept. Busy agents each wrote a 64-character line every 100 ms. The window run kept
+Home open in headless Chromium at 1440 × 900 with 14 idle agents. A build started during setup for the second
+40-agent run. That setup was discarded and repeated after the build stopped.
+
+CPU is process CPU time divided by elapsed time, as in `bench/src/footprint.rs`. Arrows show first and last samples.
+The Windows working set includes shared pages. Private bytes measure committed memory. The two can move independently.
+Write rate is `GetProcessIoCounters` write bytes per minute (decimal kB), including pipes and sockets. Physical disk writes
+were not measured separately. Each row represents one process. The two launch supervisors each used less than 0.01%
+CPU. The fake agents and Chromium are outside these numbers.
+
+| Agents | Process | Run | CPU % | Working set MiB | Private MiB | Handles | Threads | Write kB/min |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 idle | node | 1 | 0.414 | 42.74 → 42.95 | 8.43 → 8.36 | 242 → 237 | 34 → 32 | 0.01 |
+| 0 idle | hub | 1 | 0.221 | 37.96 → 38.22 | 9.60 → 9.93 | 247 → 244 | 51 → 50 | 3.44 |
+| 0 idle | node | 2 | 0.544 | 42.55 → 42.78 | 7.89 → 7.86 | 242 → 237 | 34 → 33 | 0.01 |
+| 0 idle | hub | 2 | 0.352 | 38.13 → 38.38 | 9.90 → 9.92 | 246 → 243 | 50 → 49 | 3.44 |
+| 1 idle | node | 1 | 1.039 | 46.41 → 46.87 | 12.80 → 12.95 | 254 → 249 | 37 → 35 | 0.38 |
+| 1 idle | hub | 1 | 0.359 | 38.17 → 38.44 | 9.94 → 9.95 | 247 → 244 | 51 → 50 | 36.40 |
+| 1 idle | hold | 1 | 0.052 | 36.09 → 36.18 | 2.54 → 2.50 | 133 → 132 | 6 → 5 | 1.49 |
+| 1 idle | node | 2 | 1.008 | 46.56 → 46.80 | 12.90 → 12.80 | 254 → 249 | 37 → 35 | 0.38 |
+| 1 idle | hub | 2 | 0.299 | 37.91 → 38.19 | 9.84 → 9.86 | 246 → 243 | 50 → 49 | 36.40 |
+| 1 idle | hold | 2 | 0.070 | 36.07 → 36.16 | 2.53 → 2.50 | 133 → 132 | 6 → 5 | 1.49 |
+| 14 idle | node | 1 | 1.885 | 74.60 → 76.32 | 68.27 → 69.73 | 371 → 366 | 76 → 74 | 5.18 |
+| 14 idle | hub | 1 | 0.271 | 38.28 → 38.48 | 9.82 → 9.84 | 248 → 244 | 51 → 50 | 297.73 |
+| 14 idle | hold | 1 | 0.104 | 36.59 → 36.70 | 3.38 → 3.36 | 224 → 223 | 19 → 18 | 198.02 |
+| 14 idle | node | 2 | 2.336 | 74.81 → 46.27 | 68.59 → 68.97 | 371 → 367 | 76 → 75 | 5.23 |
+| 14 idle | hub | 2 | 0.404 | 38.02 → 33.24 | 9.70 → 10.22 | 247 → 244 | 51 → 50 | 308.72 |
+| 14 idle | hold | 2 | 0.195 | 36.60 → 16.93 | 3.38 → 3.37 | 224 → 223 | 19 → 18 | 198.26 |
+| 40 idle | node | 1 | 3.148 | 131.98 → 127.63 | 180.74 → 182.03 | 606 → 600 | 156 → 152 | 14.74 |
+| 40 idle | hub | 1 | 0.354 | 38.43 → 38.69 | 10.40 → 10.48 | 248 → 244 | 51 → 50 | 838.87 |
+| 40 idle | hold | 1 | 0.328 | 37.17 → 37.25 | 4.65 → 4.62 | 407 → 405 | 44 → 43 | 1616.05 |
+| 40 idle | node | 2 | 3.357 | 131.62 → 55.73 | 180.61 → 180.87 | 606 → 600 | 156 → 153 | 14.86 |
+| 40 idle | hub | 2 | 0.331 | 38.41 → 20.27 | 10.13 → 10.16 | 247 → 243 | 50 → 49 | 898.91 |
+| 40 idle | hold | 2 | 0.336 | 34.16 → 14.64 | 4.72 → 4.69 | 407 → 405 | 44 → 43 | 1617.72 |
+| 14 busy | node | 1 | 2.375 | 76.28 → 102.88 | 70.11 → 96.92 | 371 → 366 | 76 → 74 | 5.22 |
+| 14 busy | hub | 1 | 0.354 | 37.92 → 38.29 | 9.57 → 9.75 | 244 → 241 | 50 → 49 | 305.02 |
+| 14 busy | hold | 1 | 0.115 | 36.55 → 36.65 | 3.32 → 3.32 | 224 → 223 | 19 → 18 | 198.56 |
+| 14 busy | node | 2 | 3.331 | 75.76 → 83.31 | 69.49 → 98.62 | 372 → 366 | 78 → 74 | 5.22 |
+| 14 busy | hub | 2 | 0.372 | 38.31 → 21.78 | 10.52 → 10.50 | 248 → 244 | 51 → 50 | 314.59 |
+| 14 busy | hold | 2 | 0.161 | 35.23 → 21.14 | 3.14 → 3.16 | 224 → 223 | 19 → 18 | 196.73 |
+| 14 window | node | 1 | 1.615 | 75.26 → 76.84 | 68.84 → 70.09 | 372 → 367 | 78 → 75 | 5.16 |
+| 14 window | hub | 1 | 0.549 | 44.29 → 44.55 | 14.52 → 14.62 | 254 → 250 | 50 → 49 | 292.80 |
+| 14 window | hold | 1 | 0.143 | 36.57 → 36.66 | 3.33 → 3.32 | 225 → 223 | 18 → 18 | 197.95 |
+| 14 window | node | 2 | 2.252 | 71.62 → 28.23 | 69.90 → 70.48 | 372 → 367 | 76 → 73 | 5.29 |
+| 14 window | hub | 2 | 0.664 | 41.92 → 23.96 | 15.13 → 15.09 | 255 → 251 | 50 → 48 | 341.69 |
+| 14 window | hold | 2 | 0.182 | 30.33 → 13.59 | 3.16 → 3.10 | 225 → 223 | 18 → 16 | 198.15 |
+
+**Memory and counts.** The largest zero-agent working set was 42.95 MiB, under 50. Relative to the matching
+zero-agent peak, the largest sampled node working set at 40 idle terminals added about 2.25 MiB per terminal.
+At 14 busy terminals the peak was 116.46 MiB, about 5.25 MiB extra per terminal, within the 10 MiB budget.
+Busy node private bytes rose by 26.81 and 29.13 MiB as output accumulated. The first run fell back from its peak
+before the end. Ten minutes cannot establish a leak. Working sets fell sharply across several processes in the
+second pass even where private bytes held steady. No process in the table finished with more handles or threads
+than it started with. The hub stayed below 45 MiB here. This single-node run does not exercise its 100-node target.
+
+**Where to look.** At 40 idle terminals, two samples of threads present at both ends of a roughly six-minute
+interval attributed 23% and 20% of those threads' CPU time to the per-agent Mesh listeners, 18% and 20% to
+supervision, 16% and 18% to Git and 19% and 16% to terminal actors. Short-lived threads are outside that count.
+At 14 idle terminals Git led both samples (24% and 22%).
+
+**Holder traffic (F517981).** From 14 to 40 agents the holder wrote about 8.2 times as many bytes per minute
+in both passes. Each terminal's periodic `AgentLink::exit_status` asks the holder for the entire agent list.
+That exchange grows with the square of the number of agents. Compare the same counts after changing how those
+checks share work, and check exit latency separately.
+
 ### History replay (ADR-0100 step 2, 2026-11-22)
 
 `cargo run --release -p agora-bench -- history` (Linux, development machine, 30 runs). The lock figures are the capture that runs under
