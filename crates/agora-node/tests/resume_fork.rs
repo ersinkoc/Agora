@@ -1,8 +1,8 @@
 //! ADR-0118 Amendment D (option 1): a kind with `[resume] fork_args` is resumed under a new id the node chooses, forked from the
 //! one it held, so the id the node holds is the one the program continues under. A session the program never wrote (no turn was
 //! taken under it) is resumed from the id it was forked from, never started from nothing. The "tool" is a shell one-liner (never a
-//! real agent) that logs its arguments; a "turn" is the conversation file it writes under the id it was given.
-#![cfg(unix)]
+//! real agent) that logs its arguments; a "turn" is the conversation file it writes under the id it was given. The one-liner runs in
+//! the `sh` on PATH (Git's on Windows); without one the tests say so and pass.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use agora_adapters::Manifest;
 use agora_core::{AgentId, NodeId};
@@ -20,6 +20,22 @@ use std::time::{Duration, Instant};
 const HELD: &str = "11111111-2222-4333-8444-555555555555";
 const FORK: [&str; 3] = ["--fork-session", "--session-id", "{new_session_id}"];
 const CARRY_ON: &str = "carry on";
+
+/// The tool stand-in is a `sh` one-liner: the `sh` on PATH (Git's on Windows). Without one a test says so and passes.
+fn sh_on_path() -> bool {
+    let found = std::env::var_os("PATH").is_some_and(|p| {
+        std::env::split_paths(&p).any(|d| d.join("sh").is_file() || d.join("sh.exe").is_file())
+    });
+    if !found {
+        eprintln!("skipped: no `sh` on PATH");
+    }
+    found
+}
+
+/// A path as the one-liner writes it: forward slashes, which `sh` reads on every system.
+fn sh_path(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
 
 fn git(dir: &Path, args: &[&str]) {
     assert!(Command::new("git")
@@ -63,7 +79,11 @@ impl Drop for Env {
 }
 
 impl Env {
-    fn new(name: &str) -> Self {
+    /// None, having said so, where no `sh` is on PATH.
+    fn new(name: &str) -> Option<Self> {
+        if !sh_on_path() {
+            return None;
+        }
         let root = std::env::temp_dir().join(format!("resume-fork-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let repo = root.join("repo");
@@ -77,12 +97,12 @@ impl Env {
         let work = store.add("k", "Work").unwrap();
         store.choose("k", Some(&work.id)).unwrap();
         let account = store.ready_root(&work.id).unwrap();
-        Self {
+        Some(Self {
             root,
             repo,
             store,
             account,
-        }
+        })
     }
 
     fn log(&self) -> PathBuf {
@@ -136,9 +156,9 @@ impl Env {
         hooks: bool,
         extra: &str,
     ) -> Supervisor {
-        let log = self.log().to_string_lossy().into_owned();
+        let log = sh_path(&self.log());
         let projects = self.account.join("projects").join("x");
-        let projects = projects.to_string_lossy();
+        let projects = sh_path(&projects);
         let then = match tool {
             Tool::Runs => "exec sleep 30".to_string(),
             Tool::FailsUnspoken => "exit 3".to_string(),
@@ -150,7 +170,7 @@ impl Env {
         };
         let argv = |tag: &str, tail: &[&str]| {
             let mut a = vec![
-                "/bin/sh".to_string(),
+                "sh".to_string(),
                 "-c".into(),
                 format!("echo \"{tag} $*\" >> '{log}'; {then}"),
                 "sh".into(),
@@ -163,7 +183,7 @@ impl Env {
         } else {
             String::new()
         };
-        let launch = serde_json::to_string(&["/bin/sh", "-c", "exit 1"]).unwrap();
+        let launch = serde_json::to_string(&["sh", "-c", "exit 1"]).unwrap();
         let sessions = if sessions {
             "[sessions]\nglob = \"{config_dir}/projects/*/*.jsonl\"\nconfig_dir = \"{home}/.fk\"\n\
              id = \"sessionId\"\ncwd = \"cwd\"\ntime = \"timestamp\"\nid_filename = true\n"
@@ -319,7 +339,9 @@ fn fork_of(sup: &Supervisor, id: &AgentId) -> Option<(String, String)> {
 
 #[test]
 fn a_resume_continues_under_a_new_id_the_node_chose_forked_from_the_held_one() {
-    let e = Env::new("resume");
+    let Some(e) = Env::new("resume") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor(Tool::Runs, true, true);
     let id = e.resumed(&mut sup, HELD, None, false);
@@ -336,7 +358,9 @@ fn a_resume_continues_under_a_new_id_the_node_chose_forked_from_the_held_one() {
 
 #[test]
 fn the_carry_on_message_stays_the_last_argument_of_a_forked_resume() {
-    let e = Env::new("carry");
+    let Some(e) = Env::new("carry") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor(Tool::Runs, true, true);
     let id = e.resumed(&mut sup, HELD, None, true);
@@ -353,7 +377,9 @@ fn the_carry_on_message_stays_the_last_argument_of_a_forked_resume() {
 
 #[test]
 fn a_restart_before_the_first_turn_resumes_the_id_it_was_forked_from_never_an_empty_one() {
-    let e = Env::new("unspoken");
+    let Some(e) = Env::new("unspoken") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor(Tool::FailsUnspoken, true, true);
     let id = e.resumed(&mut sup, HELD, None, false);
@@ -376,7 +402,9 @@ fn a_restart_before_the_first_turn_resumes_the_id_it_was_forked_from_never_an_em
 
 #[test]
 fn restarts_after_turns_resume_the_newest_id_so_the_chain_stays_readable() {
-    let e = Env::new("chain");
+    let Some(e) = Env::new("chain") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor(Tool::FailsAfterATurn, true, true);
     let id = e.resumed(&mut sup, HELD, None, false);
@@ -399,7 +427,9 @@ fn restarts_after_turns_resume_the_newest_id_so_the_chain_stays_readable() {
 
 #[test]
 fn a_restored_fork_whose_held_id_has_a_conversation_resumes_that_one() {
-    let e = Env::new("restored");
+    let Some(e) = Env::new("restored") else {
+        return;
+    };
     let parent = "22222222-2222-4333-8444-555555555555";
     e.conversation(parent);
     e.conversation(HELD);
@@ -419,7 +449,9 @@ fn a_restored_fork_whose_held_id_has_a_conversation_resumes_that_one() {
 
 #[test]
 fn a_kind_without_fork_arguments_is_resumed_under_its_own_id_as_before() {
-    let e = Env::new("plain");
+    let Some(e) = Env::new("plain") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor(Tool::Runs, false, true);
     let id = e.resumed(&mut sup, HELD, None, false);
@@ -431,7 +463,9 @@ fn a_kind_without_fork_arguments_is_resumed_under_its_own_id_as_before() {
 
 #[test]
 fn a_forked_resume_that_fails_at_once_is_never_started_from_nothing() {
-    let e = Env::new("no-fresh");
+    let Some(e) = Env::new("no-fresh") else {
+        return;
+    };
     let mut sup = e.supervisor(Tool::FailsUnspoken, true, false);
     let id = e.resumed(&mut sup, HELD, None, false);
     // Without `[sessions]` nothing proves the new id was never written, so each restart resumes the id the last run was given. A
@@ -450,7 +484,9 @@ fn a_forked_resume_that_fails_at_once_is_never_started_from_nothing() {
 
 #[test]
 fn a_picked_conversation_is_continued_under_a_new_id_forked_from_it() {
-    let e = Env::new("picked");
+    let Some(e) = Env::new("picked") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor(Tool::Runs, true, true);
     let project = agora_node::git::discover_checkout(&e.repo).unwrap().project;
@@ -479,7 +515,9 @@ fn a_picked_conversation_is_continued_under_a_new_id_forked_from_it() {
 
 #[test]
 fn a_session_is_never_its_own_fork() {
-    let e = Env::new("own");
+    let Some(e) = Env::new("own") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor(Tool::FailsLater, false, true);
     // Restored with a pair naming the held id twice (a ledger from elsewhere): no pair, so nothing ever resumes "from" it.
@@ -490,7 +528,9 @@ fn a_session_is_never_its_own_fork() {
 
 #[test]
 fn a_program_that_reports_another_id_leaves_the_fork_behind() {
-    let e = Env::new("other");
+    let Some(e) = Env::new("other") else {
+        return;
+    };
     e.conversation(HELD);
     let other = "33333333-2222-4333-8444-555555555555";
     let mut sup = e.supervisor(Tool::FailsLater, true, true);
@@ -515,7 +555,9 @@ fn a_program_that_reports_another_id_leaves_the_fork_behind() {
 /// and nothing forks while it runs; the next resume forks the held id again.
 #[test]
 fn a_run_under_an_id_the_node_never_recorded_is_refused_and_the_next_resume_forks_the_held_one() {
-    let e = Env::new("unrecorded");
+    let Some(e) = Env::new("unrecorded") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor_with(Tool::Runs, true, true, true);
     // Its runs reach the mesh, so they are given a token for their reports.
@@ -582,7 +624,9 @@ fn idle_report<'a>(token: &'a str, seq: u64, session: &'a str) -> HookReport<'a>
 /// down first); a resume of a kind without fork arguments tells nothing.
 #[test]
 fn a_forked_launch_names_its_id_before_its_process_exists() {
-    let e = Env::new("told");
+    let Some(e) = Env::new("told") else {
+        return;
+    };
     e.conversation(HELD);
     let told = Arc::new(Mutex::new(Vec::new()));
     let hook = |sup: &mut Supervisor, log: PathBuf| {
@@ -624,7 +668,9 @@ fn a_forked_launch_names_its_id_before_its_process_exists() {
     sup.stop(&AgentId::new(id)).unwrap();
     // A kind without fork arguments is resumed under its own id: nothing to tell.
     told.lock().unwrap().clear();
-    let e = Env::new("told-plain");
+    let Some(e) = Env::new("told-plain") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor(Tool::Runs, false, true);
     hook(&mut sup, e.log());
@@ -640,7 +686,9 @@ fn a_forked_launch_names_its_id_before_its_process_exists() {
 /// still refused, and the next resume continues the run's conversation.
 #[test]
 fn a_taken_up_run_under_the_id_its_launch_wrote_down_is_followed_with_its_pair() {
-    let e = Env::new("recovered");
+    let Some(e) = Env::new("recovered") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = reporting(&e, Tool::Runs);
     let id = e.resumed(&mut sup, HELD, None, false);
@@ -686,7 +734,9 @@ fn a_taken_up_run_under_the_id_its_launch_wrote_down_is_followed_with_its_pair()
 /// another agent's is never taken.
 #[test]
 fn a_launch_id_binds_only_the_run_taken_up() {
-    let e = Env::new("bound");
+    let Some(e) = Env::new("bound") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = reporting(&e, Tool::Runs);
     let id = e.resumed(&mut sup, HELD, None, false);
@@ -717,7 +767,9 @@ const MOVED: &str = "99999999-8888-4777-8666-555555555555";
 
 #[test]
 fn a_resume_of_a_held_conversation_that_moved_continues_the_moved_one() {
-    let e = Env::new("moved-resume");
+    let Some(e) = Env::new("moved-resume") else {
+        return;
+    };
     e.conversation(HELD);
     e.conversation(MOVED);
     let mut sup = e.supervisor_choosing(Tool::Runs);
@@ -750,7 +802,9 @@ fn fact(id: &AgentId, held: &str, moved: &str, at: u64) -> MovedFact {
 
 #[test]
 fn a_restart_after_the_reader_found_the_move_continues_the_moved_conversation() {
-    let e = Env::new("moved-restart");
+    let Some(e) = Env::new("moved-restart") else {
+        return;
+    };
     e.conversation(HELD);
     e.conversation(MOVED);
     // Runs a while, then ends: the node restarts it.
@@ -795,7 +849,9 @@ fn a_restart_after_the_reader_found_the_move_continues_the_moved_conversation() 
 
 #[test]
 fn a_move_is_dropped_only_when_its_file_is_gone_and_another_agents_id_is_never_taken() {
-    let e = Env::new("moved-gone");
+    let Some(e) = Env::new("moved-gone") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor_choosing(Tool::Runs);
     let id = e.resumed(&mut sup, HELD, None, false);
@@ -936,7 +992,9 @@ fn poll(
 fn the_loop_records_a_move_keeps_it_across_a_node_restart_and_drops_it_once_its_file_is_gone() {
     use agora_node::moved_sessions::{moved_tick, MoveAudit};
     use agora_node::usage_files::UsageWatcher;
-    let e = Env::new("moved-loop");
+    let Some(e) = Env::new("moved-loop") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor_choosing(Tool::Runs);
     let id = e.resumed(&mut sup, HELD, None, false);
@@ -1032,7 +1090,9 @@ fn the_loop_records_a_move_keeps_it_across_a_node_restart_and_drops_it_once_its_
 fn a_moved_file_the_tool_removes_is_let_go_once_by_the_reader_that_saw_it() {
     use agora_node::moved_sessions::{moved_tick, MoveAudit};
     use agora_node::usage_files::UsageWatcher;
-    let e = Env::new("moved-pruned");
+    let Some(e) = Env::new("moved-pruned") else {
+        return;
+    };
     e.conversation(HELD);
     let mut sup = e.supervisor_choosing(Tool::Runs);
     let id = e.resumed(&mut sup, HELD, None, false);
