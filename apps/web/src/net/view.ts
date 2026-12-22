@@ -968,6 +968,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         // As in the hub projection, only a new state takes the restart event's time.
         if (a.state !== 4 /* done */) a.sinceMs = at;
         a.running = false; a.runId = undefined; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; a.unread = undefined; a.reach = undefined;
+        a.resources = undefined;
         if (a.session) a.session = { ...a.session, config: undefined, commands: undefined };
       }
       // t-6402: a stopped agent's `resume` too, as the hub clears it; the node says it again for each agent still dormant.
@@ -1418,6 +1419,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       a.runsInside = undefined; // ADR-0094: the same
       a.unread = undefined; // ADR-0147 Amendment A: the hub clears it too
       a.reach = undefined; // ADR-0175 decision 6: so does this
+      a.resources = undefined;
       a.sinceMs = num(b.interruptedAtMs) || at;
       a.resumed = undefined;
       a.interrupted = { resumable: !!b.resumable, atMs: num(b.interruptedAtMs), folder: b.folder ?? '', stillRunning: !!b.stillRunning };

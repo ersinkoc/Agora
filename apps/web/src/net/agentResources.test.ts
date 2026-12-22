@@ -117,6 +117,17 @@ describe('in the view', () => {
     expect(resources(v)).toBeUndefined();
   });
 
+  it.each(['nodeOnline', 'agentInterrupted'] as const)('drops readings and history on %s', (body) => {
+    const v = emptyView();
+    start(v);
+    say(v, {});
+    expect(resources(v)?.history).toEqual([120]);
+    const fields = body === 'nodeOnline' ? { nodeId: 'n1' } : { agentId: 'agent-1', kind: 'claude-code' };
+    applyEvent(v, ++seq, { producerId: 'n1', body, [body]: fields } as never);
+    expect(v.agents.get('n1/agent-1')?.resources).toBeUndefined();
+    expect(resources(v)).toBeUndefined();
+  });
+
   it('keeps the processor shares of the last readings, once per reading, bounded, and drops them with the agent', () => {
     const v = emptyView();
     start(v);
