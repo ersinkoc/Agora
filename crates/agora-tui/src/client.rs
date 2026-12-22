@@ -386,6 +386,22 @@ pub struct Seen {
     /// ADR-0196 (t-11453): the addresses agents asked to open, offered after the snapshot, until the console says them
     /// ([`Session::take_offers`]); at most [`crate::offered::MAX_WAITING`], the oldest dropped.
     offers: std::collections::VecDeque<crate::offered::Offered>,
+    /// t-13411: the events since the snapshot that its holder applies to it ([`Session::apply_live`]), oldest first; `None` for a caller
+    /// that does not ([`Session::follow_live`]).
+    live: Option<std::collections::VecDeque<agora_protocol::v1::PositionedEvent>>,
+}
+
+/// At most this many events wait for [`Session::apply_live`]; past it a fresh snapshot is asked for (a hub cannot make the client's
+/// memory grow, and a view that is not looked at for so long needs a new list anyway).
+const MAX_LIVE: usize = 1024;
+
+/// What [`Session::apply_live`] changed in the snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// Something a view may show.
+    pub changed: bool,
+    /// An agent's tokens or cost.
+    pub usage: bool,
 }
 
 /// At most this many plan-limit readings are kept (a hub cannot make the client's memory grow).
@@ -515,7 +531,8 @@ impl Seen {
     fn with_overflow<'a>(&self, snapshot: &'a Snapshot) -> std::borrow::Cow<'a, Snapshot> {
         use std::borrow::Cow;
         let seen = self;
-        if seen.snapshot_pos != Some(snapshot.pos)
+        // t-13411: a list events were applied to stands past its snapshot's position, and its overflow still belongs to it.
+        if seen.snapshot_pos.is_none_or(|at| snapshot.pos < at)
             || (seen.anchor_overflow.is_empty()
                 && seen.task_overflow.is_empty()
                 && seen.task_fields_overflow.is_empty()
@@ -851,7 +868,18 @@ impl Seen {
             }
             _ => {}
         }
-        newer
+        let Some(live) = self.live.as_mut().filter(|_| newer) else {
+            return newer;
+        };
+        if !p.event.as_ref().is_some_and(crate::live::known) {
+            return true;
+        }
+        if live.len() >= MAX_LIVE {
+            live.clear();
+            return true;
+        }
+        live.push_back(p);
+        false
     }
 }
 
@@ -1256,6 +1284,36 @@ impl Session {
         }
         self.term_frames = rest;
         notes
+    }
+
+    /// t-13411: from here on an event that can be applied to the snapshot is kept for [`Session::apply_live`] instead of being said as
+    /// [`Update::Changed`]. For a caller that holds the snapshot and applies them at every turn.
+    pub fn follow_live(&mut self) {
+        self.seen.live.get_or_insert_default();
+    }
+
+    /// Applies the events that came since the last call to `s`, the newest snapshot the caller took ([`crate::live::apply`]). One that
+    /// does not fit it makes [`Session::next`] say [`Update::Changed`], so the caller asks for a fresh one as for any other change.
+    /// Nothing while a snapshot waits for [`Session::next`]: the events after it go on top of it.
+    pub fn apply_live(&mut self, s: &mut Snapshot) -> Applied {
+        let mut did = Applied::default();
+        if self.snapshot.is_some() {
+            return did;
+        }
+        for p in self.seen.live.iter_mut().flat_map(|l| l.drain(..)) {
+            match crate::live::apply(s, &p) {
+                crate::live::Live::Changed => {
+                    did.changed = true;
+                    did.usage |= matches!(
+                        p.event.as_ref().and_then(|e| e.body.as_ref()),
+                        Some(agora_protocol::v1::event::Body::AgentUsageReported(_))
+                    );
+                }
+                crate::live::Live::Same => {}
+                crate::live::Live::Fresh => self.changed = true,
+            }
+        }
+        did
     }
 
     /// ADR-0161: the agents' activity lines that came since the last call, the newest per agent, for the snapshot the caller holds
@@ -4328,6 +4386,12 @@ mod same_process_tests {
         assert_eq!(board.tasks[1].title.len(), 600 * 1024);
         let leases: Vec<_> = board.leases.iter().map(|l| l.path.as_str()).collect();
         assert_eq!(leases, ["src/a.rs"]);
+        // t-13411: also once an event was applied to the snapshot, which then stands further on.
+        let moved = Snapshot {
+            pos: 9,
+            ..snapshot.clone()
+        };
+        assert_eq!(seen.with_overflow(&moved).tasks.len(), 2);
         // Kept only up to its text cap; a fresh snapshot forgets it.
         for i in 0..40 {
             seen.note(&from("hub", 7, task(&format!("t-{}", 10 + i))));

@@ -174,6 +174,10 @@ impl ViewWait {
                 Update::Closed => return Wake::Gone,
                 Update::Quiet => {}
             }
+            // t-13411: the console looks at what changed (alerts) when the view closes: `Alerts::look` compares with its last look.
+            if let Some(s) = ask.c.snapshot.as_mut() {
+                ask.c.stale |= session.apply_live(s).changed;
+            }
             if session.take_asked() {
                 self.banner = say.text(key!("tui-view-asked"), &[]);
                 return Wake::Redraw;

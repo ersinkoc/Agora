@@ -15,6 +15,7 @@ pub(super) fn console(
     c: &mut Console,
 ) -> Next {
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    session.follow_live();
     let mut dirty_since: Option<Instant> = None;
     let mut last_refresh = Instant::now();
     let mut preview: Option<Preview> = None;
@@ -99,38 +100,9 @@ pub(super) fn console(
                 c.signs = agora_tui::client::SessionSigns::from_reports(&s, session.configs());
                 c.snapshot = Some(*s);
                 c.quotas = session.quotas().to_vec();
-                // ADR-0096: a Helper started here that is now ready gets its first message.
-                if let Some(s) = c.snapshot.as_ref() {
-                    // ADR-0145: one typed into its agent's input box but not entered is said, where it is left for the person.
-                    if let Some(agent) =
-                        send_first_messages(session, s, &mut c.first_messages, Instant::now())
-                            .into_iter()
-                            .last()
-                    {
-                        let line = say.text(
-                            key!("tui-helper-first-typed"),
-                            &[("agent", Arg::Str(agent))],
-                        );
-                        show_notice(say, c, line);
-                    }
-                }
+                list_changed(say, session, c, area);
                 dirty_since = None;
                 redraw = true;
-                // M6.7: what changed since the last look: the finished marks, and an alert when an agent finished or needs you
-                // (never for the agent in focus; the marks are neither set nor kept for one on screen).
-                let on_screen = c.app.on_screen(area);
-                let viewing = c.app.active_agent().map(str::to_string);
-                let now_ms = c.alert_clock();
-                if let Some(s) = c.snapshot.as_ref() {
-                    let ev = c.alerts.look(
-                        s,
-                        &mut c.app.finished_unseen,
-                        &on_screen,
-                        viewing.as_deref(),
-                        now_ms,
-                    );
-                    give_alert(say, c, ev);
-                }
             }
             Update::Changed => {
                 dirty_since.get_or_insert_with(Instant::now);
@@ -139,6 +111,18 @@ pub(super) fn console(
             Update::Closed => {
                 show_notice(say, c, say.text(key!("tui-lost"), hub_arg));
                 return Next::Lost;
+            }
+        }
+        // t-13411: what changed on the machines since the snapshot, into it: no new connection for it.
+        if let Some(s) = c.snapshot.as_mut() {
+            let applied = session.apply_live(s).changed;
+            if c.quotas != session.quotas() {
+                c.quotas = session.quotas().to_vec();
+                redraw = true;
+            }
+            if applied {
+                list_changed(say, session, c, area);
+                redraw = true;
             }
         }
         // ADR-0161: the agents' activity lines since the snapshot, into it (the inspector and the tab bar's title read them there).
@@ -968,7 +952,7 @@ pub(super) fn console(
         }
         if dirty_since.is_some() && refresh_due(last_refresh.elapsed(), session.typing_unanswered())
         {
-            // The hub answers a new subscription with a fresh snapshot; a live feed applying single events is later work.
+            // The hub answers a new subscription with a fresh snapshot; events that come often are applied instead (`apply_live`).
             if let Some(p) = preview.take() {
                 p.close(session);
             }
@@ -978,6 +962,40 @@ pub(super) fn console(
         if dirty_since.is_none() {
             last_refresh = Instant::now();
         }
+    }
+}
+
+/// The console's list is another one, by a snapshot or by events applied to it: a Helper that is ready gets its first message, and what
+/// finished or needs the user since the last look is marked and said, once each ([`agora_tui::alerts`] compares with that look).
+fn list_changed(say: &Say, session: &mut Session, c: &mut Console, area: Area) {
+    // ADR-0096: a Helper started here that is now ready gets its first message.
+    if let Some(s) = c.snapshot.as_ref() {
+        // ADR-0145: one typed into its agent's input box but not entered is said, where it is left for the person.
+        if let Some(agent) = send_first_messages(session, s, &mut c.first_messages, Instant::now())
+            .into_iter()
+            .last()
+        {
+            let line = say.text(
+                key!("tui-helper-first-typed"),
+                &[("agent", Arg::Str(agent))],
+            );
+            show_notice(say, c, line);
+        }
+    }
+    // M6.7: what changed since the last look: the finished marks, and an alert when an agent finished or needs you (never for the
+    // agent in focus; the marks are neither set nor kept for one on screen).
+    let on_screen = c.app.on_screen(area);
+    let viewing = c.app.active_agent().map(str::to_string);
+    let now_ms = c.alert_clock();
+    if let Some(s) = c.snapshot.as_ref() {
+        let ev = c.alerts.look(
+            s,
+            &mut c.app.finished_unseen,
+            &on_screen,
+            viewing.as_deref(),
+            now_ms,
+        );
+        give_alert(say, c, ev);
     }
 }
 

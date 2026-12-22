@@ -19,6 +19,7 @@ pub mod input;
 pub mod keys;
 pub mod launch;
 pub mod layout;
+pub mod live;
 pub mod machine_colour;
 /// ADR-0196 (t-11453): an agent's open offered in the footer.
 pub mod offered;

@@ -604,7 +604,10 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                 Next::Lost => continue,
             }
         }
+        session.follow_live();
         let mut dirty_since: Option<Instant> = None;
+        // t-13411: something applied to the list is not drawn yet, and whether tokens or cost were among it.
+        let mut applied = agora_tui::client::Applied::default();
         // #1086, #1099: the plain list does not ask the hub for the role; it is learnt from a folder the hub refuses for it. ADR-0106: a
         // hub that names the role in its `Welcome` says it at once.
         let person = session.person_role();
@@ -663,6 +666,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
         let mut signs = agora_tui::client::SessionSigns::default();
         let mut preview: Option<Preview> = None;
         let mut last_draw = Instant::now();
+        let mut last_applied = last_draw;
         // A change that came too soon after the last frame is drawn on a later turn, never dropped.
         let mut pending = false;
         let mut window = agora_platform::terminal_size();
@@ -699,6 +703,26 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     }
                     break;
                 }
+            }
+            // t-13411: what changed on the machines since the snapshot, into it, drawn as seldom as a fresh one would be.
+            if let Some(s) = snapshot.as_mut() {
+                let did = session.apply_live(s);
+                applied.changed |= did.changed;
+                applied.usage |= did.usage;
+            }
+            if applied.changed && last_applied.elapsed() >= Duration::from_millis(REFRESH_MS) {
+                if std::mem::take(&mut applied).usage {
+                    cost = session.usage_total().unwrap_or(cost);
+                }
+                last_applied = Instant::now();
+                paint(
+                    &snapshot,
+                    &selected,
+                    &notice,
+                    cost,
+                    preview.as_ref(),
+                    &signs,
+                );
             }
             // ADR-0161: the agents' activity lines since the snapshot, into it; the plain list shows them under their agents.
             if let Some(s) = snapshot.as_mut() {
@@ -1123,7 +1147,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
             if dirty_since.is_some()
                 && refresh_due(last_refresh.elapsed(), session.typing_unanswered())
             {
-                // The hub answers a new subscription with a fresh snapshot; a live feed applying single events is later work.
+                // The hub answers a new subscription with a fresh snapshot; events that come often are applied instead (`apply_live`).
                 break;
             }
             if dirty_since.is_none() {

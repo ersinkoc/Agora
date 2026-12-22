@@ -3011,6 +3011,324 @@ mod viewer_console_tests {
         c
     }
 
+    /// A machine that reports to the hub under test: its link and the number of its next event.
+    struct Machine<'a> {
+        id: &'static str,
+        link: agora_hub::session::NodeSession<&'a agora_hub::store::SqliteStore>,
+        seq: u64,
+    }
+
+    impl<'a> Machine<'a> {
+        fn joins(h: &'a Hubside, id: &'static str) -> Self {
+            let support = agora_protocol::handshake::Support {
+                generations: vec![1],
+                capabilities: vec![],
+                required: vec![],
+            };
+            let mut link = agora_hub::session::NodeSession::new(h.state.hub.store(), id, &support);
+            link.hello(
+                &agora_protocol::v1::Hello {
+                    role: agora_protocol::v1::Role::Node as i32,
+                    protocol_generations: vec![1],
+                    ..Default::default()
+                },
+                0,
+            )
+            .unwrap();
+            link.resume(&agora_protocol::v1::Resume::default()).unwrap();
+            Machine { id, link, seq: 0 }
+        }
+
+        fn says(&mut self, h: &Hubside, body: agora_protocol::v1::event::Body) {
+            use prost::Message;
+            self.seq += 1;
+            let event = agora_protocol::v1::Event {
+                producer_id: self.id.into(),
+                seq: self.seq,
+                at_ms: 1_000 + self.seq,
+                body: Some(body),
+            };
+            h.state
+                .hub
+                .ingest(&mut self.link, &event.encode_to_vec())
+                .unwrap();
+        }
+    }
+
+    /// The machines n1 and n2, an agent, a folder, a worktree and a terminal.
+    fn two_machines(h: &Hubside) -> (Machine<'_>, Machine<'_>) {
+        use agora_protocol::v1::{self, event::Body};
+        let (mut n1, mut n2) = (Machine::joins(h, "n1"), Machine::joins(h, "n2"));
+        for m in [&mut n1, &mut n2] {
+            let node_id = m.id.to_string();
+            m.says(
+                h,
+                Body::NodeOnline(v1::NodeOnline {
+                    node_id: node_id.clone(),
+                    ..Default::default()
+                }),
+            );
+            m.says(
+                h,
+                Body::AgentStarted(v1::AgentStarted {
+                    agent_id: "agent-1".into(),
+                    project_id: "p".into(),
+                    node_id,
+                    kind: "claude-code".into(),
+                    run_id: vec![7; 16],
+                    ..Default::default()
+                }),
+            );
+        }
+        n1.says(
+            h,
+            Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+                workspace_id: "w1".into(),
+                node_id: "n1".into(),
+                project_id: "p".into(),
+                path: "/p".into(),
+                ..Default::default()
+            }),
+        );
+        n1.says(
+            h,
+            Body::WorktreeCreated(v1::WorktreeCreated {
+                worktree_id: "t1".into(),
+                checkout_id: "c1".into(),
+                path: "/p".into(),
+                branch: "main".into(),
+            }),
+        );
+        n1.says(
+            h,
+            Body::TerminalOpened(v1::TerminalOpened {
+                terminal_id: "term-1".into(),
+                node_id: "n1".into(),
+                agent_id: "agent-1".into(),
+                ..Default::default()
+            }),
+        );
+        (n1, n2)
+    }
+
+    /// The first snapshot of `session`.
+    fn first_list(session: &mut Session) -> Snapshot {
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            if let Update::Snapshot(s) = session.next(Duration::from_millis(50)) {
+                return *s;
+            }
+        }
+        panic!("no snapshot");
+    }
+
+    /// Reads `session` until `s` stands at the hub's newest position `pos`; whether a fresh snapshot was asked for on the way.
+    fn follow_to(session: &mut Session, s: &mut Snapshot, pos: u64) -> bool {
+        let mut fresh = false;
+        let end = Instant::now() + Duration::from_secs(20);
+        while s.pos < pos && !fresh && Instant::now() < end {
+            match session.next(Duration::from_millis(20)) {
+                Update::Changed => fresh = true,
+                Update::Snapshot(_) => panic!("a second snapshot on one connection"),
+                Update::Closed => panic!("the hub closed the connection"),
+                Update::Quiet => {}
+            }
+            session.apply_live(s);
+        }
+        fresh
+    }
+
+    /// The list without the one field an applied event leaves behind: no view here reads when a state began.
+    fn as_shown(mut s: Snapshot) -> Snapshot {
+        for a in &mut s.agents {
+            a.state_since_ms = 0;
+        }
+        s
+    }
+
+    /// t-13411: for each kind that is applied, the list a console holds plus the event is the list a new connection gets.
+    #[test]
+    fn a_list_with_the_event_applied_is_the_list_of_a_new_connection() {
+        use agora_protocol::v1::{self, event::Body};
+        let agent_id = || "agent-1".to_string();
+        let state = |state: v1::AgentState| {
+            Body::AgentStateChanged(v1::AgentStateChanged {
+                agent_id: agent_id(),
+                state: state as i32,
+                reported: true,
+            })
+        };
+        let usage = |model: &str, tokens: u64, cost: Option<u64>, currency: &str, context: u64| {
+            Body::AgentUsageReported(v1::AgentUsageReported {
+                agent_id: agent_id(),
+                model: model.into(),
+                input_tokens: tokens,
+                output_tokens: tokens * 2,
+                cost_micros: cost,
+                currency: currency.into(),
+                context_tokens: context,
+                context_window: context * 10,
+            })
+        };
+        let post = |from: &str, to: &str| {
+            Body::MessagePosted(v1::MessagePosted {
+                from_agent_id: from.into(),
+                to: to.into(),
+                body: "hi".into(),
+                ..Default::default()
+            })
+        };
+        let resources = |cpu_count: u32| {
+            Body::NodeResources(v1::NodeResources {
+                node_id: "n1".into(),
+                agents_running: 3,
+                terminals_open: 2,
+                memory_used_bytes: 5_000 + u64::from(cpu_count),
+                cpu_count,
+                cpu_busy_permille: cpu_count * 900,
+                memory_total_bytes: u64::from(cpu_count) * 100,
+                memory_available_bytes: u64::from(cpu_count) * 150,
+                disks: vec![v1::DiskUsage::default(); cpu_count as usize * 3],
+                ..Default::default()
+            })
+        };
+        let events = vec![
+            state(v1::AgentState::Working),
+            state(v1::AgentState::Idle),
+            state(v1::AgentState::Idle),
+            Body::AgentSessionReported(v1::AgentSessionReported {
+                agent_id: agent_id(),
+                session_id: "s-1".into(),
+            }),
+            usage("model-a", 10, None, "", 100),
+            usage("model-b", 0, Some(7), "USD", 0),
+            usage("model-b", 5, Some(8), "USD", 200),
+            usage("", 5, Some(9), "EUR", 0),
+            resources(4),
+            resources(0),
+            Body::WorkspaceStatusChanged(v1::WorkspaceStatusChanged {
+                workspace_id: "w1".into(),
+                files_changed: 3,
+                insertions: 4,
+                ..Default::default()
+            }),
+            Body::GitStatusChanged(v1::GitStatusChanged {
+                worktree_id: "t1".into(),
+                files_changed: 3,
+                insertions: 4,
+                deletions: 5,
+                head_commit: "abc".into(),
+            }),
+            Body::TerminalTitleChanged(v1::TerminalTitleChanged {
+                terminal_id: "term-1".into(),
+                title: "a title".into(),
+            }),
+            post("agent-1", "n2/agent-1"),
+            // The copy the receiver's machine records names the sender with its machine.
+            post("n2/agent-1", "agent-1"),
+        ];
+        let h = hub(PersonRoleOnHub::Owner);
+        let (mut n1, _n2) = two_machines(&h);
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        session.follow_live();
+        let mut held = first_list(&mut session);
+        for body in events {
+            let said = format!("{body:?}");
+            n1.says(&h, body);
+            let new = first_list(&mut Session::connect(&h.hub, "token").unwrap());
+            assert!(new.pos > held.pos, "{said}");
+            assert!(
+                !follow_to(&mut session, &mut held, new.pos),
+                "asked for a fresh snapshot: {said}"
+            );
+            assert_eq!(as_shown(held.clone()), as_shown(new), "{said}");
+        }
+    }
+
+    /// t-13411: what is not applied asks for a fresh snapshot as before, also for a caller that follows; one that does not follow is told
+    /// of every change.
+    #[test]
+    fn a_change_that_is_not_applied_still_asks_for_a_fresh_list() {
+        use agora_protocol::v1::{self, event::Body};
+        let h = hub(PersonRoleOnHub::Owner);
+        let (mut n1, _n2) = two_machines(&h);
+        let mut follows = Session::connect(&h.hub, "token").unwrap();
+        follows.follow_live();
+        let mut held = first_list(&mut follows);
+        let mut plain = Session::connect(&h.hub, "token").unwrap();
+        first_list(&mut plain);
+        n1.says(
+            &h,
+            Body::AgentStateChanged(v1::AgentStateChanged {
+                agent_id: "agent-1".into(),
+                state: v1::AgentState::Working as i32,
+                reported: true,
+            }),
+        );
+        let told =
+            (0..200).any(|_| matches!(plain.next(Duration::from_millis(50)), Update::Changed));
+        assert!(told, "a caller that does not follow");
+        // A folder the held list does not have, then a kind that is not known.
+        n1.says(
+            &h,
+            Body::WorkspaceStatusChanged(v1::WorkspaceStatusChanged {
+                workspace_id: "elsewhere".into(),
+                files_changed: 1,
+                ..Default::default()
+            }),
+        );
+        assert!(follow_to(&mut follows, &mut held, u64::MAX));
+        let mut next = Session::connect(&h.hub, "token").unwrap();
+        next.follow_live();
+        let mut held = first_list(&mut next);
+        n1.says(
+            &h,
+            Body::TerminalClosed(v1::TerminalClosed {
+                terminal_id: "term-1".into(),
+            }),
+        );
+        assert!(follow_to(&mut next, &mut held, u64::MAX));
+    }
+
+    /// t-13411: an agent that finishes is said once: when the event is applied, not again with a later snapshot of the same state.
+    #[test]
+    fn an_applied_finish_is_said_once() {
+        use agora_protocol::v1::{self, event::Body};
+        let h = hub(PersonRoleOnHub::Owner);
+        let (mut n1, _n2) = two_machines(&h);
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        session.follow_live();
+        let mut held = first_list(&mut session);
+        let mut alerts = agora_tui::alerts::Alerts::new(agora_tui::alerts::Prefs {
+            sound: true,
+            ..Default::default()
+        });
+        let mut unseen = BTreeSet::new();
+        let mut now = 0;
+        let mut look = |s: &Snapshot| {
+            now += 60_000;
+            alerts.look(s, &mut unseen, &[], None, now).is_some()
+        };
+        assert!(!look(&held));
+        for (state, said) in [
+            (v1::AgentState::Working, false),
+            (v1::AgentState::Idle, true),
+        ] {
+            n1.says(
+                &h,
+                Body::AgentStateChanged(v1::AgentStateChanged {
+                    agent_id: "agent-1".into(),
+                    state: state as i32,
+                    reported: true,
+                }),
+            );
+            let new = first_list(&mut Session::connect(&h.hub, "token").unwrap());
+            assert!(!follow_to(&mut session, &mut held, new.pos));
+            assert_eq!(look(&held), said, "{state:?}");
+            assert!(!look(&new), "again with the snapshot: {state:?}");
+        }
+    }
+
     #[test]
     fn the_console_pages_project_notices_as_a_member() {
         for (role, expected) in [
