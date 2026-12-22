@@ -42,6 +42,12 @@ person and both trusted. **No real phone was used.** Rows were walked in Chromiu
 
 `scripts/e2e-two-windows.mjs`, both engines, red against the window before. By hand until it has its step in CI.
 
+## Right as it was, over an hour
+
+- A phone-sized Chromium window was stopped for 62 minutes (every process of it, seen stopped; the page counted a gap of 3,722 s) while a
+  message was answered and a request came. Half a second after it ran again the conversation and the request were there. The words left in
+  its box before the sleep were still there, its Allow reached the desk's window in 46 ms, and it had no page errors.
+
 ## Waits for the maintainer
 
 - **F518662.** A removed browser says that it was removed and leads to a new key. It takes the trust command and "Ask another device" off
@@ -58,6 +64,5 @@ person and both trusted. **No real phone was used.** Rows were walked in Chromiu
 - A machine renamed or gone (gone: `e2e-machine-away.mjs`, one window).
 - Two people beyond the one request above. (One person's rights were changed while they worked, in Chromium: given a project, made a viewer, the
   project taken, removed. Their window followed within 3 to 4 s each time and said why.)
-- A phone asleep for an hour. One try froze the page for 45 s in Chromium and it was right at once, but whether the page really
-  stopped was not checked.
+- A real phone asleep. The hour below is a stand-in: a phone-sized browser on the Mac whose processes were stopped.
 - Theme and language across two windows, scrolling in one of two chats, Lock in one of two tabs (the try did not press it).
