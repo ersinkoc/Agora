@@ -795,11 +795,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
   (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
   reproduced yet: next time keep the client's log and loop D1 alone under load (`docs/design/testing.md`, the CI flake recipe).
-- **Most browser checks do not say when Chromium's network process died** (t-12441, t-12803). `scripts/e2e-network.mjs` tells that from a
-  broken page for `e2e-card-fit`, `e2e-card-editor` and `e2e-plugin-hub`; the others still fail with a burst of `net::ERR_ABORTED` and
-  a wait that ends. Wanted (t-12840): the same steps in `screenshots-sidebar-groups`, `e2e-board-fit`, `e2e-office-fit` and
-  `e2e-phone-frame`, which load most, and one line from `browser-harness.mjs` that names the death for every script that uses it. Why
-  the process dies on CI's runner is not known.
+- **Why Chromium's network process dies on CI's runner is not known** (t-12441, t-12803, t-12840). The browser checks name it now, and the
+  ones that load most do the cut step again (`docs/design/testing.md`). Four CI scripts start Chromium themselves and print no note:
+  `e2e-connect-src`, `e2e-plugin-presentation`, `e2e-preview-inspection-gestures`, `e2e-window-clipboard`.
 - `scripts/e2e-preview-notice.mjs`: one timeout the cause of which is unknown (gmktec, 2026-12-19, t-10930). It came from an earlier
   form of the script (the layout seeded, a reload, `[data-layout-root]`, then the card), in 1 of 12 runs. Its output kept only
   `TimeoutError`, so the step is unknown. A node log kept since showed no back-off: the wait stays 5 s, a quiet round takes 0.4 ms,
