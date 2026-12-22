@@ -1,0 +1,1 @@
+- Counts in the navigation bar now sit above the icons so even 99+ leaves each icon easy to recognize (t-12960).
