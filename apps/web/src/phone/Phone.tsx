@@ -23,6 +23,7 @@ import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
 import type { UsageSummary } from '../net/usage';
 import { Icon, type IconName } from '../components/Icon';
 import { CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
+import { contextPercent, CONTEXT_WARN_PERCENT } from '../components/sessionChoice';
 import { ContextHigh } from '../components/SessionBar';
 import { useCloseAsk } from '../net/closeAgent';
 import { NoAskBadge } from '../components/NoAskBadge';
@@ -646,6 +647,19 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   );
 }
 
+// Keep the longest label of this turn in the same grid cell. A shorter tool or a gap then keeps the line
+// without measuring during render. The slot unmounts between turns and remounts for a different agent.
+function PhoneActivity({ doing }: { doing: string | undefined }) {
+  const [longest, setLongest] = useState(doing);
+  useEffect(() => {
+    if (doing && doing.length > (longest?.length ?? 0)) setLongest(doing);
+  }, [doing, longest]);
+  return <span className="phone-activity min-w-0 text-ink">
+    <bdi className="invisible truncate" aria-hidden="true">{visible(longest || t('activity-run-none'))}</bdi>
+    {doing && <bdi className="truncate" data-phone-doing>{visible(doing)}</bdi>}
+  </span>;
+}
+
 // One agent: Back, its name and state, what it asks, then its terminal (with the key bar) or its conversation.
 export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, boards, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, helperGrants, revokeGrant, onOpen, onBack, previews, onPreview, onClipboard }: PhoneCommon & {
   agent: AgentTileModel | undefined;
@@ -699,6 +713,10 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const stale = link !== 'live';
   // t-10753: the agent's machine, while this window is connected: its head and Conversation say when that machine is away.
   const awayMachine = !stale && agent ? machines.find((m) => m.id === agent.machineId) : undefined;
+  const status = agent && shownState(agent, awayMachine);
+  const percent = agent?.closed ? undefined : contextPercent(agent?.session);
+  const high = percent !== undefined && percent >= CONTEXT_WARN_PERCENT;
+  const inTurn = !agent?.closed && (status?.state === 'working' || status?.state === 'needs-you');
   const docked = dock?.kind === 'answer' ? dock.approval.id : undefined;
   const whereOf = (x: ApprovalModel) => agent?.machine || x.machineName || machineName(machines, x.node);
   // While the bar at the bottom holds a request, the cards above fold to one line each, so the terminal or the conversation keeps its
@@ -726,14 +744,27 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
       dock={agent && dock && !agent.closed && <NeedsDock dock={dock} count={mine.length} machines={machines} stale={stale} onResolve={onResolve} onOpen={(id) => (id === agent.id ? unfold(mine[0]?.id, true) : onOpen(id))} />}
       top={<>
         <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
-        <div className="min-w-0 flex-1">
+        <div className="@container min-w-0 flex-1">
           <h1 className="phone-title">{agent ? visible(agent.name) : t('focus-not-found')}</h1>
           {/* t-11614 slice 2 (M6): the phone draws no chat bar, so every agent's state is said here, a chat agent's too; and a context
               nearly full (where the meter turns, CONTEXT_WARN_PERCENT) is said after it, since that is when it matters at a glance.
-              t-11904: at 340 px and narrower the line has room for one of the machine and the activity; the activity says more while it
-              shows, so the machine leaves the visible line (a screen reader still says it). `max-[21.3125rem]` is under 341 px, so a
-              340 px phone is in it (t-12056: at exactly 340 both were cut). */}
-          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted"><StatusPill state={shownState(agent, awayMachine).state} label={shownState(agent, awayMachine).short} failed={endedWithError(agent)} />{!agent.closed && <ContextHigh session={agent.session} />}{role && <RoleBadge {...role} />}<span className={doing ? 'truncate max-[21.3125rem]:sr-only' : 'truncate'}>{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
+              t-12619: let the activity wrap as a unit. During gaps in a turn keep its space without
+              announcing it. Idle and ended agents need only the state line. */}
+          {agent && status && <span className="phone-subtitle text-caption text-muted">
+            <span className="phone-identity flex min-w-0 items-center gap-2">
+              <span className="flex items-center gap-2 @max-[15rem]:gap-1">
+                <StatusPill state={status.state} label={status.short} failed={endedWithError(agent)} />
+                {high && <>
+                  <span className="@max-[15rem]:sr-only"><ContextHigh session={agent.session} /></span>
+                  <span className="text-risk tabular-nums @min-[15rem]:hidden" aria-hidden="true"
+                    title={t('context-high', { percent })}>{t('quota-percent', { percent })}</span>
+                </>}
+                {role && <RoleBadge {...role} fit={role.role === 'leader' && high ? 'row' : undefined} />}
+              </span>
+              <span className="truncate" data-phone-machine>{visible(agent.machine)}</span>
+            </span>
+            {(doing || inTurn) && <PhoneActivity key={agent.id} doing={doing} />}
+          </span>}
         </div>
         {agent && <NoAskBadge agent={agent} />}
         {agent && <RunsInsideChip agent={agent} />}

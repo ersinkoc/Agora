@@ -1,0 +1,1 @@
+- On narrow phones, an agent’s activity moves below its state and machine when the words need more room.

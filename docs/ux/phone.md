@@ -48,8 +48,9 @@ pinch zoom stays on.
 2. **An agent** (`#/agent/<id>`): **Back** (to the list), its name, state, machine and cost in the top bar (a chat agent's too: the
    phone draws no chat bar above a conversation, t-11614 M6; a context at 80% or more is said after the state, "85% context", in the
    risk tone; the usage button, whose dialog starts with the conversation's context, tokens and running time; the ⋯ menu, which holds
-   **History** for a conversation; and, while it works without a claimed task, what it is doing now, ADR-0161, which at 340 px and
-   narrower takes the machine's place in that line, t-11904, t-12056); anything it asks, with Allow and Deny; then its terminal, or its conversation for a
+   **History** for a conversation; and, while it works without a claimed task, what it is doing now, ADR-0161. If the subtitle does not fit beside the buttons,
+   the activity moves below the state and machine. A working or waiting agent keeps room for it between updates (t-12619). The bar
+   returns to one subtitle line when the turn ends); anything it asks, with Allow and Deny; then its terminal, or its conversation for a
    chat agent. A terminal agent whose machine reads its conversation file
    (ADR-0168) has **Terminal | Conversation** first in the row above it, each half a whole touch target, with changes and files beside it as
    icon buttons a finger wide (the changes' count kept, their words in the label) so the row stays one row; with those beside it, the view

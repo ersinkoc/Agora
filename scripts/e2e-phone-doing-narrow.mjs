@@ -1,7 +1,5 @@
-// t-11904 (agent-272's N2 on t-11614 slice 3) in a real browser: on a narrow phone (300 px) a working agent's top bar says what it is
-// doing in words, not "b… · R…": while its activity line shows, the machine leaves the visible line (a screen reader still hears it).
-// At 320 and at exactly 340 px the same holds, the activity cut only with a clean ellipsis and nothing over the buttons beside the title
-// (t-12056). At 390 px both stay. Only agora-fake-agent (its ACP mode's `slow` turn runs one command until it is stopped).
+// t-12619 (the maintainer chose option C): keep the machine and move the activity to its own line only when needed.
+import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { startStack, root } from './browser-harness.mjs';
 
@@ -12,10 +10,44 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 const fake = join(dirname(process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')),
   `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
 
+// Keep the fake agent's slow turn open. On the test's signals add a long edit and then a short command to that same turn.
+const tools = `
+  const { existsSync } = require('node:fs');
+  const child = require('node:child_process').spawn(process.argv[1], ['--acp'], {
+    env: { ...process.env, AGORA_FAKE_ACP_CONFIG: '1' }, stdio: ['inherit', 'pipe', 'inherit']
+  });
+  const path = 'packages/long-directory/components/ActivityView.tsx';
+  require('node:readline').createInterface({ input: child.stdout }).on('line', line => {
+    console.log(line);
+    const msg = JSON.parse(line);
+    if (msg.params?.update?.toolCallId !== 't4') return;
+    const steps = [
+      ['edit', { toolCallId: 't5', kind: 'edit', title: 'edit', locations: [{ path }], rawInput: { path } }],
+      ['command', { toolCallId: 't6', kind: 'execute', title: 'sleep' }],
+      ['gap', null],
+    ];
+    const timer = setInterval(() => {
+      if (!existsSync(steps[0][0])) return;
+      const [, tool] = steps.shift();
+      if (tool) {
+        msg.params.update = { sessionUpdate: 'tool_call', status: 'in_progress', ...tool };
+        console.log(JSON.stringify(msg));
+      } else {
+        for (const toolCallId of ['t4', 't5', 't6']) {
+          msg.params.update = { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' };
+          console.log(JSON.stringify(msg));
+        }
+        clearInterval(timer);
+      }
+    }, 100);
+    child.once('exit', () => clearInterval(timer));
+  });
+`;
+
 let stack;
 try {
   stack = await startStack({ viewport: { width: 300, height: 700 }, hostname: 'laptop-host', manifests: {
-    'fake-rich.toml': `kind = "fake-rich"\ndisplay_name = "fake-rich"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = ${JSON.stringify(['/bin/sh', '-c', `AGORA_FAKE_ACP_CONFIG=1 exec '${fake}' --acp`])} }\n`,
+    'fake-rich.toml': `kind = "fake-rich"\ndisplay_name = "fake-rich"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = ${JSON.stringify([process.execPath, '-e', tools, fake])} }\n`,
   } });
   const { page, run, proj } = stack;
   page.setDefaultTimeout(20000);
@@ -30,68 +62,70 @@ try {
   await page.click('[data-send]');
   await page.waitForSelector('[data-phone-doing]', { timeout: 30000 });
   await page.waitForTimeout(500);
-  // How much of each is drawn: a part cut to a letter or two is under 30 px wide.
-  const line = () => page.evaluate(() => {
-    const doing = document.querySelector('[data-phone-doing]');
-    const machine = doing?.previousElementSibling;
-    const shown = (el) => !!el && el.getBoundingClientRect().width > 1 && getComputedStyle(el).position !== 'absolute';
-    // The room the line leaves it: from its start to the end of the line (the column the title sits in).
-    const end = doing?.parentElement?.getBoundingClientRect().right ?? 0;
-    return { doing: doing?.getBoundingClientRect().width ?? 0, room: end - (doing?.getBoundingClientRect().left ?? end), doingCut: !!doing && doing.scrollWidth > doing.clientWidth + 1,
-      doingText: doing?.textContent ?? '', machineShown: shown(machine), machineText: machine?.textContent ?? '' };
-  });
-  const narrow = await line();
-  // Main gave it 33 px ("R…"); the buttons around the title leave the line about 60 px at this width, and the activity takes all of it.
-  check(narrow.doing >= 48 && narrow.room - narrow.doing <= 2, `at 300 px the activity has the whole rest of its line (${Math.round(narrow.doing)} of ${Math.round(narrow.room)} px: "${narrow.doingText}")`);
-  check(!narrow.machineShown, `and the machine leaves the visible line ("${narrow.machineText}")`);
-  check(narrow.machineText.length > 0, 'a screen reader still has the machine');
-  if (shots) {
-    for (const theme of ['dark', 'light']) {
-      await page.emulateMedia({ colorScheme: theme });
-      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
-      await page.screenshot({ path: join(shots, `phone-doing-narrow-300-${theme}.png`) });
-    }
-    await page.emulateMedia({ colorScheme: null });
-  }
-  // t-12056: at 320 px the activity still takes the rest of its line and ends in a clean ellipsis, nothing overlaps the buttons beside
-  // the title, and the machine is read out but not drawn; at exactly 340 px too (t-11904's rule was `< 340`, so at 340 the machine came
-  // back and cut both: "lap… · Runni…").
-  for (const w of [320, 340]) {
-    await page.setViewportSize({ width: w, height: 700 });
-    await page.waitForTimeout(600);
-    const at = await line();
-    const fit = await page.evaluate(() => {
-      const doing = document.querySelector('[data-phone-doing]');
-      const column = doing?.parentElement?.parentElement;
-      const next = column?.nextElementSibling;
-      const style = doing ? getComputedStyle(doing) : null;
-      return { clean: !!style && style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && style.overflow === 'hidden',
-        gap: (next?.getBoundingClientRect().left ?? innerWidth) - (column?.getBoundingClientRect().right ?? innerWidth),
-        page: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth };
-    });
-    check(at.doing >= 48 && at.room - at.doing <= 2, `at ${w} px the activity has the whole rest of its line (${Math.round(at.doing)} of ${Math.round(at.room)} px: "${at.doingText}")`);
-    check(!at.doingCut || fit.clean, `at ${w} px the activity fits or ends in a clean ellipsis (cut ${at.doingCut})`);
-    check(fit.gap >= 0 && fit.page === 0, `at ${w} px the title column overlaps no button (${Math.round(fit.gap)} px apart) and the page has no sideways scroll`);
-    check(!at.machineShown && at.machineText.length > 0, `at ${w} px the machine is read out but not drawn ("${at.machineText}")`);
-    if (shots) {
-      for (const theme of ['dark', 'light']) {
-        await page.emulateMedia({ colorScheme: theme });
-        await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
-        await page.screenshot({ path: join(shots, `phone-doing-narrow-${w}-${theme}.png`) });
-      }
-      await page.emulateMedia({ colorScheme: null });
+  // t-11904, t-12056: cover both sides of the old 340px boundary too. Use the actual space beside the buttons.
+  const top = page.locator('.phone__top');
+  for (const lang of ['en', 'tr']) for (const theme of ['dark', 'light', 'starter-classic']) {
+    await page.evaluate(([lang, theme]) => {
+      localStorage.setItem('ui.language', lang);
+      localStorage.setItem('agora.theme', theme === 'light' ? 'light' : 'dark');
+      localStorage.setItem('agora.theme.choice.v1', JSON.stringify({ dark: theme === 'starter-classic' ? theme : 'dark', light: 'light' }));
+      localStorage.setItem('agora.theme.choice.at.v1', String(Date.now()));
+    }, [lang, theme]);
+    await page.reload();
+    await top.locator('[data-phone-doing]').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [300, 320, 340, 341, 360, 375, 390, 600]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.waitForFunction(w => innerWidth === w, width);
+      const line = await top.evaluate(async (bar) => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const activity = bar.querySelector('[data-phone-doing]');
+        const machine = bar.querySelector('[data-phone-machine]') ?? activity.previousElementSibling;
+        const column = bar.querySelector('h1').parentElement.getBoundingClientRect();
+        const a = activity.getBoundingClientRect(), m = machine.getBoundingClientRect();
+        const controls = [...bar.querySelectorAll('button')].map(b => b.getBoundingClientRect()).filter(b => b.width);
+        const inside = r => r.left >= 0 && r.right <= innerWidth + 1 && r.top >= bar.getBoundingClientRect().top && r.bottom <= bar.getBoundingClientRect().bottom + 1;
+        const style = getComputedStyle(activity);
+        return {
+          shown: m.width > 1 && getComputedStyle(machine).position !== 'absolute' && !!machine.textContent,
+          whole: activity.scrollWidth <= activity.clientWidth + 1, text: activity.textContent,
+          clean: style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && style.overflow === 'hidden',
+          second: a.top >= m.bottom - 1, space: Math.round(column.width), width: Math.round(a.width),
+          fits: inside(a) && inside(m) && controls.length >= 3 && controls.every(r => inside(r) && (r.right <= column.left || r.left >= column.right))
+            && document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth,
+          lang: document.documentElement.lang, theme: document.documentElement.dataset.theme, flat: document.documentElement.dataset.layout === 'flat',
+        };
+      });
+      const label = `${lang} ${theme} ${width}`;
+      check(line.lang.startsWith(lang) && line.theme === (theme === 'light' ? 'light' : 'dark') && (theme !== 'starter-classic' || line.flat), `${label}: language and theme`);
+      check(line.fits && line.shown && line.text && (line.whole || (width === 300 && line.clean)) && (width !== 600 || !line.second),
+        `${label}: machine and activity fit beside the controls ${JSON.stringify(line)}`);
+      if (shots) await top.screenshot({ path: join(shots, `phone-doing-${width}-${lang}-${theme}.png`), animations: 'disabled' });
     }
   }
-  // One pixel wider the machine is drawn again, so a later edit of the rule cannot widen or narrow it unnoticed.
-  await page.setViewportSize({ width: 341, height: 700 });
-  await page.waitForTimeout(600);
-  const above = await line();
-  check(above.machineShown, `at 341 px the machine is drawn again ("${above.machineText}", activity ${Math.round(above.doing)} px)`);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(600);
-  const wide = await line();
-  check(wide.machineShown, `at 390 px the machine stays in the line ("${wide.machineText}", activity ${Math.round(wide.doing)} px)`);
-  await page.click('[data-stop-turn]').catch(() => {});
+  await page.setViewportSize({ width: 480, height: 844 });
+  const height = () => top.evaluate(el => el.offsetHeight);
+  const label = top.locator('[data-phone-doing]');
+  const command = await label.textContent();
+  writeFileSync(join(proj, 'edit'), '');
+  await label.filter({ hasText: 'ActivityView.tsx' }).waitFor();
+  const editing = await height();
+  writeFileSync(join(proj, 'command'), '');
+  await label.filter({ hasText: command }).waitFor();
+  const after = await height();
+  check(editing === after, `480px: long edit ${editing}, next command ${after}`);
+  // A turn without a tool line has the same height as one running a command. An idle agent gives the space back.
+  await page.setViewportSize({ width: 320, height: 844 });
+  const running = await height();
+  writeFileSync(join(proj, 'gap'), '');
+  await label.waitFor({ state: 'detached' });
+  await top.locator('.phone-activity').waitFor({ state: 'attached' });
+  const waiting = await height();
+  await page.click('[data-stop-turn]');
+  await page.locator('[data-stop-turn]').waitFor({ state: 'hidden' });
+  await top.locator('.phone-activity').waitFor({ state: 'detached' });
+  const idle = await height();
+  check(waiting === running && idle < waiting, `320px: command ${running}, gap ${waiting}, idle ${idle}`);
 } catch (e) {
   console.error('FAIL', e);
   failed++;

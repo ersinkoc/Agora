@@ -252,8 +252,23 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-row:hover, .phone-row:active { background: var(--surface-2); }
 /* A closed agent reads quieter by its name in the secondary ink, not by fading the whole row (its words keep 4.5:1). */
 .phone-row--closed .phone-row__name { color: var(--muted); }
-/* ADR-0161: what an agent is doing now, and what follows it on the same line (where it works, on a row; its machine comes before it
-   on its page), are set apart by a dot. */
+/* t-12619: the title column already accounts for Next, quota and action buttons. Wrap within that space.
+   The dot sits in the gap between the two parts. On a new line it falls outside the clipped start edge. */
+.phone-subtitle { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-3); overflow: hidden; }
+.phone-activity { position: relative; display: grid; }
+.phone-activity > bdi { grid-area: 1 / 1; }
+.phone-activity:not(:has([data-phone-doing])) { visibility: hidden; }
+.phone-activity::before { content: '·'; position: absolute; inset-inline-end: 100%; width: var(--space-3); text-align: center; }
+/* The warning and role together can leave less than a few letters for the machine. Share the activity line then. */
+@container (width < 10.5rem) {
+  .phone-subtitle:has([data-context-high]):has([data-team-role-badge]):has(.phone-activity) {
+    display: grid;
+    grid-template-columns: 35% minmax(0, 1fr);
+    & .phone-identity { display: contents; }
+    & .phone-identity > :first-child { grid-column: 1 / -1; }
+  }
+}
+/* On a list row the machine still follows the activity. */
 .phone-doing::before { content: '·'; margin-inline-end: 0.375rem; }
 /* An agent that waits on you with no request open: the needs tint and hairline, as its tile on Home (no outline, no bar). */
 .phone-list--needs { background: var(--tint-needs); border-color: var(--line-needs); }
