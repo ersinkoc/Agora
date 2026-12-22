@@ -159,22 +159,19 @@ impl Env {
         let log = sh_path(&self.log());
         let projects = self.account.join("projects").join("x");
         let projects = sh_path(&projects);
-        let then = match tool {
-            Tool::Runs => "exec sleep 30".to_string(),
-            Tool::FailsUnspoken => "exit 3".to_string(),
-            Tool::FailsLater => "sleep 1.5; exit 3".to_string(),
-            // The id it continues under is the last of its fork arguments.
-            Tool::FailsAfterATurn => {
-                format!("mkdir -p '{projects}'; touch '{projects}/'\"$4\".jsonl; exit 3")
-            }
-        };
         let argv = |tag: &str, tail: &[&str]| {
-            let mut a = vec![
-                "sh".to_string(),
-                "-c".into(),
-                format!("echo \"{tag} $*\" >> '{log}'; {then}"),
-                "sh".into(),
-            ];
+            let record = format!("echo \"{tag} $*\" >> '{log}'");
+            let script = match tool {
+                Tool::Runs => format!("{record}; exec sleep 30"),
+                Tool::FailsUnspoken => format!("{record}; exit 3"),
+                Tool::FailsLater => format!("{record}; sleep 1.5; exit 3"),
+                // wait_for reads the log as soon as the last launch appears. Publish it
+                // only once the conversation under the last fork argument exists.
+                Tool::FailsAfterATurn => format!(
+                    "mkdir -p '{projects}' && touch '{projects}/'\"$4\".jsonl && {record}; exit 3"
+                ),
+            };
+            let mut a = vec!["sh".to_string(), "-c".into(), script, "sh".into()];
             a.extend(tail.iter().map(|s| s.to_string()));
             serde_json::to_string(&a).unwrap()
         };
