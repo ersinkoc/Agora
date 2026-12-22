@@ -90,3 +90,22 @@ it('finds board tasks in Console when agent.projectId and board.projectId differ
   expect(tasksForProject(tasksOf, 'github.com/Acme/Repo#root')).toEqual(tasks);
   expect(tasksForProject(tasksOf, 'github.com/Acme/Other#root')).toEqual([]);
 });
+
+it('offers the start action instead of an empty agent picker, only when available', () => {
+  saveWorkspace({ ws: workspaceOf({ version: LAYOUT_VERSION, root: { type: 'pane', id: 'p1', panel: 'empty' } }), touched: true });
+  const start = vi.fn();
+  const draw = (onStart?: () => void) => act(() => root.render(
+    <Console agents={[]} machines={[{ id: 'n1', name: 'laptop', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0 }]}
+      approvals={[]} messages={[]} terminalFor={() => demoSource('')} link="live" onOpen={() => {}} onStart={onStart} />,
+  ));
+  draw(start);
+  const main = host.querySelector('main')!;
+  expect(main.textContent).toContain('No agents yet');
+  expect(main.textContent).not.toContain('Pick an agent');
+  const button = () => [...main.querySelectorAll('button')].find((b) => b.textContent === 'Start an agent');
+  act(() => { button()!.click(); });
+  expect(start).toHaveBeenCalledWith();
+  draw();
+  expect(button()).toBeUndefined();
+  expect(main.textContent).not.toContain('Pick an agent');
+});

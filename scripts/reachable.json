@@ -1,5 +1,8 @@
 {
   "about": "What the window must keep reachable (t-11613, the maintainer: an improvement must never break or lose something). scripts/e2e-reachable.mjs opens each entry and fails if it is gone or the page errors. A UI slice runs it before its push and adds what it adds; an entry leaves this list only with the maintainer's OK. A hash may use {project} for the scratch project's encoded id. The pluginLink step opens a matching terminal link in an isolated demo window and checks the receiving panel. Steps: {\"hash\": address} sets the address, {\"place\": name} clicks the icon bar, {\"click\": css} clicks the first visible match, {\"select\": css} clicks it unless it is already chosen, {\"key\": \"Alt+Shift+2\"} presses a key. \"expect\" is a css selector that must be visible after the steps (\"wait\": how many ms it may take, 6000 if not given: a node's first readings of its agents take about 20 s); \"menuHas\" lists words that rows of a menu (opened by its css) must contain.",
+  "empty": [
+    {"id": "agents.empty-start", "steps": [{"place": "Agents"}, {"click": "main [data-layout-root] .kit-empty__action button"}], "expect": "[role=dialog]"}
+  ],
   "desktop": [
     {"id": "place.home", "steps": [{"place": "Home"}], "expect": "main[data-place=\"home\"]"},
     {"id": "place.agents", "steps": [{"place": "Agents"}], "expect": "main[data-place=\"agents\"]"},

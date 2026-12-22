@@ -33,40 +33,6 @@ try {
   const { origin, errors, proj, run } = stack;
   let { page } = stack;
   page.setDefaultTimeout(8000);
-  // Something in every list: an agent in a project (a board, a change, a workspace) and a plain shell.
-  run(['agent', 'start', 'fake-adapter', '--cwd', proj]);
-  const shellId = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
-  // One open task on the project's board, so what only shows with a task to give (an agent card's Give a task) can be reached.
-  if (shellId) {
-    const client = await meshRelay(stack.bin, stack.home, shellId, 'reachable-seed');
-    const made = await client.tool('task_create', { title: 'Write the release notes' });
-    if (made.error || made.rpcError) throw new Error('seed task: ' + JSON.stringify(made));
-    client.close();
-    // One long job of the shell agent's. A connection's tools are fixed when it starts, and the node turns jobs on once its check
-    // answers, so a connection is made again until it lists job_submit.
-    let submitted;
-    for (let i = 0; i < 40 && !submitted; i++) {
-      const jobs = await meshRelay(stack.bin, stack.home, shellId, 'reachable-job');
-      if ((await jobs.tools()).some((t) => t.name === 'job_submit')) {
-        // One that has ended first (a job's Output is offered once it ended), then one that keeps running.
-        const quick = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo done'], class: 'bench', note: 'reachable seed, ended', timeout_s: 60 });
-        if (quick.error || quick.rpcError || !quick.job_id) throw new Error('seed job: ' + JSON.stringify(quick));
-        await jobs.tool('job_wait', { job_id: quick.job_id, timeout_s: 30 });
-        // A benchmark: it takes no memory cap, which a machine whose job scopes cannot hold one would end a test job for at once.
-        submitted = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo started; sleep 600'], class: 'bench', note: 'reachable seed', timeout_s: 900 });
-        if (submitted.error || submitted.rpcError) throw new Error('seed job: ' + JSON.stringify(submitted));
-      }
-      jobs.close();
-      if (!submitted) await new Promise((r) => setTimeout(r, 500));
-    }
-    if (!submitted) throw new Error('seed job: the node never offered job_submit');
-  }
-  run(['agent', 'start', 'pasting-agent', '--cwd', proj]);
-  // Keep the agents above in order (agent-1, agent-3).
-  run(['agent', 'start', 'imaging-agent', '--setting', 'effort=high', '--cwd', proj]);
-
-  // t-12780: the fake agent reports a session mode that skips asking, with no such launch option.
-  run(['agent', 'start', 'session-agent', '--cwd', proj]);
   let projectId;
   let machineId;
   const step = async (s) => {
@@ -152,6 +118,45 @@ try {
       check(ok, `${label} ${e.id}${why ? `: ${why}` : ''}`);
     }
   };
+
+  // The empty Agents page offers Start only before this machine has any agents.
+  await walk(list.empty, 'empty');
+  await closeOverlays();
+
+  // Something in every list: an agent in a project (a board, a change, a workspace) and a plain shell.
+  run(['agent', 'start', 'fake-adapter', '--cwd', proj]);
+  const shellId = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
+  // One open task on the project's board, so what only shows with a task to give (an agent card's Give a task) can be reached.
+  if (shellId) {
+    const client = await meshRelay(stack.bin, stack.home, shellId, 'reachable-seed');
+    const made = await client.tool('task_create', { title: 'Write the release notes' });
+    if (made.error || made.rpcError) throw new Error('seed task: ' + JSON.stringify(made));
+    client.close();
+    // One long job of the shell agent's. A connection's tools are fixed when it starts, and the node turns jobs on once its check
+    // answers, so a connection is made again until it lists job_submit.
+    let submitted;
+    for (let i = 0; i < 40 && !submitted; i++) {
+      const jobs = await meshRelay(stack.bin, stack.home, shellId, 'reachable-job');
+      if ((await jobs.tools()).some((t) => t.name === 'job_submit')) {
+        // One that has ended first (a job's Output is offered once it ended), then one that keeps running.
+        const quick = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo done'], class: 'bench', note: 'reachable seed, ended', timeout_s: 60 });
+        if (quick.error || quick.rpcError || !quick.job_id) throw new Error('seed job: ' + JSON.stringify(quick));
+        await jobs.tool('job_wait', { job_id: quick.job_id, timeout_s: 30 });
+        // A benchmark: it takes no memory cap, which a machine whose job scopes cannot hold one would end a test job for at once.
+        submitted = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo started; sleep 600'], class: 'bench', note: 'reachable seed', timeout_s: 900 });
+        if (submitted.error || submitted.rpcError) throw new Error('seed job: ' + JSON.stringify(submitted));
+      }
+      jobs.close();
+      if (!submitted) await new Promise((r) => setTimeout(r, 500));
+    }
+    if (!submitted) throw new Error('seed job: the node never offered job_submit');
+  }
+  run(['agent', 'start', 'pasting-agent', '--cwd', proj]);
+  // Keep the agents above in order (agent-1, agent-3).
+  run(['agent', 'start', 'imaging-agent', '--setting', 'effort=high', '--cwd', proj]);
+
+  // t-12780: the fake agent reports a session mode that skips asking, with no such launch option.
+  run(['agent', 'start', 'session-agent', '--cwd', proj]);
 
   await page.goto(`${origin}/#/`);
   await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });

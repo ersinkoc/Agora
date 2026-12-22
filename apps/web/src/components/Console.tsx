@@ -30,7 +30,7 @@ import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
 import { heldFiles } from '../net/fileview';
 import { Explorer } from './Explorer';
-import { EmptyState } from './EmptyState';
+import { Button, EmptyState } from './kit';
 import type { PairingUi } from './Pairing';
 import { HeaderLinks } from './HeaderLinks';
 import { Icon, type IconName } from './Icon';
@@ -580,7 +580,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     showPreview: previews ? () => { goPlace('agents'); showPanel('preview'); } : undefined,
   });
   // In the shell, Home is a place of its own: the panes hold agents and tools, never a second Home, and an empty window says to pick an agent.
-  const welcome = <EmptyState icon="agents" title={t('shell-agents-empty')} hint={t('shell-agents-empty-hint')} />;
+  const welcome = fleet.length
+    ? <EmptyState icon="agents" title={t('shell-agents-empty')} line={t('shell-agents-empty-hint')} />
+    : <EmptyState icon="agents" title={t('sidebar-no-agents')}
+        line={t(onStart ? 'fleet-firstrun-text' : 'fleet-watch-text')}
+        action={onStart && <Button variant="primary" onClick={() => onStart()}>{t('action-start-agent')}</Button>} />;
   // The panels: the built-ins, then the panels of the plugins this browser loaded and the person granted (ADR-0114; none in safe mode).
   const plugins = usePlugins();
   const panels = useMemo(() => withPlugins(BUILTIN_REGISTRY, plugins.plugins), [plugins]);
