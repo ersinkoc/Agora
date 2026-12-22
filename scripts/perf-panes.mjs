@@ -49,8 +49,9 @@ const mode = redraw ? 'redraw' : writers && process.env.PERF_RATE === '1' ? 'rat
 function serviceTimes(pids) {
   if (!pids.every((pid) => Number.isSafeInteger(pid) && pid > 0)) throw new Error('Expected local test processes');
   if (windows) {
-    const script = `$ids=@(${pids.join(',')});$cpu=foreach($n in $ids){(Get-Process -Id $n).TotalProcessorTime.TotalSeconds};ConvertTo-Json -Compress @([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(),$cpu)`;
+    const script = `$ids=@(${pids.join(',')});$cpu=foreach($n in $ids){(Get-Process -Id $n -ErrorAction Stop).TotalProcessorTime.TotalSeconds};ConvertTo-Json -Compress @([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(),$cpu)`;
     const [at, seconds] = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' }));
+    if (seconds.length !== pids.length || !seconds.every(Number.isFinite)) throw new Error('Missing CPU sample');
     return { at, seconds };
   }
   if (process.platform !== 'linux') return null;
@@ -73,6 +74,7 @@ function reportCpu(before, after, first, last) {
   const parts = [`Chromium ${ms(browser * 100000 / elapsed)}% over ${elapsed} ms`];
   if (before && after) {
     const span = after.at - before.at;
+    if (span <= 0 || after.seconds.some((s, i) => s < before.seconds[i])) throw new Error('Invalid CPU interval');
     const [hub, node, ...background] = after.seconds.map((seconds, i) => (seconds - before.seconds[i]) * 100000 / span);
     parts.push(`hub ${ms(hub)}%, node ${ms(node)}%, writers ${ms(background.reduce((a, b) => a + b, 0))}% over ${span} ms`);
   }
@@ -391,7 +393,7 @@ const fs = require('node:fs');
 const [mode, index, offset] = process.argv.slice(2);
 const burst = '0123456789012345678901234567890123456789012345678901234567890123\n'.repeat(1024);
 const chunk = mode === 'rate' ? burst.slice(0, 20000) : burst;
-const end = Date.now() + 120000;
+let end = Date.now() + 120000;
 let i = 0;
 function write() {
   if (Date.now() > end) process.exit(1);
@@ -408,7 +410,10 @@ console.log('READY');
 function wait() {
   if (Date.now() > end) process.exit(1);
   if (!fs.existsSync('go')) return setTimeout(wait, 50);
-  setTimeout(write, Math.max(0, Number(fs.readFileSync('go', 'utf8')) + Number(offset) - Date.now()));
+  const start = Number(fs.readFileSync('go', 'utf8'));
+  if (!start) return setTimeout(wait, 50);
+  end = start + 300000;
+  setTimeout(write, Math.max(0, start + Number(offset) - Date.now()));
 }
 wait();
 `);
