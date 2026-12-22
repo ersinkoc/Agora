@@ -7,6 +7,7 @@ import type { TeamRoleName } from '../net/team';
 import { rolePreset } from '../net/teamStart';
 import { cleanInstruction, INSTRUCTION_MAX } from '../readyAgent/presets';
 import { sameProject } from '../terminal/typingGrant';
+import { AskDialog } from './AskDialog';
 import { Icon, type IconName } from './Icon';
 
 const specialties = {
@@ -30,6 +31,8 @@ export type BriefSource = { project: string; node: string; version: string; send
 
 function SavedBriefs({ source, role, limit, change }: { source: BriefSource; role: TeamRoleName; limit: number; change: (value: string) => void }) {
   const [data, setData] = useState<agora.v1.SpecialistCatalogue.$Properties>();
+  // A saved brief over the limit, waiting for the person's answer, and the button that asked.
+  const [long, setLong] = useState<{ text: string; from: HTMLElement }>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -62,13 +65,12 @@ function SavedBriefs({ source, role, limit, change }: { source: BriefSource; rol
     <Icon name="stack" />{t(failed ? 'specialists-refresh' : 'specialists-title')}
   </button>;
   const options = data.definitions?.filter(d => roleOf(d.base) === role);
-  return options?.length ? <>{options.map(d => {
+  const use = (text: string) => change(text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, ''));
+  return options?.length ? <>{long && <AskDialog question={t('specialists-shorten', { limit })} action={t('start-go-continue')}
+    onYes={() => use(long.text)} onClose={() => setLong(undefined)} returnFocus={() => long.from} />}{options.map(d => {
     const text = d.name + '\n' + d.instructions;
     return <button type="button" className="ide-chip" key={String(d.role?.id)} title={d.instructions ?? ''}
-      onClick={() => {
-        if (text.length > limit && !window.confirm(t('specialists-shorten', { limit }))) return;
-        change(text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, ''));
-      }}><Icon name={specialistIcon(d.icon)} />{d.name}{text.length > limit && '…'}</button>;
+      onClick={e => { if (text.length > limit) setLong({ text, from: e.currentTarget }); else use(text); }}><Icon name={specialistIcon(d.icon)} />{d.name}{text.length > limit && '…'}</button>;
   })}</> : <small>{t('specialists-none')}</small>;
 }
 

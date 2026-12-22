@@ -7,6 +7,7 @@ import type { AgentTileModel } from '../model';
 import { roleOf, runBytes, runHex, TEAM_ROLES, WIRE_ROLE, type TeamV, type TeamRow } from '../net/team';
 import { uint64 } from '../net/teamActions';
 import { sameProject } from '../terminal/typingGrant';
+import { AskDialog } from './AskDialog';
 import { Icon } from './Icon';
 import type { TeamSource } from './ProjectTeam';
 import { Button } from './kit';
@@ -23,6 +24,8 @@ const field = 'rounded-m border border-line bg-surface-0 p-2 text-sm text-ink mi
 export default function Specialists({ project, node, version, rows, send }: Props) {
   const [data, setData] = useState<Catalogue>();
   const [draft, setDraft] = useState<Definition>();
+  // A change that clears assignments, waiting for the person's answer, and the button that asked.
+  const [asked, setAsked] = useState<{ action: Request; from: HTMLElement | null }>();
   const [busy, setBusy] = useState(false);
   const [unsupported, setUnsupported] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -36,6 +39,7 @@ export default function Specialists({ project, node, version, rows, send }: Prop
     setBusy(false);
     // Only an unsent new role is independent of the team version. Edits refer to a specific revision.
     setDraft(d => busy || d?.role ? undefined : d);
+    setAsked(undefined);
     return () => { genRef.current++; busyRef.current = false; };
   }, [node, project, version]);
   const sendNow = useRef(send);
@@ -93,10 +97,12 @@ export default function Specialists({ project, node, version, rows, send }: Prop
     </div>
     {failed && <div role="alert">{t('specialists-error')}</div>}
     {(failed || (!ready && data && !busy)) && <Button onClick={() => reload(n => n + 1)}>{t('specialists-refresh')}</Button>}
+    {asked && <AskDialog question={t('specialists-confirm')} action={t(asked.action.remove ? 'tool-delete' : 'layout-save')} danger={!!asked.action.remove}
+      onYes={() => void save(asked.action)} onClose={() => setAsked(undefined)} returnFocus={() => asked.from} />}
     {draft && <form className="grid gap-2" onSubmit={e => {
       e.preventDefault();
-      if (draft.role && !window.confirm(t('specialists-confirm'))) return;
-      void save(draft.role ? { edit: draft } : { create: draft });
+      if (draft.role) setAsked({ action: { edit: draft }, from: e.currentTarget.querySelector<HTMLElement>('[type=submit]') });
+      else void save({ create: draft });
     }}>
       <p className="m-0 text-xs text-muted">{t('specialists-help')}</p>
       <div className="flex flex-wrap gap-2">
@@ -130,7 +136,7 @@ export default function Specialists({ project, node, version, rows, send }: Prop
           <strong className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-surface-2 px-2 py-1"><Icon name={badge(d.icon)} /><bdi className="min-w-0 break-words">{visible(d.name ?? '')}</bdi></strong>
           <small className="me-auto text-muted">{t(`team-role-${base}`)}</small>
           <Button disabled={!ready || !!draft} onClick={() => setDraft(d)}>{t('tool-edit')}</Button>
-          <Button variant="danger-ghost" disabled={!ready || !!draft} onClick={() => { if (window.confirm(t('specialists-confirm'))) void save({ remove: d.role }); }}>{t('tool-delete')}</Button>
+          <Button variant="danger-ghost" disabled={!ready || !!draft} onClick={e => setAsked({ action: { remove: d.role }, from: e.currentTarget })}>{t('tool-delete')}</Button>
         </div>
         <p className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-words text-muted" dir="auto">{visible(d.instructions ?? '')}</p>
         {assigned.map(a => <div key={JSON.stringify([a.agent?.nodeId, a.agent?.agentId])} className="flex flex-wrap items-center gap-2">

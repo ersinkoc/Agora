@@ -1,0 +1,1 @@
+- In the macOS desktop app, changing or deleting a specialist and using a saved brief over the length limit work again: the question is now asked in the window, where before nothing happened. (t-13191)

@@ -142,3 +142,75 @@ it.each(['en', 'tr'] as const)('names the twelve badge choices and keeps one pre
     setLanguage('en');
   }
 });
+
+const button = (from: ParentNode, words: string) => [...from.querySelectorAll('button')].find((b) => b.textContent === words)!;
+const asked = () => document.querySelector<HTMLElement>('[data-ask]');
+
+it('asks in the window before a role is removed or changed, and only yes sends it (t-13191)', async () => {
+  setLanguage('en');
+  // The macOS desktop app: the browser's own question answers no without being shown.
+  const native = vi.fn(() => false);
+  vi.stubGlobal('confirm', native);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const send = vi.fn(async (_: { node: string; body: CommandBody }) => ({ specialistCatalogue: data }));
+  await act(async () => root.render(<Specialists project="p" node="n" version="3" send={send} rows={[]} />));
+  await act(async () => { button(host, 'Delete').click(); });
+  expect(asked()?.textContent).toContain('clears its assignments');
+  expect(document.activeElement?.textContent).toBe('Cancel');
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  await act(async () => { await new Promise((r) => setTimeout(r)); });
+  expect(asked()).toBeNull();
+  expect(document.activeElement).toBe(button(host, 'Delete'));
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => { button(host, 'Delete').click(); });
+  await act(async () => { button(asked()!, 'Delete').click(); });
+  expect(asked()).toBeNull();
+  expect(send.mock.calls[1]?.[0]).toMatchObject({ body: { specialistRequest: { remove: definition.role } } });
+  await act(async () => { button(host, 'Edit').click(); });
+  await act(async () => { host.querySelector('form')!.requestSubmit(); });
+  const before = send.mock.calls.length;
+  await act(async () => { button(asked()!, 'Save').click(); });
+  expect(send.mock.calls[before]?.[0]).toMatchObject({ body: { specialistRequest: { edit: { name: 'Design' } } } });
+  expect(native).not.toHaveBeenCalled();
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+it('drops the question when the team changes under it', async () => {
+  setLanguage('en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const send = vi.fn(async (_: { node: string; body: CommandBody }) => ({ specialistCatalogue: data }));
+  const show = (version: string) => act(async () => root.render(<Specialists project="p" node="n" version={version} send={send} rows={[]} />));
+  await show('3');
+  await act(async () => { button(host, 'Delete').click(); });
+  expect(asked()).not.toBeNull();
+  await show('4');
+  expect(asked()).toBeNull();
+  act(() => root.unmount());
+  host.remove();
+});
+
+it('asks in the window before a saved brief is shortened (t-13191)', async () => {
+  setLanguage('en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const change = vi.fn();
+  const long = { ...data, definitions: [{ ...definition, instructions: 'x'.repeat(9000) }] };
+  act(() => root.render(<RoleBrief role="developer" source={{ project: 'p', node: '', version: '3', send: vi.fn(async () => ({ specialistCatalogue: long })) }} value="" change={change} />));
+  await act(async () => { host.querySelector('button')!.click(); });
+  await act(async () => { host.querySelector('button')!.click(); });
+  await act(async () => { button(asked()!, 'Cancel').click(); });
+  expect(change).not.toHaveBeenCalled();
+  await act(async () => { host.querySelector('button')!.click(); });
+  await act(async () => { button(asked()!, 'Continue').click(); });
+  expect(change).toHaveBeenCalledOnce();
+  expect(change.mock.calls[0]![0].length).toBeLessThan(9000);
+  act(() => root.unmount());
+  host.remove();
+});
