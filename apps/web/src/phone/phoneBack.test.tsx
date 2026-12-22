@@ -1,33 +1,39 @@
 // @vitest-environment jsdom
 // F518532: an agent's files and its changes fill the phone's screen, so the phone's Back closes them and stays with the agent.
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
+import { useBackCloses } from '../net/backCloses';
 import { PhoneAgent } from './Phone';
+
+function Window({ children }: { children: ReactNode }) { useBackCloses(true); return <>{children}</>; }
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
-vi.mock('../components/FilesDialog', () => ({ FilesDialog: () => <div data-files /> }));
-vi.mock('../components/DiffDialog', () => ({ DiffDialog: () => <div data-diff /> }));
+// What they hold is not looked at here, only that they are dialogs that Escape closes, as they are.
+vi.mock('../components/FilesView', () => ({ FilesView: () => null }));
+vi.mock('../components/ChangesView', () => ({ ChangesView: () => null }));
 
 const agent = { id: 'n1/a', name: 'claude · teal', accent: 'var(--agent-teal)', kind: 'claude', machine: 'laptop', machineId: 'n1', workspace: 'w', project: 'p', state: 'idle', preview: '', filesChanged: 2 } as AgentTileModel;
+const settled = () => act(() => new Promise<void>((done) => setTimeout(done, 30)));
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); host.id = 'root'; document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-it.each([['data-files', () => t('console-files')], ['data-diff', () => t('changes-files', { count: 2 })]])('closes %s and stays with the agent', async (mark, name) => {
+it.each([['Files', () => t('console-files')], ['Changes', () => t('changes-files', { count: 2 })]])('closes %s and stays with the agent', async (_what, name) => {
   history.pushState(null, '', '#/agent/n1%2Fa');
-  act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} approvals={[]} machines={[]} onResolve={() => true} link="live" onOpen={() => {}} onBack={() => {}}
-    loadDiff={async () => ''} filesOf={() => ({ read: async () => new Uint8Array() }) as never} />));
+  act(() => root.render(<Window><PhoneAgent agent={agent} agents={[agent]} approvals={[]} machines={[]} onResolve={() => true} link="live" onOpen={() => {}} onBack={() => {}}
+    loadDiff={async () => ''} filesOf={() => ({ read: async () => new Uint8Array() }) as never} /></Window>));
   const button = [...host.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === name());
   act(() => button!.click());
-  expect(document.querySelector(`[${mark}]`)).not.toBeNull();
-  const popped = new Promise<void>((done) => { window.addEventListener('popstate', () => setTimeout(done, 0), { once: true }); });
+  await settled();
+  expect(document.querySelector('[role=dialog]')).not.toBeNull();
   history.back();
-  await act(() => popped);
-  expect(document.querySelector(`[${mark}]`)).toBeNull();
+  await settled();
+  await settled();
+  expect(document.querySelector('[role=dialog]')).toBeNull();
   expect(location.hash).toBe('#/agent/n1%2Fa');
 });

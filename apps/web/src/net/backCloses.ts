@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 
 /** The history entry an open sheet stands on, so the phone's Back closes the sheet and stays on the page (t-11990). */
 const SHEET_STATE = 'agoraSheet';
@@ -42,7 +42,14 @@ function follow() {
     }
     here = seqOf() ?? 0;
     hereSheet = onSheetEntry();
-    if (now === undefined || openSheets > 0 || !hereSheet) return;
+    if (openSheets > 0) {
+      // Back from the entry of what is open closes the top of it. Whatever is still open then (a dialog under it, one that asks first or
+      // is busy) stands on an entry of its own again, so the next Back does not leave the page under it either.
+      if (now !== undefined && fromSheet && !hereSheet && from > here) closeTop();
+      setTimeout(stand, 0);
+      return;
+    }
+    if (now === undefined || !hereSheet) return;
     if (from > here) {
       if (!state()[ABOVE]) mark({ [ABOVE]: true });
       history.back();
@@ -53,34 +60,55 @@ function follow() {
   window.addEventListener('hashchange', moved);
 }
 
-/** While the caller is drawn, the phone's Back closes it (`onClose`) and stays on the page: an agent card's sheet (t-11990), and what fills
- *  the whole screen over an agent, its files and its changes (F518532). */
-export function useBackCloses(onClose: () => void): void {
-  const close = useRef(onClose);
-  close.current = onClose;
-  // Back: opening pushes one entry on the same address; Back pops it and closes the sheet. Any other close takes the entry back off, so
-  // the next Back leaves the page as before. Counted, not per instance, so StrictMode's second mount neither pushes twice nor goes back.
-  useEffect(() => {
-    follow();
-    openSheets += 1;
-    if (!onSheetEntry()) {
-      const { [ABOVE]: _, ...below } = state();
-      history.pushState({ ...below, [SHEET_STATE]: true, [SEQ]: ++seq }, '');
-      here = seq;
-      hereSheet = true;
-    }
-    const back = () => { if (!onSheetEntry()) close.current(); };
-    window.addEventListener('popstate', back);
-    return () => {
-      window.removeEventListener('popstate', back);
-      openSheets -= 1;
-      setTimeout(() => { if (openSheets === 0 && onSheetEntry()) history.back(); }, 0);
-    };
-  }, []);
+/** Everything open over the page that a press elsewhere or Escape would close, the top of it last: the window's dialogs, sheets, menus and
+ *  popovers are all drawn beside the page (`#root`), each in a child of the body. What stands in the page (a request card, a notice, a
+ *  question in the message box) is part of it. */
+const OPEN = ['dialog', 'alertdialog', 'menu', 'listbox'].map((role) => `[role=${role}]:not([data-state=closed])`).join(',');
+const opened = () => [...document.body.children].flatMap((e) => (e.id === 'root' ? [] : e.matches(OPEN) ? [e] : [...e.querySelectorAll(OPEN)].slice(0, 1)));
+
+/** As Escape does, so each keeps its own rules: an open list closes before its dialog, and a dialog that is busy stays. */
+function closeTop(): void {
+  const top = opened().at(-1);
+  const focused = document.activeElement;
+  (top?.contains(focused) ? focused : top)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 }
 
-/** The same for a dialog other screens draw too, where the phone alone wants it: drawn beside it. */
-export function BackCloses({ onClose }: { onClose: () => void }) {
-  useBackCloses(onClose);
-  return null;
+/** Puts what is open on a history entry of its own, on the same address, or takes that entry off once nothing is open. */
+function stand(): void {
+  if (openSheets > 0 && !onSheetEntry()) {
+    // The page's own entry may have come without an event (replaceState, pushState), so without a number: Back onto it would look new.
+    if (seqOf() === undefined) mark({ [SEQ]: ++seq });
+    const { [ABOVE]: _, ...below } = state();
+    history.pushState({ ...below, [SHEET_STATE]: true, [SEQ]: ++seq }, '');
+    here = seq;
+    hereSheet = true;
+  } else if (openSheets === 0 && onSheetEntry()) history.back();
+}
+
+/** On a phone (`on`), Back closes what is open over the page and stays on the page (t-11990 for an agent's sheet; F518532 and F518534 for
+ *  everything else, which stayed open while the page under it changed). Drawn once, by the window. */
+export function useBackCloses(on: boolean): void {
+  useEffect(() => {
+    if (!on) return;
+    follow();
+    const look = () => {
+      const was = openSheets;
+      openSheets = opened().length;
+      if (was === 0 && openSheets > 0) stand();
+      // A moment later: one that another replaces keeps the entry, and one whose action opened a page is under that page's entry.
+      else if (was > 0 && openSheets === 0) setTimeout(stand, 0);
+    };
+    look();
+    // Only the body's own children come and go here (never what a terminal draws); one that closes with an animation says so first.
+    const watch = new MutationObserver(look);
+    watch.observe(document.body, { childList: true });
+    const closing = new MutationObserver(look);
+    closing.observe(document.body, { subtree: true, attributeFilter: ['data-state'] });
+    return () => {
+      watch.disconnect();
+      closing.disconnect();
+      openSheets = 0;
+      setTimeout(stand, 0);
+    };
+  }, [on]);
 }

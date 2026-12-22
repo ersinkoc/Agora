@@ -13,6 +13,10 @@ The page itself never moves: only lists scroll, so a finger on the top or the bo
 back. Text fields are 16 px or more on a touch screen, because iOS zooms the page in on a smaller one and leaves it there; the page's own
 pinch zoom stays on.
 
+The phone's own **Back** closes what is open over the page (a dialog, a sheet, a menu, an agent's Files or Changes) and stays on the page,
+the top one first, by the rules Escape has there: a dialog that is busy stays. Only with nothing open does it leave the page
+(`net/backCloses.ts`, t-11990, t-13424).
+
 ## The flow
 
 1. **The list screens** (t-4269, UI round 3, the frame in `docs/ux/mockups/2026-12-shell/notes-199.md`):
@@ -45,7 +49,7 @@ pinch zoom stays on.
    When the agent offers an answer it remembers (ADR-0101), **Allow always** sits between them, with the note and the agent's own words;
    a request that offers only that shows it in Allow's place. The arrow at the end of the title, or an agent row, opens the agent. An
    agent that waits with no request open is its row on the needs tint.
-2. **An agent** (`#/agent/<id>`; the phone's own Back closes its Files or Changes first, `net/backCloses.ts`): **Back** (to the list),
+2. **An agent** (`#/agent/<id>`): **Back** (to the list),
    its name, state, machine and cost in the top bar (a chat agent's too: the
    phone draws no chat bar above a conversation, t-11614 M6; a context at 80% or more is said after the state, "85% context", in the
    risk tone; the usage button, whose dialog starts with the conversation's context, tokens and running time; the ⋯ menu, which holds

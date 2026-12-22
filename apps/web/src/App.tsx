@@ -60,6 +60,7 @@ import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import { StartAgent, readyName, type KindChoice } from './components/StartAgent';
 import { ApprovalTrustProvider, MemberStartTrust, type TrustHintProps } from './components/TrustHint';
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
+import { useBackCloses } from './net/backCloses';
 import { answerLost } from './net/requestKey';
 import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectBoard, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type MachineModel, type View } from './net/view';
@@ -275,6 +276,7 @@ export function App() {
   // t-5406: a phone does not measure how far behind it is (its link and battery are worth more than the mark).
   const phoneNow = useRef(phone);
   useEffect(() => { phoneNow.current = phone; }, [phone]);
+  useBackCloses(phone);
   // Under the shell a request has one home (ADR-0024 Amendment A): Home's card, the Needs you place and its count; no card over the window.
   const demoAgentUpdatesHere = useDemoAgentUpdates();
   // The shell is drawn only by the window (Console) on a larger screen: pages without it (This device, My machines, …) keep every surface.

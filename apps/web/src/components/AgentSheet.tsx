@@ -2,7 +2,6 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useRef, type PointerEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { useBackCloses } from '../net/backCloses';
 import { visible } from '../net/hidden';
 
 /** How far down a drag from the grab or the head has to go to close the sheet; a shorter one springs back. */
@@ -10,11 +9,10 @@ export const SHEET_SWIPE_CLOSE = 64;
 
 /** The phone's More for an agent card: the card's back (its actions) in a bottom sheet over the list (docs/ux/agent-cards.md section 3).
  *  The list's rows are short on a phone and take no turning card, so the same actions open as a sheet. A tap outside, Escape, a swipe down
- *  from its grab or head, or the phone's Back closes it, and focus returns to the row's More button (the caller). */
+ *  from its grab or head, or the phone's Back (net/backCloses.ts) closes it, and focus returns to the row's More button (the caller). */
 export function AgentSheet({ agent, onClose, children }: { agent: AgentTileModel; onClose: () => void; children: ReactNode }) {
   const close = useRef(onClose);
   close.current = onClose;
-  useBackCloses(onClose);
   // A swipe down from the grab or the head: the sheet follows the finger and closes past SHEET_SWIPE_CLOSE, else springs back.
   const drag = useRef<{ id: number; y: number; dy: number } | null>(null);
   const sheet = useRef<HTMLDivElement>(null);

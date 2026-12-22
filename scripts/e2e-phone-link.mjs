@@ -1,4 +1,4 @@
-// F518530 (t-13424): a phone whose link breaks while a message is on its way. The phone's page reaches the hub through this script's own
+// t-13424: what a phone does to a person's words and place. F518530: its link breaks while a message is on its way. The phone's page reaches the hub through this script's own
 // relay, which can keep back what the hub says (a train's tunnel) and then cut the connection. The message arrived, the word that it did
 // not: the phone says it may have arrived, and the same message sent again reaches the agent once, not twice. A desktop window on the
 // same hub, whose link never broke, is asked how often the agent got it. Only agora-fake-agent. See browser-harness.mjs for prerequisites;
@@ -147,6 +147,16 @@ try {
   await phone.goBack();
   await phone.waitForSelector('[role=dialog]', { state: 'detached', timeout: 5000 }).catch(() => {});
   check((await phone.locator('[role=dialog]').count()) === 0 && (await phone.evaluate(() => window.location.hash)) === chat, "the phone's Back closes Files and stays with the agent");
+  // F518534: so it is for whatever is open over a page.
+  await phone.evaluate(() => { window.location.hash = '#/agents'; });
+  for (const [name, role] of [['Start an agent', 'dialog'], ['Search', 'dialog']]) {
+    await phone.locator('.phone').getByRole('button', { name, exact: true }).first().tap();
+    await phone.waitForSelector(`[role=${role}]`);
+    await wait(300);
+    await phone.goBack();
+    await phone.waitForSelector(`[role=${role}]`, { state: 'detached', timeout: 5000 }).catch(() => {});
+    check((await phone.locator(`[role=${role}]`).count()) === 0 && (await phone.evaluate(() => window.location.hash)) === '#/agents', `the phone's Back closes "${name}" and stays with the agents`);
+  }
   check(errors.length === 0, `no page errors (${errors.join(' | ')})`);
 } catch (e) {
   console.error('FAIL', e);

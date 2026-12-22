@@ -71,7 +71,6 @@ import { changedFolders } from '../net/paneTools';
 import { PhoneUsage, usePlanFact } from '../shell/places/usage';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { BoardModel, MessageModel } from '../net/view';
-import { BackCloses } from '../net/backCloses';
 import { heldFiles } from '../net/fileview';
 import { askLine, decidableInline, emptyKind } from '../net/fleet';
 import { detailText } from '../net/tool';
@@ -827,8 +826,6 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
             )}
           </TerminalSurface>
           </div>}
-        {/* Both fill the screen, so the phone's Back closes them, not the agent under them (F518532). */}
-        {((shown === 'changes' && loadDiff) || (shown === 'files' && files)) && <BackCloses onClose={() => setShown(undefined)} />}
         {shown === 'changes' && loadDiff && <DiffDialog agent={agent} load={loadDiff} read={files?.read} onClose={() => setShown(undefined)} />}
         {shown === 'files' && files && <FilesDialog agent={agent} files={files} load={loadDiff} held={heldFiles(boards ?? [], agent)} onClose={() => setShown(undefined)} />}
       </>}

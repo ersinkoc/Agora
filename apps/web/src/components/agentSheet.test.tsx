@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // t-11990: the phone's agent sheet closes on the phone's Back and on a swipe down from its grab or head, and leaves no history entry
 // behind when it closes another way.
-import { act, StrictMode } from 'react';
+import { act, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
+import { useBackCloses } from '../net/backCloses';
 import { AgentSheet, SHEET_SWIPE_CLOSE } from './AgentSheet';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -19,6 +20,7 @@ let host: HTMLElement;
 beforeEach(() => {
   setLanguage('en');
   host = document.createElement('div');
+  host.id = 'root';
   document.body.append(host);
   root = createRoot(host);
 });
@@ -28,11 +30,13 @@ afterEach(async () => {
   await settled();
 });
 
+// The window draws the hook once, whatever is open (App.tsx).
+function Window({ children }: { children?: ReactNode }) { useBackCloses(true); return <>{children}</>; }
 const open = (onClose: () => void, strict = false) => act(() => root.render(strict
   ? <AgentSheetStrict onClose={onClose} />
-  : <AgentSheet agent={agent} onClose={onClose}><div className="ide-card-back-head" data-sheet-drag><button type="button">x</button></div></AgentSheet>));
+  : <Window><AgentSheet agent={agent} onClose={onClose}><div className="ide-card-back-head" data-sheet-drag><button type="button">x</button></div></AgentSheet></Window>));
 function AgentSheetStrict({ onClose }: { onClose: () => void }) {
-  return <StrictMode><AgentSheet agent={agent} onClose={onClose}><p>back</p></AgentSheet></StrictMode>;
+  return <StrictMode><Window><AgentSheet agent={agent} onClose={onClose}><p>back</p></AgentSheet></Window></StrictMode>;
 }
 const sheet = () => document.querySelector('[data-agent-sheet]') as HTMLElement;
 const pointer = (el: Element, type: string, clientY: number) =>
@@ -46,9 +50,10 @@ const drag = (from: Element, dy: number) => {
 
 describe("the phone's agent sheet", () => {
   it('stands on a history entry of its own, and Back closes it without leaving the page', async () => {
-    const onClose = vi.fn();
+    const onClose = vi.fn(() => act(() => root.render(<Window />)));
     const before = location.href;
     open(onClose);
+    await settled();
     expect(onEntry()).toBe(true);
     expect(location.href).toBe(before);
     const back = popped();
@@ -60,9 +65,10 @@ describe("the phone's agent sheet", () => {
 
   it('takes its entry back off when it closes another way, so the next Back leaves the page as before', async () => {
     open(vi.fn());
+    await settled();
     expect(onEntry()).toBe(true);
     const back = popped();
-    act(() => root.render(<></>));
+    act(() => root.render(<Window />));
     await act(() => back);
     expect(onEntry()).toBe(false);
   });
@@ -71,7 +77,9 @@ describe("the phone's agent sheet", () => {
     const push = vi.spyOn(history, 'pushState');
     const back = vi.spyOn(history, 'back');
     open(vi.fn(), true);
+    await settled();
     open(vi.fn(), true);
+    await settled();
     await settled();
     expect(push).toHaveBeenCalledTimes(1);
     expect(back).not.toHaveBeenCalled();
@@ -84,8 +92,9 @@ describe("the phone's agent sheet", () => {
   it('lets Forward reach a page an action of the sheet opened, after Back from it stepped over the closed sheet', async () => {
     location.hash = '#/fwd-list';
     await settled();
-    const close = () => act(() => root.render(<></>));
+    const close = () => act(() => root.render(<Window />));
     open(() => {});
+    await settled();
     location.hash = '#/fwd-page';
     await settled();
     close();
@@ -112,9 +121,10 @@ describe("the phone's agent sheet", () => {
     location.hash = '#/jump-list';
     await settled();
     open(() => {});
+    await settled();
     location.hash = '#/jump-page';
     await settled();
-    act(() => root.render(<></>));
+    act(() => root.render(<Window />));
     await settled();
     history.go(-2);
     await settled();
@@ -130,7 +140,8 @@ describe("the phone's agent sheet", () => {
     location.hash = '#/own-list';
     await settled();
     open(() => {});
-    act(() => root.render(<></>));
+    await settled();
+    act(() => root.render(<Window />));
     await settled();
     expect(onEntry()).toBe(false);
     history.forward();
@@ -140,9 +151,10 @@ describe("the phone's agent sheet", () => {
     expect(onEntry()).toBe(false);
   });
 
-  it('closes on a swipe down from the grab or the head, and a short drag springs back', () => {
+  it('closes on a swipe down from the grab or the head, and a short drag springs back', async () => {
     const onClose = vi.fn();
     open(onClose);
+    await settled();
     const grab = sheet().querySelector('.menu-sheet__grab') as Element;
     drag(grab, SHEET_SWIPE_CLOSE - 20);
     expect(onClose).not.toHaveBeenCalled();
@@ -153,8 +165,9 @@ describe("the phone's agent sheet", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
-  it('follows the finger while it drags, and only downward', () => {
+  it('follows the finger while it drags, and only downward', async () => {
     open(vi.fn());
+    await settled();
     const grab = sheet().querySelector('.menu-sheet__grab') as Element;
     pointer(grab, 'pointerdown', 100);
     pointer(grab, 'pointermove', 130);
@@ -164,7 +177,7 @@ describe("the phone's agent sheet", () => {
     pointer(grab, 'pointercancel', 60);
   });
 
-  it('does not drag from the rest of the sheet, where the list scrolls', () => {
+  it('does not drag from the rest of the sheet, where the list scrolls', async () => {
     const onClose = vi.fn();
     act(() => root.render(<AgentSheet agent={agent} onClose={onClose}><ul><li data-row>row</li></ul></AgentSheet>));
     drag(sheet().querySelector('[data-row]') as Element, SHEET_SWIPE_CLOSE + 40);
