@@ -11,7 +11,9 @@ while you edit them, send messages and hand work over. The server is bound to yo
 
 Checked against Agora 0.3.54. The full reference for the release you run is `agora manual mesh` and `agora manual board`.
 
-A tool that is missing from your tool list is not offered here (the machine's policy or the hub decides). Do not assume it exists.
+The tools are named here as Agora names them. Your client may list them under a longer name, such as `mcp__agora-mesh__inbox`, or
+only when you search for them: search your tools for `agora-mesh` before you take one for missing. A tool that is missing then is
+not offered here (the machine's policy or the hub decides). Do not assume it exists.
 
 ## Know where you are
 

@@ -21,7 +21,8 @@ use crate::broker::{
 pub const SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "You are one of several coding agents run by a control plane that shows them all in one panel, on \
-this machine and on others. These tools let you work with the others. Call `workspace_status` when you start and again \
+this machine and on others. These tools let you work with the others. Your client may list them under a longer name, such as \
+`mcp__agora-mesh__inbox`; if you do not see one, search your tools for agora-mesh. Call `workspace_status` when you start and again \
 before you edit files others may touch: it says how many agents work in your workspace and project, on which machines, what \
 each is doing, which tasks are open and which paths are held. Use `agents_list` to see who is running, on which \
 machine, in which worktree and in what state. Your inbox also gets a `presence` notice when an agent joins or leaves your \
