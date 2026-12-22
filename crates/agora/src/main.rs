@@ -2970,6 +2970,40 @@ mod usage_page_tests {
     }
 
     #[test]
+    fn both_locales_list_grant_actions_and_the_options_of_the_right_command() {
+        let parser = source("fn parse(args: &[String])", "\n}\n");
+        for catalog in [Catalog::english(), Catalog::turkish()] {
+            let say = super::Say(catalog);
+            let help = |words: &[&str]| {
+                say.usage_text(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>())
+            };
+            let grant = help(&["team", "grant"]);
+            let bad = say.text(
+                agora_i18n::key!("cli-team-grant-bad-actions"),
+                &[("actions", "invalid".into())],
+            );
+            for action in agora_protocol::team_grant::ACTIONS {
+                assert!(has_word(&grant, action), "{action}: {grant}");
+                assert!(has_word(&bad, action), "{action}: {bad}");
+            }
+            let doctor = help(&["doctor"]);
+            let list = help(&["agent", "list"]);
+            for field in ["data", "manifests", "socket", "hub_dir", "release_url"] {
+                let assignment = format!("=> o.{field} =");
+                let arm = parser
+                    .lines()
+                    .find(|line| line.contains(&assignment))
+                    .unwrap();
+                let flag = &quoted(arm)[0];
+                assert!(has_word(&doctor, flag), "{flag}: {doctor}");
+                if matches!(field, "data" | "socket") {
+                    assert!(has_word(&list, flag), "{flag}: {list}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_command_and_flag_the_parser_knows_is_on_the_usage_page() {
         let usage = usage_lines();
         let mut missing = Vec::new();

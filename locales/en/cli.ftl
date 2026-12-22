@@ -18,7 +18,7 @@ cli-usage =
       agora agent wait AGENT_ID [--until working|blocked|idle|done|exited[,...]] [--timeout SECS] [--socket PATH]
       agora events [--agent AGENT_ID] [--json] [--socket PATH]
       agora agent resume AGENT_ID [--again] [--socket PATH]
-      agora agent list [--socket PATH]
+      agora agent list [--socket PATH] [--data DIR]
       agora agent standby AGENT_ID on|off | show [--data DIR]
       agora agent kinds [--socket PATH]
       agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR]
@@ -69,7 +69,7 @@ cli-usage =
       agora hub releases add VERSION [--channel stable|preview] [--release-url URL] [--release-key FILE] | list | remove VERSION [--hub-dir DIR]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
-      agora team grant PROJECT_ID [--hours N] [--actions create,give,take_back_stale] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]
+      agora team grant PROJECT_ID [--hours N] [--actions ACTION,...] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]   (Defaults to create,give. You can also choose take_back_stale and move_on_quota. With move_on_quota the leader can hand a task to another project agent at a checkpoint when a plan runs out.)
       agora team reset-kept PROJECT_ID [--data DIR]
       agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
       agora quota show [--project PROJECT_ID] [--hub-dir DIR]
@@ -98,7 +98,7 @@ cli-usage =
       agora agent source add FILE
       agora node github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]
       agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
-      agora doctor [--data DIR] [--manifests DIR] [--socket PATH]
+      agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]
       agora manual [TOPIC] [--json]
 cli-node-listening = The local service is running. Control socket: { $socket }
 cli-node-link-custom-data = The local service reads the connection settings for your Agora from { $dir }.
@@ -1872,7 +1872,7 @@ cli-team-grant-done = { $agent } may give tasks in { $project } for { $hours } h
 cli-team-grant-ended = The leader of { $project } may no longer give tasks (team version { $version }).
 cli-team-grant-no-leader = { $project } has no leader running now, so there is nobody to give this to. Choose one with `agora team lead PROJECT_ID MACHINE/AGENT_ID`, and give it again after a leader restarts.
 cli-team-grant-bad-hours = The leader's permission lasts 1 to 24 hours.
-cli-team-grant-bad-actions = { $actions } is not a list of what a leader may do. Use create, give and take_back_stale, separated by commas.
+cli-team-grant-bad-actions = { $actions } is not a valid list of leader actions. Choose from create, give, move_on_quota and take_back_stale, separated by commas.
 cli-team-grant-no-key = This machine has no terminal key (tui-device.p8). Sign in once with `agora tui` from this machine as the owner, then try again.
 # t-2128 S7b (c1): `agora team reset-kept`, the owner drops what this machine kept of a shared team from the hub.
 cli-team-reset-kept-usage = Usage: agora team reset-kept PROJECT_ID [--data DIR]

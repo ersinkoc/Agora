@@ -18,7 +18,7 @@ cli-usage =
       agora agent wait AJAN_KİMLİĞİ [--until working|blocked|idle|done|exited[,...]] [--timeout SANİYE] [--socket YOL]
       agora events [--agent AJAN_KİMLİĞİ] [--json] [--socket YOL]
       agora agent resume AJAN_KİMLİĞİ [--again] [--socket YOL]
-      agora agent list [--socket YOL]
+      agora agent list [--socket YOL] [--data DİZİN]
       agora agent standby AJAN_KİMLİĞİ on|off | show [--data KLASÖR]
       agora agent kinds [--socket YOL]
       agora agent explain TÜR --file EKRAN [--size SÜTUNxSATIR] [--manifests KLASÖR]
@@ -69,7 +69,7 @@ cli-usage =
       agora hub releases add SÜRÜM [--channel stable|preview] [--release-url URL] [--release-key DOSYA] | list | remove SÜRÜM [--hub-dir DİZİN]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
       agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
-      agora team grant PROJECT_ID [--hours N] [--actions create,give,take_back_stale] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]
+      agora team grant PROJECT_ID [--hours N] [--actions EYLEM,...] [--include-skip-permissions] | grant PROJECT_ID end [--hub-dir DIR]   (Varsayılan eylemler create,give. Ayrıca take_back_stale ve move_on_quota seçilebilir. move_on_quota ile lider, kota dolduğunda görevi ara kayıttan projenin başka bir ajanına devredebilir.)
       agora team reset-kept PROJECT_ID [--data DIR]
       agora quota project PROJECT_ID [--share on|off [--route ROUTE]... [--no-routes]] | group set MACHINE KIND GROUP [--account ID] | group clear MACHINE KIND [--account ID] [--hub-dir DIR]
       agora quota show [--project PROJECT_ID] [--hub-dir DIR]
@@ -98,7 +98,7 @@ cli-usage =
       agora agent source add DOSYA
       agora node github forget EYLEM | connect | disconnect | post-commit [--project AD|YOL]
       agora plugin new KİMLİK [KLASÖR] | check KLASÖR|DOSYA | pack KLASÖR [--out DOSYA] [--write-hashes] [--watch]
-      agora doctor [--data DİZİN] [--manifests DİZİN] [--socket YOL]
+      agora doctor [--data DİZİN] [--manifests DİZİN] [--socket YOL] [--hub-dir DİZİN] [--release-url URL]
       agora manual [KONU] [--json]
 cli-node-listening = Yerel hizmet çalışıyor. Denetim soketi: { $socket }
 cli-node-link-custom-data = Yerel hizmet Agora'nızın bağlantı ayarlarını { $dir } konumundan okuyor.
@@ -1825,7 +1825,7 @@ cli-team-grant-done = { $agent }, { $project } projesinde { $hours } saat boyunc
 cli-team-grant-ended = { $project } projesinin lideri artık görev veremez (ekip sürümü { $version }).
 cli-team-grant-no-leader = { $project } projesinde şu an çalışan bir lider yok, bu yüzden bu izin verilecek kimse yok. `agora team lead PROJECT_ID MACHINE/AGENT_ID` ile bir lider seçin ve lider yeniden başladıktan sonra izni yeniden verin.
 cli-team-grant-bad-hours = Liderin izni 1 ile 24 saat arası sürer.
-cli-team-grant-bad-actions = { $actions } bir liderin yapabilecekleri listesi değil. create, give ve take_back_stale kullanın, virgülle ayırarak.
+cli-team-grant-bad-actions = { $actions } geçerli bir eylem listesi değil. create, give, move_on_quota ve take_back_stale arasından seçim yapıp eylemleri virgülle ayırın.
 cli-team-grant-no-key = Bu makinenin terminal anahtarı yok (tui-device.p8). Bu makineden sahip olarak bir kez `agora tui` ile oturum açın, sonra yeniden deneyin.
 # t-2128 S7b (c1): `agora team reset-kept`, sahibin bu makinenin Agora'dan tuttuğu ekibi bırakması.
 cli-team-reset-kept-usage = Kullanım: agora team reset-kept PROJE_KİMLİĞİ [--data KLASÖR]
