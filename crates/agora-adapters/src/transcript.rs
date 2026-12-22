@@ -75,8 +75,8 @@ pub enum Said {
     /// What the agent or its tools said, as an adapter reports it. A [`ChatItem::Tool`] with only a status and output is the result
     /// of an earlier call, changed in place by its `call_id`.
     Agent(ChatItem),
-    /// A change to Claude Code's task list (t-12009). Never shown as it is: a read folds its pieces in file order with [`Tasks`],
-    /// which makes each change that alters the list the agent's plan and drops the rest.
+    /// A change to Claude Code's task list (t-12009) or WrongStack's todo list (t-12403). Never shown as it is: a read folds its pieces
+    /// in file order with [`Tasks`], which makes each change that alters the list the agent's plan and drops the rest.
     Tasks(TaskChange),
 }
 
@@ -97,6 +97,9 @@ pub enum TaskChange {
         tasks: Vec<TaskInfo>,
         whole: bool,
     },
+    /// A WrongStack `todo` call (t-12403): the rows it names, in its order. The rows it leaves out are kept while they are not
+    /// completed, so one call does not state the whole list ([`Tasks`]).
+    Todos(Vec<TaskInfo>),
 }
 
 /// A task as a result names it.
@@ -330,6 +333,10 @@ struct Task {
 /// from its shape. A `TaskUpdate` changes a known task, removes it (`deleted`), or makes an unknown one only when it names its
 /// subject. A task made before the read began therefore shows only once something names it. At most [`MAX_TASKS`] tasks (a new one
 /// takes the place of the oldest completed one, or is left out when none is) and [`MAX_TASK_CALLS`] calls; work per piece is bounded.
+///
+/// WrongStack's todo list (t-12403) is folded the same way: a `todo` call puts the rows it names first, in its order, and keeps the
+/// others that are not completed after them; only the first row in progress stays so. A row no call of this read named is not known, so
+/// it is not shown.
 #[derive(Debug, Default, Clone)]
 pub struct Tasks {
     calls: std::collections::VecDeque<(String, TaskTool)>,
@@ -422,6 +429,40 @@ impl Tasks {
     /// Applies one change; whether the list changed.
     fn apply(&mut self, change: TaskChange) -> bool {
         match change {
+            TaskChange::Todos(rows) => {
+                let mut list: Vec<Task> = rows
+                    .into_iter()
+                    .filter_map(|row| {
+                        let known = || self.list.iter().find(|t| t.id == row.id);
+                        Some(Task {
+                            subject: row.subject.or_else(|| known().map(|t| t.subject.clone()))?,
+                            status: row.status.unwrap_or_else(|| "pending".into()),
+                            id: row.id,
+                        })
+                    })
+                    .collect();
+                // An id named twice stays two rows, as WrongStack keeps them.
+                let named = list.len();
+                for kept in &self.list {
+                    if list.len() < MAX_TASKS
+                        && kept.status != "completed"
+                        && !list[..named].iter().any(|t| t.id == kept.id)
+                    {
+                        list.push(kept.clone());
+                    }
+                }
+                // WrongStack lets one row be in progress: the first.
+                for t in list
+                    .iter_mut()
+                    .filter(|t| t.status == "in_progress")
+                    .skip(1)
+                {
+                    t.status = "pending".into();
+                }
+                let changed = list != self.list;
+                self.list = list;
+                changed
+            }
             TaskChange::Update {
                 id,
                 status,
@@ -654,7 +695,8 @@ fn agent_blocks(content: &Value, kind: fn(&str) -> &'static str) -> Vec<(u64, Sa
 /// - the person's role: tool results (`tool_result` parts, each the end of its call), when the message has any; WrongStack's own
 ///   notes beside them (text parts) give nothing. Otherwise the person's message ([`person_message`]; the manifest's
 ///   `person_origin` leaves out the notes WrongStack writes in the person's role, `origin = "runtime"`);
-/// - the agent's role: `text`, `thinking` and `tool_use` blocks, its tools named in lower case ([`wrongstack_tool_kind`]).
+/// - the agent's role: `text`, `thinking` and `tool_use` blocks, its tools named in lower case ([`wrongstack_tool_kind`]). A `todo`
+///   call is a step like any call and also gives a change to the todo list ([`todo_rows`]), after the line's own parts.
 ///
 /// Every other record gives nothing: the tool and model events (WrongStack's own copies), and the rewrites of earlier messages
 /// (`message_updated`, `messages_replaced`), which add WrongStack's notes or compact the history.
@@ -675,7 +717,42 @@ fn wrongstack(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
     if role != spec.agent {
         return Vec::new();
     }
-    agent_blocks(content, wrongstack_tool_kind)
+    let mut said = agent_blocks(content, wrongstack_tool_kind);
+    let count = parts(content).count() as u64;
+    said.extend(
+        parts(content)
+            .filter(|(_, p)| {
+                p.get("type").and_then(Value::as_str) == Some("tool_use")
+                    && p.get("name").and_then(Value::as_str) == Some("todo")
+            })
+            .filter_map(|(i, p)| Some((count + i, todo_rows(p.get("input")?)?))),
+    );
+    said
+}
+
+/// The rows a WrongStack `todo` call names (`input.todos: [{id, content, status: pending | in_progress | completed}]`, the keys and
+/// the rule from WrongStack 1.8.19's source, `packages/tools/src/todo.ts`), at most [`MAX_TASKS`]. WrongStack refuses the whole call
+/// when a row has no id, a content that is not text or a status it does not know, so such a call changes nothing here either. It
+/// leaves out a row with an empty content. A content too long to show leaves the row its earlier one.
+fn todo_rows(input: &Value) -> Option<Said> {
+    let mut rows = Vec::new();
+    for row in input.get("todos")?.as_array()? {
+        let id = task_id(row, "id")?;
+        let content = row.get("content")?.as_str()?;
+        let status = row
+            .get("status")
+            .and_then(Value::as_str)
+            .filter(|s| matches!(*s, "pending" | "in_progress" | "completed"))?;
+        if content.trim().is_empty() || rows.len() == MAX_TASKS {
+            continue;
+        }
+        rows.push(TaskInfo {
+            id,
+            subject: (content.len() <= MAX_SUBJECT).then(|| content.to_string()),
+            status: Some(status.to_string()),
+        });
+    }
+    Some(Said::Tasks(TaskChange::Todos(rows)))
 }
 
 /// The ACP `ToolKind` word of a WrongStack tool, by its name; a tool not listed (a skill, the board, memory) is `other`.
@@ -1502,6 +1579,170 @@ mod tests {
             plans(&fold_lines(&mut tasks, &lines)),
             [list(&[("No status", "pending")])]
         );
+    }
+
+    /// A WrongStack line with one `todo` call (synthetic; keys from WrongStack 1.8.19's source).
+    fn wrongstack_todo(call: &str, todos: &str) -> String {
+        format!(
+            r#"{{"type":"message_appended","seq":1,"message":{{"role":"assistant","content":[{{"type":"tool_use","id":"{call}","name":"todo","input":{{"todos":{todos}}}}}]}}}}"#
+        )
+    }
+
+    fn wrongstack_pieces(lines: &[String]) -> Vec<Piece> {
+        let spec = Manifest::parse(include_str!("../../../manifests/agents/wrongstack.toml"))
+            .expect("wrongstack manifest")
+            .reply
+            .expect("wrongstack [reply]");
+        lines
+            .iter()
+            .enumerate()
+            .flat_map(|(n, l)| {
+                read_line(
+                    Format::WrongstackJsonlV1,
+                    l,
+                    position(1, n as u64 * 100).unwrap(),
+                    &spec,
+                )
+            })
+            .collect()
+    }
+
+    /// t-12403: a WrongStack `todo` call names some rows; the ones it leaves out stay while they are not completed. Each call that
+    /// alters the list is the whole list as a plan, beside the call's own step.
+    #[test]
+    fn a_wrongstack_todo_list_is_folded_into_plans() {
+        let lines = [
+            wrongstack_todo(
+                "t1",
+                r#"[{"id":"a","content":"Read it","status":"in_progress","activeForm":"Reading"},{"id":"b","content":"Fix it","status":"pending"},{"id":"c","content":"Ship it","status":"pending"}]"#,
+            ),
+            // The same again changes nothing.
+            wrongstack_todo(
+                "t2",
+                r#"[{"id":"a","content":"Read it","status":"in_progress"},{"id":"b","content":"Fix it","status":"pending"},{"id":"c","content":"Ship it","status":"pending"}]"#,
+            ),
+            // Two rows named, in a new order, one with new words: the third is kept.
+            wrongstack_todo(
+                "t3",
+                r#"[{"id":"b","content":"Fix the parser","status":"in_progress"},{"id":"a","content":"Read it","status":"completed"}]"#,
+            ),
+            // The completed row left out is gone; the open ones are kept.
+            wrongstack_todo(
+                "t4",
+                r#"[{"id":"c","content":"Ship it","status":"completed"}]"#,
+            ),
+            wrongstack_todo(
+                "t5",
+                r#"[{"id":"b","content":"Fix the parser","status":"completed"}]"#,
+            ),
+            // Every row was completed, so a new list starts alone.
+            wrongstack_todo("t6", r#"[{"id":"d","content":"Next","status":"pending"}]"#),
+        ];
+        let pieces = wrongstack_pieces(&lines);
+        assert_eq!(pieces.len(), 12, "a step and a change each: {pieces:?}");
+        assert_eq!(pieces[1].id, pieces[0].id + 1, "after the line's one part");
+        let got = Tasks::default().fold(pieces.clone(), 0, usize::MAX);
+        assert!(got.iter().all(|p| !matches!(p.said, Said::Tasks(_))));
+        let all = [
+            list(&[
+                ("Read it", "in_progress"),
+                ("Fix it", "pending"),
+                ("Ship it", "pending"),
+            ]),
+            list(&[
+                ("Fix the parser", "in_progress"),
+                ("Read it", "completed"),
+                ("Ship it", "pending"),
+            ]),
+            list(&[("Ship it", "completed"), ("Fix the parser", "in_progress")]),
+            list(&[("Fix the parser", "completed")]),
+            list(&[("Next", "pending")]),
+        ];
+        assert_eq!(plans(&got), all);
+        // A first look builds only the newest.
+        assert_eq!(plans(&Tasks::default().fold(pieces, 0, 2)), all[3..]);
+    }
+
+    /// t-12403: the rest of WrongStack's rule: one row in progress (the first), an empty content leaves its row out, an id named twice
+    /// is two rows, and a call that names no row keeps the open ones.
+    #[test]
+    fn a_wrongstack_todo_call_is_merged_as_wrongstack_merges_it() {
+        let lines = [
+            wrongstack_todo(
+                "t1",
+                r#"[{"id":"a","content":"Read it","status":"completed"},{"id":"b","content":"Fix it","status":"in_progress"},{"id":"c","content":"","status":"pending"}]"#,
+            ),
+            // The kept row was in progress; the one named now is first.
+            wrongstack_todo(
+                "t2",
+                r#"[{"id":"d","content":"Look again","status":"in_progress"},{"id":"d","content":"And again","status":"in_progress"},{"id":"a","content":"Read it","status":"completed"}]"#,
+            ),
+            wrongstack_todo("t3", "[]"),
+        ];
+        let got = plans(&Tasks::default().fold(wrongstack_pieces(&lines), 0, usize::MAX));
+        assert_eq!(
+            got,
+            [
+                list(&[("Read it", "completed"), ("Fix it", "in_progress")]),
+                list(&[
+                    ("Look again", "in_progress"),
+                    ("And again", "pending"),
+                    ("Read it", "completed"),
+                    ("Fix it", "pending"),
+                ]),
+                list(&[
+                    ("Look again", "in_progress"),
+                    ("And again", "pending"),
+                    ("Fix it", "pending"),
+                ]),
+            ]
+        );
+    }
+
+    /// t-12403: a call WrongStack would refuse, or one that is not a list, is its step alone; what is held stays bounded.
+    #[test]
+    fn a_wrongstack_todo_call_that_is_not_a_list_changes_nothing() {
+        for todos in [
+            r#""Read it""#,
+            r#"[{"content":"No id","status":"pending"}]"#,
+            r#"[{"id":"a","status":"pending"}]"#,
+            r#"[{"id":"a","content":7,"status":"pending"}]"#,
+            r#"[{"id":"a","content":"Read it"}]"#,
+            r#"[{"id":"a","content":"Read it","status":"blocked"}]"#,
+            r#"[{"id":"a","content":"Read it","status":"pending"},{"id":"b"}]"#,
+        ] {
+            let got = wrongstack_pieces(&[wrongstack_todo("t", todos)]);
+            assert_eq!(got.len(), 1, "{todos}: {got:?}");
+            assert!(matches!(got[0].said, Said::Agent(ChatItem::Tool(_))));
+        }
+        let rows = |from: usize| {
+            let rows: Vec<String> = (from..from + 100)
+                .map(|i| format!(r#"{{"id":"{i}","content":"step {i}","status":"pending"}}"#))
+                .collect();
+            format!("[{}]", rows.join(","))
+        };
+        let lines = [
+            wrongstack_todo("t1", &rows(0)),
+            wrongstack_todo("t2", &rows(500)),
+        ];
+        let got = plans(&Tasks::default().fold(wrongstack_pieces(&lines), 0, usize::MAX));
+        assert_eq!(got.iter().map(Vec::len).collect::<Vec<_>>(), [64, 64]);
+        // A content too long to show: the row keeps its earlier words, or is left out when it has none.
+        let long = "x".repeat(MAX_SUBJECT + 1);
+        let lines = [
+            wrongstack_todo(
+                "t1",
+                r#"[{"id":"a","content":"Read it","status":"pending"}]"#,
+            ),
+            wrongstack_todo(
+                "t2",
+                &format!(
+                    r#"[{{"id":"a","content":"{long}","status":"completed"}},{{"id":"b","content":"{long}","status":"pending"}}]"#
+                ),
+            ),
+        ];
+        let got = plans(&Tasks::default().fold(wrongstack_pieces(&lines), 0, usize::MAX));
+        assert_eq!(got[1], list(&[("Read it", "completed")]));
     }
 
     /// t-12000: a `TodoWrite` call is its step (a `think`, its result ends it) and its whole list the agent's plan, numbered after the

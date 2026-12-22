@@ -739,7 +739,8 @@ fn first_piece(
 }
 
 /// The pieces of the lines in the [`PRIME`] bytes before `end` (and the line `tail` ends, which began before `end`) that name one of
-/// Claude Code's task tools, for the task list alone; the first line, cut by the start, is left out. A read error gives none.
+/// Claude Code's task tools or WrongStack's `todo`, for the task list alone; the first line, cut by the start, is left out. A read
+/// error gives none.
 fn prime(
     file: &mut std::fs::File,
     end: u64,
@@ -777,10 +778,10 @@ fn prime(
 }
 
 /// Whether a line may hold a call of one of Claude Code's task tools (each one's name begins `"Task`) or a task tool's result (whose
-/// line names only its call's id, and holds a `"task"` or a `"tasks"`).
+/// line names only its call's id, and holds a `"task"` or a `"tasks"`), or a call of WrongStack's `todo` tool (t-12403).
 fn names_a_task_tool(line: &[u8]) -> bool {
     let has = |n: &[u8]| line.windows(n.len()).any(|w| w == n);
-    has(b"\"Task") || has(b"\"task\"") || has(b"\"tasks\"")
+    has(b"\"Task") || has(b"\"task\"") || has(b"\"tasks\"") || has(b"\"todo\"")
 }
 
 /// The pieces of the lines of the file `ordinal` (at `path`) that hold a place below `below`, read back from `end` (clamped to the
@@ -1568,6 +1569,129 @@ mod tests {
                 assert!(plans.is_empty(), "gap {gap}: {plans:?}");
             }
         }
+    }
+
+    /// A WrongStack line with one `todo` call, and one of the agent's text (synthetic, in WrongStack 1.8.19's shape).
+    fn wrongstack_todo(call: &str, rows: &str) -> String {
+        format!(
+            r#"{{"type":"message_appended","ts":"2026-12-21T10:00:00.000Z","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"{call}","name":"todo","input":{{"todos":[{rows}]}}}}]}}}}"#
+        )
+    }
+
+    fn wrongstack_text(text: &str) -> String {
+        format!(
+            r#"{{"type":"message_appended","ts":"2026-12-21T10:00:01.000Z","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}]}}}}"#
+        )
+    }
+
+    fn open_wrongstack(r: &Rig) {
+        let spec = agora_adapters::manifest::Manifest::parse(include_str!(
+            "../../../manifests/agents/wrongstack.toml"
+        ))
+        .unwrap()
+        .reply
+        .unwrap();
+        let source = Source {
+            format: Format::WrongstackJsonlV1,
+            spec,
+            glob: format!("{}/*.jsonl", r.dir.to_string_lossy()),
+        };
+        r.chats.open(&r.agent, source, 1);
+    }
+
+    /// t-12403: WrongStack's `todo` calls reach the board as the agent's plan, at the first look and through the ticks, with the open
+    /// rows a call leaves out.
+    #[test]
+    fn a_wrongstack_todo_list_reaches_the_board_as_the_plan() {
+        let r = rig("wrongstack-todo");
+        let row = |id: &str, text: &str, status: &str| {
+            format!(r#"{{"id":"{id}","content":"{text}","status":"{status}"}}"#)
+        };
+        let first = [
+            row("a", "Read it", "in_progress"),
+            row("b", "Fix it", "pending"),
+        ]
+        .join(",");
+        append(&r, &(wrongstack_todo("t1", &first) + "\n"));
+        open_wrongstack(&r);
+        assert_eq!(
+            plans_of(&r),
+            [vec![
+                ("Read it".to_string(), ToolStatus::InProgress as i32),
+                ("Fix it".to_string(), ToolStatus::Pending as i32),
+            ]]
+        );
+        let (_snapshot, sub) = r.board.follow(&r.agent);
+        append(
+            &r,
+            &(wrongstack_todo("t2", &row("a", "Read it", "completed")) + "\n"),
+        );
+        r.chats.tick(2);
+        assert_eq!(
+            plans_of(&r).last().unwrap(),
+            &[
+                ("Read it".to_string(), ToolStatus::Completed as i32),
+                ("Fix it".to_string(), ToolStatus::Pending as i32),
+            ]
+        );
+        drop(sub);
+    }
+
+    /// t-12403: what the lines before a first look's window cost when every one of them holds the word the primer looks for, against the
+    /// same lines with another word of its length, which the primer passes over as it did before.
+    #[test]
+    #[ignore = "measurement: cargo test --release -p agora-node --lib todo_primer_budget -- --ignored --nocapture"]
+    fn todo_primer_budget() {
+        let r = rig("primer-budget");
+        let spec = spec();
+        for bytes in [200usize, 2_000] {
+            for word in ["tada", "todo"] {
+                let line = wrongstack_text(&"x".repeat(bytes)).replacen(
+                    r#"{"type""#,
+                    &format!(r#"{{"name":"{word}","type""#),
+                    1,
+                ) + "\n";
+                let all = line.repeat(PRIME as usize / line.len() + 1);
+                std::fs::write(&r.file, &all).unwrap();
+                let mut best = Duration::MAX;
+                let mut read = 0;
+                for _ in 0..20 {
+                    let mut file = std::fs::File::open(&r.file).unwrap();
+                    read = 0;
+                    let started = std::time::Instant::now();
+                    let pieces = prime(&mut file, all.len() as u64, &[], |at, l| {
+                        read += 1;
+                        let text = std::str::from_utf8(l).unwrap();
+                        read_line(Format::WrongstackJsonlV1, text, at, &spec)
+                    });
+                    best = best.min(started.elapsed());
+                    std::hint::black_box(pieces);
+                }
+                println!("{word}: lines of about {bytes} bytes, {read} read, best of 20 {best:?}");
+            }
+        }
+    }
+
+    /// t-12403: the lines before a first look's window are read for WrongStack's `todo` calls too, and only for the list.
+    #[test]
+    fn a_first_look_reads_a_todo_call_shortly_before_its_window() {
+        let r = rig("prime-todo");
+        let todo = r#"{"type":"message_appended","seq":1,"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"todo","input":{"todos":[{"id":"a","content":"Read it","status":"pending"}]}}]}}"#;
+        // Text that quotes the word holds it as `\"todo\"`, so its line is passed over.
+        let text = r#"{"type":"message_appended","seq":2,"message":{"role":"assistant","content":[{"type":"text","text":"The \"todo\" tool"}]}}"#;
+        let lines = format!("{todo}\n{text}\n");
+        std::fs::write(&r.file, &lines).unwrap();
+        let mut asked = Vec::new();
+        prime(
+            &mut std::fs::File::open(&r.file).unwrap(),
+            lines.len() as u64,
+            &[],
+            |_, line| {
+                asked.push(String::from_utf8_lossy(line).into_owned());
+                Vec::new()
+            },
+        );
+        assert_eq!(asked, [todo]);
     }
 
     /// t-12009 (agent-249's M1/M2 measure): a Claude Code that changes its task list between turns of text, read in one first look

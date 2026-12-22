@@ -211,6 +211,32 @@ names a task by that id. For these tools alone, a read keeps state across lines:
 
 No schema or protocol change.
 
+### Build note: WrongStack's todo list uses the same fold (2026-12-21, t-12403)
+
+WrongStack's `todo` tool names rows (`input.todos: [{id, content, status}]`), but a call is not the whole list, so Amendment B's fold
+makes its plan as well. The keys and the rule are read from WrongStack 1.8.19's source, not from a session, and the fixtures are
+synthetic.
+
+- The rows a call names come first, in its order, with its words and status. Rows it leaves out are kept after them while they are not
+  completed. A completed row that is left out goes, so a list that was all completed starts afresh. Only the first row in progress
+  stays so; WrongStack sets the others back to waiting. An id named twice is two rows.
+- A row without an id, a content or a known status makes WrongStack refuse the call, so that call changes nothing here. A row with an
+  empty content is left out.
+- The first look's 1 MiB before its window is read for `todo` calls too. The limits are Amendment B's.
+
+Where the plan can differ from WrongStack's own list:
+
+- **Kanban.** Under a managed Kanban binding a row's status follows its card, which no `todo` call says. The plan shows the status of the
+  last call that named the row.
+- **A call that failed.** The call is read, not its result, which holds counts only. A call WrongStack turned down for a reason the
+  reader cannot see still changes the plan until the next one.
+- **A list emptied without a call** (`/todos clear`, a new topic). No `todo` call says so, so the open rows stay in the plan and are
+  kept beside the next call's rows.
+- **A row from before the read began** shows once a call names it, as a task does.
+
+The exact list would come from WrongStack itself, in its host reports (ADR-0190): asked of its developer. Its chat version already
+sends the whole list as an ACP plan and does not use this fold.
+
 ## Status of the build (2026-12-13, t-6792)
 
 Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-12-12-adr-sweep-0100-0176.md`); no decision is changed.
