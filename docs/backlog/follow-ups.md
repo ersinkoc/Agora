@@ -908,6 +908,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   passed it on 34827b88c. Not reproduced. If it shows again, print the fake agent's stderr and the node log for agent-1 before
   widening the wait.
 - WebKit sign-in in `scripts/e2e-pane-move.mjs` (t-3078). The harness now retries a lost code (`7be6b55c3`).
+  Two local Linux WebKit runs on two CPUs passed without a lost-code retry (t-13417, web build `4d8706f62`).
   Watch for `the code field lost the code` and trace sign-in form renders if it returns. Remove after several clean
   CI WebKit runs. The separate Mac layout-seeding stall was fixed in `5c649d2a1`.
 - **`agora-node`'s `git::tests::a_checkpoint_is_reachable_only_with_every_commit_and_its_branch`** (WHITE, 2026-12-06, t-3387's
@@ -933,7 +934,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - WebKit plugin focus failed twice in CI (46261157676, 46306576945). On recurrence record whether the frame
   kept the keyboard and whether the shortcut opened `/?safe#/demo`. The Chromium assertion changed in `c0bc66fe9`.
-  WebKit already allowed the frame to stay mounted.
+  WebKit already allowed the frame to stay mounted. In two isolated runs of the focus check on Linux WebKit 27.2
+  (t-13417, web build `4d8706f62`), the frame stayed mounted, held the keyboard in 0/20 samples each time and the
+  shortcut opened `/?safe#/demo` both times.
 
 - `crates/agora/tests/front_door.rs:330` `status_says_not_connected_while_the_hub_refuses_the_node` failed once on Windows CI (run on
   d9f36145, a doc-comment-only commit): "The node could not leave the job of the terminal that started it … did not start within 20 s".
