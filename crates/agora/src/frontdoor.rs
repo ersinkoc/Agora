@@ -1803,6 +1803,16 @@ fn update_auto_lines(say: &Say, data: &std::path::Path, running: bool, now: u64)
     out
 }
 
+/// A supervisor keeps its original version across updates. Use the role's own start record only for its current child.
+fn supervised_version(run: &Path, role: Role, child: u32) -> Option<String> {
+    let (version, pid) = match role {
+        Role::Hub => crate::hubrestart::read_started(run),
+        Role::Node => agora_node::updates::read_started(run),
+        Role::Standby => None,
+    }?;
+    (pid == child).then_some(version)
+}
+
 /// `agora status`: one screen about what this machine runs.
 pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
     let h = home();
@@ -1828,9 +1838,7 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
             .as_ref()
             .filter(|_| !answers)
             .and_then(|l| crate::supervise::waiting_restart(&h, role).map(|r| (l.pid, r)));
-        // The version the running program says it is, where that is the program's own word (t-8835): the node's record of its own start,
-        // or a role that runs without a supervisor. A supervised hub or standby is named by its supervisor's version, which an update
-        // leaves behind while the child is new, so nothing is said about those.
+        // Only a version reported by the running program can establish a mismatch with the installed build (t-8835).
         let mut running_version: Option<String> = None;
         match (held.clone(), answers) {
             // Its supervisor runs, the role does not: it crashed and starts again shortly.
@@ -1840,12 +1848,8 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                 }
             }
             (Some(l), _) => match supervised_child(l.pid) {
-                // ADR-0019 Amendment A: after an update the supervisor (whose version the lock names) still runs the program it was
-                // started from; the node's own version is the one it wrote when it came up (white's note on t-601).
                 Some(child) => {
-                    let started = agora_node::updates::read_started(&h.join("run"))
-                        .filter(|(_, pid)| matches!(role, Role::Node) && *pid == child)
-                        .map(|(v, _)| v);
+                    let started = supervised_version(&h.join("run"), role, child);
                     running_version = started.clone();
                     say.out(
                         key!("status-running-supervised"),
@@ -2195,6 +2199,26 @@ mod tests {
 
     fn say() -> Say {
         Say(Catalog::for_locale("en"))
+    }
+
+    #[test]
+    fn status_uses_only_the_current_childs_own_start_record() {
+        let run = tmp("status-version");
+        assert_eq!(supervised_version(&run, Role::Hub, 41), None);
+        agora_node::updates::write_started(&run, "0.3.90", 41).unwrap();
+        assert_eq!(supervised_version(&run, Role::Hub, 41), None);
+        crate::hubrestart::write_started(&run, "0.3.92", 42).unwrap();
+        assert_eq!(
+            supervised_version(&run, Role::Hub, 42).as_deref(),
+            Some("0.3.92")
+        );
+        assert_eq!(
+            supervised_version(&run, Role::Node, 41).as_deref(),
+            Some("0.3.90")
+        );
+        assert_eq!(supervised_version(&run, Role::Hub, 41), None);
+        assert_eq!(supervised_version(&run, Role::Node, 42), None);
+        assert_eq!(supervised_version(&run, Role::Standby, 42), None);
     }
 
     /// t-8835: a running service whose version differs from the installed program's is said, with both versions; the same version, an
