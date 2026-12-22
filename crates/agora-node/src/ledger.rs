@@ -235,6 +235,8 @@ struct Workspace {
 
 #[derive(Default)]
 struct State {
+    /// Whether the clock may be trusted for an entry's age (F517953).
+    sweep: crate::steady_clock::AgedSweep,
     next_id: u64,
     entries: BTreeMap<String, Entry>,
     workspaces: BTreeMap<String, Workspace>,
@@ -1182,8 +1184,9 @@ impl Ledger {
     }
 
     /// Opens the ledger in `data_dir` (made owner-only), as the node starts. Every entry that had not ended was running when the
-    /// node last stopped: it is interrupted from `now_ms` on. Entries older than [`KEEP_MS`] are dropped, and at most
-    /// [`MAX_ENTRIES`] kept. A file that cannot be read as a ledger is set aside (renamed, never deleted) and a new one starts.
+    /// node last stopped: it is interrupted from `now_ms` on. At most [`MAX_ENTRIES`]
+    /// are kept; those older than [`KEEP_MS`] go once the clock may be trusted ([`Self::tick`]), so never at the start itself. A file
+    /// that cannot be read as a ledger is set aside (renamed, never deleted) and a new one starts.
     pub fn open(data_dir: &Path, now_ms: u64) -> io::Result<Self> {
         let dir = data_dir.join(LEDGER_DIR);
         std::fs::create_dir_all(&dir)?;
@@ -2152,6 +2155,22 @@ impl Ledger {
         held
     }
 
+    /// The node's supervision tick: entries older than [`KEEP_MS`] go once an hour, and never before the clock may be trusted
+    /// ([`crate::steady_clock`]). The file is written only when one went.
+    pub fn tick(&self, now_ms: u64) {
+        let gone = {
+            let mut st = self.st();
+            let before = st.entries.len();
+            if st.sweep.due(now_ms, std::time::Duration::from_secs(3600)) == Some(true) {
+                prune_aged(&mut st, now_ms, true);
+            }
+            st.entries.len() < before
+        };
+        if gone {
+            let _ = self.flush();
+        }
+    }
+
     /// Learns from one event the node records. Writes the file when an agent started, reported its session, or ended; a failed
     /// write is retried with the next one (a full disk must never stop agents).
     pub fn observe(&self, body: &Body, now_ms: u64) {
@@ -2671,13 +2690,18 @@ fn end_of(exit_code: i32) -> &'static str {
     }
 }
 
-/// Drops entries older than [`KEEP_MS`], then the oldest ended ones (and then the oldest of any) above [`MAX_ENTRIES`]. Running
-/// agents are never dropped by age.
+/// Drops entries older than [`KEEP_MS`] when the clock may be trusted, then the oldest ended ones (and then the oldest of any) above
+/// [`MAX_ENTRIES`]. Running agents are never dropped by age.
 fn prune(st: &mut State, now: u64) {
+    let aged = st.sweep.now(now);
+    prune_aged(st, now, aged);
+}
+
+fn prune_aged(st: &mut State, now: u64, aged: bool) {
     let mut removed = Vec::new();
     st.entries.retain(|id, e| {
         let running = !e.ended && e.interrupted_at_ms == 0;
-        let keep = running || now.saturating_sub(e.last_touched()) <= KEEP_MS;
+        let keep = running || !aged || now.saturating_sub(e.last_touched()) <= KEEP_MS;
         if !keep {
             removed.push(id.clone());
         }
@@ -4879,6 +4903,9 @@ mod tests {
         assert_eq!(l.interrupted().len(), 1);
         drop(l);
         let l = Ledger::open(&dir, 10 + KEEP_MS + 1).unwrap();
+        // One look at the clock drops nothing (F517953).
+        assert_eq!(l.interrupted().len(), 1);
+        prune_aged(&mut l.st(), 10 + KEEP_MS + 1, true);
         assert!(l.interrupted().is_empty());
         assert!(l.get("agent-1").is_none());
         // The id is still not given again.

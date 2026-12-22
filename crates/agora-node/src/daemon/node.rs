@@ -2425,6 +2425,7 @@ impl Node {
                         // target folders swept once an hour; with no supervisor lock held here (the runner asks for it itself), and nothing
                         // at all while jobs are off.
                         jobs_runner.tick();
+                        ledger_tick.tick(now_ms());
                         ev.flush_usage();
                         ev.flush_host_values();
                         std::thread::sleep(TICK);

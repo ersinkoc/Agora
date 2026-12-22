@@ -173,15 +173,17 @@ pub const LOGS_BUDGET: u64 = 1 << 30;
 /// Sweeps `data`'s `jobs/<agent-N>/<id>.log`: each older than [`LOG_KEPT`] goes, then the oldest until all take at most
 /// [`LOGS_BUDGET`]; never the log of a job in `running`. Only files named as logs, in folders named as agents', are looked at; a link is
 /// removed as a link, never followed. A name is looked at and then removed, so one swapped for a link in between is removed as it
-/// is; whoever can do that in the node's own data folder is the node's own user already. How many went.
-pub fn sweep_logs(data: &Path, running: &[JobId], now: std::time::SystemTime) -> usize {
-    sweep_logs_within(data, running, now, LOGS_BUDGET)
+/// is; whoever can do that in the node's own data folder is the node's own user already. How many went. `aged`: the clock may be trusted
+/// for a log's age ([`crate::steady_clock`]); without it only the budget counts.
+pub fn sweep_logs(data: &Path, running: &[JobId], now: std::time::SystemTime, aged: bool) -> usize {
+    sweep_logs_within(data, running, now, aged, LOGS_BUDGET)
 }
 
 fn sweep_logs_within(
     data: &Path,
     running: &[JobId],
     now: std::time::SystemTime,
+    aged: bool,
     budget: u64,
 ) -> usize {
     let keep: Vec<String> = running
@@ -225,7 +227,7 @@ fn sweep_logs_within(
     logs.sort();
     let mut kept: Vec<(std::time::SystemTime, u64, std::path::PathBuf)> = Vec::new();
     for (at, len, path) in logs {
-        let old = now.duration_since(at).is_ok_and(|age| age > LOG_KEPT);
+        let old = aged && now.duration_since(at).is_ok_and(|age| age > LOG_KEPT);
         if old && std::fs::remove_file(&path).is_ok() {
             gone += 1;
         } else if !old {
@@ -379,7 +381,9 @@ mod tests {
         let outside = d.join("outside.log");
         std::fs::write(&outside, b"keep").unwrap();
         std::os::unix::fs::symlink(&outside, agent.join(format!("{}.log", hex(&[6; 16])))).unwrap();
-        let gone = sweep_logs_within(&d, &[[2; 16]], now, 1300);
+        // One look at the clock removes nothing for its age (F517953).
+        assert_eq!(sweep_logs_within(&d, &[[2; 16]], now, false, 1 << 20), 0);
+        let gone = sweep_logs_within(&d, &[[2; 16]], now, true, 1300);
         assert!(
             !old.exists() && running_old.exists(),
             "a day old goes, a running job's stays"

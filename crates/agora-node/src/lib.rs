@@ -103,6 +103,7 @@ pub mod sign_ins;
 pub mod spawn;
 pub mod spawn_record;
 pub mod start_grants;
+pub mod steady_clock;
 pub mod supervisor;
 pub mod task_dispatch;
 pub mod terminal;

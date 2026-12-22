@@ -1772,10 +1772,12 @@ impl Store {
     /// whatever their age (running, or interrupted and offered for Resume) and when the others ended; an agent it does not know ages
     /// from its file's last write (review of #1103, N6). An earlier session's file (`.earlier`) follows its agent. Leftovers of a
     /// rewrite another process left (`.tmp-<pid>-<seq>`, or `.tmp-<pid>` from earlier versions) go. Returns how many files went.
+    /// `aged`: the clock may be trusted for a file's age ([`crate::steady_clock`]); without it, nothing goes for its age alone.
     pub fn sweep(
         &self,
         status: &dyn Fn(&[String]) -> HashMap<String, Kept>,
         now: SystemTime,
+        aged: bool,
     ) -> usize {
         let Ok(dir) = std::fs::read_dir(&self.dir) else {
             return 0;
@@ -1838,7 +1840,8 @@ impl Store {
                 }
                 Kept::Unknown => ms(modified),
             };
-            if now_ms.saturating_sub(since) >= keep_ms {
+            // `chat.history_days = 0` asks for no age.
+            if (aged || keep_ms == 0) && now_ms.saturating_sub(since) >= keep_ms {
                 if std::fs::remove_file(&path).is_ok() {
                     removed += 1;
                 }
@@ -1962,12 +1965,11 @@ pub fn spawn_writer(
         .name("agora-transcripts".into())
         .spawn(move || {
             let _running = running;
-            let mut swept: Option<std::time::Instant> = None;
+            let mut sweep = crate::steady_clock::AgedSweep::default();
             let mut failed: HashMap<AgentId, ()> = HashMap::new();
             while !stop.load(Ordering::Acquire) {
-                if swept.is_none_or(|t| t.elapsed() >= SWEEP_EVERY) {
-                    store.sweep(&*status, SystemTime::now());
-                    swept = Some(std::time::Instant::now());
+                if let Some(aged) = sweep.due(crate::daemon::now_ms(), SWEEP_EVERY) {
+                    store.sweep(&*status, SystemTime::now(), aged);
                 }
                 wake.wait(BATCH_INTERVAL);
                 if stop.load(Ordering::Acquire) {
@@ -3147,7 +3149,7 @@ mod tests {
                 .collect()
         };
         // Nothing is old yet; the leftover goes.
-        assert_eq!(store.sweep(&status, SystemTime::now()), 2);
+        assert_eq!(store.sweep(&status, SystemTime::now(), true), 2);
         assert!(in_flight.exists(), "this process's own write is not swept");
         std::fs::remove_file(&in_flight).unwrap();
         // The idle agent's file now carries its end time, so it keeps it once the ledger forgot the agent.
@@ -3157,7 +3159,9 @@ mod tests {
             .unwrap();
         assert_eq!(ms(stamped), ms(later) - DAY_MS);
         // Three days on: the unknown agents' files go (both of the fresh agent's), the others stay.
-        assert_eq!(store.sweep(&status, later), 3);
+        // One look at a clock that far ahead removes nothing (F517953).
+        assert_eq!(store.sweep(&status, later, false), 0);
+        assert_eq!(store.sweep(&status, later, true), 3);
         for kept in ["running", "offered", "idle-long"] {
             assert!(store.path(kept).unwrap().exists(), "{kept}");
         }
@@ -3166,7 +3170,7 @@ mod tests {
         assert!(!store.path("fresh").unwrap().exists());
         // `chat.history_days = 0`: a file goes as soon as its agent ended, never one offered for Resume or running.
         let none = Store::new(&dir, limits(0), None);
-        assert_eq!(none.sweep(&status, SystemTime::now()), 1);
+        assert_eq!(none.sweep(&status, SystemTime::now(), false), 1);
         assert!(!store.path("idle-long").unwrap().exists());
         assert!(store.path("offered").unwrap().exists() && store.path("running").unwrap().exists());
         purge_all(&dir).unwrap();

@@ -181,8 +181,8 @@ pub struct Inner {
     recovered_told: AtomicBool,
     /// The generation the kept file was last written at.
     written: Mutex<u64>,
-    /// When the logs were last swept.
-    swept: Mutex<std::time::Instant>,
+    /// When the logs are swept, and whether by age (F517953).
+    sweep: Mutex<crate::steady_clock::AgedSweep>,
     /// Whether a sweep of the logs and the target folders runs now (one at a time, on a thread of its own, never the tick's).
     sweeping: AtomicBool,
     /// Whether a job started since the target folders were last measured, and what they took then: with neither a start nor a total
@@ -279,7 +279,7 @@ impl Inner {
                 recovered,
                 recovered_told: AtomicBool::new(false),
                 written: Mutex::new(0),
-                swept: Mutex::new(std::time::Instant::now()),
+                sweep: Mutex::default(),
                 sweeping: AtomicBool::new(false),
                 started_since_sweep: AtomicBool::new(true),
                 last_targets_total: Mutex::new(u64::MAX),
@@ -292,6 +292,7 @@ impl Inner {
         // The kept file now holds only what is recovered, until the first handler is told it.
         inner.persist();
         let (runner, sweep) = (Arc::downgrade(&inner), inner.cfg.sweep_orphans);
+        let aged = inner.sweeps().now(crate::daemon::now_ms());
         let _ = std::thread::Builder::new()
             .name("agora-job-sweep".into())
             .spawn(move || {
@@ -301,7 +302,7 @@ impl Inner {
                 // Through the runner, which leaves the logs of jobs running by then alone; the target folders too, and what a sweep
                 // a node's end cut short left aside.
                 if let Some(r) = runner.upgrade() {
-                    r.sweep_logs();
+                    r.sweep_logs(aged);
                     r.sweep_targets();
                 }
             });
@@ -470,8 +471,12 @@ impl Inner {
             .unwrap_or_else(|e| e.into_inner()) = total;
     }
 
-    /// Sweeps the logs (24 hours, 1 GiB in all), never a running job's.
-    fn sweep_logs(&self) {
+    fn sweeps(&self) -> std::sync::MutexGuard<'_, crate::steady_clock::AgedSweep> {
+        self.sweep.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Sweeps the logs (24 hours when `aged`, 1 GiB in all), never a running job's.
+    fn sweep_logs(&self, aged: bool) {
         let running: Vec<JobId> = {
             let st = self.lock();
             st.jobs
@@ -480,8 +485,7 @@ impl Inner {
                 .map(|e| e.view.id)
                 .collect()
         };
-        *self.swept.lock().unwrap_or_else(|e| e.into_inner()) = std::time::Instant::now();
-        store::sweep_logs(&self.cfg.data, &running, std::time::SystemTime::now());
+        store::sweep_logs(&self.cfg.data, &running, std::time::SystemTime::now(), aged);
     }
 
     pub fn submit(
@@ -610,16 +614,13 @@ impl Inner {
 
     /// The node's supervision tick: an admission pass, and the logs swept once an hour.
     pub fn tick(self: &Arc<Self>) {
-        let due = self
-            .swept
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .elapsed()
-            >= SWEEP_EVERY;
+        let due = (!self.sweeping.load(Ordering::SeqCst))
+            .then(|| self.sweeps().due(crate::daemon::now_ms(), SWEEP_EVERY))
+            .flatten();
         // The sweeps walk folders: never on the tick's own thread (it feeds the machine's readings and the admission passes), one at
         // a time, the runner held weakly so a node's end is never kept waiting for it.
-        if due && !self.sweeping.swap(true, Ordering::SeqCst) {
-            *self.swept.lock().unwrap_or_else(|e| e.into_inner()) = std::time::Instant::now();
+        if let Some(aged) = due {
+            self.sweeping.store(true, Ordering::SeqCst);
             let runner = Arc::downgrade(self);
             let spawned = std::thread::Builder::new()
                 .name("agora-job-sweep".into())
@@ -633,7 +634,7 @@ impl Inner {
                             }
                         }
                         let _done = Done(&r.sweeping);
-                        r.sweep_logs();
+                        r.sweep_logs(aged);
                         r.sweep_targets();
                     }
                 });
@@ -735,7 +736,8 @@ impl Inner {
     /// A job's thread: its log, its run, its end.
     fn run_one(self: Arc<Self>, id: JobId, entry: Entry) {
         // A burst of jobs never passes the logs' budget before the hourly sweep.
-        self.sweep_logs();
+        let aged = self.sweeps().now(crate::daemon::now_ms());
+        self.sweep_logs(aged);
         let opened = run::open_log(&self.cfg.data, entry.view.agent.as_str(), &id);
         let (log, file) = match opened {
             Ok(opened) => opened,

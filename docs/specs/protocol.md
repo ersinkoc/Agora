@@ -866,7 +866,8 @@ goes and a client subscribes again. When the history cannot be written (a full d
 memory, and its conversation gets the notice `chat.history_not_saved` once (no parameters; only the node makes it). The node policy
 `chat.history_max_bytes = N` (per agent; default and at most 32 MiB, 0 writes nothing) and `chat.history_days = N` (default and
 at most 30; 0: as soon as the agent ended) bound it: over its size a file keeps its newest half, and a file is removed that many
-days after its agent ended (as the node's session ledger says; after its last write for an agent the ledger no longer knows), never
+days after its agent ended (as the node's session ledger says; after its last write for an agent the ledger no longer knows), not before
+the machine's clock has run evenly for 15 minutes (a clock that reads far ahead for a while removes nothing), never
 while the agent runs or is offered for Resume (2 GiB per node in all, the files of agents not kept first). A failed batch is not
 written later. `agora history purge` removes every transcript. The two history commands above read pages while the files are retained.
 
@@ -1019,7 +1020,8 @@ All additions; nothing published changed.
   terminal contents, prompts, or secrets. It learns from the events the node records: written when an agent starts, reports its
   session and ends; a state change is written with the next write and when the node stops cleanly. The ledger also keeps the next
   agent id, so an id is never given twice across restarts. A file that cannot be read is renamed (`ledger.json.unreadable-<ms>`),
-  never deleted. Entries are dropped 14 days after they were last touched (an interrupted one 14 days after it was found).
+  never deleted. Entries are dropped 14 days after they were last touched (an interrupted one 14 days after it was found), not
+  before the machine's clock has run evenly for 15 minutes.
 - **Ended agents in `agent.list`** (#1120). A node lists in `agent.list` the agents its ledger keeps as ended, also those an earlier
   process of the node ran, as that process listed them: `running` false, the ledger's last state, its folder as `worktree_id`, no
   terminal and no restarts, whatever folder they ran in (a project worktree, a directory agent's folder or its separate worktree).
