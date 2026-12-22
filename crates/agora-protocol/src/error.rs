@@ -1310,10 +1310,11 @@ mod tests {
         ("tr", include_str!("../../../locales/tr/errors.ftl")),
     ];
 
-    /// The whole message of `key`: its first line and the indented lines that continue it (a Fluent select spans several).
+    /// The whole message of `key`: its first line and the indented lines that continue it (a Fluent select spans several, and may
+    /// start on the line below the key).
     fn message(catalog: &str, key: &str) -> Option<String> {
         let mut lines = catalog.lines();
-        let first = lines.find_map(|l| l.strip_prefix(&format!("{key} = ")))?;
+        let first = lines.find_map(|l| l.strip_prefix(&format!("{key} =")))?;
         let mut msg = first.to_string();
         for l in lines.take_while(|l| l.starts_with(' ')) {
             msg.push('\n');
