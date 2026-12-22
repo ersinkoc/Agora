@@ -217,3 +217,4 @@ Date: YYYY-MM-DD
 | 0198 | A web browser inside the desktop app: any address, or the person's own browser | Accepted |
 | 0199 | Pasting images to agents: chat prompts and terminal panes | Accepted |
 | 0200 | Needs you answers a terminal agent's question in place | Accepted |
+| 0201 | Save changed terminal modes on the next tick | Proposed |

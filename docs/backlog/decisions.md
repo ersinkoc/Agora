@@ -26,6 +26,8 @@ this page's history at 3284eebb2).
 
 ## Waiting for an answer
 
+- [ADR-0201](../adr/0201-save-changed-terminal-modes-on-the-next-tick.md) (t-13213). To reduce lost focus and mouse reports after a crash, we recommend checking eligible terminals every 100 ms instead of every second, keeping at most one write per terminal per second.
+
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
