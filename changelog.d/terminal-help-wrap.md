@@ -1,0 +1,1 @@
+- Command help wraps at spaces in the terminal and keeps its original lines in files and pipes (t-12988).

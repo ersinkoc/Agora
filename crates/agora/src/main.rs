@@ -252,6 +252,50 @@ fn put(w: &mut impl std::io::Write, text: &str, end: &[u8]) -> bool {
         .is_ok()
 }
 
+/// Keep redirected usage byte-for-byte intact. The console can wrap a long line in the middle
+/// of an option, so break at a space first and indent continuations under their command.
+fn usage_at(text: &str, width: Option<usize>) -> String {
+    use agora_tui::app::text_width;
+    let Some(width) = width else {
+        return text.to_owned();
+    };
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        if text_width(line) <= width {
+            rows.push(line.to_owned());
+            continue;
+        }
+        let indent = text_width(line) - text_width(line.trim_start());
+        let mut row = String::new();
+        let mut used = 0;
+        let mut pad = indent;
+        for word in line.split_whitespace() {
+            let cells = text_width(word);
+            if !row.is_empty() && used + 1 + cells > width {
+                rows.push(std::mem::take(&mut row));
+                pad = indent + 4;
+            }
+            if row.is_empty() {
+                used = pad.min(width.saturating_sub(cells));
+                row.push_str(&" ".repeat(used));
+            } else {
+                row.push(' ');
+                used += 1;
+            }
+            row.push_str(word);
+            used += cells;
+        }
+        rows.push(row);
+    }
+    rows.join("\n")
+}
+
+fn usage_width(stream: &impl std::io::IsTerminal) -> Option<usize> {
+    stream
+        .is_terminal()
+        .then(|| agora_platform::terminal_size().map_or(80, |(cols, _)| usize::from(cols)))
+}
+
 /// One missing, extra, changed or transposed letter in an ASCII command name.
 fn close_command(typed: &str, name: &str) -> bool {
     let (a, b) = (typed.as_bytes(), name.as_bytes());
@@ -349,7 +393,19 @@ impl Say {
 
     fn usage_error(&self) {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        err_line(&self.usage_text(&args));
+        err_line(&usage_at(
+            &self.usage_text(&args),
+            usage_width(&std::io::stderr()),
+        ));
+    }
+
+    fn help(&self, asked: &[String]) {
+        let text = if self.usage_lines(asked).is_empty() {
+            self.text(key!("cli-usage"), &[])
+        } else {
+            self.usage_text(asked)
+        };
+        out_line(&usage_at(&text, usage_width(&std::io::stdout())));
     }
 
     fn unknown_command(&self, word: &str) {
@@ -826,7 +882,7 @@ fn main() -> ExitCode {
         args.first().map(String::as_str),
         Some("--help" | "-h" | "help")
     ) {
-        say.out(key!("cli-usage"), &[]);
+        say.help(&[]);
         return ExitCode::SUCCESS;
     }
     if matches!(
@@ -840,12 +896,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if wants_command_help(&args) {
-        let asked = &args[..args.len() - 1];
-        if say.usage_lines(asked).is_empty() {
-            say.out(key!("cli-usage"), &[]);
-        } else {
-            out_line(&say.usage_text(asked));
-        }
+        say.help(&args[..args.len() - 1]);
         return ExitCode::SUCCESS;
     }
     let Some((words, opts)) = split(&args) else {
@@ -3116,6 +3167,32 @@ mod usage_page_tests {
 #[cfg(test)]
 mod usage_for_tests {
     use super::*;
+
+    #[test]
+    fn terminal_help_wraps_whole_words_only_and_redirected_help_stays_verbatim() {
+        for locale in ["en", "tr"] {
+            let say = Say(Catalog::for_locale(locale));
+            for page in [
+                say.text(key!("cli-usage"), &[]),
+                say.usage_text(&args(&["team", "grant"])),
+            ] {
+                assert_eq!(usage_at(&page, None), page);
+                for width in [40, 80, 120] {
+                    let shown = usage_at(&page, Some(width));
+                    assert!(shown.split_whitespace().eq(page.split_whitespace()));
+                    for row in shown.lines() {
+                        assert!(
+                            agora_tui::app::text_width(row) <= width
+                                || row.split_whitespace().count() == 1,
+                            "{locale} {width} {row}"
+                        );
+                    }
+                    assert!(shown.contains("agora team grant"));
+                    assert!(shown.contains("--include-skip-permissions"));
+                }
+            }
+        }
+    }
 
     fn say() -> Say {
         Say(Catalog::english())
