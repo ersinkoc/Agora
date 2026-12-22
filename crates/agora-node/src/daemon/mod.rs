@@ -28,6 +28,7 @@ mod events;
 mod leader_give;
 mod node;
 mod policy;
+mod waiting;
 mod workers;
 #[cfg(test)]
 pub(crate) use workers::deliver_held;
@@ -42,6 +43,7 @@ pub use policy::{
 pub fn flow_policy_for(data: Option<&std::path::Path>) -> FlowPolicy {
     data.map_or(FlowPolicy::Off, |d| read_policy(&d.join(POLICY_FILE)).flow)
 }
+use waiting::EventLog;
 use workers::*;
 pub use workers::{load_manifests, DRAIN_WAIT, LOCK_RETRY_UNTIL, LOCK_WAIT, LOOP_WAIT};
 
@@ -216,7 +218,7 @@ pub struct RemoteParent {
 /// Writes protocol events to the durable buffer.
 pub struct EventSink {
     producer: String,
-    log: Mutex<DiskEventLog>,
+    log: Mutex<EventLog>,
     /// The hub's last acknowledgement could not be written ([`EventSink::ack`]).
     ack_unkept: AtomicBool,
     /// Says again what the hub must know about this node, see [`EventSink::announce`].

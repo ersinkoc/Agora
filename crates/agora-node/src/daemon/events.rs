@@ -117,7 +117,7 @@ impl EventSink {
         agora_platform::write_private(&dir.join(PRODUCER_FILE), producer.as_bytes())?;
         Ok(Self {
             producer: producer.to_string(),
-            log: Mutex::new(log),
+            log: Mutex::new(EventLog::new(log)),
             ack_unkept: AtomicBool::new(false),
             announcer: Mutex::new(None),
             reported: Mutex::new(Reported::default()),
@@ -161,7 +161,18 @@ impl EventSink {
     /// Shutdown safety: makes the events recorded so far last through a power loss (each append only reaches the system). The node calls
     /// it when it stops, as an OS shutdown or reboot may follow.
     pub fn sync(&self) -> io::Result<()> {
-        self.log.lock().unwrap_or_else(|e| e.into_inner()).sync()
+        // t-13332: the last try for what waits for room; what the disk still refuses ends with this node.
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        if log.unwritten() > 0 {
+            log.write_waiting();
+        }
+        if log.unwritten() > 0 {
+            crate::log_line!(
+                "events: {} could not be written and are lost: the disk has no room",
+                log.unwritten()
+            );
+        }
+        log.sync()
     }
 
     /// #1147 (audit of #1157): the store whose secret values are replaced in the agent's words an event carries. Set once.
@@ -925,11 +936,12 @@ impl EventSink {
     }
 
     pub(super) fn write_as(&self, body: Body, learn: bool) {
-        // A full disk must never stop agents.
-        let _ = self.try_write_as(body, learn);
+        // A full disk must never stop agents: what it refuses waits for room (`EventLog`).
+        let _ = self.try_write_as(body, learn, true);
     }
 
-    fn try_write_as(&self, mut body: Body, learn: bool) -> io::Result<()> {
+    /// `keep`: an event the disk refuses waits for room; otherwise it is an error, and the caller's to give again.
+    fn try_write_as(&self, mut body: Body, learn: bool, keep: bool) -> io::Result<()> {
         if let Some(ledger) = self.ledger.get().filter(|_| learn) {
             ledger.observe(&body, now_ms());
         }
@@ -958,25 +970,82 @@ impl EventSink {
             _ => None,
         };
         let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
-        let ev = v1::Event {
+        let mut ev = v1::Event {
             producer_id: self.producer.clone(),
-            seq: log.next_seq(),
+            seq: 0,
             at_ms: now_ms(),
             body: Some(body),
         };
-        let appended = log.append(&ev.encode_to_vec())?;
-        if online {
-            self.last_online.store(appended.seq, Ordering::Release);
+        // t-13332: what waits for room goes before it.
+        let mut logged = Vec::new();
+        if !log.nothing_waits() {
+            let waited = log.write_waiting();
+            logged = self.note_written(&waited);
         }
+        let recorded = if log.nothing_waits() {
+            log.write(&mut ev)
+        } else {
+            Err(io::ErrorKind::StorageFull.into())
+        };
+        let recorded = match recorded {
+            Ok(seq) => {
+                if online {
+                    self.last_online.store(seq, Ordering::Release);
+                }
+                logged.extend(started);
+                Ok(())
+            }
+            Err(e) if keep => {
+                log.keep(ev, &e);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        };
         drop(log);
         // t-10646: noted once the start is in the log, so a value the feeds tell after taking it comes after the start.
-        if let Some(agent) = started {
+        if !logged.is_empty() {
             self.started
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(agent);
+                .extend(logged);
         }
-        Ok(())
+        recorded
+    }
+
+    /// Notes the last `NodeOnline` among events that waited and are written now (called with `log` held), and gives the agents whose
+    /// start is among them.
+    fn note_written(&self, written: &[(u64, v1::Event)]) -> Vec<AgentId> {
+        let mut started = Vec::new();
+        for (seq, ev) in written {
+            match &ev.body {
+                Some(Body::NodeOnline(_)) => self.last_online.store(*seq, Ordering::Release),
+                Some(Body::AgentStarted(e)) => started.push(AgentId::new(&e.agent_id)),
+                _ => {}
+            }
+        }
+        started
+    }
+
+    /// t-13332: writes what waits for room on the disk, when there is some (called on every supervision tick). When some had to go for
+    /// the bound, says afresh what is true now once the rest is written.
+    pub fn write_waiting(&self) {
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        if log.unwritten() == 0 {
+            return;
+        }
+        let written = log.write_waiting();
+        let started = self.note_written(&written);
+        let afresh = log.take_lost();
+        drop(log);
+        if !started.is_empty() {
+            self.started
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(started);
+        }
+        if afresh {
+            self.announce();
+        }
     }
 
     /// t-10646: the agents whose `AgentStarted` was logged since the last call, for [`forget_started`](super::workers::forget_started).
@@ -1405,7 +1474,7 @@ impl EventSink {
 
     pub(super) fn record_local_board_bodies(&self, bodies: Vec<Body>) -> io::Result<()> {
         for body in bodies {
-            self.try_write_as(self.redact_body(body), false)?;
+            self.try_write_as(self.redact_body(body), false, false)?;
         }
         Ok(())
     }

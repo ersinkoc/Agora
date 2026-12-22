@@ -3526,6 +3526,115 @@ mod hook_ask_taker_tests {
 mod full_disk_tests {
     use super::*;
 
+    /// t-13332 (F518310): what is recorded while the disk has no room reaches the log when there is room, in its order, with the time it
+    /// happened and without a hole in the numbers. Before, each was dropped: an agent that ended meanwhile ran on for ever at the hub.
+    #[test]
+    fn what_happens_on_a_full_disk_is_logged_when_there_is_room() {
+        let dir = tempfile_dir("full-disk");
+        let sink = EventSink::open(&dir, "n1").unwrap();
+        let kinds = |sink: &EventSink| -> Vec<(u64, String)> {
+            sink.events_after(0)
+                .into_iter()
+                .map(|e| {
+                    let id = match e.body {
+                        Some(Body::AgentExited(x)) => format!("ended {}", x.agent_id),
+                        Some(Body::AgentStarted(x)) => format!("started {}", x.agent_id),
+                        other => format!("{other:?}"),
+                    };
+                    (e.seq, id)
+                })
+                .collect()
+        };
+        let started = |id: &str| {
+            sink.record(Body::AgentStarted(v1::AgentStarted {
+                agent_id: id.into(),
+                ..Default::default()
+            }))
+        };
+        let ended = |id: &str| {
+            sink.record(Body::AgentExited(v1::AgentExited {
+                agent_id: id.into(),
+                ..Default::default()
+            }))
+        };
+        started("a");
+        sink.log.lock().unwrap().room = Some(0);
+        ended("a");
+        started("b");
+        // The board's writer keeps its own changes and tries again, so it is told, and nothing of it waits twice.
+        assert!(sink
+            .record_local_board_bodies(vec![Body::AgentExited(v1::AgentExited::default())])
+            .is_err());
+        assert_eq!(kinds(&sink), [(1, "started a".to_string())]);
+        // Room for two only: what waited goes first, and an agent's start that got in is noted although the event given now waits.
+        sink.take_started();
+        sink.log.lock().unwrap().room = Some(2);
+        ended("b");
+        assert_eq!(kinds(&sink).len(), 3);
+        assert_eq!(
+            sink.take_started()
+                .into_iter()
+                .map(|a| a.as_str().to_string())
+                .collect::<Vec<_>>(),
+            ["b"]
+        );
+        sink.log.lock().unwrap().room = None;
+        // No event is needed for it: the tick writes what waits.
+        sink.write_waiting();
+        assert_eq!(sink.log.lock().unwrap().unwritten(), 0);
+        assert_eq!(
+            kinds(&sink),
+            [
+                (1, "started a".to_string()),
+                (2, "ended a".to_string()),
+                (3, "started b".to_string()),
+                (4, "ended b".to_string()),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-13332: only so much waits in memory; past it the oldest go, and once the rest is written the node says afresh what is true now,
+    /// led by `NodeOnline`, so the hub never goes on from a hole it cannot see.
+    #[test]
+    fn past_the_bound_the_node_says_afresh_what_is_true() {
+        let dir = tempfile_dir("full-bound");
+        let sink = EventSink::open(&dir, "n1").unwrap();
+        sink.set_announcer(Box::new(|sink, how| {
+            assert!(matches!(how, Announce::Restart));
+            sink.restate(Body::NodeOnline(v1::NodeOnline::default()));
+        }));
+        let note = |i: usize| {
+            sink.record(Body::AgentExited(v1::AgentExited {
+                agent_id: format!("{i}-{}", "x".repeat(1000)),
+                ..Default::default()
+            }))
+        };
+        sink.log.lock().unwrap().room = Some(0);
+        let n = waiting::MAX_WAITING_BYTES / 1000 + 50;
+        (0..n).for_each(note);
+        sink.write_waiting();
+        assert!(sink.events_after(0).is_empty());
+        sink.log.lock().unwrap().room = None;
+        sink.write_waiting();
+        let events = sink.events_after(0);
+        assert!(events.len() < n && events.len() > n / 2, "{}", events.len());
+        assert!(events.iter().map(|e| e.seq).eq(1..=events.len() as u64));
+        let newest = &events[events.len() - 2].body;
+        assert!(
+            matches!(newest, Some(Body::AgentExited(x)) if x.agent_id.starts_with(&format!("{}-", n - 1)))
+        );
+        assert!(matches!(
+            events.last().unwrap().body,
+            Some(Body::NodeOnline(_))
+        ));
+        assert_eq!(sink.last_online(), events.len() as u64);
+        // Said once.
+        sink.write_waiting();
+        assert_eq!(sink.events_after(0).len(), events.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// t-13332 (F518311): an acknowledgement that cannot be written (here a folder stands where its temporary goes) is no reason to end
     /// the hub link: the events stay, and a later one is written. Before, each ended it and the machine went offline every second.
     #[test]
@@ -3549,5 +3658,40 @@ mod full_disk_tests {
         let dir = std::env::temp_dir().join(format!("agora-ev-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// t-13332: an event the log never takes (too large) is dropped, as before: it does not wait, and nothing waits behind it.
+    #[test]
+    fn an_event_too_large_for_the_log_holds_nothing_up() {
+        let dir = tempfile_dir("too-large");
+        let sink = EventSink::open(&dir, "n1").unwrap();
+        let ended = |id: String| {
+            sink.record(Body::AgentExited(v1::AgentExited {
+                agent_id: id,
+                ..Default::default()
+            }))
+        };
+        let large = "x".repeat(crate::event_buffer::MAX_PAYLOAD as usize + 1);
+        ended(large.clone());
+        assert_eq!(sink.log.lock().unwrap().unwritten(), 0);
+        ended("a".into());
+        // The same while there is no room: it goes when it is its turn, and those after it are written.
+        sink.log.lock().unwrap().room = Some(0);
+        ended("b".into());
+        ended(large);
+        ended("c".into());
+        sink.log.lock().unwrap().room = None;
+        sink.write_waiting();
+        assert_eq!(sink.log.lock().unwrap().unwritten(), 0);
+        let ids: Vec<String> = sink
+            .events_after(0)
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Some(Body::AgentExited(x)) => Some(x.agent_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

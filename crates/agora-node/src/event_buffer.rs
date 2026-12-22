@@ -25,7 +25,7 @@ const MAGIC: &[u8; 8] = b"AGORAEV1";
 const HEADER_LEN: u64 = 16;
 const RECORD_HEAD: u64 = 8;
 /// Refuse absurd records (a corrupted length must not make us allocate gigabytes).
-const MAX_PAYLOAD: u32 = 16 * 1024 * 1024;
+pub(crate) const MAX_PAYLOAD: u32 = 16 * 1024 * 1024;
 /// Do not rewrite the file to reclaim acknowledged events until at least this much is reclaimable.
 const MIN_COMPACT: u64 = 64 * 1024;
 
@@ -120,6 +120,9 @@ pub struct DiskEventLog {
     /// Test seam: the next record write stops after this many bytes and fails (a short write, then `ENOSPC`).
     #[cfg(test)]
     fail_after: Option<usize>,
+    /// Test seam: how many more records the disk takes; `None`: no bound.
+    #[cfg(test)]
+    pub(crate) room: Option<usize>,
 }
 
 impl DiskEventLog {
@@ -168,6 +171,8 @@ impl DiskEventLog {
             hold: None,
             #[cfg(test)]
             fail_after: None,
+            #[cfg(test)]
+            room: None,
         };
         // t-584 (C2): the ack is synced, the log's last records may not be: after a power loss the hub can hold numbers the log lost.
         // Numbering goes on after the ack (everything retained is acknowledged then), so no new event takes a number the hub would take
@@ -291,6 +296,14 @@ impl DiskEventLog {
     }
 
     fn write_record(&mut self, buf: &[u8]) -> io::Result<()> {
+        #[cfg(test)]
+        if self.room == Some(0) {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        #[cfg(test)]
+        {
+            self.room = self.room.map(|n| n - 1);
+        }
         #[cfg(test)]
         if let Some(n) = self.fail_after.take() {
             self.file.write_all(&buf[..n.min(buf.len())])?;
