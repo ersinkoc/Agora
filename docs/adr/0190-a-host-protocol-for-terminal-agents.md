@@ -865,3 +865,47 @@ Step 3, the joint run with a real WrongStack, has not been made.
 1. Build it as above, the mode in the ledger and the token through the holder? Recommended: yes.
 2. Separately, and not needed for question 1: may `AgentReachChanged.reason` also be set for `unread`, so the window can say "started before Agora's last restart; start it again
    to reach it"? A schema comment changes, no field. Recommended: yes.
+
+## Amendment E. A wake that started a turn is shown for every agent (t-10517)
+
+Status: Proposed (2026-12-22, blackview/agent-304). Nothing is built on it before the maintainer's word.
+
+### Context
+
+Issue #1286 asks for a sure sign that a wake started a turn. Amendment B gives it for a host-mode run (WrongStack) from the host's own
+answer. For every other agent the node knows only that it typed the notice or sent it as a prompt (`Outcome::Typed`, `Confirmed`, `Sent`),
+and neither the window nor the sender hears more. We told the reporter that the issue stays open until the others show it too.
+
+The node already receives what is missing: a terminal kind with hooks reports `working` when a prompt is submitted (Claude Code and Codex:
+`UserPromptSubmit`), and a chat kind's adapter reports the turn it runs. Each state keeps where it came from (`StateSource`: hook, reported,
+screen).
+
+### Decision
+
+1. **What counts.** After a typed or prompted wake that went in, the first `working` from the run's own report (`Hook` or `Reported`), for the
+   same run and after the wake, is "started a turn". The run was idle and its input box empty when the notice went in, so this is the turn
+   the notice opened. A state the node sets itself, or takes up again after its own restart, is not a report. The node keeps it for that wake's newest item, as it keeps a host's answer.
+2. **What does not count.** A screen that says working: a person may have pressed Enter in that moment. An agent whose state is read from the
+   screen only therefore never gets the word.
+3. **Not known stays not known.** No report means nothing is shown, however long it takes. There is no time-out and no "did not start".
+   A key a person types into that terminal between the wake and the report also leaves it not known. A newer wake, a new run and an empty
+   inbox clear it.
+4. **A new field, not a wider old one (recommended).** `UnreadWakeOutcome` is published as what the host's acknowledgement said, and a
+   published meaning does not change. So `AgentUnreadChanged` and `AgentSnapshot` each get one new field, `wake_turn`, of a new enum
+   `UnreadWakeTurn { UNSPECIFIED = 0; STARTED = 1; }`, sent only on a link that agreed on a new word, `mesh.wake_turn.v1`. An older window
+   shows what it shows today: the count and its reason. Field numbers are taken in the schema step. A new value in the old enum is not an
+   option: an older window reads an unknown one as "accepted, its turn has not started yet", which would be false.
+5. **The words.** The window's chip and tooltip say what they say for WrongStack: "started", "A wake-up started a turn". No new text.
+6. **The sender.** The existing `delivery_outcome` notice says `notice=started count=<n> route=typed|prompt reason=ok`, once, only for
+   started. A hub that does not know these routes refuses the notice, so to another machine it goes only where `mesh.wake_turn.v1` was agreed.
+
+Not chosen: filling `wake_outcome` for every agent. It needs no schema step and older windows would show it, but it changes what the
+published field says.
+
+Cost: one small schema step, the node's rule beside the host's (`mesh_notice.rs`), the hub's gate and snapshot, one condition in the window.
+Nothing is written per state change. Tests use the fake agent: a hook report, a screen only, a person's key in between, a report before the
+wake, a new run.
+
+### Question for the maintainer
+
+Build it with the new field (decision 4)? Recommended: yes. This includes the schema step.
