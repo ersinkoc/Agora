@@ -20,6 +20,8 @@ function withoutCommandLiterals(text: string): string {
     .replace(/\bagora (?:hub|node|mesh|manual mesh)\b/g, '')
     .replace(/(?:~\/\.agora\/hub\/ca\.pem|--(?:hub(?:-dir)?|old-hub|from-hub)\b|\bagora-mesh\b)/g, '')
     // Literal file names, configuration keys, and the sample host in join help.
+    // The unreadable connection record is named so the person can find that exact file.
+    .replace(/"hub-record"/g, '')
     // ADR-0019 Amendment D (t-6297): the machine's policy key for a restart from the window, as the person edits it.
     .replace(/\b(?:agora-(?:hub|node)|hub\.(?:db|example)|node\.toml|mesh\.tell_idle|approvals\.signed_detail|node\.policy_not_understood|node\.restart)\b/g, '')
     // ADR-0019 Amendment C (t-5509): the hub's policy file and its key, as the person edits them.
