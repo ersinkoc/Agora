@@ -1,0 +1,1 @@
+- An idle window uses less CPU when the list of devices, pairing status and usage figures stay the same (t-13190).

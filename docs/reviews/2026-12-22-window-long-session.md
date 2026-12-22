@@ -99,3 +99,18 @@ In a 31 second idle Chromium profile, 98,514 of 99,245 samples were idle. Inclus
 | Original, closed cleared | 20 | 11 | 386–398 |
 
 In both samples, work clustered around seconds 6 and 21. The 15 second timers were the connection probe, the Console clock and the device directory refresh. Pairing polled every 20 seconds and usage every 30. A session poll at 60 seconds also fired once in the first sample. The timers alone do not identify which updates reached App. The next check is to trace state changes and distinguish unchanged replies from fresh readings with 40 agents.
+
+## Tracing 40 agents
+
+On the web tree at `eb2ae1222`, a disposable release hub and node ran a shell and 39 fake chat adapters. Headless Chromium displayed Agents with the shell in front. In private production builds before and after the change, a test hook labelled React state setters and counted function components at commit. A second probe recorded only the kinds of incoming events. Each sample measured CPU for 62 seconds, with a further 0.9 seconds of settling included in the commit and renderer counts. Both runs completed without page errors. The same simulated visibility change described above was used for the second half.
+
+| State | Browser CPU % | Renderer task % | Broad commits | Device list and proofs | Pairing | Usage | Console clock | Live data |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Visible before | 1.90 | 0.886 | 19 | 8 | 3 | 2 | 4 | 2 |
+| Visible after | 1.00 | 0.315 | 6 | 0 | 0 | 0 | 4 | 2 |
+| Simulated hidden before | 1.39 | 0.796 | 23 | 8 | 3 | 2 | 4 | 6 |
+| Simulated hidden after | 0.56 | 0.278 | 8 | 0 | 0 | 0 | 4 | 4 |
+
+In both visible samples 40 agent resource events produced two commits in App. Each simulated hidden sample also received one node resource event and one reach change. React batched these differently. A Console clock commit involved 844–845 function components and the other broad commits involved 856–857. The clock feeds panel state and the inspector. Resource updates carry fresh history. Neither path changed.
+
+The recurring work came from four device polls and four follow-up updates of fingerprints and registration proofs, three unchanged pairing replies and two identical usage reports. No broad commit came from the connection probe on its own. Reusing the previous state for unchanged replies removed all 13 repeat commits in each sample. Changed replies still update immediately. A transient device check failure retries after 15 seconds while the directory remains current. A negative verification result stays negative. The before and after values describe one pair on this machine, with the probes enabled.

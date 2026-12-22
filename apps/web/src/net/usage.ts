@@ -22,3 +22,14 @@ export function summarize(r: agora.v1.UsageReportResult.$Properties): UsageSumma
   }
   return { perAgent, perNode, totalMicroUsd: Number(r.totalMicroUsd ?? 0), pricesAtMs: Number(r.pricesAtMs ?? 0) };
 }
+
+function sameCosts(a: Map<string, number>, b: Map<string, number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, cost] of a) if (b.get(id) !== cost) return false;
+  return true;
+}
+
+export function sameUsage(a: UsageSummary, b: UsageSummary): boolean {
+  return a.totalMicroUsd === b.totalMicroUsd && a.pricesAtMs === b.pricesAtMs &&
+    sameCosts(a.perAgent, b.perAgent) && sameCosts(a.perNode, b.perNode);
+}

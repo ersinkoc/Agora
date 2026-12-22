@@ -189,3 +189,14 @@ describe('the live link and the pairing notices', () => {
     live.close();
   });
 });
+
+it('keeps repeated owner and window polls stable and publishes every changed field', () => {
+  const window = { open: true, closesAtMs: 42, pending: 1 };
+  const state = applyPairNote(owner(), { type: 'window', window });
+  expect(owner(state)).toBe(state);
+  expect(applyPairNote(state, { type: 'window', window: { ...window } })).toBe(state);
+  for (const change of [{ open: false }, { closesAtMs: 43 }, { pending: 2 }]) {
+    expect(applyPairNote(state, { type: 'window', window: { ...window, ...change } }).window).toEqual({ ...window, ...change });
+  }
+  expect(applyPairNote(state, { type: 'window', window: undefined }).window).toBeUndefined();
+});

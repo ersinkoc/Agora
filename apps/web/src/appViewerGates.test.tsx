@@ -8,6 +8,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agora } from './gen/agora.js';
+import * as usage from './net/useUsage';
 import { App } from './App';
 import { forgetLoaded } from './layout/store';
 import { attentionPrefs } from './net/attention';
@@ -42,6 +43,7 @@ class HubSocket {
   onopen: (() => void) | null = null;
   onmessage: ((e: { data: unknown }) => void) | null = null;
   onclose: (() => void) | null = null;
+  otherName = 'Phone';
   sent: Uint8Array[] = [];
   constructor(readonly url: string, readonly protocols: string[]) { HubSocket.last = this; }
   send(d: Uint8Array) {
@@ -49,7 +51,7 @@ class HubSocket {
     const f = decodeFrame(d);
     if (!f || f.streamId !== STREAM_COMMANDS || f.kind !== 0) return;
     const r = v1.CommandRequest.decode(f.payload);
-    const ok = r.deviceList ? { deviceList: { devices: [{ deviceId: 'web-me', name: 'This browser' }, { deviceId: 'web-other', name: 'Phone' }] } }
+    const ok = r.deviceList ? { deviceList: { devices: [{ deviceId: 'web-me', name: 'This browser' }, { deviceId: 'web-other', name: this.otherName }] } }
       : r.deviceRegister ? {}
       // t-3728: a live typing grant for a1, for the chip in its pane (t-4403: or one for its whole machine, for the status bar).
       : r.grantList ? { grantList: { grants: [{ grantId: 'g1', scope: grantScope, commands: ['terminal.input'], expiresAtMs: Date.now() + 3_600_000 }] } }
@@ -318,6 +320,30 @@ describe('a viewer\'s window offers no other change the hub would refuse (ADR-01
     await openFirstAgent();
     expect(document.querySelector('[data-agent-row="n1/a1"][aria-pressed="true"]')).not.toBeNull();
     expect(asked()).not.toContain('grantList');
+  });
+
+  it('keeps App idle on a repeated device poll and shows a changed device immediately', async () => {
+    const timers = vi.spyOn(globalThis, 'setInterval');
+    // This hook runs once per App render, including when the window is on Settings.
+    const renders = vi.spyOn(usage, 'useUsageReport');
+    await windowAs(MEMBER, '#/settings/devices');
+    await until(() => expect(document.body.textContent).toContain('Phone'));
+    await settle();
+    const poll = async () => {
+      const before = asked().filter((command) => command === 'deviceList').length;
+      await act(async () => {
+        for (const [run, delay] of timers.mock.calls) if (delay === 15_000 && typeof run === 'function') run();
+      });
+      await settle();
+      expect(asked().filter((command) => command === 'deviceList')).toHaveLength(before + 1);
+    };
+    renders.mockClear();
+    await poll();
+    expect(renders).not.toHaveBeenCalled();
+    (HubSocket.last as HubSocket).otherName = 'Tablet';
+    await poll();
+    expect(renders).toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Tablet');
   });
 
   it('another device is not offered for removal', async () => {

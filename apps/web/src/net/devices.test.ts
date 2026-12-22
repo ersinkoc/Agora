@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import vectors from '../../../../schema/fixtures/signing/device-trust-v1.json';
 import { thisDevice, toHex, type KeyStore } from './approval';
 import { applyEvent, fromSnapshot } from './view';
-import { askMessage, browserName, canBeApprovedOn, deviceLabel, endorseMessage, fingerprint, fromHex, registerMessage, registrationVerifies, revokeMessage, signAsk, signEndorsement, signRegistration, trustedBy, waitingForApproval } from './devices';
+import { askMessage, browserName, canBeApprovedOn, deviceLabel, endorseMessage, fingerprint, fromHex, registerMessage, registrationVerifies, revokeMessage, signAsk, signEndorsement, signRegistration, trustedBy, updateDirectory, waitingForApproval, watchDirectory } from './devices';
 
 function memoryStore(): KeyStore {
   let saved: Awaited<ReturnType<KeyStore['load']>>;
@@ -118,4 +118,73 @@ describe('device labels', () => {
     expect(label).toBe('İş\\u{2066}\\u{1} · 77c1');
     expect([...label].filter((c) => ['\u2066', '\u0001'].includes(c))).toEqual([]);
   });
+});
+
+it('reuses only identical device records, including their trust and revocation fields', () => {
+  const d = { deviceId: 'other', name: 'Phone', publicKey: Uint8Array.of(1), registrationSignature: Uint8Array.of(2), endorsedBy: ['me'] };
+  const self = { deviceId: 'me' };
+  const current = { devices: [d, self] };
+  const copy = { ...d, publicKey: d.publicKey.slice(), registrationSignature: d.registrationSignature.slice(), endorsedBy: ['me'] };
+  expect(updateDirectory(current, { devices: [copy, self] })).toBe(current);
+  const $unknowns = [Uint8Array.of(120, 1)];
+  for (const change of [{ publicKey: Uint8Array.of(2) }, { registrationSignature: Uint8Array.of(3) }, { signedAtMs: 1 },
+    { approvalAskedMs: 1 }, { revokedMs: 1 }, { endorsedBy: ['other'] }, { lastUsedMs: 2 }, { $unknowns }]) {
+    const next = { devices: [{ ...d, ...change }, self] };
+    expect(updateDirectory(current, next)).toBe(next);
+  }
+  for (const next of [{ devices: [self, d] }, { devices: [] }, { ...current, $unknowns }]) {
+    expect(updateDirectory(current, next)).toBe(next);
+    expect(updateDirectory(next, current)).toBe(current);
+  }
+});
+
+it('retries a rejected device check, stops on a verdict and cancels when the directory changes', async () => {
+  const d = { deviceId: 'd', publicKey: new Uint8Array(65), registrationSignature: new Uint8Array(64) };
+  vi.useFakeTimers();
+  const verify = vi.spyOn(crypto.subtle, 'verify').mockRejectedValueOnce(new Error('busy')).mockResolvedValue(true);
+  vi.spyOn(crypto.subtle, 'importKey').mockResolvedValue({} as CryptoKey);
+  const digest = vi.spyOn(crypto.subtle, 'digest').mockRejectedValueOnce(new Error('busy')).mockResolvedValue(new ArrayBuffer(32));
+  const proven = vi.fn(), prints = vi.fn();
+  let stop = watchDirectory([d], undefined, prints, proven);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(proven).toHaveBeenLastCalledWith(new Set());
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(proven).toHaveBeenLastCalledWith(new Set(['d']));
+    expect(prints.mock.lastCall?.[0].get('d')).toBeTruthy();
+    expect(digest).toHaveBeenCalledTimes(2);
+    stop();
+    verify.mockResolvedValue(false);
+    stop = watchDirectory([d], undefined, prints, proven);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(proven).toHaveBeenLastCalledWith(new Set());
+    expect(verify).toHaveBeenCalledTimes(3);
+    stop();
+    verify.mockRejectedValueOnce(new Error('busy'));
+    stop = watchDirectory([d], undefined, prints, proven);
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(verify).toHaveBeenCalledTimes(4);
+  } finally {
+    stop();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+it('does not keep retrying when the page has no WebCrypto', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('crypto', {});
+  const proven = vi.fn();
+  const stop = watchDirectory([{ deviceId: 'd', publicKey: new Uint8Array(65), registrationSignature: new Uint8Array(64) }], undefined, vi.fn(), proven);
+  try {
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(proven).toHaveBeenCalledExactlyOnceWith(new Set());
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });

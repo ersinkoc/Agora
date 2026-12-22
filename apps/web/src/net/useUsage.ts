@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import type { Live } from './live';
 import type { PairOwner } from './pairing';
-import { summarize, type UsageSummary } from './usage';
+import { sameUsage, summarize, type UsageSummary } from './usage';
 
 /** How often the cost is asked for again while the window is connected. */
 export const USAGE_POLL_MS = 30_000;
@@ -20,7 +20,13 @@ export function useUsageReport(api: Live | undefined, live: boolean, owner: Pair
     setUsage(undefined);
     if (!api || !live || !asks) return;
     let stop = false;
-    const ask = () => { api.command('', { usageReport: {} }).then((ok) => { if (!stop && ok.usageReport) setUsage(summarize(ok.usageReport)); }).catch(() => {}); };
+    const ask = () => {
+      api.command('', { usageReport: {} }).then((ok) => {
+        if (stop || !ok.usageReport) return;
+        const next = summarize(ok.usageReport);
+        setUsage((current) => current && sameUsage(current, next) ? current : next);
+      }).catch(() => {});
+    };
     ask();
     const timer = setInterval(ask, USAGE_POLL_MS);
     return () => { stop = true; clearInterval(timer); };

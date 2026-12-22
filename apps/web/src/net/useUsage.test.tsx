@@ -40,12 +40,25 @@ const harness = (who: 'owner' | 'guest' | 'older' | 'waiting', role: PersonRole 
   } as unknown as Live;
   let usage: UsageSummary | undefined;
   let owner: string | undefined;
-  const Probe = () => { const p = usePairing(api, 'live', role); owner = p.owner; usage = useUsageReport(api, true, p.owner); return null; };
+  let renders = 0;
+  const Probe = () => { renders++; const p = usePairing(api, 'live', role); owner = p.owner; usage = useUsageReport(api, true, p.owner); return null; };
   act(() => root.render(<Probe />));
-  return { asked: () => sent.filter((n) => n === 'usageReport').length, usage: () => usage, statusAsked: () => sent.filter((n) => n === 'pairStatus').length, owner: () => owner };
+  return { renders: () => renders, asked: () => sent.filter((n) => n === 'usageReport').length, usage: () => usage, statusAsked: () => sent.filter((n) => n === 'pairStatus').length, owner: () => owner };
 };
 
 describe('the cost the window asks the hub for (#1044)', () => {
+  it('keeps the window idle when pairing and usage polls repeat unchanged results', async () => {
+    const h = harness('owner');
+    await wait(0);
+    // Allow the first React state bailout after the initial load.
+    await wait(30_000);
+    const before = h.renders();
+    await wait(60_000);
+    expect(h.statusAsked()).toBeGreaterThan(2);
+    expect(h.asked()).toBe(4);
+    expect(h.renders()).toBe(before);
+  });
+
   it('a member\'s or viewer\'s window never asks: no refused request, so no row in the owner\'s Activity', async () => {
     const h = harness('guest');
     await wait(0);

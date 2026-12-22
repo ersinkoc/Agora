@@ -89,7 +89,7 @@ import { commitsOf, type CommitItem } from './net/history';
 import type { WorkspaceFiles } from './net/files';
 import { demoSource } from './terminal/source';
 import { AuditPage, DevicePage, Focus, Gallery, MachinesPage, SettingsDemo, SignInPage, demoAgentUpdates, useDemoAgentUpdates, withAgentUpdates, type MyDevice } from './screens';
-import { browserName, canBeApprovedOn, deviceLabel, fingerprint, fromHex, registrationVerifies, signAsk, signEndorsement, signRegistration, signRevocation, trustedBy, waitingForApproval, type DeviceInfo } from './net/devices';
+import { browserName, canBeApprovedOn, deviceLabel, fingerprint, fromHex, signAsk, signEndorsement, signRegistration, signRevocation, trustedBy, updateDirectory, waitingForApproval, watchDirectory, type DeviceDirectory, type DeviceInfo } from './net/devices';
 import { DeviceRequest } from './components/DeviceRequest';
 import { SignInRequest } from './components/SignInRequest';
 import { hubNow } from './net/hubClock';
@@ -367,7 +367,8 @@ export function App() {
     return true;
   }, [clipboardEnrollment]);
   // ADR-0061: this person's registered devices as the hub lists them, their fingerprints, and the requests put off for now.
-  const [mine, setMine] = useState<DeviceInfo[]>([]);
+  const [directory, setDirectory] = useState<DeviceDirectory>({ devices: [] });
+  const mine = useMemo(() => directory.devices ?? [], [directory]);
   const [prints, setPrints] = useState<Map<string, string>>(new Map());
   const [later, setLater] = useState<Set<string>>(new Set());
   // t-606: pending sign-ins put off for now (`<node>/<agent>`), and the one this window sent a choice for (kept to say how it ended).
@@ -931,7 +932,10 @@ export function App() {
   // trust by itself), then follows the person's devices: which wait for an approval, which machines trust which.
   const refreshDevices = useCallback(async () => {
     if (!api) return;
-    try { setMine((await api.command('', { deviceList: {} })).deviceList?.devices ?? []); } catch { /* an older hub has no device list */ }
+    try {
+      const next = (await api.command('', { deviceList: {} })).deviceList ?? { devices: [] };
+      setDirectory((current) => updateDirectory(current, next));
+    } catch { /* an older hub has no device list */ }
   }, [api]);
   useEffect(() => {
     if (!api || !device || !live) return;
@@ -941,16 +945,7 @@ export function App() {
     const timer = setInterval(() => { void refreshDevices(); }, 15_000);
     return () => { stop = true; clearInterval(timer); };
   }, [api, device, live !== undefined, refreshDevices]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    let stop = false;
-    const keys: [string, Uint8Array][] = mine.map((d) => [d.deviceId ?? '', d.publicKey ?? new Uint8Array()]);
-    if (device) keys.push([device.id, fromHex(device.publicKeyHex)]);
-    void Promise.all(keys.map(async ([id, k]) => [id, k.length === 65 ? await fingerprint(k) : ''] as const))
-      .then((e) => { if (!stop) setPrints(new Map(e)); }, () => undefined);
-    void Promise.all(mine.map(async (d) => ((await registrationVerifies(d)) ? d.deviceId ?? '' : '')))
-      .then((ids) => { if (!stop) setProven(new Set(ids.filter(Boolean))); }, () => undefined);
-    return () => { stop = true; };
-  }, [mine, device]);
+  useEffect(() => watchDirectory(mine, device, setPrints, setProven), [mine, device]);
   const askApproval = useCallback(async (): Promise<boolean> => {
     if (!api || !device) return false;
     try { await api.command('', { deviceAskApproval: await signAsk(device, Date.now()) }); void refreshDevices(); return true; } catch { return false; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { summarize } from './usage';
+import { sameUsage, summarize } from './usage';
 
 describe('usage', () => {
   it('keeps only priced agents and sums per machine', () => {
@@ -18,4 +18,12 @@ describe('usage', () => {
     expect(s.perNode.has('n2')).toBe(false);
     expect(s.totalMicroUsd).toBe(2_000_000);
   });
+});
+
+it('notices a changed price table or breakdown even at the same total cost', () => {
+  const cost = { perAgent: new Map([['n/a', 1]]), perNode: new Map([['n', 1]]), totalMicroUsd: 1, pricesAtMs: 0 };
+  expect(sameUsage(cost, { ...cost, perAgent: new Map(cost.perAgent), perNode: new Map(cost.perNode) })).toBe(true);
+  for (const change of [{ perAgent: new Map([['n/b', 1]]) }, { perNode: new Map([['n', 2]]) }, { pricesAtMs: 1 }, { totalMicroUsd: 2 }]) {
+    expect(sameUsage(cost, { ...cost, ...change })).toBe(false);
+  }
 });

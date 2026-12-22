@@ -90,9 +90,11 @@ export function decodePairFrame(kind: number, payload: Uint8Array, at: number): 
 export function applyPairNote(s: PairState, n: PairNote): PairState {
   switch (n.type) {
     case 'owner':
+      if (n.owner === 'yes' && s.owner === 'yes') return s;
       // A session that is not the owner's holds nothing: whatever arrived before the answer is forgotten.
       return n.owner === 'yes' ? { ...s, owner: n.owner } : { ...s, owner: n.owner, cards: [], recent: [], window: undefined };
     case 'window':
+      if (s.window?.open === n.window?.open && s.window?.closesAtMs === n.window?.closesAtMs && s.window?.pending === n.window?.pending) return s;
       return { ...s, window: n.window };
     case 'reset':
       // A new connection: the hub sends the cards waiting now, so what this window held is stale until it says so again.

@@ -5,11 +5,27 @@ import { visible } from './hidden';
 // a trusted device can remove one (a revocation). The hub only carries these; its list of devices is only a list of candidates.
 // The signed bytes are the node's (crates/agora-node/src/device_trust.rs); vectors: schema/fixtures/signing/device-trust-v1.json.
 
-import type { agora } from '../gen/agora.js';
+import { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
 import { inDesktopApp } from './desktopNotify';
 
 export type DeviceInfo = agora.v1.IDeviceInfo;
+
+export type DeviceDirectory = agora.v1.DeviceListResult.$Properties;
+
+// Each poll decodes a fresh object. Reuse the old one only when the complete directory
+// encodes identically, including order and all registration, endorsement and revocation data.
+export function updateDirectory(current: DeviceDirectory, next: DeviceDirectory): DeviceDirectory {
+  const unknown = (list: DeviceDirectory) => list.$unknowns?.length || list.devices?.some((d) => d.$unknowns?.length);
+  if (unknown(current) || unknown(next)) return next;
+  try {
+    const left = agora.v1.DeviceListResult.encode(current).finish();
+    const right = agora.v1.DeviceListResult.encode(next).finish();
+    return left.length === right.length && left.every((byte, i) => byte === right[i]) ? current : next;
+  } catch {
+    return next;
+  }
+}
 
 // An endorsement lasts at most this long (the machine renews it each time the device is used there).
 export const ENDORSEMENT_MS = 90 * 24 * 60 * 60 * 1000;
@@ -93,13 +109,48 @@ export async function signRegistration(device: Device, name: string, nowMs: numb
 
 // Did the holder of the device's key register it as listed? The card for a device that asks is shown only then: a hub cannot make up
 // a request for a key nobody holds.
-export async function registrationVerifies(d: DeviceInfo, subtle: SubtleCrypto = crypto.subtle): Promise<boolean> {
+export async function registrationVerifies(d: DeviceInfo, subtle: SubtleCrypto = crypto.subtle, retry?: () => void): Promise<boolean> {
   const key = d.publicKey, sig = d.registrationSignature;
   if (!key || key.length !== 65 || !sig || sig.length !== 64 || !d.deviceId) return false;
   try {
     const k = await subtle.importKey('raw', key as BufferSource, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
     return await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, sig as BufferSource, registerMessage(d.deviceId, d.name ?? '', key, Number(d.signedAtMs ?? 0)) as BufferSource);
-  } catch { return false; }
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'DataError')) retry?.();
+    return false;
+  }
+}
+
+// An unchanged poll no longer restarts this effect. Retry rejected operations on the
+// previous cadence, independently of the next directory. A false verdict is final.
+export function watchDirectory(mine: DeviceInfo[], device: Device | undefined,
+  setPrints: (v: Map<string, string>) => void, setProven: (v: Set<string>) => void) {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const keys: [string, Uint8Array][] = mine.map((d) => [d.deviceId ?? '', d.publicKey ?? new Uint8Array()]);
+  if (device) keys.push([device.id, fromHex(device.publicKeyHex)]);
+  const retry = () => {
+    if (!stopped && globalThis.crypto?.subtle && timer === undefined) timer = setTimeout(check, 15_000);
+  };
+  const verdicts = new Map<DeviceInfo, boolean>();
+  let printed = false;
+  function check() {
+    timer = undefined;
+    if (!printed) void Promise.all(keys.map(async ([id, k]) => [id, k.length === 65 ? await fingerprint(k) : ''] as const))
+      .then((e) => { if (!stopped) { printed = true; setPrints(new Map(e)); } }, retry);
+    if (verdicts.size === mine.length && mine.length) return;
+    void Promise.all(mine.map(async (d) => {
+      if (verdicts.has(d)) return;
+      let failed = false;
+      const verified = await registrationVerifies(d, crypto.subtle, () => { failed = true; });
+      if (failed) retry();
+      else verdicts.set(d, verified);
+    })).then(() => {
+      if (!stopped) setProven(new Set(mine.filter((d) => verdicts.get(d)).map((d) => d.deviceId ?? '').filter(Boolean)));
+    }, retry);
+  }
+  check();
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
 export async function signAsk(device: Device, nowMs: number, subtle: SubtleCrypto = crypto.subtle): Promise<agora.v1.IDeviceAskApproval> {
