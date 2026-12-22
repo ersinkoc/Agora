@@ -16,7 +16,7 @@ A terminal has one size, because it is one PTY and one screen. Every window that
 
 ## Consequences
 - A tiny viewer (a phone, more so with its keyboard open) shrinks everyone's terminal while it watches. That is inherent to "smallest"; it ends when the viewer leaves.
-- A frozen client keeps its size until its connection ends (the window's ping bounds it).
+- A frozen client keeps its size until its connection ends (the window's ping bounds it; as built, the hub's own, below).
 - Two panes of the same terminal in one window share one size (separating them would need a stream id on the resize command: a schema change, not proposed here).
 - The hot path (terminal frame relay) is unchanged: 94–98 ns per frame on main, 97–99 ns with the change.
 ## Alternatives considered
@@ -25,3 +25,10 @@ A terminal has one size, because it is one PTY and one screen. Every window that
 - **Each window gets its own size (a per-window virtual terminal):** a different product: the terminal is one screen.
 ## Open questions
 - Should a window be able to say "I am only looking, do not count my size" (a read-only mirror)? Proposed: not now.
+
+## As built (2026-12-22, t-13271, F518220)
+"The window's ping bounds it" did not hold: a window that sleeps sends no ping, and the hub had no deadline for a window, so a laptop
+closed with a window open kept a shared terminal small until its operating system's connection ended, if ever. Now the hub asks a quiet
+window with a WebSocket ping, which the browser or the library answers by itself, and ends a window's connection 90 s after its last sign
+of life (10 minutes for the terminal client, which reads nothing while a question is on its screen); the others then get their size
+back (decision 2). No decision above changes.

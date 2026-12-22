@@ -1,5 +1,6 @@
 //! Serving a client's connection: authentication, the welcome, snapshots, and the client's loop.
 
+use super::life::Life;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1566,6 +1567,34 @@ where
     .await
 }
 
+/// Tests only: a window on `stream` with the owner's access, asked for no token, from the WebSocket upgrade on, with another silence
+/// deadline than [`super::life::CLIENT_SILENCE`].
+#[doc(hidden)]
+pub async fn serve_window_within<S>(
+    stream: S,
+    hub: &Hub,
+    silence: Duration,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let life = Life::within(silence);
+    let (mut conn, _) =
+        super::accept::upgrade(super::life::Watched::new(stream, life.clone()), silence).await?;
+    let Some(first) = conn.recv().await? else {
+        return Ok(());
+    };
+    let owner = || {
+        Some(crate::users::Access {
+            role: crate::users::Role::Owner,
+            user: "owner".into(),
+            projects: None,
+            session: String::new(),
+        })
+    };
+    serve_client_while(conn, hub, first, &owner, &|| true, Some(&life)).await
+}
+
 /// [`serve_client`] for a person with a role (ADR-0049). `role` is asked for every command, so a demotion or a removed person takes
 /// effect at once; `None` ends the connection.
 pub async fn serve_client_as<S>(
@@ -1577,17 +1606,18 @@ pub async fn serve_client_as<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    serve_client_while(conn, hub, first, access, &|| true).await
+    serve_client_while(conn, hub, first, access, &|| true, None).await
 }
 
 /// [`serve_client_as`] that also ends the connection as soon as `valid` turns false (a session that expired, was signed out or
-/// revoked). Only the client's part is raced against it, so commands already on its way still get their outcome recorded.
+/// revoked), or as the peer gave no sign of `life` for [`super::life::CLIENT_SILENCE`] (F518220). Only the client's part is raced against it, so commands already on its way still get their outcome recorded.
 pub(super) async fn serve_client_while<S>(
     conn: Conn<S>,
     hub: &Hub,
     first: Frame,
     access: &(dyn Fn() -> Option<crate::users::Access> + Sync),
     valid: &(dyn Fn() -> bool + Sync),
+    life: Option<&Life>,
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1597,9 +1627,22 @@ where
     // window left is still kept for its asker's other windows.
     let mut clone_inbox: Option<crate::clone_watch::Inbox<'_>> = None;
     // The connection is moved in, so it is closed when the client's part ends, whichever way it ends.
+    let silent = async {
+        match life {
+            Some(life) => life.ended().await,
+            None => std::future::pending().await,
+        }
+    };
     let result = tokio::select! {
-        r = serve_client_loop_with_clone_inbox(conn, hub, first, access, &mut inflight, &mut clone_inbox) => r,
+        // The conversation first: what waits in the socket is read, and counts as life, before anyone asks how long it was quiet.
+        biased;
+        r = serve_client_loop_with_clone_inbox(conn, hub, first, access, &mut inflight, &mut clone_inbox, life) => r,
         () = still(valid) => Err(ServeError::Refused),
+        () = silent => {
+            // Without a name or an address: enough to answer why a window reconnected.
+            crate::log_line!("a window gave no sign of life; its connection is ended");
+            Err(ServeError::Silent)
+        }
     };
     finish_unanswered(hub, inflight).await;
     drop(clone_inbox);
@@ -1703,7 +1746,8 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut clone_inbox = None;
-    serve_client_loop_with_clone_inbox(conn, hub, first, access, inflight, &mut clone_inbox).await
+    serve_client_loop_with_clone_inbox(conn, hub, first, access, inflight, &mut clone_inbox, None)
+        .await
 }
 
 async fn serve_client_loop_with_clone_inbox<'h, S>(
@@ -1713,6 +1757,7 @@ async fn serve_client_loop_with_clone_inbox<'h, S>(
     access: &(dyn Fn() -> Option<crate::users::Access> + Sync),
     inflight: &mut Vec<Inflight>,
     clone_inbox: &mut Option<crate::clone_watch::Inbox<'h>>,
+    life: Option<&Life>,
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1802,6 +1847,7 @@ where
     let mut snapshot_pos = last_pos;
     // ADR-0130 Amendment B: hints ride the last position this window saw.
     let mut seen_hint = hub.personal_hint(&current.user);
+    let mut asked = std::time::Instant::now();
     let mut refresh_at = None;
     let mut pending_adoption = false;
     let archived = |event: &v1::Event| {
@@ -2050,6 +2096,11 @@ where
                 )),
             };
             send_event_at(&mut conn, last_pos, &event).await?;
+        }
+        // F518220: a window quiet for a while is asked whether it is still there; its browser or library answers by itself.
+        if life.is_some_and(|l| l.ask(asked)) {
+            conn.ping().await?;
+            asked = std::time::Instant::now();
         }
         // Watching the connection too: a client that went away ends this task.
         // A terminal frame from a node wakes this loop at once (input and output latency must not wait for the next tick).

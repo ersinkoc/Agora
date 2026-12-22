@@ -15,7 +15,8 @@ connect (WSS + mTLS for nodes, session token for clients)
   ... streams ...
   → / ← Ping / Pong: a node pings every 10 s (15 s before ADR-0070), a window every 15 s; the hub answers each Ping at once
            with a Pong carrying the same payload. Deadlines (ADR-0070, docs/design/observability.md): the hub closes a node
-           connection silent for 25 s; a node drops a hub link silent for 25 s; a window one with no answer within 10 s
+           connection silent for 25 s; a node drops a hub link silent for 25 s; a window one with no answer within 10 s; the hub
+           asks a quiet window with a WebSocket ping (not a frame) and closes one without a sign of life for 90 s (a terminal client: 10 min)
   → / ← Goodbye { reason_code }
 ```
 

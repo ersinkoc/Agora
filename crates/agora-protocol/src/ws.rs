@@ -56,6 +56,8 @@ pub struct Conn<S> {
     corked: bool,
     /// Bytes held since the last write while corked; at [`CORK_LIMIT`] they are written without waiting for `uncork`.
     corked_bytes: usize,
+    /// See [`Conn::from_browser`].
+    browser: bool,
 }
 
 /// The most a corked connection holds back before it writes anyway (t-4538): a long run of frames goes out in pieces of this size, so
@@ -68,6 +70,7 @@ impl<S> Conn<S> {
             ws,
             corked: false,
             corked_bytes: 0,
+            browser: false,
         }
     }
 }
@@ -97,6 +100,7 @@ where
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
     use tokio_tungstenite::tungstenite::http::HeaderValue;
     let mut token = None;
+    let mut browser = false;
     let ws = tokio_tungstenite::accept_hdr_async_with_config(
         stream,
         |req: &Request, resp: Response| {
@@ -126,6 +130,7 @@ where
                     }
                 }
             }
+            browser = speaks_v1;
             if speaks_v1 {
                 resp.headers_mut().insert(
                     "sec-websocket-protocol",
@@ -138,7 +143,9 @@ where
     )
     .await
     .map_err(ws_err)?;
-    Ok((Conn::wrap(ws), token))
+    let mut conn = Conn::wrap(ws);
+    conn.browser = browser;
+    Ok((conn, token))
 }
 
 /// Client side presenting a bearer token (what a client of the hub does after signing in).
@@ -255,6 +262,20 @@ where
         } else {
             self.ws.send(Message::Binary(bytes)).await.map_err(ws_err)
         }
+    }
+
+    /// Whether the peer of an accepted connection asked for it as a browser does, with [`SUBPROTOCOL`] (a browser can set no header).
+    pub fn from_browser(&self) -> bool {
+        self.browser
+    }
+
+    /// Sends a WebSocket ping. The peer's browser or library answers it by itself ([`Conn::recv`] passes over the answer), so it needs
+    /// nothing of the peer's version.
+    pub async fn ping(&mut self) -> Result<(), TransportError> {
+        self.ws
+            .send(Message::Ping(Vec::new()))
+            .await
+            .map_err(ws_err)
     }
 
     /// From here on, frames sent are held in the write buffer (written at [`CORK_LIMIT`]) until [`Conn::uncork`] writes them together:
@@ -383,8 +404,26 @@ mod tests {
             .unwrap();
         let (mut conn, token) = server.await.unwrap();
         assert_eq!(token.as_deref(), Some("s3cret"));
+        assert!(conn.from_browser());
         client.send(&frame(2, b"hi")).await.unwrap();
         assert_eq!(conn.recv().await.unwrap().unwrap(), frame(2, b"hi"));
+    }
+
+    #[tokio::test]
+    async fn a_client_with_its_token_in_a_header_is_no_browser() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            accept_with_token(s).await.unwrap()
+        });
+        let c = TcpStream::connect(addr).await.unwrap();
+        let _client = connect_with_token(c, &format!("ws://{addr}/"), "s3cret")
+            .await
+            .unwrap();
+        let (conn, token) = server.await.unwrap();
+        assert_eq!(token.as_deref(), Some("s3cret"));
+        assert!(!conn.from_browser());
     }
 
     #[tokio::test]

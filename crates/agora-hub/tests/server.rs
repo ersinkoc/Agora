@@ -5080,6 +5080,95 @@ async fn windows_sharing_a_terminal_give_it_the_smallest_size_and_it_grows_back_
     assert_eq!(size_of(&node_command(&mut node).await), (200, 50));
 }
 
+/// A window served with the silence deadline `silence`, as `signed_in` on the hub's own port. The task says whether it ended as silent.
+async fn window_within(
+    st: &Arc<ServerState>,
+    silence: Duration,
+) -> (Conn<TcpStream>, tokio::task::JoinHandle<bool>) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let st = Arc::clone(st);
+    let task = tokio::spawn(async move {
+        let (s, _) = l.accept().await.unwrap();
+        matches!(
+            server::serve_window_within(s, &st.hub, silence).await,
+            Err(server::ServeError::Silent)
+        )
+    });
+    let mut c = dial(addr, None).await;
+    c.send(&f(
+        STREAM_EVENTS,
+        kinds::SUBSCRIBE,
+        v1::Subscribe::default().encode_to_vec(),
+    ))
+    .await
+    .unwrap();
+    // `recv` takes no `Welcome`, so the window's is read here.
+    let welcome = c.recv().await.unwrap().unwrap();
+    assert_eq!(welcome.kind, kinds::WELCOME);
+    (c, task)
+}
+
+/// F518220: a window whose machine went to sleep keeps its socket open, reads nothing and says nothing. It used to hold a shared
+/// terminal at its size without an end; now its connection ends as silent and the others get their size back.
+#[tokio::test]
+async fn a_window_that_went_silent_no_longer_holds_a_shared_terminal_small() {
+    const SILENCE: Duration = Duration::from_secs(2);
+    let st = state(None);
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n9").await;
+    handshake(&mut node).await;
+    node.send(&f(
+        STREAM_EVENTS,
+        kinds::EVENT,
+        event("n9", 1, online("n9")),
+    ))
+    .await
+    .unwrap();
+    next_ack(&mut node).await;
+    let mut big = signed_in(addr).await;
+    big.send(&subscribe_to(3, "s1")).await.unwrap();
+    node_command(&mut node).await;
+    answer_to(&mut big, "s1").await;
+    big.send(&resize_to("r1", 200, 50)).await.unwrap();
+    assert_eq!(size_of(&node_command(&mut node).await), (200, 50));
+    answer_to(&mut big, "r1").await;
+    let (mut small, ended) = window_within(&st, SILENCE).await;
+    small.send(&subscribe_to(3, "s2")).await.unwrap();
+    node_command(&mut node).await;
+    answer_to(&mut small, "s2").await;
+    small.send(&resize_to("r2", 40, 20)).await.unwrap();
+    assert_eq!(size_of(&node_command(&mut node).await), (40, 20));
+    answer_to(&mut small, "r2").await;
+
+    // From here `small` neither reads nor writes; its socket stays open.
+    let back = tokio::time::timeout(SILENCE * 5, node_command(&mut node)).await;
+    assert_eq!(back.map(|c| size_of(&c)).ok(), Some((200, 50)));
+    assert!(ended.await.unwrap(), "ended as silent");
+    drop(small);
+}
+
+/// F518220: a window that only listens (an older terminal client never pings) answers the hub's ping by reading, whatever its version, so
+/// it stays connected however long nothing happens.
+#[tokio::test]
+async fn a_window_that_only_reads_stays_connected() {
+    const SILENCE: Duration = Duration::from_secs(1);
+    let st = state(None);
+    let (mut window, served) = window_within(&st, SILENCE).await;
+    let until = std::time::Instant::now() + SILENCE * 5;
+    while std::time::Instant::now() < until {
+        if let Ok(r) = tokio::time::timeout(Duration::from_millis(100), window.recv()).await {
+            assert!(r.unwrap().is_some(), "the hub closed a live window");
+        }
+    }
+    assert!(!served.is_finished());
+    window
+        .send(&f(STREAM_CONTROL, kinds::PING, b"x".to_vec()))
+        .await
+        .unwrap();
+    while recv(&mut window).await.kind != kinds::PONG {}
+}
+
 async fn forget_node(client: &mut Conn<TcpStream>, id: &str, target: &str) -> v1::CommandResponse {
     let req = v1::CommandRequest {
         request_id: "fn".into(),

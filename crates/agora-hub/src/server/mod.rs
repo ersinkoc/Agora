@@ -40,6 +40,7 @@ mod commands;
 #[cfg(test)]
 mod fenced_tls_tests;
 mod github_prepare;
+mod life;
 mod node;
 mod node_calls;
 mod replica;
@@ -55,8 +56,9 @@ pub use accept::{
     serve_unauthenticated, serve_unauthenticated_with, ServerState,
 };
 use client::*;
-pub use client::{serve_client, serve_client_as, snapshot_of, ClientAuth};
+pub use client::{serve_client, serve_client_as, serve_window_within, snapshot_of, ClientAuth};
 use commands::*;
+pub use life::{CLIENT_SILENCE, TERMINAL_CLIENT_SILENCE};
 use node::*;
 pub use node::{serve_node, serve_node_while, serve_node_within};
 use node_calls::*;

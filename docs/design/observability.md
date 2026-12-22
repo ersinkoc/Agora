@@ -92,6 +92,13 @@
   audited. Other names are tried one by one with the system's connect timeout (bounded by the 25 s dial deadline). (Before, the
   waits doubled to 30 s and only a connection that lasted 30 s started them over: a new agent reached the window up to 30 s after a
   hub restart, `scripts/e2e-hub-restart.mjs`.)
+- **The hub, for a window** (F518220): a window's connection that was quiet for 15 s gets a WebSocket ping, which every browser and the
+  terminal client's library answer by themselves, and one without a sign of life for 90 s is ended (`agora-hub::server::CLIENT_SILENCE`),
+  also when the hub waits in a write to it. A sign of life is any byte that arrives, or bytes the window takes after its socket had been
+  full (a slow line that loads a long first snapshot). The terminal client and the command line have 10 minutes
+  (`TERMINAL_CLIENT_SILENCE`), as they read nothing while a question is on their screen. Its size on a shared terminal and its
+  subscriptions go with it. 90 s, not 25: where something on the way swallows the pings, a hidden tab's own ping, about one a minute,
+  still keeps it.
 - **The window** pings the hub every 15 s over the same `PING`/`PONG` while its socket is open and starts over when nothing at
   all comes back within 10 s (`PING_EVERY_MS`, `PONG_WITHIN_MS`); "Retry now" and waking up (online, visible, focus) ping a live
   link at once, and also pings right after it subscribes: the hub's `PONG` comes after whatever the subscription owed, so a

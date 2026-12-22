@@ -1,5 +1,6 @@
 //! Accepting connections: enrollment, unauthenticated peers, the WebSocket upgrade and the listen loop.
 
+use super::life::{Life, Watched};
 use super::*;
 use crate::opening::Slot;
 
@@ -125,10 +126,20 @@ pub(super) async fn serve_unauthenticated_within<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    serve_unauthenticated_counted(conn, token, state, pairing, first_frame, Slot::untracked()).await
+    serve_unauthenticated_counted(
+        conn,
+        token,
+        state,
+        pairing,
+        first_frame,
+        Slot::untracked(),
+        None,
+    )
+    .await
 }
 
-/// [`serve_unauthenticated_within`] holding the connection's `slot` among those still opening (K16) until its token proves it.
+/// [`serve_unauthenticated_within`] holding the connection's `slot` among those still opening (K16) until its token proves it. `life`:
+/// what the connection's stream notes ([`Watched`]), so a window that went silent is ended ([`super::life::CLIENT_SILENCE`]).
 async fn serve_unauthenticated_counted<S>(
     mut conn: Conn<S>,
     token: Option<&str>,
@@ -136,6 +147,7 @@ async fn serve_unauthenticated_counted<S>(
     pairing: Option<crate::pairing_net::PairPeer>,
     first_frame: Duration,
     slot: Slot,
+    life: Option<&Life>,
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -188,11 +200,18 @@ where
             let role = || state.auth.access(token);
             // ADR-0086 step 3: a hub that stepped down serves no window either (the subscribe is refused, an open one ends). Nor
             // does one whose enforced lease lapsed (Amendment E, S4), until a majority is back.
-            serve_client_while(conn, &state.hub, first, &role, &|| {
-                state.auth.check(token)
-                    && state.hub.superseded().is_none()
-                    && !state.hub.lease_lapsed()
-            })
+            serve_client_while(
+                conn,
+                &state.hub,
+                first,
+                &role,
+                &|| {
+                    state.auth.check(token)
+                        && state.hub.superseded().is_none()
+                        && !state.hub.lease_lapsed()
+                },
+                life,
+            )
             .await
         }
         _ => Err(ServeError::Refused),
@@ -261,9 +280,19 @@ async fn handle_counted(
         let Some(tcp) = websocket_only(tcp, peer, state, opening).await? else {
             return Ok(());
         };
-        let (conn, token) = upgrade(tcp, opening).await?;
-        return serve_unauthenticated_counted(conn, token.as_deref(), state, None, opening, slot)
-            .await;
+        let life = Life::new();
+        let (conn, token) = upgrade(Watched::new(tcp, life.clone()), opening).await?;
+        let life = life.of(conn.from_browser());
+        return serve_unauthenticated_counted(
+            conn,
+            token.as_deref(),
+            state,
+            None,
+            opening,
+            slot,
+            Some(&life),
+        )
+        .await;
     };
     let stream = tokio::time::timeout(opening, acceptor.accept(tcp))
         .await
@@ -297,113 +326,119 @@ async fn handle_counted(
     let Some(stream) = websocket_only(stream, peer, state, opening).await? else {
         return Ok(());
     };
-    let (conn, token) = upgrade(stream, opening).await?;
-    match identity {
-        Some(id) => {
-            if !admits(&state.hub, &id, previous_ca.as_ref(), now_ms()) {
-                // ADR-0086 step 4: a machine whose certificate is known revoked is told so (a standby deletes its copy on it); a read
-                // that failed says nothing and the connection is dropped without a word, as before.
-                if known_revoked(&state.hub, &id) {
-                    let mut conn = conn;
-                    conn.close_with(ErrorCode::AuthDeviceRevoked.as_str()).await;
-                }
-                return Err(ServeError::Protocol(
-                    Error::new(ErrorCode::AuthDeviceRevoked).with("device_id", id.node_id.as_str()),
-                ));
-            }
-            // K16: an admitted machine is no longer opening, and its address is signed in.
-            slot.proved(now_ms());
-            // ADR-0085: the first connection with a certificate starts the week after which the machine's older certificates are revoked.
-            // Failing to record it must not stop a machine that is allowed in.
-            // F2799: not by a hub that stepped down or whose enforced lease lapsed: noting starts the week after which the machine's
-            // older certificates are revoked, and such a hub is no one to start it (the machine is told the record, not enrolled).
-            if state.hub.fenced().is_none() {
-                if let Err(e) = Enrollment::new(state.hub.store()).note_connected(
-                    &id.node_id,
-                    &id.serial_hex,
-                    (!id.from_previous_ca).then_some(&id.key_hash),
-                    now_ms(),
-                ) {
-                    crate::log_line!("node {}: could not note its certificate: {e:?}", id.node_id);
-                }
-            }
+    let Some(id) = identity else {
+        let life = Life::new();
+        let (conn, token) = upgrade(Watched::new(stream, life.clone()), opening).await?;
+        let life = life.of(conn.from_browser());
+        return serve_unauthenticated_counted(
+            conn,
+            token.as_deref(),
+            state,
+            pairing,
+            opening,
+            slot,
+            Some(&life),
+        )
+        .await;
+    };
+    let (conn, _) = upgrade(stream, opening).await?;
+    if !admits(&state.hub, &id, previous_ca.as_ref(), now_ms()) {
+        // ADR-0086 step 4: a machine whose certificate is known revoked is told so (a standby deletes its copy on it); a read
+        // that failed says nothing and the connection is dropped without a word, as before.
+        if known_revoked(&state.hub, &id) {
             let mut conn = conn;
-            // The first frame decides; a peer that says nothing is dropped like a silent node (ADR-0070).
-            let first = match tokio::time::timeout(NODE_SILENCE, conn.recv()).await {
-                Ok(r) => r?,
-                Err(_) => return Err(ServeError::Silent),
-            };
-            let Some(first) = first else {
-                return Ok(());
-            };
-            // ADR-0061: a one-shot question on a connection of its own.
-            if (first.stream_id, first.kind) == (STREAM_COMMANDS, 0) {
-                return serve_node_query(conn, &state.hub, state.ca.as_ref(), &id, first).await;
-            }
-            // ADR-0086 step 4: a standby's replication connection says so in its `Hello` (never with a certificate of the CA before a
-            // takeover: a standby follows only this hub's own).
-            if (first.stream_id, first.kind) == (STREAM_CONTROL, kinds::HELLO)
-                && v1::Hello::decode(first.payload.as_slice())
-                    .is_ok_and(|h| h.role == v1::Role::Standby as i32)
-            {
-                if id.from_previous_ca {
-                    return Err(ServeError::Protocol(
-                        Error::new(ErrorCode::HubStandbyNotAllowed)
-                            .with("node_id", id.node_id.as_str()),
-                    ));
-                }
-                return serve_replica(
-                    conn,
-                    first,
-                    &state.hub,
-                    &state.support,
-                    &id.node_id,
-                    &id.serial_hex,
-                    ReplicaTiming::default(),
-                )
-                .await;
-            }
-            // Revoking a node ends its connection, not only its next one (checked inside the conversation, so it ends as any other).
-            // While the connection is open, only a record that says "revoked" ends it: a store that cannot be read right now is
-            // logged and the connection kept (#558 review), where the check at connect time above refuses on any doubt.
-            let active = || {
-                // F2799: a machine of the CA before a takeover is taken only inside the takeover window, as at connect time: an
-                // open connection ends when the window does (a takeover time that cannot be read takes none).
-                if id.from_previous_ca
-                    && !state
-                        .hub
-                        .previous_ca_kept()
-                        .is_some_and(|p| p.trusted_at(now_ms()))
-                {
-                    return false;
-                }
-                match Enrollment::new(state.hub.store()).is_active(&id.serial_hex) {
-                    Ok(active) => active,
-                    Err(_) => {
-                        crate::log_line!(
-                            "node {}: enrollment record unreadable; connection kept",
-                            id.node_id
-                        );
-                        true
-                    }
-                }
-            };
-            serve_node_from(
-                conn,
-                Some(first),
-                &id.node_id,
-                &state.hub,
-                &state.support,
-                NODE_SILENCE,
-                &active,
-            )
-            .await
+            conn.close_with(ErrorCode::AuthDeviceRevoked.as_str()).await;
         }
-        None => {
-            serve_unauthenticated_counted(conn, token.as_deref(), state, pairing, opening, slot)
-                .await
+        return Err(ServeError::Protocol(
+            Error::new(ErrorCode::AuthDeviceRevoked).with("device_id", id.node_id.as_str()),
+        ));
+    }
+    // K16: an admitted machine is no longer opening, and its address is signed in.
+    slot.proved(now_ms());
+    // ADR-0085: the first connection with a certificate starts the week after which the machine's older certificates are revoked.
+    // Failing to record it must not stop a machine that is allowed in.
+    // F2799: not by a hub that stepped down or whose enforced lease lapsed: noting starts the week after which the machine's
+    // older certificates are revoked, and such a hub is no one to start it (the machine is told the record, not enrolled).
+    if state.hub.fenced().is_none() {
+        if let Err(e) = Enrollment::new(state.hub.store()).note_connected(
+            &id.node_id,
+            &id.serial_hex,
+            (!id.from_previous_ca).then_some(&id.key_hash),
+            now_ms(),
+        ) {
+            crate::log_line!("node {}: could not note its certificate: {e:?}", id.node_id);
         }
     }
+    let mut conn = conn;
+    // The first frame decides; a peer that says nothing is dropped like a silent node (ADR-0070).
+    let first = match tokio::time::timeout(NODE_SILENCE, conn.recv()).await {
+        Ok(r) => r?,
+        Err(_) => return Err(ServeError::Silent),
+    };
+    let Some(first) = first else {
+        return Ok(());
+    };
+    // ADR-0061: a one-shot question on a connection of its own.
+    if (first.stream_id, first.kind) == (STREAM_COMMANDS, 0) {
+        return serve_node_query(conn, &state.hub, state.ca.as_ref(), &id, first).await;
+    }
+    // ADR-0086 step 4: a standby's replication connection says so in its `Hello` (never with a certificate of the CA before a
+    // takeover: a standby follows only this hub's own).
+    if (first.stream_id, first.kind) == (STREAM_CONTROL, kinds::HELLO)
+        && v1::Hello::decode(first.payload.as_slice())
+            .is_ok_and(|h| h.role == v1::Role::Standby as i32)
+    {
+        if id.from_previous_ca {
+            return Err(ServeError::Protocol(
+                Error::new(ErrorCode::HubStandbyNotAllowed).with("node_id", id.node_id.as_str()),
+            ));
+        }
+        return serve_replica(
+            conn,
+            first,
+            &state.hub,
+            &state.support,
+            &id.node_id,
+            &id.serial_hex,
+            ReplicaTiming::default(),
+        )
+        .await;
+    }
+    // Revoking a node ends its connection, not only its next one (checked inside the conversation, so it ends as any other).
+    // While the connection is open, only a record that says "revoked" ends it: a store that cannot be read right now is
+    // logged and the connection kept (#558 review), where the check at connect time above refuses on any doubt.
+    let active = || {
+        // F2799: a machine of the CA before a takeover is taken only inside the takeover window, as at connect time: an
+        // open connection ends when the window does (a takeover time that cannot be read takes none).
+        if id.from_previous_ca
+            && !state
+                .hub
+                .previous_ca_kept()
+                .is_some_and(|p| p.trusted_at(now_ms()))
+        {
+            return false;
+        }
+        match Enrollment::new(state.hub.store()).is_active(&id.serial_hex) {
+            Ok(active) => active,
+            Err(_) => {
+                crate::log_line!(
+                    "node {}: enrollment record unreadable; connection kept",
+                    id.node_id
+                );
+                true
+            }
+        }
+    };
+    serve_node_from(
+        conn,
+        Some(first),
+        &id.node_id,
+        &state.hub,
+        &state.support,
+        NODE_SILENCE,
+        &active,
+    )
+    .await
 }
 
 /// The WebSocket upgrade of `stream`, done within `opening` (audit F880).
