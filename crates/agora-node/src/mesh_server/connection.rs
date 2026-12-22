@@ -122,15 +122,18 @@ pub(super) fn poll_asks(
 ) -> io::Result<()> {
     let mut still = Vec::new();
     for (rid, ask_id, deadline) in waiting.drain(..) {
-        let (status, limits) = {
+        let (status, estimate) = {
             let mut m = owned.mesh.lock().unwrap_or_else(|e| e.into_inner());
-            (m.ask_status(&ask_id, now_ms()), m.limits())
+            let now = now_ms();
+            // Only for the poll that ends it: `ask_status` forgets the ask.
+            let estimate = (now >= deadline).then(|| m.ask_estimate(&ask_id)).flatten();
+            (m.ask_status(&ask_id, now), estimate)
         };
         if status == AskStatus::Pending {
             still.push((rid, ask_id, deadline));
         } else {
             owned.ids.remove(&ask_id); // ask_status already consumed or expired it
-            reply(&conn.finish_ask(&rid, &status, &limits))?;
+            reply(&conn.finish_ask(&rid, &status, estimate))?;
         }
     }
     *waiting = still;

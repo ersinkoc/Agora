@@ -21,7 +21,7 @@ Web penceresinde sağ çubuktan **Projeler** bölümünü açıp bir proje seçi
 | `workspace_status` | Yok | Çalışma alanınızda ve projenizde başka kimlerin çalıştığı, açık görevler, tutulan yollar ve kısa bir `summary` |
 | `machines_list` | Yok | Her makine için `id`, `online`, `os`, `build`, `agents_running`, `last_seen_ms` |
 | `send_message` | `to` (`agent_id`, `MACHINE/AGENT_ID` veya `#channel`), `body`, `refs`, `reply_to`, `wake_feedback` (true ile son yerel uyandırma tahmini istenir) | `message_id` |
-| `ask` | `to`, `question`, `timeout_s` (varsayılan 600) | Yanıt veya `mesh.timeout` hatası |
+| `ask` | `to`, `question`, `timeout_s` (varsayılan 600) | Yanıt veya `mesh.timeout` hatası; hatadaki `wake` değeri `unread` ise o ajanı uyandıracak bir şey yoktu. Önce `agents_list` içindeki `reach` değerine bakın: `unread` ise `send_message` daha uygundur |
 | `inbox` | `since` (bir `message_id`), `limit` | Her mesaj için `message_id`, `from`, `body`, `refs`, `at`, `kind`, `reply_to`, `provenance` |
 | `inbox_wait` | `since`, `limit`, `timeout_s` (varsayılan 600, en az 5, en fazla 3600) | Mesaj gelince `inbox` ile aynı sonuç, süre dolunca `[]` döner. Yalnızca kullanıcı veya göreviniz diğer ajanlar için erişilebilir kalmanızı istediyse görevler arasında kullanın. Son `message_id` ile yeniden çağırın. Kullanıcının talimatı önceliklidir. Toplu çağrı içinde kullanmayın. |
 | `task_list` | `status` (`open`, `claimed`, `review`, `done`), `task_id`, `before` (önceki sayfanın `next_before` değerini verin) | Her görev için `task_id`, `title`, `status`, `owner`, `depends_on`. Büyük panonun bir bölümü döner. İkinci öğe dışarıda kalanları açıklar. |

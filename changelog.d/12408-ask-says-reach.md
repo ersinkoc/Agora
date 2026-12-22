@@ -1,0 +1,1 @@
+- An agent whose question to another agent runs out of time learns whether that agent was going to be woken at all, so it can send a message instead (t-12408).

@@ -10,7 +10,7 @@ the node per MCP connection; agents cannot impersonate each other.
 | `machines_list` | `{}` | `{ machines: [{ id, online, os, build, agents_running, last_seen_ms }], partial }` (ADR-0112; listed only when the node offers it, see "The hub-wide view") |
 | `machine_load` | `{}` | `{ cpus, cpu_busy_permille, memory_total_bytes, memory_available_bytes, load_avg_1m?, at_ms, busy: ["cpu"\|"memory"], agents: [{ agent_id, you, cpu_permille, memory_bytes, processes, outliving }], others: { agents, cpu_permille, memory_bytes } }` (ADR-0197; read only, answered by the agent's own node, see "How busy this machine is") |
 | `send_message` | `{ to: agent_id \| "#channel", body: string, refs?: [path\|commit\|task_id], wake_feedback?: boolean }` | `{ message_id, wake?, wake_reason? }` |
-| `ask` | `{ to, question, timeout_s?: number (default 600) }` | `{ reply, from }` or error `mesh.timeout`; an agent on another machine is `mesh.recipient_remote` |
+| `ask` | `{ to, question, timeout_s?: number (default 600) }` | `{ reply, from }` or error `mesh.timeout` (`wake?`, `wake_reason?`, see "Reach"); an agent on another machine is `mesh.recipient_remote` |
 | `preview_suggest` | `{ port: 1..65535, note?: string (at most 200 bytes) }` | `{ suggested: true, port }`, or `mesh.rate_limited` (ADR-0088: the node raises `PreviewSuggested`, a card with Open for the person; it never opens anything; the same port is said once a minute per agent, at most 10 different an hour; listed only where the node takes it) |
 | `inbox` | `{ since?: message_id, limit?: number }` | `[{ message_id, from, body, refs, at, provenance }]` |
 | `inbox_wait` | `{ since?: message_id, limit?: number, timeout_s?: number (default 600, at most 3600) }` | as `inbox`, once at least one message is there; `[]` when the time runs out (see "Waiting for messages") |
@@ -264,6 +264,10 @@ or `unread` when no wake is expected. Neither proves a turn began. The optional 
 An absent estimate (including older peers or remote delivery) is unknown. The local rows of `agents_list`
 and `workspace_status` use the same sender and last observed leader. A waiting hook or inbox wait takes priority.
 Delivery rechecks the run's consent. The estimate grants no authority.
+An `ask` that runs out says the same two words about the agent it asked, as they were at the timeout (t-12408): `mesh.timeout` with
+`wake` and, where the reason is known, `wake_reason` (never the general `local_policy`). With `unread` nothing was going to wake it, so
+the question waits in its inbox until it reads it. They are left out when that agent went away or belongs to another project. The ask
+itself waits as before, whatever the reach.
 
 A running agent no mail can reach says `reach` `none` with `reach_reason` `no_mesh_tool` (t-6321, ADR-0175 decision 6): its kind is
 given no mesh tools (no `[mcp]`, as antigravity's) and nothing finished MCP `initialize` on its socket within 2 minutes of the node

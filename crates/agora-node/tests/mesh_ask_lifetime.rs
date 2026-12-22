@@ -217,9 +217,10 @@ fn a_cancelled_ask_frees_its_slot_and_gets_no_answer() {
         "an answer came for a cancelled request: {reply}"
     );
     let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    // t-12408: the timeout says nothing was going to wake `b`, whose reason nobody knows.
     assert_eq!(
-        serde_json::from_str::<Value>(text).unwrap()["error"]["code"],
-        "mesh.timeout"
+        serde_json::from_str::<Value>(text).unwrap()["error"],
+        json!({"code": "mesh.timeout", "params": {"wake": "unread"}})
     );
     // The cancelled asks are gone from the broker: an answer to one is an ordinary message.
     let first = received(&server, "q10");

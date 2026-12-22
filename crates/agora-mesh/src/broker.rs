@@ -2337,6 +2337,18 @@ impl Mesh {
         AskStatus::Pending
     }
 
+    /// t-12408: whether mail is likely to reach whom `ask_id` asks now, in the words of [`Mesh::delivery_estimate`], for the asker's
+    /// timeout. `unread` with no known reason stays without one here, never `local_policy`: a run taken up from the holder is unread too,
+    /// and no policy did that (t-12464). Read it before [`Mesh::ask_status`], which forgets an ask that ran out. `None` when the asked
+    /// agent went away or is not of the asker's project: the timeout then says no more than that.
+    pub fn ask_estimate(&self, ask_id: &str) -> Option<(&'static str, Option<&'static str>)> {
+        let ask = self.asks.get(ask_id)?;
+        let (from, to) = (self.agent_info(&ask.from)?, self.agent_info(&ask.to)?);
+        agora_core::same_project(&from.project, &to.project)
+            .then(|| self.delivery_estimate(&ask.from, ask.to.as_str()))
+            .map(|(wake, reason)| (wake, reason.filter(|r| *r != "local_policy")))
+    }
+
     /// Discards an ask whose originating caller can no longer consume its answer. Another agent cannot cancel it.
     /// Completed answers remain available to live callers until polled; their transport owns cancellation on disconnect.
     pub fn cancel_ask(&mut self, from: &AgentId, ask_id: &str) -> bool {

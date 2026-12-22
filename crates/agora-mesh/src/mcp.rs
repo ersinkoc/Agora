@@ -420,7 +420,9 @@ pub fn tools() -> Vec<Value> {
                    ("wake_feedback", boolean("Include the local wake estimate for a direct message")),
                    ("reply_to", string("message_id from your inbox that this answers (answers an ask)"))],
                  &["to", "body"])),
-        t("ask", "Ask one agent on this machine a question and wait for its reply.",
+        t("ask",
+          "Ask one agent on this machine a question and wait for its reply. See its reach in agents_list first: an agent \
+           with reach unread answers only when it next reads its inbox, so send_message is better there.",
           schema(&[("to", string("agent_id")), ("question", string("The question")),
                    ("timeout_s", number("Seconds to wait (default 600)"))], &["to", "question"])),
         t("inbox",
@@ -2003,7 +2005,13 @@ impl McpConnection {
         })
     }
 
-    pub fn finish_ask(&self, request_id: &Value, status: &AskStatus, limits: &Limits) -> Message {
+    /// `estimate`: [`Mesh::ask_estimate`] as it was when `status` was read; a timeout says it (t-12408).
+    pub fn finish_ask(
+        &self,
+        request_id: &Value,
+        status: &AskStatus,
+        estimate: Option<(&str, Option<&str>)>,
+    ) -> Message {
         let result = match status {
             AskStatus::Answered { reply, from } => {
                 ok_result(&json!({"reply": reply, "from": from.as_str()}))
@@ -2011,9 +2019,15 @@ impl McpConnection {
             AskStatus::TimedOut | AskStatus::Pending => {
                 // `Pending` is a caller mistake; answering "timed out" is the safe reading.
                 let e = agora_protocol::Error::new(agora_protocol::ErrorCode::MeshTimeout);
-                let _ = limits;
+                let mut params = json!({});
+                if let Some((wake, reason)) = estimate {
+                    params["wake"] = json!(wake);
+                    if let Some(reason) = reason {
+                        params["wake_reason"] = json!(reason);
+                    }
+                }
                 text_result(
-                    &json!({"error": {"code": e.code.as_str(), "params": {}}}),
+                    &json!({"error": {"code": e.code.as_str(), "params": params}}),
                     true,
                 )
             }
@@ -4042,7 +4056,7 @@ mod tests {
             json!({"to": "a", "body": "8080", "reply_to": ask_id}),
         );
         let st = m.ask_status(&ask_id, 1700);
-        let Message::Response { result, .. } = a.finish_ask(&request_id, &st, &m.limits()) else {
+        let Message::Response { result, .. } = a.finish_ask(&request_id, &st, None) else {
             panic!()
         };
         let v: Value =
@@ -4052,8 +4066,7 @@ mod tests {
             (Some("8080"), Some("b"))
         );
         // A timeout is the `mesh.timeout` tool error.
-        let Message::Response { result, .. } =
-            a.finish_ask(&json!(8), &AskStatus::TimedOut, &m.limits())
+        let Message::Response { result, .. } = a.finish_ask(&json!(8), &AskStatus::TimedOut, None)
         else {
             panic!()
         };
@@ -4062,6 +4075,83 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("mesh.timeout"));
+    }
+
+    /// t-12408: an ask that ran out says whether mail was likely to reach the asked agent, in the words `agents_list` and
+    /// `wake_feedback` use, and nothing about an agent of another project or one that went away.
+    #[test]
+    fn an_ask_that_ran_out_says_whether_the_asked_agent_is_reached() {
+        let asked = |prepare: &dyn Fn(&mut Mesh), meanwhile: &dyn Fn(&mut Mesh)| {
+            let (mut m, mut a, _) = setup();
+            prepare(&mut m);
+            let Outcome::Waiting { ask_id, .. } = call(
+                &mut a,
+                &mut m,
+                1000,
+                "ask",
+                json!({"to": "b", "question": "port?", "timeout_s": 5}),
+            ) else {
+                panic!("the ask waits, whatever the reach")
+            };
+            meanwhile(&mut m);
+            let estimate = m.ask_estimate(&ask_id);
+            let status = m.ask_status(&ask_id, 6000);
+            assert_eq!(status, AskStatus::TimedOut);
+            assert_eq!(m.ask_estimate(&ask_id), None, "forgotten with the ask");
+            let Message::Response { result, .. } = a.finish_ask(&json!(7), &status, estimate)
+            else {
+                panic!()
+            };
+            assert_eq!(result["isError"], true);
+            let v: Value =
+                serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(v["error"]["code"], "mesh.timeout");
+            v["error"]["params"].clone()
+        };
+        let b = || AgentId::new("b");
+        let nothing = |_: &mut Mesh| {};
+        // Nothing wakes it: the ask was only counted.
+        assert_eq!(
+            asked(&nothing, &nothing),
+            json!({"wake": "unread"}),
+            "no reason is known, so none is said"
+        );
+        // Woken, but in a turn; and waiting on its inbox.
+        let busy = |m: &mut Mesh| {
+            m.set_standby([b()].into());
+            m.set_wake_rules(
+                [(
+                    b(),
+                    crate::broker::WakeRule {
+                        busy: true,
+                        ..Default::default()
+                    },
+                )]
+                .into(),
+            );
+        };
+        assert_eq!(
+            asked(&busy, &nothing),
+            json!({"wake": "pending", "wake_reason": "busy"})
+        );
+        assert_eq!(
+            asked(&nothing, &|m| m.inbox_wait_changed(&b(), true)),
+            json!({"wake": "pending"})
+        );
+        // It went away while the ask waited.
+        assert_eq!(
+            asked(&nothing, &|m| {
+                m.unregister(&b(), 2000);
+            }),
+            json!({})
+        );
+        // Another project's agent: no more than the timeout.
+        let elsewhere = |m: &mut Mesh| {
+            let mut other = agent("b");
+            other.project = "elsewhere".into();
+            m.register(other);
+        };
+        assert_eq!(asked(&elsewhere, &nothing), json!({}));
     }
 
     #[test]
