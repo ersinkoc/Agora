@@ -782,8 +782,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   dropped beside slow windows and phones. Decide with t-6736's slow-window row, measured with the cap on.
 - [Remote Vite measurement](../specs/preview.md#remote-preview-measurement-2026-12-19-t-6735) (t-6735): keep the per-connection
   rate and lifetime total unlimited. Six busy tabs took command p95 from 7.6 to 13.2 ms. Staggering requests brought it to
-  6.9 ms. Before changing the relay, repeat on a direct link with an RTT baseline and compare aggregate preview pacing
-  against the current queue, including the cost to page loads.
+  6.9 ms. In the [loopback measurements](../design/performance.md#terminal-echo-during-a-preview-load-t-12641-2026-12-22)
+  (t-12641), a page load increased median key-to-display time from 50.4 to 317 ms at a simulated 5 Mbit/s and 40 ms RTT.
+  Before changing the relay, compare aggregate preview pacing with the current queue on the same fixtures (t-12953),
+  including the cost to page loads, and verify on a direct network link with an RTT baseline.
 
 ## Flaky tests (fix with a proof)
 
