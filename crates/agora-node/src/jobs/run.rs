@@ -69,6 +69,11 @@ pub struct Place<'a> {
     pub memory_watch: Option<u64>,
     /// The scope's name (`agora-job-<agent>-<job>-<node pid>`), made into its unit by the platform.
     pub scope_name: String,
+    /// Told the job's first process once, right after its start (t-12903: kept, so the next node can end what a killed one left).
+    pub on_first: Option<&'a dyn Fn(&agora_platform::ProcessIdentity)>,
+    /// Told now and then ([`super::left::SEEN_EVERY`]), on the job's own thread, a moment ([`agora_platform::process_clock`]) at which its
+    /// first process had not ended.
+    pub on_alive: Option<&'a dyn Fn(u64)>,
 }
 
 /// How a job ran.
@@ -275,6 +280,48 @@ fn in_groups_of_their_own(root: u32, job: u32) -> Vec<agora_platform::ProcessIde
     members
 }
 
+/// Runs `end`, which ends process group `job` or more, and then ends what the processes `roots` had below them outside that group: named
+/// before `end`, while their tree still stands, and each ended only while its pid and start time still name it. `still`: whether a root's
+/// pid is still the process the caller means, asked after the look below it; when not, what was found there is a stranger's and is
+/// passed over. How many of these were ended.
+pub(super) fn end_with_apart(
+    roots: &[u32],
+    job: u32,
+    still: impl Fn(u32) -> bool,
+    end: impl FnOnce(),
+) -> usize {
+    let mut apart = Vec::new();
+    for root in roots {
+        let below = in_groups_of_their_own(*root, job);
+        if !still(*root) {
+            continue;
+        }
+        for m in below {
+            if !apart.contains(&m) {
+                apart.push(m);
+            }
+        }
+    }
+    end();
+    // And what those started in between.
+    for i in 0..apart.len() {
+        let since = in_groups_of_their_own(apart[i].pid, job);
+        // Asked after the look: a pid given to another process since names a stranger, and so does all below it.
+        if !agora_platform::process_still_running(&apart[i]) {
+            continue;
+        }
+        for new in since {
+            if !apart.contains(&new) {
+                apart.push(new);
+            }
+        }
+    }
+    apart
+        .iter()
+        .filter(|m| agora_platform::kill_process_if_same(m).unwrap_or(false))
+        .count()
+}
+
 /// Whether the scope at `dir` holds exactly the cap `cap` (Linux `memory.max`): never "about" it, so a cap that did not apply is caught.
 /// The kernel keeps it in whole pages, so the caps the runner asks for are whole MiB (`probe::CAP_GRAIN`).
 fn cap_in_force(dir: &Path, cap: u64) -> bool {
@@ -367,6 +414,11 @@ pub fn run(
         return done(Ended::Refused("memory_cap"), String::new());
     }
     let pid = child.id();
+    if let Some(told) = place.on_first {
+        if let Ok(first) = agora_platform::process_identity(pid) {
+            told(&first);
+        }
+    }
     let io_lowered = agora_platform::io_priority_idle(pid);
     drop(child.stdin.take());
     // Bounded: a job that writes faster than its output is taken waits on its own pipe, and the node's memory stays bounded.
@@ -413,6 +465,7 @@ pub fn run(
         read_at: None,
     };
     let limit = job.timeout;
+    let mut told_alive: Option<Instant> = None;
     let mut tree_usage: Option<agora_platform::ScopeUsage> = None;
     let mut tree_read: Option<Instant> = None;
     let mut watched = Watched {
@@ -425,29 +478,18 @@ pub fn run(
         // A signal to the job's process group does not reach what it started in a group of its own; where no scope or job object holds
         // those either (macOS; on Linux a confined agent's job, t-12743, or one with no user manager), they are named before the tree
         // falls apart and ended one by one. What left the tree by a double fork is not among them.
-        let mut apart = if scope.found.is_none() && !agora_platform::TREE_CAPS_MEMORY {
-            in_groups_of_their_own(pid, pid)
+        let roots: &[u32] = if scope.found.is_none() && !agora_platform::TREE_CAPS_MEMORY {
+            &[pid]
         } else {
-            Vec::new()
+            &[]
         };
-        agora_platform::kill_tree(child, &tree);
-        // And what those started in between.
-        for i in 0..apart.len() {
-            let since = in_groups_of_their_own(apart[i].pid, pid);
-            // Asked after the look: a pid given to another process since names a stranger, and so does all below it.
-            if !agora_platform::process_still_running(&apart[i]) {
-                continue;
-            }
-            for new in since {
-                if !apart.contains(&new) {
-                    apart.push(new);
-                }
-            }
-        }
-        for member in &apart {
-            left_ended +=
-                usize::from(agora_platform::kill_process_if_same(member).unwrap_or(false));
-        }
+        // This process's own child, not collected before `kill_tree`: its pid is no other's.
+        left_ended += end_with_apart(
+            roots,
+            pid,
+            |_| true,
+            || agora_platform::kill_tree(child, &tree),
+        );
         if let Some(s) = &scope.found {
             left_ended += agora_platform::end_agent_scope(s, SCOPE_GRACE);
         }
@@ -480,7 +522,20 @@ pub fn run(
             end_all(&mut child, &scope);
             break Ended::MemoryCap;
         }
-        match agora_platform::try_wait_tree(&mut child, &tree) {
+        // The clock before the look: what has not ended when looked at had not ended then.
+        let moment = if place.on_alive.is_some()
+            && told_alive.is_none_or(|t| t.elapsed() >= super::left::SEEN_EVERY)
+        {
+            agora_platform::process_clock()
+        } else {
+            None
+        };
+        let looked = agora_platform::try_wait_tree(&mut child, &tree);
+        if let (Ok(None), Some(moment), Some(told)) = (&looked, moment, place.on_alive) {
+            told_alive = Some(Instant::now());
+            told(moment);
+        }
+        match looked {
             Ok(Some(status)) => {
                 let code = status
                     .code()
@@ -729,6 +784,8 @@ mod tests {
             memory_cap: None,
             memory_watch: None,
             scope_name: format!("agora-job-test-{tag}-{}", std::process::id()),
+            on_first: None,
+            on_alive: None,
         }
     }
 

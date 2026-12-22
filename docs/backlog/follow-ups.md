@@ -642,6 +642,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   run's; WrongStack's ids are read from file contents, not chosen by the node or named by the file, so neither the `clear` proof
   (no file of that id) nor the node-chosen id holds. `resume` could use the transcript index (`session_list::list` by id, this account
   and worktree); `clear` needs a new proof or a node-chosen id.
+- **After a killed node, two kinds of a job's leftovers run on** (t-12903, ADR-0197). The next node ends the job's session, not a child that
+  made a session of its own and whose parent is gone (macOS, and on Linux a job with no scope), nor anything when it starts with jobs off.
+  The first needs the member kept while the job runs, or t-12772's scope; the second a look at the kept file whatever the policy says.
 - **A running job's figures and the jobs' share of a machine** (ADR-0197 §3, t-12005). The window's Jobs say how long a running job has
   run, but not its CPU and memory: `JobChanged` is sent only when a job's state changes, and the node fills `memory_peak_bytes` and `cpu_ms`
   from the outcome alone (`jobs/runner.rs`), though it reads a running job's scope (`jobs/run.rs`). Nor is the jobs' share of the machine's

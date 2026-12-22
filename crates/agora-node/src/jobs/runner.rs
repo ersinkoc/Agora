@@ -16,7 +16,7 @@ use agora_core::AgentId;
 use agora_mesh::mcp::jobs as limits;
 
 use super::run::{self, Job, Outcome, Place};
-use super::store;
+use super::{left, store};
 use super::{
     By, CancelRefused, Class, Ended, JobId, JobRequest, JobView, OnChange, SubmitRefused,
     Submitted, Unknown, DEFAULT_TIMEOUT_S, ENDED_KEPT, MAX_NOTE, MAX_WAITING_NODE,
@@ -136,6 +136,8 @@ struct Entry {
     job: Job,
     place: PlaceParts,
     stop: Arc<AtomicBool>,
+    /// Its first process while it runs (t-12903).
+    first: Option<left::First>,
 }
 
 /// What [`Place`] is made of for this job.
@@ -192,6 +194,8 @@ pub struct Inner {
     /// How many started jobs' threads have not come back yet, for [`Inner::stop_all`].
     threads: Mutex<usize>,
     thread_back: Condvar,
+    /// The running jobs' first processes, each with the moment it was last seen alive.
+    seen: Mutex<BTreeMap<JobId, (left::First, u64)>>,
 }
 
 /// What the dispatching thread does next.
@@ -219,10 +223,10 @@ impl Inner {
         let now = (sources.now_ms)();
         // What the last node did not tell the end of: it ended with that node, never to run again (its command and variables were
         // never kept), and is told once.
-        let recovered: Vec<JobView> = store::read(&cfg.data)
-            .iter()
-            .filter_map(|r| r.ended(now))
-            .collect();
+        let kept = store::read(&cfg.data);
+        // t-12903: ended before it is told as ended, and before this node starts jobs of its own.
+        left::end_left(&cfg.data, kept.iter().filter_map(|r| r.first.as_ref()));
+        let recovered: Vec<JobView> = kept.iter().filter_map(|r| r.ended(now)).collect();
         let (tx, rx) = mpsc::channel::<Tell>();
         let handlers = Arc::new(Handlers::default());
         let dispatch = Arc::clone(&handlers);
@@ -260,6 +264,7 @@ impl Inner {
                             target_key: String::new(),
                         },
                         stop: Arc::new(AtomicBool::new(true)),
+                        first: None,
                     },
                 );
                 keep_ended(&mut state, v.id);
@@ -281,6 +286,7 @@ impl Inner {
                 stopping: AtomicBool::new(false),
                 threads: Mutex::new(0),
                 thread_back: Condvar::new(),
+                seen: Mutex::new(BTreeMap::new()),
             }
         });
         // The kept file now holds only what is recovered, until the first handler is told it.
@@ -351,7 +357,11 @@ impl Inner {
                         e.view.ended.is_none() || st.untold.contains(&e.view.id)
                     }
                 })
-                .filter_map(|e| store::Record::of(&e.view))
+                .filter_map(|e| {
+                    let mut r = store::Record::of(&e.view)?;
+                    r.first = e.first.clone().filter(|_| e.view.ended.is_none());
+                    Some(r)
+                })
                 .collect();
             (st.generation, records)
         };
@@ -562,6 +572,7 @@ impl Inner {
                     job,
                     place: parts,
                     stop: Arc::new(AtomicBool::new(false)),
+                    first: None,
                 },
             );
         }
@@ -578,6 +589,23 @@ impl Inner {
             position: view.position,
             waits_for: view.waits_for,
         })
+    }
+
+    /// t-12903: job `id`'s first process was seen alive at `moment` (`None`: the job is over). Called on the job's own thread, never on
+    /// the node's tick: it writes a file.
+    fn seen(&self, id: &JobId, alive: Option<(left::First, u64)>) {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(alive) = alive else {
+            seen.remove(id);
+            return;
+        };
+        seen.insert(*id, alive);
+        if let Err(e) = left::write_seen(&self.cfg.data, seen.values()) {
+            crate::log_line!(
+                "jobs: the time they were last seen could not be written: {:?}",
+                e.kind()
+            );
+        }
     }
 
     /// The node's supervision tick: an admission pass, and the logs swept once an hour.
@@ -651,6 +679,7 @@ impl Inner {
                     job: e.job.clone(),
                     place: e.place.clone(),
                     stop: Arc::clone(&e.stop),
+                    first: None,
                 };
                 // Marked in use before the job starts, under the lock the target sweep takes too.
                 *st.targets.entry(key).or_insert(0) += 1;
@@ -727,7 +756,23 @@ impl Inner {
         if let (Some(sb), Ok(dir)) = (sandbox.as_mut(), target_dir.as_ref()) {
             sb.write.push(dir.clone());
         }
+        let kept = std::cell::OnceCell::new();
+        let keep = |first: &agora_platform::ProcessIdentity| {
+            let first = left::First::of(first);
+            if let Some(e) = self.lock().jobs.get_mut(&id) {
+                e.first = Some(first.clone());
+            }
+            self.persist();
+            let _ = kept.set(first);
+        };
+        let alive = |moment: u64| {
+            if let Some(first) = kept.get() {
+                self.seen(&id, Some((first.clone(), moment)));
+            }
+        };
         let place = Place {
+            on_first: Some(&keep),
+            on_alive: Some(&alive),
             checkout: &entry.place.checkout,
             sandbox: sandbox.as_ref(),
             target_dir: target_dir.ok(),
@@ -746,6 +791,7 @@ impl Inner {
         let redact = Arc::clone(&self.sources.redact);
         let mut outcome =
             (self.sources.run)(&entry.job, &place, file, &|s: &str| redact(s), &entry.stop);
+        self.seen(&id, None);
         // t-12903: ended because the node stops: its record stays in the kept file as it is, and the next node tells its end once
         // ([`Ended::NodeRestart`]). One cancelled before, or that ended by itself in that moment, is recorded as it ended.
         if outcome.ended == Ended::Cancelled && self.lock().with_node.contains(&id) {

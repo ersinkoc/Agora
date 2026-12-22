@@ -442,7 +442,16 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   job's scope, on Linux: a scope does not end with its first process), while the next node said the job had ended. Now the node tells each
   running job to end first thing in its stop, and the job's own thread ends it as a cancel does; the stop waits for that until about 4.5 s
   after it began, under `agora node`'s 5 s. No waiting job starts any more. Neither is recorded by the stopping node: the next one tells
-  both once, as ended with the node. A node killed outright still leaves such processes running.
+  both once, as ended with the node.
+- **A node that is killed** (t-12903; `agora_node::jobs::left`). It ends nothing itself, so the next node does, before it says those jobs
+  ended and starts jobs of its own; until a node starts, what the watcher's `SIGTERM` does not end runs on. The kept file names each
+  running job's first process (pid, start time, boot), and while a job runs its own thread writes every 2 s, unsynced, the moment it last
+  saw that process alive. A job leads a session numbered as its first process, and a process gets into a session only by being born in it
+  or by making it. So a process of that session is the job's when it is that first one, or was born after it and before the last moment
+  seen: a stranger's session with that number can only be made once the job's is empty. One such process proves the whole session, and all
+  in it are ended by pid and start time, with what they had below them in other sessions. When the pid is another process's by now, the
+  boot or the clock does not fit, or no process proves the session, nothing is touched and the log says so. Not reached: a child in a
+  session of its own whose parent is gone (where there is no scope), and jobs when the next node starts with jobs off.
 - **A job with no scope on Linux** (t-12743; a confined agent's, or any where there is no user manager). Its confinement has no pid namespace,
   so a signal to the job's group left a `setsid` child or one of bash's job control running after a time limit and a cancel (seen on
   gmktec). Both now end such members as on macOS above. What survives there: a process that left the tree (`setsid -f`), and after the

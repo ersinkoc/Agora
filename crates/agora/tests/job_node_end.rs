@@ -1,6 +1,6 @@
-//! t-12903 (F517653, ADR-0197 section 2 "Restarts"): a node that stops ends everything its running jobs started. A real
-//! `agora node run` runs a job of `agora-fake-agent`, submitted through the agent's own mesh socket; then the node is stopped as
-//! a person stops it (`SIGTERM`). The job's own process, its child in the job's process group, its child in a group of its own
+//! t-12903 (F517653, ADR-0197 section 2 "Restarts"): what a node's running jobs started ends with the node, or, when it was killed, with
+//! the start of the next one. A real `agora node run` runs a job of `agora-fake-agent`, submitted through the agent's own mesh socket;
+//! then the node is stopped as a person stops it (`SIGTERM`), or killed and started again. The job's own process, its child in the job's process group, its child in a group of its own
 //! (a shell's job control) and its child that ignores `SIGTERM` must all end; the agent, which the terminal holder keeps, and a process
 //! that is not the job's go on.
 //!
@@ -47,12 +47,20 @@ struct Rig {
     /// Short: it holds the sockets.
     dir: PathBuf,
     node: Option<Child>,
+    /// The node finds no user service manager, so its jobs get no scope on Linux.
+    no_scopes: bool,
     /// Every process the test must not leave, by pid and start time.
     left: Vec<ProcessIdentity>,
 }
 
 impl Drop for Rig {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            for name in ["node.log", "home/data/jobs/queue.json"] {
+                let text = std::fs::read_to_string(self.dir.join(name));
+                eprintln!("--- {name}\n{}", text.unwrap_or_else(|e| e.to_string()));
+            }
+        }
         if let Some(mut node) = self.node.take() {
             let _ = node.kill();
             let _ = node.wait();
@@ -70,7 +78,7 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    fn new(tag: &str) -> Self {
+    fn new(tag: &str, no_scopes: bool) -> Self {
         let dir = std::env::temp_dir().join(format!("agora-jne-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (home, repo) = (dir.join("home"), dir.join("demo"));
@@ -115,21 +123,50 @@ impl Rig {
         let mut rig = Self {
             dir,
             node: None,
+            no_scopes,
             left: Vec::new(),
         };
-        rig.node = Some(
-            Command::new(AGORA)
-                .args(["node", "run", "--project"])
-                .arg(&repo)
-                .env("AGORA_HOME", &home)
+        rig.start_node();
+        rig
+    }
+
+    /// Starts the node (again) on the rig's home.
+    fn start_node(&mut self) {
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.dir.join("node.log"))
+            .unwrap();
+        let mut cmd = Command::new(AGORA);
+        if self.no_scopes {
+            let nowhere = self.dir.join("no-manager");
+            cmd.env("XDG_RUNTIME_DIR", &nowhere).env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}", nowhere.join("bus").display()),
+            );
+        }
+        self.node = Some(
+            cmd.args(["node", "run", "--project"])
+                .arg(self.dir.join("demo"))
+                .env("AGORA_HOME", self.dir.join("home"))
                 .stdout(Stdio::null())
-                .stderr(Stdio::from(
-                    std::fs::File::create(rig.dir.join("node.log")).unwrap(),
-                ))
+                .stderr(Stdio::from(log))
                 .spawn()
                 .expect("start node"),
         );
-        rig
+    }
+
+    /// Kills the node outright once it has kept a moment at which it saw the job running after `last` was born.
+    fn kill_node(&mut self, last: u64) {
+        let seen = self.dir.join("home/data/jobs/seen");
+        wait("the job seen after its last process was born", || {
+            let text = std::fs::read_to_string(&seen).ok()?;
+            let at: u64 = text.trim().rsplit(' ').next()?.parse().ok()?;
+            (at > last).then_some(())
+        });
+        let mut node = self.node.take().unwrap();
+        node.kill().unwrap();
+        node.wait().unwrap();
     }
 
     /// Starts the fake agent; its id and its process.
@@ -161,7 +198,8 @@ impl Rig {
         (s.agent_id, process)
     }
 
-    /// Submits `script` as a job of `agent` on its own mesh socket, once the node offers jobs (after its check of the machine).
+    /// Submits `script` as a job of `agent` on its own mesh socket, once the node offers jobs (after its check of the machine). A bench:
+    /// it alone does not wait for free memory, and a small CI machine never has what a test or a build waits for.
     fn submit(&self, agent: &str, script: &str) {
         let path = self.dir.join(format!("home/r/{agent}.sock"));
         wait("the job tools", || {
@@ -187,7 +225,7 @@ impl Rig {
             let told = rpc(
                 "tools/call",
                 json!({"name": "job_submit", "arguments": {
-                    "argv": ["/bin/sh", "-c", script], "class": "test", "note": "node end", "timeout_s": 300}}),
+                    "argv": ["/bin/sh", "-c", script], "class": "bench", "note": "node end", "timeout_s": 300}}),
             )?;
             assert_eq!(told["result"]["isError"], false, "{told}");
             Some(())
@@ -195,11 +233,16 @@ impl Rig {
     }
 }
 
-fn a_job_ends_with_its_node(tag: &str, end: impl FnOnce(&mut Child)) {
+/// `end` ends the rig's node; it is told the start time of the job's youngest process and the job's processes, in the order named below.
+fn a_job_ends_with_its_node(
+    tag: &str,
+    no_scopes: bool,
+    end: impl FnOnce(&mut Rig, u64, &[ProcessIdentity]),
+) {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::HOLDER_BUILT {
         return;
     }
-    let mut rig = Rig::new(tag);
+    let mut rig = Rig::new(tag, no_scopes);
     let (agent, agent_process) = rig.agent();
     // A process that is no job's, in a session of its own as a job is.
     let mut cmd = Command::new("/bin/sleep");
@@ -224,8 +267,8 @@ fn a_job_ends_with_its_node(tag: &str, end: impl FnOnce(&mut Child)) {
     assert_eq!(started[1].group, started[0].pid);
     assert_eq!(started[2].group, started[2].pid, "a group of its own");
 
-    end(rig.node.as_mut().unwrap());
-    rig.node.as_mut().unwrap().wait().unwrap();
+    let last = started.iter().map(|p| p.started).max().unwrap();
+    end(&mut rig, last, &started);
     let still = || -> Vec<&str> {
         names
             .iter()
@@ -259,7 +302,43 @@ fn a_job_ends_with_its_node(tag: &str, end: impl FnOnce(&mut Child)) {
 
 #[test]
 fn a_stopped_nodes_jobs_leave_nothing_running() {
-    a_job_ends_with_its_node("t", |node| {
+    a_job_ends_with_its_node("t", false, |rig, _, _| {
+        let mut node = rig.node.take().unwrap();
         agora_platform::terminate_process(node.id()).unwrap();
+        node.wait().unwrap();
     });
+}
+
+/// The kill leaves the two that the watcher's one `SIGTERM` does not end; the next node ends them.
+fn a_killed_nodes_job_ends(tag: &str, no_scopes: bool) {
+    a_job_ends_with_its_node(tag, no_scopes, |rig, last, started| {
+        #[cfg(target_os = "linux")]
+        if no_scopes {
+            let cgroup = std::fs::read_to_string(format!("/proc/{}/cgroup", started[0].pid));
+            assert!(
+                !cgroup.unwrap().contains("agora-job-"),
+                "the job has a scope"
+            );
+        }
+        rig.kill_node(last);
+        std::thread::sleep(Duration::from_secs(2));
+        let runs: Vec<bool> = started
+            .iter()
+            .map(agora_platform::process_still_running)
+            .collect();
+        assert_eq!(runs, [false, false, true, true], "what the kill left");
+        rig.start_node();
+    });
+}
+
+#[test]
+fn a_killed_nodes_jobs_leave_nothing_running_once_a_node_starts() {
+    a_killed_nodes_job_ends("k", false);
+}
+
+/// On Linux the job's scope is swept by the next node too: here there is none, so only what the node kept says what was the job's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_killed_nodes_jobs_leave_nothing_running_without_a_scope() {
+    a_killed_nodes_job_ends("n", true);
 }

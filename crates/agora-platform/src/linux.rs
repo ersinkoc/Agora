@@ -211,7 +211,31 @@ pub(crate) fn table() -> io::Result<Table> {
     Ok(Table(kids))
 }
 
+/// See [`crate::process_clock`]: the clock and the unit `/proc/<pid>/stat` gives a start time in.
+pub(crate) fn clock() -> Option<u64> {
+    // SAFETY: an all-zero timespec is a valid buffer for the kernel to fill.
+    let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+    // SAFETY: a live timespec; `sysconf` takes a name and touches no memory.
+    let (r, hz) = unsafe {
+        (
+            libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut now),
+            libc::sysconf(libc::_SC_CLK_TCK),
+        )
+    };
+    let hz = u64::try_from(hz).ok().filter(|h| r == 0 && *h > 0)?;
+    let (secs, nanos) = (
+        u64::try_from(now.tv_sec).ok()?,
+        u64::try_from(now.tv_nsec).ok()?,
+    );
+    Some(secs * hz + nanos * hz / 1_000_000_000)
+}
+
 impl Table {
+    /// Every process of the reading.
+    pub(crate) fn pids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.0.values().flatten().copied()
+    }
+
     /// [`children`] as the reading found them.
     pub(crate) fn children(&self, pid: u32) -> io::Result<Vec<u32>> {
         Ok(self.0.get(&pid).cloned().unwrap_or_default())

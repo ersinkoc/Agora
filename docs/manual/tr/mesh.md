@@ -184,6 +184,7 @@ jobs.uncapped = on
   aynı temiz tabandan. İkisi de ajanın oturum açma sırlarını ya da hesabını almaz.
 - Agora durduğunda ya da güncellendiğinde koşan işler başlattıkları her şeyle birlikte biter, bekleyenler sonradan başlamaz; ajana bir
   kez söylenir.
+  Agora öldürülürse Linux ve macOS'ta işlerinden geriye kalanlar, Agora yeniden başladığında biter.
 - Yerel hizmetin yeniden başladıktan sonra devraldığı bir ajan, bir güncellemeden sonra da, işlerini sürdürür: yerel hizmet onun nasıl
   başlatıldığını sakladı. İşler kapalıyken ya da daha eski bir Agora ile başlatılmış bir ajanın işleri ise yeniden başlatılana kadar
   `agent_restart_needed` ile geri çevrilir.

@@ -210,7 +210,18 @@ pub(crate) fn table() -> io::Result<Table> {
     Ok(Table { children })
 }
 
+/// See [`crate::process_clock`].
+pub(crate) fn clock() -> Option<u64> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.ok().and_then(|d| u64::try_from(d.as_micros()).ok())
+}
+
 impl Table {
+    /// Every process of the reading.
+    pub(crate) fn pids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.children.values().flatten().copied()
+    }
+
     /// The children of `pid` at the reading, in order; none for a process that had none (or is not in it).
     pub(crate) fn children(&self, pid: u32) -> io::Result<Vec<u32>> {
         Ok(self.children.get(&pid).cloned().unwrap_or_default())

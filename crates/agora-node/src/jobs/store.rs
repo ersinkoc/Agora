@@ -1,7 +1,7 @@
 //! ADR-0197 section 2 (slice b3b, t-11275): what a node keeps of its jobs across its own restart, in `<data>/jobs/queue.json`. Only
 //! what lets an agent be told once that its job ended with the node: the job's id, its agent and that agent's run, its class, its note
 //! and when it was submitted and started. Never its command line or its variables (values an agent passed, a token among them, never
-//! rest on disk): a job that waited or ran when the node ended does not run again; it ends as [`super::Ended::NodeRestart`] and is told
+//! rest on disk); and a running job's first process, so the next node ends what a killed one's job left ([`super::left`]). A job that waited or ran when the node ended does not run again; it ends as [`super::Ended::NodeRestart`] and is told
 //! once. A record leaves the file once its end has been told.
 
 use std::ffi::OsStr;
@@ -29,6 +29,9 @@ pub struct Record {
     pub note: String,
     pub submitted_ms: u64,
     pub started_ms: Option<u64>,
+    /// Its first process while it runs (t-12903); `None` in a file from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<super::left::First>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -83,6 +86,7 @@ impl Record {
             note: view.note.clone(),
             submitted_ms: view.submitted_ms,
             started_ms: view.started_ms,
+            first: None,
         })
     }
 

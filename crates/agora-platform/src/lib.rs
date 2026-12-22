@@ -4687,6 +4687,45 @@ pub fn process_identity(pid: u32) -> io::Result<ProcessIdentity> {
     }
 }
 
+/// Now, in the unit of [`ProcessIdentity::started`]: a process started from here on has at least this start time (Linux: clock ticks since
+/// the boot; macOS: wall-clock microseconds). `None` on other systems.
+pub fn process_clock() -> Option<u64> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        procinfo::clock()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
+/// The processes now in session `session` (the pid of the process that made it), but those that cannot be read (ended, or another
+/// user's). `Unsupported` where there are no sessions.
+pub fn session_members(session: u32) -> io::Result<Vec<ProcessIdentity>> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let sid = i32::try_from(session)
+            .ok()
+            .filter(|s| *s > 0)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        // SAFETY: a plain system call with an integer argument; a process that is gone is an error (-1, never `sid`).
+        let inside = |pid: u32| unsafe { libc::getsid(pid as libc::pid_t) } == sid;
+        Ok(procinfo::table()?
+            .pids()
+            .filter(|pid| *pid > 1 && inside(*pid))
+            .filter_map(|pid| process_identity(pid).ok())
+            // Read again: the pid named the same process as its identity was read, or one of this session all the same.
+            .filter(|id| inside(id.pid))
+            .collect())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = session;
+        Err(unsupported())
+    }
+}
+
 /// Whether the process `id` names still runs: the same pid with the same start time, in the same boot, running the same program (a
 /// reused pid is not it, and neither is a record that names nothing: an empty name never matches).
 pub fn process_still_running(id: &ProcessIdentity) -> bool {
