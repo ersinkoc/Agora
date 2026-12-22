@@ -236,6 +236,8 @@ The model inside WrongStack reaches other agents through the `agora-mesh` MCP se
 
 ## 5. In the window
 
+Use the wheel to scroll WrongStack. Shift+wheel scrolls only the window’s own history and does nothing on the alternate screen.
+
 - **Its mark.** WrongStack's mark, five blocks taken from WrongStack's own repository, shows in agent rows, panes and the start
   window (`manifests/agents/icons/`, `docs/ux/visual-language.md`). Its terminal and chat versions are one row
   (`docs/ux/main-window.md`).

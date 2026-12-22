@@ -183,6 +183,14 @@ try {
       covers(arrows, px, `W3 alternate screen, ${name} swipe ${dir < 0 ? 'up' : 'down'}: arrow keys`);
     }
   }
+  const shifted = await alt.measure(async () => {
+    await page.keyboard.down('Shift');
+    try {
+      await page.mouse.wheel(0, -100);
+      await page.waitForFunction(() => window.__wheel.length > 0);
+    } finally { await page.keyboard.up('Shift'); }
+  });
+  assert.equal(shifted.bytes, '', 'W3 Shift+wheel sends no arrows to the alternate screen');
   await alt.quit();
   // W4: a window that opens after the program set its modes (a reload, a second window, a reconnect) must still hand the wheel to it:
   // a TUI such as WrongStack's asks for mouse reporting once, at its start, and never again (t-12031).
@@ -311,7 +319,22 @@ try {
         await page.focus('.xterm-helper-textarea');
         await sleep(300);
       })).bytes;
-      for (const [how, step] of [['with the window open', async () => {}], ['after 1.2 MiB of output and the far node killed', async () => { await p.flood(1200); await kill(); }]]) {
+      for (const [how, step] of [['with the window open', async () => {}], ['after 1.2 MiB of output and the far node killed', async () => {
+        // W6 tests restoration of a saved mode. Killing before the first one-second save is a separate case (t-13213).
+        const file = join(farHome, 'data', 'terminal-modes', id);
+        await until('W6 the far node to save focus reporting (1004)', () => {
+          try {
+            // terminal_modes.rs: version, run, alternate screen, mouse, encoding, alternate scroll, focus, paste, cursor keys.
+            const fields = readFileSync(file, 'utf8').trim().split(/\s+/);
+            return fields[0] === 'v1' && fields[6] === '1';
+          } catch (e) {
+            if (e.code !== 'ENOENT') throw e;
+            return false;
+          }
+        }, 5000);
+        await p.flood(1200);
+        await kill();
+      }]]) {
         await step();
         // Only a note when the screen stays blank (as in W5): the focus reports are the check, and `away` fails on its own without them.
         const shown = await until(`the terminal to show the probe ${how}`, async () => /PROBE READY|x{40}/.test(await visible(page)), 15000).catch(() => false);

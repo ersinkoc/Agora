@@ -1,0 +1,1 @@
+- Use the wheel to scroll WrongStack and other full-screen terminal programs. Shift+wheel scrolls only the window’s own history and sends no keys to the program (t-12031).

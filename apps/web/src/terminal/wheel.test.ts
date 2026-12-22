@@ -121,6 +121,15 @@ describe('the wheel in a terminal', () => {
     expect(new Wheel().decide(notch(-1, { shiftKey: true }), state({ mouse: true, altScreen: true }))).toEqual({ kind: 'ignore' });
   });
 
+  it('keeps Shift+wheel local on the alternate screen even without mouse reporting', () => {
+    const alt = state({ altScreen: true });
+    const w = new Wheel();
+    expect(w.decide(notch(-1, { shiftKey: true }), alt)).toEqual({ kind: 'ignore' });
+    expect(w.decide(pad(15, { shiftKey: true }), alt)).toEqual({ kind: 'ignore' });
+    expect(w.decide(pad(5), alt)).toEqual({ kind: 'ignore' });
+    expect(w.decide(notch(1), alt)).toEqual({ kind: 'arrows', count: 3, up: false });
+  });
+
   it('takes Shift+wheel as browsers send it, sideways', () => {
     const sideways = (dir: 1 | -1, o: Partial<WheelEventLike> = {}) => notch(dir, { deltaY: 0, wheelDeltaY: 0, deltaX: 100 * dir, wheelDeltaX: -120 * dir, shiftKey: true, ...o });
     expect(new Wheel().decide(sideways(-1), state())).toEqual({ kind: 'scroll', lines: -3 });

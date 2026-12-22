@@ -4,7 +4,7 @@
 //   Ctrl held (or a trackpad pinch)   the browser's own zoom; nothing reaches the terminal
 //   mouse reporting on, plain wheel   the program gets the wheel as mouse buttons 4 and 5 (xterm sends them): one report a notch, and
 //                                     for a trackpad one report for each row height the swipe covers
-//   mouse reporting on, Shift held    the window scrolls its own history (Shift is the "ignore the program's mouse" key)
+//   Shift held                        local history only (the alternate screen has none)
 //   alternate screen, no mouse        arrow keys (xterm's alternateScroll, DEC mode 1007): `less` and `man` scroll with the wheel
 //   otherwise                         the history scrolls
 //
@@ -102,7 +102,9 @@ export class Wheel {
   decide(raw: WheelEventLike, s: WheelState): WheelAction {
     // Ctrl+wheel and a trackpad pinch (which browsers send as Ctrl+wheel) zoom, as everywhere else in the window.
     if (raw.ctrlKey) return { kind: 'browser' };
-    // Shift+wheel arrives sideways; it is the history's (or the program's arrows').
+    // The alternate screen has no history. Keep even fractional Shift swipes out of the program's next arrow or report.
+    if (raw.shiftKey && s.altScreen) return { kind: 'ignore' };
+    // Shift+wheel can arrive sideways.
     const e = raw.shiftKey && raw.deltaY === 0 && raw.deltaX ? { ...raw, deltaY: raw.deltaX, wheelDeltaY: raw.wheelDeltaX } : raw;
     // A sideways swipe is not the terminal's to decide.
     if (e.deltaY === 0) return { kind: 'pass' };
@@ -131,7 +133,6 @@ export class Wheel {
     if (whole === 0) return { kind: 'ignore' };
     this.carry -= whole;
     if (s.altScreen) {
-      if (s.mouse) return { kind: 'ignore' };
       return { kind: 'arrows', count: Math.min(Math.abs(whole), s.rows), up: whole < 0 };
     }
     return { kind: 'scroll', lines: whole };
