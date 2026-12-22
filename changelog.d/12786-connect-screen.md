@@ -1,3 +1,3 @@
-- **The desktop app keeps you signed in when your Agora was off at its start.** Pressing **Connect** once it answers opens it on the
-  address it had before, where the sign-in is; until now it opened on a new one, signed out, and stayed there. The connect screen also
-  makes one connection at a time, connects with a certificate you have just fetched, and drops the “agora desktop” note after **Cancel**.
+- **The desktop app keeps you signed in when the saved hub’s old local address is free.** If the hub was offline at startup,
+  press **Connect** once it responds to reopen it at that address. The connect screen also makes one connection at a time,
+  connects with a certificate you have just fetched, and drops the “agora desktop” note after **Cancel**.

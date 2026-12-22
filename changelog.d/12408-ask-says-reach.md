@@ -1,1 +1,1 @@
-- An agent whose question to another agent runs out of time learns whether that agent was going to be woken at all, so it can send a message instead (t-12408).
+- When a question times out, Agora tells the sender whether the other agent was likely to be woken, when that information is available (t-12408).
