@@ -170,9 +170,17 @@ pub struct SqliteStore {
     late_decisions: Mutex<crate::late_decisions::Tracker<crate::audit::ReportedDecision>>,
     /// t-5140: what the hub's checkpoint thread says of the write-ahead log (`crate::checkpoint`); zeros without one.
     wal: std::sync::Arc<crate::checkpoint::WalStats>,
+    /// The database's lock, held shared until the connection above is closed (fields drop in order), and by the checkpoint thread until
+    /// its own is ([`Self::shared_lock`]): nothing moves an open database.
+    _open: Option<std::sync::Arc<std::fs::File>>,
 }
 
 impl SqliteStore {
+    /// The database's lock, for the checkpoint thread, which can have the database open longer than this store.
+    pub(crate) fn shared_lock(&self) -> Option<std::sync::Arc<std::fs::File>> {
+        self._open.clone()
+    }
+
     /// t-5140: the hub's connection, for the checkpoint thread's pass that no commit may interleave with.
     pub(crate) fn shared_connection(&self) -> std::sync::Arc<Mutex<Connection>> {
         std::sync::Arc::clone(&self.conn)
@@ -194,11 +202,14 @@ impl SqliteStore {
     }
 
     pub fn open(path: &Path) -> Result<Self, StoreError> {
+        let open = open_shared(path)?;
         let conn = Connection::open(path)?;
         // WAL: readers do not block the single writer, and a crash never leaves a half-written page.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Self::init(conn)
+        let mut store = Self::init(conn)?;
+        store._open = open.map(std::sync::Arc::new);
+        Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self, StoreError> {
@@ -842,6 +853,7 @@ impl SqliteStore {
             conn: std::sync::Arc::new(Mutex::new(conn)),
             late_decisions: Mutex::new(crate::late_decisions::Tracker::default()),
             wal: std::sync::Arc::default(),
+            _open: None,
         })
     }
 
@@ -1737,22 +1749,19 @@ pub fn verify(path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// Replaces the database at `dest` with the verified backup `from`. The hub must not have `dest` open. The old
-/// file is kept next to it as `<dest>.before-restore` so a wrong restore can be undone, with its write-ahead log as
-/// `<dest>.before-restore-wal` when it has one (after a crash it holds the file's last commits).
-pub fn restore(from: &Path, dest: &Path) -> Result<(), StoreError> {
+/// Replaces the database at `dest` with the verified backup `from`; refused while a hub or a command has `dest` open. The old file is
+/// kept next to it as `<dest>.before-restore` (`-2`, `-3`, ... when an earlier restore's is there), so a wrong restore can be undone,
+/// with its write-ahead log as the same name and `-wal` when it has one (after a crash it holds the file's last commits). Returns that
+/// name.
+pub fn restore(from: &Path, dest: &Path) -> Result<Option<String>, StoreError> {
     verify(from)?;
-    let io = |e: std::io::Error| StoreError(e.to_string());
-    let name = dest
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = dest.with_file_name(format!("{name}.restoring"));
+    let alone = Alone::take(dest)?;
+    let tmp = beside(dest, ".restoring");
     let _ = std::fs::remove_file(&tmp);
     let tmp_str = tmp
         .to_str()
         .ok_or_else(|| StoreError("restore path is not valid UTF-8".into()))?;
-    // Materialize `from` together with its `-wal` sidecar into a standalone file before touching `dest` or `<dest>.before-restore`.
+    // Materialize `from` together with its `-wal` sidecar into a standalone file before anything moves.
     let materialized =
         Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .and_then(|conn| conn.execute("VACUUM INTO ?1", [tmp_str]))
@@ -1761,24 +1770,272 @@ pub fn restore(from: &Path, dest: &Path) -> Result<(), StoreError> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    if dest.exists() {
-        let kept = format!("{name}.before-restore");
-        std::fs::rename(dest, dest.with_file_name(&kept)).map_err(io)?;
-        // After a crash the replaced database's last commits are only in its write-ahead log: it goes with the kept copy (and an
-        // older kept copy's log, which would corrupt this one, goes away).
-        for ext in ["-wal", "-shm"] {
-            let _ = std::fs::remove_file(dest.with_file_name(format!("{kept}{ext}")));
-        }
-        let wal = dest.with_file_name(format!("{name}-wal"));
-        if wal.exists() {
-            std::fs::rename(&wal, dest.with_file_name(format!("{kept}-wal"))).map_err(io)?;
+    alone.put_in_place(&tmp, "before-restore")
+}
+
+/// `<path><suffix>`, beside it.
+fn beside(path: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+/// The journal of [`Alone::put_in_place`], beside the database: the name the old one is kept under. It stands while the old database
+/// and its log are on their way.
+const MOVING: &str = ".moving";
+/// The lock between processes, beside the hub's database: held shared by every open [`SqliteStore`], alone by what moves the file. The
+/// system frees it when its process ends, however it ends.
+const LOCK: &str = ".lock";
+/// The hub's database; only its opens take the lock (a backup or an export opened by its own name leaves no lock file beside it).
+const HUB_DB: &str = "hub.db";
+/// How long an open waits for a move, and a move for the commands that have the database open.
+const LOCK_WAIT: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
+
+/// Whether a hub's folder holds anything but the database's lock file: a restore that failed there leaves that one alone in it, and such
+/// a folder is still an empty one to a takeover.
+pub fn holds_anything(dir: &Path) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir(dir)? {
+        if entry?.file_name() != *format!("{HUB_DB}{LOCK}") {
+            return Ok(true);
         }
     }
-    // Stale write-ahead files belong to the replaced database and would corrupt the restored one.
-    for ext in ["-wal", "-shm"] {
-        let _ = std::fs::remove_file(dest.with_file_name(format!("{name}{ext}")));
+    Ok(false)
+}
+
+fn io_error(e: std::io::Error) -> StoreError {
+    StoreError(e.to_string())
+}
+
+fn there(path: &Path) -> Result<bool, StoreError> {
+    path.try_exists().map_err(io_error)
+}
+
+/// The lock of the database at `dest`, taken within [`LOCK_WAIT`]; `None` when another process holds it the other way.
+fn lock_of(dest: &Path, alone: bool) -> std::io::Result<Option<std::fs::File>> {
+    use std::fs::TryLockError;
+    let name = beside(Path::new(dest.file_name().unwrap_or_default()), LOCK);
+    let dir = match dest.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let file = agora_platform::open_lock_private(&dir.canonicalize()?.join(name))?;
+    let end = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        let taken = if alone {
+            file.try_lock()
+        } else {
+            file.try_lock_shared()
+        };
+        match taken {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
     }
-    std::fs::rename(&tmp, dest).map_err(io)
+}
+
+/// Whether a stopped move left something [`Alone::settle`] has to end before the database is opened.
+fn unsettled(dest: &Path) -> Result<bool, StoreError> {
+    Ok(there(&beside(dest, MOVING))? || (!there(dest)? && there(&beside(dest, "-wal"))?))
+}
+
+/// The lock an open store holds, once no stopped move is left to end. `None` for a database that is not the hub's, and where no lock
+/// can be had (a folder this user cannot write in): it opens as it always did.
+fn open_shared(path: &Path) -> Result<Option<std::fs::File>, StoreError> {
+    if path.file_name() != Some(std::ffi::OsStr::new(HUB_DB)) {
+        return Ok(None);
+    }
+    for _ in 0..3 {
+        let held = match lock_of(path, false) {
+            Ok(Some(held)) => Some(held),
+            Ok(None) => {
+                return Err(StoreError(format!(
+                    "a restore or an import of {} is running; try again when it has ended",
+                    path.display()
+                )))
+            }
+            Err(_) => None,
+        };
+        // Looked at under the lock: no move can begin after it.
+        if !unsettled(path)? {
+            return Ok(held);
+        }
+        drop(held);
+        settle(path)?;
+    }
+    Err(StoreError(format!(
+        "{} is being moved again and again",
+        path.display()
+    )))
+}
+
+/// Ends a restore or an import of `dest` that was stopped midway, when there is one ([`Alone::take`]).
+pub fn settle(dest: &Path) -> Result<(), StoreError> {
+    if unsettled(dest)? {
+        Alone::take(dest)?;
+    }
+    Ok(())
+}
+
+/// The database at a path, with nobody else having it open: what may move it.
+pub struct Alone<'a> {
+    dest: &'a Path,
+    _lock: std::fs::File,
+}
+
+impl<'a> Alone<'a> {
+    /// Takes the database's lock alone and ends what a stopped move left; an error while a hub or a command has it open.
+    pub fn take(dest: &'a Path) -> Result<Self, StoreError> {
+        let lock = lock_of(dest, true).map_err(io_error)?.ok_or_else(|| {
+            StoreError(format!(
+                "{} is in use by a running hub or another command; stop it first",
+                dest.display()
+            ))
+        })?;
+        let alone = Self { dest, _lock: lock };
+        alone.settle()?;
+        Ok(alone)
+    }
+
+    /// Puts the whole, closed database `new` in the place of the one here, which is kept beside it, its write-ahead log with it, as
+    /// `<dest>.<label>` (or the first free `-2`, `-3`, ...); returns that name. A stop at any point leaves the old database in its
+    /// place, or one the next [`Self::take`] or open puts back there, until `new` is in place.
+    pub fn put_in_place(&self, new: &Path, label: &str) -> Result<Option<String>, StoreError> {
+        self.put(new, label, &mut || {})
+    }
+
+    /// [`Self::put_in_place`], with `step` called between every two changes (for the test of what another process can do there).
+    fn put(
+        &self,
+        new: &Path,
+        label: &str,
+        step: &mut dyn FnMut(),
+    ) -> Result<Option<String>, StoreError> {
+        // SQLite syncs no file it makes with `VACUUM INTO`.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(new)
+            .and_then(|f| f.sync_all())
+            .map_err(io_error)?;
+        let moved = self.move_in(new, label, step);
+        if moved.is_err() {
+            self.settle()?;
+        }
+        moved
+    }
+
+    fn move_in(
+        &self,
+        new: &Path,
+        label: &str,
+        step: &mut dyn FnMut(),
+    ) -> Result<Option<String>, StoreError> {
+        let dest = self.dest;
+        let journal = beside(dest, MOVING);
+        let mut kept = None;
+        if there(dest)? {
+            let suffix = free_name(dest, &format!(".{label}"))?;
+            agora_platform::write_private_durable(&journal, suffix.as_bytes()).map_err(io_error)?;
+            step();
+            std::fs::rename(dest, beside(dest, &suffix)).map_err(io_error)?;
+            step();
+            let wal = beside(dest, "-wal");
+            if there(&wal)? {
+                std::fs::rename(&wal, beside(dest, &format!("{suffix}-wal"))).map_err(io_error)?;
+                step();
+            }
+            let name = dest.file_name().unwrap_or_default().to_string_lossy();
+            kept = Some(format!("{name}{suffix}"));
+        }
+        // Only an index of the log, rebuilt from it.
+        match std::fs::remove_file(beside(dest, "-shm")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io_error(e)),
+            _ => {}
+        }
+        // Never over a database that came meanwhile, by a program that does not know the lock.
+        match agora_platform::rename_no_replace(new, dest) {
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                if there(dest)? {
+                    return Err(io_error(std::io::ErrorKind::AlreadyExists.into()));
+                }
+                std::fs::rename(new, dest).map_err(io_error)?;
+            }
+            moved => moved.map_err(io_error)?,
+        }
+        agora_platform::sync_parent_dir(dest);
+        step();
+        // One left here says nothing any more: the database is in place, and the next `settle` only removes it.
+        let _ = std::fs::remove_file(&journal);
+        Ok(kept)
+    }
+
+    /// Ends a [`Self::put_in_place`] that was stopped before the new database was in place: the old one goes back, its log first, so
+    /// the hub starts with it and not with an empty one. A log with neither a database nor a journal beside it (an older version
+    /// stopped there, or somebody removed the database) is set aside under a name of its own, never put beside a database: whose it is
+    /// cannot be told, SQLite would read it into any, and would delete it at the next open.
+    fn settle(&self) -> Result<(), StoreError> {
+        let dest = self.dest;
+        let journal = beside(dest, MOVING);
+        let wal = beside(dest, "-wal");
+        let suffix = match std::fs::read_to_string(&journal) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !there(dest)? && there(&wal)? {
+                    let aside = beside(dest, &free_name(dest, ".log-without-database")?);
+                    std::fs::rename(&wal, &aside).map_err(io_error)?;
+                    crate::log_line!(
+                        "store: {} had no database beside it and is kept as {}",
+                        wal.display(),
+                        aside.display()
+                    );
+                }
+                return Ok(());
+            }
+            Err(e) => return Err(io_error(e)),
+        };
+        if !suffix.starts_with(".before-") || suffix.contains(['/', '\\']) {
+            return Err(StoreError(format!(
+                "{} is not a move's journal",
+                journal.display()
+            )));
+        }
+        let kept = beside(dest, &suffix);
+        let kept_wal = beside(&kept, "-wal");
+        if !there(&kept)? && (!there(dest)? || there(&kept_wal)?) {
+            return Err(StoreError(format!(
+                "a restore or an import of {0} was stopped midway, and the database it had set aside, {1}, is not there. Put it back as {0}, \
+                 and {2}, if it is there, as {3}; then remove {4}",
+                dest.display(),
+                kept.display(),
+                kept_wal.display(),
+                wal.display(),
+                journal.display()
+            )));
+        }
+        if !there(dest)? {
+            if there(&kept_wal)? {
+                std::fs::rename(&kept_wal, &wal).map_err(io_error)?;
+            }
+            std::fs::rename(&kept, dest).map_err(io_error)?;
+            agora_platform::sync_parent_dir(dest);
+        }
+        std::fs::remove_file(&journal).map_err(io_error)
+    }
+}
+
+/// `suffix`, or the first of `<suffix>-2`, `-3`, ... under which neither a file nor a log of its is beside `dest`.
+fn free_name(dest: &Path, suffix: &str) -> Result<String, StoreError> {
+    let mut n = 1;
+    let mut name = suffix.to_string();
+    while there(&beside(dest, &name))? || there(&beside(dest, &format!("{name}-wal")))? {
+        n += 1;
+        name = format!("{suffix}-{n}");
+    }
+    Ok(name)
 }
 
 /// [`Append::Divergent`] as the error every path but a node's resend gives (t-6238).
@@ -3236,6 +3493,211 @@ mod tests {
             Some(b"v2-in-wal".as_slice())
         );
         drop(undone);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A hub folder as a hub killed at work leaves it: its last commit (`k` = `last`) is only in the write-ahead log.
+    fn killed_hub(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("agora-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("live")).unwrap();
+        let live = dir.join("live/hub.db");
+        let store = SqliteStore::open(&live).unwrap();
+        store.set_setting("k", b"first").unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .unwrap();
+        store.set_setting("k", b"last").unwrap();
+        for f in ["hub.db", "hub.db-wal"] {
+            std::fs::copy(dir.join("live").join(f), dir.join(f)).unwrap();
+        }
+        drop(store);
+        let backup = dir.join("backup.db");
+        let b = SqliteStore::open(&backup).unwrap();
+        b.set_setting("k", b"backup").unwrap();
+        (dir.clone(), dir.join("hub.db"))
+    }
+
+    fn kept_values(dir: &Path) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.starts_with("hub.db.before-") && !n.ends_with("-wal") && !n.ends_with("-shm")
+            })
+            .filter_map(|e| SqliteStore::open(&e.path()).ok()?.setting("k").ok()?)
+            .map(|v| String::from_utf8_lossy(&v).into_owned())
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// F518040: an older version's restore stopped between the database's move and its log's, then run again: the log with the last
+    /// commits is kept under a name of its own, and beside no database, for whose it is cannot be told.
+    #[test]
+    fn a_log_without_a_database_is_kept_and_read_into_none() {
+        let (dir, db) = killed_hub("f518040");
+        let kept = dir.join("hub.db.before-restore");
+        std::fs::rename(&db, &kept).unwrap();
+        // Another database, kept later: the log is not its.
+        let other = dir.join("hub.db.before-import-20261222");
+        std::fs::copy(dir.join("backup.db"), &other).unwrap();
+        restore(&dir.join("backup.db"), &db).unwrap();
+        assert_eq!(kept_values(&dir), ["backup", "first"]);
+        let now = SqliteStore::open(&db).unwrap().setting("k").unwrap();
+        assert_eq!(now.as_deref(), Some(b"backup".as_slice()));
+        // The person who knows whose it is has everything.
+        let log = dir.join("hub.db.log-without-database");
+        std::fs::rename(&log, dir.join("hub.db.before-restore-wal")).unwrap();
+        let whole = SqliteStore::open(&kept).unwrap().setting("k").unwrap();
+        assert_eq!(whole.as_deref(), Some(b"last".as_slice()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-13124: another process that opens the database between any two steps of a restore gets an error and changes nothing.
+    #[test]
+    fn an_open_in_the_middle_of_a_restore_waits_and_changes_nothing() {
+        let (dir, db) = killed_hub("t13124-open");
+        let names = || {
+            let mut v: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            v.sort();
+            v
+        };
+        let new = dir.join("hub.db.restoring");
+        std::fs::copy(dir.join("backup.db"), &new).unwrap();
+        let alone = Alone::take(&db).unwrap();
+        let mut steps = 0;
+        let kept = alone
+            .put(&new, "before-restore", &mut || {
+                let before = names();
+                assert!(SqliteStore::open(&db).is_err());
+                assert!(Alone::take(&db).is_err());
+                assert_eq!(names(), before);
+                steps += 1;
+            })
+            .unwrap();
+        assert_eq!((steps, kept.as_deref()), (4, Some("hub.db.before-restore")));
+        drop(alone);
+        let now = SqliteStore::open(&db).unwrap().setting("k").unwrap();
+        assert_eq!(now.as_deref(), Some(b"backup".as_slice()));
+        assert_eq!(kept_values(&dir), ["last"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-13124: no restore while a hub or a command has the database open.
+    #[test]
+    fn a_restore_is_refused_while_the_database_is_open() {
+        let (dir, db) = killed_hub("t13124-busy");
+        let open = SqliteStore::open(&db).unwrap();
+        let second = SqliteStore::open(&db).unwrap();
+        let refused = restore(&dir.join("backup.db"), &db).unwrap_err();
+        assert!(refused.0.contains("in use"), "{refused}");
+        assert_eq!(
+            open.setting("k").unwrap().as_deref(),
+            Some(b"last".as_slice())
+        );
+        drop((open, second));
+        restore(&dir.join("backup.db"), &db).unwrap();
+        assert_eq!(kept_values(&dir), ["last"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-13124: the checkpoint thread, whose last pass comes after the store is gone, keeps the database from being moved until then.
+    #[test]
+    fn a_restore_is_refused_while_the_checkpoint_thread_has_the_database_open() {
+        let (dir, db) = killed_hub("t13124-thread");
+        let store = SqliteStore::open(&db).unwrap();
+        let thread = store.checkpoint_in_background(&db).unwrap();
+        drop(store);
+        let refused = restore(&dir.join("backup.db"), &db).unwrap_err();
+        assert!(refused.0.contains("in use"), "{refused}");
+        drop(thread);
+        restore(&dir.join("backup.db"), &db).unwrap();
+        assert_eq!(kept_values(&dir), ["last"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-13124: a failed restore into an empty folder leaves only the lock file, and the folder still counts as an empty one.
+    #[test]
+    fn a_folder_with_only_the_lock_file_holds_nothing() {
+        let (dir, _) = killed_hub("t13124-empty");
+        let empty = dir.join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        assert!(!holds_anything(&empty).unwrap());
+        drop(Alone::take(&empty.join("hub.db")).unwrap());
+        assert!(empty.join("hub.db.lock").exists() && !holds_anything(&empty).unwrap());
+        std::fs::write(empty.join("hub.db.moving"), b"x").unwrap();
+        assert!(holds_anything(&empty).unwrap() && holds_anything(&dir.join("none")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-13124: a stopped move whose kept file a person moved is told by the files' names, and nothing is changed.
+    #[test]
+    fn a_stopped_move_without_its_kept_file_names_the_files() {
+        for by_hand in [false, true] {
+            let (dir, db) = killed_hub(&format!("t13124-gone-{by_hand}"));
+            let at = |n: &str| dir.join(n);
+            std::fs::write(at("hub.db.moving"), ".before-restore").unwrap();
+            std::fs::rename(at("hub.db-wal"), at("hub.db.before-restore-wal")).unwrap();
+            if !by_hand {
+                std::fs::rename(&db, at("elsewhere.db")).unwrap();
+            }
+            let e = SqliteStore::open(&db).err().unwrap().to_string();
+            assert!(
+                e.contains("hub.db.before-restore") && e.contains("hub.db.moving"),
+                "{e}"
+            );
+            assert!(at("hub.db.moving").exists() && at("hub.db.before-restore-wal").exists());
+            assert_eq!(db.exists(), by_hand);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// F518041: a second restore does not take the place of what the first one kept.
+    #[test]
+    fn a_second_restore_keeps_what_the_first_one_replaced() {
+        let (dir, db) = killed_hub("f518041");
+        restore(&dir.join("backup.db"), &db).unwrap();
+        restore(&dir.join("backup.db"), &db).unwrap();
+        assert_eq!(kept_values(&dir), ["backup", "last"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F518040: wherever a restore stops before the new database is in place, the next open finds the old one, its last commit with it.
+    #[test]
+    fn a_restore_stopped_at_any_point_leaves_the_old_database_whole() {
+        for stop in 0..4 {
+            let (dir, db) = killed_hub(&format!("f518040-{stop}"));
+            let at = |n: &str| dir.join(n);
+            std::fs::write(at("hub.db.moving"), ".before-restore").unwrap();
+            if stop > 0 {
+                std::fs::rename(&db, at("hub.db.before-restore")).unwrap();
+            }
+            if stop > 1 {
+                std::fs::rename(at("hub.db-wal"), at("hub.db.before-restore-wal")).unwrap();
+            }
+            if stop > 2 {
+                // Stopped again while it was put back.
+                std::fs::rename(at("hub.db.before-restore-wal"), at("hub.db-wal")).unwrap();
+            }
+            let now = SqliteStore::open(&db).unwrap().setting("k").unwrap();
+            assert_eq!(now.as_deref(), Some(b"last".as_slice()), "stop {stop}");
+            assert!(!at("hub.db.moving").exists() && kept_values(&dir).is_empty());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        // Stopped after the new one is in place: that one stays, and the old one is kept whole.
+        let (dir, db) = killed_hub("f518040-done");
+        restore(&dir.join("backup.db"), &db).unwrap();
+        std::fs::write(dir.join("hub.db.moving"), ".before-restore").unwrap();
+        let now = SqliteStore::open(&db).unwrap().setting("k").unwrap();
+        assert_eq!(now.as_deref(), Some(b"backup".as_slice()));
+        assert_eq!(kept_values(&dir), ["last"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

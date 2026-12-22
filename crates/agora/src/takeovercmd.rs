@@ -352,6 +352,11 @@ pub(crate) fn take_over_from(
         return Err(ExitCode::from(1));
     }
     let db = dir.join("hub.db");
+    // An import or a restore that was stopped midway: what was there goes back first, or this folder would look empty.
+    if let Err(e) = agora_hub::store::settle(&db) {
+        say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
+        return Err(ExitCode::from(1));
+    }
     if db.exists() && agora_hub::store::has_state(&db) && !o.replace {
         say.err(
             key!("cli-hub-import-has-state"),
@@ -797,10 +802,10 @@ pub(crate) struct CopyLooked {
 
 /// The copy's side of [`auto_refusal`], which does not change while the hub is silent: what it found, or the first refusal as a word.
 pub(crate) fn auto_refusal_copy(a: &AutoLook<'_>) -> Result<CopyLooked, &'static str> {
-    // `standbyrun::take_over`'s folder rule (`Made::prepare`): there, the hub folder is taken only when absent or empty.
+    // `standbyrun::take_over`'s folder rule (`Made::prepare`): there, the hub folder is taken only when absent, or empty but for a lock file.
     match std::fs::metadata(a.hub_dir) {
         Ok(m) if m.is_dir() => {
-            if std::fs::read_dir(a.hub_dir).map_or(true, |mut d| d.next().is_some()) {
+            if agora_hub::store::holds_anything(a.hub_dir).unwrap_or(true) {
                 return Err("hub_dir");
             }
         }

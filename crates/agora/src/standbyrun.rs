@@ -708,7 +708,7 @@ impl Made {
             .collect()
     }
 
-    /// The hub folder, made ready: a folder that is there is taken only when empty (a standby machine has no hub of its own, so
+    /// The hub folder, made ready: a folder that is there is taken only when empty but for the database's lock file (a standby machine has no hub of its own, so
     /// `--replace` is refused with `--from-standby`); one that is not is created with each missing parent, one `create_dir` each, so
     /// only what this run made is ever removed. `Err(None)`: the folder is in use.
     fn prepare(dir: &Path) -> Result<Made, Option<String>> {
@@ -721,7 +721,7 @@ impl Made {
         match std::fs::metadata(dir) {
             Ok(m) if m.is_dir() => {
                 let names = Self::names(dir).map_err(failed)?;
-                if !names.is_empty() {
+                if agora_hub::store::holds_anything(dir).map_err(failed)? {
                     return Err(None);
                 }
                 made.before = Some(names);
@@ -754,14 +754,16 @@ impl Made {
         Ok(made)
     }
 
-    /// Removes what this run made, and nothing else. A hub's backup before an import (`hub.db.before-import-*`) is never removed, as a
-    /// second belt: it may be the only copy of what was there.
+    /// Removes what this run made, and nothing else. A hub's backup before an import (`hub.db.before-import-*`) and a log set aside
+    /// (`hub.db.log-without-database*`) are never removed, as a second belt: they may be the only copy of what was there. The lock file
+    /// stays too, as another command may hold it; [`Self::prepare`] takes a folder that has only that.
     fn undo(&self) {
         if let Some(before) = &self.before {
             for name in Self::names(&self.dir).unwrap_or_default() {
-                if before.contains(&name)
-                    || name.to_string_lossy().starts_with("hub.db.before-import-")
-                {
+                let kept = ["hub.db.before-import-", "hub.db.log-without-database"]
+                    .iter()
+                    .any(|p| name.to_string_lossy().starts_with(p));
+                if before.contains(&name) || kept || name == "hub.db.lock" {
                     continue;
                 }
                 let p = self.dir.join(&name);
@@ -1225,7 +1227,7 @@ fn look_key(look: &crate::takeovercmd::AutoLook<'_>) -> String {
     ];
     // t-6190: a folder emptied within one tick of the file system's clock keeps its size and time, so whether the hub folder holds
     // anything is read each time, never inferred from its stamp.
-    let hub_holds = std::fs::read_dir(look.hub_dir).map(|mut d| d.next().is_some());
+    let hub_holds = agora_hub::store::holds_anything(look.hub_dir);
     format!(
         "{:?} {:?} {:?} {:?}",
         read_line(dir, ACKED_FILE),
@@ -2717,6 +2719,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert_eq!(check(), Ok(()), "an empty one");
+        std::fs::write(s.hub_dir.join("hub.db.lock"), b"").unwrap();
+        assert_eq!(check(), Ok(()), "only the database's lock file");
+        std::fs::remove_file(s.hub_dir.join("hub.db.lock")).unwrap();
         std::fs::remove_dir(&s.hub_dir).unwrap();
         // A kept record there that cannot be read could be a newer epoch's.
         let kept = s.data.join(agora_node::hub_record::FILE);
@@ -3347,6 +3352,23 @@ mod tests {
                 "hub.db.before-import-20261204-wal".to_string()
             ]
         );
+        // Nor is a log that was set aside; the lock file stays, and alone it leaves the folder an empty one for the next try.
+        let locked = root.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        for with_log in [false, true] {
+            let made = Made::prepare(&locked).unwrap();
+            std::fs::write(locked.join("hub.db.lock"), b"").unwrap();
+            std::fs::write(locked.join("hub.db"), b"x").unwrap();
+            if with_log {
+                std::fs::write(locked.join("hub.db.log-without-database"), b"x").unwrap();
+            }
+            made.undo();
+        }
+        assert_eq!(
+            names(&locked),
+            ["hub.db.lock", "hub.db.log-without-database"]
+        );
+        assert!(matches!(Made::prepare(&locked), Err(None)));
         // In use: refused, untouched.
         let used = root.join("used");
         std::fs::create_dir(&used).unwrap();

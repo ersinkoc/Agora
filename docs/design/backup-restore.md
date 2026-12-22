@@ -65,7 +65,10 @@ new CA without joining again comes with takeover (ADR-0086 step 3). `agora hub i
 `agora-hub::store`: `SqliteStore::backup_to` (online, consistent, refuses to overwrite), `verify` (integrity check and
 schema version) and `restore` (verifies first, keeps the replaced file as `<db>.before-restore` together with
 its write-ahead log (`<db>.before-restore-wal`, which after a crash holds its last commits; to undo a restore, move both
-back), and drops stale WAL files).
+back; a further restore keeps its own as `-2`, `-3`). Restore and import write `<db>.moving` before the old database moves: one stopped
+midway is undone at the next open, so the hub starts with the old database, never with an empty one or another one's log. Every
+open hub database holds `hub.db.lock` shared, a restore or import holds it alone: neither moves a database that is open. A log found
+without a database is kept as `hub.db.log-without-database`; put beside its own database as `<name>-wal` it gives back its commits).
 A test restores an older backup and replays the gap from the node's side. CLI: `agora hub backup [FILE] [--keep N]` (without FILE: `<hub dir>/backups/hub-<unix ms>.db`, newest N kept, default 7;
 a given FILE is never overwritten) and `agora hub restore FILE` (stop the hub first). Not yet: running backups on a schedule
 from the hub itself (use cron or a timer for now) and encryption.

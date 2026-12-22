@@ -13,6 +13,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   raw list said `D`. Enabling long paths for the command fixed that case. A directory warning alone can concern an unrelated
   folder. With no names the web client reads the patch alone and does not show `paths_truncated`. Look for a second reproducer
   before changing how Changes handles read warnings.
+- **A diverged standby copy is set aside without its write-ahead log** (t-13124, F518044, by reading only). `standbyrun.rs` `move_aside`
+  renames the copy's file and then deletes what is left of the copy, its log included. When the standby was killed before, the log holds
+  the copy's last events, and the file kept for a look after the split lacks them. The log should be moved with it, as
+  `Alone::put_in_place` does for the hub's own database.
 - **A terminal agent taken up from the holder still cannot ask through Needs you** (ADR-0200 layer 1, ADR-0118 Amendment E's build
   note, t-12359). The take-up writes the hooks file afresh (`extras_for`) with a new ask binding, while the running tool keeps the one
   it read at its launch, so its question is refused `binding` and its own dialog decides, though its state reports come back with

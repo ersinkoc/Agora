@@ -51,6 +51,8 @@ pub struct WalStats {
 pub struct Checkpointer {
     stop: Arc<(Mutex<bool>, Condvar)>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// The database's lock, for as long as the thread has it open, which can be longer than the store; freed after the thread ended.
+    _open: Option<Arc<std::fs::File>>,
 }
 
 /// One checkpoint's answer: the log's frames and how many of them are in the database file now.
@@ -117,6 +119,7 @@ impl SqliteStore {
         let checkpointer = Checkpointer {
             stop,
             thread: Some(thread),
+            _open: self.shared_lock(),
         };
         // Only now that the thread runs: a store whose thread could not start keeps checkpointing at SQLite's default.
         self.lock()?

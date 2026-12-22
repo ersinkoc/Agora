@@ -3585,13 +3585,20 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
         say.bad_arguments();
         return ExitCode::from(2);
     };
-    let dest = hub_dir(o).join("hub.db");
+    let dir = hub_dir(o);
+    if let Some(code) = refuse_running(say, &dir) {
+        return code;
+    }
+    let dest = dir.join("hub.db");
     match agora_hub::store::restore(Path::new(file), &dest) {
-        Ok(()) => {
+        Ok(kept) => {
             say.out(
                 key!("cli-hub-restored"),
                 &[("path", dest.display().to_string().into())],
             );
+            if let Some(name) = kept {
+                say.out(key!("cli-hub-import-kept"), &[("name", name.into())]);
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -3978,6 +3985,18 @@ fn stamp(ms: u64) -> String {
     format!("{day}{:02}", (ms / 1000) % 60)
 }
 
+/// Said and refused when a hub answers from `dir`: its database must not be moved.
+fn refuse_running(say: &Say, dir: &Path) -> Option<ExitCode> {
+    let addr = own_hub_addr(dir)?;
+    let answers = addr.parse::<std::net::SocketAddr>().is_ok_and(|a| {
+        std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(500)).is_ok()
+    });
+    answers.then(|| {
+        say.err(key!("cli-hub-import-running"), &[("addr", addr.into())]);
+        ExitCode::from(1)
+    })
+}
+
 /// `agora hub import FILE [--replace] [--hub-dir DIR]` (ADR-0086 step 1): an export (or a backup) into this hub folder. Everything is
 /// checked before anything changes: the file is an Agora hub database this program knows (an older one is brought up to date when the
 /// hub starts; a newer one is refused), at most [`MAX_IMPORT_BYTES`], no hub answers from this folder, and the folder holds no hub
@@ -4023,17 +4042,15 @@ pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
         }
     }
     let dir = hub_dir(o);
-    // The database must not be open: a hub answering from this folder is running.
-    if let Some(addr) = own_hub_addr(&dir) {
-        let answers = addr.parse::<std::net::SocketAddr>().is_ok_and(|a| {
-            std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(500)).is_ok()
-        });
-        if answers {
-            say.err(key!("cli-hub-import-running"), &[("addr", addr.into())]);
-            return ExitCode::from(1);
-        }
+    if let Some(code) = refuse_running(say, &dir) {
+        return code;
     }
     let db = dir.join("hub.db");
+    // An import or a restore that was stopped midway: what was there goes back first, or this folder would look empty.
+    if let Err(e) = agora_hub::store::settle(&db) {
+        say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
+        return ExitCode::from(1);
+    }
     if db.exists() && agora_hub::store::has_state(&db) && !o.replace {
         say.err(
             key!("cli-hub-import-has-state"),
@@ -4073,6 +4090,8 @@ pub(crate) fn import_db(dir: &Path, src: &Path) -> Result<Option<String>, String
     private_hub_dir(dir)?;
     let io = |e: std::io::Error| e.to_string();
     let db = dir.join("hub.db");
+    // Nobody else has it open, from here until the new one is in place.
+    let alone = agora_hub::store::Alone::take(&db).map_err(|e| e.to_string())?;
     // Copied first, as SQLite reads it (its write-ahead log included), and checked again (t-832 F2270); only then does anything move.
     let tmp = dir.join("hub.db.importing");
     let _ = std::fs::remove_file(&tmp);
@@ -4081,21 +4100,9 @@ pub(crate) fn import_db(dir: &Path, src: &Path) -> Result<Option<String>, String
         let _ = std::fs::remove_file(&tmp);
         return Err(io(e));
     }
-    // What was there moves aside, dated (its write-ahead log with it), never deleted.
-    let kept = if db.exists() {
-        let name = format!("hub.db.before-import-{}", stamp(server::now_ms()));
-        std::fs::rename(&db, dir.join(&name)).map_err(io)?;
-        let wal = dir.join("hub.db-wal");
-        if wal.exists() {
-            std::fs::rename(&wal, dir.join(format!("{name}-wal"))).map_err(io)?;
-        }
-        let _ = std::fs::remove_file(dir.join("hub.db-shm"));
-        Some(name)
-    } else {
-        None
-    };
-    std::fs::rename(&tmp, &db).map_err(io)?;
-    Ok(kept)
+    // What was there moves aside, dated (its write-ahead log with it), never deleted; a stop in between is undone at the next open.
+    let label = format!("before-import-{}", stamp(server::now_ms()));
+    alone.put_in_place(&tmp, &label).map_err(|e| e.to_string())
 }
 
 /// `agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME`
@@ -6737,5 +6744,45 @@ mod hub_ca_tests {
             assert_eq!(read_ca(&d.join("link.pem")), Err(CaRefusal::NotAFile));
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// F518042: an import stopped between the old database's move and its log's, then run again: the imported database is not opened
+    /// with the old one's log, and the old one keeps its last commit.
+    #[test]
+    fn an_import_run_again_after_a_stop_leaves_the_old_log_to_the_old_database() {
+        use agora_hub::store::EventStore;
+        let dir = std::env::temp_dir().join(format!("agora-f518042-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let hub = dir.join("hub");
+        std::fs::create_dir_all(&hub).unwrap();
+        std::fs::create_dir_all(dir.join("live")).unwrap();
+        let live = SqliteStore::open(&dir.join("live/hub.db")).unwrap();
+        live.set_setting("k", b"last").unwrap();
+        for (from, to) in [
+            ("live/hub.db", "hub.db.before-import-20261222"),
+            ("live/hub.db-wal", "hub.db-wal"),
+        ] {
+            std::fs::copy(dir.join(from), hub.join(to)).unwrap();
+        }
+        let export = dir.join("export.db");
+        let e = SqliteStore::open(&export).unwrap();
+        e.set_setting("k", b"imported").unwrap();
+        drop(e);
+        import_db(&hub, &export).unwrap();
+        let read = |p: &Path| {
+            let v = SqliteStore::open(p).map_err(|e| e.to_string())?;
+            v.setting("k").map_err(|e| e.to_string())
+        };
+        let now = read(&hub.join("hub.db"));
+        assert_eq!(now, Ok(Some(b"imported".to_vec())));
+        // Whose the log is cannot be told, so it is beside no database; put beside its own by hand, nothing is missing.
+        let kept = hub.join("hub.db.before-import-20261222");
+        std::fs::rename(
+            hub.join("hub.db.log-without-database"),
+            hub.join("hub.db.before-import-20261222-wal"),
+        )
+        .unwrap();
+        assert_eq!(read(&kept), Ok(Some(b"last".to_vec())));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

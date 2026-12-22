@@ -23,7 +23,8 @@ for example `agora hub ca path --hub-dir 'D:\Team files\hub'`.
 2. When you need to restore, keep a separate copy of the current state first. Stop the hub using its
    service manager, or use `agora down` if you started Agora yourself. Check with `agora status`.
 3. Run `agora hub restore FILE` with the backup you chose. The previous database stays beside the restored
-   database as `hub.db.before-restore`. Changes since the backup may be lost.
+   database under the name it prints (`hub.db.before-restore`, then `-2`, `-3`: an earlier one is never replaced, each
+   takes as much room as the database had, so delete those you no longer need). Changes since the backup may be lost.
 4. Start the hub the same way you normally do. Run `agora doctor` and check `agora hub machines`
    as the machines reconnect.
 

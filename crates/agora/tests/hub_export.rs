@@ -219,7 +219,8 @@ fn an_import_goes_into_a_new_folder_and_never_over_state_without_replace_nor_und
         "{text}"
     );
     let names: Vec<String> = files(&fresh).into_keys().collect();
-    assert_eq!(names, vec!["hub.db".to_string()]);
+    // And its lock, which stays (t-13124).
+    assert_eq!(names, ["hub.db", "hub.db.lock"]);
     // A hub started on it sees the imported state (the restore drill, with a second hub folder).
     let mut hub = Command::new(AGORA)
         .args([
@@ -426,6 +427,7 @@ fn an_import_carries_what_is_still_in_the_write_ahead_log() {
         .into_keys()
         .filter(|n| !n.starts_with("hub.db-"))
         .collect();
-    assert_eq!(names, vec!["hub.db".to_string()]);
+    // And its lock, which stays (t-13124).
+    assert_eq!(names, ["hub.db", "hub.db.lock"]);
     let _ = std::fs::remove_dir_all(&root);
 }
