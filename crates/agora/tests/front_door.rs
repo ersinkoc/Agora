@@ -174,6 +174,41 @@ fn version_prints_the_version_and_needs_no_setup() {
 }
 
 #[test]
+fn an_unknown_command_names_the_word_and_suggests_only_a_close_match() {
+    let home = tmp("unknown-command");
+    for (lang, unknown, hint) in [
+        ("en", "Unknown command", "Did you mean"),
+        ("tr", "Bilinmeyen komut", "demek istediniz"),
+    ] {
+        for word in ["statsu", "statu", "statuus", "statuz", "nothing-like-this"] {
+            let out = agora(&home, &[word, "missing"])
+                .env("AGORA_LANG", lang)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(2));
+            assert!(out.stdout.is_empty());
+            assert!(
+                text.contains(unknown) && text.contains(word) && text.contains("agora --help"),
+                "{text}"
+            );
+            assert_eq!(text.contains(hint), word != "nothing-like-this", "{text}");
+            assert_eq!(
+                text.contains("agora status"),
+                word != "nothing-like-this",
+                "{text}"
+            );
+            assert!(!text.contains("missing"));
+        }
+    }
+    let (_, _, bad) = run(&home, &["hub", "nonsense"]);
+    assert!(!bad.contains("Unknown command"), "{bad}");
+    let (_, _, control) = run(&home, &["bad\nword"]);
+    assert!(!control.contains("bad\nword"), "{control}");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
 fn help_prints_usage_and_a_first_run_without_a_terminal_explains_itself() {
     let home = tmp("first");
     let (code, out, _) = run(&home, &["--help"]);

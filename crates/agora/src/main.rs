@@ -252,6 +252,20 @@ fn put(w: &mut impl std::io::Write, text: &str, end: &[u8]) -> bool {
         .is_ok()
 }
 
+/// One missing, extra, changed or transposed letter in an ASCII command name.
+fn close_command(typed: &str, name: &str) -> bool {
+    let (a, b) = (typed.as_bytes(), name.as_bytes());
+    let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[same..], &b[same..]);
+    match (a, b) {
+        ([_, tail @ ..], other) if tail == other => true,
+        (other, [_, tail @ ..]) if other == tail => true,
+        ([_, x @ ..], [_, y @ ..]) if x == y => true,
+        ([x, y, rest @ ..], [u, v, tail @ ..]) => x == v && y == u && rest == tail,
+        _ => false,
+    }
+}
+
 /// `agora COMMAND --help` (or `-h`) asks for that command's usage. Not for text typed to an agent (`agent prompt ID TEXT`).
 fn wants_command_help(args: &[String]) -> bool {
     args.len() >= 2
@@ -336,6 +350,42 @@ impl Say {
     fn usage_error(&self) {
         let args: Vec<String> = std::env::args().skip(1).collect();
         err_line(&self.usage_text(&args));
+    }
+
+    fn unknown_command(&self, word: &str) {
+        // Echo only a short command word. Never repeat paths, control bytes or trailing arguments.
+        if word.is_empty()
+            || word.len() > 48
+            || !word
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        {
+            self.err(key!("cli-bad-arguments"), &[]);
+            return;
+        }
+        self.err(
+            key!("cli-unknown-command"),
+            &[("word", Arg::Str(word.into()))],
+        );
+        if word.len() < 3 || !word.is_ascii() {
+            return;
+        }
+        let page = self.text(key!("cli-usage"), &[]);
+        let typed = word.to_ascii_lowercase();
+        let mut matches = page
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                (words.next()? == "agora").then(|| words.next()).flatten()
+            })
+            .flat_map(|names| names.split('|'))
+            .filter(|name| name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'))
+            .filter(|name| *name == typed || close_command(&typed, name));
+        if let Some(name) = matches.next() {
+            if matches.all(|other| other == name) {
+                self.err(key!("cli-did-you-mean"), &[("name", Arg::Str(name.into()))]);
+            }
+        }
     }
 
     /// A refused request whose `field` names something the person can act on has a sentence of its own
@@ -803,6 +853,11 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let Some(run) = route(&words, &opts) else {
+        if let Some(word) = words.first() {
+            if say.usage_lines(&args).is_empty() {
+                say.unknown_command(word);
+            }
+        }
         say.usage_error();
         return ExitCode::from(2);
     };
