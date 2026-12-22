@@ -44,16 +44,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   are unchanged, so only the comment is stale. It waits for the next schema edit with the maintainer's OK. Also left from t-12073:
   one recent WrongStack session file on blackview names two models in its `llm_response` lines. Whether that is a switch or a helper
   writing into the same file was not checked (content was not read). If it is a helper, the chip would show its model while it works.
-- **A prompt just sent can come back as a draft when the person leaves the chat at once** (agent-69, 2026-12-22, gmktec, WebKit: seen
-  in 1 of 3 runs, with a second likely one, while writing `scripts/e2e-home-plan.mjs`). Send, then another place in the same moment:
-  the agent got the prompt and works on it, but back in its chat the box still holds the sent words, so it offers Send where Stop
-  belongs, and a press would send them again. Not looked into: where `PromptBox` lets the draft go against its unmount.
+- **The refocus check of ADR-0200's card is owed** (t-12689, from the ADR's "Owed after the push"). With a real Claude Code on Linux and
+  a card open in Needs you, give the window the focus again and see that the card stays and still answers. It needs a person with a login
+  there; no code waits for it.
 
-- **A detached WrongStack helper used by just one agent can keep running after stop** (t-11976, Linux). After
-  `agora agent stop`, a populated `agora-agent-…` scope can remain indefinitely for `wrongstack` or `wrongstack-acp`.
-  Both skip the final scope cleanup to preserve helpers serving other clients. Give shared helpers independent ownership
-  outside the agent's scope. Before restoring cleanup, verify on Linux, Windows and macOS that stopping A leaves B served,
-  new clients reuse the helper, the last client's exit ends it and A's exclusive processes are cleaned up.
+- **WrongStack's shared helpers live in the scope of the agent that started them** (t-11976; measured again for t-12405 on Linux with
+  WrongStack 1.8.19, a sandbox home and a stub model, 2026-12-22). A stopped agent leaves its six helpers to the other clients, which keep
+  the same helpers, and its scope stays only while they run. After the last client they end by themselves: 1.0 s for five and 5.0 s for
+  the session catalog when `--from-agora` started them, and the scope ends with them; 300 s for one started without the flag
+  (`wrongstack-acp`, t-12713, or a WrongStack outside Agora). So nothing stays for good. `end_own_scope` stays false: true would end
+  helpers another agent uses two seconds after the stop. Not measured on Windows and macOS.
 
 - **On a narrow phone the top bar's activity is still cut short** (agent-272's read of t-11904, measured in t-12056, 2026-12-21): at
   320 px a working agent's subtitle reads "● Working · Running a…" (76 px, a clean ellipsis, nothing overlaps); from 341 px to about
