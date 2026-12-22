@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Check both Git outputs if an unreadable path appears deleted again** (t-13036, F517860). With long paths disabled on
+  Windows, Git exited successfully for a 357-character path the node could read. The patch said `deleted file mode` and the
+  raw list said `D`. Enabling long paths for the command fixed that case. A directory warning alone can concern an unrelated
+  folder. With no names the web client reads the patch alone and does not show `paths_truncated`. Look for a second reproducer
+  before changing how Changes handles read warnings.
 - **A terminal agent taken up from the holder still cannot ask through Needs you** (ADR-0200 layer 1, ADR-0118 Amendment E's build
   note, t-12359). The take-up writes the hooks file afresh (`extras_for`) with a new ask binding, while the running tool keeps the one
   it read at its launch, so its question is refused `binding` and its own dialog decides, though its state reports come back with
