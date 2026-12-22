@@ -959,10 +959,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   likely left: the supervisor giving up on the front door's handover (`supervise-handoff-lost` in `node.log`, 5 s `HANDOFF`) on a slow
   runner. Still: read `node.log` on the next sighting first.
 
-- A Linux agent failed to start under `systemd-run --user --scope`. After `d22b45d6f` fixed duplicate scope names
-  (t-3936), capture systemd-run's error on any new immediate exit. One `workspace_node.rs` failure in the first
-  `by_hand` check with two cargo runs may be related. It passed 3/3 alone and the original panic was not kept.
-
 - `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full
   `agora-platform` + `agora-node` + `agora` run on WHITE (Windows, 2026-11-28, 19094f5d + the M2.6 Hello/watch fix, 6 jobs), then 3 of
   3 alone and the whole file 37/37. Not looked into yet.
