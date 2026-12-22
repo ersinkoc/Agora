@@ -16,6 +16,7 @@ mod menu;
 mod nav;
 mod notify;
 mod place;
+mod saved;
 mod titlebar;
 mod winframe;
 mod zoom;
@@ -1794,6 +1795,33 @@ fn main() {
                         }
                     }
                 });
+                // t-13191: WebView2 shows its downloads itself, the other two say nothing.
+                if !winframe::here() {
+                    let saves = saved::Saves::default();
+                    builder = builder.on_download(move |webview, event| {
+                        use tauri::webview::DownloadEvent;
+                        let (begins, tell) = match event {
+                            DownloadEvent::Requested { url, destination } => {
+                                match saves.began(url.as_str(), destination) {
+                                    Ok(()) => (true, None),
+                                    Err(told) => (false, told),
+                                }
+                            }
+                            DownloadEvent::Finished { url, success, .. } => {
+                                (true, saves.ended(url.as_str(), success))
+                            }
+                            _ => (true, None),
+                        };
+                        if let (Some(js), Ok(page)) =
+                            (tell.and_then(|saved| saved.script()), webview.url())
+                        {
+                            if on_hub_page(webview.app_handle(), &page) {
+                                let _ = webview.eval(js);
+                            }
+                        }
+                        begins
+                    });
+                }
                 builder
                     .on_navigation(move |url| {
                         place(&navigating, url) == nav::Nav::Allow

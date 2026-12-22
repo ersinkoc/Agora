@@ -165,6 +165,7 @@ import { ShellAnnouncesRequests } from './components/ApprovalRequest';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
 import { CopyRefusedNotice } from './components/CopyRefusedNotice';
+import { SavedNotice } from './components/SavedNotice';
 import { ReleaseToast } from './components/ReleaseNotice';
 import { bundleEntry, watchBundle } from './net/bundleUpdate';
 import { clearReloadDrafts } from './net/reloadDrafts';
@@ -2138,9 +2139,12 @@ export function App() {
           initialProjectAddress={address?.place === 'board' ? address : undefined} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
-      <UpdatedNotice live={!hub || link === 'live'} />
-      <CopyRefusedNotice />
-      {(hub ? link === 'live' : !!demoRelease()) && !releaseShownInline(hash) && <ReleaseToast />}
+      <div className="window-notices">
+        <UpdatedNotice live={!hub || link === 'live'} />
+        <CopyRefusedNotice />
+        <SavedNotice />
+        {(hub ? link === 'live' : !!demoRelease()) && !releaseShownInline(hash) && <ReleaseToast />}
+      </div>
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
       <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} quiet={shellDrawn && showsHome} onResolve={answerRequest} onReview={reviewAttention}
         before={floatingPairs.map((request) => ({ key: `pair:${request.id}`, render: (more, done) => <PairRequest request={request} offline={pairing.ui?.offline} trust={pairing.ui?.canTrust} moreWaiting={more} onLater={() => done()}

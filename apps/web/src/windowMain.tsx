@@ -10,6 +10,7 @@ import { pluginStore } from './plugins/store';
 import { publishPluginCommands } from './plugins/commands';
 import { installDesktopDrop } from './net/desktopDrop';
 import { installDesktopCommands } from './net/desktopCommand';
+import { installDesktopSaved } from './net/desktopSaved';
 import { demoFirst, loadDemo } from './demoData';
 
 export { App } from './App';
@@ -34,6 +35,7 @@ export function startWindow(): void {
   publishPluginCommands();
   // Inside the desktop app: a file dropped on a terminal or a chat of an agent on this machine (docs/design/file-drop.md).
   installDesktopDrop();
+  installDesktopSaved();
   // Inside the desktop app: the commands its menu runs (Close Pane, Reopen Closed Tab, Settings; t-3844).
   installDesktopCommands();
 }

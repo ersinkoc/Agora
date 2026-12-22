@@ -112,6 +112,10 @@ shell), anything else (`javascript:`, `data:`, `file:`, `blob:`, `about:blank`) 
 download as a navigation first, so a `blob:` of the hub's own page is let through there: that is how the page saves a file (t-13191).
 Nothing here logs an address.
 
+**Saved files are told** (t-13191). On macOS and Linux the shell tells the window when a download ends (`src/saved.rs`, `__agoraSaved`: the
+file's name, its folder's name and whether it worked, never the path), and the window says it. A missing Downloads folder is made first.
+On Windows, WebView2's own download list says it.
+
 **Previews open in the browser** (ADR-0048 Amendment B, t-2321). The app reaches the hub through its own loopback tunnel, and the hub
 lets a preview in only on its own address and port, so the app's Preview pane shows no preview. It says previews open in the person's
 browser instead, with a button that asks the shell (`open_hub_in_browser`, the page's second command in `hub_page_grant`)

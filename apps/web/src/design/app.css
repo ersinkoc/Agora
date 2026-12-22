@@ -152,6 +152,9 @@
      buttons; 1 rem from the edge where there is none. */
   .updated-notice { @apply fixed top-14 z-30 flex max-w-[min(26rem,calc(100vw-2rem-var(--toast-end,0px)))] items-center gap-3 rounded-l border border-line bg-surface-1 px-3 py-2 text-sm text-ink shadow-card; inset-inline-end: calc(var(--toast-end, 0px) + 1rem); }
   .updated-notice--inline { @apply static; }
+  /* t-13191: two of them at once stand under each other, so none covers another's buttons; the gap between them lets clicks through. */
+  .window-notices { @apply pointer-events-none fixed top-14 z-30 flex max-w-[min(26rem,calc(100vw-2rem-var(--toast-end,0px)))] flex-col items-end gap-2; inset-inline-end: calc(var(--toast-end, 0px) + 1rem); }
+  .window-notices > .updated-notice { @apply pointer-events-auto static max-w-full; }
   .updated-notice__icon { @apply size-4 text-accent; }
   .updated-notice__text { @apply min-w-0 flex-1; }
   .part-updated { @apply grid h-full min-h-0 place-items-center p-4; }
