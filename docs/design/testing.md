@@ -46,6 +46,14 @@ worked; loading any page heals it. Over plain `http://localhost` the same signed
 the exception belongs to it. On Linux with Chromium 156 it came back with the exception too. Not tried: a certificate the browser
 trusts, a hidden window, a headed one.
 
+A tab reloaded many times (t-13114): the documents of the loads before stay until Chromium's first big clean-up. `e2e-card-fit` reloaded one
+tab 39 times and kept 113 documents and 360 MB, and that clean-up came during the last design: it cut the load under way, which then never
+ended, or crashed the tab. It turned three CI runs red (50873374283, 50942254515, 50985755283), was repeated on 4 cores (3 of 3 in forced
+colours) and is gone with a new tab every ten designs (3 of 3 clean). After a forced clean-up the window holds 4 documents, so it is no leak
+of ours. A script that loads the window dozens of times opens a new tab now and then. As a second guard `e2e-card-fit` gives
+`e2e-network.mjs` its page (`silent`): a page that does not even answer `1`, while the server does, is opened anew once in a run with a
+`note:`; a page that answers is judged by what it shows, the first time.
+
 Accessibility (t-10983): scripts that show a view call `checkA11y` (browser-harness.mjs), which runs axe-core over that view in the dark
 and the light theme and fails on any WCAG 2.2 A or AA violation; what axe cannot decide (a colour behind an overlay, say) is printed as
 `note axe` for a person to look at. It reads axe-core from PW_DIR beside playwright-core, says SKIP where it is missing, and fails there

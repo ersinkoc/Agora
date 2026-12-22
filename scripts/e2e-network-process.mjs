@@ -8,20 +8,27 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { engine, launch } from './e2e-engine.mjs';
-import { watchNetwork } from './e2e-network.mjs';
+import { pageSilent, watchNetwork } from './e2e-network.mjs';
 
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 // A script waits for `hold` when a case sets one, so the process dies with the request under way, never by a timer.
 let hold;
+let hangs = 0;
 const server = createServer(async (q, r) => {
   if (q.url.endsWith('.js')) await hold?.();
+  // A page whose own code never ends: it answers nothing, while this server and the network process do.
+  if (q.url === '/hang.js') {
+    r.setHeader('content-type', 'text/javascript');
+    r.end(hangs-- > 0 ? 'for (;;);' : "document.body.dataset.ready = '1';");
+    return;
+  }
   if (q.url === '/app.js') {
     r.setHeader('content-type', 'text/javascript');
     r.end("document.body.dataset.ready = '1';");
     return;
   }
   r.setHeader('content-type', 'text/html');
-  r.end(q.url === '/broken' ? '<body><script src="/none.js"></script>' : '<body><script src="/app.js"></script>');
+  r.end(q.url === '/hang' ? '<body><script defer src="/hang.js"></script>' : q.url === '/broken' ? '<body><script src="/none.js"></script>' : '<body><script src="/app.js"></script>');
 });
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -32,7 +39,15 @@ const kill = async () => {
   const cdp = await browser.newBrowserCDPSession();
   const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
   const found = processInfo.find((p) => p.type === 'network.mojom.NetworkService');
-  if (found) process.kill(found.id, 'SIGKILL');
+  if (found) {
+    process.kill(found.id, 'SIGKILL');
+    // Until Chromium has noticed, it hands new requests to the dead process: a load right after would be cut too.
+    for (let i = 0; i < 100; i++) {
+      const { processInfo: now } = await cdp.send('SystemInfo.getProcessInfo');
+      if (!now.some((p) => p.id === found.id)) break;
+      await new Promise((ok) => setTimeout(ok, 20));
+    }
+  }
   await cdp.detach();
 };
 try {
@@ -69,6 +84,32 @@ try {
   assert.deepEqual(await load(net, '/broken'), { runs: 1, failed: true });
   assert.equal(await net.said(), '');
   console.log('ok  a broken page fails at once, and no process is blamed');
+  // t-13114: a silent page is opened anew once in a run; one that stays silent, and a broken one that answers, still fail.
+  const silentLoad = async (net, path) => {
+    let runs = 0;
+    const told = [];
+    let own = await (await browser.newContext()).newPage();
+    const failed = await net.step(path, async () => {
+      runs++;
+      await own.goto(base + path, { waitUntil: 'commit' });
+      await own.locator('body[data-ready]').waitFor({ state: 'attached', timeout: 2000 });
+    }, {
+      silent: () => pageSilent(own, `${base}/`, 1500),
+      again: async () => { void own.close().catch(() => {}); own = await (await browser.newContext()).newPage(); },
+      failed: async (_, anew = false) => { told.push(anew); },
+    }).then(() => false, () => true);
+    return { runs, failed, told };
+  };
+  assert.deepEqual(await silentLoad(watchNetwork(browser), '/broken'), { runs: 1, failed: true, told: [false] });
+  hangs = 1;
+  const once = watchNetwork(browser);
+  assert.deepEqual(await silentLoad(once, '/hang'), { runs: 2, failed: false, told: [true] });
+  hangs = 1;
+  assert.deepEqual(await silentLoad(once, '/hang'), { runs: 1, failed: true, told: [false] });
+  hangs = 2;
+  assert.deepEqual(await silentLoad(watchNetwork(browser), '/hang'), { runs: 2, failed: true, told: [true, false] });
+  hangs = 0;
+  console.log('ok  a page that answers nothing is opened anew once in a run; a broken page that answers is not');
   if (engine === 'chromium') {
     let left = 1;
     hold = async () => { if (left-- > 0) await kill(); };

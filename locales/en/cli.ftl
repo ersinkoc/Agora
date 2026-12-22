@@ -436,7 +436,7 @@ doctor-holder-refused = This machine's agent keeper (process { $pid }) uses link
     [one] the 1 agent it keeps
    *[other] the { $detail } agents it keeps
 } go on running, but Agora no longer sees them, and until it ends, new agents run without a keeper (a restart of the local service resumes them rather than keeping them). Run "agora down --agents" when you can stop them, then "agora".
-doctor-holder-no-tokens = This machine's agent keeper (process { $pid }) is older than this Agora: it uses link version { $detail }. Its agents keep running, but after Agora's next restart here they no longer report their own state, and WrongStack agents cannot be woken for messages. This also holds for agents you start now. To replace the keeper, run "agora down --agents", then "agora". This ends every agent on this machine, so do it when you can stop them.
+doctor-holder-no-tokens = This machine's agent keeper (process { $pid }) is older than this Agora: it uses link version { $detail }. Its agents keep running, but those that run through a restart of Agora here no longer report their own state afterwards, and WrongStack agents cannot be woken for messages. This also holds for agents you start now. To replace the keeper, run "agora down --agents", then "agora". This ends every agent on this machine, so do it when you can stop them.
 doctor-holder-link-legacy = The agent keeper (process { $pid }) is older than this Agora: it uses link version { $detail }. Its agents keep running. To give them a current keeper, run "agora down --agents" when you can stop them, then "agora".
 doctor-agent-list = The signed list of agents to install that came with Agora is good for { $detail ->
     [one] 1 more day
@@ -1063,7 +1063,7 @@ cli-update-root-step-restart = Then restart the local service: `{ $command }`
 cli-update-root-step-done = The copy the local service runs is already this version. Restart the local service to use it: `{ $command }`
 cli-update-desktop-app = The Agora app on this machine ({ $app }) updates separately. If it is older than { $version }, install { $version }'s installer: { $url } (its .sha256 and .sig are beside it). `agora update` installs nothing there itself.
 cli-update-desktop-app-older = The Agora app on this machine ({ $app }) is { $have } and updates separately. Install { $version }'s installer: { $url } (its .sha256 and .sig are beside it). `agora update` installs nothing there itself.
-cli-update-done = Updated to Agora { $version }. Running agents keep going; restart the local service to use the new version.
+cli-update-done = Updated to Agora { $version }. Running agents keep going; restart the local service to use the new version (agora down, then agora; or restart its login service).
 cli-update-hub-kept = This machine runs your Agora, so it also keeps release { $version } for your other machines: { $count } program(s), { $megabytes } MB on this disk, checked against its signed list. It keeps the newest three releases of each channel. Your other machines can update to it from the window.
 cli-update-hub-keep-failed = This machine runs your Agora, but release { $version } could not be kept for your other machines ({ $reason }). To keep it, run `agora hub releases add { $version }` here.
 cli-update-agent-list-refused = The list of agents to install that comes with Agora { $version } was not kept ({ $reason }); the list this machine had stays as it was.

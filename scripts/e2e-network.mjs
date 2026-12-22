@@ -14,10 +14,19 @@ export const within = async (work, ms, late) => {
   }
 };
 
+// t-13114: a page that answers nothing at all, not even `1`, while the process lives (CI runs 50942254515, 50985755283). It says nothing
+// of what the page shows, so a step may name its page and server (`silent`) and is then done again once in a run, on a new page. A page
+// that answers is judged by what it shows, the first time; so is one whose server is silent too.
+export const pageSilent = async (page, url, ms = 5000) => {
+  const answers = await within(page.evaluate(() => 1).then(() => true, () => true), ms, () => false);
+  return !answers && within(fetch(url).then((a) => a.ok, () => false), ms, () => false);
+};
+
 export function watchNetwork(browser, { max = 5 } = {}) {
   const session = browser.browserType().name() === 'chromium' ? browser.newBrowserCDPSession() : undefined;
   session?.catch(() => {});
   let crashes = 0;
+  let silences = 0;
   // The id a failure is held against (the step before's, at its start), and the one the latest step started with.
   let known;
   let latest;
@@ -38,8 +47,9 @@ export function watchNetwork(browser, { max = 5 } = {}) {
     said: async () => { const now = await id(); return other(marked, now) ? died(marked, now) : ''; },
     // Runs `run`. When it fails and the network process died in it or in the step before, `again` gets the page ready (it may open a
     // new one) and it runs once more, so `run` must set the state it needs itself. Any other failure goes to `failed` with the ids, and
-    // is thrown.
-    step: async (what, run, { again, failed } = {}) => {
+    // is thrown. With `silent`, a step whose page answers nothing is done again too, once in a run ([`pageSilent`]): `failed` then gets
+    // `true` after the ids, for what the page did before it is given up.
+    step: async (what, run, { again, failed, silent } = {}) => {
       const now = await id();
       known = latest ?? now;
       latest = now;
@@ -50,6 +60,14 @@ export function watchNetwork(browser, { max = 5 } = {}) {
           const now = await id();
           if (other(known, now) && ++crashes <= max) {
             console.log(`note: ${what}: ${died(known, now)}, crash ${crashes}; the step runs again (${String(e.message).split('\n')[0]})`);
+            known = latest = await id();
+            await again?.();
+            continue;
+          }
+          if (silences === 0 && await silent?.()) {
+            silences++;
+            console.log(`note: ${what}: the page answers nothing, though the server and the network process ${now ?? 'none'} do; opened anew, once in a run (${String(e.message).split('\n')[0]})`);
+            await failed?.(`network process ${known}, now ${now ?? 'none'}`, true);
             known = latest = await id();
             await again?.();
             continue;

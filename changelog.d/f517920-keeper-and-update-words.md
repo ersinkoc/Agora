@@ -1,0 +1,1 @@
+- `agora doctor` says when agents held by an older agent keeper stop reporting their own state (once they run through a restart of Agora), and `agora update` says what to type to use the new version (F517920, F517921).

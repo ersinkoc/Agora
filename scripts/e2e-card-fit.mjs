@@ -7,7 +7,7 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { watchNetwork, within } from './e2e-network.mjs';
+import { pageSilent, watchNetwork, within } from './e2e-network.mjs';
 
 const web = fileURLToPath(new URL('../apps/web', import.meta.url));
 const { createServer } = await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite')).href);
@@ -74,17 +74,18 @@ try {
     let page = await open();
     await page.goto(`${base}#/agents`);
     // Runs one step on the page. A step that fails after Chromium's network process died in it or in the step before is done again on a new
-    // page; any other failure says what the page did, and stands. A page that answers nothing for a minute has failed too. Every step sets the state it needs
+    // page, and so is one step in a run whose page answers nothing (t-13114); any other failure says what the page did, and stands. A page that answers nothing for a minute has failed too. Every step sets the state it needs
     // (the design, the language, the dialog it opens), so a step done again starts clean.
     const step = (what, run) => net.step(`${label} ${what}`,
       () => within(run(), 60_000, () => { throw new Error(`${label} ${what}: the page did not answer in 60 s`); }), {
+        silent: () => pageSilent(page, base),
         again: async () => {
           void page.close().catch(() => {});
           page = await open();
           await page.goto(`${base}#/agents`).catch((e) => note(`goto: ${e.message}`));
         },
-        failed: async (ids) => {
-          console.log(`FAIL ${label} ${what} (${ids}): the page did this (last ${seen.length} events):\n  ${seen.join('\n  ')}`);
+        failed: async (ids, anew) => {
+          console.log(`${anew ? 'note:' : 'FAIL'} ${label} ${what} (${ids}): the page did this (last ${seen.length} events):\n  ${seen.join('\n  ')}`);
           const body = await within(page.evaluate(() => document.body?.innerText ?? '').catch(() => '?'), 5000, () => 'the page did not answer in 5 s');
           console.log(`  its body: ${JSON.stringify(body.slice(0, 600))}`);
           // Which side went silent: the server, or the page alone.
@@ -95,7 +96,14 @@ try {
         },
       });
     const failures = [];
-    for (const id of designs) {
+    for (const [i, id] of designs.entries()) {
+      // t-13114: a new tab every ten designs. One tab reloaded 39 times kept the documents of about 37 loads (109, 340 MB) until Chromium's
+      // first big clean-up, which came during the last design and at times cut that load or crashed the tab.
+      if (i % 10 === 9) {
+        await page.close();
+        page = await open();
+        await page.goto(`${base}#/agents`);
+      }
       const found = await step(`design ${id}`, async () => {
         await page.evaluate(([id, lang]) => {
           localStorage.setItem('fleet.cardThemes.v1', JSON.stringify({ selected: id, custom: [] }));
