@@ -9,7 +9,7 @@ import { demoRichConversation } from '../demoChat';
 import type { AgentTileModel, ConfigOptionModel, SessionModel } from '../model';
 import { noticeText, type ChatLine, type ChatSource } from '../net/chat';
 import { transcript } from '../net/transcript';
-import { ChatActionsContext, type ChatActions } from './chatActions';
+import { ChatActionsContext, type ChatActions, type PromptResult } from './chatActions';
 import { Item, ToolSteps } from './ChatEntry';
 import { PromptBox, STOP_GRACE_MS } from './PromptBox';
 import { SessionBar } from './SessionBar';
@@ -373,6 +373,78 @@ describe('after Stop turn (#908, RM-44)', () => {
   });
 });
 
+describe('a prompt whose answer was lost on the way (F518530)', () => {
+  type Call = [unknown, string, unknown, string];
+  const lost = async (first: { ok: boolean; code?: string; unanswered?: boolean }) => {
+    const send = vi.fn(async (..._: unknown[]): Promise<PromptResult> => first);
+    act(() => root.render(<PromptBox agent={agent({ state: 'idle' })} source={{ connect(on) { on([], true); return { close() {} }; } }} send={send as never} />));
+    const box = host.querySelector('textarea') as HTMLTextAreaElement;
+    const write = (words: string) => act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, words); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    const submit = () => act(async () => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); });
+    const keys = () => (send.mock.calls as unknown as Call[]).map((c) => c[3]);
+    write('go');
+    await submit();
+    return { send, box, write, submit, keys, said: () => [...host.querySelectorAll('[role=status]')].map((e) => e.textContent).find(Boolean) };
+  };
+  const gone = { ok: false, code: 'node.offline', unanswered: true };
+
+  it('is sent again under the same key, so the machine does it once, and says that it may have arrived', async () => {
+    const c = await lost(gone);
+    expect(c.box.value).toBe('go');
+    expect(c.said()).toBe(t('prompt-unanswered'));
+    c.send.mockResolvedValue({ ok: true });
+    await c.submit();
+    expect(c.keys()[0]).toBeTruthy();
+    expect(c.keys()[1]).toBe(c.keys()[0]);
+    expect(c.box.value).toBe('');
+    // The next message is a message of its own, the same words too.
+    c.write('go');
+    await c.submit();
+    expect(c.keys()[2]).not.toBe(c.keys()[0]);
+  });
+
+  it('is a new message once its words changed, also back to the same words', async () => {
+    const c = await lost(gone);
+    c.write('go on');
+    c.write('go');
+    await c.submit();
+    expect(c.keys()[1]).not.toBe(c.keys()[0]);
+  });
+
+  it('gets a new key once the machine answered, whatever it answered: it keeps its refusal for the old one', async () => {
+    const c = await lost({ ok: false, code: 'agent.queue_full' });
+    await c.submit();
+    expect(c.keys()[1]).not.toBe(c.keys()[0]);
+  });
+
+  it('keeps its key while the window has no link to send it on', async () => {
+    const c = await lost(gone);
+    c.send.mockResolvedValue({ ok: false, code: 'node.offline' });
+    await c.submit();
+    expect(c.said()).toBe(t('prompt-unanswered'));
+    c.send.mockResolvedValue({ ok: true });
+    await c.submit();
+    expect(new Set(c.keys()).size).toBe(1);
+  });
+
+  it('keeps its key with the draft when the person leaves the chat and comes back', async () => {
+    const source = { connect(on: (l: never[], reset: boolean) => void) { on([], true); return { close() {} }; } };
+    const send = vi.fn(async (..._: unknown[]): Promise<PromptResult> => gone);
+    const draw = () => act(() => root.render(<PromptBox agent={agent({ state: 'idle' })} source={source as never} send={send as never} />));
+    const submit = () => act(async () => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); });
+    draw();
+    const box = host.querySelector('textarea') as HTMLTextAreaElement;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'go'); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    await submit();
+    act(() => root.render(<p />));
+    draw();
+    expect((host.querySelector('textarea') as HTMLTextAreaElement).value).toBe('go');
+    await submit();
+    const keys = (send.mock.calls as unknown as Call[]).map((c) => c[3]);
+    expect(keys[1]).toBe(keys[0]);
+  });
+});
+
 describe('a prompt that did not go through (ADR-0110)', () => {
   it('says to wait and try again when the agent did not take it in time, to start it again when it stopped, and the general words otherwise', async () => {
     const said = async (code: string | undefined) => {
@@ -731,7 +803,7 @@ describe('words', () => {
       const src = readFileSync(`../../locales/${lang}/web.ftl`, 'utf8');
       const ids = new Set([...src.matchAll(/^([a-z0-9-]+) =/gm)].map((m) => m[1]));
       for (const k of ['tool-status-pending', 'tool-status-running', 'tool-status-done', 'tool-status-failed', 'tool-status-stopped', 'permission-pending', 'permission-approved', 'permission-denied', 'permission-cancelled',
-        'prompt-sent', 'prompt-queued', 'prompt-queue-full', 'prompt-failed', 'prompt-no-answer', 'prompt-agent-exited', 'session-effort', 'session-mode', 'session-model', 'chat-steps-call-failed']) expect(ids.has(k), `${lang} ${k}`).toBe(true);
+        'prompt-sent', 'prompt-queued', 'prompt-queue-full', 'prompt-failed', 'prompt-unanswered', 'prompt-no-answer', 'prompt-agent-exited', 'session-effort', 'session-mode', 'session-model', 'chat-steps-call-failed']) expect(ids.has(k), `${lang} ${k}`).toBe(true);
     }
     setLanguage('tr');
     expect(t('turn-stop')).toBe('Turu durdur');

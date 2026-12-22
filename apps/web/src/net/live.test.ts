@@ -704,6 +704,17 @@ describe('commands and terminals', () => {
     expect(asked).toHaveLength(1);
   });
 
+  it('says of a request the link ended under that nobody answered it, and of one asked with no link that it was not sent (F518530)', async () => {
+    const { live, s } = setup();
+    const under = live.command('laptop', { agentPrompt: { agentId: 'agent-1', text: 'go' } }, 'k1');
+    const e1 = under.catch((e: unknown) => e);
+    s.onclose?.();
+    expect(await e1).toMatchObject({ code: 'node.offline', unanswered: true });
+    const e2 = live.command('laptop', { agentPrompt: { agentId: 'agent-1', text: 'go' } }, 'k1').catch((e: unknown) => e);
+    expect(await e2).toMatchObject({ code: 'node.offline', unanswered: false });
+    live.close();
+  });
+
   it("never holds or asks over the terminal's own replies; what the person typed waits in the terminal's own bar, not a window-wide question (t-679, t-3728)", async () => {
     const asked: unknown[] = [];
     const { live, s, sentFrames } = setup((_node, body) => asked.push(body));

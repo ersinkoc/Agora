@@ -60,6 +60,7 @@ import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import { StartAgent, readyName, type KindChoice } from './components/StartAgent';
 import { ApprovalTrustProvider, MemberStartTrust, type TrustHintProps } from './components/TrustHint';
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
+import { answerLost } from './net/requestKey';
 import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectBoard, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type MachineModel, type View } from './net/view';
 import { signUpdate, type UpdateActions } from './net/nodeUpdate';
@@ -1556,29 +1557,29 @@ export function App() {
   const [rich, setRich] = useState<ReadonlySet<string>>(() => new Set());
   // ADR-0199 step 2b: `attachmentIds` names images the composer uploaded to this agent's machine; set only when there are some (a composer
   // offers images only for a machine with `agent.attach.v1`, which reads the field).
-  const sendPrompt = useCallback(async (a: AgentTileModel, text: string, attachmentIds?: readonly Uint8Array[]): Promise<PromptResult> => {
+  const sendPrompt = useCallback(async (a: AgentTileModel, text: string, attachmentIds?: readonly Uint8Array[], key?: string): Promise<PromptResult> => {
     if (!api || !a.workspaceRef) return { ok: false };
     try {
       const ok = await api.command(a.workspaceRef.node, { agentPrompt: { agentId: a.id.slice(a.id.indexOf('/') + 1), text,
-        ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds: [...attachmentIds] } : {}) } });
+        ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds: [...attachmentIds] } : {}) } }, key);
       const r = ok.agentPrompt;
       if (r) setRich((s) => (s.has(a.id) ? s : new Set(s).add(a.id)));
       return { ok: true, queued: !!r?.queued };
-    } catch (e) { return { ok: false, code: (e as { code?: string }).code }; }
+    } catch (e) { return { ok: false, code: (e as { code?: string }).code, unanswered: answerLost(e as { code?: string; unanswered?: boolean }) }; }
   }, [api]);
 
   // ADR-0096: a ready agent's instruction, sent as its first message once it is in the view and between turns (readyAgent/instruction.ts).
   // Addressed by the agent's hub-wide key (`<node>/<agent>`), so a tile that does not know its workspace yet is still reached.
-  const sendFirst = useCallback(async (key: string, text: string): Promise<{ reached: boolean; typed?: boolean }> => {
+  const sendFirst = useCallback(async (key: string, text: string, requestKey?: string): Promise<{ reached: boolean; typed?: boolean; unanswered?: boolean }> => {
     const to = agentTarget(key);
     if (!api || !to) return { reached: false };
-    try { await api.command(to.node, { agentPrompt: { agentId: to.agentId, text } }); return { reached: true }; } catch (e) {
-      const err = e as { code?: string; params?: Record<string, string> };
-      return { reached: !notSent(err.code, err.params), typed: leftTyped(err.code, err.params) };
+    try { await api.command(to.node, { agentPrompt: { agentId: to.agentId, text } }, requestKey); return { reached: true }; } catch (e) {
+      const err = e as { code?: string; params?: Record<string, string>; unanswered?: boolean };
+      return { reached: !notSent(err.code, err.params), typed: leftTyped(err.code, err.params), unanswered: answerLost(err) };
     }
   }, [api]);
   useEffect(() => {
-    for (const { agent, text } of takeDue(agents)) void sendFirst(agent.id, text).then((r) => settleInstruction(agent.id, r.reached, Date.now(), r.typed));
+    for (const { agent, text, key } of takeDue(agents)) void sendFirst(agent.id, text, key).then((r) => settleInstruction(agent.id, r.reached, Date.now(), r.typed, r.unanswered));
   }, [agents, sendFirst]);
 
   // ADR-0090: the agent's own settings (model, mode, effort, ...) and ending its turn. Both are the user's own commands, addressed by the

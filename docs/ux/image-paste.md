@@ -163,9 +163,11 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
     `agent.prompt` grant covers the upload and the message, `net/grant.ts`), never "Allow typing"; the line says **Allow it in the
     question, then send again.** and the images stay. The same holds when the message itself waits for that OK: the question never
     sends a message that names images (`net/useGrantFlow.ts`), so it goes once, from the composer;
-  - known gap: a message whose answer was lost after the machine took it (a lost reply, or an adapter that took it without answering in
-    time) is still shown as unsent; sending it again uploads its images once more (the old ids are spent) and delivers it a second
-    time, as a text message sent again does today.
+  - a message whose answer was lost on the way (the window's link ended, or the machine did not answer the hub in time) says that it may
+    have arrived and stays in the box. Sent again unchanged it goes under the same key, so the machine answers what it did the first
+    time and the agent gets it once, images and text alike (F518530, `net/requestKey.ts`). A changed message is a new one. The machine
+    keeps the last 256 keys and forgets them when its Agora restarts. Known gap: an adapter that took the message without answering in
+    time (`adapter.no_answer`) is an answer of the machine, so sent again it is delivered a second time.
 - **The conversation:** the sent message is the node's own entry; from ADR-0199 Amendment A it also names the images it carried (section
   5a).
 

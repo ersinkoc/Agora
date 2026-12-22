@@ -100,7 +100,7 @@ describe("a chat composer's images", () => {
     expect(send).toHaveBeenCalledTimes(2);
     const ids = send.mock.calls.map((c) => (c[1] as { agentAttach: { attachmentId: Uint8Array; agentId: string } }).agentAttach);
     expect(ids.every((x) => x.agentId === 'agent-4' && x.attachmentId.length === 16)).toBe(true);
-    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1/agent-4' }), 'what is in these?', ids.map((x) => x.attachmentId));
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1/agent-4' }), 'what is in these?', ids.map((x) => x.attachmentId), expect.any(String));
     expect(thumbs()).toBe(0);
     // ADR-0199 Amendment A: the window remembers what it uploaded, by id, for the bubble of the message that carried it.
     expect(ids.map((x) => sentImage(idHex(x.attachmentId))?.name)).toEqual(['a.gif', 'b.gif']);
@@ -121,7 +121,7 @@ describe("a chat composer's images", () => {
     expect(send).toHaveBeenCalledTimes(1);
     const id = (send.mock.calls[0]?.[1] as { agentAttach: { attachmentId: Uint8Array } }).agentAttach.attachmentId;
     // Spaces are no words: the message is the image, with empty text (the machine's rule counts bytes, so none are sent).
-    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1/agent-4' }), '', [id]);
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1/agent-4' }), '', [id], expect.any(String));
     expect(thumbs()).toBe(0);
     expect(go().disabled).toBe(true);
   });

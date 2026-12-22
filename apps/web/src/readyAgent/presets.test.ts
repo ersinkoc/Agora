@@ -152,9 +152,17 @@ describe('the first message', () => {
     // Being sent: not offered again, and still waited for (the picker's confirmation waits for it).
     expect(takeDue([tile('n1/a-1', { state: 'idle' })], 3500)).toEqual([]);
     expect(instructionWaiting('n1/a-1')).toBe(true);
-    // It never left this window: offered again at the next chance.
+    // F518530: its answer was lost on the way, so it goes again under the same key and the machine does it once.
+    settleInstruction('n1/a-1', false, 3600, false, true);
+    const again = takeDue([tile('n1/a-1', { state: 'idle' })], 3700);
+    expect(again.map((d) => [d.text, d.key])).toEqual([['Hello', due[0]?.key]]);
+    expect(due[0]?.key).toBeTruthy();
+    // It never left this window, or the machine answered (the agent asks something first): offered again at the next chance, under a new
+    // key, as the machine would answer the old one with its refusal for ever.
     settleInstruction('n1/a-1', false);
-    expect(takeDue([tile('n1/a-1', { state: 'idle' })], 4000).map((d) => d.text)).toEqual(['Hello']);
+    const third = takeDue([tile('n1/a-1', { state: 'idle' })], 4000);
+    expect(third.map((d) => d.text)).toEqual(['Hello']);
+    expect(third[0]?.key).not.toBe(due[0]?.key);
     settleInstruction('n1/a-1', true);
     expect(instructionWaiting('n1/a-1')).toBe(false);
     expect(takeDue([tile('n1/a-1', { state: 'idle' })], 5000)).toEqual([]);

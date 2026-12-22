@@ -85,7 +85,8 @@ export interface Live {
 
 export class CommandError extends Error {
   // The error's parameters as text (stable values such as `policy`, never user-facing text).
-  constructor(readonly code: string, readonly params: Record<string, string> = {}) {
+  // `unanswered` (F518530): the request was sent and the link ended before its answer, so it may have been done.
+  constructor(readonly code: string, readonly params: Record<string, string> = {}, readonly unanswered = false) {
     super(code);
   }
 }
@@ -355,7 +356,7 @@ export function connectLive(o: LiveOptions): Live {
     for (const w of heldTyped) w.unanswered();
     heldTyped = [];
     refusals = heard ? 0 : dropped ? refusals + 1 : refusals;
-    for (const p of pending.values()) p.reject(new CommandError('node.offline'));
+    for (const p of pending.values()) p.reject(new CommandError('node.offline', {}, true));
     // History whose snapshot never came belongs to a subscription that is over.
     for (const t of terminals.values()) {
       t.pairing.reset();

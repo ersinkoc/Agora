@@ -8,6 +8,7 @@
 // Held in this window's memory only: a window closed before the agent is ready sends nothing. An entry stays until its send has settled:
 // one that reached the machine (sent, or refused: a grant the node asks for repeats the command itself) is done; one that never left this
 // window (`node.offline`, no connection) waits for the next chance, until the wait is over.
+import { newRequestKey } from '../net/requestKey';
 import { useSyncExternalStore } from 'react';
 import type { AgentTileModel } from '../model';
 import { rememberReady, type ReadyPreset } from './presets';
@@ -30,7 +31,9 @@ export function firstMessageFor(kind: string, level: number | undefined, capabil
 /** After a `not_ready` answer, a terminal agent's first message is sent again no sooner than this. */
 export const NOT_READY_AGAIN_MS = 3_000;
 
-interface Pending { text: string; untilMs: number; terminal: boolean; timer?: ReturnType<typeof setTimeout>; notBeforeMs?: number; sending?: boolean }
+interface Pending { text: string; untilMs: number; terminal: boolean; timer?: ReturnType<typeof setTimeout>; notBeforeMs?: number; sending?: boolean;
+  /** F518530: the key it goes under, kept only while a try of it was never answered, so the machine sends it once. */
+  key?: string }
 const pending = new Map<string, Pending>();
 /** The agents whose first message was typed into their input box but not entered (`reason = typed`): left for the person there. */
 const leftInBox = new Set<string>();
@@ -64,9 +67,9 @@ export const leftTyped = (code: string | undefined, params?: Readonly<Record<str
  *  `not_ready` answer allows). Each is marked as being sent (and not offered again) until `settleInstruction` says how it went. An agent
  *  that is not what its entry expects (a terminal where a conversation was expected, or the other way round), closed, was interrupted,
  *  or is not ready in time is dropped without a message. */
-export function takeDue(agents: readonly AgentTileModel[], now = Date.now()): { agent: AgentTileModel; text: string }[] {
+export function takeDue(agents: readonly AgentTileModel[], now = Date.now()): { agent: AgentTileModel; text: string; key: string }[] {
   if (pending.size === 0) return [];
-  const out: { agent: AgentTileModel; text: string }[] = [];
+  const out: { agent: AgentTileModel; text: string; key: string }[] = [];
   let touched = false;
   for (const [key, p] of pending) {
     if (p.sending) continue;
@@ -77,7 +80,7 @@ export function takeDue(agents: readonly AgentTileModel[], now = Date.now()): { 
       pending.delete(key); touched = true; continue;
     }
     if (!agent || (p.terminal && agent.terminal !== true) || (p.notBeforeMs !== undefined && now < p.notBeforeMs)) continue;
-    if (agent.state === 'idle' || agent.state === 'finished') { p.sending = true; out.push({ agent, text: p.text }); }
+    if (agent.state === 'idle' || agent.state === 'finished') { p.sending = true; p.key ??= newRequestKey(); out.push({ agent, text: p.text, key: p.key }); }
   }
   if (touched) changed();
   return out;
@@ -85,8 +88,8 @@ export function takeDue(agents: readonly AgentTileModel[], now = Date.now()): { 
 
 /** How a send went: `reached` the machine (done, whatever it answered), or not (it waits for the next chance, a terminal agent's at least
  *  `NOT_READY_AGAIN_MS` later). `typed`: it reached the machine and was typed into the agent's input box but not entered; the agent's
- *  pane says so (`firstMessageLeft`). */
-export function settleInstruction(agentKey: string, reached: boolean, now = Date.now(), typed = false): void {
+ *  pane says so (`firstMessageLeft`). `unanswered`: nobody can say whether it arrived (net/requestKey.ts). */
+export function settleInstruction(agentKey: string, reached: boolean, now = Date.now(), typed = false, unanswered = false): void {
   const p = pending.get(agentKey);
   if (!p) return;
   if (reached && typed) leftInBox.add(agentKey);
@@ -96,6 +99,7 @@ export function settleInstruction(agentKey: string, reached: boolean, now = Date
   }
   else {
     p.sending = false;
+    if (!unanswered) p.key = undefined;
     if (p.terminal) p.notBeforeMs = now + NOT_READY_AGAIN_MS;
   }
   changed();

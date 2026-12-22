@@ -28,6 +28,7 @@ import { actsFreely, type OptionKind } from './sessionChoice';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { drafts } from '../plugins/drafts';
 import { draftBusy, registerReloadDraft, takeReloadDraft } from '../net/reloadDrafts';
+import { newRequestKey } from '../net/requestKey';
 import { PluginMark } from '../plugins/PluginMark';
 import { EarlierChat } from './EarlierChat';
 import { useLinkHint } from './LinkHint';
@@ -81,7 +82,11 @@ const keptLines = new WeakMap<ChatSource, { lines: ChatLine[]; trimmed: number }
 // Switching back to the terminal, opening another agent or the window crossing the phone width (t-11898: the conversation is drawn
 // again there) unmounts the composer. Only keep a person's unsent draft, its words and its waiting images, in this connection, never a
 // prepared plugin message or a submission in flight (one that then does not go is kept after all, see `go`).
-const composerDrafts = new WeakMap<ChatSource, { agent: string; text: string; images: readonly ComposerImage[] }>();
+const composerDrafts = new WeakMap<ChatSource, { agent: string; text: string; images: readonly ComposerImage[]; asked?: Asked }>();
+
+/** F518530: a message that was sent and never answered, with the key it went under. The very same draft goes again under that key, so an
+ *  agent that did get it does not get it twice; a changed one is a message of its own. */
+interface Asked { body: string; images: readonly ComposerImage[]; key: string }
 
 const went = (r: boolean | PromptResult): boolean => (typeof r === 'boolean' ? r : r.ok);
 
@@ -196,6 +201,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const textNow = useRef(text);
   textNow.current = text;
   const sendGen = useRef(0);
+  const asked = useRef<Asked | undefined>(undefined);
+  useEffect(() => { if (asked.current && asked.current.body !== textNow.current.trim()) asked.current = undefined; }, [text]);
   const busyRef = useRef(false);
   // ADR-0199 step 2b (docs/ux/image-paste.md section 5): a chat agent whose machine and kind take images gets an image button; picked,
   // pasted and dropped images wait as thumbnails and go with the next message. A viewer's window and a closed agent get none.
@@ -258,11 +265,13 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     // Here, not in the first draw's state: the window swaps a layout in one commit, drawing the new composer before the old one's
     // cleanup below has kept its draft.
     if (saved?.agent === agent.id && saved.images.length > 0 && imagesNow.current.length === 0) restoreImages(saved.images);
+    if (saved?.agent === agent.id && saved.asked?.body === textNow.current.trim()) asked.current = saved.asked;
     return () => {
       const text = pluginNow.current ? '' : textNow.current;
       if (!busyRef.current && (text || imagesNow.current.length > 0)) {
-        composerDrafts.set(draftSource, { agent: agent.id, text, images: imagesNow.current });
+        composerDrafts.set(draftSource, { agent: agent.id, text, images: imagesNow.current, asked: asked.current?.body === text.trim() ? asked.current : undefined });
       }
+      asked.current = undefined;
     };
   }, [draftSource, agent.id, restoreImages]);
   const reloadKey = `prompt:${agent.id}`;
@@ -505,21 +514,27 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     // Limits: the connection holds one draft, so one already kept there stays and this message is lost; and a person already back in
     // this chat sees the message only when they open it the next time.
     const prepared = !!pluginNow.current;
-    const keepUnsent = () => {
-      if (draftSource && !prepared && !composerDrafts.has(draftSource)) composerDrafts.set(draftSource, { agent: agent.id, text, images: carried });
+    const before = asked.current;
+    const again = before && before.body === body && before.images.length === carried.length && before.images.every((im, i) => im === carried[i]);
+    const key = again ? before.key : newRequestKey();
+    // Unanswered now, or not even sent now (no link) after an earlier try that was: nobody has said yet what became of it.
+    const stillAsked = (r: boolean | PromptResult): Asked | undefined =>
+      typeof r !== 'boolean' && !r.ok && (r.unanswered || (again && r.code === 'node.offline')) ? { body, images: carried, key } : undefined;
+    const keepUnsent = (r?: boolean | PromptResult) => {
+      if (draftSource && !prepared && !composerDrafts.has(draftSource)) composerDrafts.set(draftSource, { agent: agent.id, text, images: carried, asked: r === undefined ? undefined : stillAsked(r) });
     };
     let r: boolean | PromptResult;
     try {
       if (imageTarget && carried.length > 0) {
         setImagesSending(carried.length);
-        const shipped = await images.ship(imageTarget, carried, (ids) => send(agent, body, ids));
-        if (sendGen.current !== gen) { if ('note' in shipped || !went(shipped.result)) keepUnsent(); return; }
+        const shipped = await images.ship(imageTarget, carried, (ids) => send(agent, body, ids, key));
+        if (sendGen.current !== gen) { if ('note' in shipped) keepUnsent(); else if (!went(shipped.result)) keepUnsent(shipped.result); return; }
         setImagesSending(0);
         // Nothing was sent: the images' note says why, and the message and its images stay.
         if ('note' in shipped) { busyRef.current = false; setBusy(false); setSent(undefined); return; }
         r = shipped.result;
       } else {
-        r = await send(agent, body);
+        r = await send(agent, body, undefined, key);
       }
     } catch {
       if (sendGen.current !== gen) { keepUnsent(); return; }
@@ -530,8 +545,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       setSentSeq((n) => n + 1);
       return;
     }
-    if (sendGen.current !== gen) { if (!went(r)) keepUnsent(); return; }
+    if (sendGen.current !== gen) { if (!went(r)) keepUnsent(r); return; }
     const res: PromptResult = typeof r === 'boolean' ? { ok: r } : r;
+    asked.current = stillAsked(r);
     if (res.ok) {
       // At once, not at the next draw: a person who leaves before it takes the box away, and what was sent must not be kept as a draft.
       if (textNow.current.trim() === body) textNow.current = '';
@@ -539,7 +555,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     }
     busyRef.current = false;
     setBusy(false);
-    setSent(res.ok ? (res.queued ? 'queued' : 'ok') : promptFailure(res.code));
+    setSent(res.ok ? (res.queued ? 'queued' : 'ok') : asked.current ? 'unanswered' : promptFailure(res.code));
     setSentSeq((n) => n + 1);
     // Only what was sent is cleared: text typed while the send was in flight stays.
     if (res.ok) { setExpanded(false); setText((now) => (now.trim() === body ? '' : now)); toLatest(); }
@@ -669,7 +685,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const el = log.current;
     if (el && !atBottom(el)) leave();
   };
-  const sentText = sent && (sent !== 'queued' || queuedNote(sent, waitingCount, arrived, working)) && t({ ok: 'prompt-sent', queued: 'prompt-queued', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', failed: 'prompt-failed' }[sent]);
+  const sentText = sent && (sent !== 'queued' || queuedNote(sent, waitingCount, arrived, working)) && t({ ok: 'prompt-sent', queued: 'prompt-queued', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', unanswered: 'prompt-unanswered', failed: 'prompt-failed' }[sent]);
 
   return (
     <div ref={pane} className="flex h-full min-h-0 flex-col bg-surface-0">

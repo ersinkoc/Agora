@@ -239,7 +239,7 @@ describe('/exit and /quit', () => {
     const box = type('/exit ');
     enter(box);
     await flush();
-    expect(send).toHaveBeenCalledWith(a, '/exit');
+    expect(send).toHaveBeenCalledWith(a, '/exit', undefined, expect.any(String));
     expect(closeAsk.get()).toBeUndefined();
   });
 

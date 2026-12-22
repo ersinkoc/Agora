@@ -17,10 +17,11 @@ export interface ChatActions {
 export const ChatActionsContext = createContext<ChatActions>({});
 
 // The outcome of sending a prompt, when the app tells more than yes or no.
-export interface PromptResult { ok: boolean; queued?: boolean; code?: string }
+// `unanswered` (F518530): it was sent and no answer came, so it may have arrived.
+export interface PromptResult { ok: boolean; queued?: boolean; code?: string; unanswered?: boolean }
 /** Why a prompt did not go through, as the composer says it: too many waiting, the agent did not take it in time (ADR-0110), the agent
- *  stopped (ADR-0110), or anything else. */
-export type PromptFailure = 'full' | 'no_answer' | 'exited' | 'failed';
+ *  stopped (ADR-0110), its answer was lost on the way (F518530, `PromptResult.unanswered`), or anything else. */
+export type PromptFailure = 'full' | 'no_answer' | 'exited' | 'unanswered' | 'failed';
 export function promptFailure(code: string | undefined): PromptFailure {
   switch (code) {
     case 'agent.queue_full': return 'full';
@@ -29,5 +30,6 @@ export function promptFailure(code: string | undefined): PromptFailure {
     default: return 'failed';
   }
 }
-/** `attachmentIds` (ADR-0199 step 2b): images already uploaded to the agent's machine (`agent.attach`), sent with the text. */
-export type PromptSend = (agent: AgentTileModel, text: string, attachmentIds?: readonly Uint8Array[]) => Promise<boolean | PromptResult>;
+/** `attachmentIds` (ADR-0199 step 2b): images already uploaded to the agent's machine (`agent.attach`), sent with the text. `key`
+ *  (F518530): the message's own; sent again under the same one, the agent gets it once. */
+export type PromptSend = (agent: AgentTileModel, text: string, attachmentIds?: readonly Uint8Array[], key?: string) => Promise<boolean | PromptResult>;
