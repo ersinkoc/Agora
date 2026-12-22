@@ -16,7 +16,7 @@ function error_at(example, word) {
     bad = 1
 }
 function check(example,    words,n,i,cmd,word,line,depth) {
-    sub(/^[[:space:]]*(target\/release\/|\.\/)?agora[[:space:]]*/, "", example)
+    sub(/^[[:space:]]*(sudo[[:space:]]+)?(target\/release\/|\.\/)?agora[[:space:]]*/, "", example)
     sub(/[[:space:]]+#.*/, "", example)
     n = split(example, words, /[[:space:]]+/)
     cmd = words[1] ~ /^-/ ? "" : words[1]
@@ -40,16 +40,24 @@ function check(example,    words,n,i,cmd,word,line,depth) {
         if (!index(" " line " ", " " word " ")) error_at(example, word)
     }
 }
-FNR == 1 { fence = 0 }
+FNR == 1 { fence = 0; pending = "" }
 /^[[:space:]]*```/ { fence = !fence; next }
 fence {
-    if (/^[[:space:]]*(target\/release\/|\.\/)?agora([[:space:]]|$)/) check($0)
+    if (/^[[:space:]]*(sudo[[:space:]]+)?(target\/release\/|\.\/)?agora([[:space:]]|$)/) check($0)
     else if (/\|[[:space:]]+agora /) { sub(/^.*\|[[:space:]]+agora /, "agora "); check($0) }
     next
 }
 {
+    # Markdown inline code can wrap between the command and its operation.
+    if (pending != "") {
+        $0 = "`" pending " " $0
+        pending = ""
+    }
     count = split($0, parts, "`")
-    for (j = 2; j <= count; j += 2)
-        if (parts[j] ~ /^(target\/release\/|\.\/)?agora /) check(parts[j])
+    for (j = 2; j <= count; j += 2) {
+        if (parts[j] !~ /^(sudo[[:space:]]+)?(target\/release\/|\.\/)?agora([[:space:]]|$)/) continue
+        if (j == count) pending = parts[j]
+        else check(parts[j])
+    }
 }
 END { exit bad }
