@@ -877,16 +877,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   wait. One real miss was found and fixed on the way: a socket seen before the supervisor put its agent in place (t-6088) was cached
   as no-one's for its whole life (`ListenerScan::forget_unowned`). If the script fails again, keep the node log (`AGORA_E2E_LOGS`)
   before widening the wait.
-- `agora-node` `git::checkpoint_fetch` tests: one failure the fix did not explain (gmktec, 2026-12-19, t-10871 / a25f1f87f). In the
-  load proof, 24 copies of the module ran on one CPU with 16 busy loops. After the loaded-deadline seam and the deadline test's
-  retry, 1 of 888 tests failed in one round. That round's output was not kept, so the test and the cause are unknown; it may not have
-  been the 3 s `Missing`. Five later rounds under the same load showed 0 of 888. If one fails again, keep the panic before calling
-  it the deadline.
 - `a_host_s_events_say_its_state_and_only_its_own_process_gets_its_mail` (`crates/agora-node/tests/host_reports.rs`) failed once on
   blackview while the machine was overloaded (2026-12-22, load about 19), then passed 12 of 12: the third `turn_end` was accepted without
   its waiting message. The message was not lost: the next stop's answer counted it. A likely cause, not proven, is the 1 s an answer
   has (`hook_mail::ANSWER_WITHIN`): a later one says no mail on purpose. The test asks for the mail at a stop whatever the time took.
 - The shared 20 s wait in `crates/agora/tests/hub_dial.rs` failed once on gmktec under heavy load (`e4ce46439`).
+  The caller was not recorded. On blackview (t-13417), four concurrent copies of the whole file on three CPUs
+  passed 56/56 each (224 checks, one test thread per copy). That gives only four trials per caller.
   Record the caller and load if it returns. Start delays were traced to manifest reloads (`c4263d047`, t-10929).
   The adapter flood and cancellation tests were fixed in `3ddf8b051` and `6623e6311`. The separate restore drill
   measured 0.5 s unloaded and 2.4–2.8 s with eight busy processes. A starved core can miss the approved 5 s target.
