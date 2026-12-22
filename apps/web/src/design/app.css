@@ -1866,7 +1866,7 @@
   .os-tile { @apply grid size-9 flex-none place-items-center rounded-s border border-line bg-surface-2 text-muted; }
   .machine-meter { @apply grid grid-cols-1 gap-1.5; }
   .machine-meter__row { @apply flex flex-wrap justify-between gap-x-3 text-muted; font-size: var(--text-caption); }
-  .machine-meter__row > span:last-child { @apply whitespace-nowrap; }
+  .machine-meter__row > span:last-child { @apply max-w-full wrap-anywhere; }
   .machine-meter__bar { @apply h-1.5 overflow-hidden rounded-full bg-surface-2; }
   .machine-meter__bar > span { @apply block h-full rounded-full bg-accent; width: var(--share); }
   /* ADR-0136: a machine's CPU, memory and disks; a low disk in the needs-you colour, a critical one in the danger colour. */

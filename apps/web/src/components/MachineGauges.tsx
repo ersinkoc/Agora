@@ -37,7 +37,7 @@ export function MachineGauges({ figures, online, now }: { figures?: MachineFigur
         return (
           <div key={d.mount} className="machine-meter" data-disk-level={level}>
             <div className="machine-meter__row">
-              <span className="min-w-0 truncate"><bdi className="font-mono">{d.mount}</bdi>{d.workspaces && figures.workspaces > 0 ? ` · ${t('machine-disk-workspaces', { size: bytesLabel(figures.workspaces) })}` : ''}</span>
+              <span className="min-w-0 wrap-anywhere"><bdi className="font-mono">{d.mount}</bdi>{d.workspaces && figures.workspaces > 0 ? ` · ${t('machine-disk-workspaces', { size: bytesLabel(figures.workspaces) })}` : ''}</span>
               <span className={level === 'critical' ? 'text-danger' : level === 'low' ? 'text-needs-you' : undefined}>
                 {t(level === 'ok' ? 'machine-disk-free' : level === 'low' ? 'machine-disk-low' : 'machine-disk-critical', { free: bytesLabel(d.free) || '0 B', total: bytesLabel(d.total) })}
               </span>

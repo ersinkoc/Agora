@@ -139,7 +139,12 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-board { display: flex; flex: 1; flex-direction: column; gap: var(--space-2); min-height: 0; overflow: hidden; padding: var(--space-3); }
 /* t-5499: the phone's Board fills the screen between its bars: the picker, filter and column tabs stay, the chosen column scrolls. */
 .phone-board > * { flex: none; }
-.phone-board > [data-board-frame] { flex: 1; }
+/* When the controls leave too little height for a card, let them scroll out of view.
+   Keep the lane headers with their own scrolling task lists (ADR-0163). */
+.phone-board:has(> [data-board-frame]) { overflow-y: auto; }
+.phone-board > [data-board-frame] { flex: 1 0 auto; }
+.phone-board :is([data-board-lanes], [data-board-none]) { flex-basis: 0px; min-height: max(calc(5 * var(--tap)), calc(6 * var(--space-8))); }
+.phone-board [data-lane-scroll] { overscroll-behavior-y: auto; }
 .phone-board__head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .phone-board__head > .phone-section__title, .phone-board__head > .phone-board__pick { flex: 1; min-width: 0; }
 .phone-board__pick select { width: 100%; }

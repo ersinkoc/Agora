@@ -558,6 +558,12 @@ jobs:
           node scripts/e2e-tip-escape.mjs
           E2E_ENGINE=webkit node scripts/e2e-tip-escape.mjs
         timeout-minutes: 10
+      - name: Phone tasks and machine controls fit with long names and large text (t-13301)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
+        run: |
+          node scripts/e2e-window-fit.mjs
+          E2E_ENGINE=webkit node scripts/e2e-window-fit.mjs
+        timeout-minutes: 5
       - name: The phone's bottom bar, Home's first request and its places, under WebKit (t-4513)
         if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: node scripts/e2e-phone-frame.mjs

@@ -25,7 +25,7 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   whose head adds a task, and never because the filter hides its cards). Both are kept on this device for each board (`agora.board.lanes.v1`,
   the last 40 boards); a phone-narrow window has neither. So a holder chip names its agent whole (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with
   the sidebar open and closed; its check 3 fails on any holder name that is cut). Where the chips row is narrower than 16rem, the holder's state is its mark, its word in
-  the tooltip, instead of the pill (t-4477). The Board never scrolls as a page (t-5499): its title, filter and column heads stay, and each column scrolls its own cards
+  the tooltip, instead of the pill (t-4477). Each column scrolls its own cards (t-5499). On a short phone the project controls and filter can scroll away to make room for a card. Other windows keep them in view
   (lanes by agent or machine are one row as tall as the board, which scrolls sideways when they do not fit). A column shows 50 cards at a
   time with **Show more** at the end of its scroll, which adds 50 (`scripts/e2e-board-scroll.mjs` measures it at 1440, 1024 and a phone). Each card shows its whole plain-text title, cut
   at 120 characters (t-4357), and gives the full title on hover. Select a card to outline it. With the title focused, Enter or Space moves focus into the card's

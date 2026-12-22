@@ -417,7 +417,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
           <MachineTypingLine typing={m.typing} online={m.online} lastSeenMs={m.lastSeenMs} now={now} />
           {grants}
           <div className="machine-card__actions">{[...takeOverMenu, ...startMenu].map((item) =>
-            <Button key={item.label} size="sm" variant={item.danger ? 'danger-ghost' : undefined} disabled={item.disabled} onClick={item.run}>{item.label}</Button>)}</div>
+            <Button className="max-w-full whitespace-normal wrap-anywhere" key={item.label} size="sm" variant={item.danger ? 'danger-ghost' : undefined} disabled={item.disabled} onClick={item.run}>{item.label}</Button>)}</div>
         </MachineSection>}
       {show('overview') && <MachineSection title={t('machine-section-activity')}>
         <MachineKeptTeams kept={m.keptTeams} machine={m.name} names={keptNames} />

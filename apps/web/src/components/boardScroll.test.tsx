@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// t-5499 (the maintainer): the Board never scrolls as a page. Backlog, Doing and Done each scroll their own cards under a head that stays,
-// and page them with Show more; where the board is too narrow for its columns side by side (1024 px with both sidebars, a phone) they are
-// tabs, one whole column at a time. jsdom does not lay out, so this reads the structure and the rules; scripts/e2e-board-scroll.mjs measures.
+// t-5499 keeps each column independently scrollable. On short phones the project controls can scroll away (t-13301).
+// The browser checks in e2e-board-scroll.mjs and e2e-window-fit.mjs measure the actual frames.
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -56,7 +55,7 @@ afterEach(() => {
 const classes = (el: Element | null | undefined) => (el?.getAttribute('class') ?? '').split(/\s+/);
 const tabs = () => [...host.querySelectorAll('[role=tablist] [role=tab]')].map(tab => tab.textContent);
 
-describe('the Board scrolls its columns, never itself (t-5499)', () => {
+describe('the Board scrolls each column independently (t-5499)', () => {
   it('fills the board with lanes that never scroll it, each lane scrolling its own cards under its head', () => {
     act(() => root.render(<BoardColumns board={board([...many(3, 'open'), ...many(2, 'claimed'), ...many(1, 'done')])} />));
     const lanes = host.querySelector('[data-board-lanes]');
@@ -144,7 +143,7 @@ describe('the Board scrolls its columns, never itself (t-5499)', () => {
     }
   });
 
-  it('gives the window\'s Board and the phone\'s a frame that does not scroll', () => {
+  it('keeps the desktop frame fixed and lets short phones scroll the controls above the lanes', () => {
     const shell = readFileSync('src/shell/shell.css', 'utf8');
     const rule = (css: string, sel: string) => css.match(new RegExp(`^\\${sel} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
     // The main area's scroll (flex: 1; min-height: 0) becomes a frame that does not scroll where it holds the Board's columns.
@@ -160,6 +159,8 @@ describe('the Board scrolls its columns, never itself (t-5499)', () => {
     const phone = readFileSync('src/phone/phone.css', 'utf8');
     expect(rule(phone, '.phone-board')).toMatch(/flex: 1/);
     expect(rule(phone, '.phone-board')).toMatch(/overflow: hidden/);
-    expect(phone).toMatch(/\.phone-board > \[data-board-frame\] \{ flex: 1; \}/);
+    expect(phone).toContain('.phone-board:has(> [data-board-frame]) { overflow-y: auto; }');
+    expect(phone).toMatch(/\.phone-board > \[data-board-frame\] \{ flex: 1 0 auto; \}/);
+    expect(phone).toMatch(/\.phone-board :is\(\[data-board-lanes\][^}]*min-height: [^}]*var\(--tap\)/);
   });
 });

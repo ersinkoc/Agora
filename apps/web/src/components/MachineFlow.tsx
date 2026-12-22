@@ -77,7 +77,7 @@ export function MachineFlowPermission({ machine, owner }: { machine: FlowMachine
   };
   const path = machine.os === 'windows' ? '%USERPROFILE%\\.agora\\data\\policy' : '~/.agora/data/policy';
   const canChangeLocally = machine.online === true && local;
-  const commands = <div className="grid gap-3">
+  const commands = <div className="grid min-w-0 gap-3 wrap-anywhere">
     <p className="m-0 text-xs text-muted">{t('machine-flow-run-on', { machine: visible(machine.name) })}</p>
     <ul className="m-0 grid list-none gap-1 p-0">
       {modes.map((value) => {
