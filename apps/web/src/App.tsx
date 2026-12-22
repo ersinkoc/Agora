@@ -60,7 +60,7 @@ import type { WorkspaceActions } from './components/WorkspaceCleanup';
 import { StartAgent, readyName, type KindChoice } from './components/StartAgent';
 import { ApprovalTrustProvider, MemberStartTrust, type TrustHintProps } from './components/TrustHint';
 import { defaultPreset, presetStore, type ReadyPreset } from './readyAgent/presets';
-import { useBackCloses } from './net/backCloses';
+import { loadAddress, useBackCloses } from './net/backCloses';
 import { answerLost } from './net/requestKey';
 import { leftTyped, notSent, readyStarted, settleInstruction, takeDue, type FirstMessage } from './readyAgent/instruction';
 import { quotaObs, approvalList, boards, costByProject, projectBoard, projectChoices, projectChannels, projectLocations, recentMessages, HELD_MESSAGES, machines, machinesOnline, shown, tiles, type ApprovalModel, type MachineModel, type View } from './net/view';
@@ -1848,7 +1848,7 @@ export function App() {
     // so its command is here for the palette and its keys are fixed.
     'plugins.open': { run: () => setPluginsOpen(true) },
     'gallery.open': SAFE ? false : { run: () => go('#/catalog') },
-    'window.safe-mode': SAFE ? false : { run: () => location.assign(safeAddress(location.href)) },
+    'window.safe-mode': SAFE ? false : { run: () => loadAddress(safeAddress(location.href)) },
     // t-3985: the desktop app's zoom steps, only inside the app (a browser zooms on its own); in safe mode too, as the app's zoom keys.
     ...Object.fromEntries(ZOOM_COMMANDS.map(({ id, step }) => [id, { run: () => { askDesktopZoom(step); }, available: inDesktopApp() }])),
     // Sounds on or off for this browser (never in safe mode or where the browser makes no sound); turning them on is the person's act, so

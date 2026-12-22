@@ -50,6 +50,8 @@ try {
         }
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'detached' });
+        // On a phone the closed dialog's history entry goes a moment later, and a reload in that moment is dropped by the browser.
+        await page.waitForFunction(() => !history.state?.agoraSheet);
       }
     }
   }

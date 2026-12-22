@@ -5,6 +5,17 @@ const SHEET_STATE = 'agoraSheet';
 
 let openSheets = 0;
 let following = false;
+/** The window is on its way to another address: a step back now would call that off, and the person would stay where they were. */
+let leaving = false;
+
+/** Loads another address in this window. An action of a menu or dialog that does this closes it too, and closing takes its history entry
+ *  off a moment later (`stand`); a browser drops a load that has begun when such a step comes. Not told by `beforeunload`, which an
+ *  iPhone does not send. */
+export function loadAddress(href: string, w: Window = window): void {
+  leaving = true;
+  w.location.assign(href);
+}
+
 /** Each entry the window stands on gets a number in its state, larger for a newer entry, so a popstate onto a sheet's entry knows
  *  whether it came from a newer entry (Back) or an older one (Forward). Started at the clock, so an entry made after a reload is newer
  *  than every entry made before it. */
@@ -75,6 +86,7 @@ function closeTop(): void {
 
 /** Puts what is open on a history entry of its own, on the same address, or takes that entry off once nothing is open. */
 function stand(): void {
+  if (leaving) return;
   if (openSheets > 0 && !onSheetEntry()) {
     // The page's own entry may have come without an event (replaceState, pushState), so without a number: Back onto it would look new.
     if (seqOf() === undefined) mark({ [SEQ]: ++seq });
@@ -94,7 +106,10 @@ export function useBackCloses(on: boolean): void {
     const look = () => {
       const was = openSheets;
       openSheets = opened().length;
-      if (was === 0 && openSheets > 0) stand();
+      if (was === 0 && openSheets > 0) {
+        leaving = false; // opened by the person, so the window is still here
+        stand();
+      }
       // A moment later: one that another replaces keeps the entry, and one whose action opened a page is under that page's entry.
       else if (was > 0 && openSheets === 0) setTimeout(stand, 0);
     };

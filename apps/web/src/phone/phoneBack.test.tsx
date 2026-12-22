@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { useBackCloses } from '../net/backCloses';
+import { loadAddress, useBackCloses } from '../net/backCloses';
 import { PhoneAgent } from './Phone';
 
 function Window({ children }: { children: ReactNode }) { useBackCloses(true); return <>{children}</>; }
@@ -36,4 +36,26 @@ it.each([['Files', () => t('console-files')], ['Changes', () => t('changes-files
   await settled();
   expect(document.querySelector('[role=dialog]')).toBeNull();
   expect(location.hash).toBe('#/agent/n1%2Fa');
+});
+
+// t-13343: a menu or dialog whose action loads another address closes with it. Chromium drops that load when a history step comes after it.
+it('takes no history step once an action of what is open loads another address', async () => {
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  act(() => root.render(<Window>{null}</Window>));
+  const back = vi.spyOn(history, 'back');
+  const assign = vi.fn();
+  const open = async () => { document.body.append(dialog); await settled(); expect(history.state?.agoraSheet).toBe(true); };
+  await open();
+  dialog.remove();
+  loadAddress('/?safe=1', { location: { assign } } as unknown as Window);
+  await settled();
+  expect(assign).toHaveBeenCalledExactlyOnceWith('/?safe=1');
+  expect(back).not.toHaveBeenCalled();
+  // The window is still here after all: what the person opens and closes next takes its entry off again.
+  await open();
+  dialog.remove();
+  await settled();
+  expect(back).toHaveBeenCalledOnce();
+  back.mockRestore();
 });

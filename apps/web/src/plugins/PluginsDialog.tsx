@@ -28,6 +28,7 @@ import type { CheckedPlugin, PackageError } from './package';
 import { unsafeAddress } from './safe';
 import { pluginStore } from './store';
 import { granted } from './grants';
+import { loadAddress } from '../net/backCloses';
 import { usePlugins } from './usePlugins';
 import { usePluginPresentation } from './PluginPresentation';
 import { pluginPresentation, presentationOrder } from './presentation';
@@ -219,7 +220,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
             {screen.error && <p role="alert" className="m-0 text-danger">{screen.error}</p>}
             {screen.note && <p role="status" className="m-0">{screen.note}</p>}
             <div className="mt-1 flex flex-wrap justify-end gap-2">
-              {safe ? <Button onClick={() => location.assign(unsafeAddress(location.href))}>{t('safe-mode-leave')}</Button>
+              {safe ? <Button onClick={() => loadAddress(unsafeAddress(location.href))}>{t('safe-mode-leave')}</Button>
                 : <><input ref={file} type="file" accept=".json,application/json" className="sr-only" tabIndex={-1} aria-hidden data-plugin-file="" onChange={(e) => void choose(e.target.files?.[0])} />
                   <Button disabled={busy} onClick={() => void load()}>{t('plugin-load')}</Button></>}
               <Button variant="primary" onClick={onClose}>{t('plugins-done')}</Button>
@@ -309,7 +310,7 @@ function CatalogList({ entries, installed }: { entries: readonly CatalogPlugin[]
  *  nothing (t-395: floating at the bottom it lay over the composer's send button at 1200×800); on the other pages it floats at the
  *  bottom of the window, and the floating one hides itself while a status-line one is on the page (`app.css`). */
 export function SafeModeNote({ bar = false }: { bar?: boolean }) {
-  const leave = () => location.assign(unsafeAddress(location.href));
+  const leave = () => loadAddress(unsafeAddress(location.href));
   if (bar) {
     return (
       <span role="status" data-safe-mode="bar" className="inline-flex min-w-0 items-center gap-2">
