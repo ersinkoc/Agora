@@ -601,9 +601,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   about 35 ms at each start on a dark system (9 of 9 starts), after about 50 ms of the system's grey; it now has its first screen's
   colour from the first frame (16 of 16, `apps/desktop/src-tauri/src/ground.rs`). By their sources (wry 0.57.2,
   tao 0.37.2) the same call colours the window and the webview under it on both, before the window is shown; nobody has looked yet.
-  Left on macOS: the hub page's root doesn't forbid overscroll (no `overscroll-behavior` on `html`), and the colour behind it is now the
-  system's, so with a saved light theme on a dark system a rubber-band of the whole page could show dark. The window's page is as high as
-  the window and has nothing to scroll there; a tall sign-in screen has. Not tried. The black first frame this row began with (UI round 9) isn't there in WKWebView: 200 loads, none black.
+  The black first frame this row began with (UI round 9) isn't there in WKWebView: 200 loads, none black.
 - **In namespace mode a confined agent's memory is open to the user's unconfined processes** (t-5130, gmktec/agent-28, 2026-12-09).
   Measured on gmktec with the probe at `Yes` (sysctl `apparmor_restrict_unprivileged_userns` 0 for the run): an unconfined agent opened
   a confined agent's `/proc/<pid>/mem`; in the fallback the same open is refused (EACCES). The agent's user namespace is owned by the
@@ -1002,6 +1000,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   screen is 38 px high, the four frame-colour dots on a Machines card are 16 × 16, "Leave safe mode" is 16 px high and a Settings "Off" button is
   39 px wide. Each is a layout decision for its screen; remove the line when the last is fixed. Re-run `scripts/screenshots-visual-pass.mjs --audit`.
 - **A repository literally named `repo.git` folds into `repo`** (ADR-0115, 2026-12-15; suspected, no reported case). `fold_project_id` strips a lowercase `.git` as the transport suffix, so `owner/repo.git.git` and `owner/repo` become one project id. A fix that kept the literal name was pushed (366764f5c) and taken back: the web's fold, the TUI's board test and ADR-0115 all say a `.git` spelling names the same project, so the fix has to change the Rust and TypeScript folds and their tests together, with the ADR's wording.
+- **A hub's project notices and a node's GitHub journals still go by one look at the clock** (F517953 round, 2026-12-22, read, not run).
+  `project_notice.rs` (`KEEP_MS`), `github/webhook/journal.rs` (`RETENTION_MS`) and `github/actions/delivery.rs` (`DELIVERED_KEPT_MS`) drop
+  what is older than 30 days by the wall clock alone, so a clock that reads weeks ahead for a moment empties them. A way: `AgedSweep` of
+  `steady_clock.rs`, as for the chat history.
+- **A hub that slept may serve for up to a second after it wakes** (F517950 round, 2026-12-22, read, not run; only with automatic takeover,
+  which no release build has). ADR-0086 Amendment E has the hub count its members again before it serves anything after a sleep, but
+  `LeaseGate::lapsed` judges the age of the last look by the monotonic clock, which stands still in sleep on macOS and Linux. So the last
+  answer holds until the next look (`ENFORCED_TICK_MS`). A way: the gate also compares the wall clock.
 - **A paused or wedged hub is never taken over automatically** (t-6793 A5, 2026-12-14; proven, a decision for the maintainer). The standbys' probe of the old hub's addresses (`takeovercmd::probe`) is a TCP connect, which a SIGSTOPped (or deadlocked) process's kernel still completes, so both standbys log `old_hub_answers`, never ask for a vote, and no one takes over; the woken hub stays the hub (one hub, no split brain). The plan's A5 expected a takeover while it is paused. `a5_a_paused_hub_is_not_taken_over_because_its_kernel_still_answers` in `takeover_auto_drill.rs` pins what happens (A1, a killed hub, is the control: laptop takes over in 11.6 s). Decide: keep (the probe stays a connection; a wedged hub is the person's to restart), or make the probe need an answer (a TLS handshake that completes within a second) so a wedged hub counts as lost. Either way, change the test and the plan's A5 line in the same commit, and remove this line. A2 (a hub cut from its standbys) is still unbuilt: it needs a seam for the hub's lease clock and a root-free way to cut one process from the others.
 - **Going past a lost hub from an older export costs the machines their certificates** (t-12881, F517603, measured on 2026-12-22 on Linux).
   It takes two takeovers (`docs/design/hub-takeover.md` section 1), and the hub of the second trusts only the CA the first one made: it
