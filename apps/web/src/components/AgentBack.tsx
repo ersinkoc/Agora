@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Menu } from '../layout/Menu';
 import { LimitChip } from './Quota';
 import { t } from '../i18n';
@@ -48,7 +48,7 @@ export function giveMenu(tasks: readonly GiveTask[], pick: (task: GiveTask) => v
   });
 }
 
-export function AgentBack({ agent, items, id, request, give, sheet, onLess, onGone, onDone }: { agent: AgentTileModel; items: readonly MenuItem[]; id: string; request?: string; give?: readonly MenuItem[]; sheet?: boolean; onLess: () => void; onGone: () => void; onDone: () => void }) {
+export function AgentBack({ agent, menu, items, id, request, give, sheet, onLess, onGone, onDone }: { agent: AgentTileModel; menu?: ReactNode; items: readonly MenuItem[]; id: string; request?: string; give?: readonly MenuItem[]; sheet?: boolean; onLess: () => void; onGone: () => void; onDone: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const gone = useRef(onGone);
   gone.current = onGone;
@@ -74,6 +74,7 @@ export function AgentBack({ agent, items, id, request, give, sheet, onLess, onGo
     onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onLess(); } }}>
     <div className="ide-card-back-head" {...(sheet ? { 'data-sheet-drag': '' } : {})}>
       <span className="min-w-0 flex-1 truncate font-semibold">{visible(agent.name)}</span>
+      {menu && <span className="tablet-agent-menu">{menu}</span>}
       {/* On the card, Less turns it back (chevron up); in the phone's bottom sheet, up points away from where it goes: the phone's usual close. */}
       {sheet
         ? <button type="button" className="ide-iconbtn size-6" data-agent-less={agent.id} aria-label={t('agent-sheet-close', { name: visible(agent.name) })} title={t('agent-sheet-close-short')} onClick={onLess}><Icon name="close" className="size-3.5" /></button>

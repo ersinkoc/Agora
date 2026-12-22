@@ -190,7 +190,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
           entries: all.flatMap((m) => { const offer = offers.byMachine.get(m.id); return offer ? [{ machine: m, offer }] : []; }),
           hubVersion: offers.hubVersion,
         })}><Icon name="download" />{t('fleet-update-open')}</Button>}
-        {agentUpdates && linkLive && <UpdateAllAgentsButton machines={all.filter((m) => m.online)} updates={agentUpdates} />}
+        {!fleetLines && agentUpdates && linkLive && <UpdateAllAgentsButton machines={all.filter((m) => m.online)} updates={agentUpdates} />}
         {canAdd && !fleetLines && <Button variant="primary" aria-expanded={adding} aria-controls="machines-add" onClick={() => (adding ? setAdding(false) : add())}><Icon name="plus" />{t('machines-add')}</Button>}
       </div>
 

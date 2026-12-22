@@ -324,7 +324,8 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     const gives = isMore(a.id, place) ? giveItems(a, place) : undefined;
     const use = !a.closed ? a.resources : undefined;
     // The back: turned in place on the desktop list; on the phone (`sheet`) it is a bottom sheet over the list, whose row stays.
-    const back = isMore(a.id, place) ? <AgentBack agent={a} id={`agent-back-${place}-${a.id}`} items={backItems(a, place, session?.action)}
+    const menu = <CloseAgentMenu agent={a} where="row" session={session?.action} onDesign={setDesignFor} />;
+    const back = isMore(a.id, place) ? <AgentBack menu={sheet ? undefined : menu} agent={a} id={`agent-back-${place}-${a.id}`} items={backItems(a, place, session?.action)}
       {...(a.state === 'needs-you' ? { request: visible(doing || t('state-needs-you')) } : {})}
       {...(gives ? { give: gives } : {})} {...(sheet ? { sheet: true } : {})}
       onLess={() => lessOf(a, place, true)} onGone={() => { if (!sheet) lessOf(a, place, false); }} onDone={() => lessOf(a, place, false)} /> : undefined;
@@ -400,7 +401,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     {!isNaming(a.id, place) && !(back && !sheet) && <span data-agent-actions className={`absolute inset-y-0 end-0 my-auto me-1 flex h-fit ${layout ? '' : '[@media(hover:hover)]:min-h-8'} flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100`}>
       <span aria-hidden data-no-ask-copy className="flex size-6 flex-none items-center justify-center empty:hidden [@media(hover:none)]:hidden"><CardNoAsk agent={a} /></span>
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
-      <CloseAgentMenu agent={a} where="row" session={session?.action} onDesign={setDesignFor} />
+      {menu}
       <button type="button" className="ide-iconbtn size-6" data-agent-more={a.id} aria-expanded="false" aria-controls={`agent-back-${place}-${a.id}`} onClick={() => setMore({ id: a.id, place })}
         aria-label={t('agent-more-for', { name: visible(a.name) })} title={t('agent-more')}><Icon name="chevronDown" className="size-3.5" /></button>
     </span>}

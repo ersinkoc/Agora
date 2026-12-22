@@ -1857,6 +1857,10 @@
   .machine-card__foot { @apply flex flex-wrap items-start gap-2 border-t border-line pt-3; }
   .machine-card__foot--away { @apply items-center; }
   .machine-card__actions { @apply flex min-w-0 flex-1 flex-wrap items-center gap-2; }
+  @media (max-width: 40rem) {
+    .machine-card__actions > .machine-card__actions { display: contents; }
+    .machine-card__actions:has(> .machine-card__actions) > a { @apply w-full; }
+  }
   .os-tile { @apply grid size-9 flex-none place-items-center rounded-s border border-line bg-surface-2 text-muted; }
   .machine-meter { @apply grid grid-cols-1 gap-1.5; }
   .machine-meter__row { @apply flex flex-wrap justify-between gap-x-3 text-muted; font-size: var(--text-caption); }

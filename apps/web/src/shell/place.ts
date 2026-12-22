@@ -44,6 +44,7 @@ export interface ShellHost {
   /** ADR-0024 Amendment C (S3): one part of a machine's details as the old Manage page draws it, with its dialogs (update, restart,
    *  forget, rename, take-over); with no machine, the lines about every machine that All machines shows above its tabs (Update all, the
    *  release, requests to join, standby). Undefined where the window has none. */
+  readonly updateAllAgents?: ReactNode;
   readonly machine?: (id: string | undefined, part: MachinePart) => ReactNode;
 }
 

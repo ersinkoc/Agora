@@ -106,8 +106,10 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   the crumb (t-4270) and in its title with its task count, its bar holding only the search (t-4357); its columns sit on the main area's surface as titled groups with no frame (a head with its hairline, the columns parted by space; in Nightfall each column is a faint tinted surface, the card tone at a quarter over the canvas, with no frame and no head hairline, ADR-0024 Amendment D slice N2e-4, and both come back with more contrast or forced colours), and its tasks are Home's cards (ADR-0024 Amendment B S5; high contrast brings the frames back), and All projects every board with the ones other people write; Team chat shows the chosen room's,
   conversation's or agent's messages under its head, oldest first, with the composer under them (t-4360; its head's title is the page title's size and wraps to two lines rather than cut the name, and an open message's head and its actions are one block under one hairline, its thread's rows parted by tone: ADR-0024 Amendment B S5); Changes is today's panel under a head ("Changes · 2 agents · 5 files", the chosen project by its name; t-4422), each agent's or shared folder's change one of Home's cards holding its row and its files (ADR-0024 Amendment B S5; the right sidebar's Changes tab keeps plain rows), and Office is
   today's panel. Machines starts with a head ("Machines · 2 of 3 online", or the chosen machine with its system, its state and how many
-  agents run there). All machines (ADR-0024 Amendment C, S3) then shows the lines about every machine the Machines page
-  had above its cards (Update all, update all agents, the release line, what is left to do as administrator, requests to join,
+  agents run there). All machines puts **Update all agents** beside **Add a machine** in its heading, stacking the two when
+  space is short. On a phone the machine card gives **Manage** a full line above **Start an agent here** and **New terminal**.
+  All machines (ADR-0024 Amendment C, S3) then shows the lines about every machine the Machines page
+  had above its cards (Update all, the release line, what is left to do as administrator, requests to join,
   standby), and three tabs: **Health** (Machine health's groups:
   needs a look, fine, no figures, offline; a row opens its machine), **Plans** (Usage's All plans) and **Map** (the map, flat or 3D by its
   own switch); a chosen machine has **Overview** (its resources and agents), **Updates** (update, restart, workspaces cleanup, agents'
@@ -333,8 +335,10 @@ spelled out and has no **Copy**. No reply yet, a kind without a reader,
 an offline machine and the rest are said in words. Screens: `docs/ux/screens/last-reply-{dark,light}.png`, `last-reply-menu-{dark,light}.png` (`scripts/screenshots-last-reply.mjs`). In the terminal client it is
 Shift+R on the selected agent (`agent.last-reply`): the same text whole-screen, `c` copies it through the terminal (OSC 52).
 
-**Rename** gives an agent a name of your own: the pencil beside its row in the agent list (shown on hover or keyboard focus on the row or the button, in the order row, pencil, **⋯** for Tab, always on a touch
-screen, next to the **⋯**) or **F2** on the row turns the name into a field with the name selected. Enter or leaving the field keeps the
+**Rename** gives an agent a name of your own. On a narrow touch sidebar, use the arrow to open the row, then choose
+**Rename**. The **⋯** menu is beside the up arrow. The number sits on the second line to leave the first line for the name.
+On wider touch rows the pencil and **⋯** stay beside the name. With a mouse or keyboard, use
+the pencil beside its row in the agent list (shown on hover or keyboard focus). Tab visits the row, pencil and **⋯** in order. **F2** on the row also opens the field with the name selected. Enter or leaving the field keeps the
 new name, Escape keeps the old one, and an empty field gives back the automatic name (kind · colour), which stays in the field's
 placeholder and in the row's tooltip ("Backend fixer (claude · amber)"). The name is one line of plain text, at most 40 characters. It is
 shown wherever this window names the agent (the list, tabs, tiles, cards, the team chat, the board, "started by"), and it is the

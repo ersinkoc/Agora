@@ -32,9 +32,9 @@ afterEach(() => {
 });
 
 const state: PanelState = { fleet: demoAgents, machines: demoMachines as MachineModel[], approvals: [], attention: [], changed: [], messages: [], boards: [], projects: [], now: Date.now(), link: 'live' };
-const draw = (item: string | undefined, machine?: ShellHost['machine'], go = vi.fn()) => {
+const draw = (item: string | undefined, machine?: ShellHost['machine'], go = vi.fn(), updateAllAgents?: ShellHost['updateAllAgents']) => {
   const props: PlaceProps = { state, sources: {}, actions: { openAgent: () => {} } as unknown as HostActions, nav: { place: 'machines', item, go },
-    host: { workspace: () => null, panel: () => null, agentList: () => null, ...(machine ? { machine } : {}) } };
+    host: { workspace: () => null, panel: () => null, agentList: () => null, ...(machine ? { machine, updateAllAgents } : {}) } };
   act(() => root.render(<Shell places={PLACES} props={props} start={null} end={null} onSide={() => {}} />));
   return go;
 };
@@ -95,6 +95,15 @@ describe('All machines in the Machines place', () => {
     expect(host.querySelector('[data-machines-tab="plans"] [data-usage-all="tab"]')).not.toBeNull();
     act(() => tabs()[0]?.click());
     expect(go).toHaveBeenLastCalledWith('machines', undefined);
+  });
+  it('keeps the agent updater in the fleet heading and off an individual machine', () => {
+    const update = <button data-test-update="">Update all agents</button>;
+    for (const item of [undefined, 'plans', 'map']) {
+      draw(item, () => null, vi.fn(), update);
+      expect(host.querySelectorAll('main .shell-main-head [data-test-update]')).toHaveLength(1);
+    }
+    draw(state.machines[0]!.id, () => null, vi.fn(), update);
+    expect(host.querySelector('[data-test-update]')).toBeNull();
   });
   it('draws the lines about every machine (Update all, the release, requests to join) above its tabs, on each tab', () => {
     const machine = vi.fn((id: string | undefined, part: string) => <p data-drawn={`${id ?? 'every'}:${part}`} />);

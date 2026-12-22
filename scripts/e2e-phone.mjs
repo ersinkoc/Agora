@@ -80,6 +80,15 @@ try {
       // A tablet keeps the full window (either frame: the shell, t-3703, or the old one); its terminals get the key bar.
       await page.waitForSelector('.ide, .shell', { timeout: 10000 });
       check(!(await page.locator('.phone').count()), `${tag}: a tablet keeps the full window`);
+      await page.goto(`${origin}/#/agents`);
+      // The touch sidebar can still be resizing when its first row appears. Measure the name and its own arrow together.
+      const fits = await page.waitForFunction(() => {
+        const row = document.querySelector('.shell-side [data-agent-row]');
+        const name = row?.querySelector('[data-agent-name]')?.getBoundingClientRect();
+        const more = row?.parentElement?.querySelector('[data-agent-more]')?.getBoundingClientRect();
+        return name?.width >= 44 && more?.width >= 44 && more.height >= 44;
+      }, null, { timeout: 5000 }).then(() => true, () => false);
+      check(fits, `${tag}: room for a name and a full touch target`);
       await page.goto(`${origin}/#/agent/${encodeURIComponent(shell)}`);
       await page.waitForSelector('.key-bar', { timeout: 10000 });
       check(true, `${tag}: the terminal has the key bar`);
@@ -131,6 +140,16 @@ try {
     await page.getByRole('button', { name: 'Back to the list', exact: true }).click();
     await page.waitForFunction(() => location.hash === '#/', null, { timeout: 5000 });
     check(true, `${tag}: Back returns to the list`);
+    if (w <= 390) {
+      await page.goto(`${origin}/#/machines`);
+      const actions = page.locator('.machine-card__actions:has(> a):has(button)').first();
+      await actions.waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const [manage, start, terminal] = await actions.locator('a, button').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().toJSON()));
+      check(manage.bottom <= start.top && start.top === terminal.top && start.right <= terminal.left,
+        `${tag}: Manage above Start and New terminal on one line`);
+    }
   }
 
   // The window's other pages keep their own page on a phone, under the phone's bar, with a Back a finger can press. On a phone Settings is reached from

@@ -177,7 +177,7 @@ function MachinesMain({ state, actions, nav, host }: PlaceProps) {
   // With the machines' own parts at hand, All machines is its tabs; a window without them keeps the rows.
   if (host?.machine && all.length > 0) {
     return <AllMachines tab={at.all ?? 'health'} state={state} nav={nav} host={host}
-      head={<><MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} action={add.button} />{add.steps}</>} />;
+      head={<><MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} action={<span className="shell-machine-actions">{host.updateAllAgents}{add.button}</span>} />{add.steps}</>} />;
   }
   if (list.length === 0) return <div className="shell-scroll"><EmptyState icon="machine" title={t('shell-machines-empty')} line={t('shell-machines-empty-hint')} action={add.button} />{add.steps}</div>;
   // t-4422: "Machines · 2 of 3 online", or the chosen machine with its state (how many agents run there, or offline).

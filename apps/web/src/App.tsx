@@ -1,5 +1,5 @@
 import { TaskAnchorAccess } from './components/TaskAnchor';
-import type { AgentUpdates } from './components/MachineAgentUpdates';
+import { UpdateAllAgentsButton, type AgentUpdates } from './components/MachineAgentUpdates';
 import { BoardReviewContext } from './components/BoardReview';
 import { authorizeLocalReview } from './net/localReview';
 import { manualAddress } from './net/manualLink';
@@ -2135,6 +2135,7 @@ export function App() {
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={openPalette} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
           start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews}
           projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} machine={machineHost}
+          updateAllAgents={agentUpdates && machinesProps.live && <UpdateAllAgentsButton machines={machinesProps.machines.filter((m) => m.online)} updates={agentUpdates} />}
           initialProjectAddress={address?.place === 'board' ? address : undefined} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}

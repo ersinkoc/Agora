@@ -114,7 +114,13 @@
     {"id": "home.overview-needs-link", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}, {"fill": "form textarea", "text": "ask"}, {"click": "form [data-send]"}, {"hash": "#/home/overview"}], "expect": "main[data-place=\"home\"] [data-home-needs-link]", "wait": 20000},
     {"id": "home.overview-needs-link-opens", "steps": [{"hash": "#/home/overview"}, {"click": "main [data-home-needs-link]"}], "expect": "main[data-place=\"home\"] button:has-text(\"Deny\")", "wait": 20000}
   ],
+  "tablet": [
+    {"id": "layout.machines-update", "steps": [{"hash": "#/machines"}], "expect": ".shell-main-head [data-update-all-agents]"},
+    {"id": "layout.tablet-actions", "steps": [{"hash": "#/agents"}, {"click": "[data-agent-more]"}, {"click": "[data-agent-back] .tablet-agent-menu button"}], "expect": "[role=menu]"},
+    {"id": "layout.tablet-rename", "steps": [{"key": "Escape"}, {"click": "[data-agent-more]"}, {"click": "[data-back-action]:has-text('Rename')"}], "expect": "[data-agent-naming] input"}
+  ],
   "phone": [
+    {"id": "layout.phone-machine-actions", "steps": [{"hash": "#/machines"}], "expect": ".machine-card__actions:has(> a):has(button:has-text('New terminal')) button:has-text('Start an agent here')"},
     {"id": "phone.home", "steps": [{"hash": "#/"}], "expect": "a[data-phone-tab=\"home\"][aria-current=\"page\"]"},
     {"id": "phone.needs", "steps": [{"hash": "#/needs"}], "expect": "[data-phone-needs]"},
     {"id": "phone.agents", "steps": [{"hash": "#/agents"}], "expect": "a[data-phone-tab=\"agents\"][aria-current=\"page\"]"},

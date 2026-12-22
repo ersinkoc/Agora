@@ -120,7 +120,7 @@ function TopMore({ items, preview, open, onOpen }: { items: () => MenuItem[]; pr
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
-export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, behind = false, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, machine, initialProjectAddress }: {
+export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, behind = false, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, machine, updateAllAgents, initialProjectAddress }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   usage?: UsageSummary;
@@ -176,6 +176,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   settings?: SettingsHost;
   /** ADR-0024 Amendment C (S3): one part of a machine's details, for the Machines place (`ShellHost.machine`). */
   machine?: ShellHost['machine'];
+  updateAllAgents?: ShellHost['updateAllAgents'];
   /** A Projects link takes precedence over the remembered place on this mount, even before its board arrives. */
   initialProjectAddress?: { item?: string; section?: string };
 }) {
@@ -698,7 +699,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       workspace: () => workspaceView(shellActions),
       panel: (id) => { const def = panels.get(id); return def?.render ? def.render({ pane: `shell-${id}`, panel: id, state: panelState, sources: panelSources, actions: { ...shellActions, rebind: () => {} } }) : undefined; },
       ...(settings ? { settings } : {}),
-      ...(machine ? { machine } : {}),
+      ...(machine ? { machine, updateAllAgents } : {}),
       project: { id: projectFilter, choose: chooseProject },
       ...(offlineSince !== undefined ? { offlineSince } : {}),
       ...(heldMessages ? { heldMessages } : {}),

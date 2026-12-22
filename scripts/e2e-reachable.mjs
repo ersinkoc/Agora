@@ -1,6 +1,6 @@
 // t-11613, the lasting guard (the maintainer, 2026-12-19: "every improvement must not break something"): every place, tab, settings
 // section, right sidebar subject, key, menu and phone screen listed in scripts/reachable.json is opened in a real window, at desktop
-// width and then as a phone, and must show what its entry expects with no page error. A UI slice runs this before its push and adds
+// width, as a phone and on a touch tablet, and must show what its entry expects with no page error. A UI slice runs this before its push and adds
 // what it adds to the list; an entry leaves the list only with the maintainer's OK.
 // See browser-harness.mjs for prerequisites. REACH_ONLY=<id prefix> runs only the matching entries.
 import { readFileSync } from 'node:fs';
@@ -176,6 +176,16 @@ try {
   await page.goto(`${origin}/#/`);
   await page.locator('.phone').first().waitFor({ timeout: 30000 });
   await walk(list.phone, 'phone');
+
+  // Keep the touch context. A narrow sidebar on a tablet uses the desktop shell.
+  if (list.tablet.some(row => !only || row.id.startsWith(only))) {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.goto(`${origin}/#/agents`);
+    await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });
+    // Update all agents appears only with two eligible machines. Keep the earlier single-machine walks unchanged.
+    await stack.addNode({ id: 'tablet-peer', project: proj, hostname: 'tablet-peer' });
+    await walk(list.tablet, 'tablet');
+  }
 } catch (err) {
   console.log(`FAIL the run stopped: ${err?.stack ?? err}`);
   failed++;

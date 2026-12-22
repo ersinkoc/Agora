@@ -195,6 +195,26 @@
 .shell-side [data-group-actions] { background: var(--surface-1); box-shadow: -14px 0 10px -4px var(--surface-1); }
 .shell-side .ide-group__head:has(> button):hover [data-group-actions] { background: inherit; box-shadow: none; }
 .shell-side .group:has(> .ide-card[aria-current='true']) [data-agent-actions] { background: var(--row-current); box-shadow: none; }
+/* On narrow touch rows keep the name and the disclosure. The same menu is beside Less on the back. */
+.tablet-agent-menu { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  @container shell-side (max-width: 24rem) {
+    .shell-side [data-agent-actions] { position: static; opacity: 1; background: transparent; padding: 0; margin: 0; box-shadow: none; }
+    .shell-side [data-agent-actions] > :not([data-agent-more]) { display: none; }
+    .shell-side [data-agent-more] { width: var(--tap); height: var(--tap); }
+    .shell-side .ide-card-back { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+    .shell-side .ide-card-back :is(.ide-chip, .ide-iconbtn) { min-height: var(--tap); min-width: var(--tap); }
+    .shell-side .tablet-agent-menu:not(:empty) { display: flex; }
+    .shell-side .ide-card[data-agent-row] { padding-inline: var(--space-1); gap: var(--space-1); }
+    .shell-side [data-agent-lines] { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
+    .shell-side [data-agent-name-cell] { display: contents; }
+    .shell-side [data-agent-name-cell] > [data-team-role-badge] { grid-area: 2 / 3; }
+    .shell-side [data-agent-name-cell] > .\@container { grid-area: 1 / 1; width: 0; }
+    .shell-side [data-agent-name] { grid-column: 1 / -1; }
+    .shell-side [data-agent-number] { grid-area: 2 / 2; }
+    .shell-side [data-agent-facts] { grid-area: 2 / 1; }
+  }
+}
 .shell-list { display: grid; gap: 1px; align-content: start; padding: 0 var(--space-2) var(--space-3); overflow-y: auto; min-height: 0; }
 /* An empty place says what is calm and what will appear here, muted, at the top (docs/ux/shell-chrome.md). */
 .shell-calm { padding: var(--space-2) var(--space-2) 0; color: var(--text-muted); font-size: var(--text-12); line-height: 1.4; }
@@ -417,8 +437,13 @@ span.machine-jobs__agent { cursor: default; }
 /* t-4422: a place's main-area head, its title and one fact line (Changes, Machines). */
 .shell-main-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; margin-bottom: var(--space-3); }
 .shell-main-head .shell-main__title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* t-5295: the place's one action at the head's end (Machines' "Add a machine"), and the join steps it unfolds under the head. */
+/* t-5295: the place's actions at the head's end (Machines' "Add a machine"), and the join steps it unfolds under the head. */
 .shell-main-head__action { margin-inline-start: auto; align-self: center; }
+.shell-machine-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+@container (max-width: 36rem) {
+  .shell-machine-actions { flex-direction: column; align-items: end; gap: var(--space-1); }
+  .shell-main[data-place='machines'] .shell-main-head { min-block-size: calc(2 * var(--space-8) + var(--space-1)); }
+}
 .shell-main-head--detail { flex-wrap: nowrap; align-items: flex-start; gap: var(--space-3); }
 .shell-main-head__lead { flex: none; align-self: center; }
 .shell-main-head__name { display: grid; gap: var(--space-1); min-width: 0; flex: 1; }
