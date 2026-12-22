@@ -102,7 +102,7 @@ const portFree = (port) => new Promise((resolve) => {
   s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
 });
 // Ends a child and waits until it has exited (SIGKILL after 10 s), so whatever it held (the hub's port, its files) is free after `close`.
-const ended = (c) => c.exitCode !== null || c.signalCode !== null;
+const ended = (c) => c.exitCode !== null || c.signalCode !== null || c.pid === undefined; // no pid: it never started
 const stopChild = (c) => new Promise((resolve) => {
   if (ended(c)) { resolve(); return; }
   const hard = setTimeout(() => c.kill('SIGKILL'), 10000);
@@ -123,6 +123,25 @@ export function collectPageErrors(page, errors, webkit = process.env.E2E_ENGINE 
       && Date.now() - navigatedAt < 2000;
     if (!cancelledByNavigation) errors.push(e.message);
   });
+}
+
+// E2E_TUNNEL=1: the window's page comes through the desktop app's own tunnel (`crates/agora-desktop-tunnel`), so that what the tunnel
+// refuses is seen without the app (t-13191: from 0.3.88 on it refused a plugin frame's script, and no check in a browser could notice).
+// Build it first: cargo build -p agora-desktop-tunnel --example mirror_harness
+async function openTunnel(bin, port, hubDir, children) {
+  const exe = join(dirname(bin), 'examples', `mirror_harness${process.platform === 'win32' ? '.exe' : ''}`);
+  const tunnel = spawn(exe, [`localhost:${port}`, join(hubDir, 'ca.pem')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  children.push(tunnel);
+  const line = await new Promise((resolve, reject) => {
+    let said = '';
+    const late = setTimeout(() => reject(new Error(`${exe} did not say its port in 20 s`)), 20000);
+    tunnel.once('error', (e) => { clearTimeout(late); reject(new Error(`${exe}: ${e.code ?? e.message} (cargo build -p agora-desktop-tunnel --example mirror_harness)`)); });
+    tunnel.once('exit', (code) => { clearTimeout(late); reject(new Error(`${exe} exited (${code}) before it said its port`)); });
+    tunnel.stdout.on('data', (d) => { said += d; if (said.includes('\n')) { clearTimeout(late); resolve(said.split('\n')[0].trim()); } });
+  });
+  if (!/^TUNNEL \d+$/.test(line)) throw new Error(`${exe} said: ${line}`);
+  console.log(`through the desktop tunnel, port ${line.slice(7)}`);
+  return `http://127.0.0.1:${line.slice(7)}`;
 }
 
 export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], shellManifest = '', manifests = {}, nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn, localAlias = false, nodeRelay, browserRelay } = {}) {
@@ -155,7 +174,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     const [main, preview] = await browserRelay(port, previewPort);
     aliasArgs.push(`--host-resolver-rules=MAP localhost:${port} 127.0.0.1:${main}, MAP localhost:${previewPort} 127.0.0.1:${preview}`, '--no-proxy-server');
   }
-  const origin = remote ? remote.origin : `https://${localAlias ? 'rc.test' : 'localhost'}:${port}`;
+  let origin = remote ? remote.origin : `https://${localAlias ? 'rc.test' : 'localhost'}:${port}`;
   const work = mkdtempSync(join(tmpdir(), 'agt-')); // short: Unix socket paths are limited to about 100 bytes
   const home = join(work, 'h');
   const hubDir = join(work, 'hub');
@@ -232,6 +251,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     if (!remote) await new Promise((r) => setTimeout(r, 1000));
     // A hub that lost the port to another process exits within that moment: what answered was not this run's hub.
     if (!remote && ended(hub)) throw new Error(`the hub on port ${port} exited (${hub.exitCode ?? hub.signalCode}); something else listens there`);
+    if (process.env.E2E_TUNNEL === '1') origin = await openTunnel(bin, port, hubDir, children);
     if (remote) {
       run(['node', 'enroll', '--hub', remote.origin.replace(/^https:/, 'wss:'), '--ca', remote.ca, '--code', remote.enroll, '--id', process.env.AGORA_REMOTE_NODE_ID ?? 'laptop']);
     } else {
