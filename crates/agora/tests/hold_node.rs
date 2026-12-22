@@ -8,7 +8,6 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
-mod short_socket;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -45,32 +44,16 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
 struct Rig {
     root: PathBuf,
     folder: PathBuf,
-    /// The place of a rig whose agents are confined ([`Rig::confined`]).
-    _place: Option<short_socket::SocketDir>,
 }
 
 impl Rig {
     fn new(tag: &str, launch: &[String]) -> Rig {
-        Rig::at(Rig::temp_root(tag), None, launch)
-    }
-
-    /// A rig that starts confined agents: the node's home is out of their reach. On Linux they may write all of `/tmp`, so with the
-    /// system temp folder there (CI) the node refuses every confined start (`control_token_reachable`).
-    fn confined(tag: &str, launch: &[String]) -> Rig {
-        let place = short_socket::SocketDir::new(&Rig::temp_root(tag), tag);
-        Rig::at(place.path().to_path_buf(), Some(place), launch)
-    }
-
-    fn temp_root(tag: &str) -> PathBuf {
         static N: AtomicU32 = AtomicU32::new(0);
-        std::env::temp_dir().join(format!(
+        let root = std::env::temp_dir().join(format!(
             "agora-hn-{tag}-{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::SeqCst)
-        ))
-    }
-
-    fn at(root: PathBuf, place: Option<short_socket::SocketDir>, launch: &[String]) -> Rig {
+        ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("manifests")).expect("manifests");
         std::fs::create_dir_all(root.join("data")).expect("data");
@@ -86,11 +69,7 @@ impl Rig {
         let me = std::process::id();
         let start = agora_platform::process_start_time(me).expect("own start time");
         std::fs::write(root.join("run/node.lock"), format!("{me} {start} test\n")).expect("lock");
-        Rig {
-            root,
-            folder,
-            _place: place,
-        }
+        Rig { root, folder }
     }
 
     fn cfg(&self) -> NodeConfig {
@@ -836,19 +815,8 @@ fn a_held_agents_own_reporter_is_taken_and_one_outside_its_tree_is_not() {
 /// was given at launch (as Claude Code reads its settings once) and, on the test's word, sends one report numbered 1 and later runs
 /// that file's `Notification` command. The node in this process writes its own program (this test) into the commands; the agent's copy
 /// names the real `agora` in its place, every other word as the node wrote it.
-fn token_rig(tag: &str, policy: Option<&str>) -> (Rig, PathBuf) {
-    let mut rig = match policy {
-        Some(_) => Rig::confined(tag, &up_and_wait()),
-        None => Rig::new(tag, &up_and_wait()),
-    };
-    if let Some(policy) = policy {
-        std::fs::write(rig.root.join("data/policy"), policy).expect("policy");
-        // A confined agent never starts in a folder below the node's home: its work folder beside it, gone with the rig.
-        let beside = rig.root.with_extension("work");
-        let _ = std::fs::remove_dir_all(&beside);
-        std::fs::create_dir_all(&beside).expect("work beside");
-        rig.folder = beside;
-    }
+fn token_rig(tag: &str) -> (Rig, PathBuf) {
+    let rig = Rig::new(tag, &up_and_wait());
     let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     let at = |name: &str| rig.folder.join(name).display().to_string();
     let script = at("agent-script.toml");
@@ -961,7 +929,7 @@ fn a_run_taken_up_after_a_node_restart_keeps_its_report_token_and_its_hooks_repo
         return;
     }
     let _serial = serial();
-    let (rig, folder) = token_rig("token", None);
+    let (rig, folder) = token_rig("token");
     let (node, id, _, launched) = launched_and_taken_up(&rig);
     assert_eq!(
         node.supervisor
@@ -991,43 +959,6 @@ fn a_run_taken_up_after_a_node_restart_keeps_its_report_token_and_its_hooks_repo
     assert!(
         on_disk.is_empty(),
         "the report token is written to {on_disk:?}"
-    );
-}
-
-/// The same through a confined launch (Linux: the holder's step, then `Keep`): the pid the node names with the token is the one the
-/// holder kept, so the take-up hands it back.
-#[test]
-fn a_confined_run_taken_up_after_a_node_restart_keeps_its_report_token() {
-    if !holder_here() || cfg!(windows) || !agora_platform::sandbox_supported() {
-        return;
-    }
-    // The holder keeps a confined run only where agents get namespaces of their own (blackview's Ubuntu restricts them); the `Keep`
-    // path is covered at the link in `hold_step.rs` everywhere on Linux.
-    if cfg!(target_os = "linux")
-        && agora_platform::probe_agent_namespaces() != agora_platform::NamespaceSupport::Yes
-    {
-        eprintln!("skipped: agents get no namespaces of their own here");
-        return;
-    }
-    let _serial = serial();
-    let (rig, _) = token_rig("token-conf", Some("sandbox = worktree\n"));
-    let (node, id, _, launched) = launched_and_taken_up(&rig);
-    assert_ne!(
-        node.ledger
-            .get(&id)
-            .and_then(|e| e.confinement.clone())
-            .as_deref(),
-        Some("off"),
-        "the run was not confined"
-    );
-    assert_eq!(
-        node.supervisor
-            .lock()
-            .unwrap()
-            .report_token(&AgentId::new(&id))
-            .as_deref(),
-        Some(launched.as_str()),
-        "the taken-up confined run keeps the token it was launched with"
     );
 }
 
@@ -1061,7 +992,7 @@ fn the_holder_is_not_dumpable_once_it_keeps_a_token() {
         "the holder was made not dumpable though it keeps no token"
     );
     drop(node);
-    let (rig, _) = token_rig("dump", None);
+    let (rig, _) = token_rig("dump");
     let node = rig.node();
     let _ = rig.launch(&node);
     assert_eq!(
@@ -1078,48 +1009,6 @@ fn the_holder_is_not_dumpable_once_it_keeps_a_token() {
         std::os::unix::fs::MetadataExt::uid(&meta),
         me,
         "an agent started after the first token is not dumpable"
-    );
-}
-
-/// agent-249's M1: after the holder keeps its first token (and so is not dumpable), a second confined start through it still runs
-/// and is kept: the namespace maps are written by the start step after its own exec, never by a child of the holder. Where agents
-/// get namespaces of their own only (Linux), so not on blackview.
-#[test]
-fn a_second_confined_start_after_a_token_still_runs_in_the_holder() {
-    if !holder_here() || !cfg!(target_os = "linux") || !agora_platform::sandbox_supported() {
-        return;
-    }
-    if agora_platform::probe_agent_namespaces() != agora_platform::NamespaceSupport::Yes {
-        eprintln!("skipped: agents get no namespaces of their own here");
-        return;
-    }
-    let _serial = serial();
-    let (rig, _) = token_rig("token-conf2", Some("sandbox = worktree\n"));
-    let node = rig.node();
-    let first = rig.launch(&node);
-    assert!(
-        held(&node, &first),
-        "the first confined run was not kept by the holder"
-    );
-    assert!(node
-        .supervisor
-        .lock()
-        .unwrap()
-        .report_token(&AgentId::new(&first))
-        .is_some());
-    let second = rig.launch(&node);
-    assert!(
-        held(&node, &second),
-        "a confined start after the first token was not kept by the holder"
-    );
-    let pid = pid_of(&node, &second);
-    assert!(alive(pid));
-    assert_ne!(
-        node.ledger
-            .get(&second)
-            .and_then(|e| e.confinement.clone())
-            .as_deref(),
-        Some("off")
     );
 }
 

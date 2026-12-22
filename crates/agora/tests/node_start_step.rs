@@ -912,6 +912,132 @@ fn the_next_node_takes_up_a_held_confined_agent_still_confined_and_removes_its_g
     }
 }
 
+/// Has the agent `pid` of [`a_held_confined_agent_keeps_its_report_token_after_its_take_up`] send one report numbered `seq` with the
+/// token it was started with, and returns the node's answer.
+fn report_from(repo: &Path, pid: u32, seq: u64) -> serde_json::Value {
+    let answer = repo.join(format!("answer-{pid}"));
+    let _ = std::fs::remove_file(&answer);
+    let line = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_state",
+        "params": {"token": "@TOKEN@", "state": "working", "seq": seq}});
+    // Whole or not at all: the agent looks for the file between two sleeps.
+    let tmp = repo.join(format!("report-{pid}.tmp"));
+    std::fs::write(&tmp, line.to_string()).unwrap();
+    std::fs::rename(&tmp, repo.join(format!("report-{pid}"))).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(&answer) {
+            return serde_json::from_str(&text).unwrap();
+        }
+        assert!(
+            Instant::now() < end,
+            "no answer to report {seq} of {pid}: {}",
+            std::fs::read_to_string(repo.join("send.log")).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// ADR-0118 Amendment E (t-12359): a confined agent the holder started and kept is still known by its report token after the next
+/// node took it up: a report from before the take-up is refused as stale, not for its token (`disabled`, as before the amendment),
+/// and a new one is taken. Two agents, one after the other: the holder is not dumpable once it keeps the first one's token, and
+/// still starts and keeps the second (agent-249's M1). Both are shown to be the holder's before the restart.
+#[test]
+fn a_held_confined_agent_keeps_its_report_token_after_its_take_up() {
+    if !held_supported() {
+        eprintln!("skipped: no start step, confinement or holder on this machine");
+        return;
+    }
+    let (dir, home, repo, _) = held_probe_home("token");
+    let fake = std::fs::canonicalize(fake_agent_bin::path()).unwrap();
+    // The same shell stays: on the test's word (a file named after its pid) it sends the line in it as its own report.
+    let script = format!(
+        "echo \"$PPID|$$\" >> probe.log; while :; do if [ -f report-$$ ]; then l=$(cat report-$$); rm -f report-$$; \
+         '{}' --send-report \"$l\" answer-$$ >> send.log 2>&1; fi; sleep 0.1; done",
+        fake.display()
+    );
+    let launch = serde_json::to_string(&["/bin/sh", "-c", script.as_str()]).unwrap();
+    std::fs::write(
+        home.join("manifests/probe.toml"),
+        format!(
+            "kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\n\
+             [[hooks.event]]\nname = \"Notification\"\nstate = \"blocked\"\n"
+        ),
+    )
+    .unwrap();
+    // The fake agent lives under the build's folder, which a confined process may not otherwise read.
+    std::fs::write(
+        home.join("data/policy"),
+        format!(
+            "sandbox.kind.probe = worktree\nsandbox.read = {}\n",
+            fake.display()
+        ),
+    )
+    .unwrap();
+    let service = Service::start(&home, &dir);
+    let mut agents = Vec::new();
+    for n in 1..=2 {
+        let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
+        assert_eq!(code, 0, "start {n}: {said}");
+        let line = lines(&repo.join("probe.log"), n).pop().unwrap();
+        let (parent, pid) = line.split_once('|').unwrap();
+        let (parent, pid): (u32, u32) = (parent.parse().unwrap(), pid.parse().unwrap());
+        assert_eq!(
+            Some(parent),
+            holder_running(&home),
+            "agent-{n} is not the holder's child\n{}",
+            logs_tail(&home)
+        );
+        assert!(
+            agora_platform::confined_as_planned(pid, parent, namespaces_expected()),
+            "agent-{n} is not confined"
+        );
+        ledger_entry(&home, &format!("agent-{n}"), |e| {
+            e["confined_by"] == agora_platform::CONFINED_BY
+                && e["pid"] == pid
+                && e["process_started"].as_u64() != Some(0)
+        });
+        let answer = report_from(&repo, pid, 1);
+        assert!(answer.get("result").is_some(), "agent-{n}: {answer}");
+        agents.push(pid);
+    }
+    service.down_keeping_agents();
+    for pid in &agents {
+        assert!(running(*pid), "a confined agent ended with its node");
+    }
+    let _service = Service::start(&home, &dir);
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let (_, listed) = cli(&home, &["agent", "list"]);
+        let up = |id: &str| {
+            listed
+                .lines()
+                .any(|l| l.contains(id) && l.contains("running"))
+        };
+        if up("agent-1") && up("agent-2") {
+            break;
+        }
+        assert!(Instant::now() < end, "not both taken up: {listed}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for (n, pid) in (1..).zip(agents) {
+        let old = report_from(&repo, pid, 2);
+        assert_eq!(
+            old["error"]["data"]["reason"],
+            "stale",
+            "agent-{n}: {old}\n{}",
+            logs_tail(&home)
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as u64;
+        let new = report_from(&repo, pid, now);
+        assert!(new.get("result").is_some(), "agent-{n}: {new}");
+        assert!(running(pid), "agent-{n} is not the same process");
+    }
+}
+
 /// t-6584 step 5: a taken-up agent whose confinement does not check out (here forced by a debug build's seam,
 /// `AGORA_TEST_TAKE_UP_UNCONFINED`) counts as unconfined from then on: its level is `off` and the record goes; it runs on, and its
 /// Git file still goes with it.
