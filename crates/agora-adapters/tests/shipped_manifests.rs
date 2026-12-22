@@ -3,7 +3,7 @@
 //! A screen captured on another size than 120x40 says so in its name: `<name>@<cols>x<rows>.screen` (and `<name>@<cols>x<rows>.expect`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agora_adapters::rules_update::{apply_for_replay, assemble_rules_list, RulesEntry};
 use agora_adapters::{Detector, Manifest, RuleOutcome};
@@ -62,6 +62,26 @@ fn both_wrongstack_kinds_keep_shared_helpers() {
         let src = std::fs::read_to_string(root().join(format!("{kind}.toml"))).unwrap();
         let m = Manifest::parse(&src).unwrap();
         assert_eq!(m.process.end_own_scope, Some(false), "{kind}");
+    }
+}
+
+/// t-12713: the ACP server's shared helpers end a second after their last client. By variables, never by a flag: the sign-in command
+/// the person is shown is this command line with the agent's own arguments after it.
+#[test]
+fn wrongstack_acp_shortens_its_helpers_idle_time_and_keeps_its_command_line() {
+    let src = std::fs::read_to_string(root().join("wrongstack-acp.toml")).unwrap();
+    let driver = Manifest::parse(&src)
+        .unwrap()
+        .driver(Path::new("/x/agora"))
+        .unwrap();
+    assert_eq!(driver.command[3..], ["wstack", "acp", "serve"]);
+    for helper in ["CHRONICLE", "INDEX", "KANBAN", "MAILBOX", "SAGE"] {
+        let name = format!("WRONGSTACK_{helper}_SERVER_IDLE_MS");
+        assert_eq!(
+            driver.env.get(&name).map(String::as_str),
+            Some("1000"),
+            "{name}"
+        );
     }
 }
 

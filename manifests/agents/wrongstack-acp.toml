@@ -1,6 +1,6 @@
 kind = "wrongstack-acp"
 display_name = "WrongStack"
-version = "2026.12.20.2"
+version = "2026.12.22.1"
 min_engine = 48
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
@@ -16,8 +16,18 @@ install_dirs = ["~/.wrongstack/bin"]
 # after the last client, and processes exclusive to A must still be cleaned up.
 end_own_scope = false
 
-[structured]
-acp = { argv = ["wstack", "acp", "serve"] }
+# `env` (t-12713): the shared helpers it starts end 1 s after their last client, as they do for the terminal kind's `--from-agora`;
+# without it one stayed 300 s (measured on WrongStack 1.8.19, Linux). Not the flag itself: the sign-in command shown to the person is
+# this command line with `auth` after it, and a WrongStack older than the flag (1.8.16) then starts a server instead.
+[structured.acp]
+argv = ["wstack", "acp", "serve"]
+
+[structured.acp.env]
+WRONGSTACK_CHRONICLE_SERVER_IDLE_MS = "1000"
+WRONGSTACK_INDEX_SERVER_IDLE_MS = "1000"
+WRONGSTACK_KANBAN_SERVER_IDLE_MS = "1000"
+WRONGSTACK_MAILBOX_SERVER_IDLE_MS = "1000"
+WRONGSTACK_SAGE_SERVER_IDLE_MS = "1000"
 
 [skills]
 # ADR-0122 (M8.4, t-4539): the owner's shared skills, written by the node to a folder of its own (`skills/<name>/<files>` and nothing
