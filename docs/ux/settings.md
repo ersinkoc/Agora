@@ -35,6 +35,8 @@ the same entries when you search from elsewhere in the window. Search for **acco
 - **This device, removed.** The hub refuses to register the removed browser with its old key. The owner can still trust that key
   by hand on an individual machine. **Start again with a new key** lets the browser ask for approval again. Other open tabs of the
   same browser keep the old key until they are reloaded. Screens are in `screens/settings-device-removed-{dark,light}.png`.
+- **Another device, removed.** Its answers are refused; its sign-in is not ended, and the question before removing it says so and where
+  to sign it out (**Sign-in and lock**, "Where you're signed in"), since a removed device that is still signed in can write to agents.
 - **Account:** profile, passkeys, devices (revoke), language, time format.
 - **Machines:** nodes, health, version, update channel, local policy (view; changes require signed approval),
   resource limits, agent accounts per kind. In the web window today the owner's machine card also says where agents may start agents

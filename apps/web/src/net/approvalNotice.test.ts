@@ -2,7 +2,7 @@
 // {node_id, file}) is said with the machine and the file, in the shared error words; the codes the window knows keep their own words.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
-import { approvalNotice, noticeOver, noticeWords } from './approval';
+import { answeredKey, approvalNotice, stillUntrusted, untrustedAnswer, noticeOver, noticeWords } from './approval';
 import { CommandError } from './live';
 
 beforeEach(() => setLanguage('en'));
@@ -31,6 +31,51 @@ describe('the notice for an answer nobody confirmed (F518533)', () => {
     expect(noticeOver(unsent, [])).toBe(false);
     expect(noticeOver(approvalNotice(new CommandError('approval.signature_invalid'), false, 'n1/p1'), [])).toBe(false);
     expect(noticeOver(undefined, [])).toBe(false);
+  });
+});
+
+describe('the notice for an answer that came second (F518660)', () => {
+  const gone = () => new CommandError('protocol.invalid_message', { field: 'approval_id' });
+  it('says what became of the request, as its machine said', () => {
+    const n = approvalNotice(gone(), false, 'n1/p1');
+    expect(n.answered).toEqual({ node: 'n1', id: 'p1' });
+    const by = (how: 'allowed' | 'denied' | 'ended') => answeredKey(n, new Map([['n1', new Map([['p1', how]])], ['n2', new Map([['p1', 'denied' as const]])]]));
+    expect(by('allowed')).toBe('approval-answered-allowed');
+    expect(by('denied')).toBe('approval-answered-denied');
+    expect(by('ended')).toBe('approval-answered');
+    expect(answeredKey(n, undefined)).toBe('approval-answered');
+  });
+  it('does not say who answered: a second tap after this window\'s own answer whose confirmation was lost gets the same refusal', () => {
+    const first = approvalNotice(new CommandError('node.offline', {}, true), false, 'n1/p1');
+    expect(noticeWords(first)).toBe(t('approval-unanswered'));
+    const second = approvalNotice(gone(), false, 'n1/p1');
+    const allowed = new Map([['n1', new Map([['p1', 'allowed' as const]])]]);
+    for (const lang of ['en', 'tr'] as const) {
+      setLanguage(lang);
+      expect(t(answeredKey(second, allowed))).not.toMatch(/another window|başka bir pencere/);
+    }
+    setLanguage('en');
+    expect(t(answeredKey(second, allowed))).toBe('That request was already answered: it was allowed. This answer changed nothing.');
+  });
+  it('leaves another field of an invalid message as it was', () => {
+    expect(approvalNotice(new CommandError('protocol.invalid_message', { field: 'signature' }), false, 'n1/p1').answered).toBeUndefined();
+  });
+});
+
+describe('the explanation of an answer refused for want of trust (F518663)', () => {
+  const list = (...ids: string[]) => new Map([['n1', ids]]);
+  it('stays when the window hears of the lost trust only after the refusal, and goes when the trust is back', () => {
+    const refused = new Map([['n1/p1', untrustedAnswer('n1', 'phone', list('desk', 'phone'))]]);
+    expect(stillUntrusted(refused, 'phone', list('desk', 'phone'))).toBe(refused);
+    const heard = stillUntrusted(refused, 'phone', list('desk'));
+    expect(heard.has('n1/p1')).toBe(true);
+    expect(stillUntrusted(heard, 'phone', list('desk'))).toBe(heard);
+    expect(stillUntrusted(heard, 'phone', list('desk', 'phone')).size).toBe(0);
+  });
+  it('goes when a browser that was not trusted is trusted', () => {
+    const refused = new Map([['n1/p1', untrustedAnswer('n1', 'phone', list('desk'))]]);
+    expect(stillUntrusted(refused, 'phone', undefined)).toBe(refused);
+    expect(stillUntrusted(refused, 'phone', list('desk', 'phone')).size).toBe(0);
   });
 });
 

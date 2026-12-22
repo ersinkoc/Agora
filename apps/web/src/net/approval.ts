@@ -155,6 +155,26 @@ export function remoteStartFailureKey(code: string | undefined, timed: boolean):
   return timed && code === 'approval.signature_invalid' ? 'start-approval-remote-clock' : approvalFailureKey(code);
 }
 
+/** An answer a machine refused because it does not trust this browser. `behind` (F518663): the machine's list, as this window had it at
+ *  the refusal, still named this browser (it was removed a moment before), so that list says nothing against the refusal. */
+export interface UntrustedAnswer { node: string; behind: boolean }
+type TrustLists = ReadonlyMap<string, readonly string[]> | undefined;
+export const untrustedAnswer = (node: string, device: string, trusted: TrustLists): UntrustedAnswer => ({ node, behind: !!trusted?.get(node)?.includes(device) });
+
+/** The refused answers that still need their explanation: one is over once the machine's list names this browser again, after a list that
+ *  did not. Dropping it on the list from before the refusal left an Allow that seemed to do nothing. The same map when nothing changed. */
+export function stillUntrusted(m: ReadonlyMap<string, UntrustedAnswer>, device: string, trusted: TrustLists): ReadonlyMap<string, UntrustedAnswer> {
+  let changed = false;
+  const next = new Map(m);
+  for (const [id, u] of m) {
+    const list = trusted?.get(u.node);
+    if (!list || list.includes(device) === u.behind) continue;
+    changed = true;
+    if (u.behind) next.set(id, { ...u, behind: false }); else next.delete(id);
+  }
+  return changed ? next : m;
+}
+
 /** True when an approval refusal means this browser is not trusted by the node yet (not a remote clock mismatch). */
 export const isUntrustedRefusal = (code: string | undefined, timed = false): boolean =>
   !timed && code === 'approval.signature_invalid';
@@ -186,11 +206,28 @@ export interface Notice { key: string; refusal?: unknown;
   machine?: string;
   /** F518533: the request whose answer was lost on the way. The list of open requests is the truth about it, so once the request is gone
    *  from there the notice is over (`noticeOver`). */
-  request?: string }
+  request?: string;
+  /** F518660: the machine no longer had this request: it was answered in another window first, or it ended. The words say which
+   *  (`answeredKey`), from what the machine said about it. */
+  answered?: { node: string; id: string } }
+
+/** Whether the machine refused an answer because it has no such request open (any more). */
+const isGone = (error: unknown): boolean => {
+  const e = error as { code?: string; params?: Record<string, string> } | undefined;
+  return e?.code === 'protocol.invalid_message' && e.params?.field === 'approval_id';
+};
+
+/** F518660: the words for an answer that came too late, by what became of the request: whoever lost the race must not think that their
+ *  answer counted. */
+export const answeredKey = (notice: Notice, resolved: ReadonlyMap<string, ReadonlyMap<string, 'allowed' | 'denied' | 'ended'>> | undefined): string => {
+  const how = notice.answered && resolved?.get(notice.answered.node)?.get(notice.answered.id);
+  return how === 'allowed' ? 'approval-answered-allowed' : how === 'denied' ? 'approval-answered-denied' : 'approval-answered';
+};
 
 /** The notice for a refused answer (`ApprovalResolve`): `timed` as for `remoteStartFailureKey`. */
 export const approvalNotice = (error: unknown, timed: boolean, request?: string, machine?: string): Notice => request !== undefined && answerLost(error as { code?: string; unanswered?: boolean })
   ? { key: 'approval-unanswered', request }
+  : request !== undefined && isGone(error) ? { key: 'approval-answered', answered: { node: request.slice(0, request.indexOf('/')), id: request.slice(request.indexOf('/') + 1) } }
   : ({ key: remoteStartFailureKey(refusalCode(error, 'ApprovalResolve'), timed), refusal: error, ...(machine ? { machine } : {}) });
 
 /** Whether what `notice` says is over: nobody could say whether the answer arrived, and the request is no longer open. */

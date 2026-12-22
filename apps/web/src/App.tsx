@@ -70,7 +70,7 @@ import { signUpdate, type UpdateActions } from './net/nodeUpdate';
 import { HUB_RESTART_PLAIN_CAPABILITY, signRestart } from './net/nodeRestart';
 import { signRemoteAccess } from './net/remoteAccess';
 import { demoEverything, demoEverythingActions, demoHubRelease, demoRelease, demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
-import { approvalNotice, indexedDbStore, isUntrustedRefusal, noticeOver, noticeWords, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type Notice, type RemoteGrantChoice } from './net/approval';
+import { answeredKey, approvalNotice, stillUntrusted, untrustedAnswer, type UntrustedAnswer, indexedDbStore, isUntrustedRefusal, noticeOver, noticeWords, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type Notice, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
 import type { StartChoice } from './components/StartApproval';
 import { forgetSkipAnswer, forgetSkipCapable, isSkipCapable, recordSkipAnswer, signSkip, SKIP_ACTION } from './net/skipApproval';
@@ -389,9 +389,10 @@ export function App() {
   const [proven, setProven] = useState<Set<string>>(new Set());
   // The notice under the request (its key, and for a refused answer what the machine answered: t-11979).
   const [notice, setNotice] = useState<Notice | undefined>();
-  const noticeShown = notice ? noticeWords(notice) : undefined;
+  const noticeShown = notice?.answered ? t(answeredKey(notice, live?.resolved)) : notice ? noticeWords(notice) : undefined;
   // t-6194: approvals whose answer was refused as untrusted (`approval.signature_invalid`), keyed by approval id -> node id.
-  const [untrustedApprovals, setUntrustedApprovals] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const liveTrusted = useRef<ReadonlyMap<string, readonly string[]> | undefined>(undefined);
+  const [untrustedApprovals, setUntrustedApprovals] = useState<ReadonlyMap<string, UntrustedAnswer>>(() => new Map());
   const [deviceFingerprint, setDeviceFingerprint] = useState<string | undefined>();
   useEffect(() => {
     let stop = false;
@@ -839,7 +840,7 @@ export function App() {
     } catch (e) {
       forgetSkipAnswer(a.id);
       const code = refusalCode(e, 'ApprovalResolve');
-      if (isUntrustedRefusal(code, timed)) setUntrustedApprovals((m) => new Map(m).set(a.id, a.node));
+      if (isUntrustedRefusal(code, timed)) setUntrustedApprovals((m) => new Map(m).set(a.id, untrustedAnswer(a.node, device.id, liveTrusted.current)));
       else setNotice(approvalNotice(e, timed, a.id, a.machineName || undefined));
       return false;
     }
@@ -952,6 +953,7 @@ export function App() {
       setDirectory((current) => updateDirectory(current, next));
     } catch { /* an older hub has no device list */ }
   }, [api]);
+  liveTrusted.current = live?.trusted;
   useEffect(() => {
     if (!api || !device || !live) return;
     let stop = false;
@@ -1523,6 +1525,8 @@ export function App() {
   const approvalsNow = live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? [];
   // F518533: once the request is closed on its machine, by this answer or another way, an answer nobody confirmed needs no more words.
   useEffect(() => { if (link === 'live' && live && noticeOver(notice, approvalList(live))) setNotice(undefined); }, [link, live, notice]);
+  // F518660: that an answer came too late is said where it was given, not on every place the person goes to next.
+  useEffect(() => { setNotice((n) => (n?.answered ? undefined : n)); }, [hash]);
   // On a phone a notice's link to an approval opens the agent that asks (ADR-0046, ADR-0067); answered already, the list.
   const redirect = phone ? approvalRedirect(phoneScreen(hash), approvalsNow, !hub || live !== undefined) : undefined;
   useEffect(() => { if (redirect) window.location.replace(redirect); }, [redirect]);
@@ -1943,19 +1947,12 @@ export function App() {
   const untrustedOn = hub && device && live?.trusted ? (node: string) => { const ids = live.trusted?.get(node); return !!ids && !ids.includes(device.id); } : undefined;
   useEffect(() => {
     if (!device || !live?.trusted || untrustedApprovals.size === 0) return;
-    setUntrustedApprovals((m) => {
-      let changed = false;
-      const next = new Map(m);
-      for (const [id, node] of m) {
-        if (live.trusted?.get(node)?.includes(device.id)) { next.delete(id); changed = true; }
-      }
-      return changed ? next : m;
-    });
+    setUntrustedApprovals((m) => stillUntrusted(m, device.id, live.trusted));
   }, [device, live?.trusted, untrustedApprovals.size]);
   const approvalTrustMap = useMemo<ReadonlyMap<string, TrustHintProps> | undefined>(() => {
     if (untrustedApprovals.size === 0) return undefined;
     const map = new Map<string, TrustHintProps>();
-    for (const [id, node] of untrustedApprovals) {
+    for (const [id, { node }] of untrustedApprovals) {
       const m = live?.nodes.get(node);
       map.set(id, {
         machine: m?.hostname || node,

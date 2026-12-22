@@ -517,6 +517,9 @@ export interface PersonV { messageId: string; personId: string; name: string; de
 /** t-3741: the channel a person's post to everyone in a project goes to (`[#team]` at the agents). */
 export const TEAM_CHANNEL = '#team';
 
+/** What became of a request, as its machine said: a person's answer, or its end without one (it ran out of time, its agent ended). */
+export type Resolved = 'allowed' | 'denied' | 'ended';
+
 export interface View {
   pos: number;
   workspaces: Map<string, WorkspaceV>;
@@ -544,7 +547,7 @@ export interface View {
   quota?: Map<string, Map<string, QuotaV>>;
   // #1150: machine -> the ids of its last `RESOLVED_KEPT` decided approvals seen since the snapshot, oldest first (a Set keeps insertion
   // order). A request a machine records after its decision brings no card back, as in the hub's view (`View::resolved_approvals`).
-  resolved?: Map<string, Set<string>>;
+  resolved?: Map<string, Map<string, Resolved>>;
   // ADR-0088: the open forwards this window was told of (the hub sends a forward's changes to the person who opened it), and the
   // latest "my app is on port N" suggestions (the owner's window), newest last.
   forwards?: Forward[];
@@ -1494,11 +1497,11 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       const id = e.approvalResolved.approvalId ?? '';
       v.approvals.delete(q(id));
       v.resolved ??= new Map();
-      const ids = v.resolved.get(producer) ?? new Set<string>();
+      const ids = v.resolved.get(producer) ?? new Map<string, Resolved>();
       // A decision said again (an announcement restates recent ones) keeps its place.
       if (!ids.has(id)) {
-        ids.add(id);
-        if (ids.size > RESOLVED_KEPT) ids.delete(ids.values().next().value as string);
+        ids.set(id, e.approvalResolved.approved ? 'allowed' : e.approvalResolved.signerDeviceId ? 'denied' : 'ended');
+        if (ids.size > RESOLVED_KEPT) ids.delete(ids.keys().next().value as string);
       }
       v.resolved.set(producer, ids);
       break;

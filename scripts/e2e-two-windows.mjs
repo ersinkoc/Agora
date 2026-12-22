@@ -1,0 +1,104 @@
+// t-13484: a computer and a phone open on one hub never tell different stories about a request.
+//   F518660: both answer the same request at once. Whoever came second is told what it became, not "The request was not valid
+//   (field: approval_id)", and the words stay behind when they go to another place.
+//   F518661: removing a device says that it stays signed in; it does (its message reaches the agent).
+//   F518663: the explanation of a refused answer stays, also when the window hears of the lost trust only after the refusal.
+// Only agora-fake-agent. See browser-harness.mjs for prerequisites; E2E_ENGINE=webkit runs it as an iPhone's engine.
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { checkA11y, collectPageErrors, startStack } from './browser-harness.mjs';
+
+const webkit = process.env.E2E_ENGINE === 'webkit';
+const shots = process.env.AGORA_SCREENSHOTS;
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+/** A card takes no answer in its first second (it may have come up under a finger). */
+const SETTLED_MS = 1500;
+
+let stack;
+try {
+  stack = await startStack({ viewport: { width: 1280, height: 860 } });
+  const { page: desk, start, origin, run, work, errors } = stack;
+  await start('Fake chat agent');
+  const chat = new URL(desk.url()).hash;
+  await desk.waitForSelector('form textarea');
+  const context = await desk.context().browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, ...(webkit ? {} : { isMobile: true }) });
+  const phone = await context.newPage();
+  phone.setDefaultTimeout(20000);
+  collectPageErrors(phone, errors, webkit);
+  await phone.goto(`${origin}/`);
+  await phone.waitForSelector('button[type=submit]');
+  const code = run(['hub', 'login', '--hub-dir', join(work, 'hub')]).match(/app: (\S+) \(/)[1];
+  for (let i = 0; i < 20 && (await phone.inputValue('input')) !== code; i++) { await phone.fill('input', code); await wait(150); }
+  await phone.tap('button[type=submit]');
+  await phone.waitForSelector('.phone__bottom');
+  const go = (page, hash) => page.evaluate((h) => { window.location.hash = h; }, hash);
+  await go(phone, '#/device/devices');
+  const trust = (await phone.locator('.codebox').first().innerText()).trim().split(/\s+/);
+  run(['node', 'trust', trust[3], trust[4]]);
+  await go(phone, chat);
+  await phone.waitForSelector('form textarea');
+
+  const says = (page) => page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+  const allow = (page) => page.getByRole('button', { name: 'Allow', exact: true }).last();
+  const deny = (page) => page.getByRole('button', { name: 'Deny', exact: true }).last();
+  const tell = async (words) => { await desk.fill('form textarea', words); await desk.click('form button[type=submit]'); };
+  const asked = async () => { await tell('ask'); await allow(desk).waitFor(); await allow(phone).waitFor(); await wait(SETTLED_MS); };
+  const seen = (page, re) => page.waitForFunction((s) => new RegExp(s).test(document.body.innerText.replace(/\s+/g, " ")), re.source, { timeout: 15000 }).then(() => true, () => false);
+
+  // 1. Both at once. Who is first is the machine's to say, so the check reads what became of it in the conversation. The two answers
+  //    race: when one window takes the card away before the other's tap lands, there was no second answer; ask again.
+  const LATE = /already answered: it was (allowed|denied)/;
+  const WRONG = /The request was not valid/;
+  let loser;
+  for (let i = 0; i < 5 && !loser; i++) {
+    await asked();
+    await Promise.all([allow(desk).click({ timeout: 2000 }).catch(() => {}), deny(phone).tap({ timeout: 2000 }).catch(() => {})]);
+    await wait(1500);
+    for (const page of [desk, phone]) if (LATE.test(await says(page)) || WRONG.test(await says(page))) loser = page;
+  }
+  check(loser, 'both windows answered one request, and one of them came second');
+  if (loser) {
+    const words = await says(loser);
+    const became = (words.match(/Permission (given|refused)/g) ?? []).pop() === 'Permission given' ? 'allowed' : 'denied';
+    check(LATE.exec(words)?.[1] === became, `the second is told what the request became (${became}): "${(LATE.exec(words) ?? WRONG.exec(words) ?? ['nothing'])[0]}"`);
+    if (shots) { mkdirSync(shots, { recursive: true }); for (const scheme of ['light', 'dark']) { await loser.emulateMedia({ colorScheme: scheme }); await wait(300); await loser.screenshot({ path: join(shots, `two-windows-late-${scheme}.png`) }); } }
+    await go(loser, '#/');
+    await wait(800);
+    const home = await says(loser);
+    check(!LATE.test(home) && !WRONG.test(home), 'and Home does not say it again');
+    await go(loser, chat);
+  }
+
+  // 2. The computer removes the phone.
+  await go(desk, '#/device/devices');
+  await desk.getByRole('button', { name: /^Remove / }).first().click();
+  const question = desk.locator('[role=dialog],[role=alertdialog]').last();
+  await question.waitFor();
+  check(/stays signed in/.test(await question.innerText()), 'the question says that the device stays signed in');
+  if (shots) await desk.screenshot({ path: join(shots, 'two-windows-remove.png') });
+  await question.getByRole('button', { name: 'Remove', exact: true }).click();
+  await question.waitFor({ state: 'detached' });
+  await go(desk, chat);
+  await desk.waitForSelector('form textarea');
+  await phone.fill('form textarea', 'still here');
+  await phone.tap('form button[type=submit]');
+  check(await seen(desk, /Agent: still here/), 'and it is: its message reaches the agent');
+
+  // 3. The removed phone answers.
+  await asked();
+  const told = () => says(phone).then((x) => /doesn.t trust this browser yet/.test(x));
+  await allow(phone).tap();
+  await wait(2000);
+  check(await told(), 'refused an answer, the removed phone says why');
+  if (shots) for (const scheme of ['light', 'dark']) { await phone.emulateMedia({ colorScheme: scheme }); await wait(300); await phone.screenshot({ path: join(shots, `two-windows-removed-${scheme}.png`) }); }
+  await checkA11y(phone, { include: '.phone', label: 'a request on a removed phone', themes: ['dark', 'light'] });
+  await allow(desk).click();
+  check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
+} catch (e) {
+  check(false, e.message.split('\n')[0]);
+} finally {
+  await stack?.close();
+}
+process.exit(failed ? 1 : 0);

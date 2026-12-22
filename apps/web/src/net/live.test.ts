@@ -382,6 +382,8 @@ describe('view', () => {
     applyEvent(v, 5, ev('m', 1, { approvalRequested: { approvalId: 'p', agentId: 'a', action: 'write' } }));
     expect([...v.approvals.keys()]).toEqual(['m/p']);
     let pos = 6;
+    for (const [approvalId, more] of [['yes', { approved: true, signerDeviceId: 'd' }], ['no', { signerDeviceId: 'd' }], ['over', {}]] as const) applyEvent(v, pos++, ev('n', pos, { approvalResolved: { approvalId, ...more } }));
+    expect(['yes', 'no', 'over'].map((id) => v.resolved?.get('n')?.get(id))).toEqual(['allowed', 'denied', 'ended']);
     for (let i = 0; i < 256; i++) applyEvent(v, pos++, ev('n', pos, { approvalResolved: { approvalId: `r-${i}` } }));
     applyEvent(v, pos++, ev('n', pos, { approvalResolved: { approvalId: 'r-0' } })); // said again: remembered once
     applyEvent(v, pos++, ev('n', pos, { approvalRequested: { approvalId: 'p', agentId: 'a', action: 'write' } }));
