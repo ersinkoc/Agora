@@ -482,6 +482,89 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
     let _ = std::fs::remove_dir_all(home);
 }
 
+fn machine_at(home: &Path, addr: &str) {
+    std::fs::write(
+        home.join("machine.toml"),
+        format!(
+            "roles = [\"hub\", \"node\"]\nui = \"none\"\nhub_listen = \"{addr}\"\nhub_names = [\"localhost\"]\nhub_dir = {}\nnode_projects = []\n",
+            toml_string(&home.join("hub").to_string_lossy()),
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_occupied_port_is_not_a_running_hub() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = tmp("busy");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    machine_at(&home, &addr.to_string());
+    let _down = Down(home.clone());
+    for _ in 0..2 {
+        let (code, out, err) = run(&home, &[]);
+        assert_eq!(code, 1, "{out}{err}");
+        assert!(
+            err.contains(&addr.to_string()) && err.contains("agora --listen"),
+            "{err}"
+        );
+        assert!(!err.contains("ca.pem"), "{err}");
+    }
+    let (code, status, err) = run(&home, &["status"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        status.contains("Agora service is not running") && status.contains("in use"),
+        "{status}"
+    );
+    assert!(!status.contains("Agora service is running"), "{status}");
+    drop(listener);
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    let (_, status, _) = run(&home, &["status"]);
+    assert!(status.contains("Agora service is running"), "{status}");
+}
+
+#[test]
+fn a_hub_started_by_hand_in_this_home_can_still_take_its_node() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = tmp("hand");
+    let addr = format!("127.0.0.1:{}", free_port(23800));
+    machine_at(&home, &addr);
+    let hub = home.join("hub");
+    let _hub = Client(
+        agora(
+            &home,
+            &[
+                "hub",
+                "run",
+                "--listen",
+                &addr,
+                "--name",
+                "localhost",
+                "--hub-dir",
+            ],
+        )
+        .arg(&hub)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap(),
+    );
+    let _down = Down(home.clone());
+    wait_for("the manual hub", Duration::from_secs(30), || {
+        std::fs::read_to_string(hub.join("listen")).is_ok_and(|s| s.trim() == addr)
+    });
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    assert!(home.join("link/node-id").exists());
+    assert!(!home.join("run/hub.lock").exists());
+    let (_, status, _) = run(&home, &["status"]);
+    assert!(status.contains("started by hand"), "{status}");
+}
+
 #[test]
 fn the_local_node_follows_the_hubs_listener_after_a_restart() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {

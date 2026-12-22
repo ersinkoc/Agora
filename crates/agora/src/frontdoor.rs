@@ -1283,6 +1283,12 @@ fn supervisor_command(
     Ok(cmd)
 }
 
+/// A hub started by hand writes its bound address in this folder but holds no supervisor lock.
+/// The file can outlive it. Keep the existing connection checks and don't call it a live hub on this evidence.
+fn possible_manual_hub(m: &Machine) -> bool {
+    crate::hubcli::own_hub_addr(&m.hub_dir).is_some_and(|addr| Some(addr) == m.local_addr())
+}
+
 /// Starts `role` detached under its supervisor unless it runs already, then waits for it to answer. The lock is this process's
 /// until the supervisor's id replaces it; the supervisor waits for that before it starts the role.
 pub(crate) fn ensure(
@@ -1294,7 +1300,16 @@ pub(crate) fn ensure(
 ) -> Result<(), ExitCode> {
     let lock = role.lock(home);
     let log = role.log(home);
-    if holder(home, role).is_none() && !role_answers(home, m, role) {
+    let unheld = holder(home, role).is_none();
+    let answers = unheld && role_answers(home, m, role);
+    if answers && role == Role::Hub && !possible_manual_hub(m) && holder(home, role).is_none() {
+        say.err(
+            key!("frontdoor-address-busy"),
+            &[("addr", m.hub_listen.clone().into())],
+        );
+        return Err(ExitCode::from(1));
+    }
+    if unheld && !answers {
         let mine = claim(&lock).map_err(|e| lock_failed(say, &lock, &e))?;
         if let Claim::Mine = mine {
             say.out(
@@ -1900,6 +1915,14 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                     );
                 }
             },
+            (None, true) if role == Role::Hub => say.out(
+                if possible_manual_hub(&m) {
+                    key!("status-hub-unverified")
+                } else {
+                    key!("status-hub-busy")
+                },
+                &[("addr", m.hub_listen.clone().into())],
+            ),
             (None, true) => say.out(key!("status-running-other"), &[("role", label)]),
             (None, false) => say.out(key!("status-stopped"), &[("role", label)]),
         }
