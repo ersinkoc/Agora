@@ -79,7 +79,8 @@ describe('how long a request waited and has left', () => {
     const state = { approvals: [ask({ requestedAtMs: NOW - 4 * 60_000, expiresAtMs: NOW + 2 * 60_000 })], attention: [], fleet: [], boards: [], messages: [] };
     act(() => root.render(<Second state={state as never} nav={{ place: 'home', go: () => {} } as never} actions={{} as never} sources={{} as never} host={{} as never} />));
     expect(line()?.textContent).toBe('4 min · 2 min left');
-    expect(line()?.className).toBe('shell-meta');
+    expect(line()?.classList.contains('shell-meta')).toBe(true);
+    expect(line()?.classList.contains('shrink-0')).toBe(true);
   });
 
   it('draws nothing when neither time is known, and fits a row\'s end as a span', () => {

@@ -84,11 +84,16 @@ export function HomeSecond(p: PlaceProps) {
           // The asking agent's avatar (the bell when the window does not know it); the second line names the machine first, so a narrow
           // list cuts the request's words, not where it runs (t-5394).
           const x = it.approval;
+          const detail = `${x.machineName ? `${visible(x.machineName)} · ` : ''}${t(`office-asks-${askKind(x)}`)}`;
           const a = it.agent;
           return <ListRow key={it.key} current={nav.item === homeNeedsItem(it.key)} onClick={() => choose(homeNeedsItem(it.key))} menu={a ? menuFor(a) : undefined}
             leading={a ? <AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" /> : <Icon name="bell" className="size-4 text-needs-you" />}
-            label={visible(x.agentName || x.machineName || x.action)} sub={`${x.machineName ? `${visible(x.machineName)} · ` : ''}${t(`office-asks-${askKind(x)}`)}`}
-            meta={<><AskTimes approval={x} className="shell-meta" /><span aria-hidden className="shell-dot shell-dot--needs" /></>} />;
+            label={visible(x.agentName || x.machineName || x.action)}
+            sub={<span className="flex min-w-0 items-baseline gap-1">
+              <span className="min-w-0 truncate" title={detail}>{detail}</span>
+              <AskTimes approval={x} className="shell-meta shrink-0" />
+            </span>}
+            meta={<span aria-hidden className="shell-dot shell-dot--needs" />} />;
         }
         if (it.kind === 'pair') {
           return <ListRow key={it.key} current={nav.item === homeNeedsItem(it.key)} onClick={() => choose(homeNeedsItem(it.key))}

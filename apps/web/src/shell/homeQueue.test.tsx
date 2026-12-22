@@ -70,6 +70,15 @@ describe("Home's queue", () => {
     expect(list().querySelector('.kit-count--needs')?.textContent).toBe('1');
   });
 
+  it('keeps the request time beside the machine on the second line, leaving the agent name its own line', () => {
+    const machineName = 'Production quality assurance workstation';
+    draw({ approvals: [{ ...ask('r1', 'amber', Date.now() + 120_000), machineName }] });
+    const row = rowNamed('claude · amber');
+    const sub = row?.querySelector('.kit-row__sub');
+    expect(sub?.querySelector('[title]')?.getAttribute('title')).toContain(machineName);
+    expect(sub?.querySelector('[data-ask-left]')?.textContent).toContain('left');
+  });
+
   it('leaves out a group with nothing in it, and has no projects or machines of its own', () => {
     draw({ item: HOME_OVERVIEW, approvals: [], boards: [], messages: [] });
     // Only amber, which waits in its terminal, and the Overview: no Review and no Unread group.
