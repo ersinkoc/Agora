@@ -87,16 +87,19 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A window opened after a browser started learns of it only on the node's next renewal** (ADR-0196 D2, t-11594). The hub keeps no
   view of browsers, so the node says each running browser again every 5 minutes, a stored event each time. A field on the agent's
   snapshot (hub view) would show it at once and drop the renewals; it is a schema change and needs the maintainer's OK.
-- **WrongStack's desktop session hosts outlive their agents** (t-11462's second finding, agent-62 from blackview's lines, 2026-12-19).
-  On blackview six `wrongstack-desktop-native --session-host` processes ran, one per past session, after their agents were stopped or
-  forgotten. agent-289 (WrongStack) left the mesh on `agora agent stop` at 13:41 and joined again 21 s later with no Agora wake or
-  resume in `mesh-notices.log` or `node.log`, so its own session host (or a person) most likely brought it back. A note for
-  WrongStack's team: end the session host with its session. Agora's side is checked (t-11866): a stopped agent's endpoint is gone (no
-  socket file, no broker entry, a connection to the old path refused) and only the node's own start or resume opens one; while an
-  agent runs, ADR-0158 serves only its own processes there; a connection held across the stop is ended with the endpoint. A join after
-  a stop therefore needs the node to open an endpoint again (a start or resume, whatever asked for it), never a connection to the old
-  one. One such resume is by design: a dormant agent (`go_dormant`, ADR-0167 Amendment B) is resumed for mail when `mesh.wake_resume`
-  is on, so that is the first thing to rule out when a stopped agent comes back (here no wake or resume was logged).
+- **WrongStack Desktop leaves a services host behind at each of its updates** (t-11462's second finding, 2026-12-19; cause named by
+  WrongStack's agent on 2026-12-22, from its source). On blackview seven `wrongstack-desktop-native --session-host` processes ran on
+  2026-12-22, one per Desktop build, each on a program file an update had replaced. Agora did not start them, and they do not belong to
+  its agents, as this row said before. WrongStack ends such a host after 60 s without a window, terminal or engine from its commit
+  85fb0640ea on (after 1.8.20; proven on Windows, not run on Linux or macOS); hosts of older builds stay until a person ends them or
+  the machine restarts. Left here: look once more after the first WrongStack release with it.
+- **A WrongStack agent joined the mesh again 21 s after `agora agent stop`** (agent-289, 2026-12-19 13:41, from blackview's lines; no
+  Agora wake or resume in `mesh-notices.log` or `node.log`). What brought it back is not known. Agora's side is checked (t-11866): a
+  stopped agent's endpoint is gone (no socket file, no broker entry, a connection to the old path refused) and only the node's own start
+  or resume opens one; while an agent runs, ADR-0158 serves only its own processes there; a connection held across the stop is ended with
+  the endpoint. A join after a stop therefore needs a start or resume, whatever asked for it. One such resume is by design: a dormant
+  agent (`go_dormant`, ADR-0167 Amendment B) is resumed for mail when `mesh.wake_resume` is on, so rule that out first when a stopped
+  agent comes back.
 - **The real-turn check of an image path is owed for Claude Code, Codex and WrongStack** (ADR-0199, t-11671, 2026-12-20; WrongStack
   t-12335, 2026-12-21): their manifests say `[paste] image = "path"` from the tools' documented behaviour (and `codex --image` at
   launch), and for WrongStack 1.8.18 from a reading of its source (white/agent-167), but nobody has pasted an image into a running
