@@ -178,6 +178,9 @@ jobs.uncapped = on
 - Böyle bir sınır sunmayan macOS'ta Agora işi izler: belleğini saniyede iki kez okur ve sınıfının sınırını (`jobs.memory.build` ve
   ötekiler ya da Agora'nın kendi sayıları) aşan işi, başlattığı her şeyle birlikte bitirir. Hızlı büyüyen bir iş sınırı bir an için
   aşabilir; işten kendini ayırmış bir süreç ise ne sayılır ne bitirilir.
+- Windows’ta işler ve alt süreçleri normalin altında işlemci önceliğiyle çalışır. Bu süreçler için ayrıca çok düşük disk önceliği istenir.
+  İşi iptal ettiğinizde veya süre dolduğunda gruptaki tüm süreçler, ayrı başlatılan alt süreçler de dahil, sonlanır.
+  Windows sınırı aşan bellek isteklerini reddeder. Bu durumu ele alan bir program çalışmaya devam edebilir.
 - Bir işin tüm günlüğü `<data>/jobs/<ajan>/` altında bir gün (hepsi için 1 GiB) tutulur, yolu `job_status`'ta verilir. Ajanın
   çalışma kopyasına hiçbir şey yazılmaz.
 - Bir iş ajanının ortamını alır, fazlasını asla: terminal ajanı başlatılırken neyi aldıysa onu, yapılandırılmış ajan ise adaptörüyle

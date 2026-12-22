@@ -429,6 +429,15 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   of every process ever in it, the commit now (measured to fall when the tree frees memory) and the peak, which counts a commit the cap
   refused (1.13 GB read against a 512 MiB cap), so the peak is no bound of the cap there. Tests on WHITE, each seen failing with its piece
   removed: the platform's winjob tests (red: class, cap and lowering off) and the runner's three Windows tests (red: the cap left out).
+- **Section 5 on Windows, end to end** (t-12947, WHITE). In `job_node_end_windows.rs` a fake agent submits a job
+  through its own socket. The job starts one helper with `start /b` and another detached. Both helpers and their parent ended
+  on cancellation, timeout, a stop request and a forced node exit. They also ended when Windows refused a 256 MiB allocation
+  under a 128 MiB cap and the program exited with an error. Each time the held agent and an unrelated process survived.
+  The same agent submitted a new job after the node restarted. The test starts the holder explicitly because an enclosing
+  Windows job can forbid it from breaking away. In a separate measurement using the platform priority probe, the three
+  processes in each of the five cases had CPU class 16384 (below normal), memory priority 1 and I/O priority 0 (very low).
+  The full test-class cap case needs over 6 GiB available for admission and runs explicitly. The automatic cap case
+  uses the same process tree through the runner below admission. The other cases use the bench class on separate nodes.
 - **Section 5 step 3 on macOS: the watched limit** (t-12690). Until now a macOS job (only with `jobs.uncapped = on`) ran with no bound:
   `tree_memory_bytes` had no caller. The job's own thread now reads its tree's memory every 500 ms (one process table, 2 to 4.5 ms as
   measured above) and over its class's limit ends the tree with the same end as at a cap, `memory_cap`. The limits are the numbers a cap

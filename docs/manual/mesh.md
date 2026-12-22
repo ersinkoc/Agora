@@ -168,6 +168,9 @@ jobs.uncapped = on
 - On macOS, which offers no such cap, Agora watches instead: it reads a job's memory twice a second and ends the job, with all it
   started, over its class's limit (`jobs.memory.build` and the others, or Agora's own numbers). A job that grows fast can pass the limit
   for a moment, and a process that detached itself from the job is neither counted nor ended.
+- On Windows, jobs and their child processes run below normal CPU priority. The runner also requests very low disk priority.
+  Cancelling a job or reaching its time limit ends the whole group, including detached children. Windows refuses memory
+  requests above the cap. A program that handles the refusal can keep running.
 - A job's whole log stays in `<data>/jobs/<agent>/` for a day (1 GiB for all), its path given by `job_status`. Nothing is written into
   the agent's checkout.
 - A job gets its agent's environment, never more: a terminal agent's as its launch made it, a structured agent's from the same clean
