@@ -4,6 +4,9 @@
 //! Stop asks the node's stop event through terminate_process. Kill uses Child::kill directly.
 //! Windows reports exit code 1 for both, so the exit status alone cannot distinguish the two.
 //! The node gets a private home and a fresh checkout. Only stand-ins run as jobs.
+//! Each case has its own node. Bench jobs run alone and need no spare-memory reading.
+//! Only the full memory test needs the node's test-class reserve. Run it with
+//! `cargo test -p agora --test job_node_end_windows memory_limit_ends -- --ignored`.
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -68,7 +71,7 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    fn new(tag: &str) -> Self {
+    fn scratch(tag: &str) -> Self {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -76,6 +79,17 @@ impl Rig {
         let dir =
             std::env::temp_dir().join(format!("agora-jw-{}-{tag}-{nonce}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
+        Self {
+            dir,
+            node: None,
+            holder: None,
+            left: Vec::new(),
+        }
+    }
+
+    fn new(tag: &str) -> Self {
+        let mut rig = Self::scratch(tag);
+        let dir = &rig.dir;
         let policy = format!("jobs = on\njobs.memory.test = {CAP_MIB}M\n");
         let (home, repo) = (dir.join("home"), dir.join("demo"));
         std::fs::create_dir_all(home.join("manifests")).unwrap();
@@ -116,12 +130,6 @@ impl Rig {
         let me = std::process::id();
         let start = agora_platform::process_start_time(me).unwrap();
         std::fs::write(home.join("run/node.lock"), format!("{me} {start} test\n")).unwrap();
-        let mut rig = Self {
-            dir,
-            node: None,
-            holder: None,
-            left: Vec::new(),
-        };
         let holder = Command::new(AGORA)
             .args(["hold", "--home"])
             .arg(&home)
@@ -137,6 +145,17 @@ impl Rig {
         });
         rig.start_node();
         rig
+    }
+
+    fn wait_for_tree(&mut self) -> Vec<ProcessIdentity> {
+        let mut started = Vec::new();
+        for name in ["job", "plain", "detached"] {
+            let child = wait(name, || named(&self.dir.join(name)));
+            self.left.push(child.clone());
+            started.push(child);
+        }
+        assert!(started.iter().all(agora_platform::process_still_running));
+        started
     }
 
     fn start_node(&mut self) {
@@ -327,22 +346,21 @@ fn exercise(end: End) {
     let unrelated = wait("stranger", || named(&other.join("plain")));
     rig.left.push(unrelated.clone());
     let timeout = if matches!(end, End::Timeout) { 15 } else { 90 };
+    let class = if matches!(end, End::Memory) {
+        "test"
+    } else {
+        "bench"
+    };
     let submitted = rig.tool(
         &agent,
         "job_submit",
         json!({
-            "argv":[exe,"--ignored","--exact","job"],"class":"test","note":"Windows job",
+            "argv":[exe,"--ignored","--exact","job"],"class":class,"note":"Windows job",
             "env":{"JOB_TEST_DIR":rig.dir},"timeout_s":timeout
         }),
     );
     let id = submitted["job_id"].as_str().unwrap();
-    let mut started = Vec::new();
-    for name in ["job", "plain", "detached"] {
-        let child = wait(name, || named(&rig.dir.join(name)));
-        rig.left.push(child.clone());
-        started.push(child);
-    }
-    assert!(started.iter().all(agora_platform::process_still_running));
+    let started = rig.wait_for_tree();
     let args = json!({"job_id":id});
     assert_eq!(
         rig.tool(&agent, "job_status", args.clone())["jobs"][0]["state"],
@@ -386,10 +404,7 @@ fn exercise(end: End) {
             assert!(rig.node.as_mut().unwrap().try_wait().unwrap().is_none());
         }
     }
-    let deadline = Instant::now() + GONE_WITHIN;
-    while started.iter().any(agora_platform::process_still_running) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    assert_tree_gone(started, end);
     let continued = agora_platform::process_still_running(&kept)
         && agora_platform::process_still_running(&unrelated);
     let _ = stranger.kill();
@@ -398,6 +413,13 @@ fn exercise(end: End) {
         continued,
         "the agent and unrelated process must survive {end:?}"
     );
+}
+
+fn assert_tree_gone(started: Vec<ProcessIdentity>, end: End) {
+    let deadline = Instant::now() + GONE_WITHIN;
+    while started.iter().any(agora_platform::process_still_running) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     for process in started {
         assert!(
             !agora_platform::process_still_running(&process),
@@ -415,6 +437,7 @@ fn timeout_ends_the_job_tree() {
     exercise(End::Timeout)
 }
 #[test]
+#[ignore = "needs 6 GiB available memory: the node admits capped test jobs only above that reserve"]
 fn memory_limit_ends_the_failed_jobs_tree() {
     exercise(End::Memory)
 }
@@ -436,7 +459,7 @@ fn the_same_held_agent_can_submit_a_job_after_a_node_restart() {
             &agent,
             "job_submit",
             json!({
-                "argv":["cmd.exe","/d","/c","exit","0"],"class":"test","timeout_s":30
+                "argv":["cmd.exe","/d","/c","exit","0"],"class":"bench","timeout_s":30
             }),
         );
         let id = submitted["job_id"].as_str().unwrap();
@@ -453,4 +476,57 @@ fn the_same_held_agent_can_submit_a_job_after_a_node_restart() {
     assert!(agora_platform::process_still_running(&kept));
     rig.start_node();
     assert_ne!(first, run(&rig));
+}
+
+/// Exercise the same three processes under the real Windows job cap even on hosts where the
+/// node would queue a test job indefinitely. Only admission is outside this test.
+#[test]
+fn the_runner_enforces_the_cap_on_the_whole_tree() {
+    use agora_node::jobs::{
+        run::{run, Job, Place},
+        Class, Ended,
+    };
+    use std::sync::atomic::AtomicBool;
+
+    let mut rig = Rig::scratch("runner");
+    let dir = rig.dir.clone();
+    let cap = (CAP_MIB as u64) << 20;
+    let job = Job {
+        argv: vec![
+            std::env::current_exe().unwrap().display().to_string(),
+            "--ignored".into(),
+            "--exact".into(),
+            "job".into(),
+        ],
+        dir: String::new(),
+        class: Class::Test,
+        timeout: Duration::from_secs(60),
+        env: vec![
+            ("JOB_TEST_DIR".into(), dir.display().to_string()),
+            ("SystemRoot".into(), std::env::var("SystemRoot").unwrap()),
+        ],
+    };
+    let log = std::fs::File::create(dir.join("job.log")).unwrap();
+    let (out, started) = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            let place = Place {
+                checkout: &dir,
+                sandbox: None,
+                target_dir: None,
+                memory_cap: Some(cap),
+                memory_watch: None,
+                scope_name: "windows-job-test".into(),
+                on_first: None,
+                on_alive: None,
+            };
+            run(&job, &place, log, &str::to_owned, &AtomicBool::new(false))
+        });
+        let started = rig.wait_for_tree();
+        std::fs::write(dir.join("allocate"), "go").unwrap();
+        (worker.join().unwrap(), started)
+    });
+    assert_eq!(out.memory_cap_bytes, Some(cap), "{out:?}");
+    assert_eq!(out.ended, Ended::MemoryCap, "{out:?}");
+    assert!(dir.join("denied").exists());
+    assert_tree_gone(started, End::Memory);
 }
