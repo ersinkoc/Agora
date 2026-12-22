@@ -15,7 +15,7 @@ To repeat the narrow cases, use the browser harness with a long machine name, st
 | Task filter | The examples ran out of the field with both sidebars open. | A short hint fits a narrow field. The full hint stays in the title and accessible description. Wide fields keep the examples. | `8d0ee7969` |
 | Agents, empty project | The list gave no next step. | An empty list explains its state and offers Start an agent where available. | `cc4556a23` |
 | Home, Needs you | A long timer could leave just two letters of the name. | The name has its own line. The machine and request share the next line with both times. The title keeps the full machine and request. | `83194b17c` |
-| Agent pane | System prompt was a 16 px link. Compact buttons were 22 px wide. | A transparent touch area extends each control to 44 px high. Adjacent buttons share the 2 px gap evenly for a width of 24 px at 768. | Tested locally, held for the next release |
+| Agent pane | System prompt was a 16 px link. Compact buttons were 22 px wide. | A transparent touch area extends each control to 44 px high. Adjacent buttons share the 2 px gap evenly for a width of 24 px at 768. | `e237a551b` |
 
 ## Other findings
 
