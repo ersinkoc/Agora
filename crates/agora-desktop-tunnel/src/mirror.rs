@@ -484,7 +484,14 @@ mod tests {
                 tokio::spawn(async move {
                     let Ok(mut s) = a.accept(s).await else { return };
                     let mut buf = vec![0u8; 8192];
-                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let mut n = s.read(&mut buf).await.unwrap_or(0);
+                    // The rest of what the webview sent can come in a write of its own, a moment later.
+                    let rest = Duration::from_millis(100);
+                    while let Ok(Ok(more @ 1..)) =
+                        tokio::time::timeout(rest, s.read(&mut buf[n..])).await
+                    {
+                        n += more;
+                    }
                     let got = String::from_utf8_lossy(&buf[..n]).to_string();
                     let answer = if got.starts_with(&format!("GET {ENTER_PATH}?t=")) {
                         if got.contains(&"a".repeat(64)) {
