@@ -7,6 +7,7 @@ import { ATTENTION_DWELL_MS } from '../net/attention';
 import type { PasteConfirm as PasteRequest } from './paste';
 import type { TerminalRenderer } from './renderer';
 import type { TerminalSession, TerminalSource } from './source';
+import { TypingHold } from './typingHold';
 import { TerminalView } from './TerminalView';
 
 type QuestionProps = { lines: number; onPaste: () => void; onCancel: () => void; onClose?: () => void };
@@ -193,6 +194,31 @@ describe('terminal paste source and renderer lifetimes', () => {
     expect(nextAnswer.mock.calls).toEqual([[true]]);
     expect(first.text()).toEqual(['second\n']);
   });
+});
+
+it('touch Esc drops held typing without joining it, and leaves an answer in progress alone', () => {
+  setTouch(true);
+  const sent: number[] = [];
+  const hold = new TypingHold((bytes, answer) => { sent.push(bytes[0]!); answer(bytes[0] === 97); });
+  show({ connect: () => ({
+    sendInput: (bytes) => hold.type(bytes), resize() {}, close() {},
+    typing: {
+      node: 'desk', ask: { scope: 'agent:a', commands: ['terminal.input'], kind: 'typing' },
+      state: () => hold.state(), subscribe: (f) => hold.subscribe(f), drop: () => hold.drop(),
+      answer: (on) => hold.answer(on), release: () => hold.release(), retry: () => hold.retry(),
+    },
+  }) });
+  const esc = [...host.querySelectorAll<HTMLButtonElement>('.key-bar button')].find((b) => b.textContent === 'Esc')!;
+  act(() => esc.click());
+  expect(sent).toEqual([27]);
+  act(() => hold.type(Uint8Array.of(97)));
+  expect(hold.state().held).toBe(1);
+  act(() => esc.click());
+  expect(hold.state().held).toBe(0);
+  act(() => { hold.type(Uint8Array.of(97)); hold.answer(true); });
+  act(() => esc.click());
+  expect(hold.state()).toMatchObject({ held: 1, answering: true });
+  expect(sent).toEqual([27, 97, 97]);
 });
 
 describe('KeyBar asynchronous clipboard reads', () => {

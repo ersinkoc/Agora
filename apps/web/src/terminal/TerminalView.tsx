@@ -383,7 +383,10 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
   const press = (k: BarKey) => {
     const bytes = keyBytes(k, { ctrl: ctrlRef.current, appCursor: renderer.current?.applicationCursor() });
     setCtrlBoth(false);
-    session.current?.sendInput(inputBytes(bytes));
+    // Touch Esc means Not now just as a physical Esc in the terminal does. The hold ignores a drop during Allow.
+    const live = session.current;
+    if (k === 'esc' && live?.typing?.state().holding) { live.typing.drop(); return; }
+    live?.sendInput(inputBytes(bytes));
   };
   // Paste reads the clipboard only when the user presses it (the browser may ask first); where it cannot, the button is not shown and
   // the touch keyboard's own paste still works in the terminal.

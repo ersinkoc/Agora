@@ -100,7 +100,7 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
     setBusy(false);
     setFailed(undefined);
     return () => { genRef.current += 1; busyRef.current = false; };
-  }, [flow.key, taskId, canStop]);
+  }, [flow.key, flow.sha, taskId, canStop]);
   if (!canStop || !source.stop) return null;
   const stop = source.stop;
   const confirm = () => {
