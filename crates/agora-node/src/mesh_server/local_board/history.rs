@@ -127,13 +127,58 @@ fn file_of(store: &Path) -> std::path::PathBuf {
     store.with_file_name(FILE)
 }
 
-/// The lines in the file beside `store` for the cards in `rows`. No file, or one that is not ours, is no history.
-pub(super) fn read(board: &Path, rows: &BTreeMap<String, Row>) -> History {
-    agora_platform::read_small_regular_file_no_follow(&file_of(board), MAX_FILE_BYTES)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
-        .map(|file| restore(file.history, |task| rows.contains_key(task)))
-        .unwrap_or_default()
+/// The lines in the file beside `store` for the cards in `rows`. No file, or one that is not ours, is no history; `None` while the file
+/// cannot be read.
+pub(super) fn read(board: &Path, rows: &BTreeMap<String, Row>) -> Option<History> {
+    let bytes = crate::if_there::none_if_missing(
+        agora_platform::read_small_regular_file_no_follow(&file_of(board), MAX_FILE_BYTES),
+    );
+    match bytes {
+        Ok(bytes) => Some(
+            bytes
+                .and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
+                .map(|file| restore(file.history, |task| rows.contains_key(task)))
+                .unwrap_or_default(),
+        ),
+        // Larger than ours can be, or not a plain file: not ours.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput
+            ) =>
+        {
+            Some(History::new())
+        }
+        Err(e) => {
+            crate::log_line!("local board: history not read: {e}");
+            None
+        }
+    }
+}
+
+/// [`keep`], unless the file could not be read yet (`unread`): then it is read again first, its lines before those added since, and left
+/// as it is while that fails.
+pub(super) fn keep_read(
+    board: &Path,
+    history: &mut History,
+    unread: &mut bool,
+    rows: &BTreeMap<String, Row>,
+) {
+    if *unread {
+        let Some(before) = read(board, rows) else {
+            return;
+        };
+        for (task, mut lines) in before {
+            let since = history.entry(task).or_default();
+            lines.append(since);
+            if lines.len() > MAX_LINES {
+                lines.drain(..lines.len() - MAX_LINES);
+            }
+            *since = lines;
+        }
+        *unread = false;
+    }
+    keep(board, history, rows);
 }
 
 /// After the store's commit: the lines of a card that is gone go, and the file beside `store` is written to say what is left (removed
@@ -281,6 +326,38 @@ mod tests {
         assert_eq!(b.history_of("t-1").len(), 1);
         b.undo_history(before);
         assert!(b.history_of("t-1").is_empty());
+    }
+
+    /// Takes every right off `path`, or gives the owner's back.
+    #[cfg(unix)]
+    fn seal(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// F517898: a history that cannot be read now is not removed or written over.
+    #[cfg(unix)]
+    #[test]
+    fn a_history_that_cannot_be_read_is_kept() {
+        let d = std::env::temp_dir().join(format!("agora-history-sealed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (store, file) = (d.join("local-task-boards.json"), d.join(FILE));
+        let kept = br#"{"history":[{"task":"t-1","lines":[]}]}"#;
+        std::fs::write(&file, kept).unwrap();
+        seal(&file, 0o000);
+        let rows = BTreeMap::new();
+        let read_now = read(&store, &rows);
+        let mut unread = read_now.is_none();
+        let mut history = read_now.unwrap_or_default();
+        keep_read(&store, &mut history, &mut unread, &rows);
+        assert!(file.exists() && unread, "removed");
+        seal(&file, 0o600);
+        assert_eq!(std::fs::read(&file).unwrap(), kept);
+        // Read again at the next write: with no such card left, its lines go as always.
+        keep_read(&store, &mut history, &mut unread, &rows);
+        assert!(!file.exists() && !unread);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// A store's lines are read back only for a card that opened, once, within the bounds; the rest of a card's lines go with a bad one.

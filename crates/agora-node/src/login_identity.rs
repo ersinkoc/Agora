@@ -124,7 +124,11 @@ impl LoginIdentities {
             .map(|(kind, spec)| (kind, self.read_value(spec)))
             .collect();
         let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-        self.load(&mut state);
+        if !self.load(&mut state) {
+            // What was seen before is not known now: judged from nothing, a changed login would count from the start.
+            state.current.clear();
+            return;
+        }
         let mut changed = false;
         for (kind, value) in values {
             let hash = value.and_then(|v| self.hash(&mut state, kind, &v));
@@ -198,7 +202,8 @@ impl LoginIdentities {
     /// The key beside the state: read, or made once (a lost key makes every identity a changed one: `mixed` until the owner signs again).
     fn key_file(&self) -> Option<Vec<u8>> {
         let path = self.inner.dir.join(KEY_FILE);
-        if let Ok(bytes) = std::fs::read(&path) {
+        // One that cannot be read now is not a lost one: no other is made over it.
+        if let Some(bytes) = crate::if_there::bytes(&path).ok()? {
             if bytes.len() == KEY_LEN {
                 return Some(bytes);
             }
@@ -209,14 +214,17 @@ impl LoginIdentities {
         Some(key)
     }
 
-    /// Reads what an earlier run kept, once.
-    fn load(&self, state: &mut State) {
+    /// Reads what an earlier run kept, once. `false` while it cannot be read.
+    fn load(&self, state: &mut State) -> bool {
         if state.loaded {
-            return;
+            return true;
         }
+        let Ok(text) = crate::if_there::text(&self.inner.dir.join(STATE_FILE)) else {
+            return false;
+        };
         state.loaded = true;
-        let Ok(text) = std::fs::read_to_string(self.inner.dir.join(STATE_FILE)) else {
-            return;
+        let Some(text) = text else {
+            return true;
         };
         for line in text.lines().take(MAX_KINDS) {
             let mut words = line.split(' ');
@@ -230,6 +238,7 @@ impl LoginIdentities {
                 }
             }
         }
+        true
     }
 
     fn save(&self, state: &State) {

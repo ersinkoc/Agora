@@ -106,6 +106,15 @@ pub fn read(dir: &Path) -> Option<HubRecord> {
     HubRecord::decode(bytes.as_slice()).ok()
 }
 
+/// [`read`] for a decision about another record: an error while the kept one cannot be read (rights, too many open files), when what this
+/// node follows is not known. A file that is no record is none, as in [`read`], so the owner's next record repairs it.
+fn read_kept(dir: &Path) -> std::io::Result<Option<HubRecord>> {
+    let bytes = crate::if_there::none_if_missing(
+        agora_platform::read_small_regular_file_no_follow(&dir.join(FILE), MAX_FILE),
+    )?;
+    Ok(bytes.and_then(|b| HubRecord::decode(b.as_slice()).ok()))
+}
+
 /// ADR-0086 step 3: a record file handed to this machine (`agora node follow FILE`): `None` when it is not one (too large, a link,
 /// not a record).
 pub fn read_file(path: &Path) -> Option<HubRecord> {
@@ -279,7 +288,11 @@ pub fn offer(
     now_ms: u64,
 ) -> Result<Taken, Error> {
     let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
-    let kept = read(&place.dir);
+    // An older record must not take the place of a kept one that cannot be read now: the hub offers its record again.
+    let kept = read_kept(&place.dir).map_err(|e| {
+        crate::log_line!("hub record: the kept one cannot be read ({e}); nothing taken");
+        Error::new(ErrorCode::Internal).with("incident_id", "hub-record-read")
+    })?;
     let taken = check(r, kept.as_ref(), &place.ca_pem, devices, now_ms);
     // Every refusal goes to the node's device-trust log; a conflicting record or one of another Agora also to `agora status`.
     if let Err(e) = &taken {
@@ -751,6 +764,43 @@ pub(crate) mod tests {
             last_untrusted(&d).map(|n| n.0),
             Some("device.trust_file_unreadable".to_string())
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Takes every right off `path`, or gives the owner's back.
+    #[cfg(unix)]
+    fn seal(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// F517890: while the kept record cannot be read, an older one the owner signed is not taken in its place.
+    #[cfg(unix)]
+    #[test]
+    fn an_older_record_is_not_taken_while_the_kept_one_cannot_be_read() {
+        let d = dir("kept-unreadable");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let mine = key();
+        crate::device_trust::confirm(&file, "web-mine", mine.public_key().as_ref(), true).unwrap();
+        let devices = crate::device_trust::DeviceTrust::new("laptop", &file);
+        let pinned = ca();
+        let place = Place {
+            dir: d.clone(),
+            ca_pem: pinned.0.clone(),
+            pin: None,
+        };
+        let now = crate::grants::now_ms();
+        let first = sign(&mine, record(&pinned, 1, 1, ""), "web-mine");
+        let next = record(&pinned, 2, 1, &record_hash(&first));
+        let next = sign(&mine, next, "web-mine");
+        offer(&place, &devices, &first, now).unwrap();
+        offer(&place, &devices, &next, now).unwrap();
+        assert_eq!(epoch(&d), 2);
+        seal(&d.join(FILE), 0o000);
+        let got = offer(&place, &devices, &first, now);
+        seal(&d.join(FILE), 0o600);
+        assert_eq!(epoch(&d), 2, "{got:?}");
+        assert!(got.is_err(), "{got:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -439,6 +439,20 @@ fn only_worktrees_the_node_made_in_its_worktree_folder_are_recorded() {
     assert!(by_hand.is_dir() && outside.is_dir());
 }
 
+/// F517893: a folder of claims that cannot be listed could hold a claim on any workspace.
+#[cfg(unix)]
+#[test]
+fn a_registry_that_cannot_be_read_refuses_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("claims-unreadable");
+    let dir = rig.data.join("workspaces");
+    assert!(!rig.ws.removing(&rig.work));
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let removing = rig.ws.removing(&rig.work);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(removing);
+}
+
 #[test]
 fn a_claimed_workspace_refuses_starts_and_is_not_acted_on_twice() {
     let rig = Rig::new("claim");

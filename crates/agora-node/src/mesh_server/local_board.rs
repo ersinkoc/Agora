@@ -103,6 +103,8 @@ pub(super) struct LocalBoards {
     flow_runs: BTreeMap<String, agora_protocol::v1::TaskFlowRun>,
     /// t-6661: the steps a flow took on each card, by task id ([`history`]), as last written.
     history: history::History,
+    /// The history file could not be read yet: it is not written over ([`history::keep_read`]).
+    history_unread: bool,
     /// ADR-0155: [`TEAM_WRITER`] as this board was opened with it.
     team_writer: bool,
     /// ADR-0155 (t-2125 slice 2b-3a): each team change written since the hub was last told, as the delta it states (in order, one
@@ -709,6 +711,7 @@ impl LocalBoards {
             flows: BTreeMap::new(),
             flow_runs: BTreeMap::new(),
             history: history::History::new(),
+            history_unread: false,
             team_writer: TEAM_WRITER,
             team_events: Vec::new(),
             team_restate: false,
@@ -863,7 +866,9 @@ impl LocalBoards {
                 }
                 boards.committed_rows = kept.into_iter().map(|row| (row.id.clone(), row)).collect();
                 // A flow's steps in a card's history are in a file beside the store (t-6661), read only for a card that opened.
-                boards.history = history::read(&boards.path, &boards.committed_rows);
+                let read = history::read(&boards.path, &boards.committed_rows);
+                boards.history_unread = read.is_none();
+                boards.history = read.unwrap_or_default();
                 boards.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
                 boards.revision = stored.revision;
                 boards.projects.extend(stored.projects);
@@ -1889,7 +1894,12 @@ impl LocalBoards {
             .map(|row| (row.id.clone(), row))
             .collect();
         // The lines of a card that is gone (retention removed it) go with it; the file beside the store follows, best effort.
-        history::keep(&self.path, &mut self.history, &self.committed_rows);
+        history::keep_read(
+            &self.path,
+            &mut self.history,
+            &mut self.history_unread,
+            &self.committed_rows,
+        );
         Ok(())
     }
 }

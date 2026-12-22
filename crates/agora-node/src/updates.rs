@@ -568,21 +568,32 @@ impl Apply for Swap {
     }
 }
 
-/// Whether `version` with binary `sha256` failed here before (`<data>/update-failed`).
+/// Whether `version` with binary `sha256` failed here before (`<data>/update-failed`), or may have: a list that cannot be read says
+/// nothing, and a release that failed is never applied again.
 pub fn failed_before(data_dir: &Path, version: &str, sha256: &str) -> bool {
-    std::fs::read_to_string(data_dir.join(FAILED_FILE))
-        .unwrap_or_default()
+    match crate::if_there::text(&data_dir.join(FAILED_FILE)) {
+        Ok(list) => list.is_some_and(|l| lists(&l, version, sha256)),
+        Err(e) => {
+            crate::log_line!("update: the list of failed releases cannot be read ({e})");
+            true
+        }
+    }
+}
+
+fn lists(failed: &str, version: &str, sha256: &str) -> bool {
+    failed
         .lines()
         .any(|l| l.split_whitespace().eq([version, sha256]))
 }
 
 /// Records that `version` with binary `sha256` failed here: it is never applied again, by a decision or by policy.
 pub fn record_failed(data_dir: &Path, version: &str, sha256: &str) -> std::io::Result<()> {
-    if failed_before(data_dir, version, sha256) {
+    let path = data_dir.join(FAILED_FILE);
+    // Written whole, so read whole first: the releases already on it stay.
+    let mut text = crate::if_there::text(&path)?.unwrap_or_default();
+    if lists(&text, version, sha256) {
         return Ok(());
     }
-    let path = data_dir.join(FAILED_FILE);
-    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
     text.push_str(&format!("{version} {sha256}\n"));
     agora_platform::write_private(&path, text.as_bytes())
 }
@@ -630,7 +641,8 @@ pub fn previous_outcome(data_dir: &Path, current: &str) -> Option<(String, &'sta
     }
     let stage = if version == current {
         "done"
-    } else if failed_before(data_dir, version, sha256) {
+    } else if matches!(crate::if_there::text(&data_dir.join(FAILED_FILE)), Ok(Some(l)) if lists(&l, version, sha256))
+    {
         "put_back"
     } else {
         return None;
@@ -2482,6 +2494,36 @@ mod tests {
                 .count(),
             1
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Takes every right off `path`, or gives the owner's back.
+    #[cfg(unix)]
+    fn seal(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// F517896: while the list of failed releases cannot be read, one on it may have failed, and the list is not written over.
+    #[cfg(unix)]
+    #[test]
+    fn a_list_of_failed_releases_that_cannot_be_read_is_not_an_empty_one() {
+        let dir = std::env::temp_dir().join(format!("agora-failed-sealed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (one, two) = ("a".repeat(64), "b".repeat(64));
+        record_failed(&dir, "0.3.51", &one).unwrap();
+        let list = dir.join(FAILED_FILE);
+        seal(&list, 0o000);
+        let failed = failed_before(&dir, "0.3.51", &one);
+        let recorded = record_failed(&dir, "0.3.52", &two);
+        seal(&list, 0o600);
+        assert!(failed);
+        assert!(
+            failed_before(&dir, "0.3.51", &one),
+            "the list was written over"
+        );
+        assert!(recorded.is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -245,3 +245,33 @@ fn a_fifo_in_the_files_place_gives_no_identity_and_does_not_block() {
     see(&ids, 2_000);
     assert_eq!(ids.since("codex"), Some(0));
 }
+
+/// F517895: what an earlier run kept, or its key, that cannot be read now is neither forgotten nor written over: the login is not known
+/// meanwhile, and keeps its time once it can be read.
+#[cfg(unix)]
+#[test]
+fn a_kept_login_that_cannot_be_read_keeps_its_time() {
+    use std::os::unix::fs::PermissionsExt;
+    for name in [STATE_FILE, KEY_FILE] {
+        let d = dirs(&format!("unreadable-{name}"));
+        write(&d, &login("one"));
+        {
+            let ids = LoginIdentities::new(&d.data, Some(d.home.clone()));
+            see(&ids, 1_000);
+            write(&d, &login("two"));
+            see(&ids, 3_000);
+            assert_eq!(ids.since("codex"), Some(3_000));
+        }
+        let mode = |m| {
+            std::fs::set_permissions(d.data.join(name), std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        mode(0o000);
+        let ids = LoginIdentities::new(&d.data, Some(d.home.clone()));
+        see(&ids, 9_000);
+        let meanwhile = ids.since("codex");
+        mode(0o600);
+        assert_eq!(meanwhile, None, "{name}");
+        see(&ids, 10_000);
+        assert_eq!(ids.since("codex"), Some(3_000), "{name}");
+    }
+}

@@ -2030,7 +2030,15 @@ impl CarriedRuns {
     /// Reads the kept file (`<agent> <run hex>…` a line); a line that does not read is skipped.
     fn load(path: PathBuf) -> Self {
         let mut older = HashMap::new();
-        for line in std::fs::read_to_string(&path).unwrap_or_default().lines() {
+        let read = crate::if_there::text(&path);
+        if let Err(e) = &read {
+            crate::log_line!(
+                "mesh: the carried runs cannot be read ({e}); the file is left as it is"
+            );
+        }
+        // Never written over by a node that could not read it.
+        let path = read.is_ok().then_some(path);
+        for line in read.ok().flatten().unwrap_or_default().lines() {
             let mut words = line.split(' ');
             let Some(agent) = words
                 .next()
@@ -2049,7 +2057,7 @@ impl CarriedRuns {
         Self {
             dormant: HashMap::new(),
             older,
-            path: Some(path),
+            path,
         }
     }
 

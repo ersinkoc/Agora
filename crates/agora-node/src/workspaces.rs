@@ -748,7 +748,19 @@ impl Workspaces {
 
     /// Whether `folder` is in a workspace a clean-up has claimed: a start or resume there is refused.
     pub fn removing(&self, folder: &Path) -> bool {
-        let claims = self.files(CLAIM_EXT);
+        let claims = match std::fs::read_dir(&self.dir) {
+            Ok(_) => self.files(CLAIM_EXT),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return false,
+            // A claim that cannot be seen could be any workspace's: refuse.
+            Err(e) => {
+                crate::log_line!(
+                    "workspaces: a start in {} is refused: {} cannot be read ({e})",
+                    folder.display(),
+                    self.dir.display()
+                );
+                return true;
+            }
+        };
         if claims.is_empty() {
             return false;
         }
