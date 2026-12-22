@@ -1,0 +1,1 @@
+- Screen readers announce new requests while you work elsewhere in the window, without moving the keyboard focus (t-13079).

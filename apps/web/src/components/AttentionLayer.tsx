@@ -263,6 +263,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
   const showBanner = !phone && !quiet && mode !== 'off' && !active && !listShown && counted.length > 0;
   return (
     <>
+      {quiet && !phone && mode !== 'off' && <ShellNotice items={items} stale={stale} />}
       {showBanner && (
         <div role="status" aria-live="polite" className="attention-banner fixed bottom-[max(1rem,var(--composer-clear,0px))] end-4 z-30 flex max-w-[min(26rem,calc(100vw-2rem))] items-center gap-3 rounded-l border border-line bg-surface-1 px-3 py-2 shadow-card">
           <span className="min-w-0 flex-1 text-sm font-medium text-needs-you">{t('attention-banner', { count: counted.length })}</span>
@@ -275,6 +276,24 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
         onReview={(it) => { putOff(open.key); if (reviewsHere(it)) setReviewId(it.approval.id); else onReview(it); }} /> : null}
     </>
   );
+}
+
+// The shell suppresses floating cards. Its counts may be out of focus, so announce new work
+// through a mounted region. Insert a child even when one request replaces another at the same count.
+function ShellNotice({ items, stale }: { items: readonly AttentionItem[]; stale: boolean }) {
+  const prior = useRef<readonly AttentionItem[]>([]);
+  const [notice, setNotice] = useState<{ key: string; count: number }>();
+  useEffect(() => {
+    if (stale) return;
+    const seen = new Set(prior.current.map((item) => item.key));
+    const incoming = items.find((item) => item.kind !== 'pair' && !seen.has(item.key));
+    prior.current = items;
+    if (incoming) setNotice({ key: incoming.key, count: items.length });
+    else if (items.length < seen.size) setNotice(undefined);
+  }, [items, stale]);
+  return <div className="sr-only" aria-live="polite" aria-atomic="true" data-attention-notice="">
+    {notice && <span key={notice.key}>{t('attention-banner', { count: notice.count })}</span>}
+  </div>;
 }
 
 // Not inside a desktop app with notifications of its own (net/desktopNotify.ts): the page has no permission for the browser's there.

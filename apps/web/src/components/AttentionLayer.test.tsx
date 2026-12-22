@@ -121,6 +121,30 @@ describe('the card opens for a plain request', () => {
 // t-3703, ADR-0024 Amendment A: under the window shell a request has one home (Home's card, the Needs you place and its count), so the layer
 // draws nothing over the window for it, in either mode, in front or behind a field. A request to join still opens its own card.
 describe('under the shell a request opens no card and no banner', () => {
+  it('announces each arrival once without moving focus or opening the floating card', () => {
+    const typing = typeInto('textarea', 'xterm-helper-textarea');
+    const m = mount([], { quiet: true });
+    const notice = () => document.querySelector('[data-attention-notice][aria-live="polite"]');
+    const mounted = notice();
+    expect(mounted?.textContent).toBe('');
+    m.rerender(list(ask('r1')));
+    expect(banner()).toBeNull();
+    expect(card()).toBeNull();
+    expect(notice()).toBe(mounted);
+    const message = notice()?.firstElementChild;
+    expect(message?.textContent).toBe('1 thing needs you');
+    m.rerender(list(ask('r1', { detail: 'updated' })));
+    expect(notice()?.firstElementChild).toBe(message);
+    m.rerender(list(ask('r2')));
+    expect(notice()?.firstElementChild).not.toBe(message);
+    expect(notice()?.textContent).toBe('1 thing needs you');
+    m.rerender([]);
+    expect(notice()?.textContent).toBe('');
+    m.rerender(list(ask('r2')), { stale: true });
+    expect(notice()?.textContent).toBe('');
+    expect(document.activeElement).toBe(typing);
+  });
+
   it('stays quiet with requests waiting, as a card would open or as a banner', async () => {
     const typing = typeInto('textarea', 'xterm-helper-textarea');
     mount(list(ask('r1'), ask('r2', { action: 'Run tests' })), { quiet: true });
