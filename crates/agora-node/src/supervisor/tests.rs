@@ -6126,12 +6126,15 @@ mod host_launch_tests {
             sup.notice_route(&a).map(|(route, _)| route),
             Some(crate::mesh_notice::Route::Host)
         );
+        let told = |sup: &Supervisor| sup.list().iter().any(|v| v.id == a && v.host_restarted);
+        assert!(!told(&sup));
         // As a node restart leaves a run it takes up from the holder (`adopt_held`): the mode is not known any more.
         let entry = sup.agents.get_mut(&a).unwrap();
         let terminal = entry.terminal.take().unwrap();
         entry.terminal = Some(terminal.with_host_protocol(None).into_taken_up());
         assert_eq!(sup.host_protocol(&a), None);
         assert_eq!(sup.notice_route(&a), None);
+        assert!(told(&sup), "t-12464: its view says why");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -33,6 +33,8 @@ const BOUND: &str = "bound";
 const DECLINED: &str = "declined";
 /// ADR-0167 point 4: `<ID> waiting|wake|unread` for each agent of this node the broker knows, while any run is enrolled.
 const REACH: &str = "reach";
+/// t-12464: the agents no wake reaches since the node started, one id a line ([`read_host_restarted`]).
+const HOST_RESTARTED: &str = "host-restarted";
 const REQUEST_SUFFIX: &str = ".request";
 /// A request older than this when the node reads it is refused (`stale`): it never binds whatever runs much later.
 pub const STALE_MS: u64 = 60_000;
@@ -224,6 +226,19 @@ pub fn read_reach(data: &Path) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// t-12464, for `agora doctor`: the running agents of a host kind this node took up at its start and cannot wake until they are started
+/// again, as the node last wrote them, sorted.
+pub fn read_host_restarted(data: &Path) -> Vec<String> {
+    std::fs::read_to_string(data.join(DIR).join(HOST_RESTARTED))
+        .map(|text| {
+            text.lines()
+                .filter(|id| file_name_ok(id))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The node's standby enrollments, bound to runs.
 #[derive(Debug, Default)]
 pub struct Standby {
@@ -245,6 +260,8 @@ pub struct Standby {
     loaded: std::collections::BTreeSet<AgentId>,
     /// What the reach file says now (empty: there is none).
     reach: BTreeMap<AgentId, &'static str>,
+    /// What the [`HOST_RESTARTED`] file says now (empty: there is none).
+    host_restarted: std::collections::BTreeSet<AgentId>,
 }
 
 impl Standby {
@@ -260,9 +277,10 @@ impl Standby {
         };
         let bound = read(BOUND);
         let declined = read(DECLINED);
-        // The reach file of an earlier run says nothing of this one.
+        // The files of an earlier run say nothing of this one.
         if let Some(d) = &dir {
             let _ = std::fs::remove_file(d.join(REACH));
+            let _ = std::fs::remove_file(d.join(HOST_RESTARTED));
         }
         Self {
             dir,
@@ -306,6 +324,31 @@ impl Standby {
         }
         self.reach = reach;
         changed
+    }
+
+    /// t-12464: the running agents no wake reaches since the node started. Writes their file when they changed (removes it once there are
+    /// none); a write that failed is tried again at the next look.
+    pub fn note_host_restarted(&mut self, agents: std::collections::BTreeSet<AgentId>) {
+        if agents == self.host_restarted {
+            return;
+        }
+        if let Some(dir) = &self.dir {
+            let path = dir.join(HOST_RESTARTED);
+            let written = if agents.is_empty() {
+                std::fs::remove_file(&path).is_ok() || !path.exists()
+            } else {
+                let text: String = agents
+                    .iter()
+                    .map(|id| format!("{}\n", id.as_str()))
+                    .collect();
+                agora_platform::ensure_private_dir(dir).is_ok()
+                    && agora_platform::write_private(&path, text.as_bytes()).is_ok()
+            };
+            if !written {
+                return;
+            }
+        }
+        self.host_restarted = agents;
     }
 
     /// Notes when the node first saw each live run (at every look, also one with nothing else to do: a request is checked against
@@ -621,8 +664,12 @@ mod tests {
             read_reach(&tmp),
             [("agent-1".to_string(), "wake".to_string())]
         );
+        // t-12464: the file of agents no wake reaches is the earlier node's too.
+        std::fs::write(tmp.join(DIR).join(HOST_RESTARTED), "agent-1\nbad id\n").unwrap();
+        assert_eq!(read_host_restarted(&tmp), ["agent-1"]);
         let _ = Standby::open(Some(&tmp));
         assert!(read_reach(&tmp).is_empty());
+        assert!(read_host_restarted(&tmp).is_empty());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

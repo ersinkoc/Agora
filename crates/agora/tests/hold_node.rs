@@ -2164,3 +2164,169 @@ fn a_held_agent_started_just_before_its_node_went_is_taken_up_not_ended() {
     // About one try in four reaches the case (gmktec): never a failure when none did, the unit test of `spawned_as` covers it.
     eprintln!("case not reached: the tick wrote the holder first in every try");
 }
+
+/// t-12464 (ADR-0190 Amendment D, first step), through a real holder, `agora mesh stdio` and the fake host: a host run is woken by a
+/// message and acknowledges it; its node restarts and takes it up, and no message wakes it any more. A sender and `agora doctor`'s file
+/// now say why (`host_restarted`); before, its reach was `unread` with no reason.
+#[cfg(unix)]
+#[test]
+fn a_host_run_its_restarted_node_cannot_wake_says_why() {
+    use agora_node::mesh_notice::Route;
+    if !holder_here() || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("hostmail", &[]);
+    std::fs::write(rig.root.join("data/policy"), "mesh.wake_terminal = any\n").expect("policy");
+    let log = rig.root.join("host.log");
+    std::env::set_var("AGORA_FAKE_HOST_LOG", &log);
+    let script = rig.root.join("host.toml");
+    std::fs::write(
+        &script,
+        "[[step]]\nreport = \"turn_start\"\n[[step]]\nreport = \"turn_end\"\n",
+    )
+    .expect("script");
+    let bridge = rig.root.join("bridge.json");
+    let command = format!("exec '{AGORA}' mesh stdio --socket \"$AGORA_AGENT_SOCKET\"");
+    let config = serde_json::json!({"mcpServers": {"agora-mesh": {"command": "sh", "args": ["-c", command]}}});
+    std::fs::write(&bridge, config.to_string()).expect("bridge config");
+    let launch = serde_json::to_string(&[
+        fake_agent().to_string_lossy().into_owned(),
+        "--host-script".into(),
+        script.to_string_lossy().into_owned(),
+        "--mcp-config".into(),
+        bridge.to_string_lossy().into_owned(),
+    ])
+    .expect("launch");
+    std::fs::write(
+        rig.root.join("manifests/k.toml"),
+        format!(
+            "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 42\n[process]\nlaunch = {launch}\n\
+             [mcp]\nmethod = \"env\"\n[mcp.env]\nAGORA_MCP_SOCKET = \"{{socket}}\"\n\
+             [host]\nargs = [\"--from-agora\"]\nprobe = [\"--version\", \"--json\"]\n\
+             version_path = \"hostProtocol.version\"\nversions_path = \"hostProtocol.agoraVersions\"\nmin = 1\n"
+        ),
+    )
+    .expect("manifest");
+    let quick = |node: &Node| {
+        node.mesh
+            .notices()
+            .set_timing(agora_node::mesh_notice::Timing {
+                grace: Duration::from_secs(1),
+                repeat: Duration::from_secs(1),
+                retry: Duration::from_secs(1),
+                quiet: Duration::from_secs(1),
+            });
+    };
+    let logged = |kind: &str| {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|l| l["kind"] == kind)
+            .collect::<Vec<_>>()
+    };
+    let mail = |node: &Node, id: &str| {
+        let mesh = node.mesh.mesh();
+        let mut mesh = mesh.lock().unwrap();
+        let project = mesh.agent_info(&AgentId::new(id)).unwrap().project.clone();
+        mesh.register(agora_mesh::broker::AgentInfo {
+            id: AgentId::new("sender"),
+            kind: "fixture".into(),
+            node: "hold-node".into(),
+            project,
+            label: "sender".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        });
+        mesh.send_message(
+            &AgentId::new("sender"),
+            id,
+            "hello",
+            &[],
+            None,
+            agora_node::grants::now_ms(),
+        )
+        .expect("sent");
+    };
+    let node = rig.node();
+    quick(&node);
+    let end = Instant::now() + Duration::from_secs(30);
+    let id = loop {
+        let id = rig.launch(&node);
+        let agent = AgentId::new(id.clone());
+        if node.supervisor.lock().unwrap().host_protocol(&agent) == Some(2) {
+            break id;
+        }
+        let pid = pid_of(&node, &id);
+        node.supervisor.lock().unwrap().stop(&agent).expect("stop");
+        wait_for("the screen run to end", || !alive(pid));
+        assert!(Instant::now() < end, "never started in host mode");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let agent = AgentId::new(id.clone());
+    assert!(held(&node, &id), "the test agent must start in the holder");
+    wait_for("its turn and its bridge", || {
+        logged("report").len() >= 2 && !logged("mesh").is_empty()
+    });
+    // Control: launched by this node, it is told through its host, and the acknowledgement is taken.
+    let route = node.supervisor.lock().unwrap().notice_route(&agent);
+    assert_eq!(route.map(|(r, _)| r), Some(Route::Host));
+    let asked = Instant::now();
+    mail(&node, &id);
+    wait_for("the first wake's acknowledgement", || {
+        logged("ack")
+            .iter()
+            .any(|a| a["answer"]["result"]["accepted"] == true)
+    });
+    let took = asked.elapsed();
+    let pid = pid_of(&node, &id);
+    wait_for("the holder in the ledger", || {
+        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+    });
+    node.mesh.unregister(&agent);
+    drop(node);
+    assert!(alive(pid), "the agent ended with its node");
+
+    let node = rig.node();
+    quick(&node);
+    assert_eq!(pid_of(&node, &id), pid, "the agent was not taken up");
+    let connected = node.mesh.mesh();
+    wait_for("its bridge connected again", || {
+        connected.lock().unwrap().has_connected(&agent)
+    });
+    let before = logged("unread")
+        .iter()
+        .filter(|u| u["params"]["unread"] != 0)
+        .count();
+    mail(&node, &id);
+    std::thread::sleep(took * 4 + Duration::from_secs(8));
+    let after = logged("unread")
+        .iter()
+        .filter(|u| u["params"]["unread"] != 0)
+        .count();
+    let s = node.supervisor.lock().unwrap();
+    let route = s.notice_route(&agent);
+    let (mode, token) = (s.host_protocol(&agent), s.report_token(&agent).is_some());
+    drop(s);
+    let reach = connected
+        .lock()
+        .unwrap()
+        .reach_for(&AgentId::new("sender"), &agent);
+    eprintln!("first wake after {took:?}; after the restart: wakes {before} -> {after}, route {route:?}, mode {mode:?}, token {token}, reach {reach:?}, alive {}", alive(pid));
+    assert_eq!(
+        after, before,
+        "it was woken: Amendment D is built, and this test's second half with it"
+    );
+    assert_eq!(
+        (route, mode, token, reach),
+        (None, None, false, ("unread", Some("host_restarted")))
+    );
+    let data = rig.root.join("data");
+    assert_eq!(
+        agora_node::mesh_standby::read_host_restarted(&data),
+        std::slice::from_ref(&id)
+    );
+    assert!(alive(pid));
+    std::env::remove_var("AGORA_FAKE_HOST_LOG");
+}

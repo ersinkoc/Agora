@@ -2203,6 +2203,18 @@ impl MeshServer {
         }
     }
 
+    /// t-12464: the running agents this node cannot wake since it restarted: told to the broker when they change, and kept in a file for
+    /// `agora doctor` ([`crate::mesh_standby::read_host_restarted`]).
+    pub fn note_host_restarted(&self, agents: std::collections::BTreeSet<AgentId>) {
+        {
+            let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            if *m.host_restarted() != agents {
+                m.set_host_restarted(agents.clone());
+            }
+        }
+        self.notices().note_host_restarted(agents);
+    }
+
     /// ADR-0167 Amendment A: of `agent`'s unread items addressed to it, those its project's leader `(node, agent)` sent (an agent of
     /// this node writes as `agent`, one carried by the hub as `node/agent`; the node is the provenance's either way).
     pub fn unread_from_leader(

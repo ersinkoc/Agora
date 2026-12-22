@@ -1086,6 +1086,7 @@ impl Supervisor {
                     .kinds
                     .get(&e.agent.kind)
                     .is_some_and(|k| k.manifest.mcp.is_some()),
+                host_restarted: self.host_restarted(e),
             })
             .collect();
         out.extend(self.adapters.iter().map(|(id, e)| {
@@ -1127,6 +1128,7 @@ impl Supervisor {
                 fork: None,
                 moved: None,
                 mesh_tools: true,
+                host_restarted: false,
             }
         }));
         out.sort_by(|a, b| a.id.cmp(&b.id));

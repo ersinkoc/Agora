@@ -713,6 +713,7 @@ mod announce_tests {
             fork: None,
             moved: None,
             mesh_tools: true,
+            host_restarted: false,
         }
     }
 
@@ -2585,6 +2586,7 @@ mod process_record_tests {
             fork: None,
             moved: None,
             mesh_tools: true,
+            host_restarted: false,
         };
         let exited = |code| SupervisorEvent::Exited {
             agent: AgentId::new("agent-1"),

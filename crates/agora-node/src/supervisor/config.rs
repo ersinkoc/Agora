@@ -1313,6 +1313,18 @@ impl Supervisor {
         StartupGate::Gated
     }
 
+    /// Whether `e`'s run is a `[host]` kind's, taken up from the holder after a node restart and not known to be in host mode: no notice
+    /// and no wake reaches it until its next launch (ADR-0190 slice 4; t-12464 says so to senders and `agora doctor`).
+    pub(super) fn host_restarted(&self, e: &Entry) -> bool {
+        e.terminal
+            .as_ref()
+            .is_some_and(|t| t.taken_up() && t.host_protocol().is_none())
+            && self
+                .kinds
+                .get(&e.agent.kind)
+                .is_some_and(|k| k.manifest.host.is_some())
+    }
+
     /// ADR-0147: how a notice of waiting mesh messages reaches `id`, and whether it is in its startup window now (ADR-0145: no notice
     /// then). A terminal agent takes it only through the startup rule, so only one of a kind with `[mcp]`, `[[ready]]`, `[[typed]]`
     /// and `input_box` rules; a structured agent as a prompt between turns. `None` for any other agent, or one not running.
@@ -1334,11 +1346,7 @@ impl Supervisor {
             // (the node keeps no mode for it, and the probe's answer now says nothing of how it was launched), so it is never typed
             // into and its host is unreachable until its next launch. A run this node launched keeps the mode of its launch: one
             // started as the screen kinds are (before the probe answered, or from an older program) is still typed into.
-            let hosted_kind = self
-                .kinds
-                .get(&e.agent.kind)
-                .is_some_and(|k| k.manifest.host.is_some());
-            if hosted_kind && e.terminal.as_ref().is_some_and(TerminalHandle::taken_up) {
+            if self.host_restarted(e) {
                 return None;
             }
             // Only a kind that is given the mesh tools (`[mcp]`) can read what the notice is about; another would be told every 5

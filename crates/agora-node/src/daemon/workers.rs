@@ -1280,6 +1280,14 @@ pub(super) fn look_for_notices(
         .collect();
     mesh.look_for_no_route(&runs, std::time::Instant::now());
     let notices = mesh.notices();
+    // t-12464: the host kinds' runs this node took up and cannot wake, said by the broker (`host_restarted`) and for `agora doctor`.
+    mesh.note_host_restarted(
+        views
+            .iter()
+            .filter(|v| v.running && v.host_restarted)
+            .map(|v| v.id.clone())
+            .collect(),
+    );
     let tell = notices.policy() != crate::mesh_notice::TellIdle::Off;
     // ADR-0167: when each run was first seen, from the views the loop already has (a standby request older than its run is stale).
     notices.standby_note_runs(

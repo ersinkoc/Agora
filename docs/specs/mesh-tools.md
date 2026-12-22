@@ -260,7 +260,9 @@ prints, and logs `mesh standby: <ID> reach <word>` when an enrolled agent's reac
 ADR-0180. For a local direct message, `wake_feedback: true` asks for the last local estimate.
 A successful send still returns `message_id`. The optional `wake` is `pending` when a wake or read might follow,
 or `unread` when no wake is expected. Neither proves a turn began. The optional `wake_reason` can include
-`no_leader`, `different_leader`, `first_turn`, `local_policy`, `no_mesh_tool`, `busy` or `unknown`.
+`no_leader`, `different_leader`, `first_turn`, `local_policy`, `no_mesh_tool`, `host_restarted`, `busy` or `unknown`.
+`host_restarted` (t-12464): a `[host]` kind's run that was started before its node last restarted, which no wake reaches until its next
+launch; `agents_list` and `workspace_status` say it as `reach_reason` beside `unread`. The window is not told this reason.
 An absent estimate (including older peers or remote delivery) is unknown. The local rows of `agents_list`
 and `workspace_status` use the same sender and last observed leader. A waiting hook or inbox wait takes priority.
 Delivery rechecks the run's consent. The estimate grants no authority.
@@ -1188,7 +1190,8 @@ before its answer, or of a program that answers no version, runs as the screen k
     again keeps its card and moves it to the new connection. A decision on a card that ended, or a second one while the first is on
     its way, is `approval.answered_elsewhere`, and no frame is written for it.
 - `agora doctor` says, per `[host]` kind, which mode a launch would use and why (`host-protocol`), names runs whose last wake did
-  not reach them (`mesh-host-unreached`), and counts, per run, the event words hosts reported in the last hour that this node does
+  not reach them (`mesh-host-unreached`), names the running agents that no wake reaches because they were started before the node
+  last restarted (`mesh-host-restarted`, from `<data>/mesh-standby/host-restarted`), and counts, per run, the event words hosts reported in the last hour that this node does
   not know, naming the newest (`host-events-unknown`): the same word in two runs counts twice. Each such word is recorded once per run
   and word, at most 8 per run (a report naming one is taken from any process inside the agent, so a child tool cannot fill the file),
   only for a report the node took, as `<ms> host_event <agent> count=1 unknown event=<word>` in `<data>/mesh-notices.log`; the word

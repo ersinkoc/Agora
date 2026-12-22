@@ -726,3 +726,142 @@ Built dormant: `[host] answers` (engine 51) is off in every shipped manifest, so
    Recommended: yes.
 2. "Allow for this session" as the existing ALWAYS scope, with the label `session`, only when WrongStack offers it? Recommended: yes.
 3. The question schema change in decision 7, before ADR-0200's schema step is built? Recommended: yes.
+
+## Amendment D. A host-mode run stays reachable after its node restarts (t-12464)
+
+Status: Accepted 2026-12-22 by the maintainer, question 1 (proposed 2026-12-21 by blackview/agent-304). Question 2, the comment of
+`AgentReachChanged.reason` in `schema/`, is open, so the window keeps its general word.
+Date: 2026-12-21
+Task: t-12464
+
+Builds on [ADR-0118](0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md) Amendment E (t-12359: a run taken up
+from the holder keeps its report token) and needs it on `main` first.
+
+### Context
+
+The holder keeps an agent running while its node restarts or updates, and the next node takes the run up. For a host-mode run that
+node knows neither its token nor that it runs in host mode, so the run is neither told of mail nor typed into until its next launch
+(slices 3 and 4). In the code: `adopt_held` leaves `host_protocol` empty, and `notice_route` then answers `None` for a taken-up run of
+a `[host]` kind, so the run is outside every standby list and its reach is `unread` with no reason.
+
+What this means for a person: after every restart or update of Agora, each WrongStack agent that was running goes on working and looks
+normal in the window, while messages to it wait until its model happens to read the inbox or someone starts it again. An `ask` to it
+runs out. Its state is read from its screen, and a change of provider, model or effort is no longer shown.
+
+Amendment E of ADR-0118 leaves host-mode runs out on purpose, because "a taken-up run's mode is not known". This amendment makes it
+known.
+
+Shown on blackview on 2026-12-21 with a real holder, `agora mesh stdio` and the fake host (no real agent): a message woke the run after
+1.6 s and its acknowledgement was taken; the node restarted, the run went on and its bridge connected again; the next message brought
+no wake in the 14 s the test waited, with no route, no mode, no token and reach `unread`. The build turns that test's second half around.
+
+Seen on WHITE on 2026-12-21, and not proven to be this case: the node started at 15:51:02 (UTC+2), a WrongStack agent that had been in
+the notice log before was registered 2 s later, an `ask` to it between about 17:51 and 18:15 ran out, and the log has no notice line
+for it after the restart. It is read from times and words only.
+
+### Decisions
+
+1. **The node's ledger keeps the mode, for the process it belongs to.** At a host launch the node writes the protocol version it gave
+   the run (`AGORA_HOST_PROTOCOL`) into the run's ledger entry, beside the launch options it keeps already. The version is a small
+   number and not a secret. It is used only when the taken-up process is the one the entry names (pid, start time and boot, as
+   `Entry::process` gives them), and it is dropped at that process's end and at a new launch. An entry is trusted for that process
+   only: when any of the three differs, or cannot be read, there is no mode. No value, or a version this node does not speak: the run
+   is as today.
+
+2. **The token comes from the holder, as for every other kind.** The exclusion of host-mode runs in ADR-0118 Amendment E ends: the node
+   gives the holder their token too, and takes it back by the same rules (verified link, same agent, same pid, right before its
+   terminal). The holder link stays at version 9 and gets no new frame. The token is still never written to disk (T168).
+
+3. **Both or neither.** A taken-up run is in host mode only with both a version from decision 1 and a token from decision 2: without a
+   token it could not acknowledge a wake or report, and without a version the node would not know what it understands. With one missing,
+   the other is dropped and the run is unreachable until its next launch, as today.
+
+4. **What works again, by the rules that stand.** Wakes, `notify_ack`, mail in the answer to a report, and version 2's provider, model
+   and effort. Only the process the node started may use the token (decision 6 of this record), checked against the taken-up pid. The
+   node still never types into such a run. A `notice_id` of the earlier node is unknown to the new one, so a late acknowledgement is
+   refused as it is now, and the wake is sent afresh. The run's state comes from its screen until its first report.
+
+5. **The program on disk does not matter.** The run speaks the version it was launched with, also when WrongStack was updated or
+   removed meanwhile: the mode is read from the entry, never from the probe. A new launch asks the probe, as today.
+
+6. **Older parts stay as they are.** A holder below link version 9 keeps no token; an entry written by an older node has no version; a
+   run started before this lands has neither. All of them are unreachable until their next launch, and the first step below says so.
+   **So the update that brings this still loses the host-mode runs of that moment once**: they were launched by a node that wrote no
+   version. Only runs launched after it stay reachable across later restarts. The changelog entry and the guide say it.
+
+### First step, useful by itself: say it
+
+A run this node cannot reach for this reason gets a reason word, `host_restarted`:
+
+- `agents_list` and `workspace_status` say `reach: "unread"`, `reach_reason: "host_restarted"`; `send_message`'s `wake_feedback` and the
+  `mesh.timeout` of an `ask` (t-12408) say the same word as `wake_reason`;
+- `agora doctor` names the agents (`mesh-host-restarted`), with what helps: start the agent again, with its session, when it is idle;
+- the window says it on the agent's row. `AgentReachChanged.reason` can carry the word with no new field, but its comment in `schema/`
+  says the reason is empty for any reach other than `none`. Letting `unread` carry one changes a published message's meaning, so it is
+  question 2. Without it, the window keeps today's general "unread" word and the other two places still say it.
+
+This step is right in every case of decision 6 too, so it stays after the rest is built.
+
+### What was considered and not chosen
+
+- **The holder keeps the mode and version beside the token.** It would need a link version 10 with new frames, a new holder (which is
+  replaced only when no agent runs, ADR-0079) and new fixtures, to carry a number that is no secret and that the ledger can hold.
+- **Ask the running process.** A new host message ("which version do you speak?") would need WrongStack to change, and the answer would
+  come from the process it is meant to judge.
+- **Type the notice after all.** A host-mode screen has no rules the node may trust for typing, and the maintainer's answer 4 says a
+  host is never typed into.
+- **Restart the agent for the person.** It ends the turn it is in. The person decides that.
+
+### What the host does across a node restart (WrongStack 1.8.19)
+
+Read in WrongStack's source by white/agent-169 on 2026-12-21; not yet seen in a joint run.
+
+1. **`seq` is wall-clock time in microseconds**, always rising (`cli/src/agora/host-report.ts`). So ADR-0118 Amendment E's floor, the
+   take-up's time in microseconds, works for a host-mode run unchanged: a later report is above it, one from before the restart is
+   `stale`. The host protocol itself asks only that `seq` rises. A host that counts from 1 would have its reports refused after a
+   take-up, so the build adds "wall-clock microseconds" to the host's rules in `docs/specs/mesh-tools.md`.
+2. **A refused or failed report switches nothing off.** The next event reports again, so the run's first event after the take-up
+   already sets its state.
+3. **Its mesh client goes on after `mesh.unavailable`.** `agora mesh stdio` keeps running while the node is away, connects again by
+   itself for up to 15 minutes and replays the client's `initialize`, so to WrongStack it is the same server process. Not traced: whether
+   WrongStack would still hear notifications if it had to start that process anew (a node away for longer than 15 minutes).
+4. **`notify_ack` opens a connection of its own each time**, as each report does, so nothing old has to survive.
+
+### Security
+
+- A wrong mode can do little: it makes the node send counts and words on the run's own mesh connection, and wait for an acknowledgement.
+- The ledger is the node's own file, readable and writable by this user only. A process that can write it can already change what is
+  launched. A confined agent cannot reach it (T47).
+- The token gets no new reader and no new place: the row T168 covers it, with "host-mode runs too" added in the build's commit.
+- It touches agent identity and the mesh, so it gets an independent review before each push.
+
+### Build order (each step read by the reviewer before its push)
+
+1. The reason word (the first step above), red first: a fake host kind, a node restart with the holder, then no route and the word.
+2. The version in the ledger and the token for host-mode runs, with tests through a real holder and `agora-fake-agent`'s host:
+   - the taken-up run is woken by a message and its acknowledgement is taken; red before;
+   - a report after the take-up is taken, and one numbered below it is `stale`;
+   - no token (a version 8 holder), no version (an older entry), another process under the same id: each unreachable with the word,
+     never typed into;
+   - a run launched as the screen kinds are is still not a host after a take-up;
+   - no file under the node's home holds the token.
+3. A joint run with WrongStack on WHITE, counts and words only. It needs the maintainer's word, as every real agent does.
+
+### Status of the build (2026-12-22)
+
+Build steps 1 and 2 are built. What the text above did not settle:
+
+- The mode is written beside the run's process at the node's next look after the start, not in the start itself. A node that ends
+  before that look leaves a run with no mode, unreachable as in decision 6.
+- A `[host]` kind's run that was started as the screen kinds are has no version in the ledger, so by decision 3 its token, if its kind
+  gives it one, is dropped at a take-up too. No shipped kind has both `[host]` and `[hooks]`.
+- "A version this node does not speak" is judged as at a launch: from the manifest's `min` up to what the node speaks with that kind
+  (3 only with `[host] answers = true`).
+
+Step 3, the joint run with a real WrongStack, has not been made.
+
+### Questions for the maintainer
+
+1. Build it as above, the mode in the ledger and the token through the holder? Recommended: yes.
+2. Separately, and not needed for question 1: may `AgentReachChanged.reason` also be set for `unread`, so the window can say "started before Agora's last restart; start it again
+   to reach it"? A schema comment changes, no field. Recommended: yes.

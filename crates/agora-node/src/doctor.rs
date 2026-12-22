@@ -832,6 +832,8 @@ fn now_ms() -> u64 {
 /// - `mesh-wake-resume-off`, `-leader` or `-any` (t-6322, ADR-0167 Amendment B): whether an agent whose session ended by itself is
 ///   resumed for mail; `mesh-resume-last` (detail: the agent; arg `minutes`): the latest such resume within a day; `mesh-resume-held`
 ///   (a warning; detail: the agents): those a bound held back within the hour.
+/// - `mesh-host-restarted` (t-12464; a warning; detail: the agents): host kinds' runs started before this node was, which no wake
+///   reaches until they are started again.
 /// - `mesh-stand` (t-6331; detail: the agents standing by in their `Stop` hook now), only when there are some.
 /// - `signed-commands-misspelled` (a warning; detail: the key as written): a line the node did not understand whose key reads as `signed_commands`
 ///   misspelled (`signed_command`, `Signed_Commands`, `signed-commands`); as written it gates nothing.
@@ -1010,6 +1012,15 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
                 "mesh-host-unreached",
                 Status::Warn,
                 unreached.join(", "),
+            ));
+        }
+        // t-12464 (ADR-0190 Amendment D, first step): host kinds' runs started before this node was: no wake reaches them.
+        let restarted = crate::mesh_standby::read_host_restarted(data_dir);
+        if !restarted.is_empty() {
+            out.push(check(
+                "mesh-host-restarted",
+                Status::Warn,
+                restarted.join(", "),
             ));
         }
         // ADR-0190 slice 6: event words hosts here reported that this node does not know (a newer tool, or a misspelling): each changed
@@ -3036,6 +3047,26 @@ mod tests {
         let s = find(&c, "mesh-stand");
         assert_eq!(s.len(), 1, "{c:?}");
         assert_eq!((s[0].status, s[0].detail.as_str()), (Status::Ok, "agent-7"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-12464: the runs a restarted node cannot wake are a warning naming them, gone with the file.
+    #[test]
+    fn a_host_run_from_before_the_nodes_restart_is_a_warning() {
+        let d = tmp("host-restarted");
+        let p = crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE));
+        assert!(find(&authority(&d, &p, 1_000), "mesh-host-restarted").is_empty());
+        let mut s = crate::mesh_standby::Standby::open(Some(&d));
+        s.note_host_restarted(["agent-7", "agent-9"].map(agora_core::AgentId::new).into());
+        let c = authority(&d, &p, 1_000);
+        let w = find(&c, "mesh-host-restarted");
+        assert_eq!(w.len(), 1, "{c:?}");
+        assert_eq!(
+            (w[0].status, w[0].detail.as_str()),
+            (Status::Warn, "agent-7, agent-9")
+        );
+        s.note_host_restarted(Default::default());
+        assert!(find(&authority(&d, &p, 1_000), "mesh-host-restarted").is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 

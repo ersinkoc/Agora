@@ -462,6 +462,9 @@ pub const REACH_RESUME: &str = "resume";
 pub const STATE_ENDED: &str = "ended";
 /// t-6321: why a run's reach is [`REACH_NONE`]: its kind is given no mesh tools and nothing connected to its mesh socket.
 pub const REASON_NO_MESH_TOOL: &str = "no_mesh_tool";
+/// t-12464 (ADR-0190 Amendment D, first step): why a run's mail only waits unread: it was started before its node restarted and its kind
+/// is a host's, so the node knows no way to wake it until its next launch. It still reads its inbox when it looks.
+pub const REASON_HOST_RESTARTED: &str = "host_restarted";
 
 const UNREAD_KINDS: [&str; 5] = ["message", "ask", "reply", "handoff", "task_accepted"];
 
@@ -876,6 +879,8 @@ pub struct Mesh {
     connected: BTreeSet<AgentId>,
     /// t-6321: the agents the node marked as unreachable by mail, and why ([`REACH_NONE`]).
     no_route: BTreeMap<AgentId, &'static str>,
+    /// t-12464: the agents of [`REASON_HOST_RESTARTED`], as the node last said ([`Mesh::set_host_restarted`]).
+    host_restarted: BTreeSet<AgentId>,
     /// ADR-0155: each project's team, written where its board is.
     teams: team::Teams,
 }
@@ -925,6 +930,7 @@ impl Mesh {
             wake_observed: None,
             connected: BTreeSet::new(),
             no_route: BTreeMap::new(),
+            host_restarted: BTreeSet::new(),
             teams: team::Teams::new(),
         }
     }
@@ -1828,6 +1834,7 @@ impl Mesh {
         self.handoff_inboxes.remove(agent);
         self.connected.remove(agent);
         self.no_route.remove(agent);
+        self.host_restarted.remove(agent);
         self.wake_rules.remove(agent);
         self.sent.remove(agent);
         self.created.remove(agent);
@@ -3005,6 +3012,9 @@ impl Mesh {
         if !matches!(reach, REACH_WAKE | REACH_UNREAD) {
             return (reach, self.reach_reason(agent));
         }
+        if self.host_restarted.contains(agent) {
+            return (REACH_UNREAD, Some(REASON_HOST_RESTARTED));
+        }
         let Some(rule) = self.wake_rules.get(agent) else {
             return (reach, None);
         };
@@ -3097,6 +3107,18 @@ impl Mesh {
     pub fn set_no_route(&mut self, mut marked: BTreeMap<AgentId, &'static str>) {
         marked.retain(|a, _| self.agents.contains_key(a) && !self.connected.contains(a));
         self.no_route = marked;
+    }
+
+    /// t-12464: the running agents their node cannot wake since it restarted ([`REASON_HOST_RESTARTED`]). [`Self::reach_reason`] does not
+    /// say it: that word goes to the hub, whose schema has a reason for `none` only.
+    pub fn set_host_restarted(&mut self, mut agents: BTreeSet<AgentId>) {
+        agents.retain(|a| self.agents.contains_key(a));
+        self.host_restarted = agents;
+    }
+
+    /// The agents of [`Self::set_host_restarted`].
+    pub fn host_restarted(&self) -> &BTreeSet<AgentId> {
+        &self.host_restarted
     }
 
     /// ADR-0155 decision 6: the id of a team notice in `agent`'s inbox above its read mark and not handed to it one at a time, if any.
@@ -5428,6 +5450,30 @@ mod tests {
             Err(MeshError::RecipientUnknown(_))
         ));
         assert!(m.take_outbound().is_empty());
+    }
+
+    /// t-12464: a run its node cannot wake since it restarted says so to a sender, whatever wake rule was left for it; one waiting on its
+    /// inbox is reached all the same, the hub's words carry no reason for it, and leaving the mesh forgets it.
+    #[test]
+    fn a_run_its_restarted_node_cannot_wake_says_why() {
+        let mut m = mesh();
+        let (a, b) = (id("a"), id("b"));
+        m.set_host_restarted([a.clone(), id("nobody")].into());
+        assert_eq!(m.host_restarted().len(), 1, "only registered agents");
+        let why = Some(REASON_HOST_RESTARTED);
+        assert_eq!(m.reach_for(&b, &a), (REACH_UNREAD, why));
+        // `c` is on this node, as an estimate needs.
+        assert_eq!(m.delivery_estimate(&id("c"), "a"), ("unread", why));
+        assert_eq!((m.reach(&a), m.reach_reason(&a)), (REACH_UNREAD, None));
+        m.set_standby([a.clone()].into());
+        m.set_wake_rules([(a.clone(), WakeRule::default())].into());
+        assert_eq!(m.reach_for(&b, &a), (REACH_UNREAD, why));
+        m.inbox_wait_changed(&a, true);
+        assert_eq!(m.reach_for(&b, &a), (REACH_WAITING, None));
+        m.inbox_wait_changed(&a, false);
+        assert_eq!(m.reach_for(&a, &b), (REACH_UNREAD, None));
+        m.unregister(&a, 0);
+        assert!(m.host_restarted().is_empty());
     }
 
     /// t-6321: an agent the node marks as unreachable by mail says `none` with its reason; one whose client connected is never

@@ -814,6 +814,11 @@ impl Notices {
         self.standby().1.note_reach(reach)
     }
 
+    /// t-12464: the runs no wake reaches since this node started ([`crate::mesh_standby::Standby::note_host_restarted`]).
+    pub fn note_host_restarted(&self, agents: std::collections::BTreeSet<AgentId>) {
+        self.standby().1.note_host_restarted(agents);
+    }
+
     /// ADR-0167: whether any run is enrolled in standby (the notice look then goes on with `mesh.tell_idle` off).
     pub fn standby_any(&self) -> bool {
         self.standby().1.bound().next().is_some()

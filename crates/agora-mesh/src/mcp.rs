@@ -4138,6 +4138,11 @@ mod tests {
             asked(&nothing, &|m| m.inbox_wait_changed(&b(), true)),
             json!({"wake": "pending"})
         );
+        // Started before its node restarted, so no wake can reach it (t-12464).
+        assert_eq!(
+            asked(&nothing, &|m| m.set_host_restarted([b()].into())),
+            json!({"wake": "unread", "wake_reason": "host_restarted"})
+        );
         // It went away while the ask waited.
         assert_eq!(
             asked(&nothing, &|m| {

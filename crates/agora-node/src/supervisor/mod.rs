@@ -1010,6 +1010,8 @@ pub struct AgentView {
     pub moved: Option<(String, String)>,
     /// t-6321: its kind is given the mesh tools (a terminal kind with `[mcp]`; an adapter agent always is).
     pub mesh_tools: bool,
+    /// t-12464: a `[host]` kind's run started before this node did ([`Supervisor::notice_route`] gives it none).
+    pub host_restarted: bool,
 }
 
 /// ADR-0095: whether an agent started with `launch_skips` (a launch option that skips permissions) and with these options in use acts
