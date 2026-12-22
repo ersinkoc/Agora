@@ -11,6 +11,42 @@ describe('AddProjectDialog choose guard', () => {
     document.body.innerHTML = '';
   });
 
+  it('opens device settings without granting trust and restores the folder once on the same connection', async () => {
+    const inspect = vi.fn().mockRejectedValue({ code: 'approval.signature_invalid' });
+    const onClose = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const open = async (check = inspect) => {
+      const adding = {
+        machines: [{ id: 'm1', name: 'Laptop', online: true, os: 'linux' }],
+        known: [{ node: 'm1', path: '/work/repo', label: 'Example' }], inspect: check,
+      } as never;
+      await act(async () => { root.render(<AddProjectDialog adding={adding} onClose={onClose} />); });
+    };
+    const close = () => act(() => root.render(null));
+    const input = () => document.querySelector<HTMLInputElement>('[data-project-add] input:not([type])')!;
+    await open();
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-project-add] li .kit-row')!.click(); });
+    const link = document.querySelector<HTMLAnchorElement>('[data-project-add] [role=alert] a')!;
+    expect(link.getAttribute('href')).toBe('#/device/devices');
+    link.addEventListener('click', (e) => e.preventDefault());
+    act(() => link.click());
+    expect(onClose).toHaveBeenCalledOnce();
+    close();
+    await open(vi.fn());
+    expect(input().value).toBe('');
+    close();
+    await open();
+    expect(input().value).toBe('/work/repo');
+    expect(document.querySelector<HTMLButtonElement>('[data-project-add-confirm]')!.disabled).toBe(true);
+    expect(inspect).toHaveBeenCalledOnce();
+    close();
+    await open();
+    expect(input().value).toBe('');
+    act(() => root.unmount());
+  });
+
   it('ignores duplicate choose click while adding.inspect is in flight', async () => {
     let resolveInspect!: (v: never) => void;
     const inspect = vi.fn(() => new Promise<never>((r) => { resolveInspect = r; }));

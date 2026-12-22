@@ -46,6 +46,11 @@ Return to **Home**, choose **Start an agent** again, and select the folder. Each
 of yours is already trusted, **Ask another device to approve** lets that device approve this browser. A machine that joins later
 asks during `agora join` (see [Add a machine](add-a-machine.md)).
 
+If you started from **Agents → Add a project**, choose **Devices and trust** in the message under the folder.
+This closes the dialog and opens the setting. Follow the trust steps above on the machine you chose.
+Return to **Agents → Add a project** in the same window and check the folder. Choose **Use this folder**, then
+**Add project**. You can now start an agent there.
+
 ## 3. Choose the agent and start
 
 Under **Agent** you see the agents this machine can start:

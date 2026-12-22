@@ -61,6 +61,20 @@ const groups = () => [...list().querySelectorAll('.kit-group')].map((g) => [g.qu
 const rowNamed = (text: string) => [...list().querySelectorAll<HTMLElement>('.kit-row')].find((r) => r.textContent?.includes(text));
 
 describe("Home's queue", () => {
+  it('only counts the machines with agents when there are running agents', () => {
+    const facts = (agents: AgentTileModel[]) => {
+      draw({ agents, approvals: [], boards: [], messages: [] });
+      return list().querySelector('[data-overview] .kit-row__sub')?.textContent;
+    };
+    expect(facts([])).toBe('No agents running');
+    expect(facts([agent('a', { closed: true })])).toBe('No agents running');
+    expect(facts([agent('a')])).toBe('1 agent on 1 machine');
+    expect(facts([agent('a'), agent('b')])).toBe('2 agents on 1 machine');
+    expect(facts([agent('a'), agent('b', { machineId: 'n2' })])).toBe('2 agents on 2 machines');
+    act(() => setLanguage('tr'));
+    try { expect(facts([])).toBe('Çalışan ajan yok'); } finally { act(() => setLanguage('en')); }
+  });
+
   it('lists Needs you, Review and Unread under their counts, then the Overview row last', () => {
     draw({ item: homeNeedsItem('r1') });
     expect(groups()).toEqual([['Needs you', '1'], ['Review', '1'], ['Unread messages', '1']]);

@@ -2952,6 +2952,7 @@ project-put-back-named = { $name } projesini listene geri koy
 project-add = Proje ekle
 project-add-folder = Klasör
 project-pin-on-add = En üste sabitle
+project-add-trust = Önce { $machine } makinesinde bu tarayıcıya güvenmeniz gerekiyor. Ayarlardaki adımları tamamlayın, ardından Proje ekle penceresini yeniden açıp Bu klasörü kullan’ı seçin.
 project-add-note = Listenize eklenir. Makinede hiçbir şey değişmez ve hiçbir ajan başlamaz.
 # ADR-0156 slice 1 (t-2286): a project's plan limit settings, for the owner of the whole hub. Needs a native read.
 project-quota-menu = Plan limitleri…
@@ -5289,7 +5290,10 @@ shell-machines-empty-hint = Bir makine bu Agora'ya katıldığında burada gör�
 shell-agents-empty = Bir ajan seçin
 shell-agents-empty-hint = Terminalini ya da konuşmasını burada görmek için listeden birini seçin.
 # t-4358: the window shell's Home head: how many agents work on how many machines
-home-head-facts = { $machines } makinede { $agents } ajan
+home-head-facts = { $agents ->
+    [0] Çalışan ajan yok
+   *[other] { $machines } makinede { $agents } ajan
+}
 shell-needs-more = Sizi bekleyenlerde { $count } tane daha
 
 # Settings place (t-3703, agent-199): its sections in the shell's second area

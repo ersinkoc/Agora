@@ -1,0 +1,1 @@
+- Before the first agent starts, Home says “No agents running”. If a machine needs to trust your browser, Add a project links to Devices and trust and remembers your folder when you come back (t-13260).

@@ -144,18 +144,27 @@ export function RemoveProjectDialog({ name, agents, onKeep, onRemove, returnFocu
 const lastPart = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
 const absolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
 
+// A detour to Devices and trust keeps just the form values until the next open. App's inspect
+// callback belongs to one API connection and device. Never carry the folder over to a different one.
+const trustDrafts = new WeakMap<ProjectAdding['inspect'], { node: string; path: string; pin: boolean }>();
+
 /**
  * Add a project: the machine, then the folder (a known one, a typed path, or Browse folders), then the machine's answer; nothing is
  * added before the person presses Add project, and nothing on the machine changes.
  */
 export function AddProjectDialog({ adding, onClose, initialNode }: { adding: ProjectAdding; onClose: () => void; initialNode?: string }) {
   const online = adding.machines.filter((m) => m.online);
-  const [node, setNode] = useState(() => online.find((m) => m.id === initialNode)?.id ?? online[0]?.id ?? '');
-  const [path, setPath] = useState('');
+  const [draft] = useState(() => {
+    const saved = trustDrafts.get(adding.inspect);
+    return saved && (!initialNode || saved.node === initialNode) && online.some((m) => m.id === saved.node) ? saved : undefined;
+  });
+  useEffect(() => { trustDrafts.delete(adding.inspect); }, [adding.inspect]);
+  const [node, setNode] = useState(() => draft?.node ?? online.find((m) => m.id === initialNode)?.id ?? online[0]?.id ?? '');
+  const [path, setPath] = useState(draft?.path ?? '');
   const [info, setInfo] = useState<DirectoryInfo>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [pin, setPin] = useState(false);
+  const [pin, setPin] = useState(draft?.pin ?? false);
   const [browse, setBrowse] = useState<{ listing?: DirectoryListing; busy: boolean; failed?: boolean }>();
   const asked = useRef(0);
   const busyRef = useRef(false);
@@ -173,7 +182,11 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
       const next = await adding.inspect(node, at, false);
       if (mine === asked.current) { setInfo(next); setPath(next.path); }
     } catch (e) {
-      if (mine === asked.current) setError(directoryReasonKey(refusalCode(e, 'DirectoryInspect')));
+      if (mine === asked.current) {
+        const reason = directoryReasonKey(refusalCode(e, 'DirectoryInspect'));
+        if (reason === 'approval-not-trusted') setPath(at);
+        setError(reason);
+      }
     } finally {
       if (mine === asked.current) { busyRef.current = false; setBusy(false); }
     }
@@ -181,12 +194,17 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
   const look = async (at: string) => {
     if (!adding.list) return;
     const mine = ++asked.current;
+    setError(undefined);
     setBrowse((b) => ({ ...b, busy: true }));
     try {
       const listing = await adding.list(node, at);
       if (mine === asked.current) setBrowse({ listing, busy: false });
-    } catch {
-      if (mine === asked.current) setBrowse((b) => ({ ...b, busy: false, failed: true }));
+    } catch (e) {
+      if (mine !== asked.current) return;
+      if (directoryReasonKey(refusalCode(e, 'DirectoryList')) === 'approval-not-trusted') {
+        setBrowse(undefined);
+        setError('approval-not-trusted');
+      } else setBrowse((b) => ({ ...b, busy: false, failed: true }));
     }
   };
   const add = () => {
@@ -257,7 +275,13 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
               </div>}
             </>}
           </div>
-          {error && <p role="alert" className="m-0 text-danger">{t(error)}</p>}
+          {error === 'approval-not-trusted' ? <p role="alert" className="m-0 break-words">
+            {t('project-add-trust', { machine: visible(online.find((m) => m.id === node)?.name ?? node) })}{' '}
+            <a className="font-medium text-accent underline" href="#/device/devices" onClick={() => {
+              trustDrafts.set(adding.inspect, { node, path, pin });
+              onClose();
+            }}>{t('shell-settings-devices')}</a>
+          </p> : error && <p role="alert" className="m-0 text-danger">{t(error)}</p>}
           <label className="touch-row flex items-center gap-2 text-body"><input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} />{t('project-pin-on-add')}</label>
           <p className="m-0 text-caption text-muted">{t('project-add-note')}</p>
           <div className="flex flex-wrap justify-end gap-2">

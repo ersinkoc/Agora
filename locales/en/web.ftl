@@ -3079,6 +3079,7 @@ project-put-back-named = Put { $name } back in your list
 project-add = Add a project
 project-add-folder = Folder
 project-pin-on-add = Pin it to the top
+project-add-trust = This browser needs to be trusted on { $machine } first. Follow the steps in Settings, then reopen Add a project and choose Use this folder.
 project-add-note = It is added to your list. Nothing on the machine changes, and no agent starts.
 # ADR-0156 slice 1 (t-2286): a project's plan limit settings, for the owner of the whole hub.
 project-quota-menu = Plan limits…
@@ -5608,14 +5609,14 @@ shell-machines-empty-hint = A machine appears here once it has joined this Agora
 shell-agents-empty = Pick an agent
 shell-agents-empty-hint = Choose one in the list to see its terminal or conversation here.
 # t-4358: the window shell's Home head: how many agents work on how many machines
-home-head-facts =
-    { $agents ->
-        [one] { $agents } agent
-       *[other] { $agents } agents
-    } on { $machines ->
+home-head-facts = { $agents ->
+    [0] No agents running
+    [one] { $agents } agent on { $machines } machine
+   *[other] { $agents } agents on { $machines ->
         [one] { $machines } machine
        *[other] { $machines } machines
     }
+}
 shell-needs-more =
     { $count ->
         [one] { $count } more in Needs you

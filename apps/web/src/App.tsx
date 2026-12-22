@@ -449,6 +449,8 @@ export function App() {
   } : undefined), [api, device, role]);
   // The development page's demo agents: a Codex agent on `build` runs under the demo account, named as a real window would name it.
   useEffect(() => { if (!hub && import.meta.env.DEV && demo) rememberAccounts('build', demo.demoAccounts); }, [hub, demo]);
+  // AddProjectDialog keys its one-use folder draft by this callback across a trip to Settings.
+  // Keep it stable for the same connection and device, and replace it when either changes.
   const inspectDirectory = useCallback(async (node: string, path: string, createProjectId: boolean): Promise<DirectoryInfo> => {
     if (!api || !device) throw { code: 'approval.signature_invalid' };
     const authorization = await signDirectory(device, node, 'inspect', path, '', '', createProjectId);

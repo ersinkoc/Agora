@@ -96,7 +96,10 @@ As built (the development page's demo machines):
   folders**, exactly as in the start window, with the same signed folder check. The machine's answer (folder, branch, Git or not)
   shows before anything is added. **Pin it to the top** is optional. **Add project** puts it in the list on every device of the
   person. Nothing on the machine changes, and no agent starts. A project the person starts an agent in from this window is added the
-  same way. The owner's known folder rows have an × (**Forget**), after a question, as in the start window (ADR-0157 Amendment B).
+  same way. When this browser needs trust, **Devices and trust** closes the dialog and opens that setting.
+  Reopening the dialog on this connection restores the machine, path and pin choice once if the machine is still online.
+  The person has to select the folder again for the signed check. The link never grants trust.
+  The owner's known folder rows have an × (**Forget**), after a question, as in the start window (ADR-0157 Amendment B).
 - **Remove from list** takes the project out of the person's list. It never deletes files, never stops an agent, never changes the
   board.
   - With no agent running in it, it goes at once, and a short "Removed web-shop · Undo" line stays for a few seconds.

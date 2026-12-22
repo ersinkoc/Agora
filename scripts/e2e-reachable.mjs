@@ -83,10 +83,10 @@ try {
     await page.waitForFunction(() => !(history.state ?? {}).agoraSheet, null, { timeout: 6000 });
   };
 
-  const walk = async (entries, label) => {
+  const walk = async (entries, label, pageErrors = errors) => {
     for (const e of entries) {
       if (only && !e.id.startsWith(only)) continue;
-      const before = errors.length;
+      const before = pageErrors.length;
       let ok = true;
       let why = '';
       try {
@@ -111,7 +111,7 @@ try {
         ok = false;
         why = String(err?.message ?? err).split('\n')[0];
       }
-      const newErrors = errors.slice(before);
+      const newErrors = pageErrors.slice(before);
       if (ok && newErrors.length) { ok = false; why = `page error: ${newErrors.join(' | ')}`; }
       // What the window shows instead, so a failure says where it ended.
       if (!ok) why += ` (at ${await page.evaluate(() => `${location.hash}, ${[...document.body.querySelectorAll('body > div > *, main')].slice(0, 6).map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].slice(0, 2).join('.')}`).join(' ')}`).catch(() => '?')})`;
@@ -185,6 +185,16 @@ try {
     // Update all agents appears only with two eligible machines. Keep the earlier single-machine walks unchanged.
     await stack.addNode({ id: 'tablet-peer', project: proj, hostname: 'tablet-peer' });
     await walk(list.tablet, 'tablet');
+  }
+  // The trusted device above cannot see the first-use link. Open an independent window
+  // with no device trusted on its machine. Stop at Settings without granting anything.
+  if (list.untrusted.some(row => !only || row.id.startsWith(only))) {
+    await stack.close();
+    stack = undefined;
+    stack = await startStack({ fresh: true });
+    page = stack.page;
+    page.setDefaultTimeout(8000);
+    await walk(list.untrusted, 'untrusted', stack.errors);
   }
 } catch (err) {
   console.log(`FAIL the run stopped: ${err?.stack ?? err}`);
