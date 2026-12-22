@@ -1,1 +1,2 @@
-- Narrow touch sidebars leave room for agent names. Open the arrow for Rename and the other actions. In Machines, Update all agents shares the heading with Add a machine. On phones, Manage has a row above Start an agent here and New terminal (t-13138).
+- On a tablet, long agent names have more room in the sidebar: Rename and the other actions are behind the arrow beside the name. In
+  Machines, "Update all agents" is now beside "Add a machine", and on phones "Manage" has a row of its own (t-13138).

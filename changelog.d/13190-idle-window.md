@@ -1,1 +1,1 @@
-- An idle window uses less CPU when the list of devices, pairing status and usage figures stay the same (t-13190).
+- The window does less work, both when nothing changes and while many agents write at once (t-13190).

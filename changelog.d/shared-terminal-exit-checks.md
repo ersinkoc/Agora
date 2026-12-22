@@ -1,1 +1,1 @@
-- Idle terminals now share checks for finished agents, reducing background work when many terminals are open.
+- Agora uses less CPU in the background when many agents and terminals are open (t-13076).

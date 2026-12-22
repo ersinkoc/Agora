@@ -1,3 +1,3 @@
-- `agora service status` says when the login service starts another Agora folder than the one you use, and `agora service install` no
-  longer changes or passes over such a service: it says how to replace it. `agora service remove` names that folder first and leaves
-  the Agora that runs in yours alone (Linux and macOS, t-13285).
+- `agora service status` says when the login service starts another Agora folder than the one you use. `agora service install` leaves such a
+  service as it is and says how to replace it. `agora service remove` names that folder first and does not stop the Agora you use
+  (Linux and macOS, t-13285).
