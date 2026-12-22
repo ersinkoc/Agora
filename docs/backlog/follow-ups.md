@@ -925,12 +925,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `start_attach_stop_from_the_command_line` (`crates/agora/tests/cli.rs`) lost the first letter of its typed `stty size` (the shell ran
   `tty size`). It passes alone, 3 of 3. It looks like timing under load (a key sent before the shell reads input), not a code change;
   fix with a proof if it shows on another machine or in CI.
-- `crates/agora/tests/front_door.rs:1356` `a_stop_that_reaches_the_node_twice_at_once_still_stops_it_cleanly` (blackview,
-  2026-12-05, agent-113): failed once in a `cargo test --workspace` run beside the local-ci browser steps (machine loaded, about
-  1 GB free memory), on 471f726f8 plus t-2305; 3 of 3 alone, and the full local-ci workspace run on 789db3b82 passed it. Cause
-  unknown; rerun it under load (many threads, a concurrent browser) to find the race before changing it. Tried on gmktec (agent-42,
-  2026-12-15, t-7286, main of that day): 150 of 150 runs passed, six at a time beside 12 CPU-bound processes (load 12 to 18 on
-  12 cores), 3.5 s alone. Not reproduced, so no fix; the memory-starved case (about 1 GB free) was not tried.
 - `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
   t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
   `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
