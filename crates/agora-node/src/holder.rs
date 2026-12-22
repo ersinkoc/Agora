@@ -36,6 +36,8 @@ const END_WAIT: Duration = Duration::from_secs(3);
 const ENDING_WAIT: Duration = Duration::from_secs(1);
 /// After a holder could not be started or reached, new agents run in the node for this long before it is tried again.
 const BACKOFF: Duration = Duration::from_secs(30);
+/// An answer that took this long is noted in the log (t-13472).
+const SLOW_ANSWER: Duration = Duration::from_secs(3);
 
 /// Where the node's holder lives and how to start it.
 #[derive(Debug, Clone)]
@@ -44,6 +46,34 @@ pub struct HolderSetup {
     pub home: PathBuf,
     /// The `agora` binary: `agora hold --home <home>` is the holder.
     pub exe: PathBuf,
+}
+
+/// The function that asked, out of its closure's type name (`..::AgentLink::resize::{{closure}}`): for the log only.
+fn request_name(closure: &'static str) -> &'static str {
+    closure
+        .rsplit("::")
+        .find(|part| !part.starts_with('{'))
+        .unwrap_or("?")
+}
+
+/// t-13472: the log line for a holder that was slow to answer (its agents are all lost once it is slower than the link waits), or
+/// `None`. Never an agent's name or anything of the request.
+fn late_line(what: &str, took: Duration, failed: Option<&LinkError>) -> Option<String> {
+    let secs = took.as_secs_f32();
+    match failed {
+        Some(LinkError::Io(e))
+            if matches!(
+                e.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ) =>
+        {
+            Some(format!(
+                "holder: no answer to {what} within {secs:.1} s, the link is given up"
+            ))
+        }
+        _ if took >= SLOW_ANSWER => Some(format!("holder: slow, {what} took {secs:.1} s")),
+        _ => None,
+    }
 }
 
 /// One connection to the holder. Every call goes through one lock, and a failed link marks it broken for good: [`Self::gone`].
@@ -137,8 +167,13 @@ impl HolderSession {
         if self.gone() {
             return Err(LinkError::Closed);
         }
+        let what = request_name(std::any::type_name_of_val(&f));
         let mut client = self.client();
+        let asked = Instant::now();
         let r = f(&mut client);
+        if let Some(line) = late_line(what, asked.elapsed(), r.as_ref().err()) {
+            crate::log_line!("{line}, holder_pid={}", self.pid);
+        }
         if matches!(
             r,
             Err(LinkError::Io(_)
@@ -1518,5 +1553,26 @@ mod tests {
         assert!(!read_error_ends(&hiccup, 1));
         assert!(!read_error_ends(&hiccup, PIPE_RETRIES));
         assert!(read_error_ends(&hiccup, PIPE_RETRIES + 1));
+    }
+
+    /// t-13472: a silent holder is seen in the log with what was asked and how long; a quick answer, or a quick refusal, is not.
+    #[test]
+    fn a_late_holder_is_named_in_the_log_with_the_time_it_took() {
+        fn resize() -> &'static str {
+            request_name(std::any::type_name_of_val(&|| ()))
+        }
+        assert_eq!(resize(), "resize");
+        let silent = LinkError::Io(io::Error::from(io::ErrorKind::TimedOut));
+        let secs = Duration::from_secs_f32;
+        assert_eq!(
+            late_line("list", secs(10.04), Some(&silent)).unwrap(),
+            "holder: no answer to list within 10.0 s, the link is given up"
+        );
+        assert_eq!(
+            late_line("list", secs(4.0), None).unwrap(),
+            "holder: slow, list took 4.0 s"
+        );
+        assert_eq!(late_line("list", secs(2.9), None), None);
+        assert_eq!(late_line("list", secs(0.1), Some(&LinkError::Closed)), None);
     }
 }
