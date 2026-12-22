@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A terminal agent taken up from the holder still cannot ask through Needs you** (ADR-0200 layer 1, ADR-0118 Amendment E's build
+  note, t-12359). The take-up writes the hooks file afresh (`extras_for`) with a new ask binding, while the running tool keeps the one
+  it read at its launch, so its question is refused `binding` and its own dialog decides, though its state reports come back with
+  the token. A fix passes the binding through the holder as the token is, or keeps the launch's binding for the run.
 - **Which id Claude Code's hooks report after it moves a running conversation in place is not measured** (t-12337, agent-249).
   The node keeps the held (launch) id for the live run, so if the hooks name the new file's id instead, decision 6 refuses them.
   A person would see the agent's card stuck on a stale state (hook states stop, only the screen speaks) and its stand mail stop,
