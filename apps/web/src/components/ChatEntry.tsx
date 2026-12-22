@@ -739,10 +739,10 @@ const PermissionRecord = memo(function PermissionRecord({ line, onShow }: { line
 });
 
 // Where the day changes: a line with the date, in the reader's own format.
-function DateRule({ atMs }: { atMs: number }) {
-  const label = new Date(atMs).toLocaleDateString(getLanguage(), { weekday: 'long', month: 'long', day: 'numeric' });
+const DateRule = memo(function DateRule({ atMs }: { atMs: number }) {
+  const label = new Date(atMs).toLocaleDateString(useLanguage(), { weekday: 'long', month: 'long', day: 'numeric' });
   return <div role="separator" aria-label={label} className="flex items-center gap-3 py-1 text-xs text-muted"><span className="h-px flex-1 bg-line" /><span>{label}</span><span className="h-px flex-1 bg-line" /></div>;
-}
+});
 
 export function Item({ item, running, ended, flag, open, diffs, notice, queued, onShowRequest }: { item: TranscriptItem; running?: boolean; ended?: boolean; flag?: GroupFlag; open?: boolean; diffs?: ReadonlyMap<number, ChatLine>; notice: (l: ChatLine) => ReactNode; queued?: 'waiting' | 'not-sent'; onShowRequest?: () => void }) {
   switch (item.kind) {

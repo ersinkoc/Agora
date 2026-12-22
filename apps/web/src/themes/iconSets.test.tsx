@@ -3,7 +3,8 @@
 // its own, drawn once it has loaded and never a blank before.
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as icons from '../components/iconSets';
 import { Icon } from '../components/Icon';
 import { LUCIDE } from '../components/iconSet';
 import { TABLER_ROUNDED } from '../components/iconSetRounded';
@@ -85,4 +86,21 @@ describe('the icon sets of a theme', () => {
     act(() => root.unmount());
     host.remove();
   });
+});
+
+it('skips an unchanged glyph on a parent update and redraws a new name', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const reads = vi.spyOn(icons, 'useIconGlyphs');
+  try {
+    act(() => root.render(<Icon name="close" />));
+    const first = host.innerHTML;
+    act(() => root.render(<Icon name="close" />));
+    expect(reads).toHaveBeenCalledTimes(1);
+    act(() => root.render(<Icon name="more" />));
+    expect(host.innerHTML).not.toBe(first);
+  } finally {
+    act(() => root.unmount());
+    reads.mockRestore();
+  }
 });

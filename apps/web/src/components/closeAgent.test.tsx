@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage, t } from '../i18n';
+import * as sound from './SoundSettings';
+import { languageReady, setLanguage, t } from '../i18n';
 import type { AgentTileModel, SessionModel } from '../model';
 import { closeAsk, closeReasonKey, isCloseCommand, losesWork } from '../net/closeAgent';
 import { ChatActionsContext, type ChatActions } from './chatActions';
@@ -33,6 +34,28 @@ const withClose = (close: (a: AgentTileModel) => Promise<string | undefined>, no
 const openMenu = (id: string) => click(host.querySelector(`[data-agent="${id}"] button[aria-haspopup=menu]`));
 
 describe('Close agent: the confirm', () => {
+  it('skips unchanged actions on a usage tick and keeps the language and confirm current', async () => {
+    const close = vi.fn(async () => undefined);
+    const render = (a: AgentTileModel) => act(() => root.render(withClose(close, <Rows agents={[a]} />)));
+    const reads = vi.spyOn(sound, 'useSoundPrefs');
+    try {
+      render(agent());
+      expect(reads).toHaveBeenCalled();
+      reads.mockClear();
+      render(agent({ tokens: 123 }));
+      expect(reads).not.toHaveBeenCalled();
+      await act(async () => { setLanguage('tr'); await languageReady(); });
+      expect(host.querySelector('button[aria-haspopup=menu]')?.getAttribute('aria-label')).toBe(t('agent-actions', { name: 'one' }));
+      openMenu('n1/a-1');
+      click(byText(t('close-agent')));
+      render(agent({ name: 'changed', state: 'working' }));
+      expect(confirmTitle()).toContain('changed');
+      expect(confirmBox().textContent).toContain(t('close-working'));
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
   it('asks in a dialog, says what happens, and one click closes an idle agent', async () => {
     const close = vi.fn(async () => undefined);
     act(() => root.render(withClose(close, <Rows agents={[agent()]} />)));

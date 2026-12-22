@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage, t } from '../i18n';
+import { languageReady, setLanguage, t } from '../i18n';
 import { demoRichConversation } from '../demoChat';
 import type { AgentTileModel, ConfigOptionModel, SessionModel } from '../model';
 import { noticeText, type ChatLine, type ChatSource } from '../net/chat';
@@ -842,4 +842,23 @@ describe("a step's words, not its tool's name", () => {
     expect(shown[0]).toMatch(/^Run the parser tests cargo test -p parser/);
     expect(shown[1]).toMatch(/^mcp__agora_mesh__inbox/);
   });
+});
+
+it('formats an unchanged chat day once and updates the separator when the language changes', async () => {
+  const format = vi.spyOn(Date.prototype, 'toLocaleDateString');
+  const render = (atMs: number) => act(() => root.render(<Item item={{ kind: 'date', id: 'day', atMs }} notice={() => null} />));
+  const day = Date.UTC(2026, 4, 10, 12);
+  try {
+    render(day);
+    const english = host.textContent;
+    render(day);
+    expect(format).toHaveBeenCalledTimes(1);
+    await act(async () => { setLanguage('tr'); await languageReady(); });
+    expect(host.textContent).not.toBe(english);
+    const turkish = host.textContent;
+    render(day + 86_400_000);
+    expect(host.textContent).not.toBe(turkish);
+  } finally {
+    format.mockRestore();
+  }
 });

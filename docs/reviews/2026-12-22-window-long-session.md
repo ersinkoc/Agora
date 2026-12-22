@@ -114,3 +114,35 @@ On the web tree at `eb2ae1222`, a disposable release hub and node ran a shell an
 In both visible samples 40 agent resource events produced two commits in App. Each simulated hidden sample also received one node resource event and one reach change. React batched these differently. A Console clock commit involved 844–845 function components and the other broad commits involved 856–857. The clock feeds panel state and the inspector. Resource updates carry fresh history. Neither path changed.
 
 The recurring work came from four device polls and four follow-up updates of fingerprints and registration proofs, three unchanged pairing replies and two identical usage reports. No broad commit came from the connection probe on its own. Reusing the previous state for unchanged replies removed all 13 repeat commits in each sample. Changed replies still update immediately. A transient device check failure retries after 15 seconds while the directory remains current. A negative verification result stays negative. The before and after values describe one pair on this machine, with the probes enabled.
+
+## Streaming chat with 1, 10 and 40 agents
+
+These measurements used fake agents. In a private production build on blackview, a test relay repeated a fake adapter's chat append five times per second per agent, with staggered starts and one usage report per second. It held each turn open. The window displayed one chat and the list of agents. No terminal output drove this workload. After warm-up, each 15 second sample received three usage events and one resource event per agent. A separate initial run counted App calls, including renders that did not commit.
+
+In a Chromium profiling build, 23 commits containing only usage reports accounted for 3,887 calls to Icon with unchanged props. Icon took 7.4 ms of self time in total. CloseConfirm and CloseAgentMenu took 4.7 and 4.2 ms. Their agent prop changed identity even when their controls stayed the same. The date separator took another 3.5 ms. App and ExplorerRows accounted for 60.7 and 18.5 ms respectively, including work that depends on the new figures.
+
+The first change reuses unchanged glyphs, actions and chat day labels. It still reads permissions and team actions from the current agent, listens for language and theme changes, and mounts confirmation state only for the requested agent. The update schedule and agent projections are unchanged.
+
+Each duration in the table is wall time in ms from App entering render through React's commit hook, including any scheduling delay. The probes exclude the component profiler. Counts are broad commits with App work. Renderer CPU sums user and system ticks for renderer processes in the isolated test unit, as a percentage of one core. Values can exceed 100% on multiple cores. WebKit uses WPEWebProcess here. Its initial CPU filter found no process, so the WebKit cost rows use a repeat that counted it. P95 uses nearest rank and can equal the maximum in short samples.
+
+| Engine | Agents | Initial App calls/s | Commits before → after | Before median / p95 / max | After median / p95 / max | Renderer CPU % before → after |
+| --- | ---: | ---: | ---: | --- | --- | ---: |
+| Chromium | 1 | 0.27 | 4 → 4 | 10.5 / 11.8 / 11.8 | 10 / 10.8 / 10.8 | 6.86 → 6.80 |
+| Chromium | 10 | 1.73 | 24 → 23 | 11 / 13.3 / 13.5 | 7 / 12.8 / 13.3 | 11.46 → 11.66 |
+| Chromium | 40 | 1.93 | 29 → 29 | 13.1 / 26.3 / 28.5 | 11.1 / 24.3 / 24.9 | 24.65 → 24.39 |
+| WebKit | 1 | 0.27 | 4 → 4 | 11 / 13 / 13 | 11 / 14 / 14 | 62.37 → 56.37 |
+| WebKit | 10 | 0.93 | 13 → 14 | 9 / 15 / 15 | 10 / 13 / 13 | 125.34 → 108.42 |
+| WebKit | 40 | 1.07 | 15 → 12 | 15 / 32 / 32 | 13 / 27 / 27 | 129.40 → 121.27 |
+
+In a separate run a local shell was in front with 40 fake adapters behind it. Each row pools five groups of 50 synthetic keystrokes, with Ctrl+U between groups. Times in ms run to the DOM change or following animation frame as above. Each pair compares the original build with the first change.
+
+| Engine | Background | DOM p95 | Frame median | Frame p95 |
+| --- | --- | ---: | ---: | ---: |
+| Chromium | Idle | 33.8 → 33.4 | 19.2 → 18.2 | 36.6 → 35.9 |
+| Chromium | Streaming | 31.4 → 34.1 | 29.9 → 29.9 | 42.5 → 44.1 |
+| WebKit | Idle | 14.0 → 14.0 | 28.0 → 28.0 | 29.0 → 29.0 |
+| WebKit | Streaming | 16.0 → 16.0 | 28.0 → 28.0 | 35.0 → 34.0 |
+
+These single runs measure this workload on one machine. The commit counts vary with event batching. The idle controls help show how much key timing varies independently of streaming.
+
+At 40 streaming agents the p95 for a broad commit fell in both engines, but remained above 15 ms. The two frame p95 results moved in opposite directions. There is no consistent improvement in key timing here. The second profile still showed 760 action menu renders over 19 usage-only commits because team actions changed identity on every one.

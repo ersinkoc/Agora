@@ -1,7 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { historyAsk } from '../net/historyAsk';
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
+import { useLanguage } from '../useLanguage';
 import type { AgentTileModel } from '../model';
 import { closeAsk, closeReasonKey, losesWork, useCloseAsk, type CloseAsk } from '../net/closeAgent';
 import { RESTART_WAIT_MS, type RestartPlan } from '../net/restartAgent';
@@ -42,30 +43,45 @@ export const RestartAgentContext = createContext<RestartAgent | undefined>(undef
 // agent). While sounds are on in this browser it also mutes this agent's sounds (remembered here; net/sounds.ts).
 export const LeaderActionContext = createContext<((agent: AgentTileModel) => (MenuItem & { roles?: MenuItem }) | undefined) | undefined>(undefined);
 
-export function CloseAgentMenu({ agent, where = 'pane', session, onDesign, history, images }: { agent: AgentTileModel; session?: MenuItem; onDesign?: (id: string) => void; where?: CloseAsk['where'];
-  /** t-11614 slice 2 (M6): the frame draws the conversation with no chat bar (the phone), so its History opens from here. */ history?: boolean;
-  /** ADR-0199 step 2 (t-11708): the phone's Send an image, while a terminal that takes images is shown (it opens the picker the frame holds). */
-  images?: () => void }) {
+type ActionProps = {
+  where?: CloseAsk['where'];
+  session?: MenuItem;
+  onDesign?: (id: string) => void;
+  /** The phone has no chat bar, so History opens here. */
+  history?: boolean;
+  /** The phone's image picker for a terminal that accepts images. */
+  images?: () => void;
+};
+
+export function CloseAgentMenu({ agent, ...actions }: ActionProps & { agent: AgentTileModel }) {
+  // Resolve permissions and team actions against the current tile. Usage and resource
+  // updates can replace it without changing anything the menu needs.
   const can = useCanClose(agent);
-  const sounds = useSoundPrefs().on && canPlaySounds() && !agent.closed;
-  const muted = useSyncExternalStore(soundPrefs.subscribe, () => soundPrefs.isMuted(agent.id), () => false);
-  // ADR-0150: the agent's last reply, where its machine and its kind can read it.
   const reply = !!useContext(LastReplyContext)?.offered(agent);
   const leader = useContext(LeaderActionContext)?.(agent);
+  return <AgentActions {...actions} id={agent.id} name={agent.name} closed={agent.closed} can={can} reply={reply} leader={leader} />;
+}
+
+const AgentActions = memo(function AgentActions({ id, name, closed, can, reply, leader, where = 'pane', session, onDesign, history, images }: ActionProps & {
+  id: string; name: string; closed?: boolean; can: boolean; reply: boolean; leader?: MenuItem & { roles?: MenuItem };
+}) {
+  useLanguage();
+  const sounds = useSoundPrefs().on && canPlaySounds() && !closed;
+  const muted = useSyncExternalStore(soundPrefs.subscribe, () => soundPrefs.isMuted(id), () => false);
   const items: MenuItem[] = [
-    ...(reply ? [{ label: t('last-reply-copy'), icon: 'copy' as const, run: () => lastReplyAsk.ask(agent.id) }] : []),
-    ...(history ? [{ label: t('chat-browse'), icon: 'history' as const, run: () => historyAsk.ask(agent.id) }] : []),
+    ...(reply ? [{ label: t('last-reply-copy'), icon: 'copy' as const, run: () => lastReplyAsk.ask(id) }] : []),
+    ...(history ? [{ label: t('chat-browse'), icon: 'history' as const, run: () => historyAsk.ask(id) }] : []),
     ...(images ? [{ label: t('image-send-one'), icon: 'image' as const, run: images }] : []),
     ...(leader ? [leader] : []),
     ...(leader?.roles ? [leader.roles] : []),
     ...(session ? [session] : []),
-    ...(onDesign && !agent.closed ? [{ label: t('cards-row-design'), icon: 'idCard' as const, run: () => onDesign(agent.id) }] : []),
-    ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, divider: reply || !!history || !!images, run: () => soundPrefs.setMuted(agent.id, !muted) }] : []),
-    ...(can ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: sounds || reply || !!history || !!images, run: () => closeAsk.ask(agent.id, where) }] : []),
+    ...(onDesign && !closed ? [{ label: t('cards-row-design'), icon: 'idCard' as const, run: () => onDesign(id) }] : []),
+    ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, divider: reply || !!history || !!images, run: () => soundPrefs.setMuted(id, !muted) }] : []),
+    ...(can ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: sounds || reply || !!history || !!images, run: () => closeAsk.ask(id, where) }] : []),
   ];
   if (items.length === 0) return null;
-  return <Menu label={t('agent-actions', { name: visible(agent.name) })} items={items}><Icon name="more" /></Menu>;
-}
+  return <Menu label={t('agent-actions', { name: visible(name) })} items={items}><Icon name="more" /></Menu>;
+});
 
 // One dialog for one ask, even where the agent is drawn twice at once (two panes on the same agent): of the confirms drawn for the ask,
 // the first one mounted shows it. Only confirms for the current ask register, so the list is only ever theirs.
@@ -98,10 +114,16 @@ function useFirstToShow(wants: boolean): boolean {
 let restartSent: { ask: CloseAsk; plan: RestartPlan } | undefined;
 
 export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: CloseAsk['where'] }) {
+  const asked = useCloseAsk();
+  // A different place may observe the stop after the original pane disappears.
+  if (asked?.id !== agent.id) return null;
+  return <ActiveConfirm agent={agent} where={where} asked={asked} />;
+}
+
+function ActiveConfirm({ agent, where, asked }: { agent: AgentTileModel; where: CloseAsk['where']; asked: CloseAsk }) {
   const close = useContext(CloseAgentContext);
   const restart = useContext(RestartAgentContext);
-  const asked = useCloseAsk();
-  const mine = asked?.id === agent.id && asked.where === where;
+  const mine = asked.where === where;
   const again = mine && !!asked?.restart && !!restart;
   const [waiting, setWaiting] = useState<'no' | 'yes' | 'slow'>('no');
   useEffect(() => {

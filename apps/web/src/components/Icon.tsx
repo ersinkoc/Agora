@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { LUCIDE } from './iconSet';
 import { useIconGlyphs } from './iconSets';
 
@@ -17,7 +18,7 @@ export type IconName = keyof typeof LUCIDE | keyof typeof SYSTEMS;
 
 const isSystem = (name: IconName): name is keyof typeof SYSTEMS => name in SYSTEMS;
 
-export function Icon({ name, className = 'size-4' }: { name: IconName; className?: string }) {
+export const Icon = memo(function Icon({ name, className = 'size-4' }: { name: IconName; className?: string }) {
   const glyphs = useIconGlyphs();
   const cls = `${className} flex-none rtl:[&_path]:origin-center`;
   if (isSystem(name)) {
@@ -28,4 +29,4 @@ export function Icon({ name, className = 'size-4' }: { name: IconName; className
       {(glyphs?.[name] ?? LUCIDE[name]).map(([Tag, attrs], i) => <Tag key={i} {...attrs} />)}
     </svg>
   );
-}
+});

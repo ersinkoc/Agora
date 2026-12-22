@@ -1,0 +1,1 @@
+- While agents send messages, the window does less work redrawing icons, chat dates and agent controls (t-13190).
