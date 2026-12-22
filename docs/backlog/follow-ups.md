@@ -856,12 +856,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2 px just after switching to 480 px, once in three runs of the same build. The row was already flex and the next
   check found all three sort buttons. Both repeats measured zero tiny controls. Capture the boxes and frame timing
   at the first measurement before changing the test.
-- `crates/agora/tests/self_report.rs` `a_confined_agents_hooks_file_drives_its_reports_too` failed once on gmktec (2026-12-21,
-  agent-62, the whole `--test self_report` at `-j4`, nice 19, run straight after the agora-node lib tests, on dee21ca4f with
-  t-12291 step 3): `agora agent start hooky` exited non-zero in the rig (`self_report.rs:295`). The run's output was not kept. The test
-  alone passed 3 of 3, and three whole-suite runs straight after passed 19 of 19. Again on gmktec on 2026-12-22 (agent-69, the same line,
-  inside the whole agora test run; output not kept), then 20 whole-file runs passed. Looped the same day to catch it: 30 runs under load, 81 in four lanes with
-  load and scopes starting and ending, and one whole agora run, 0 failed. The failure text now holds the node's own log; keep it next time.
 - `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
   (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
   reproduced yet: next time keep the client's log and loop D1 alone under load (`docs/design/testing.md`, the CI flake recipe).

@@ -286,10 +286,19 @@ fn rig_in(
             .spawn()
             .expect("start node"),
     );
-    let sock = rig.home.join("node.sock");
+    // ControlServer binds before publishing the control token for a confined node. Wait for
+    // a read-only request to succeed so the one agent start cannot race that publication.
     let end = Instant::now() + Duration::from_secs(60);
-    while !sock.exists() {
-        assert!(Instant::now() < end, "node did not create its socket");
+    loop {
+        let (code, out, err) = rig.cli(&["agent", "list"]);
+        if code == 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "node did not answer agent list: {out}{err}\nthe node's log:\n{}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     let (code, out, err) = rig.cli(&["agent", "start", "hooky", "--project", "demo"]);
