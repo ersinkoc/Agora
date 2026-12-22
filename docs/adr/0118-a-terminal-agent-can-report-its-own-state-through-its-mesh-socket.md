@@ -382,7 +382,8 @@ The maintainer resolved these questions on 2026-11-27.
    refused starts once more without the file's arguments, without the grant and without its report socket and token, with the same
    identity and confinement otherwise: its state is read from its screen, and the node's log says why. At each start, before any agent,
    the node takes back the grants of runs an ended node left (`sweep_hook_grants`); `agora doctor` names each grant it keeps
-   (`hook-grant-kept`). Hooks given as arguments (Codex) still keep a confined Windows agent to its screen (t-10760). Tests:
+   (`hook-grant-kept`). Hooks given as arguments (Codex) keep a confined Windows agent to its screen: Codex runs them in PowerShell,
+   which does not start in a confined agent (ADR-0050's note of 2026-12-14, t-6742), so they would fail on every event (t-10760). Tests:
    `crates/agora-platform/tests/winhook_settings.rs`, `crates/agora-node/src/supervisor/tests.rs` `hook_settings_by_handle`,
    `spawn_plan.rs` `a_launch_without_its_hooks_file_keeps_everything_else`, and through the real node (S4)
    `crates/agora/tests/self_report.rs` `a_confined_windows_agents_hooks_file_is_granted_by_handle_and_read`: the confined agent reads

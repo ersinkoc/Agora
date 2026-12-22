@@ -65,11 +65,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   variables its manifest sets (t-12713); one that a WrongStack outside Agora started stays 300 s. So nothing stays for good.
   `end_own_scope` stays false: true would end helpers another agent uses two seconds after the stop. Not measured on Windows and macOS.
 
-- **On Windows a program that sets only focus reporting loses it after an unclean take-up** (t-12031, agent-249's read; Linux and
-  macOS fixed by t-12310). A Windows pseudo console turns 1004 on for every program at its start, so there 1004 alone still counts as
-  quiet (counted, no Windows terminal would be quiet and a take-up could write over the file it needs). Telling a program's own 1004
-  from the pseudo console's needs to know what ConPTY does with a program's `?1004h`: passes it on, or keeps it itself (agent-134 is
-  capturing it on WHITE). If ConPTY keeps it, there is nothing to tell apart and the row goes. Harmless (a missed focus event).
+- **On Windows a program that sets only focus reporting loses its focus events after an unclean take-up** (a known limit, harmless;
+  t-12031, t-12310 fixed Linux and macOS). ConPTY's capture (t-12320, WHITE): it sends its own `?1004h` first, passes a program's
+  `?1004h` on, never its `?1004l`, and drops our focus reports while the program has 1004 off. If it is ever reported as a real
+  problem: count 1004 where a `?1004h` came after the pseudo console's first output, so a focus-only file may outlive the program's own
+  `?1004l` (harmless, as ConPTY drops the events then), and never write a focus-only file over a richer one (t-12031's reason).
 - **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
   The node sends the image blocks with no text block, proved with `agora-fake-agent` only. A person's run per chat kind (claude-code,
   codex, gemini, opencode, ...) records whether each answers it or refuses it (`adapter.turn_failed`); the record goes into the ADR.
