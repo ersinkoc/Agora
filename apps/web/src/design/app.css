@@ -631,7 +631,9 @@
   .tile--work { @apply flex flex-col gap-3 p-4; }
   .tile__head--work { padding-inline-start: 0; flex-wrap: nowrap; gap: 0.625rem; }
   .tile__who { @apply grid min-w-0 flex-1 gap-0.5; }
-  .tile__who .tile__name { @apply truncate; }
+  .tile--short .tile__head { @apply flex-nowrap; }
+  .tile__identity { @apply grid min-w-0 flex-1 gap-0.5; }
+  .tile__identity .tile__name { @apply truncate; }
   .tile__sub { @apply min-w-0 truncate text-muted; font-size: var(--text-caption); }
   .tile__activity--one { @apply truncate; display: block; min-height: 0; background: var(--inset); }
   :root[data-layout='flat'] .tile__activity--one, :root[data-layout='flat'] [data-theme] .tile__activity--one { @apply bg-surface-0; }

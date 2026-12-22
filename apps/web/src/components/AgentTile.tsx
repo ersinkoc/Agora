@@ -64,14 +64,24 @@ function activity(a: AgentTileModel, ctx: TileContext): string {
 // The kind the avatar's letter comes from: what the node reported, else the first part of the generated name ("claude · amber").
 export const kindOf = (a: { kind?: string; name: string }): string => a.kind || a.name.split(' · ')[0] || '?';
 
+// Keep a shared number's machine on its own line. Only that prefix may shrink, never the number.
+function HomeIdentity({ name, number }: { name: string; number?: AgentNumberLabel }) {
+  const title = visible(name);
+  return <span className="tile__identity">
+    <span className="tile__name" title={title}>{title}</span>
+    <AgentNumber fit label={number} />
+  </span>;
+}
+
 // Who it is and how it is: the avatar (its colour lives here, never on an edge of the tile) in its state's ring (ADR-0024 Amendment B, K4),
 // the name, and the state as a pill. Failed is the red pill with a cross in a ring (ADR-0102).
-function Head({ agent, failed, number }: { agent: AgentTileModel; failed: boolean; number?: AgentNumberLabel }) {
+function Head({ agent, failed, number, short }: { agent: AgentTileModel; short?: boolean; failed: boolean; number?: AgentNumberLabel }) {
   const role = useAgentRole(agent.id);
   return (
     <span className="tile__head">
       <StateRing state={shownState(agent).state} failed={failed}><AgentAvatar role={role} accent={agent.accent} kind={kindOf(agent)} /></StateRing>
-      <span className="tile__name">{visible(agent.name)}{/* A space, so the number moves to the next line whole instead of breaking the name. */}{number && ' '}<AgentNumber label={number} /></span>
+      {short ? <HomeIdentity name={agent.name} number={number} /> :
+        <span className="tile__name">{visible(agent.name)}{number && ' '}<AgentNumber label={number} /></span>}
       <FinishedMark agentId={agent.id} />
       <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={failed} ringed />
     </span>
@@ -138,7 +148,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
           {/* The kind's mark on its tinted tile in its state's ring (ADR-0024 Amendment D decision 6: from 32 px the ring stays). */}
           <StateRing state={shownState(agent).state} failed={failed} size="l"><AgentAvatar role={role} accent={agent.accent} kind={kindOf(agent)} /></StateRing>
           <span className="tile__who">
-            <span className="tile__name">{visible(agent.name)}{context.number && ' '}<AgentNumber label={context.number} /></span>
+            <HomeIdentity name={agent.name} number={context.number} />
             {where && <span className="tile__sub">{where}</span>}
           </span>
           <FinishedMark agentId={agent.id} />
@@ -171,7 +181,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         onClick={() => onOpen?.(agent.id)} {...menu}
         aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${free ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}` })}
       >
-        <Head agent={agent} failed={failed} number={context.number} />
+        <Head short agent={agent} failed={failed} number={context.number} />
         {line ? <span className="tile__line" dir="auto">{visible(line)}</span> : null}
         <span className="tile__foot">
           <TileRole id={agent.id} />

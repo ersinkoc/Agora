@@ -32,6 +32,23 @@ const card = (a: AgentTileModel, over: { stale?: boolean } = {}) => {
   return host.querySelector('[data-working-card]') as HTMLElement;
 };
 
+describe('Home card identity', () => {
+  it.each([true, false])('keeps the number separate from the truncated name (working=%s)', (working) => {
+    const machine = 'Istanbul-Production-Quality-Assurance-Workstation';
+    const name = 'Quality assurance for the desktop application';
+    const number = { text: machine + ' #40', full: 'n1/agent-40' };
+    act(() => root.render(<AgentTile agent={agent(number.full, { name, machine })}
+      context={{ group: 'project', now: NOW, short: true, working, number }} />));
+    const label = host.querySelector('.tile__name');
+    expect(label?.textContent).toBe(name);
+    expect(label?.getAttribute('title')).toBe(name);
+    const mark = host.querySelector('[data-agent-number]');
+    expect(mark?.getAttribute('title')).toBe(number.full);
+    expect(mark?.querySelector('[aria-hidden]')?.lastElementChild?.textContent).toBe(' #40');
+    if (!working) expect(host.querySelector('.tile__where')?.textContent).toBe(machine);
+  });
+});
+
 describe("Home's Working card", () => {
   it('shows who, where, what it does now, its model · effort and how long it has worked', () => {
     const c = card(agent('teal'));
