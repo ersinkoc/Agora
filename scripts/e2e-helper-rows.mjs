@@ -60,6 +60,7 @@ const width = Number(params.get('w') ?? 272);
 // An agent's session bar (the row under its prompt) after a switch to a mode that skips approvals.
 const opt = (id, name, skipsPermissions = false) => ({ id, name, description: '', skipsPermissions });
 const session = { modes: [opt('default', 'Default'), opt('bypassPermissions', 'Bypass permissions', true)], models: [opt('sonnet', 'Sonnet')], currentMode: 'bypassPermissions', currentModel: 'sonnet', contextTokens: 48000, contextWindow: 200000 };
+if (params.has('switched')) Object.assign(fleet.find(a => a.id === 'white/a6'), { skipsPermissions: false, session });
 createRoot(document.getElementById('root')).render(params.get('page') === 'session'
   ? h('div', { id: 'bar', className: 'bg-surface-0', style: { width: width + 'px', padding: '12px 12px 72px' } },
     h('div', { className: 'flex flex-wrap items-center gap-x-3 gap-y-1.5' }, h(SessionBar, { part: 'controls', agentKey: 'white/a1', session, choose: async () => true })))
@@ -205,6 +206,41 @@ try {
       }
     }
     await ctx.close();
+  }
+  // t-12780: the plain Classic row and its hover tools must agree for a session switch, too.
+  for (const width of [200, 272]) for (const theme of ['light', 'dark', 'starter-classic']) {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, colorScheme: theme === 'light' ? 'light' : 'dark' });
+    if (theme === 'starter-classic') await page.addInitScript(() => localStorage.setItem('agora.theme.choice.v1', JSON.stringify({ dark: 'starter-classic', light: 'light' })));
+    await page.goto(`${base}?w=${width}&switched=1`);
+    const row = page.locator('[data-agent-row="white/a6"]');
+    await row.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const hover of [false, true]) {
+      if (hover) await row.hover({ position: { x: 6, y: 6 } });
+      else await page.mouse.move(900, 600);
+      await page.waitForTimeout(150);
+      const good = await row.evaluate((el, hover) => {
+        const own = el.querySelector('[data-no-ask="session"]');
+        const copy = el.parentElement.querySelector('[data-no-ask-copy] [data-no-ask="session"]');
+        const tools = el.parentElement.querySelector('[data-agent-actions]');
+        if (!own || !copy || !tools || own.getAttribute('aria-label') !== copy.getAttribute('aria-label')) return false;
+        // Transparent tools still take pointer events. Count the painted signs, including the row's when the tools miss it.
+        const opacity = Number(getComputedStyle(tools).opacity);
+        const box = el.getBoundingClientRect();
+        const seen = [...el.parentElement.querySelectorAll('[data-no-ask]')].filter(sign => {
+          const b = sign.getBoundingClientRect();
+          if (!b.width || !b.height || b.left < box.left || b.right > box.right || b.top < box.top || b.bottom > box.bottom) return false;
+          if (!opacity) return el.contains(sign);
+          return sign.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
+        });
+        return opacity === Number(hover) && seen.length === 1 && seen[0] === (hover ? copy : own);
+      }, hover);
+      if (!good) failed++;
+      const name = `classic-session-${width}-${theme}-${hover ? 'hover' : 'idle'}`;
+      console.log(`${good ? 'ok  ' : 'FAIL'} ${name}: one session sign`);
+      if (shots) await row.screenshot({ path: join(shots, name + '.png'), animations: 'disabled' });
+    }
+    await page.close();
   }
   // t-680: the parent note shows where it has room and gives way where it has none, the tooltip still naming the parent. Since the
   // two-line card (f1427df81) the model and change count are on line two, so only the name and the card's width decide it.

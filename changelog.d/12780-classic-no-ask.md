@@ -1,0 +1,1 @@
+- The Classic agent list now shows the red bolt when a session switches to a mode that acts without asking. The warning stays visible under the pointer and clears when the session switches back, unless the agent started with that permission.

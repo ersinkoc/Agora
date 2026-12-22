@@ -86,28 +86,30 @@ describe("the hover tools keep an agent's acts-without-asking sign (t-12193)", (
     // Only where the tools lie over the card: with room of their own (a touch screen) the card's sign is not covered.
     expect(copy.className).toContain('[@media(hover:none)]:hidden');
   });
-  // agent-249's S3: the copy is the sign the row itself draws, on both faces: the plain row (Classic, its own rule) and a card design
-  // (CardNoAsk, which also shows a session switched to a mode that skips approvals). Started so, switched so, and asking.
+  // t-12780: Classic and cards keep the same sign in the row and its hover tools throughout a session switch.
   it.each(['classic', 'spine'])('copies the row\'s own sign exactly on the %s face, started so, switched so or asking', async (selected) => {
     const session = { modes: [{ id: 'default', name: 'Default', description: '' }, { id: 'yolo', name: 'Bypass', description: '', skipsPermissions: true }], models: [], currentMode: 'yolo' };
     const agents = [
       { ...fleet[0], id: 'laptop/s1', name: 'started so' },
       { ...fleet[0], id: 'laptop/s2', name: 'switched so', skipsPermissions: false, session },
       { ...fleet[0], id: 'laptop/s3', name: 'asking', skipsPermissions: false },
+      { ...fleet[0], id: 'laptop/s4', name: 'started and switched', session },
     ] as AgentTileModel[];
     await act(async () => { await saveCards({ selected: 'classic', custom: [] }, { selected, custom: [] }, new Set()); });
     try {
-      draw(agents);
-      const signs: Record<string, string> = {};
-      for (const a of agents) {
-        const row = host.querySelector(`[data-agent-row="${a.id}"]`) as HTMLElement;
-        const own = row.querySelector('[data-no-ask]');
-        const copy = row.parentElement?.querySelector('[data-no-ask-copy]') as HTMLElement;
-        expect(copy.innerHTML).toBe(own?.outerHTML ?? '');
-        signs[a.name] = own?.getAttribute('data-no-ask') ?? 'none';
+      for (const currentMode of ['default', 'yolo', 'default']) {
+        draw(agents.map((a) => a.session ? { ...a, session: { ...a.session, currentMode } } : a));
+        for (const a of agents) {
+          const row = host.querySelector(`[data-agent-row="${a.id}"]`) as HTMLElement;
+          const expected = a.skipsPermissions ? 'started' : a.session && currentMode === 'yolo' ? 'session' : undefined;
+          const signs = row.querySelectorAll('[data-no-ask]');
+          expect(signs, a.name).toHaveLength(expected ? 1 : 0);
+          expect(signs[0]?.getAttribute('data-no-ask') ?? undefined).toBe(expected);
+          expect(row.title.includes('Runs without asking')).toBe(!!expected);
+          const copy = row.parentElement?.querySelector('[data-no-ask-copy]') as HTMLElement;
+          expect(copy.innerHTML).toBe(signs[0]?.outerHTML ?? '');
+        }
       }
-      // Which face shows what: the card's sign follows a session switch, the plain row's only how the agent was started.
-      expect(signs).toEqual({ 'started so': 'started', 'switched so': selected === 'spine' ? 'session' : 'none', asking: 'none' });
     } finally {
       await act(async () => { await saveCards({ selected, custom: [] }, { selected: 'classic', custom: [] }, new Set()); });
     }

@@ -5,11 +5,10 @@ import { useAgentMenu, useAgentPanel } from './agentMenu';
 import { AgentBack, giveMenu } from './AgentBack';
 import { AgentSheet } from './AgentSheet';
 import { GiveContext } from './GiveTask';
-import { giveAsk, useGiveSupport } from '../net/give';
+import { actsFreelyNow, giveAsk, useGiveSupport } from '../net/give';
 import type { MenuItem } from '../layout/Menu';
 import { mergeHandlers } from '../layout/ContextMenu';
 import { t } from '../i18n';
-import { NoAskBadge } from './NoAskBadge';
 import { LimitChip } from './Quota';
 import { forgetReasonKey } from '../net/forget';
 import { resumeReasonKey } from '../net/directory';
@@ -343,7 +342,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         }}
         onBlur={(e) => endNaming(a, place, e.currentTarget.value)} />
     </div>
-    : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
+    : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${actsFreelyNow(a) ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
       {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number: numbers.get(a.id), role: roles.get(a.id), doing, now, stale, title: session?.title }} /> : <>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
@@ -384,7 +383,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         </span>
         <LimitChip agent={a} compact fit />
       </span>
-      <NoAskBadge agent={a} nested bare />
+      <CardNoAsk agent={a} />
       <FinishedMark agentId={a.id} compact />
       <StatusMark state={a.state} />
       </>}
@@ -392,13 +391,13 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     {/* Rename and Close agent: the target is this card's agent. Shown on hover, while the card or they have keyboard focus (t-4157: Tab goes
         card, Rename, ⋯) and while the ⋯ menu is open; always on a touch screen. Where they show only
         on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own.
-        t-12193: lying over the card's end they would hide its acts-without-asking sign, which shows for the agent's whole life (threat model
-        T15), so the chip draws that same sign first: a picture with the same tooltip on hover, not a control (aria-hidden, no Tab stop, a
+        t-12193: lying over the card's end they would hide its acts-without-asking sign, which lasts for the agent's life when started so
+        (T15), or until it switches back (t-12780). The chip draws that same sign first: a picture with the same tooltip on hover, not a control (aria-hidden, no Tab stop, a
         click does nothing; the card's own sign keeps the name). Where the chip has room of its own (a touch screen, the phone) the card's
         sign is not covered and the copy is not drawn. */}
     {back && sheet && <AgentSheet agent={a} onClose={() => lessOf(a, place, true)}>{back}</AgentSheet>}
     {!isNaming(a.id, place) && !(back && !sheet) && <span data-agent-actions className={`absolute inset-y-0 end-0 my-auto me-1 flex h-fit ${layout ? '' : '[@media(hover:hover)]:min-h-8'} flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100`}>
-      <span aria-hidden data-no-ask-copy className="flex size-6 flex-none items-center justify-center empty:hidden [@media(hover:none)]:hidden">{layout ? <CardNoAsk agent={a} /> : <NoAskBadge agent={a} nested bare />}</span>
+      <span aria-hidden data-no-ask-copy className="flex size-6 flex-none items-center justify-center empty:hidden [@media(hover:none)]:hidden"><CardNoAsk agent={a} /></span>
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
       <CloseAgentMenu agent={a} where="row" session={session?.action} onDesign={setDesignFor} />
       <button type="button" className="ide-iconbtn size-6" data-agent-more={a.id} aria-expanded="false" aria-controls={`agent-back-${place}-${a.id}`} onClick={() => setMore({ id: a.id, place })}

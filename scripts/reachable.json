@@ -97,6 +97,7 @@
     {"id": "agent.model-chip-tooltip", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"click": "header [data-model-chip]"}], "expect": "[data-tip-bubble]"},
     {"id": "agent.use-breakdown", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}, {"click": "[data-agent-use-figure]"}], "expect": "[data-agent-use-breakdown] dt", "wait": 60000},
     {"id": "agent.use-jobs-line", "steps": [{"hash": "#/agent/laptop%2Fagent-2"}, {"click": "[data-agent-use-figure]"}], "expect": "[data-agent-use-breakdown] [data-agent-use-jobs]", "wait": 60000},
+    {"id": "agent.list-session-no-ask", "steps": [{"hash": "#/"}, {"place": "Agents"}], "expect": "[data-agent-row] [data-no-ask=\"session\"]"},
     {"id": "agent.list-use", "steps": [{"hash": "#/"}, {"place": "Agents"}], "expect": "[data-agent-row] [data-agent-use-line]", "wait": 60000},
     {"id": "agent.chat-add-images", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}], "expect": "form [data-composer-image-add]"},
     {"id": "agent.chat-sent-images", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"chooseImage": "form [data-composer-image-add]"}, {"fill": "form textarea", "text": "look"}, {"click": "form [data-send]"}], "expect": "[role=log] [data-chat-image]", "wait": 20000},

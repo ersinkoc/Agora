@@ -32,10 +32,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   still says blocked for a permission question or AskUserQuestion. The same quoted words also keep the `[[ready]]` rules (which
   exclude "Esc to cancel" and "Enter to confirm") from typing into an idle agent until its screen changes. Unverified on 2.1.353:
   the exclusions rest on the 2.1.319–2.1.351 captures.
-- **The Classic row shows no acts-without-asking sign for a session switched into a mode that skips approvals** (t-12193, agent-249's
-  review). Card designs show it (`CardNoAsk`, which follows `actsFreely(session)`); the plain row's `NoAskBadge` follows only how the agent
-  was started, so a T15 sign is missing there. **decision**: whether Classic follows `CardNoAsk`. The hover tools' copy follows whichever
-  the row draws.
 - **The desktop icon's strokes soften at 16 px** (t-12286, agent-272). The wing is recognisable, but its strokes are only
   1.07 px wide and run together. Try a dedicated 16 px drawing for the PNG and the matching ICO entry with a smaller inset
   and a stroke near 3.4 on the 24-unit grid. Compare it at native size on the taskbar before changing the other sizes.
