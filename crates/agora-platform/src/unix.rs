@@ -787,17 +787,7 @@ pub(crate) fn spawn_lock() -> std::sync::MutexGuard<'static, ()> {
 
 /// See [`crate::free_space`].
 pub(crate) fn free_space(path: &std::path::Path) -> io::Result<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    // SAFETY: an all-zero `statvfs` is a valid value of the plain C struct the call fills.
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: a NUL-terminated path and a struct that outlive the call.
-    cvt(unsafe { libc::statvfs(c.as_ptr(), &mut st) })?;
-    // The field widths differ between systems (32 bits on some); widened, never truncated.
-    #[allow(clippy::unnecessary_cast)]
-    let (avail, size) = (st.f_bavail as u64, st.f_frsize as u64);
-    Ok(avail.saturating_mul(size))
+    disk_space(path).map(|(_, free)| free)
 }
 
 /// See [`crate::disks`]: the size of the file system that holds `path` and what this user may still use there.
@@ -805,12 +795,25 @@ pub(crate) fn disk_space(path: &std::path::Path) -> io::Result<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes())
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    // SAFETY: an all-zero `statvfs` is a valid value of the plain C struct the call fills.
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: a NUL-terminated path and a struct that outlive the call.
-    cvt(unsafe { libc::statvfs(c.as_ptr(), &mut st) })?;
-    #[allow(clippy::unnecessary_cast)]
-    let (blocks, avail, size) = (st.f_blocks as u64, st.f_bavail as u64, st.f_frsize as u64);
+    // F517802: macOS counts a `statvfs` in 32 bits (a 20 TB volume read as 4.4 TB) and a `statfs` in 64, which the types hold to here.
+    #[cfg(target_os = "macos")]
+    let (blocks, avail, size): (u64, u64, u64) = {
+        // SAFETY: an all-zero `statfs` is a valid value of the plain C struct the call fills.
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: a NUL-terminated path and a struct that outlive the call.
+        cvt(unsafe { libc::statfs(c.as_ptr(), &mut st) })?;
+        (st.f_blocks, st.f_bavail, u64::from(st.f_bsize))
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (blocks, avail, size) = {
+        // SAFETY: an all-zero `statvfs` is a valid value of the plain C struct the call fills.
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: a NUL-terminated path and a struct that outlive the call.
+        cvt(unsafe { libc::statvfs(c.as_ptr(), &mut st) })?;
+        // The field widths differ between systems (32 bits on some); widened, never truncated.
+        #[allow(clippy::unnecessary_cast)]
+        (st.f_blocks as u64, st.f_bavail as u64, st.f_frsize as u64)
+    };
     Ok((blocks.saturating_mul(size), avail.saturating_mul(size)))
 }
 
