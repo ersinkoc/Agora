@@ -37,7 +37,7 @@ import { AttentionStrip } from './components/AttentionStrip';
 import { when } from './net/time';
 import { NetworkView } from './components/NetworkView';
 import { machinePartHash, machinesHash } from './net/paletteExtras';
-import { MACHINE_PARTS, MACHINE_PART_KEYS, type MachinePart } from './shell/machineItem';
+import { MACHINE_PARTS, MACHINE_PART_KEYS, machineItem, type MachinePart } from './shell/machineItem';
 import { visible } from './net/hidden';
 import { AutoTakeoverDialog, AutoTakeoverStrip } from './components/AutoTakeover';
 import type { AutoTakeoverHost } from './net/autoTakeover';
@@ -755,6 +755,8 @@ export function MachinesPage({ machines, agents = [], onBack, backLabel, onForge
   /** S7c (t-11055): with `focus`, the machine's part the address names (`#/machines/<id>/<part>`), Overview when none. */
   part?: MachinePart; machines: readonly MachineModel[]; agents?: readonly AgentTileModel[]; onBack: () => void; backLabel?: string; onForget?: (ids: string[], refuseReturn: boolean) => Promise<Map<string, string | undefined>>; pairing?: PairingUi; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; heldGrants?: (machine: string) => Promise<HelperGrant[]>; revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>; live?: boolean; workspaces?: WorkspaceActions; updates?: UpdateActions }) {
   const selected = machines.find((machine) => machine.id === focus);
+  // An empty list during reconnect is not evidence that the machine has gone. Plans and Map are list addresses too.
+  const missing = live && !selected && machineItem(focus).id !== undefined;
   return (
     <PageFrame wide title={selected ? visible(selected.name) : t('machines-title')}
       onBack={selected ? () => { window.location.hash = machinesHash(); } : onBack}
@@ -763,6 +765,9 @@ export function MachinesPage({ machines, agents = [], onBack, backLabel, onForge
           one row that scrolls sideways and folds nothing into a menu; each tab is the window's address, and draws that part alone. */}
       {/* What the card's head said (its system, online or not, Hub or Standby), as the window's head says it; its name is the title and its
           facts are Overview's. */}
+      {missing && <p role="status" data-missing-machine="" className="kit-card m-0 text-sm">
+        {t('machine-missing')} <a className="link" href={machinesHash()}>{t('shell-all-machines')}</a>
+      </p>}
       {selected && <div className="machine-page-head" data-machine-head="">
         <OsTile os={selected.os} />
         {(selected.hubLocal || selected.following) && <Pill tone="accent">{t(selected.hubLocal ? 'shell-machine-hub' : 'shell-machine-standby')}</Pill>}

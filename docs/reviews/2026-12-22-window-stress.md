@@ -52,4 +52,4 @@ In the small demo at 1440 × 900 the text of all 13 visible map labels ran outsi
 
 The separate English live pass also found a machine notice on the list and Updates pages. The confinement warning included a 60-character name. It widened the 390 px page by 379 px. The demo needs `?demo-agent-namespaces` to show the same warning. Its title now wraps.
 
-For a stale machine address, opening the laptop's Permissions after clearing the list showed the machine list, 0 of 0 online and Add a machine. The page gave no explanation for the missing target.
+For a stale machine address, opening the laptop's Permissions after clearing the list showed the machine list, 0 of 0 online and Add a machine. The page gave no explanation for the missing target. The phone now explains that the machine is no longer listed and links to All machines once connected. Offline entries keep their details. During reconnect the page waits before reporting an absence. The regression checks cover the missing link and the return to Machines in both languages and themes.

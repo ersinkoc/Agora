@@ -111,7 +111,7 @@ pinch zoom stays on.
      (`#/machines/<id>`) has the window's tabs (ADR-0024 Amendment C, S7c): Overview, Updates, Permissions and Settings last, one row
      that scrolls sideways, each a finger and the window's address (`#/machines/<id>/<part>`), so a link from the window opens the
      same part. Over the tabs it says its system, Hub or Standby, and online or not; its name is the page's title, and Back is All
-     machines.
+     machines. If a link names a machine that is no longer listed, the page says so once connected and offers **All machines**.
    - No count shows at 0.
 
    **More** (`#/more`, t-4421, the frame `phoneMore`) is no longer a tab. It is the ⋯ in the header of every place of the bar (Home,

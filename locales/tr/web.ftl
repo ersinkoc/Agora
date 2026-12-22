@@ -318,6 +318,7 @@ audit-action-sign-out = Çıkış yaptı
 audit-action-password-set = Ekran parolasını ayarladı
 audit-action-password-clear = Ekran parolasını kaldırdı
 machines-title = Makineler
+machine-missing = Bu makine artık listede yok.
 machines-empty = Henüz bağlı makine yok.
 machine-online = Çevrimiçi
 machine-offline = Çevrimdışı

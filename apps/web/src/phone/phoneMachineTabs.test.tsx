@@ -27,4 +27,16 @@ describe("a machine's tabs on the phone's Machines page (S7c, t-11055)", () => {
     expect(draw('laptop')).toContain('data-part="overview"');
     expect(draw()).not.toContain('data-machine-part');
   });
+  it('explains a missing machine only after the list is live and preserves the way back', () => {
+    const page = (focus: string, live: boolean, items: typeof machine[] = []) => renderToStaticMarkup(
+      <MachinesPage machines={items} focus={focus} live={live} onBack={() => undefined} />);
+    const html = page('gone', true);
+    expect(html).toContain('This machine is no longer on the list.');
+    expect(html).toContain('href="#/machines"');
+    expect(html).not.toContain('data-machine-part');
+    expect(page('gone', true, [machine])).toContain('Laptop');
+    expect(page('gone', false)).not.toContain('data-missing-machine');
+    expect(page('laptop', true, [{ ...machine, online: false }])).not.toContain('data-missing-machine');
+    for (const tab of ['plans', 'map', 'health']) expect(page(tab, true)).not.toContain('data-missing-machine');
+  });
 });

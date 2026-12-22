@@ -330,6 +330,7 @@ audit-action-sign-out = Signed out
 audit-action-password-set = Set the screen password
 audit-action-password-clear = Removed the screen password
 machines-title = Machines
+machine-missing = This machine is no longer on the list.
 machines-empty = No machines connected yet.
 machine-online = Online
 machine-offline = Offline

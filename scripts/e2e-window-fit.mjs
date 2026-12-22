@@ -42,6 +42,14 @@ try {
       if (shots) await page.screenshot({ path: join(shots, `fit-${tag}-${name}.png`) });
     };
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+    await open('#/machines/removed-machine/permissions', '[data-missing-machine]');
+    const back = page.locator('[data-missing-machine] a[href="#/machines"]');
+    check(await back.isVisible() && await fits(), `${tag} a missing machine explains the way back`);
+    await shot('missing-machine');
+    await back.click();
+    await page.waitForURL(url => url.hash === '#/machines');
+    await page.locator('[data-missing-machine]').waitFor({ state: 'detached' });
+    check(await page.locator('.machine-card').count() > 0, `${tag} return to the machine list clears the message`);
     await open('#/machines/laptop/updates', '[data-agent-namespaces] .kit-callout__title');
     check(await fits(), `${tag} machine name fits in the confinement notice`);
     await shot('notice');

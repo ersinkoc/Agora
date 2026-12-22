@@ -8,10 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **Explain a missing machine on a saved phone link** (t-13301). With no machines, opening
-  `#/machines/laptop/permissions` on a phone shows the machine list and Add a machine. The address still names
-  the missing machine. Check again with a live removal and distinguish an initial load from a machine that has
-  gone before offering an explanation. See the [window survey](../reviews/2026-12-22-window-stress.md).
 - **Check the working symbol's animation cost with a busy sidebar** (t-13190). Chromium recorded 10,208 animation
   invalidations in 50 keys. Moving opacity to the wrapper with containment helped Chromium frame p95 but gave no
   gain in WebKit. Repeat with a textContent observer and both engines before changing the animation. See the
@@ -826,6 +822,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- On Linux, `cards-theme-desktop-dark` differed by 28,552 pixels once (t-13301, 2026-12-22). The saved HTML
+  had no folded count for `demo-login` where the matching draw had `data-folded` and `data-group-counts-one`.
+  All changed pixels were in the project list. Compare load and font timing with the plugin case below before
+  changing the shared wait. Keep the baseline and zero tolerance.
 - On Linux, the pinned visual check timed out once on plugin desktop light waiting for the login project counts to fold
   (`scripts/visual-regression.mjs`, 2026-12-22, t-12960). The full repeat matched all 28 screens. At 1280 × 900, 30 more
   light draws folded correctly (10 normal, 10 with 4× CPU slowdown, 5 with the font delayed 1.7 s, 5 with both). On the

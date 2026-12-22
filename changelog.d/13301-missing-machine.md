@@ -1,0 +1,1 @@
+- On a phone, a link to a machine that is no longer listed now explains what happened and offers a link back to All machines (t-13301).
