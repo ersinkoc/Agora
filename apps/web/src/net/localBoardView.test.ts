@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import Long from 'long';
 import { agora } from '../gen/agora.js';
-import { applyEvent, boardKey, boards, fromSnapshot, projectBoard } from './view';
+import { applyEvent, boardKey, boards, fromSnapshot, projectBoard, shown } from './view';
 import { teamBoard, teamKey } from './team';
 import { teamRequest } from './teamActions';
 
@@ -18,6 +18,21 @@ const event = (producerId: string, change: agora.v1.LocalTaskBoardChanged.$Prope
 });
 
 describe('node-local Review projection', () => {
+  it('hides only the forgotten writer’s board until it connects again', () => {
+    const writers = ['alpha', 'beta'];
+    const view = fromSnapshot({
+      nodes: writers.map(nodeId => ({ nodeId, online: false })),
+      localReviewBoards: writers.map(nodeId => ({ nodeId, projectId: p, revision, state: writable })),
+      tasks: writers.map(localBoardNodeId => ({ projectId: p, localBoardNodeId, ...task(localBoardNodeId) })),
+    });
+    const titles = () => boards(shown(view)).map(b => b.tasks[0]?.title);
+    expect(titles()).toEqual(writers);
+    applyEvent(view, 1, { producerId: 'hub', body: 'nodeForgotten', nodeForgotten: { nodeId: 'alpha' } });
+    expect(titles()).toEqual(['beta']);
+    applyEvent(view, 2, { producerId: 'hub', body: 'nodeLink', nodeLink: { nodeId: 'alpha', up: true, generation: 2 } });
+    expect(titles()).toEqual(writers);
+  });
+
   it('keeps the shared card and two local writers distinct across snapshot, overflow and promotion', () => {
     const view = fromSnapshot({
       pos: 8,

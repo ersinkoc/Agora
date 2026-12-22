@@ -1931,6 +1931,7 @@ export function shown(v: View): View {
     approvals: keep(v.approvals, (k) => !under(k)),
     withTerminal: new Set([...v.withTerminal].filter((k) => !under(k))),
     trusted: v.trusted && keep(v.trusted, (id) => !hidden.has(id)),
+    localReviewBoards: v.localReviewBoards && keep(v.localReviewBoards, (_, board) => !hidden.has(board.writer)),
     quota: v.quota && keep(v.quota, (node) => !hidden.has(node)),
   };
 }

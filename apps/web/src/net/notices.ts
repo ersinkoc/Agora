@@ -223,9 +223,14 @@ export function usePersonalNotices(command: Command | undefined, view: View | un
   return asks ? rows : NO_LISTS;
 }
 
+// ADR-0130: both kinds of acceptance come from the shared board. A machine's own board can reuse the task number.
+function acceptanceBoards(boards: readonly BoardModel[]) {
+  return new Map(boards.filter((b) => !b.writer).map((b) => [foldProjectId(b.projectId), b]));
+}
+
 /** The newest `limit` personal notices as Team chat rows, with titles from the boards (a task the window cannot see has none). */
 export function personalRows(notices: readonly PersonalNoticeModel[], boards: readonly BoardModel[], limit = 5): NoticeRowModel[] {
-  const byProject = new Map(boards.map((b) => [foldProjectId(b.projectId), b]));
+  const byProject = acceptanceBoards(boards);
   return [...notices]
     .sort((a, b) => b.acceptedMs - a.acceptedMs || b.createdMs - a.createdMs || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
     .slice(0, limit)
@@ -257,7 +262,7 @@ export function flowRows(flows: readonly FlowNoticeModel[], boards: readonly Boa
 
 /** The newest `limit` notices, with titles from the boards; a task the window has not seen yet has none (the row says so). */
 export function noticeRows(notices: readonly ProjectNoticeModel[], boards: readonly BoardModel[], limit = 5): NoticeRowModel[] {
-  const byProject = new Map(boards.map((b) => [foldProjectId(b.projectId), b]));
+  const byProject = acceptanceBoards(boards);
   return [...notices]
     .sort((a, b) => b.acceptedMs - a.acceptedMs || b.createdMs - a.createdMs || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
     .slice(0, limit)

@@ -206,6 +206,16 @@ const board = (projectId: string, tasks: { taskId: string; title: string }[]): B
   ({ projectId, project: `name-${projectId}`, reviewEnabled: true, folders: [], leases: [], tasks: tasks.map((t) => ({ id: `${projectId}/${t.taskId}`, taskId: t.taskId, title: t.title, status: 'done', owner: '' })) });
 
 describe('notices in Team chat', () => {
+  it('takes accepted task titles only from the shared board, even with a matching local number', () => {
+    const shared = board('p', [{ taskId: 't1', title: 'Shared' }]);
+    const local = { ...board('p', [{ taskId: 't1', title: 'Local' }]), writer: { id: 'desk', name: 'Desk' } };
+    const notice = { id: 'n1', projectId: 'p', taskId: 't1', revision: 1, acceptedMs: 10, channel: '#ops', createdMs: 10 };
+    const titles = (list: BoardModel[]) => [noticeRows([notice], list)[0]?.title, personalRows([notice], list)[0]?.title];
+    expect(titles([shared, local])).toEqual(['Shared', 'Shared']);
+    expect(titles([local, shared])).toEqual(['Shared', 'Shared']);
+    expect(titles([local])).toEqual([undefined, undefined]);
+  });
+
   it('are the newest few, with the board\'s title, among the messages by time, without anyone\'s name', () => {
     const notices: ProjectNoticeModel[] = [
       { id: 'n1', projectId: 'p', taskId: 't1', revision: 1, acceptedMs: 1000, channel: '#ops', createdMs: 1000 },
