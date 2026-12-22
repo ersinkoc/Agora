@@ -45,3 +45,11 @@ With empty data, Home offered to connect a machine, project addresses explained 
 The project controls can scroll away when the phone is short. Columns still scroll their own cards. In the demo check the first lane at 844 × 390 measured 117 px at normal text and 181 px at double text. Adding 2,000 px of content left its height unchanged. Machine names, permission actions, disk paths and values wrap when they run out of room. WebKit also needed the English takeover action to wrap at double text.
 
 Run `node scripts/e2e-window-fit.mjs` with the browser setup used for the phone frame check. Repeat with `E2E_ENGINE=webkit`. Set `AGORA_SCREENSHOTS` to a directory to save each view. These checks exercise existing controls. The reachability list keeps their existing entries.
+
+## Details, map and notices
+
+In the small demo at 1440 × 900 the text of all 13 visible map labels ran outside its box at double text. With label dimensions scaled before placement, seven labels fit. Extra names count toward their group, and the symbols remain. The details panel now fits the available width. The test checks the Close control and six subject tabs against both panel and viewport edges.
+
+The separate English live pass also found a machine notice on the list and Updates pages. The confinement warning included a 60-character name. It widened the 390 px page by 379 px. The demo needs `?demo-agent-namespaces` to show the same warning. Its title now wraps.
+
+For a stale machine address, opening the laptop's Permissions after clearing the list showed the machine list, 0 of 0 online and Add a machine. The page gave no explanation for the missing target.

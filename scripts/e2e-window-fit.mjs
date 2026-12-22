@@ -26,7 +26,7 @@ try {
     const page = await ctx.newPage();
     page.on('pageerror', (error) => check(false, `${tag} ${error.message}`));
     await page.addInitScript((lang) => localStorage.setItem('ui.language', lang), lang);
-    await page.goto(base + '#/demo');
+    await page.goto(base + '?demo-agent-namespaces#/demo');
     await page.waitForSelector('.phone__bottom');
     await page.addStyleTag({ content: 'html { transition: none !important; }' });
     await page.evaluate(async () => {
@@ -42,6 +42,9 @@ try {
       if (shots) await page.screenshot({ path: join(shots, `fit-${tag}-${name}.png`) });
     };
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+    await open('#/machines/laptop/updates', '[data-agent-namespaces] .kit-callout__title');
+    check(await fits(), `${tag} machine name fits in the confinement notice`);
+    await shot('notice');
     await open('#/machines/laptop/permissions', '[data-machine-part="permissions"][aria-current="page"]');
     check(await page.getByText('W'.repeat(60)).count() > 0, `${tag} long name loaded`);
     for (const scale of [100, 200]) {
@@ -75,6 +78,41 @@ try {
       check(height >= 88 && await fits(), `${tag} ${scale}% sideways task lane has room for two touch targets (${height}px)`);
       await task.click({ trial: true, timeout: 1800 }).catch(() => check(false, `${tag} ${scale}% task can be tapped`));
       await shot('tasks-' + scale);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(base + '#/machines/map');
+    await page.waitForSelector('.fleet-map__tag');
+    await page.addStyleTag({ content: 'html { transition: none !important; }' });
+    await page.locator('.inspector__tabs').waitFor();
+    for (const scale of [100, 200]) {
+      await page.evaluate(scale => document.documentElement.style.setProperty('font-size', scale + '%', 'important'), scale);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      // Wait for the map to place labels after the pane and the text finish resizing.
+      await page.waitForFunction(() => {
+        const labels = document.querySelectorAll('.fleet-map__tag');
+        return labels.length && [...labels].every(e => e.scrollHeight <= e.clientHeight + 1);
+      }, null, { timeout: 2500 }).catch(() => {});
+      const size = await page.evaluate(() => {
+        const panel = document.querySelector('.inspector__panel');
+        const rect = panel.getBoundingClientRect();
+        const controls = panel.querySelectorAll(':scope > div:first-child button, .inspector__tabs button');
+        const inside = [...controls].every(e => {
+          const r = e.getBoundingClientRect();
+          return r.width > 0 && r.left >= rect.left - 1 && r.right <= Math.min(innerWidth, rect.right) + 1;
+        });
+        const tags = [...document.querySelectorAll('.fleet-map__tag')];
+        const clipped = tags.filter(tag => {
+          const box = tag.getBoundingClientRect();
+          return [...tag.children].some(child => {
+            const r = child.getBoundingClientRect();
+            return r.top < box.top - 1 || r.bottom > box.bottom + 1;
+          });
+        });
+        return { inside, controls: controls.length, tags: tags.length, clipped: clipped.length };
+      });
+      check(size.inside && size.controls >= 7, `${tag} ${scale}% the close button and all details tabs fit`);
+      check(size.tags > 0 && !size.clipped, `${tag} ${scale}% map labels fit (${size.clipped}/${size.tags} cut)`);
+      await shot('map-' + scale);
     }
     await ctx.close();
   }

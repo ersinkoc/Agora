@@ -1694,7 +1694,7 @@
   .kit-chip { @apply grid flex-none place-items-center rounded-s; width: 1.75rem; height: 1.75rem; background: color-mix(in oklab, var(--kit-fg) 22%, var(--surface-1)); color: var(--kit-fg); }
   .kit-callout { @apply grid items-start gap-x-3 gap-y-1 rounded-m border text-ink; grid-template-columns: auto minmax(0, 1fr) auto; padding: 0.75rem 0.875rem; background: var(--kit-tint); border-color: var(--kit-line); }
   .kit-callout > .kit-chip { grid-row: span 2; }
-  .kit-callout__title { @apply m-0 min-w-0 font-semibold; font-size: var(--text-strong); }
+  .kit-callout__title { @apply m-0 min-w-0 wrap-anywhere font-semibold; font-size: var(--text-strong); }
   .kit-callout__body { @apply col-start-2 m-0 min-w-0 break-words; }
   .kit-callout__actions { @apply col-start-3 row-span-2 row-start-1 flex flex-wrap gap-2 self-center; }
   @container (max-width: 28rem) { .kit-callout__actions { @apply col-span-2 col-start-2 row-span-1 row-start-auto; } }

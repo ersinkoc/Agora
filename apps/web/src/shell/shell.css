@@ -245,8 +245,8 @@
    44 px rail of them. It takes its own column, so it never covers the main area; from 1024 px the open panel has the width the person
    dragged (the resizer on its inner edge, 320 px at first). */
 .shell-end { grid-area: end; position: relative; display: flex; min-height: 0; }
-.shell-end > .inspector { flex: 1; }
-.inspector__tabs { display: flex; flex: none; gap: var(--space-1); padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--border); }
+.shell-end > .inspector { flex: 1; min-width: 0; }
+.inspector__tabs { display: flex; flex: none; gap: min(var(--space-1), 1.5%); padding: var(--space-1) min(var(--space-2), 2.8%); border-bottom: 1px solid var(--border); }
 .shell-end__resize { position: absolute; inset-block: 0; inset-inline-start: 0; z-index: 10; display: none; }
 @media (min-width: 1024px) {
   .shell-end[data-open='true'] { width: var(--shell-end-w); }

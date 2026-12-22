@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Explain a missing machine on a saved phone link** (t-13301). With no machines, opening
+  `#/machines/laptop/permissions` on a phone shows the machine list and Add a machine. The address still names
+  the missing machine. Check again with a live removal and distinguish an initial load from a machine that has
+  gone before offering an explanation. See the [window survey](../reviews/2026-12-22-window-stress.md).
 - **Check the working symbol's animation cost with a busy sidebar** (t-13190). Chromium recorded 10,208 animation
   invalidations in 50 keys. Moving opacity to the wrapper with containment helped Chromium frame p95 but gave no
   gain in WebKit. Repeat with a textContent observer and both engines before changing the animation. See the

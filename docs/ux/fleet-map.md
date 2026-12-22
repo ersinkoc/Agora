@@ -6,7 +6,8 @@ them. Use **Projects** to see the agents on each project, with their machine sho
 
 The Map initially shows **Projects** when more than one project is visible, and **Machines** otherwise. The window remembers which view
 you choose on this device. **Labels** controls agent names. **All** fits as many as it can, **Busiest** shows working agents and agents
-that need you, and **None** leaves the group names. The map places labels for agents that need you first. A **+N** by a group counts
+that need you, and **None** leaves the group names. The map makes room for larger labels as you increase the text size. Fewer names may fit.
+The map places labels for agents that need you first. A **+N** by a group counts
 agents whose names or markers were folded. When a group name cannot fit beside its marker, a numbered key below the map pairs them.
 Every visible marker has an accessible name and a tooltip.
 

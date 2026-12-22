@@ -118,14 +118,21 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
   // The map's box is unmounted while the Team tab shows and a new one mounts on the way back, so the size is watched on whichever
   // box is in the page (a callback ref), and a box that left the page (its size read as 0) never shrinks the picture.
   const [box, setBox] = useState<HTMLDivElement | null>(null);
+  // The text can resize independently of the pane, including during a font size transition.
+  const rem = useRef<HTMLSpanElement>(null);
+  const [labelScale, setLabelScale] = useState(1);
   const [size, setSize] = useState({ w: 600, h: 600 });
   useEffect(() => {
     if (!box || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(([e]) => {
-      if (!e || !box.isConnected || e.contentRect.width === 0 || e.contentRect.height === 0) return;
-      setSize({ w: Math.max(120, e.contentRect.width), h: Math.max(120, e.contentRect.height) });
+    const ro = new ResizeObserver(entries => {
+      if (!box.isConnected) return;
+      for (const { target, contentRect: { width, height } } of entries) {
+        if (target === rem.current) setLabelScale(Math.max(1, width / 16));
+        else if (target === box && width && height) setSize({ w: Math.max(120, width), h: Math.max(120, height) });
+      }
     });
     ro.observe(box);
+    if (rem.current) ro.observe(rem.current);
     return () => ro.disconnect();
   }, [box]);
 
@@ -192,19 +199,21 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
   const namesCount = t('map-label', { machines: machines.length, agents: map.agents.length });
   const { labels, hidden, names, unplaced } = useMemo(() => {
     const names = new Map(map.groups.map((group) => [group.id, visible(group.name) || otherName]));
+    // SVG uses CSS pixels. Reserve space for the label's rem text before collision detection.
+    const lineHeight = 24 * labelScale;
     const groupLabels = map.groups.map((group): MapLabel => ({
-      ...point(group), w: labelWidth(names.get(group.id) ?? '', 130) + 32, h: 24,
+      ...point(group), w: (labelWidth(names.get(group.id) ?? '', 130) + 32) * labelScale, h: lineHeight,
       key: `group:${group.id}`, kind: 'group', direction: group.angle + Math.PI / 2,
     }));
     const agentLabels = map.agents.map((agent): MapLabel => ({
-      ...point(agent), w: labelWidth(grouping === 'projects'
+      ...point(agent), w: (labelWidth(grouping === 'projects'
         ? (agent.name.length >= agent.machineName.length ? visible(agent.name) : visible(agent.machineName))
-        : visible(agent.name), 136) + (roles.has(agent.id) ? 22 : 0),
-      h: grouping === 'projects' ? 39 : 24, key: `agent:${agent.id}`, kind: 'agent',
+        : visible(agent.name), 136) + (roles.has(agent.id) ? 22 : 0)) * labelScale,
+      h: grouping === 'projects' ? 39 * labelScale : lineHeight, key: `agent:${agent.id}`, kind: 'agent',
       state: agent.state, direction: Math.atan2(agent.y, agent.x),
     }));
     const labels = mapLabels([
-      { ...point(map.hub), w: labelWidth(hubName, 152), h: 24, key: 'hub', kind: 'hub', direction: 0 },
+      { ...point(map.hub), w: labelWidth(hubName, 152) * labelScale, h: lineHeight, key: 'hub', kind: 'hub', direction: 0 },
       ...groupLabels, ...agentLabels,
     ], [
       { ...point(map.hub), w: 30, h: 30 },
@@ -219,7 +228,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
     const unplaced = new Map(map.groups.filter((group) => !byKey.has(`group:${group.id}`))
       .map((group, index) => [group.id, index + 1]));
     return { labels: byKey, hidden, names, unplaced };
-  }, [grouping, hubName, labelMode, map, otherName, point, roles, size]);
+  }, [grouping, hubName, labelMode, labelScale, map, otherName, point, roles, size]);
   // The graph changes with its data and dimensions. Animation updates only the flight markers.
   const scene = useMemo(() => <>
     <g aria-hidden="true">
@@ -323,6 +332,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
       {shown === 'team' ? <TeamMap fleet={fleet} machines={machines} boards={visibleBoards} onOpen={onOpen} lead={tabs}
         onBoard={(b, trigger) => setTeamBoard({ board: b, trigger })} /> : <>
       <div className={`fleet-map${empty ? ' fleet-map--empty' : ''}`} ref={setBox}>
+        <span ref={rem} aria-hidden="true" className="pointer-events-none absolute invisible w-4" />
         {empty ? <p className="muted m-0">{t('machines-empty')}</p> :
           <svg aria-label={grouping === 'machines' ? namesCount : t('map-panel')} viewBox={`0 0 ${size.w} ${size.h}`} role="group">
             {scene}
