@@ -618,6 +618,31 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-preview-notice.mjs
         timeout-minutes: 5
+      - name: Build the desktop app's tunnel for the browser (no desktop needed)
+        id: tunnel
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: cargo build --locked -p agora-desktop-tunnel --example mirror_harness
+      - name: Inside the desktop app a preview shows through its own loopback address, and its credential reaches no other (ADR-0194)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' && steps.tunnel.outcome == 'success' }}
+        run: node scripts/e2e-preview-mirror.mjs
+        timeout-minutes: 5
+      - name: The same preview inside the desktop app under WebKit (ADR-0194)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' && steps.tunnel.outcome == 'success' }}
+        run: node scripts/e2e-preview-mirror.mjs
+        env:
+          E2E_ENGINE: webkit
+        timeout-minutes: 5
+      # The desktop app's window is this page through this tunnel; from 0.3.88 to 0.3.93 its plugin panels were empty and no check saw it.
+      - name: The window works through the desktop app's own tunnel, a plugin's panel too (t-13191)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' && steps.tunnel.outcome == 'success' }}
+        run: node scripts/e2e-desktop-tunnel.mjs
+        timeout-minutes: 5
+      - name: The same through the desktop app's tunnel under WebKit (t-13191)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' && steps.tunnel.outcome == 'success' }}
+        run: node scripts/e2e-desktop-tunnel.mjs
+        env:
+          E2E_ENGINE: webkit
+        timeout-minutes: 5
       - name: Under a name the hub is reached by, the window connects only to its own WebSocket origin (t-583 W002)
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-connect-src.mjs
