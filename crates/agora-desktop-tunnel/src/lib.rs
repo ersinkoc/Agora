@@ -18,7 +18,9 @@ use std::time::Duration;
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
-use tokio::io::{copy_bidirectional, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{
+    copy, copy_bidirectional, sink, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
+};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
@@ -196,6 +198,58 @@ fn fetch_site(head: &[u8], navigation: bool, entry: bool) -> bool {
                 && one("sec-fetch-dest").as_deref() == Some("document")
         }
         Some(_) => false,
+    }
+}
+
+/// The one script a page of another origin may ask the tunnel for: the loader of a plugin's frame (ADR-0114). The frame is sandboxed, so
+/// its origin is opaque and the webview calls its request for the loader `cross-site`. The file is the same for everyone and holds no secret.
+const FRAME_LOADER: &str = "GET /plugin-frame.js HTTP/1.1";
+
+/// How long the loader's answer may take, so that a hub that never ends it does not hold one of the tunnel's connections.
+const LOADER_TIME: Duration = Duration::from_secs(30);
+
+/// Whether the request head asks, from another site, for the plugin frame's loader as a script. Such a request is answered by itself
+/// ([`frame_loader`]) and never opens a connection that could carry a second one, which nothing would check.
+fn asks_for_frame_loader(head: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(head) else {
+        return false;
+    };
+    let only = |name: &str, value: &str| {
+        let mut found = text
+            .split("\r\n")
+            .skip(1)
+            .filter_map(|l| l.split_once(':'))
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name));
+        matches!((found.next(), found.next()), (Some((_, v)), None) if v.trim().eq_ignore_ascii_case(value))
+    };
+    text.split("\r\n").next() == Some(FRAME_LOADER)
+        && only("sec-fetch-site", "cross-site")
+        && only("sec-fetch-mode", "no-cors")
+        && only("sec-fetch-dest", "script")
+}
+
+/// Answers a plugin frame's request for its loader: the tunnel asks the hub itself, with nothing of the frame's request, on a
+/// connection that ends with the answer. Whatever else the frame's connection sends is read and thrown away (left unread, it would make
+/// the system reset the connection and lose the answer).
+async fn frame_loader<S: AsyncRead + AsyncWrite + Unpin>(
+    inbound: &mut TcpStream,
+    outbound: &mut S,
+    port: u16,
+) -> std::io::Result<()> {
+    let ask = format!("{FRAME_LOADER}\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    outbound.write_all(ask.as_bytes()).await?;
+    let (mut from, mut to) = inbound.split();
+    let answer = async {
+        copy(outbound, &mut to).await?;
+        to.shutdown().await
+    };
+    let rest = async {
+        let _ = copy(&mut from, &mut sink()).await;
+        std::future::pending::<()>().await
+    };
+    tokio::select! {
+        done = answer => done,
+        () = rest => Ok(()),
     }
 }
 
@@ -467,7 +521,8 @@ async fn open_with_limit(
                     return;
                 }
                 // ADR-0194: a page on a preview's mirror is the same site as this one: its requests to the tunnel are refused.
-                if !fetch_site(&first[..head_len], false, true) {
+                let loader = asks_for_frame_loader(&first[..head_len]);
+                if !loader && !fetch_site(&first[..head_len], false, true) {
                     let _ = inbound.write_all(FORBIDDEN).await;
                     let _ = inbound.shutdown().await;
                     return;
@@ -483,6 +538,11 @@ async fn open_with_limit(
                 else {
                     return;
                 };
+                if loader {
+                    let answer = frame_loader(&mut inbound, &mut outbound, local.port());
+                    let _ = tokio::time::timeout(LOADER_TIME, answer).await;
+                    return;
+                }
                 // The bytes already read go first, unchanged; from then on the tunnel copies without reading.
                 if outbound.write_all(&first).await.is_err() {
                     return;
@@ -659,6 +719,92 @@ mod tests {
         assert_eq!(send(t.local, &[&two]).await, REFUSED);
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(reached.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// A plugin's frame is sandboxed, so the webview asks for its loader from another site: that one script loads, and its connection
+    /// carries nothing else (t-6678).
+    #[tokio::test]
+    async fn a_plugin_frames_loader_loads_and_its_connection_carries_nothing_else() {
+        let ca = Ca::generate("hub CA").unwrap();
+        let (cert, key) = ca.issue_server(&["localhost".to_string()]).unwrap();
+        let acceptor = agora_hub::tls::acceptor_with(&cert, &key, ca.cert_pem(), true).unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hub_addr = l.local_addr().unwrap();
+        // A hub that says everything it was sent in a short while, however many requests that is.
+        tokio::spawn(async move {
+            while let Ok((s, _)) = l.accept().await {
+                let Ok(mut s) = acceptor.accept(s).await else {
+                    continue;
+                };
+                let (mut got, mut buf) = (Vec::new(), [0u8; 1024]);
+                while let Ok(Ok(n @ 1..)) =
+                    tokio::time::timeout(Duration::from_millis(300), s.read(&mut buf)).await
+                {
+                    got.extend_from_slice(&buf[..n]);
+                }
+                let _ = s.write_all(&got).await;
+                let _ = s.shutdown().await;
+            }
+        });
+        let t = open(&hub_addr.to_string(), ca.cert_pem(), 0).await.unwrap();
+        let port = t.local.port();
+        let head = |line: &str, site: &str, mode: &str, dest: &str| {
+            format!("{line} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: a=b\r\nAuthorization: Bearer x\r\nSec-Fetch-Site: {site}\r\nSec-Fetch-Mode: {mode}\r\nSec-Fetch-Dest: {dest}\r\n\r\n")
+        };
+        let loader = head("GET /plugin-frame.js", "cross-site", "no-cors", "script");
+        let second = format!("POST /second HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+        let asked = format!(
+            "GET /plugin-frame.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        );
+        assert_eq!(send(t.local, &[&loader]).await, asked);
+        // A second request, in the same write or after it, never reaches the hub.
+        assert_eq!(send(t.local, &[&format!("{loader}{second}")]).await, asked);
+        assert_eq!(send(t.local, &[&loader, &second]).await, asked);
+        // Nor does a body on the request.
+        let body = loader.replace("Cookie: a=b", "Content-Length: 4") + "body";
+        assert_eq!(send(t.local, &[&body]).await, asked);
+        // Another file, spelling, method, way of asking or a page on a preview's port is refused as before.
+        let refused = String::from_utf8(FORBIDDEN.to_vec()).unwrap();
+        for (line, site, mode, dest) in [
+            ("GET /plugin-frame.js?x", "cross-site", "no-cors", "script"),
+            ("GET /plugin-frame.html", "cross-site", "no-cors", "script"),
+            ("GET //plugin-frame.js", "cross-site", "no-cors", "script"),
+            ("GET /./plugin-frame.js", "cross-site", "no-cors", "script"),
+            (
+                "GET /a/../plugin-frame.js",
+                "cross-site",
+                "no-cors",
+                "script",
+            ),
+            ("GET /plugin-frame%2Ejs", "cross-site", "no-cors", "script"),
+            ("GET /Plugin-Frame.js", "cross-site", "no-cors", "script"),
+            ("GET /plugin-frame.js/", "cross-site", "no-cors", "script"),
+            ("HEAD /plugin-frame.js", "cross-site", "no-cors", "script"),
+            ("GET /api/v1/snapshot", "cross-site", "no-cors", "script"),
+            ("GET /ws", "cross-site", "websocket", "websocket"),
+            ("GET /", "cross-site", "no-cors", "script"),
+            ("POST /plugin-frame.js", "cross-site", "no-cors", "script"),
+            ("GET /plugin-frame.js", "cross-site", "cors", "script"),
+            ("GET /plugin-frame.js", "cross-site", "no-cors", "empty"),
+            ("GET /plugin-frame.js", "same-site", "no-cors", "script"),
+        ] {
+            let asked = head(line, site, mode, dest);
+            assert_eq!(
+                send(t.local, &[&asked]).await,
+                refused,
+                "{line} {site} {mode} {dest}"
+            );
+        }
+        // Not a request for a path of this tunnel at all.
+        for line in [
+            "GET  /plugin-frame.js".to_string(),
+            format!("GET http://127.0.0.1:{port}/plugin-frame.js"),
+        ] {
+            let asked = head(&line, "cross-site", "no-cors", "script");
+            assert_eq!(send(t.local, &[&asked]).await, REFUSED, "{line}");
+        }
+        let twice = loader.replace("Cookie: a=b", "Sec-Fetch-Site: same-origin");
+        assert_eq!(send(t.local, &[&twice]).await, refused);
     }
 
     /// ADR-0088: the tunnel's port is named for the node while the tunnel lives, and the name goes with it.

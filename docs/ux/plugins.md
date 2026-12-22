@@ -820,7 +820,15 @@ runs.
   display. Two dark runs and one light run showed the plugin hint and dotted underline on `AB-1` and the HTTPS hint on
   the overlapping match in the URL. The open decision kept the panel closed. One click after closing the decision
   opened only the declared panel and left its frame inert. The frame drew one `AB-1` / `ticket` delivery and
-  `no-gesture` for its attempted action. The macOS WKWebView and Windows WebView2 proofs are pending, so t-6678 stays open.
+  `no-gesture` for its attempted action. That app was older than the tunnel's `Sec-Fetch-Site` rule (0.3.88, next item).
+- Terminal links in the macOS desktop app (2026-12-22, t-6678): the same case passed in three runs out of three (two dark, one
+  light) and a control without the grant (no hint, a click opens nothing, the HTTPS hint still shows), in `apps/desktop` (Tauri 2,
+  the system WKWebView, WebKit 22625.2.8.11.9 on macOS 27.2.1, Apple silicon) through its pinned TLS tunnel to a scratch hub,
+  screen unlocked and the window in front; every input event the page saw was trusted. **It found that no plugin ran in the app:** the
+  frame's origin is opaque, so WebKit asks for `plugin-frame.js` as `cross-site`, and since 0.3.88 the tunnel answered 403 (ADR-0194's
+  rule); before the fix the panel opened empty at the same step in every run. The driver was local and not committed: a release
+  build under its own identifier that hands `NSEvent`s to its own window (mouse moves through the web view's tracking areas) and gives
+  WebKit a fixed WebCrypto key, as its scratch home has no keychain. Windows WebView2 is pending, so t-6678 stays open.
 - Reload on save in a real browser (`scripts/screenshots-plugin-reload.mjs`, headless Chromium under the hub's headers per path, the
   file picker stood in for): a plugin loaded through the picker is listed as watched, a changed package that passes starts a new frame
   that draws the new version and is inert, and one that fails keeps the running frame with the reason above it; screenshots
