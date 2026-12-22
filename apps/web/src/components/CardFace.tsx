@@ -20,9 +20,9 @@ import { AgentAvatar, StatusMark } from './kit';
 import { roleIcons, roleWords } from './kit/RoleBadge';
 import { wakeDetails } from './UnreadChip';
 import { reachWords } from './NoMailChip';
-import { NoAskBadge } from './NoAskBadge';
+import { NoAskBadge, showsNoAsk } from './NoAskBadge';
 import { ContextBar, hasContextBar } from './SessionBar';
-import { actsFreely, contextLabel } from './sessionChoice';
+import { contextLabel } from './sessionChoice';
 import { LimitChip } from './Quota';
 import { FinishedMark } from './FinishedMark';
 import './cardThemes.css';
@@ -152,7 +152,7 @@ export function cardValue(field: Field, f: Facts): string | undefined {
     case 'path': return activity?.path;
     case 'step': return activity?.step;
     case 'reach': return reachWords(a);
-    case 'permissions': return a.skipsPermissions || actsFreely(s) ? t('agent-does-not-ask') : undefined;
+    case 'permissions': return showsNoAsk(a) ? t('agent-does-not-ask') : undefined;
     case 'allowed': return a.alwaysAllowed?.length ? t('agent-always-allowed-short') : undefined;
     case 'confined': return a.confinement && t(({ off: 'agent-confined-none', worktree: 'agent-confined-worktree', 'worktree-offline': 'agent-confined-offline' })[a.confinement]);
     case 'held': return a.heldTooLong?.files ? t('held-too-long-files', { count: a.heldTooLong.files }) : undefined;
@@ -167,8 +167,7 @@ export function cardValue(field: Field, f: Facts): string | undefined {
 // The card's acts-without-asking sign, started so or switched so (a session in a mode that skips approvals). The Agents list's hover tools
 // draw this same one over the card's end (Explorer), so the sign they cover and the one they show cannot differ.
 export function CardNoAsk({ agent: a }: { agent: AgentTileModel }) {
-  const skip = !a.skipsPermissions && actsFreely(a.session);
-  return <NoAskBadge agent={skip ? { skipsPermissions: true } : a} session={skip} nested bare />;
+  return <NoAskBadge agent={a} nested bare />;
 }
 
 export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Facts; preview?: boolean }) {

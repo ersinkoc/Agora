@@ -217,6 +217,22 @@ describe('answering in the row', () => {
 
 describe('a tile', () => {
   const ctx = { group: 'machine' as const, now: NOW };
+  it('matches each tile’s sign and accessible name to the current session, preserving launch warnings', () => {
+    const session = { modes: [{ id: 'free', name: 'Free', description: '', skipsPermissions: true }], models: [], currentMode: 'free', currentModel: '', contextTokens: 0, contextWindow: 0 };
+    for (const context of [undefined, ctx, { ...ctx, short: true }, { ...ctx, working: true }]) {
+      for (const [mode, started, closed, kind] of [
+        ['free', false, false, 'session'], ['ask', false, false, ''], ['free', true, false, 'started'],
+        ['free', false, true, ''], ['ask', true, true, 'started'],
+      ] as const) {
+        const a = agent('a', { session: { ...session, currentMode: mode }, skipsPermissions: started, closed });
+        const html = render(<AgentTile agent={a} context={context} />);
+        expect(html.match(/data-no-ask="/g) ?? []).toHaveLength(kind ? 1 : 0);
+        if (kind) expect(html).toContain(`data-no-ask="${kind}"`);
+        expect(/<button[^>]*aria-label="[^"]*Runs without asking/.test(html)).toBe(!!kind);
+      }
+    }
+  });
+
   it('is a plain tile without the console context, and says Failed for a failure, in its name as on its pill', () => {
     expect(render(<AgentTile agent={agent('a')} />)).toContain('claude · a, Working');
     const failed = render(<AgentTile agent={agent('a', { state: 'finished', closed: true, exitCode: 1 })} />);

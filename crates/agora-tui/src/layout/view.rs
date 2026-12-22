@@ -1565,12 +1565,16 @@ mod tests {
         assert!(!all.contains("tui-notice-accepted"), "{all}");
     }
 
-    fn waiting_rows(cols: u16, locale: &str) -> Vec<String> {
+    fn waiting_rows(cols: u16, locale: &str, session: bool) -> Vec<String> {
         let catalog = agora_i18n::Catalog::for_locale(locale);
         let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
         let rows = ["Ada", "Bob", "gmktec-ubuntu Ada"].map(|name| crate::app::Row {
             id: format!("m/{name}"),
-            label: name.to_string(),
+            label: if session {
+                format!("{name} [{}]", text(key!("tui-badge-no-ask-session"), &[]))
+            } else {
+                name.to_string()
+            },
             state: text(key!("tui-state-needs-you"), &[]),
             needs_you: true,
             terminal: true,
@@ -1637,10 +1641,23 @@ mod tests {
     }
 
     #[test]
+    fn narrow_approval_panes_keep_names_before_the_session_warning() {
+        for locale in ["en", "tr"] {
+            for width in [30, 33] {
+                let rows = waiting_rows(width, locale, true);
+                assert!(
+                    rows[0].starts_with("! Ada [") && rows[1].starts_with("! Bob ["),
+                    "{rows:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn narrow_approval_panes_keep_the_waiting_agents_names() {
         for locale in ["en", "tr"] {
             for width in [12, 16, 17, 19, 48] {
-                let rows = waiting_rows(width, locale);
+                let rows = waiting_rows(width, locale, false);
                 assert!(
                     rows[0].starts_with("! Ada ") && rows[1].starts_with("! Bob "),
                     "{rows:?}"

@@ -92,6 +92,7 @@ pub(super) fn console(
                 layout_check = true;
                 c.app
                     .layout_act(agora_tui::layout::engine::Action::Prune { alive });
+                c.signs = agora_tui::client::SessionSigns::from_reports(&s, session.configs());
                 c.snapshot = Some(*s);
                 c.quotas = session.quotas().to_vec();
                 // ADR-0096: a Helper started here that is now ready gets its first message.
@@ -215,10 +216,20 @@ pub(super) fn console(
                 redraw = true;
             }
         }
+        // ADR-0090: the settings the open chat agent reported (the effort on its line, what `/effort` and `/set` take).
+        if session.take_configs_changed() {
+            if let Some(pane) = chat.as_mut() {
+                take_report(pane, session.configs());
+            }
+            if let Some(s) = &c.snapshot {
+                c.signs = agora_tui::client::SessionSigns::from_reports(s, session.configs());
+            }
+            redraw = true;
+        }
         let rows = c
             .snapshot
             .as_ref()
-            .map(|s| app_rows(s, now_ms(), &text))
+            .map(|s| app_rows_with_signs(s, now_ms(), &text, &c.signs))
             .unwrap_or_default();
         if let Some(i) = rows.iter().position(|r| !r.header && r.id == c.selected) {
             c.app.selected = i;
@@ -785,13 +796,6 @@ pub(super) fn console(
                 }
                 ChatEvent::Quiet => {}
             }
-        }
-        // ADR-0090: the settings the open chat agent reported (the effort on its line, what `/effort` and `/set` take).
-        if session.take_configs_changed() {
-            if let Some(pane) = chat.as_mut() {
-                take_report(pane, session.configs());
-            }
-            redraw = true;
         }
         // The open agent's terminal takes the pane's size (as `agora terminal attach` takes the window's), once per agent and size.
         let pane = c.app.areas(area).terminal;

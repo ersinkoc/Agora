@@ -78,7 +78,7 @@ const machineName = (a: AgentTileModel, machines: readonly { id: string; name: s
 
 /** The acts-without-asking sign for an agent that acts without asking now: started so, or switched to a mode or setting that skips approvals. */
 function FreeBadge({ agent, nested = true }: { agent: AgentTileModel; nested?: boolean }) {
-  return <NoAskBadge agent={{ skipsPermissions: actsFreelyNow(agent) }} session={!agent.skipsPermissions} nested={nested} />;
+  return actsFreelyNow(agent) ? <NoAskBadge agent={agent} nested={nested} /> : null;
 }
 
 /** One agent in the picker: name, kind, machine, its state, and whether it acts without asking. One button, at least 44 px high. */

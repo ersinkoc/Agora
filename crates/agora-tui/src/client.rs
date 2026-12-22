@@ -11,8 +11,8 @@ use std::time::Duration;
 use crate::device::{approval_message, grant_message, new_grant_id, Device};
 use agora_protocol::frame::{kinds, STREAM_CLOSE, STREAM_COMMANDS, STREAM_CONTROL, STREAM_EVENTS};
 use agora_protocol::v1::{
-    command_ok, command_request, command_response, CommandOk, CommandRequest, CommandResponse,
-    ErrorInfo, PersonRole, Snapshot,
+    command_ok, command_request, command_response, AgentSnapshot, CommandOk, CommandRequest,
+    CommandResponse, ErrorInfo, PersonRole, SessionConfigOption, SessionConfigType, Snapshot,
 };
 use agora_protocol::ws::{connect_with_token, Conn};
 use agora_protocol::Frame;
@@ -389,6 +389,59 @@ pub struct Configs {
     /// ADR-0090: the slash commands each agent offers (`AgentCommands`; the hub replays the last one right after the snapshot, and a
     /// later one replaces it). The names, hints and descriptions are the agent's own words: untrusted, shown as plain text.
     pub commands: std::collections::HashMap<String, Vec<agora_protocol::v1::AgentCommand>>,
+}
+
+/// Whether `a` acts without asking now, as the web window decides it (`actsFreely`): started so (a launch option, ADR-0059), or its
+/// current mode skips approvals (ADR-0058), or one of its config options is on a value that does (ADR-0090 Amendment A: a boolean that
+/// skips them and is "true", a select whose current choice skips them). `configs`: what its machine reported after the snapshot
+/// ([`crate::client::Session::configs`]): its config options, and its modes when they changed since the snapshot.
+pub fn acts_freely(a: &AgentSnapshot, configs: &Configs) -> bool {
+    let (modes, current) = configs
+        .modes
+        .get(&a.agent_id)
+        .map_or((a.modes.as_slice(), a.current_mode.as_str()), |(m, c)| {
+            (m.as_slice(), c.as_str())
+        });
+    a.skips_permissions
+        || (!current.is_empty() && modes.iter().any(|m| m.skips_permissions && m.id == current))
+        || configs
+            .options
+            .get(&a.agent_id)
+            .is_some_and(|options| options.iter().any(config_skips))
+}
+
+/// Whether a config option is on a value that makes the agent act without asking: for a boolean the flag is on the option and only
+/// "true" does, for a select the flag is on the chosen choice.
+fn config_skips(o: &SessionConfigOption) -> bool {
+    if o.r#type == SessionConfigType::Boolean as i32 {
+        o.skips_permissions && o.current == "true"
+    } else {
+        o.choices
+            .iter()
+            .any(|c| c.id == o.current && c.skips_permissions)
+    }
+}
+
+/// Only the display state needed by the console between reports, including while a dialog holds the session.
+/// A launch warning is permanent and always takes precedence over a temporary one.
+#[derive(Default)]
+pub struct SessionSigns(std::collections::HashSet<String>);
+
+impl SessionSigns {
+    pub fn from_reports(snapshot: &Snapshot, configs: &Configs) -> Self {
+        Self(
+            snapshot
+                .agents
+                .iter()
+                .filter(|a| a.running && !a.skips_permissions && acts_freely(a, configs))
+                .map(|a| a.agent_id.clone())
+                .collect(),
+        )
+    }
+
+    pub(crate) fn shows(&self, a: &AgentSnapshot) -> bool {
+        a.running && self.0.contains(&a.agent_id)
+    }
 }
 
 /// At most this many agents' options are kept, each at most [`MAX_OPTIONS`] (a hub cannot make the client's memory grow).

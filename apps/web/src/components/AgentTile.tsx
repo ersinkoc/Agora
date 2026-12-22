@@ -9,7 +9,7 @@ import { ago } from '../net/time';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, RoleBadge, StateRing, StatusPill, Tag } from './kit';
 import { useAgentRole } from './useAgentRole';
-import { NoAskBadge } from './NoAskBadge';
+import { NoAskBadge, showsNoAsk } from './NoAskBadge';
 import { AsksLessChip } from './AllowAlways';
 import { ConfinedChip } from './Confined';
 import { RunsInsideChip } from './RunsInside';
@@ -93,6 +93,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
   const menu = useAgentMenu('row')(agent);
   const role = useAgentRole(agent.id);
   const facts = useId();
+  const free = showsNoAsk(agent);
   const said = unseen ? `${stateWord}, ${t('finished-unseen')}` : stateWord;
   if (!context) {
     return (
@@ -100,7 +101,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         type="button"
         className={`tile tile--${failed ? 'failed' : agent.state}`}
         onClick={() => onOpen?.(agent.id)} {...menu}
-        aria-label={`${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}`}
+        aria-label={`${visible(agent.name)}, ${said}${free ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}`}
       >
         <Head agent={agent} failed={failed} />
         <RunsInsideChip agent={agent} nested />
@@ -131,7 +132,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         // The label names it; what it does now, its model and how long are read after it (the label replaces the button's content).
         aria-describedby={[line && `${facts}-line`, plan && `${facts}-plan`, brain && `${facts}-brain`, `${facts}-when`].filter(Boolean).join(' ')}
         onClick={() => onOpen?.(agent.id)} {...menu}
-        aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}` })}
+        aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${free ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}` })}
       >
         <span className="tile__head tile__head--work">
           {/* The kind's mark on its tinted tile in its state's ring (ADR-0024 Amendment D decision 6: from 32 px the ring stays). */}
@@ -168,7 +169,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         type="button"
         className={`tile tile--short tile--${failed ? 'failed' : agent.state}${agent.closed ? ' tile--closed' : ''}`}
         onClick={() => onOpen?.(agent.id)} {...menu}
-        aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}` })}
+        aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${free ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}` })}
       >
         <Head agent={agent} failed={failed} number={context.number} />
         {line ? <span className="tile__line" dir="auto">{visible(line)}</span> : null}
@@ -196,7 +197,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
       type="button"
       className={`tile tile--compact tile--${failed ? 'failed' : agent.state}${agent.closed ? ' tile--closed' : ''}`}
       onClick={() => onOpen?.(agent.id)} {...menu}
-      aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}` })}
+      aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${free ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}${showsNoMail(agent) ? `, ${t('agent-no-mail')}` : ''}${showsWakesOnMail(agent) ? `, ${t('agent-wakes-on-mail')}` : ''}` })}
     >
       <Head agent={agent} failed={failed} number={context.number} />
       {line ? <span className="tile__activity" dir="auto">{visible(line)}</span> : null}

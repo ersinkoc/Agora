@@ -80,3 +80,15 @@ describe('the phone says what a working agent is doing (ADR-0161)', () => {
     expect(doing()).toEqual([]);
   });
 });
+
+it('shows a live session warning in the phone list and header until the agent switches back', () => {
+  const session = { modes: [{ id: 'free', name: 'Free', description: '', skipsPermissions: true }], models: [], currentModel: '', contextTokens: 0, contextWindow: 0 };
+  for (const draw of [home, page]) {
+    for (const currentMode of ['free', 'ask']) {
+      draw({ ...working, session: { ...session, currentMode } });
+      const signs = host.querySelectorAll('[data-no-ask]');
+      expect(signs).toHaveLength(currentMode === 'free' ? 1 : 0);
+      if (currentMode === 'free') expect(signs[0]?.getAttribute('data-no-ask')).toBe('session');
+    }
+  }
+});

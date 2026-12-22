@@ -42,15 +42,6 @@ fn state_text(state: AgentState, t: Text<'_>) -> String {
     )
 }
 
-/// ADR-0101: "asks less" while a running agent holds at least one "always" answer (`AgentSnapshot.always_allowed`), never beside "does not
-/// ask" (that one says more: an agent started so, or whose mode skips asking).
-pub fn asks_less(a: &AgentSnapshot, t: Text<'_>) -> Option<String> {
-    (a.running
-        && !a.always_allowed.is_empty()
-        && !crate::board::acts_freely(a, &crate::client::Configs::default()))
-    .then(|| t(key!("tui-badge-asks-less"), &[]))
-}
-
 /// ADR-0094: "Claude Code in Shell" while a person runs an agent by hand in this running Shell (`AgentSnapshot.runs_inside`, as its machine
 /// found it from the program in front of the terminal). The kind is named by its id's words; anything but a plain kind id says nothing.
 pub fn runs_inside(a: &AgentSnapshot, t: Text<'_>) -> Option<String> {
@@ -95,6 +86,20 @@ fn kind_words(kind: &str) -> String {
 /// The agent's badges in a line: what runs inside a Shell (ADR-0094), then "does not ask" (ADR-0059), else "asks less" (ADR-0101); `sep`
 /// goes before each (a space between two when `sep` is empty).
 pub fn badge(a: &AgentSnapshot, t: Text<'_>, sep: &str) -> String {
+    badge_with_session(
+        a,
+        t,
+        sep,
+        a.running && crate::client::acts_freely(a, &Default::default()),
+    )
+}
+
+pub(crate) fn badge_with_session(
+    a: &AgentSnapshot,
+    t: Text<'_>,
+    sep: &str,
+    switched: bool,
+) -> String {
     let inside = runs_inside(a, t).map_or_else(String::new, |l| format!("{sep}[{l}]"));
     let next = if inside.is_empty() || !sep.is_empty() {
         sep
@@ -103,8 +108,12 @@ pub fn badge(a: &AgentSnapshot, t: Text<'_>, sep: &str) -> String {
     };
     let asks = if a.skips_permissions {
         format!("{next}[{}]", t(key!("tui-badge-no-ask"), &[]))
+    } else if switched {
+        format!("{next}[{}]", t(key!("tui-badge-no-ask-session"), &[]))
+    } else if a.running && !a.always_allowed.is_empty() {
+        format!("{next}[{}]", t(key!("tui-badge-asks-less"), &[]))
     } else {
-        asks_less(a, t).map_or_else(String::new, |l| format!("{next}[{l}]"))
+        String::new()
     };
     inside + &asks
 }
@@ -229,6 +238,31 @@ pub fn render(
     cost_micro_usd: u64,
     now_ms: u64,
     t: Text<'_>,
+) -> Vec<String> {
+    render_with_signs(
+        s,
+        color,
+        keys,
+        selected,
+        notice,
+        cost_micro_usd,
+        now_ms,
+        t,
+        &crate::client::SessionSigns::from_reports(s, &Default::default()),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_with_signs(
+    s: &Snapshot,
+    color: bool,
+    keys: bool,
+    selected: &str,
+    notice: &str,
+    cost_micro_usd: u64,
+    now_ms: u64,
+    t: Text<'_>,
+    signs: &crate::client::SessionSigns,
 ) -> Vec<String> {
     let (bold, dim, reset) = if color {
         (BOLD, DIM, RESET)
@@ -391,7 +425,7 @@ pub fn render(
             };
             // ADR-0059: an agent started so that it acts without asking says so on its row, for its whole life (ADR-0101: else "asks
             // less" while it holds an "always" answer).
-            let no_ask = badge(a, t, "  ");
+            let no_ask = badge_with_session(a, t, "  ", signs.shows(a));
             // ADR-0155 (t-11227): its team role right after its name.
             let role = role_mark(a, t).map_or_else(String::new, |r| format!(" {r}"));
             out.push(format!(
@@ -2258,6 +2292,30 @@ mod tests {
             chat_command("/mode plan", None, None),
             ChatCommand::Unknown { .. }
         ));
+    }
+
+    #[test]
+    fn session_warning_tracks_the_mode_and_preserves_a_launch_warning() {
+        let mut a = AgentSnapshot {
+            running: true,
+            modes: vec![agora_protocol::v1::SessionOption {
+                id: "free".into(),
+                skips_permissions: true,
+                ..Default::default()
+            }],
+            current_mode: "free".into(),
+            ..Default::default()
+        };
+        assert_eq!(badge(&a, &t, ""), "[tui-badge-no-ask-session[]]");
+        a.current_mode = "ask".into();
+        assert_eq!(badge(&a, &t, ""), "");
+        a.current_mode = "free".into();
+        a.running = false;
+        assert_eq!(badge(&a, &t, ""), "");
+        a.skips_permissions = true;
+        assert_eq!(badge(&a, &t, ""), "[tui-badge-no-ask[]]");
+        a.running = true;
+        assert_eq!(badge(&a, &t, ""), "[tui-badge-no-ask[]]");
     }
 
     #[test]

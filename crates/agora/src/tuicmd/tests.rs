@@ -1103,7 +1103,7 @@ mod forget_tests {
             now_ms: 0,
             viewer: false,
         };
-        let frame = frame(&view, &text);
+        let frame = agora_tui::split::frame(&view, &text);
         assert!(
             frame.contains("more lines: press Enter to read all"),
             "{frame}"

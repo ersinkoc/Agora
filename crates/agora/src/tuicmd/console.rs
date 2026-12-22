@@ -8,6 +8,7 @@ pub(super) struct Console {
     pub(super) app: App,
     pub(super) parser: Parser,
     pub(super) snapshot: Option<Snapshot>,
+    pub(super) signs: agora_tui::client::SessionSigns,
     /// The selected agent, by hub-wide id (the tree's rows move as agents come and go).
     pub(super) selected: String,
     pub(super) notice: String,
@@ -366,6 +367,7 @@ impl Console {
             app: App::default(),
             parser: Parser::default(),
             snapshot: None,
+            signs: Default::default(),
             selected: String::new(),
             notice: String::new(),
             armed: None,

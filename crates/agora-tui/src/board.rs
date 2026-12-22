@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use agora_i18n::{key, Arg};
 use agora_protocol::v1::{
     command_request::Command, param_value::Value, AgentSnapshot, ErrorInfo, NodeSnapshot,
-    PersonRole, SessionConfigOption, SessionConfigType, Snapshot, TaskDispatch, TaskDispatchResult,
+    PersonRole, Snapshot, TaskDispatch, TaskDispatchResult,
 };
 use agora_protocol::ErrorCode;
 use ratatui::layout::Rect;
@@ -1545,36 +1545,7 @@ pub fn draw_board(
     parts(f, &heads, body, footer(banner, notice, keys.join(" · ")));
 }
 
-/// Whether `a` acts without asking now, as the web window decides it (`actsFreely`): started so (a launch option, ADR-0059), or its
-/// current mode skips approvals (ADR-0058), or one of its config options is on a value that does (ADR-0090 Amendment A: a boolean that
-/// skips them and is "true", a select whose current choice skips them). `configs`: what its machine reported after the snapshot
-/// ([`crate::client::Session::configs`]): its config options, and its modes when they changed since the snapshot.
-pub fn acts_freely(a: &AgentSnapshot, configs: &Configs) -> bool {
-    let (modes, current) = configs
-        .modes
-        .get(&a.agent_id)
-        .map_or((a.modes.as_slice(), a.current_mode.as_str()), |(m, c)| {
-            (m.as_slice(), c.as_str())
-        });
-    a.skips_permissions
-        || (!current.is_empty() && modes.iter().any(|m| m.skips_permissions && m.id == current))
-        || configs
-            .options
-            .get(&a.agent_id)
-            .is_some_and(|options| options.iter().any(config_skips))
-}
-
-/// Whether a config option is on a value that makes the agent act without asking: for a boolean the flag is on the option and only
-/// "true" does, for a select the flag is on the chosen choice.
-fn config_skips(o: &SessionConfigOption) -> bool {
-    if o.r#type == SessionConfigType::Boolean as i32 {
-        o.skips_permissions && o.current == "true"
-    } else {
-        o.choices
-            .iter()
-            .any(|c| c.id == o.current && c.skips_permissions)
-    }
-}
+pub use crate::client::acts_freely;
 
 /// Refusals from machines whose task dispatch support is unknown (ADR-0132), keyed by machine and tied to its build and program.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -135,7 +135,7 @@ impl Asker for Over<'_> {
             .c
             .snapshot
             .as_ref()
-            .map(|s| app_rows(s, now_ms(), &text))
+            .map(|s| app_rows_with_signs(s, now_ms(), &text, &self.c.signs))
             .unwrap_or_default();
         let area = window_area();
         draw_console(
@@ -402,26 +402,16 @@ pub(super) fn inspector_details(
 ) -> agora_tui::split::Details {
     let inspector = c.app.areas(area).inspector;
     // ADR-0106: a viewer's inspector shows the request without the keys that answer it.
-    if c.app.viewer {
-        agora_tui::split::viewer_details(
-            s,
-            &c.selected,
-            inspector.width,
-            inspector.height,
-            text,
-            c.app.focus == agora_tui::app::Focus::Terminal,
-        )
-    } else if c.app.focus == agora_tui::app::Focus::Terminal {
-        agora_tui::split::app_details_in_tab(
-            s,
-            &c.selected,
-            inspector.width,
-            inspector.height,
-            text,
-        )
-    } else {
-        app_details(s, &c.selected, inspector.width, inspector.height, text)
-    }
+    agora_tui::split::details_with_signs(
+        s,
+        &c.selected,
+        inspector.width,
+        inspector.height,
+        text,
+        c.app.focus == agora_tui::app::Focus::Terminal,
+        c.app.viewer,
+        &c.signs,
+    )
 }
 
 /// ADR-0057 with Codex's re-review of ADR-0101 part B: a start request counts as read from the inspector only when the inspector shows

@@ -1,9 +1,16 @@
 import { useRef } from 'react';
+import { actsFreelyNow } from '../net/give';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { plain } from './boardColumns';
 import { Icon } from './Icon';
 import { useTip } from './Tip';
+
+type WarningAgent = Pick<AgentTileModel, 'skipsPermissions' | 'resumePermissionReason' | 'session' | 'closed'>;
+
+// t-12815: the tile's accessible name and every copy of the sign follow the same live mode and settings.
+// A stopped agent can still have an old session in its last snapshot. Only its launch warning survives.
+export const showsNoAsk = (a: WarningAgent) => a.closed ? !!a.skipsPermissions : actsFreelyNow(a);
 
 // ADR-0059: the agent was started with an option that lets it act without asking. Shown wherever the agent is (the tree, its tile, its tab,
 // its pane header, the board, the give-task picker) for its whole life (threat model T15).
@@ -20,8 +27,8 @@ import { useTip } from './Tip';
 // it is shown as one plain short line.
 // `look="tag"`: the chat composer's sign beside Mode, a red-tinted square as tall as the menus next to it (app.css `.no-ask--tag`); the
 // same sign, name, tooltip and behaviour, only drawn on the danger tint.
-export function NoAskBadge({ agent, nested, bare, session, approved, cause, look = 'chip' }: { agent: Pick<AgentTileModel, 'skipsPermissions' | 'resumePermissionReason'>; nested?: boolean; bare?: boolean; session?: boolean; approved?: boolean; cause?: string; look?: 'chip' | 'tag' }) {
-  if (!agent.skipsPermissions) {
+export function NoAskBadge({ agent, nested, bare, session, approved, cause, look = 'chip' }: { agent: WarningAgent; nested?: boolean; bare?: boolean; session?: boolean; approved?: boolean; cause?: string; look?: 'chip' | 'tag' }) {
+  if (!showsNoAsk(agent)) {
     const reason = agent.resumePermissionReason;
     if (!reason) return null;
     const key = {
@@ -33,10 +40,11 @@ export function NoAskBadge({ agent, nested, bare, session, approved, cause, look
   }
   // `session` (ADR-0090 Amendment A): it runs so after a switch and holds until it ends or is switched back. "With your approval" is said only when
   // this window saw that exact value approved (`approved`); after a restart, a resume or the agent's own switch it says only what is so.
-  const why = t(session ? (approved ? 'agent-does-not-ask-session-explain' : 'agent-does-not-ask-session-neutral-explain') : 'agent-does-not-ask-explain');
+  const switched = session ?? !agent.skipsPermissions;
+  const why = t(switched ? (approved ? 'agent-does-not-ask-session-explain' : 'agent-does-not-ask-session-neutral-explain') : 'agent-does-not-ask-explain');
   const shown = cause ? plain(cause, 64) : '';
   const full = `${t('agent-does-not-ask')}: ${why}${shown ? `. ${t('agent-does-not-ask-cause', { value: shown })}` : ''}`;
-  return <Badge full={full} nested={!!nested} bare={!!bare} look={look} kind={session ? (approved ? 'session-approved' : 'session') : 'started'} />;
+  return <Badge full={full} nested={!!nested} bare={!!bare} look={look} kind={switched ? (approved ? 'session-approved' : 'session') : 'started'} />;
 }
 
 function Badge({ full, nested, bare, kind, look }: { full: string; nested: boolean; bare: boolean; kind: string; look: 'chip' | 'tag' }) {

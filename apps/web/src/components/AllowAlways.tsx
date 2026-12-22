@@ -39,7 +39,7 @@ export function AlwaysNote({ approval: x, surface, className = '' }: { approval:
  * where it is not inside another control it can be focused (and so tapped) to show that text, as the "Acts freely" badge. */
 export function AsksLessChip({ agent, compact, nested }: { agent: Pick<AgentTileModel, 'alwaysAllowed' | 'skipsPermissions' | 'session'>; compact?: boolean; nested?: boolean }) {
   const held = agent.alwaysAllowed ?? [];
-  if (held.length === 0 || actsFreelyNow(agent as AgentTileModel)) return null;
+  if (held.length === 0 || actsFreelyNow(agent)) return null;
   const actions = held.slice(-ALWAYS_LIST_MAX).map((a) => visible(plainText(a, 48))).filter(Boolean);
   const full = `${t('agent-always-allowed-short')}: ${t(alwaysText('agent-always-allowed-explain'), { count: held.length })}${actions.length ? ` ${actions.join(' · ')}` : ''}`;
   return (

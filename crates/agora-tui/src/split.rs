@@ -8,6 +8,7 @@ use agora_i18n::{key, Arg};
 use agora_protocol::v1::{AgentSnapshot, AgentState, Snapshot};
 use agora_vt::{Style, Terminal};
 
+use crate::client::SessionSigns;
 use crate::render::{plain, Text};
 
 /// What one frame shows.
@@ -245,7 +246,7 @@ struct Row {
     selected: bool,
 }
 
-fn tree(v: &View<'_>, t: Text<'_>) -> Vec<Row> {
+fn tree(v: &View<'_>, t: Text<'_>, signs: &SessionSigns) -> Vec<Row> {
     let s = v.snapshot;
     let mut rows = Vec::new();
     // What needs the user first: answers are given here (y / n), so they must not scroll away.
@@ -332,7 +333,7 @@ fn tree(v: &View<'_>, t: Text<'_>) -> Vec<Row> {
                 String::new()
             };
             // ADR-0059: an agent that acts without asking says so in the tree too (ADR-0101: else "asks less").
-            let no_ask = crate::render::badge(a, t, "  ");
+            let no_ask = crate::render::badge_with_session(a, t, "  ", signs.shows(a));
             let role = crate::render::role_mark(a, t).map_or_else(String::new, |r| format!(" {r}"));
             rows.push(Row {
                 text: format!(
@@ -693,6 +694,20 @@ pub fn machine_name(n: &agora_protocol::v1::NodeSnapshot) -> &str {
 }
 
 pub fn app_rows(s: &Snapshot, now_ms: u64, t: Text<'_>) -> Vec<crate::app::Row> {
+    app_rows_with_signs(
+        s,
+        now_ms,
+        t,
+        &SessionSigns::from_reports(s, &Default::default()),
+    )
+}
+
+pub fn app_rows_with_signs(
+    s: &Snapshot,
+    now_ms: u64,
+    t: Text<'_>,
+    signs: &SessionSigns,
+) -> Vec<crate::app::Row> {
     let mut rows = Vec::new();
     let agent_row = |a: &AgentSnapshot, depth: usize| {
         let st = state_of(a);
@@ -701,7 +716,7 @@ pub fn app_rows(s: &Snapshot, now_ms: u64, t: Text<'_>) -> Vec<crate::app::Row> 
         } else {
             format!("{}↳ ", "  ".repeat(depth - 1))
         };
-        let no_ask = crate::render::badge(a, t, " ");
+        let no_ask = crate::render::badge_with_session(a, t, " ", signs.shows(a));
         let unreachable = a.running && machine_offline(s, &a.node_id);
         let state = state_text(s, a, t);
         let asks = s.approvals.iter().any(|x| x.agent_id == a.agent_id);
@@ -862,7 +877,16 @@ pub struct Details {
 /// request y / n would answer asks to start an agent, the panel shows that request alone, like the old right panel; otherwise the
 /// agent's facts, its session line, and the request it waits on.
 pub fn app_details(s: &Snapshot, selected: &str, width: u16, height: u16, t: Text<'_>) -> Details {
-    details(s, selected, width, height, t, false, false)
+    details_with_signs(
+        s,
+        selected,
+        width,
+        height,
+        t,
+        false,
+        false,
+        &SessionSigns::from_reports(s, &Default::default()),
+    )
 }
 
 /// The inspector of a window that may only watch (ADR-0106), beside the list (`in_tab == false`) or the agent's own tab: the same
@@ -875,7 +899,16 @@ pub fn viewer_details(
     t: Text<'_>,
     in_tab: bool,
 ) -> Details {
-    details(s, selected, width, height, t, in_tab, true)
+    details_with_signs(
+        s,
+        selected,
+        width,
+        height,
+        t,
+        in_tab,
+        true,
+        &SessionSigns::from_reports(s, &Default::default()),
+    )
 }
 
 /// The inspector beside the agent's own tab, the keyboard in it: only that agent's request (never another agent's), answered
@@ -887,10 +920,20 @@ pub fn app_details_in_tab(
     height: u16,
     t: Text<'_>,
 ) -> Details {
-    details(s, selected, width, height, t, true, false)
+    details_with_signs(
+        s,
+        selected,
+        width,
+        height,
+        t,
+        true,
+        false,
+        &SessionSigns::from_reports(s, &Default::default()),
+    )
 }
 
-fn details(
+#[allow(clippy::too_many_arguments)]
+pub fn details_with_signs(
     s: &Snapshot,
     selected: &str,
     width: u16,
@@ -898,6 +941,7 @@ fn details(
     t: Text<'_>,
     in_tab: bool,
     viewer: bool,
+    signs: &SessionSigns,
 ) -> Details {
     let room = usize::from(height);
     let answered = if in_tab {
@@ -972,9 +1016,12 @@ fn details(
             if a.interrupted && !a.running {
                 lines.push(crate::render::interrupted_text(a, t));
             }
-            let badge = crate::render::badge(a, t, "");
+            let badge = crate::render::badge_with_session(a, t, "", signs.shows(a));
             if !badge.is_empty() {
                 lines.push(badge);
+                if signs.shows(a) {
+                    lines.push(t(key!("tui-badge-no-ask-session-detail"), &[]));
+                }
             }
             if let Some(l) = crate::render::session_line(a, t) {
                 lines.push(l);
@@ -1089,6 +1136,14 @@ fn screen_row(term: &dyn Terminal, row: u16, width: u16, color: bool) -> String 
 
 /// The whole frame: every row is positioned and cleared to its end, so nothing of the previous frame is left.
 pub fn frame(v: &View<'_>, t: Text<'_>) -> String {
+    frame_with_signs(
+        v,
+        t,
+        &SessionSigns::from_reports(v.snapshot, &Default::default()),
+    )
+}
+
+pub fn frame_with_signs(v: &View<'_>, t: Text<'_>, signs: &SessionSigns) -> String {
     let (cols, rows) = (v.cols.max(20), v.rows.max(5));
     let (bold, dim, reset, rev) = if v.color {
         ("\x1b[1m", "\x1b[2m", "\x1b[0m", "\x1b[7m")
@@ -1117,7 +1172,7 @@ pub fn frame(v: &View<'_>, t: Text<'_>) -> String {
             lines
         });
 
-    let tree = tree(v, t);
+    let tree = tree(v, t, signs);
     // Keep the selected agent in view when the tree is taller than the panel.
     let at = tree.iter().position(|r| r.selected).unwrap_or(0);
     let first = at
@@ -1136,7 +1191,7 @@ pub fn frame(v: &View<'_>, t: Text<'_>) -> String {
             } else {
                 by
             };
-            let no_ask = crate::render::badge(a, t, "  ");
+            let no_ask = crate::render::badge_with_session(a, t, "  ", signs.shows(a));
             format!(
                 " {}  {}  {}  {}{by}{no_ask}",
                 local(&a.agent_id),
@@ -1407,7 +1462,16 @@ mod tests {
             );
             // The console's inspector, beside the list and in the agent's tab.
             for in_tab in [false, true] {
-                let member = details(s, "mac2/agent-1", 60, 30, &text, in_tab, false);
+                let member = details_with_signs(
+                    s,
+                    "mac2/agent-1",
+                    60,
+                    30,
+                    &text,
+                    in_tab,
+                    false,
+                    &Default::default(),
+                );
                 let viewer = viewer_details(s, "mac2/agent-1", 60, 30, &text, in_tab);
                 assert!(member.lines.iter().any(|l| keys(l)), "{:#?}", member.lines);
                 assert!(!viewer.lines.iter().any(|l| keys(l)), "{:#?}", viewer.lines);
@@ -1994,6 +2058,45 @@ mod tests {
             own.lines
         );
         assert_eq!(own.lines.last().map(String::as_str), Some("tui-tab-answer"));
+    }
+
+    #[test]
+    fn session_warning_uses_reports_newer_than_the_snapshot_in_rows_and_details() {
+        let mut s = snapshot();
+        s.approvals.clear();
+        let id = "mac2/agent-1";
+        let a = s.agents.iter_mut().find(|a| a.agent_id == id).unwrap();
+        a.always_allowed = vec!["files.write".into()];
+        let mut configs = crate::client::Configs::default();
+        for (current, expected) in [("free", true), ("ask", false)] {
+            configs.modes.insert(
+                id.into(),
+                (
+                    vec![agora_protocol::v1::SessionOption {
+                        id: "free".into(),
+                        skips_permissions: true,
+                        ..Default::default()
+                    }],
+                    current.into(),
+                ),
+            );
+            let signs = SessionSigns::from_reports(&s, &configs);
+            let row = app_rows_with_signs(&s, 0, &text, &signs)
+                .into_iter()
+                .find(|r| r.id == id)
+                .unwrap();
+            let details = details_with_signs(&s, id, 80, 40, &text, false, false, &signs)
+                .lines
+                .join(" ");
+            for line in [row.label, details] {
+                assert_eq!(
+                    line.contains("tui-badge-no-ask-session"),
+                    expected,
+                    "{line}"
+                );
+                assert_eq!(line.contains("tui-badge-asks-less"), !expected, "{line}");
+            }
+        }
     }
 
     /// ADR-0101: the tab's hint grows Alt+A only when the request offers it (and says Alt+Y is not there when it offers only that); the

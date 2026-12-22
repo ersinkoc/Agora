@@ -24,10 +24,10 @@ use agora_tui::device::Device;
 use agora_tui::input::Parser;
 use agora_tui::pane::ColorMode;
 use agora_tui::preview::{Preview, Pumped};
-use agora_tui::render::{chat_command, plain, render, render_chat_view, ChatCommand};
-use agora_tui::split::{app_details, app_rows};
+use agora_tui::render::{chat_command, plain, render_chat_view, render_with_signs, ChatCommand};
+use agora_tui::split::app_rows_with_signs;
 use agora_tui::split::{
-    frame, reader_frame, start_card_fit, start_card_lines_for, tree_order, View,
+    frame_with_signs, reader_frame, start_card_fit, start_card_lines_for, tree_order, View,
 };
 
 use crate::hubcli::{hub_dir, new_login_code, own_hub_addr, DEFAULT_LISTEN};
@@ -597,11 +597,12 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
         let mut last_refresh = Instant::now();
         // With a keyboard: machines and agents on the left, the selected agent's terminal on the right, a status line. Without one
         // (output piped): the plain list, as before.
-        let draw = |snapshot: &Option<Snapshot>,
-                    selected: &str,
-                    notice: &str,
-                    cost: u64,
-                    preview: Option<&Preview>| {
+        let paint = |snapshot: &Option<Snapshot>,
+                     selected: &str,
+                     notice: &str,
+                     cost: u64,
+                     preview: Option<&Preview>,
+                     signs: &agora_tui::client::SessionSigns| {
             if let Some(s) = snapshot {
                 let mut out = std::io::stdout().lock();
                 if keys {
@@ -617,14 +618,25 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                         now_ms: now_ms(),
                         viewer,
                     };
-                    let _ = out.write_all(frame(&view, &text).as_bytes());
+                    let _ = out.write_all(frame_with_signs(&view, &text, signs).as_bytes());
                 } else {
-                    let lines = render(s, color, keys, selected, notice, cost, now_ms(), &text);
+                    let lines = render_with_signs(
+                        s,
+                        color,
+                        keys,
+                        selected,
+                        notice,
+                        cost,
+                        now_ms(),
+                        &text,
+                        signs,
+                    );
                     let _ = write!(out, "\x1b[H\x1b[2J{}{eol}", lines.join(eol));
                 }
                 let _ = out.flush();
             }
         };
+        let mut signs = agora_tui::client::SessionSigns::default();
         let mut preview: Option<Preview> = None;
         let mut last_draw = Instant::now();
         // A change that came too soon after the last frame is drawn on a later turn, never dropped.
@@ -635,9 +647,17 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
             let wait = if preview.is_some() { 30 } else { 250 };
             match session.next(Duration::from_millis(wait)) {
                 Update::Snapshot(s) => {
+                    signs = agora_tui::client::SessionSigns::from_reports(&s, session.configs());
                     snapshot = Some(*s);
                     cost = session.usage_total().unwrap_or(cost);
-                    draw(&snapshot, &selected, &notice, cost, preview.as_ref());
+                    paint(
+                        &snapshot,
+                        &selected,
+                        &notice,
+                        cost,
+                        preview.as_ref(),
+                        &signs,
+                    );
                     dirty_since = None;
                 }
                 Update::Changed => {
@@ -652,14 +672,29 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
             }
             // ADR-0161: the agents' activity lines since the snapshot, into it; the plain list shows them under their agents.
             if let Some(s) = snapshot.as_mut() {
-                let mut changed = false;
+                let mut changed = session.take_configs_changed();
+                if changed {
+                    signs = agora_tui::client::SessionSigns::from_reports(s, session.configs());
+                    pending |= keys;
+                }
                 for line in session.take_activity() {
                     changed |= agora_tui::activity::apply(s, line);
                 }
                 if changed && !keys {
-                    draw(&snapshot, &selected, &notice, cost, preview.as_ref());
+                    paint(
+                        &snapshot,
+                        &selected,
+                        &notice,
+                        cost,
+                        preview.as_ref(),
+                        &signs,
+                    );
                 }
             }
+            let draw =
+                |s: &Option<Snapshot>, id: &str, note: &str, cost: u64, p: Option<&Preview>| {
+                    paint(s, id, note, cost, p, &signs)
+                };
             let mut link_lost = false;
             if keys {
                 let mut redraw = pending || window != agora_platform::terminal_size();

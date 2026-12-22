@@ -262,6 +262,8 @@ option-ask = Önce sorsun
 tui-start-acts = Nasıl çalışsın? Numarasına basın; Enter ya da başka bir tuş önce sordurur.
 tui-start-confirm-skip = Ajan sormadan çalışsın mı? "{ $name }" seçiliyken çalıştığı sürece komut çalıştırır ve dosyaları size sormadan değiştirir. Sormadan başlatmak için y'ye basın; başka bir tuş sormaya devam ettirir.
 tui-badge-no-ask = sormuyor
+tui-badge-no-ask-session = bu oturumda sormuyor
+tui-badge-no-ask-session-detail = Size önce sormadan çalışır; sona erene veya geri alınana kadar sürer
 # ADR-0155 (t-11227): an agent's team role after its name; the leader's star is part of its words, never a colour alone.
 tui-role-leader = ★ Lider
 tui-role-developer = Geliştirici

@@ -108,7 +108,7 @@ export function cannotTakeKey(a: AgentTileModel | undefined, online?: ReadonlySe
 
 /** Whether the agent acts without asking now: started so (a launch option, ADR-0059), or its current mode or setting is one that skips
  *  approvals (ADR-0058, ADR-0090 Amendment A). */
-export const actsFreelyNow = (a: AgentTileModel): boolean => !!a.skipsPermissions || actsFreely(a.session);
+export const actsFreelyNow = (a: Pick<AgentTileModel, 'skipsPermissions' | 'session'>): boolean => !!a.skipsPermissions || actsFreely(a.session);
 
 /** The command for giving `task` to `agent`: to the agent's own machine, with `byUser` left empty (the hub writes who asked). A local
  *  board's card names its writer (ADR-0095 Amendment A), which is the agent's machine. */

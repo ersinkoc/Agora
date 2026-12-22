@@ -1,0 +1,1 @@
+- The warning that an agent acts without asking now follows session changes on Home, in panes and tabs, on phones, in machine views and in the terminal client. A warning from launch stays in place.
