@@ -96,17 +96,44 @@ fn now_ms() -> u64 {
 /// back from its wall-clock age) is still a number on it. 2^40 ms is about 35 years.
 const MONO_OFFSET_MS: u64 = 1 << 40;
 
-/// The node's monotonic clock in milliseconds, for the lease renewals (ADR-0039): it never goes back as the wall clock can. It also
-/// moves on while the machine sleeps (`Instant` stops then on Linux and macOS): it takes the larger of the time `Instant` measured
-/// and the wall-clock time since the start, so a laptop that slept past a lease's TTL finds the lease ended, as the hub did, and
-/// does not take it back. A wall clock set forward makes leases end early on the node (they are then not renewed), never late.
+/// The node's clock in milliseconds for the lease renewals (ADR-0039): it never goes back as the wall clock can. It also moves on while
+/// the machine sleeps (`Instant` stops then on Linux and macOS), so a laptop that slept past a lease's TTL finds the lease ended, as the
+/// hub did, and does not take it back. A wall clock set forward makes leases end early on the node (they are then not renewed), never
+/// late.
 fn mono_ms() -> u64 {
-    static BASE: std::sync::OnceLock<(Instant, u64)> = std::sync::OnceLock::new();
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    let (base, wall) = *BASE.get_or_init(|| (Instant::now(), now_ms()));
-    let measured = u64::try_from(base.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let now = MONO_OFFSET_MS.saturating_add(measured.max(now_ms().saturating_sub(wall)));
-    LAST.fetch_max(now, Ordering::AcqRel).max(now)
+    static CLOCK: std::sync::Mutex<Option<LeaseClock>> = std::sync::Mutex::new(None);
+    // Both clocks are read under the lock, so two threads never hand it their readings in the wrong order.
+    let mut clock = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mono, wall) = (Instant::now(), now_ms());
+    clock
+        .get_or_insert(LeaseClock {
+            at: MONO_OFFSET_MS,
+            mono,
+            wall,
+        })
+        .now(mono, wall)
+}
+
+/// What [`mono_ms`] saw last.
+struct LeaseClock {
+    at: u64,
+    mono: Instant,
+    wall: u64,
+}
+
+impl LeaseClock {
+    /// The last time plus what passed since, by the clock that ran further. F518221: this used to be the highest time ever seen, reckoned
+    /// from the node's start, so after one look at a wall clock that read hours ahead and was set right the time stood still for those
+    /// hours: no lease was renewed, the hub ended them, and their agents were not told.
+    fn now(&mut self, mono: Instant, wall: u64) -> u64 {
+        let ran = u64::try_from(mono.saturating_duration_since(self.mono).as_millis())
+            .unwrap_or(u64::MAX);
+        self.at = self
+            .at
+            .saturating_add(ran.max(wall.saturating_sub(self.wall)));
+        (self.mono, self.wall) = (mono, wall);
+        self.at
+    }
 }
 
 /// Beside the ledger (`<data>/sessions/lease-renewals.json`): the shared-board leases the node renews, kept across a node restart

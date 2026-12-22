@@ -5,6 +5,48 @@ use super::*;
 mod server_tests {
     use super::*;
 
+    /// F518221: the leases' time after a wall clock that read 8 hours ahead once and was set right, over a sleep (only the wall clock
+    /// runs) and after a wall clock set back.
+    #[test]
+    fn the_leases_time_runs_on_after_a_clock_read_ahead_and_counts_a_sleep() {
+        const MIN: u64 = 60_000;
+        const HOUR: u64 = 60 * MIN;
+        let (t0, wall0) = (Instant::now(), 1_800_000_000_000);
+        let mono = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut clock = LeaseClock {
+            at: MONO_OFFSET_MS,
+            mono: t0,
+            wall: wall0,
+        };
+        assert_eq!(clock.now(mono(MIN), wall0 + MIN), MONO_OFFSET_MS + MIN);
+        let ahead = clock.now(mono(MIN), wall0 + MIN + 8 * HOUR);
+        assert_eq!(ahead, MONO_OFFSET_MS + MIN + 8 * HOUR, "early, never late");
+        // Set right a minute later: that minute counts, and so does each hour after it.
+        let right = clock.now(mono(2 * MIN), wall0 + 2 * MIN);
+        assert_eq!(right - ahead, MIN);
+        let later = clock.now(mono(62 * MIN), wall0 + 62 * MIN);
+        assert_eq!(later - right, HOUR);
+        // A lease of 10 minutes granted now is renewed at half its time, not 7 hours on.
+        let mut renewals = lease_renewal::Renewals::default();
+        assert!(renewals.granted(
+            &AgentId::new("a-1"),
+            "p",
+            "l-1",
+            &["src".to_string()],
+            &serde_json::json!(600),
+            later,
+            true,
+        ));
+        assert!(renewals.due(later).is_empty());
+        let half = clock.now(mono(67 * MIN), wall0 + 67 * MIN);
+        assert_eq!(renewals.due(half).len(), 1);
+        // Asleep for ten hours, the clock wrong before it or not: only the wall clock ran.
+        let woke = clock.now(mono(67 * MIN), wall0 + 67 * MIN + 10 * HOUR);
+        assert_eq!(woke - half, 10 * HOUR);
+        // Set back by hours: the time goes on by the other clock.
+        assert_eq!(clock.now(mono(68 * MIN), wall0) - woke, MIN);
+    }
+
     /// t-10570 (ADR-0169 Amendment C, built through the claim's reply): a give after an edge with a note and a check tail, on a board
     /// with Review (so the card is not reopened), carries both into the agent's prompt, but only the owner's signed words: a note the
     /// hub made up, one of another flow, or a tail no edge asks for is left out, and the task is always there.
