@@ -233,6 +233,9 @@ struct Workspace {
     managed: bool,
 }
 
+/// t-13332: how long after a write that failed the ledger tries again by itself.
+const RETRY_WRITE_MS: u64 = 1_000;
+
 #[derive(Default)]
 struct State {
     /// Whether the clock may be trusted for an entry's age (F517953).
@@ -274,6 +277,8 @@ struct State {
     kept_writer: bool,
     /// Something changed that is not on disk yet.
     dirty: bool,
+    /// t-13332: when the last write failed, if it did; [`Ledger::tick`] tries again.
+    unsaved_ms: Option<u64>,
     /// Shutdown safety: the node's stop began ([`Ledger::stopping`]), or [`Ledger::stops_when`]'s check says it did.
     stopping: bool,
     stops_when: Option<fn() -> bool>,
@@ -2164,23 +2169,26 @@ impl Ledger {
     }
 
     /// The node's supervision tick: entries older than [`KEEP_MS`] go once an hour, and never before the clock may be trusted
-    /// ([`crate::steady_clock`]). The file is written only when one went.
+    /// ([`crate::steady_clock`]). The file is written only when one went, or when its last write failed (t-13332: an agent a person
+    /// stopped while the disk was full must be known as stopped as soon as there is room, or a node that starts would bring it back).
     pub fn tick(&self, now_ms: u64) {
-        let gone = {
+        let write = {
             let mut st = self.st();
             let before = st.entries.len();
             if st.sweep.due(now_ms, std::time::Duration::from_secs(3600)) == Some(true) {
                 prune_aged(&mut st, now_ms, true);
             }
-            st.entries.len() < before
+            st.unsaved_ms
+                .is_some_and(|at| now_ms.abs_diff(at) >= RETRY_WRITE_MS)
+                || st.entries.len() < before
         };
-        if gone {
+        if write {
             let _ = self.flush();
         }
     }
 
     /// Learns from one event the node records. Writes the file when an agent started, reported its session, or ended; a failed
-    /// write is retried with the next one (a full disk must never stop agents).
+    /// write is retried with the next one and on the next [`Self::tick`] (a full disk must never stop agents).
     pub fn observe(&self, body: &Body, now_ms: u64) {
         let dir = self.dir();
         let (write, start_writer) = {
@@ -2329,8 +2337,16 @@ impl Ledger {
             bytes
         };
         let written = agora_platform::write_private(path, &bytes);
-        if written.is_err() {
-            self.st().dirty = true;
+        let mut st = self.st();
+        st.dirty |= written.is_err();
+        let unsaved = st.unsaved_ms.is_some();
+        st.unsaved_ms = written.is_err().then(crate::grants::now_ms);
+        drop(st);
+        // Operational log, not UI text: once when it begins and once when it ends.
+        match &written {
+            Err(e) if !unsaved => crate::log_line!("ledger: not written, tried again: {e}"),
+            Ok(()) if unsaved => crate::log_line!("ledger: written again"),
+            _ => {}
         }
         written
     }
@@ -2912,6 +2928,38 @@ mod tests {
             "kept through a restart"
         );
         assert_eq!(again.get("agent-3").unwrap().end, END_RESUME_FAILED);
+    }
+
+    /// t-13332: a stop the disk refused to keep (here a folder stands where the file goes) is written by itself once there is room, so a
+    /// node killed after that never takes the agent for an interrupted one it may bring back. Before, only the next start or end of
+    /// any agent wrote it.
+    #[test]
+    fn a_stop_the_disk_refused_is_kept_as_soon_as_there_is_room() {
+        let dir = temp("refused");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        let path = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let kept = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        l.observe(
+            &Body::AgentExited(v1::AgentExited {
+                agent_id: "agent-1".into(),
+                exit_code: STOPPED_ON_REQUEST,
+                ..Default::default()
+            }),
+            2,
+        );
+        let now = crate::grants::now_ms();
+        l.tick(now + 2_000);
+        // Room again: the file as it was before the stop.
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, kept).unwrap();
+        l.tick(now + 4_000);
+        drop(l);
+        let again = Ledger::open(&dir, 3).unwrap();
+        assert!(again.get("agent-1").unwrap().ended);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ADR-0060 Amendment C: what the node says an ended agent offers a person: a restart while the ledger keeps the run, unless it
