@@ -214,7 +214,7 @@ impl Over<'_> {
             if left.is_zero() {
                 return None;
             }
-            let events = match self.rx.recv_timeout(left.min(Duration::from_millis(50))) {
+            let events = match wait_key(self.rx, left.min(Duration::from_millis(50))) {
                 Ok(b) => {
                     let mut bytes = vec![b];
                     while let Ok(b) = self.rx.try_recv() {

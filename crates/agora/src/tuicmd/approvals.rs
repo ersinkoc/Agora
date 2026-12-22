@@ -529,7 +529,7 @@ pub(super) fn read_answer(
         if left.is_zero() {
             return None;
         }
-        let events = match rx.recv_timeout(left.min(Duration::from_millis(50))) {
+        let events = match wait_key(rx, left.min(Duration::from_millis(50))) {
             Ok(b) => {
                 let mut bytes = vec![b];
                 while let Ok(b) = rx.try_recv() {

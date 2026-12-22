@@ -96,7 +96,8 @@
   terminal client's library answer by themselves, and one without a sign of life for 90 s is ended (`agora-hub::server::CLIENT_SILENCE`),
   also when the hub waits in a write to it. A sign of life is any byte that arrives, or bytes the window takes after its socket had been
   full (a slow line that loads a long first snapshot). The terminal client and the command line have 10 minutes
-  (`TERMINAL_CLIENT_SILENCE`), as they read nothing while a question is on their screen. Its size on a shared terminal and its
+  (`TERMINAL_CLIENT_SILENCE`), as they read nothing while a question was on their screen until 0.3.93, and those are still installed; now
+  the client reads its connection between the keys of a question too (`agora_tui::client::Pulse`). Its size on a shared terminal and its
   subscriptions go with it. 90 s, not 25: where something on the way swallows the pings, a hidden tab's own ping, about one a minute,
   still keeps it.
 - **The window** pings the hub every 15 s over the same `PING`/`PONG` while its socket is open and starts over when nothing at

@@ -586,6 +586,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
         };
         first = false;
         was_connected = true;
+        read_between_keys(&session);
         if let Some(c) = console_state.as_mut() {
             connected_again(
                 say,

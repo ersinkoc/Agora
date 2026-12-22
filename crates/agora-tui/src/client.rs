@@ -248,16 +248,116 @@ fn retry_after(head: &str) -> Option<u64> {
 /// hub's 256 KiB budget, so the hub never stops for it.
 const CREDIT_EVERY: u64 = 32 * 1024;
 
+type Received = Result<Option<Frame>, agora_protocol::ws::TransportError>;
+
 /// The hub connection, counting the relayed bytes read (ADR-0139).
 struct Link {
-    conn: Conn<TlsStream<TcpStream>>,
+    wire: Arc<Wire>,
     owed: u64,
 }
 
+/// The connection itself, which a [`Pulse`] reads while a question waits for its key.
+/// Its lock is held only inside the session runtime's `block_on`, and nothing run there may call into the session or a [`Pulse`] again
+/// (`block_on` inside `block_on` panics).
+struct Wire {
+    conn: tokio::sync::Mutex<Conn<TlsStream<TcpStream>>>,
+    early: std::sync::Mutex<Early>,
+}
+
+/// What a [`Pulse`] read, for the session's next wait: the frames in order, then how the connection ended, if it did.
+#[derive(Default)]
+struct Early {
+    frames: std::collections::VecDeque<Frame>,
+    bytes: usize,
+    end: Option<Received>,
+}
+
+/// A [`Pulse`] reads no further past these, until the question is over: a hub cannot make the client's memory grow. Nothing is dropped,
+/// the rest waits on the way, and the connection stays for the person's answer. From then on no ping is answered, so the hub's ten
+/// minutes for a silent terminal client (`TERMINAL_CLIENT_SILENCE`) count from there.
+const MAX_EARLY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_EARLY_FRAMES: usize = 16 * 1024;
+
+impl Early {
+    /// Nothing more is read now: the connection ended, or enough waits.
+    fn full(&self) -> bool {
+        self.end.is_some() || self.bytes >= MAX_EARLY_BYTES || self.frames.len() >= MAX_EARLY_FRAMES
+    }
+}
+
+impl Wire {
+    fn early(&self) -> std::sync::MutexGuard<'_, Early> {
+        self.early
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// t-13411: reads a session's connection while the person thinks about a question, so the hub's pings are answered and the hub does not
+/// take the client for gone. What it reads waits for the session, in order: nothing is handled, drawn or lost meanwhile. It holds nothing
+/// of a session that ended.
+pub struct Pulse {
+    rt: std::sync::Weak<tokio::runtime::Runtime>,
+    wire: std::sync::Weak<Wire>,
+    last: std::time::Instant,
+}
+
+/// How often a [`Pulse`] reads: far below the time after which a hub ends a silent connection.
+pub const PULSE_EVERY: Duration = Duration::from_millis(250);
+
+impl Pulse {
+    /// Whether [`Pulse::beat`] reads nothing more until the session took what waits.
+    pub fn full(&self) -> bool {
+        self.wire.upgrade().is_none_or(|w| w.early().full())
+    }
+
+    /// Reads what is there, at most once per [`PULSE_EVERY`]. Never waits for the hub, and never called while the session itself reads.
+    pub fn beat(&mut self) {
+        if self.last.elapsed() < PULSE_EVERY {
+            return;
+        }
+        self.last = std::time::Instant::now();
+        let (Some(rt), Some(wire)) = (self.rt.upgrade(), self.wire.upgrade()) else {
+            return;
+        };
+        rt.block_on(async {
+            let mut conn = wire.conn.lock().await;
+            loop {
+                if wire.early().full() {
+                    return;
+                }
+                let got = tokio::time::timeout(Duration::from_millis(1), conn.recv()).await;
+                let mut early = wire.early();
+                match got {
+                    Err(_) => return,
+                    Ok(Ok(Some(f))) => {
+                        early.bytes += f.payload.len();
+                        early.frames.push_back(f);
+                    }
+                    Ok(end) => early.end = Some(end),
+                }
+            }
+        });
+    }
+}
+
 impl Link {
-    /// The next frame, as [`Conn::recv`] (as safe to cut with a timeout: it counts only a frame it returns).
-    async fn recv(&mut self) -> Result<Option<Frame>, agora_protocol::ws::TransportError> {
-        let f = self.conn.recv().await?;
+    /// The next frame, as [`Conn::recv`] (as safe to cut with a timeout: it counts only a frame it returns); first what a [`Pulse`] read.
+    async fn recv(&mut self) -> Received {
+        let early = {
+            let mut early = self.wire.early();
+            match early.frames.pop_front() {
+                Some(f) => {
+                    early.bytes = early.bytes.saturating_sub(f.payload.len());
+                    Some(Ok(Some(f)))
+                }
+                None => early.end.take(),
+            }
+        };
+        let f = match early {
+            Some(got) => got?,
+            None => self.wire.conn.lock().await.recv().await?,
+        };
         if let Some(f) = &f {
             if f.stream_id >= agora_protocol::frame::FIRST_DYNAMIC_STREAM {
                 self.owed += f.payload.len() as u64;
@@ -267,7 +367,7 @@ impl Link {
     }
 
     async fn send(&mut self, f: &Frame) -> Result<(), agora_protocol::ws::TransportError> {
-        self.conn.send(f).await
+        self.wire.conn.lock().await.send(f).await
     }
 
     /// Pays what is owed once it reaches [`CREDIT_EVERY`]. Called before a wait for a frame, never inside one.
@@ -282,7 +382,7 @@ impl Link {
             seq: None,
             payload: c.encode_to_vec(),
         };
-        if self.conn.send(&f).await.is_ok() {
+        if self.wire.conn.lock().await.send(&f).await.is_ok() {
             self.owed = 0;
         }
     }
@@ -290,7 +390,7 @@ impl Link {
 
 /// A live connection: one snapshot, then the positions of the events that follow.
 pub struct Session {
-    rt: tokio::runtime::Runtime,
+    rt: Arc<tokio::runtime::Runtime>,
     conn: Link,
     requests: u64,
     /// Frames of terminal streams that arrived while something else was waiting.
@@ -1091,7 +1191,13 @@ impl Session {
             let conn = connect_with_token(stream, &format!("wss://{host}/"), token)
                 .await
                 .map_err(|_| ClientError::Refused)?;
-            let mut conn = Link { conn, owed: 0 };
+            let mut conn = Link {
+                wire: Arc::new(Wire {
+                    conn: tokio::sync::Mutex::new(conn),
+                    early: std::sync::Mutex::default(),
+                }),
+                owed: 0,
+            };
             // ADR-0139: this client pays for relayed frames with credits (an older hub ignores the field and the credits).
             let sub = agora_protocol::v1::Subscribe {
                 relay_credits: true,
@@ -1120,7 +1226,7 @@ impl Session {
         })?;
         let (conn, first) = conn;
         let mut session = Session {
-            rt,
+            rt: Arc::new(rt),
             conn,
             requests: 0,
             term_frames: std::collections::VecDeque::new(),
@@ -1151,6 +1257,15 @@ impl Session {
             }
         }
         Ok(session)
+    }
+
+    /// Reads this session's connection while something else waits ([`Pulse::beat`]).
+    pub fn pulse(&self) -> Pulse {
+        Pulse {
+            rt: Arc::downgrade(&self.rt),
+            wire: Arc::downgrade(&self.conn.wire),
+            last: std::time::Instant::now(),
+        }
     }
 
     /// ADR-0106: the role of the person this connection signed in as, as the hub said when it opened (the hub ends a connection whose

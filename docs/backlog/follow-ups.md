@@ -1012,10 +1012,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the window and the machine are back within about 25 s without a reload. Look for: the machine Online again, the terminal current.
 - **On a narrow terminal the client's footer cuts "What you typed last may not have reached this machine…"** (F518222, 2026-12-22). At 120
   columns it ends at "Look at the screen befor…". A way: a shorter sentence below some width; never the box, which covers the screen.
-- **The terminal client reads nothing from its hub while a question is on its screen** (F518220 round, 2026-12-22; read). Starting an
-  agent, an approval's answer and the folder picker wait for keys only (`Asker`, `keys.rs`), so the client answers no ping and the hub
-  gives it 10 minutes without a sign of life instead of a window's 90 s (`TERMINAL_CLIENT_SILENCE`). A way: read the session between
-  keys, as `agora pair` does. The clients already installed then still need the longer time.
 - **A hub that slept may serve for up to a second after it wakes** (F517950 round, 2026-12-22, read, not run; only with automatic takeover,
   which no release build has). ADR-0086 Amendment E has the hub count its members again before it serves anything after a sleep, but
   `LeaseGate::lapsed` judges the age of the last look by the monotonic clock, which stands still in sleep on macOS and Linux. So the last

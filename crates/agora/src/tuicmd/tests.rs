@@ -3329,6 +3329,181 @@ mod viewer_console_tests {
         }
     }
 
+    /// A connection that counts the bytes the terminal client sent.
+    struct Heard(tokio::net::TcpStream, Arc<std::sync::atomic::AtomicUsize>);
+
+    impl tokio::io::AsyncRead for Heard {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let before = buf.filled().len();
+            let got = std::pin::Pin::new(&mut self.0).poll_read(cx, buf);
+            self.1.fetch_add(
+                buf.filled().len() - before,
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            got
+        }
+    }
+
+    impl tokio::io::AsyncWrite for Heard {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut self.0).poll_write(cx, buf)
+        }
+        fn poll_flush(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.0).poll_flush(cx)
+        }
+        fn poll_shutdown(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.0).poll_shutdown(cx)
+        }
+    }
+
+    /// A hub that only speaks when the test says so: it takes one terminal client and hands its connection to `serve`.
+    fn stub_hub<F>(
+        serve: impl FnOnce(StubConn, Arc<std::sync::atomic::AtomicUsize>) -> F + Send + 'static,
+    ) -> (tokio::runtime::Runtime, agora_tui::client::Hub)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let ca = agora_hub::ca::Ca::generate("stub hub ca").unwrap();
+        let (cert, key) = ca.issue_server(&["localhost".to_string()]).unwrap();
+        let acceptor = agora_hub::tls::acceptor_with(&cert, &key, ca.cert_pem(), true).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let listener = rt
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let hub = agora_tui::client::Hub {
+            // By name: an address is first tried against its own certificate, on a connection of its own.
+            addr: format!("localhost:{}", listener.local_addr().unwrap().port()),
+            ca_pem: ca.cert_pem().to_string(),
+        };
+        rt.spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let heard = Arc::default();
+            let tls = acceptor
+                .accept(Heard(tcp, Arc::clone(&heard)))
+                .await
+                .unwrap();
+            let (mut conn, _) = agora_protocol::ws::accept_with_token(tls).await.unwrap();
+            conn.recv().await.unwrap();
+            serve(conn, heard).await;
+        });
+        (rt, hub)
+    }
+
+    type StubConn = agora_protocol::ws::Conn<tokio_rustls::server::TlsStream<Heard>>;
+
+    /// A list at `pos`, as the hub sends it.
+    fn list_frame(pos: u64) -> agora_protocol::Frame {
+        use prost::Message;
+        agora_protocol::Frame {
+            stream_id: agora_protocol::frame::STREAM_EVENTS,
+            kind: agora_protocol::frame::kinds::SNAPSHOT,
+            seq: None,
+            payload: Snapshot {
+                pos,
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        }
+    }
+
+    /// t-13411: more than a question keeps: the client reads no further, what the person answers still goes out on the same connection,
+    /// and everything the hub said comes afterwards, whole and in order.
+    #[test]
+    fn a_full_question_loses_nothing_and_its_answer_goes_out() {
+        // A few more than are kept: the rest fits the sockets on every system, so the stub is not stuck in its own sending.
+        const LISTS: u64 = 17_000;
+        let (answered_tx, answered_rx) = mpsc::channel();
+        let (_rt, hub) = stub_hub(move |conn, _| async move {
+            let mut conn = conn;
+            for pos in 1..=LISTS {
+                conn.send(&list_frame(pos)).await.unwrap();
+            }
+            let f = conn.recv().await.unwrap().unwrap();
+            answered_tx.send(f.stream_id).unwrap();
+            std::future::pending::<()>().await;
+        });
+        let mut session = Session::connect(&hub, "token").unwrap();
+        let mut pulse = session.pulse();
+        let end = Instant::now() + Duration::from_secs(60);
+        while !pulse.full() {
+            assert!(Instant::now() < end, "it never filled");
+            std::thread::sleep(agora_tui::client::PULSE_EVERY);
+            pulse.beat();
+        }
+        session.terminal_close(77);
+        assert_eq!(
+            answered_rx.recv_timeout(Duration::from_secs(20)).unwrap(),
+            77
+        );
+        for pos in 1..=LISTS {
+            assert_eq!(first_list(&mut session).pos, pos);
+        }
+    }
+
+    /// t-13411: while a question is on the screen the client answers its hub's ping, the answer to the question is still the person's key,
+    /// and what the hub said meanwhile reaches the session afterwards, in order.
+    #[test]
+    fn a_hubs_ping_is_answered_while_a_question_waits() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let answered = Arc::new(AtomicUsize::new(0));
+        let (asked_tx, asked_rx) = mpsc::channel();
+        let answer = Arc::clone(&answered);
+        let (_rt, hub) = stub_hub(move |conn, count| async move {
+            let mut conn = conn;
+            conn.send(&list_frame(1)).await.unwrap();
+            // The question is on the screen: only the ping's answer can come now.
+            tokio::task::spawn_blocking(move || asked_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let before = count.load(Ordering::SeqCst);
+            conn.ping().await.unwrap();
+            let _ = tokio::time::timeout(Duration::from_millis(1_500), conn.recv()).await;
+            answer.store(count.load(Ordering::SeqCst) - before, Ordering::SeqCst);
+            for pos in [2, 3] {
+                conn.send(&list_frame(pos)).await.unwrap();
+            }
+            std::future::pending::<()>().await;
+        });
+        let mut session = Session::connect(&hub, "token").unwrap();
+        assert_eq!(first_list(&mut session).pos, 1);
+        read_between_keys(&session);
+        let (tx, rx) = mpsc::channel();
+        let person = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            asked_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(2_800));
+            tx.send(b'y').unwrap();
+            tx
+        });
+        assert!(confirmed(
+            &mut Plain::new(&rx),
+            "stop it?",
+            Duration::from_secs(20)
+        ));
+        let _tx = person.join().unwrap();
+        assert!(
+            answered.load(Ordering::SeqCst) > 0,
+            "the ping was not answered while the question waited"
+        );
+        assert_eq!(first_list(&mut session).pos, 2);
+        assert_eq!(first_list(&mut session).pos, 3);
+    }
+
     #[test]
     fn the_console_pages_project_notices_as_a_member() {
         for (role, expected) in [

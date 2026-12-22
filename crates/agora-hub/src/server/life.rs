@@ -15,8 +15,9 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 /// A browser window's connection without a sign of life for this long is ended. Longer than a minute: where something on the way swallows the
 /// hub's pings, a hidden tab's own ping, about one a minute, must be enough.
 pub const CLIENT_SILENCE: Duration = Duration::from_secs(90);
-/// The same for the terminal client and the command line. They read their connection between a person's keys only: while a question is on
-/// the screen (up to 120 s each, and starting an agent asks several) they answer no ping and are as alive as before.
+/// The same for the terminal client and the command line. Until 0.3.93 they read nothing while a question was on
+/// the screen (up to 120 s each, and starting an agent asks several), so they answered no ping and were as alive as before; those clients
+/// are still installed.
 pub const TERMINAL_CLIENT_SILENCE: Duration = Duration::from_secs(600);
 
 /// When the peer last gave a sign of life. Shared between the stream, which notes it, and the conversation, which reads it.

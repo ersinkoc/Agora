@@ -2,9 +2,42 @@
 
 use super::*;
 
+thread_local! {
+    /// t-13411: the connection to the hub that is read while a question waits for its key ([`wait_key`]). One per console, whose questions
+    /// are asked on the thread that reads the keys; it holds nothing of a session that ended.
+    static PULSE: std::cell::RefCell<Option<agora_tui::client::Pulse>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// From here on a question that waits for a key reads `session`'s connection meanwhile.
+pub(super) fn read_between_keys(session: &Session) {
+    PULSE.with(|p| *p.borrow_mut() = Some(session.pulse()));
+}
+
+/// The next byte the person types within `wait`. The hub is read between the keys, as `agora pair` does, so it does not take a person
+/// who thinks about a question for gone.
+pub(super) fn wait_key(
+    rx: &mpsc::Receiver<u8>,
+    wait: Duration,
+) -> Result<u8, mpsc::RecvTimeoutError> {
+    let start = Instant::now();
+    loop {
+        PULSE.with(|p| {
+            if let Some(pulse) = p.borrow_mut().as_mut() {
+                pulse.beat();
+            }
+        });
+        let left = wait.saturating_sub(start.elapsed());
+        match rx.recv_timeout(left.min(agora_tui::client::PULSE_EVERY)) {
+            Err(mpsc::RecvTimeoutError::Timeout) if start.elapsed() < wait => {}
+            got => return got,
+        }
+    }
+}
+
 /// One key of the folder picker, `ESC [ x` sequences read as the arrows they are; `None` when nothing came in `wait`.
 pub(super) fn read_key(rx: &mpsc::Receiver<u8>, wait: Duration) -> Option<u8> {
-    let k = rx.recv_timeout(wait).ok()?;
+    let k = wait_key(rx, wait).ok()?;
     if k != 0x1b {
         return Some(k);
     }
@@ -16,7 +49,7 @@ pub(super) fn read_key(rx: &mpsc::Receiver<u8>, wait: Duration) -> Option<u8> {
 pub(super) fn read_text_key(rx: &mpsc::Receiver<u8>, wait: Duration) -> Option<u8> {
     let start = Instant::now();
     loop {
-        let k = rx.recv_timeout(wait.saturating_sub(start.elapsed())).ok()?;
+        let k = wait_key(rx, wait.saturating_sub(start.elapsed())).ok()?;
         if k != 0x1b {
             return Some(k);
         }
@@ -49,7 +82,7 @@ pub(super) fn escape_text_key(rx: &mpsc::Receiver<u8>) -> Option<u8> {
 
 /// Like [`read_key`], but says when the keys are gone for good (the terminal closed): `Err`.
 pub(super) fn read_key_or_gone(rx: &mpsc::Receiver<u8>, wait: Duration) -> Result<Option<u8>, ()> {
-    match rx.recv_timeout(wait) {
+    match wait_key(rx, wait) {
         Ok(k) if k != 0x1b => Ok(Some(k)),
         Ok(_) => Ok(escape_key(rx)),
         Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
