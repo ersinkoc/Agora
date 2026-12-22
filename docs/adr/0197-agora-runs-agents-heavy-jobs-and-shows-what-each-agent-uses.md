@@ -1,6 +1,6 @@
 # 0197. Agora runs agents' heavy jobs and shows what each agent uses
 Status: Accepted 2026-12-19 (the maintainer, relayed by agent-224: "önerilerine evet"; option A, the four questions as recommended)
-Amendment A (a confined agent's job on Linux gets a scope the node makes): Accepted 2026-12-22, at the end; not built yet.
+Amendment A (a confined agent's job on Linux gets a scope the node makes): Accepted 2026-12-22, at the end; built (t-12772).
 Date: 2026-12-19
 Task: t-11153
 
@@ -387,8 +387,8 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   `in_job_scope` also gives the scope's unit, the name in systemd's characters, as the one name the job's scope is found and read by (a name
   holding `/` or a space becomes `-` once, not again by each caller); a name with a glob (`*`, `?`, `[`) is refused before `systemctl` sees
   it, which would read it as a pattern and clear another job's record. `job_scope_named` finds a job's scope by that exact unit only,
-  `scope_usage` reads its figures, and the t-11702 `end_agent_scope` ends what is left in it. A confined agent's job gets no scope, as a
-  confined agent gets none: its confinement keeps `systemd-run` from the user manager. Tests: the plan's fixture (and a terminal's plan
+  `scope_usage` reads its figures, and the t-11702 `end_agent_scope` ends what is left in it. A confined agent's job gets no scope from
+  `systemd-run`, which its confinement keeps from the user manager: the node makes it (Amendment A). Tests: the plan's fixture (and a terminal's plan
   refused with the flag); the scope's arguments; a real scope's cap read back, found by its name only, and a job over a 32 MiB cap told from
   one that ended by itself, by the unit made from a name with `/` and a space, and never by a glob; a refused I/O class leaving the job at
   nice 19; through the real binary, a job and its child at nice 19 in the idle class by either path, a program that is not a job at its
@@ -402,10 +402,10 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   ended come back after a restart, the latter as ended.
 - **Section 5 step 3, the runner, slice (b2): running one job** (t-11275; `agora_node::jobs::run`). A job runs as a flow check does (no
   shell, a folder of the agent's checkout that never leads out of it, its confinement or none where it cannot be put on it, its input
-  closed, ended with its node), at the lowest priority, in a memory-capped scope of its own where the system offers one and the agent is not
-  confined. The cap is read back once the job is in its scope; a cap not in force within 5 s ends the job (`memory_cap`) rather than run it
-  uncapped, and a job with no scope (macOS, a confined agent on Linux) says it has no cap; on Windows the tree's job object carries it (t-11956). A timeout or a cancel ends the tree and then what
-  is left in the scope after 2 s, helpers that left its process group included; a confined job's leftovers are only what its tree held. A
+  closed, ended with its node), at the lowest priority, in a memory-capped scope of its own where the system offers one (a confined
+  agent's: Amendment A). The cap is read back once the job is in its scope; a cap not in force within 5 s ends the job (`memory_cap`) rather than run it
+  uncapped, and a job with no scope (macOS, Linux with no user manager) says it has no cap; on Windows the tree's job object carries it (t-11956). A timeout or a cancel ends the tree and then what
+  is left in the scope after 2 s, helpers that left its process group included. A
   job that ended by itself has what is left in its scope ended after half a second (a helper that left its process group: a job's tree ends
   with it), and the job says how many were. A job is told as ended at its memory cap when the memory controller counted a process it ended
   there (`memory.events`, a child's included: a build whose compiler was ended and which then exits with its own error), or when one that
@@ -460,10 +460,10 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   in it are ended by pid and start time, with what they had below them in other sessions. When the pid is another process's by now, the
   boot or the clock does not fit, or no process proves the session, nothing is touched and the log says so. Not reached: a child in a
   session of its own whose parent is gone (where there is no scope), and jobs when the next node starts with jobs off.
-- **A job with no scope on Linux** (t-12743; a confined agent's, or any where there is no user manager). Its confinement has no pid namespace,
+- **A job with no scope on Linux** (t-12743; where there is no user manager; until Amendment A every confined agent's). Confinement has no pid namespace,
   so a signal to the job's group left a `setsid` child or one of bash's job control running after a time limit and a cancel (seen on
   gmktec). Both now end such members as on macOS above. What survives there: a process that left the tree (`setsid -f`), and after the
-  job's own end every child in another group (t-12772).
+  job's own end every child in another group.
 - **Section 5 step 3, the runner, slice (b3a): the runner in memory** (t-11275; `agora_node::jobs::runner`). `Runner::start` runs jobs;
   `Runner::new` stays the runner that is off, and no node starts one yet (b3c wires it, off by default until the maintainer says). `submit`
   is the one boundary every caller passes: the published limits from the tool's own constants (`agora_mesh::mcp::jobs`), the variables a job
@@ -515,7 +515,7 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   slots and caps over the machine's own defaults, the supervisor's view of each agent (its checkout, its confinement as a flow check takes
   it, its launch's recipe) and its run in the ledger, the reading the supervision tick writes (none, or one older than two minutes, holds
   reserving jobs), and the chat's redaction. The tick gives it an admission pass, ends the jobs of an agent whose run ended or changed, and
-  once an hour starts the sweep of the logs and the target folders. A cap is shown only where it is in force (an unconfined job's scope, or
+  once an hour starts the sweep of the logs and the target folders. A cap is shown only where it is in force (a job's scope, or
   a whole tree where the platform caps one), running and ended. Target folders are `<data>/jobs/target/<key>` (the node's name, `0700`, a
   confined job may write its own only), marked in use under the runner's lock before a job starts, and swept down to the budget least lately
   used first by renaming aside under the same lock, then removing. The runner turns on only after that check, so a connection to the hub
@@ -637,13 +637,20 @@ The kernel ends everything in a process namespace with its first process, `setsi
 - by reading, not measured: the job would need a `/proc` of its own and a first process that collects ended children, and the process
   ids it prints would not be the node's.
 
-### To check in the build
+### As built (t-12772, gmktec, 2026-12-22)
 
-- That a job ended at its cap is told as `memory_cap` for a scope made this way. The record is read today for a scope `systemd-run`
-  made.
-- The time to start again, with Agora's own step.
-- Red tests first: `setsid -f` after a time limit, a cancel and the job's own end; a cap in force for a confined job; a refused scope
-  leaving nothing running.
+- `agora_platform::confined_job_scope` and `PipedStart::scope`: the node asks the user's service manager over the user's bus
+  (`StartTransientUnit` with the step's process id), and sends the plan only once `/proc` shows the step in the scope and `memory.max`
+  reads as asked. One limit of 5 s holds for all of it.
+- Whether a confined job gets a scope is decided once, when the job is admitted, so its row and its run never differ.
+- A refused scope makes the node ask again whether there is a user manager. When it went away while the node ran, the job that finds it
+  gone ends as `memory_cap`, and later ones run as on a machine without one.
+  While it asks (up to 2 s), other confined jobs start without a scope, and their rows say so.
+- A cancel that comes while the scope is being made is told as a cancel; nothing of the job ran.
+- A job ended at its cap is told as `memory_cap` for a scope made this way too.
+- From a job's admission to its first command, 21 jobs one after the other: median 38 ms with the scope, 31 ms before it. Two or three
+  of each 21 took 250 to 500 ms, with and without the scope.
+- Tests: `crates/agora/tests/confined_job_scope.rs`, a real node with the fake agent. All four fail on the code before.
 
 ### Question for the maintainer
 

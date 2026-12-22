@@ -656,6 +656,8 @@ impl Report {
 /// t-10976: `spawned` is told the step's pid (the agent's, once it `exec`s) after the step exists and before its plan is sent: the
 /// step runs nothing without its plan, so a node killed before `spawned` returned leaves a step that reads the end of its socket and
 /// ends, never an agent of no record.
+/// ADR-0197 Amendment A: a `scope` is made in the same moment; without it the step is ended and nothing ran.
+#[allow(clippy::too_many_arguments)] // what the step is sent, and the two things done between its start and its plan
 pub(crate) fn start(
     step: &std::path::Path,
     plan: &Plan,
@@ -664,6 +666,7 @@ pub(crate) fn start(
     ruleset: Option<&crate::linux::Ruleset>,
     pass: Option<RawFd>,
     spawned: Option<&crate::SpawnedHook>,
+    scope: Option<&crate::JobScope>,
 ) -> io::Result<(std::process::Child, Option<OwnedFd>)> {
     if descriptors(&streams, held, ruleset, pass).len() != plan.descriptors() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
@@ -673,7 +676,8 @@ pub(crate) fn start(
     if let Some(hook) = spawned {
         (hook.0)(child.id());
     }
-    match converse(&ours, plan, streams, held, ruleset, pass) {
+    let scoped = scope.map_or(Ok(()), |s| crate::linux::put_in_job_scope(child.id(), s));
+    match scoped.and_then(|()| converse(&ours, plan, streams, held, ruleset, pass)) {
         Ok(own) => Ok((child, own)),
         Err(e) => {
             let _ = child.kill();

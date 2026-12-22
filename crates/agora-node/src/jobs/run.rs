@@ -5,7 +5,7 @@
 //! - The environment the caller gives (the agent's own, rebuilt from its launch), with the runner's `CARGO_TARGET_DIR` for a build or a
 //!   test unless the agent names one; no input.
 //! - The agent's own confinement when it is confined, refused where it cannot be put on the job.
-//! - The lowest CPU and I/O priority (`PipedStart::background`), and, where the system offers scopes and the agent is not confined, a
+//! - The lowest CPU and I/O priority (`PipedStart::background`), and, where the system offers scopes, a
 //!   scope of its own capped in memory; the cap is read back once the job is in its scope, and a job whose cap is not in force is ended
 //!   rather than run uncapped.
 //! - A time limit, past which the whole tree and what is left in its scope are ended; the same on a cancel.
@@ -67,6 +67,9 @@ pub struct Place<'a> {
     /// The memory its tree may hold where the system can hold it to no cap (macOS, t-12690): read every [`WATCH_EVERY`], and the job is
     /// ended over it. A bound by monitoring, so never said as a cap ([`Outcome::memory_cap_bytes`]); `None`: not watched.
     pub memory_watch: Option<u64>,
+    /// Whether this process makes the scope, for a confined job on Linux (ADR-0197 Amendment A), decided when the job was admitted, with
+    /// the cap its row shows ([`agora_platform::confined_job_scopes`]). A scope that then cannot be made refuses the job.
+    pub makes_scope: bool,
     /// The scope's name (`agora-job-<agent>-<job>-<node pid>`), made into its unit by the platform.
     pub scope_name: String,
     /// Told the job's first process once, right after its start (t-12903: kept, so the next node can end what a killed one left).
@@ -356,12 +359,22 @@ pub fn run(
     if job.argv.is_empty() {
         return done(Ended::Refused("start"), String::new());
     }
-    // A scope where the system offers one and the agent is not confined (its confinement would keep the scope's helper from the user
-    // manager), as an agent's own.
+    // A scope where the system offers one, as an agent's own. A confined job's is made by this process, before the job's first step
+    // (Amendment A): its confinement would keep the scope's helper from the user manager.
+    let made = place
+        .makes_scope
+        .then(|| agora_platform::confined_job_scope(&place.scope_name, place.memory_cap))
+        .flatten();
+    if place.makes_scope && made.is_none() {
+        return done(Ended::Refused("memory_cap"), String::new());
+    }
     let (argv, unit) = if place.sandbox.is_none() {
         agora_platform::in_job_scope(job.argv.clone(), &place.scope_name, place.memory_cap)
     } else {
-        (job.argv.clone(), None)
+        (
+            job.argv.clone(),
+            made.as_ref().map(|s| s.unit().to_string()),
+        )
     };
     let Some((program, args)) = argv.split_first() else {
         return done(Ended::Refused("start"), String::new());
@@ -373,8 +386,9 @@ pub fn run(
         None
     };
     let mut env = environment(job, place);
-    // What reaches the user's service manager, for the scope's helper (the job's environment need not hold it).
-    if unit.is_some() {
+    // What reaches the user's service manager, for the scope's helper (the job's environment need not hold it); a confined job
+    // has no helper and gets none of it.
+    if unit.is_some() && made.is_none() {
         for (k, v) in agora_platform::own_scope_env() {
             if !env
                 .iter()
@@ -395,12 +409,28 @@ pub fn run(
         // A job ends with its node, however the node ends (section 2: restarts).
         end_with_parent: true,
         background: true,
+        scope: made,
         memory_max: tree_cap,
     };
     let (mut child, tree) = match agora_platform::start_piped_tree(&piped) {
         Ok(started) => started,
         Err(e) if piped.sandbox.is_some() && e.kind() == std::io::ErrorKind::Unsupported => {
             return done(Ended::Refused("confinement"), String::new())
+        }
+        Err(e) if agora_platform::scope_not_made(&e) => {
+            // Never on without the cap its row shows. A user manager that went away since it was last asked is asked again, so the
+            // next job finds the truth; what the manager may still keep of this scope is cleared.
+            crate::log_line!("job scope not made: {e}");
+            agora_platform::recheck_own_scopes();
+            if let Some(u) = &unit {
+                agora_platform::job_scope_ended_by_memory(u, Duration::ZERO);
+            }
+            let ended = if stop.load(Ordering::SeqCst) {
+                Ended::Cancelled
+            } else {
+                Ended::Refused("memory_cap")
+            };
+            return done(ended, String::new());
         }
         Err(e) => {
             // The kind of error only, for whoever reads the node's log: never a path, never the job's words.
@@ -476,7 +506,7 @@ pub fn run(
     let mut left_ended = 0usize;
     let mut end_all = |child: &mut std::process::Child, scope: &Scope| {
         // A signal to the job's process group does not reach what it started in a group of its own; where no scope or job object holds
-        // those either (macOS; on Linux a confined agent's job, t-12743, or one with no user manager), they are named before the tree
+        // those either (macOS; on Linux a job on a machine with no user manager), they are named before the tree
         // falls apart and ended one by one. What left the tree by a double fork is not among them.
         let roots: &[u32] = if scope.found.is_none() && !agora_platform::TREE_CAPS_MEMORY {
             &[pid]
@@ -614,7 +644,11 @@ pub fn run(
         cpu_ms: found
             .then_some(scope.cpu_usec / 1000)
             .or(tree_usage.as_ref().map(|u| u.cpu_usec / 1000)),
-        memory_cap_bytes: place.memory_cap.filter(|_| found).or(tree_cap),
+        // A scope this process made was proved before the job ran, also for a job over before the first look.
+        memory_cap_bytes: place
+            .memory_cap
+            .filter(|_| found || place.makes_scope)
+            .or(tree_cap),
         left_ended: u32::try_from(left_ended).unwrap_or(u32::MAX),
         io_lowered,
         tail: crate::flow_checks::tail(kept.last(), redact),
@@ -783,6 +817,7 @@ mod tests {
             target_dir: Some(checkout.join("target-of-worktree")),
             memory_cap: None,
             memory_watch: None,
+            makes_scope: false,
             scope_name: format!("agora-job-test-{tag}-{}", std::process::id()),
             on_first: None,
             on_alive: None,

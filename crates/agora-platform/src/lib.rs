@@ -736,6 +736,72 @@ pub fn in_job_scope(
     }
 }
 
+/// ADR-0197 Amendment A (t-12772): a scope the node makes for a confined job, from outside its confinement, while the start step still
+/// waits for its plan ([`PipedStart::scope`]): the step's process is in it, with the cap read back, before anything of the job runs.
+/// Only [`confined_job_scope`] makes one, so none exists where a start could not honour it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobScope {
+    unit: String,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    memory_max: Option<u64>,
+}
+
+impl JobScope {
+    /// Its unit (`<name>.scope`), the one name [`job_scope_named`] and [`job_scope_ended_by_memory`] know it by.
+    pub fn unit(&self) -> &str {
+        &self.unit
+    }
+}
+
+/// ADR-0197 Amendment A (t-12772): the scope a confined job named `name` is to run in, capped at `memory_max` as [`in_job_scope`]'s, for
+/// a caller that [`confined_job_scopes`] told yes. Not asked again here: a user manager gone since refuses the start
+/// ([`scope_not_made`]). `None` on another system, for a process that does not start through the start step, and with no name.
+pub fn confined_job_scope(name: &str, memory_max: Option<u64>) -> Option<JobScope> {
+    #[cfg(target_os = "linux")]
+    {
+        (unix::own_step().is_some() && !name.is_empty()).then(|| JobScope {
+            unit: linux::job_unit_of(name),
+            memory_max,
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (name, memory_max);
+        None
+    }
+}
+
+/// Whether a confined job started now is to get a scope of its own: a user manager that answered when it was last asked
+/// ([`recheck_own_scopes`]), and a start through the start step.
+pub fn confined_job_scopes() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        unix::own_step().is_some() && linux::user_scopes()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Whether a start failed because its [`PipedStart::scope`] was refused, or was not in force in time: nothing of the program ran.
+pub fn scope_not_made(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|e| e.is::<ScopeNotMade>())
+}
+
+/// See [`scope_not_made`].
+#[derive(Debug)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct ScopeNotMade(io::Error);
+
+impl std::fmt::Display for ScopeNotMade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the job's scope was not made: {}", self.0)
+    }
+}
+
+impl std::error::Error for ScopeNotMade {}
+
 /// ADR-0197: whether process `pid` is in the idle I/O class (a job's, [`PipedStart::background`]), for its starter to say when the
 /// system refused it. `None` where it cannot be read and on other systems.
 pub fn io_priority_idle(pid: u32) -> Option<bool> {
@@ -7232,6 +7298,8 @@ pub struct PipedStart {
     /// there); on Windows, `BELOW_NORMAL_PRIORITY_CLASS` held by its job object (no process in the tree can raise it) and the very
     /// low memory and I/O priorities, which what it starts inherits ([`start_piped_tree`] only, t-11956).
     pub background: bool,
+    /// ADR-0197 Amendment A (a confined job on Linux, t-12772): the scope it gets before anything of it runs ([`confined_job_scope`]).
+    pub scope: Option<JobScope>,
     /// ADR-0197 (a job, t-11956): on Windows, the job object's cap on the committed memory of the whole tree, in force from the first
     /// instruction ([`start_piped_tree`] only); read back with [`ChildTree::memory_cap`], and an end at it told by
     /// [`ChildTree::ended_by_memory`]. `None` is no cap. Ignored on Linux and macOS, where the cap is [`in_job_scope`]'s (or none).

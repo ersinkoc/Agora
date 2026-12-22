@@ -360,6 +360,7 @@ mod tests {
             pipe_stderr: true,
             end_with_parent: true,
             background,
+            scope: None,
             memory_max,
         })
         .unwrap()

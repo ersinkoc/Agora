@@ -138,6 +138,8 @@ struct Entry {
     stop: Arc<AtomicBool>,
     /// Its first process while it runs (t-12903).
     first: Option<left::First>,
+    /// Whether the node makes its scope ([`Place::makes_scope`]), decided with the cap its row shows.
+    makes_scope: bool,
 }
 
 /// What [`Place`] is made of for this job.
@@ -265,6 +267,7 @@ impl Inner {
                         },
                         stop: Arc::new(AtomicBool::new(true)),
                         first: None,
+                        makes_scope: false,
                     },
                 );
                 keep_ended(&mut state, v.id);
@@ -577,6 +580,7 @@ impl Inner {
                     place: parts,
                     stop: Arc::new(AtomicBool::new(false)),
                     first: None,
+                    makes_scope: false,
                 },
             );
         }
@@ -665,14 +669,19 @@ impl Inner {
                 e.view.started_ms = Some(now);
                 e.view.position = 0;
                 e.view.waits_for = None;
-                // A cap shown is one in force: a scope's for a job that is not confined, or the platform's on a job's whole tree
-                // (Windows); a confined job elsewhere runs with none and says so, running and ended (the outcome says the same).
+                // Asked once, so the row and the run never differ.
+                let makes_scope =
+                    e.place.sandbox.is_some() && agora_platform::confined_job_scopes();
+                // A cap shown is one in force: a scope's, or the platform's on a job's whole tree (Windows); a confined job where neither
+                // can hold it runs with none and says so, running and ended (the outcome says the same).
                 e.view.memory_cap_bytes = self
                     .cfg
                     .caps
                     .of(e.view.class)
                     .filter(|_| !self.cfg.watched)
-                    .filter(|_| e.place.sandbox.is_none() || agora_platform::TREE_CAPS_MEMORY);
+                    .filter(|_| {
+                        e.place.sandbox.is_none() || agora_platform::TREE_CAPS_MEMORY || makes_scope
+                    });
                 let key = e.place.target_key.clone();
                 let view = e.view.clone();
                 let entry = Entry {
@@ -681,6 +690,7 @@ impl Inner {
                     place: e.place.clone(),
                     stop: Arc::clone(&e.stop),
                     first: None,
+                    makes_scope,
                 };
                 // Marked in use before the job starts, under the lock the target sweep takes too.
                 *st.targets.entry(key).or_insert(0) += 1;
@@ -784,6 +794,7 @@ impl Inner {
                 .watched
                 .then(|| self.cfg.caps.of(entry.view.class))
                 .flatten(),
+            makes_scope: entry.makes_scope,
             scope_name: format!(
                 "agora-job-{}-{hex}-{}",
                 entry.view.agent.as_str(),

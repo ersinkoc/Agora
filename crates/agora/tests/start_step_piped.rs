@@ -64,6 +64,7 @@ fn start(dir: &Path, confined: bool) -> PipedStart {
         pipe_stderr: false,
         end_with_parent: false,
         background: false,
+        scope: None,
         memory_max: None,
     }
 }

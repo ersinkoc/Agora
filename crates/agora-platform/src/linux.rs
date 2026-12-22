@@ -3599,7 +3599,7 @@ const SCOPES_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 
 /// Whether agents start in scopes of their own now. Never waits: the first call starts the check on a thread of its own, and until it
 /// answers agents start as before (a slow or wedged user manager never holds up a start, which runs under the supervisor's lock).
-fn user_scopes() -> bool {
+pub(crate) fn user_scopes() -> bool {
     scopes_now(&SCOPES, || probe_scopes(SCOPES_PROBE_TIMEOUT))
 }
 
@@ -3920,8 +3920,56 @@ pub(crate) fn in_job_scope(
     let found = argv.first().is_some_and(|p| runnable(p));
     let available = found && user_scopes() && !argv.is_empty() && !name.is_empty();
     let base = job_unit_base(name);
-    let unit = available.then(|| format!("{base}.scope"));
+    let unit = available.then(|| job_unit_of(name));
     (scoped(argv, &base, available, Some(memory_max)), unit)
+}
+
+/// The unit of a job's scope named `name` ([`crate::JobScope`]).
+pub(crate) fn job_unit_of(name: &str) -> String {
+    format!("{}.scope", job_unit_base(name))
+}
+
+/// How long the user manager may take to have a confined job's step in its scope with the cap in force.
+const SCOPE_MADE_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// ADR-0197 Amendment A (t-12772): puts process `pid`, a start step that waits for its plan, into `scope` and returns once the kernel
+/// says that it is there, with the cap in force; [`SCOPE_MADE_WITHIN`] bounds all of it once connected. The step is this process's
+/// child and not collected, so its number is no other's. After a time-out the request may still wait in the manager's queue while the
+/// caller ends and collects the step: systemd holds the process by pidfd where it can, an older one by its number.
+pub(crate) fn put_in_job_scope(pid: u32, scope: &crate::JobScope) -> io::Result<()> {
+    let until = std::time::Instant::now() + SCOPE_MADE_WITHIN;
+    let made = std::os::unix::net::UnixStream::connect(user_bus_path())
+        .and_then(|bus| logind::start_scope(bus, until, &scope.unit, pid, scope.memory_max));
+    made.and_then(|()| loop {
+        if job_scope_named(pid, &scope.unit).is_some_and(|s| cap_is(&s.dir, scope.memory_max)) {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= until {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    })
+    .map_err(|e| io::Error::other(crate::ScopeNotMade(e)))
+}
+
+/// Whether the control group at `dir` has exactly the cap asked for (its files are there to read when there is none).
+fn cap_is(dir: &std::path::Path, cap: Option<u64>) -> bool {
+    std::fs::read_to_string(dir.join("memory.max"))
+        .is_ok_and(|max| cap.is_none_or(|cap| max.trim() == cap.to_string()))
+}
+
+/// The user's bus, as `systemd-run --user` finds it: `DBUS_SESSION_BUS_ADDRESS`, else `bus` in the user's runtime folder.
+fn user_bus_path() -> PathBuf {
+    std::env::var("DBUS_SESSION_BUS_ADDRESS")
+        .ok()
+        .and_then(|a| unix_path_of(&a))
+        .unwrap_or_else(|| {
+            // SAFETY: getuid cannot fail.
+            let uid = unsafe { libc::getuid() };
+            std::env::var_os("XDG_RUNTIME_DIR")
+                .map_or_else(|| format!("/run/user/{uid}").into(), PathBuf::from)
+                .join("bus")
+        })
 }
 
 /// A job scope's unit name without `.scope`: `name` in systemd's characters, `agora-job-` put before it when it does not start so (a
@@ -5038,17 +5086,20 @@ fn system_bus_path() -> PathBuf {
 /// or TCP address is not used).
 fn bus_path_of(address: Option<&str>) -> PathBuf {
     address
-        .and_then(|a| {
-            a.split(';').find_map(|one| {
-                one.strip_prefix("unix:")?
-                    .split(',')
-                    .find_map(|kv| kv.strip_prefix("path=").map(PathBuf::from))
-            })
-        })
+        .and_then(unix_path_of)
         .unwrap_or_else(|| PathBuf::from("/run/dbus/system_bus_socket"))
 }
 
-/// The little of D-Bus the shutdown notice needs (the wire format of the D-Bus specification, little-endian out, both in).
+/// The first `unix:path=` of an address in D-Bus's form.
+fn unix_path_of(address: &str) -> Option<PathBuf> {
+    address.split(';').find_map(|one| {
+        one.strip_prefix("unix:")?
+            .split(',')
+            .find_map(|kv| kv.strip_prefix("path=").map(PathBuf::from))
+    })
+}
+
+/// The little of D-Bus the shutdown notice and a confined job's scope need (the wire format of the D-Bus specification, little-endian out, both in).
 mod logind {
     use std::collections::VecDeque;
     use std::io::{self, Read, Write};
@@ -5057,7 +5108,7 @@ mod logind {
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// The largest message read (logind's are a few hundred bytes); a longer one ends the connection.
     pub(super) const MAX_MESSAGE: usize = 1 << 20;
@@ -5352,6 +5403,8 @@ mod logind {
         /// Messages read while a reply was awaited, for [`Conn::read`] to give next (at most [`MAX_PENDING`]).
         pending: VecDeque<Message>,
         serial: u32,
+        /// When every read must be done, however little comes at a time; `None`: only the stream's own time-out, each read by itself.
+        until: Option<Instant>,
     }
 
     /// The most messages kept while a reply is awaited; beyond it the oldest go (logind sends a few signals at most).
@@ -5360,6 +5413,11 @@ mod logind {
     impl Conn {
         /// Authenticates as this process's user (`EXTERNAL`) and asks for descriptor passing; the stream is already connected.
         pub fn open(stream: UnixStream) -> io::Result<Self> {
+            Self::open_until(stream, None)
+        }
+
+        /// [`Conn::open`], with one moment by which all of the connection's reads are over (`TimedOut` after it).
+        pub fn open_until(stream: UnixStream, until: Option<Instant>) -> io::Result<Self> {
             let mut c = Conn {
                 stream,
                 buf: Vec::new(),
@@ -5367,6 +5425,7 @@ mod logind {
                 consumed: 0,
                 pending: VecDeque::new(),
                 serial: 0,
+                until,
             };
             // SAFETY: getuid has no preconditions and cannot fail.
             let uid = unsafe { libc::getuid() };
@@ -5394,6 +5453,18 @@ mod logind {
             Ok(c)
         }
 
+        /// Before a read: gives it what is left until [`Conn::until`].
+        fn bound(&self) -> io::Result<()> {
+            let Some(until) = self.until else {
+                return Ok(());
+            };
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.stream.set_read_timeout(Some(left))
+        }
+
         /// One line of the authentication exchange (the bus says nothing else until `BEGIN`).
         fn line(&mut self) -> io::Result<String> {
             let mut line = Vec::new();
@@ -5402,6 +5473,7 @@ mod logind {
                 if line.len() > 512 {
                     return Err(bad("auth line"));
                 }
+                self.bound()?;
                 if self.stream.read(&mut b)? == 0 {
                     return Err(io::ErrorKind::UnexpectedEof.into());
                 }
@@ -5504,6 +5576,7 @@ mod logind {
 
         /// Reads more bytes, and any descriptors that came with them (`recvmsg`, close-on-exec).
         fn fill(&mut self) -> io::Result<()> {
+            self.bound()?;
             let mut data = [0u8; 4096];
             // Room for a few descriptors: the bus sends one with the lock.
             let mut control = [0u64; 8];
@@ -5604,6 +5677,61 @@ mod logind {
         /// Who takes the lock and why, as `systemd-inhibit --list` shows them (the caller's words).
         who: String,
         why: String,
+    }
+
+    /// ADR-0197 Amendment A: asks the user's service manager, over `stream`, for a scope `unit` that holds process `pid`, capped at
+    /// `memory_max` with no swap when given (what `systemd-run --scope` asks for), all by `until`. `Ok` once it took the request.
+    pub fn start_scope(
+        stream: UnixStream,
+        until: Instant,
+        unit: &str,
+        pid: u32,
+        memory_max: Option<u64>,
+    ) -> io::Result<()> {
+        // The few small messages fit the socket's buffer; a bus that takes none of them ends here too.
+        stream.set_write_timeout(Some(Duration::from_secs(1)))?;
+        let mut c = Conn::open_until(stream, Some(until))?;
+        let hello = c.call(BUS, BUS_PATH, BUS, "Hello", "", &[])?;
+        c.reply(hello)?;
+        let asked = c.call(
+            "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            "StartTransientUnit",
+            "ssa(sv)a(sa(sv))",
+            &scope_body(unit, pid, memory_max),
+        )?;
+        c.reply(asked).map(|_| ())
+    }
+
+    /// The body of that call: the unit, `fail` (never in the place of another), its properties and no auxiliary units.
+    pub(super) fn scope_body(unit: &str, pid: u32, memory_max: Option<u64>) -> Vec<u8> {
+        let mut out = Out::default();
+        out.string(unit);
+        out.string("fail");
+        let mut props = Out::default(); // starts on 8 bytes, as the array's first struct does
+        props.string("PIDs");
+        props.signature("au");
+        props.u32(4);
+        props.u32(pid);
+        for (name, value) in [
+            ("MemoryMax", memory_max),
+            ("MemorySwapMax", memory_max.map(|_| 0)),
+        ] {
+            if let Some(v) = value {
+                props.pad(8);
+                props.string(name);
+                props.signature("t");
+                props.pad(8);
+                props.0.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        out.u32(props.0.len() as u32);
+        out.pad(8);
+        out.0.extend_from_slice(&props.0);
+        out.u32(0);
+        out.pad(8);
+        out.0
     }
 
     /// Whether logind's name has an owner on the bus over `stream` (`agora doctor`'s probe): authentication, `Hello`, `GetNameOwner`,
@@ -5825,6 +5953,27 @@ mod shutdown_notice_tests {
     /// The caller's words for the hold.
     const WHO: &str = "rm-who";
     const WHY: &str = "rm reason";
+
+    /// ADR-0197 Amendment A: the call that makes a confined job's scope, laid out as the D-Bus specification says. That systemd takes it
+    /// is the job tests' to show (`crates/agora/tests/confined_job_scope.rs`).
+    #[test]
+    fn a_scopes_call_names_the_process_and_its_cap() {
+        let body = logind::scope_body("agora-job-a.scope", 0x0102_0304, Some(1 << 28));
+        let mut want = Vec::new();
+        want.extend_from_slice(b"\x11\0\0\0agora-job-a.scope\0\0\0");
+        want.extend_from_slice(b"\x04\0\0\0fail\0\0\0\0");
+        want.extend_from_slice(b"\x58\0\0\0"); // the properties' length, from the first one's start
+        want.resize(want.len().div_ceil(8) * 8, 0);
+        let at = want.len();
+        want.extend_from_slice(b"\x04\0\0\0PIDs\0\x02au\0\0\0\0\x04\0\0\0\x04\x03\x02\x01");
+        want.resize(at + (want.len() - at).div_ceil(8) * 8, 0);
+        want.extend_from_slice(b"\x09\0\0\0MemoryMax\0\x01t\0\0\0\0\0\0\0\0");
+        want.extend_from_slice(&(1u64 << 28).to_le_bytes());
+        want.extend_from_slice(b"\x0d\0\0\0MemorySwapMax\0\x01t\0\0\0\0");
+        want.extend_from_slice(&0u64.to_le_bytes());
+        want.extend_from_slice(&[0; 8]); // no auxiliary units, and the array's own padding
+        assert_eq!(body, want);
+    }
 
     fn pipe() -> (OwnedFd, OwnedFd) {
         let mut fds = [0; 2];

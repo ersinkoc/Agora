@@ -991,6 +991,10 @@ pub(crate) fn start_piped(
     }
     #[cfg(not(target_os = "linux"))]
     let _ = step;
+    // Only the start step waits long enough to be put in a scope.
+    if s.scope.is_some() {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
     let pass_fd = passed.as_ref().map(AsRawFd::as_raw_fd);
     let mut cmd = Command::new(&s.program);
     cmd.args(&s.args);
@@ -1083,7 +1087,7 @@ pub(crate) fn start_piped_held(
     ask: HolderAsk<'_>,
 ) -> io::Result<Started> {
     // t-10811: a held program's parent is the holder, which outlives the node: never one bound to its parent.
-    if s.end_with_parent {
+    if s.end_with_parent || s.scope.is_some() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
     // ADR-0162 (b): taken once, here, so the fallback below can never be a second start of its own.
@@ -1186,6 +1190,7 @@ fn start_piped_through(
         ruleset.as_ref(),
         passed.as_ref().map(AsRawFd::as_raw_fd),
         None,
+        s.scope.as_ref(),
     )?;
     drop(passed);
     child.stdin = Some(std::process::ChildStdin::from(std::os::fd::OwnedFd::from(
@@ -1552,6 +1557,7 @@ pub(crate) fn start_child_with(
             ruleset.as_ref(),
             passed.as_ref().map(AsRawFd::as_raw_fd),
             config.spawned.as_ref(),
+            None,
         )?;
         // t-4050: the master of the agent's own terminal, when the step made one in its terminal space.
         return Ok((Started::Child(child), File::from(own.unwrap_or(master))));

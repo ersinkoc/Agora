@@ -292,6 +292,7 @@ mod tests {
             pipe_stderr: true,
             end_with_parent: false,
             background: false,
+            scope: None,
             memory_max: None,
         })
         .unwrap();
