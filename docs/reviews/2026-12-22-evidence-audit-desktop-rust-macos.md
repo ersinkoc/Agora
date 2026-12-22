@@ -36,7 +36,18 @@ whole again; the tests in the Rust files were read only for `drop.rs`, `flow_pol
 
 **Proofs:** `.temp_files/prove_F517450_*` to `prove_F517453_*` (ignored folder on the Mac) run the real `index.html` and `shell.js` with the app's
 commands answered in the script. All four said PROBLEM CONFIRMED before the fix and PROBLEM NOT REPRODUCED after it. The regression tests are in
-`apps/web/src/net/desktopShell.test.ts`, one per finding, and two more for a taken port and for Connect after the start settles. The proofs stand in for the Rust side; no run with a built app was made.
+`apps/web/src/net/desktopShell.test.ts`, one per finding, and two more for a taken port and for Connect after the start settles.
+
+**With the built app (F517450):** a release build of 9c7943448 and one with the old `shell.js`, each with its own identity, against a scratch 0.3.91
+hub. Sign in, quit, stop the hub, start the app (it says the hub did not answer), start the hub, press Connect from a script:
+
+| Build | Origin before | Origin after | After Connect |
+|---|---|---|---|
+| Fixed | `127.0.0.1:51890` | `127.0.0.1:51890` | Still signed in |
+| Old | `127.0.0.1:52004` | `127.0.0.1:52102`, saved | The sign-in page |
+
+One run each, sign-in by code. The device key was not checked by itself: the scratch home has no keychain for WebKit's key. F517451 to F517453
+were not run in the built app.
 
 ## Looked at and dropped
 
