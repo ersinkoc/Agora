@@ -555,7 +555,8 @@ Implemented by the node today: `project.list`, `agent.*`, `terminal.*`, `approva
 `chat.subscribe` (ADR-0038: a conversation stream, below), `git.status`, `git.log` (ADR-0037: newest first, default 30, at most 200), `git.diff`, `files.list` and `files.read`. The git and files commands answer only for the workspace of one of the node's own agents (`worktree_id` is the id
 the node reported in `WorktreeCreated`); a path that is absolute, climbs with `..` or starts with `:` or `-` is refused as
 `protocol.invalid_message`. `git.diff` is the unified diff against HEAD plus the new files git does not track yet (shown as
-all-added, at most 50 files of at most 64 KiB), and an answer is cut at 512 KiB. In a repository with no commit yet there is no HEAD:
+all-added, at most 50 files of at most 64 KiB; one asked for by its path, up to 512 KiB), and an answer is cut at 512 KiB. Its form does
+not follow the git settings of the person or the repository (`a/` and `b/` before the names, renames found, no copies). In a repository with no commit yet there is no HEAD:
 `git.diff` and the counts of `git.status` compare with git's empty tree, so every file is new, and `head_commit` is empty (#941). It covers the workspace folder only and names
 every file from that folder, so each name is a path `git.diff` and `files.read` take: for a workspace that is the folder `web/`
 of a repository, `web/a.txt` is `a.txt`; a rename across the folder's edge shows as the file added or deleted inside it. At a
@@ -565,7 +566,9 @@ same scope, the text's or not: what git's raw output says for tracked files (ren
 `COPIED`; `binary` from `--numstat`), then each untracked file as `ADDED` (`binary` when its first 8,000 bytes hold a NUL; at most 500 are opened, never through a link
 and never waiting on a FIFO, the rest count as text; a secret file's bytes give only that one bit and are never sent). At most
 5,000. Optional `added` (5) and `removed` (6) carry numeric numstat counts, including zero. Binary and unavailable counts are absent.
-`paths_truncated` (4) says more were left out. `diff_truncated` (5) says the text was cut at 512 KiB. The node gives the
+A changed tracked file that the node
+cannot open (no permission, held by a program) is left out of the text and named as `MODIFIED` without counts, at most 100 of them; the
+other files are answered as usual (t-13509). `paths_truncated` (4) says more were left out. `diff_truncated` (5) says the text was cut at 512 KiB. The node gives the
 text and the names 25 s together, under the hub's 30 s wait (t-5149): git is stopped then, and what it had not written is answered as
 cut, with the same two fields (a changed tracked file of some GiB keeps git hashing it that long). An older node sends
 neither: no names, and a cut judged from the text's length. When the names cannot be read the text is still answered, with none.
@@ -653,7 +656,7 @@ and HEAD for the workspace. Each agent started in a folder registers it again, a
 registration leaves `files_changed` at 0, and the node sends the folder's `WorkspaceStatusChanged` after it, even when the
 counts did not change, so the latest counts follow it (#1017). A registration the node restates (a resync) carries the
 counts it last sent. The counts (here, in `GitStatusChanged`, `git.status` and the mesh's `files_changed`) cover the
-workspace folder only, the same scope as `git.diff`: for a folder inside a repository, changes elsewhere in the repository
+workspace folder only, the same scope as `git.diff`, and `files_changed` is the number of files that diff has: for a folder inside a repository, changes elsewhere in the repository
 are not counted, and a rename across the folder's edge counts as the file added or removed inside it. Node workspace IDs are `directory:<canonical cwd>`; the hub qualifies IDs with the
 producer node and does not trust a supplied `node_id`. `Snapshot.workspaces` (10) and `agent_workspaces` (11) retain
 these associations through replay/reload. Published worktree messages/fixtures remain unchanged.

@@ -1979,6 +1979,20 @@ fn parse_shortstat(s: &str) -> (u32, u32) {
     )
 }
 
+/// How many files a `--shortstat` line counts; nothing changed prints nothing.
+fn shortstat_files(s: &str) -> u32 {
+    s.split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// How many files git does not track are in what [`parse_status_v2`] reads.
+fn untracked_entries(listed: &str) -> u32 {
+    let n = listed.lines().filter(|l| l.starts_with("? ")).count();
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
 pub fn status(worktree: &Path) -> Result<GitStatus, GitError> {
     with_work_tree_links(worktree, || status_unchecked(worktree, None))?
         // Never: with no time bound git is waited for, so nothing is cut.
@@ -2039,27 +2053,30 @@ fn status_unchecked(
         }));
     }
     // #941: on a branch with no commit yet there is no HEAD to count against; every tracked file is new (git's empty tree).
-    let base = if head_commit.is_empty() {
-        empty_tree(worktree)
-    } else {
-        "HEAD"
-    };
-    let Some(counted) = git(&[
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        SUBMODULE_COMMITS_ONLY,
-        "--shortstat",
-        base,
-        "--",
-        ".",
-    ])?
-    else {
+    let (counted, held) = tracked_diff(worktree, ".", until, |base, scope| {
+        let mut args = vec![
+            "diff",
+            "-M",
+            "--no-ext-diff",
+            "--no-textconv",
+            SUBMODULE_COMMITS_ONLY,
+            "--shortstat",
+            base,
+            "--",
+        ];
+        args.extend(scope);
+        git(&args)
+    })?;
+    let Some(counted) = counted else {
         return Ok(None);
     };
     let (insertions, deletions) = parse_shortstat(&counted);
     Ok(Some(GitStatus {
-        files_changed,
+        // F518751: the files of the diff, not the entries of `status`, which compares HEAD with the index and the index with the
+        // disk apart: a `mv` of which only the new name was added is two entries there and one file in the list.
+        files_changed: shortstat_files(&counted)
+            .saturating_add(untracked_entries(&listed))
+            .saturating_add(held.len() as u32),
         insertions,
         deletions,
         head_commit,
@@ -2205,6 +2222,8 @@ fn no_commit_yet(dir: &Path) -> bool {
 /// Most untracked files a diff shows, and the most bytes of one it reads.
 const MAX_UNTRACKED: usize = 50;
 const MAX_UNTRACKED_BYTES: u64 = 64 * 1024;
+/// The most bytes read of an untracked file asked for alone (F518752): as many as one answer's diff text holds.
+const MAX_UNTRACKED_ALONE: u64 = 512 * 1024;
 
 /// The most diff output ever held in memory; what is beyond it is dropped as it is read.
 const MAX_DIFF_READ: u64 = 1024 * 1024;
@@ -2540,34 +2559,34 @@ fn changed_paths_unchecked(
         }
     }
     let literal = path.map(|p| format!(":(literal){p}"));
-    let tracked_against = |base: &str| {
-        git_capped_bytes_until(
-            worktree,
-            &[
-                "diff",
-                "--raw",
-                "--numstat",
-                "-z",
-                "-M",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                SUBMODULE_COMMITS_ONLY,
-                "--relative",
-                base,
-                "--",
-                literal.as_deref().unwrap_or("."),
-            ],
-            MAX_CHANGED_READ,
-            until,
-        )
-    };
-    let (raw, mut cut) = match tracked_against("HEAD") {
-        Ok(r) => r,
-        Err(_) if no_commit_yet(worktree) => tracked_against(empty_tree(worktree))?,
-        Err(e) => return Err(e),
-    };
+    let whole = literal.as_deref().unwrap_or(".");
+    let ((raw, mut cut), held) = tracked_diff(worktree, whole, until, |base, scope| {
+        let mut args = vec![
+            "diff",
+            "--raw",
+            "--numstat",
+            "-z",
+            "-M",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            SUBMODULE_COMMITS_ONLY,
+            "--relative",
+            base,
+            "--",
+        ];
+        args.extend(scope);
+        git_capped_bytes_until(worktree, &args, MAX_CHANGED_READ, until)
+    })?;
     let mut files = parse_raw_numstat(whole_fields(&raw, cut));
+    // Named with no counts: the window lists them and says that they could not be read.
+    files.extend(held.into_iter().map(|path| ChangedFile {
+        path: path.into_bytes(),
+        kind: ChangeKind::Modified,
+        old_path: Vec::new(),
+        binary: false,
+        line_counts: None,
+    }));
     let mut ls = vec!["ls-files", "--others", "--exclude-standard", "-z"];
     if let Some(p) = &literal {
         ls.extend(["--", p]);
@@ -2647,6 +2666,106 @@ pub fn diff_until(
     })
 }
 
+/// The most changed files left out of a diff because they cannot be opened (they go to git as arguments).
+const MAX_HELD_BACK: usize = 100;
+
+/// Runs a diff of the tracked files against `HEAD`, or against git's empty tree on a branch with no commit yet (#941). `run` gets the base
+/// and the pathspecs.
+///
+/// F518757: git hashes every changed tracked file and gives the whole diff up when one cannot be opened (another user's, no read
+/// permission, held by a program on Windows). Then those files are found and left out, so the others are still shown; their names are
+/// the second value. Asked only when git failed, so a usual diff costs what it did.
+fn tracked_diff<T>(
+    worktree: &Path,
+    scope: &str,
+    until: Option<std::time::Instant>,
+    run: impl Fn(&str, &[&str]) -> Result<T, GitError>,
+) -> Result<(T, Vec<String>), GitError> {
+    let failed = match run("HEAD", &[scope]) {
+        Ok(out) => return Ok((out, Vec::new())),
+        Err(e) => e,
+    };
+    let mut base = "HEAD";
+    if no_commit_yet(worktree) {
+        base = empty_tree(worktree);
+        if let Ok(out) = run(base, &[scope]) {
+            return Ok((out, Vec::new()));
+        }
+    }
+    // Whatever stops the search (no time left, say), the diff's own error is the one to tell.
+    let held = match unopened_changes(worktree, base, scope, until) {
+        Ok(held) if !held.is_empty() && held.len() <= MAX_HELD_BACK => held,
+        _ => return Err(failed),
+    };
+    let without: Vec<String> = held
+        .iter()
+        .map(|p| format!(":(exclude,literal){p}"))
+        .collect();
+    let mut specs = vec![scope];
+    specs.extend(without.iter().map(String::as_str));
+    run(base, &specs).map(|out| (out, held))
+}
+
+/// The changed tracked files of `scope` that are on the disk and cannot be opened. `--raw` alone reads no file.
+fn unopened_changes(
+    worktree: &Path,
+    base: &str,
+    scope: &str,
+    until: Option<std::time::Instant>,
+) -> Result<Vec<String>, GitError> {
+    let (raw, cut) = git_capped_bytes_until(
+        worktree,
+        &[
+            "diff",
+            "--raw",
+            "--no-renames",
+            "-z",
+            "--no-ext-diff",
+            "--no-textconv",
+            SUBMODULE_COMMITS_ONLY,
+            "--relative",
+            base,
+            "--",
+            scope,
+        ],
+        MAX_CHANGED_READ,
+        until,
+    )?;
+    let in_time = || match until {
+        Some(u) if std::time::Instant::now() >= u => {
+            Err(GitError::Io("no time left to look for the file".into()))
+        }
+        _ => Ok(()),
+    };
+    // Git stopped by the time gives a part of the list, or none of it.
+    in_time()?;
+    let mut held = Vec::new();
+    for f in parse_raw_numstat(whole_fields(&raw, cut)) {
+        // One more than is ever left out says that there are too many. The time is shared with the diff itself (t-5149).
+        if held.len() > MAX_HELD_BACK {
+            break;
+        }
+        in_time()?;
+        let Ok(name) = String::from_utf8(f.path) else {
+            continue;
+        };
+        if cannot_be_opened(&worktree.join(&name)) {
+            held.push(name);
+        }
+    }
+    Ok(held)
+}
+
+/// Whether `file` is a plain file on the disk that cannot be opened. The open follows no link and waits on nothing (a FIFO put there
+/// meanwhile); what refused it is looked at only afterwards, since a link refuses it too and git reads a link's own text.
+fn cannot_be_opened(file: &Path) -> bool {
+    match agora_platform::open_read_no_follow(file) {
+        Ok(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file()),
+    }
+}
+
 fn diff_unchecked(
     worktree: &Path,
     path: Option<&str>,
@@ -2657,34 +2776,31 @@ fn diff_unchecked(
     // while `ls-files` below lists only that folder. A named path is a name, not a pattern: a file name may hold `*`, `?` or `[`,
     // which git would otherwise match against other files too (`a[1].txt` would show `a1.txt`).
     let literal = path.map(|p| format!(":(literal){p}"));
-    let tracked_against = |base: &str| {
-        git_capped_until(
-            worktree,
-            &[
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                SUBMODULE_COMMITS_ONLY,
-                // Names from the folder the diff runs in, like `ls-files` below and like the paths `git.diff` and `files.read`
-                // take: without it a workspace that is a folder inside a repository (ADR-0053) gets tracked files named from the
-                // repository's root (`web/a.txt`) and untracked ones from the folder (`b.txt`). At a checkout's root it changes
-                // nothing.
-                "--relative",
-                base,
-                "--",
-                literal.as_deref().unwrap_or("."),
-            ],
-            MAX_DIFF_READ,
-            until,
-        )
-    };
+    let whole = literal.as_deref().unwrap_or(".");
     // HEAD is asked about only when the diff against it fails: a commit is the usual case, and each git costs time on Windows.
-    let (tracked, timed_out) = match tracked_against("HEAD") {
-        Ok(text) => text,
-        Err(_) if no_commit_yet(worktree) => tracked_against(empty_tree(worktree))?,
-        Err(e) => return Err(e),
-    };
+    let ((tracked, timed_out), _) = tracked_diff(worktree, whole, until, |base, scope| {
+        let mut args = vec![
+            "diff",
+            // F518750: the names a window reads from the text, and the pairs of a rename, are the same whatever the person's or
+            // the repository's git is set to (`diff.mnemonicPrefix`, `diff.noprefix`, `diff.renames`).
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "-M",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            SUBMODULE_COMMITS_ONLY,
+            // Names from the folder the diff runs in, like `ls-files` below and like the paths `git.diff` and `files.read`
+            // take: without it a workspace that is a folder inside a repository (ADR-0053) gets tracked files named from the
+            // repository's root (`web/a.txt`) and untracked ones from the folder (`b.txt`). At a checkout's root it changes
+            // nothing.
+            "--relative",
+            base,
+            "--",
+        ];
+        args.extend(scope);
+        git_capped_until(worktree, &args, MAX_DIFF_READ, until)
+    })?;
     let (mut out, mut secret) = if show_secret {
         (tracked, Vec::new())
     } else {
@@ -2703,7 +2819,18 @@ fn diff_unchecked(
         .take(MAX_UNTRACKED)
         .collect();
     if !names.is_empty() {
-        out.push_str(&untracked_diff(worktree, &names, show_secret, &mut secret)?);
+        let most = if path.is_some() {
+            MAX_UNTRACKED_ALONE
+        } else {
+            MAX_UNTRACKED_BYTES
+        };
+        out.push_str(&untracked_diff(
+            worktree,
+            &names,
+            most,
+            show_secret,
+            &mut secret,
+        )?);
     }
     Ok((out, secret, timed_out))
 }
@@ -2880,16 +3007,17 @@ fn hide_secret_sections(diff: &str) -> (String, Vec<SecretChange>) {
 /// (measured: git follows a linked folder, though not a link in the file's own place), so the node would show a file from
 /// anywhere; a copy on disk to diff instead is one more place to race (a shared temporary folder is the agent's to write on
 /// Linux). Each file is read the way `files.read` reads it ([`crate::files::Files::untracked`]: checked on the open handle,
-/// regular files only, at most [`MAX_UNTRACKED_BYTES`]; a link shows as a link), and the text is git's own for a new file
+/// regular files only, at most `most` bytes; a link shows as a link), and the text is git's own for a new file
 /// ([`new_file_diff`]). Files that are not plain, too large, or lead out of the worktree are left out, as before.
 fn untracked_diff(
     worktree: &Path,
     names: &[&str],
+    most: u64,
     show_secret: bool,
     secret: &mut Vec<SecretChange>,
 ) -> Result<String, GitError> {
     // Read with secrets allowed so that a secret file can be counted; what it holds never reaches the text below (ADR-0080).
-    let files = crate::files::Files::open(worktree, MAX_UNTRACKED_BYTES)
+    let files = crate::files::Files::open(worktree, most)
         .map_err(|e| GitError::Io(format!("{e:?}")))?
         .with_secret_shown(true);
     let mut out = Vec::new();
@@ -3532,6 +3660,71 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             for suffix in ["w1", "w2"] {
                 let _ = fs::remove_dir_all(self.wt(suffix));
             }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_plain_file_counts_as_one_that_cannot_be_opened() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = Repo::new(None);
+        let d = r.dir.as_path();
+        fs::write(d.join("shut"), "x").expect("write");
+        std::fs::set_permissions(d.join("shut"), std::fs::Permissions::from_mode(0o000))
+            .expect("mode");
+        std::os::unix::fs::symlink("shut", d.join("link")).expect("link");
+        std::os::unix::fs::symlink("nowhere", d.join("dead")).expect("link");
+        let fifo = std::process::Command::new("mkfifo")
+            .arg(d.join("fifo"))
+            .status();
+        assert!(fifo.expect("mkfifo").success());
+        for other in ["a.txt", "link", "dead", "fifo", "gone"] {
+            assert!(!cannot_be_opened(&d.join(other)), "{other}");
+        }
+        if std::fs::File::open(d.join("shut")).is_err() {
+            assert!(cannot_be_opened(&d.join("shut")));
+            // No time left: the search ends before it opens anything.
+            fs::write(d.join("a.txt"), "changed\n").expect("write");
+            let past = std::time::Instant::now();
+            assert!(unopened_changes(d, "HEAD", ".", Some(past)).is_err());
+        }
+    }
+
+    // F518757: git gives the whole diff up at one file it cannot open.
+    #[cfg(unix)]
+    #[test]
+    fn one_file_that_cannot_be_opened_does_not_hide_the_other_changes() {
+        use std::os::unix::fs::PermissionsExt;
+        for committed in [true, false] {
+            let r = Repo::new(None);
+            let d = r.dir.as_path();
+            for f in ["a.txt", "b[1].txt", "c.txt"] {
+                fs::write(d.join(f), "one\n").expect("test");
+            }
+            r.commit("files");
+            if !committed {
+                r.git(&["checkout", "-q", "--orphan", "fresh"]);
+            }
+            fs::write(d.join("a.txt"), "one\ntwo\n").expect("test");
+            fs::write(d.join("b[1].txt"), "one\nhidden\n").expect("test");
+            let shut = d.join("b[1].txt");
+            std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).expect("test");
+            if std::fs::File::open(&shut).is_ok() {
+                return; // root opens every file
+            }
+            let text = diff(d, None).expect("test");
+            assert!(text.contains("+two"), "{text}");
+            assert!(!text.contains("b[1].txt"), "{text}");
+            let (files, cut) = changed_paths(d, None).expect("test");
+            let named = files.iter().find(|f| f.path == b"b[1].txt").expect("test");
+            assert_eq!(
+                (named.kind, named.line_counts, cut),
+                (ChangeKind::Modified, None, false)
+            );
+            assert_eq!(files.len() as u32, status(d).expect("test").files_changed);
+            assert_eq!(diff(d, Some("b[1].txt")).expect("test"), "");
+            std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o644)).expect("test");
+            assert!(diff(d, None).expect("test").contains("+hidden"));
         }
     }
 
@@ -4278,7 +4471,9 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         check_shortstat(&r);
         fs::write(r.dir.join("a.txt"), "one\n").expect("LF");
         r.git(&["update-index", "--chmod=+x", "a.txt"]);
-        assert_eq!(check_shortstat(&r).files_changed, 1);
+        // Only the index has the mode: the disk is as HEAD where git reads modes from it, so nothing is listed there (F518751).
+        let listed = changed_paths(&r.dir, None).expect("paths").0.len();
+        assert_eq!(check_shortstat(&r).files_changed as usize, listed);
         r.git(&["update-index", "--chmod=-x", "a.txt"]);
         fs::write(r.dir.join("new.txt"), "new\n").expect("untracked");
         assert_eq!(check_shortstat(&r).files_changed, 1);
@@ -4313,6 +4508,109 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         assert!(diff(&r.dir, Some("nothing-here.txt"))
             .expect("diff")
             .is_empty());
+    }
+
+    // F518750 (t-13509): these are a person's own settings of git (`diff.mnemonicPrefix` is a common one), or the repository's. A window
+    // reads the names from the diff's text, and showed each file twice: once as `w/a.txt`, once as "not read".
+    #[test]
+    fn a_diff_names_files_the_same_way_whatever_git_is_set_to() {
+        let r = Repo::new(None);
+        fs::write(r.dir.join("moved.txt"), "1\n2\n3\n4\n5\n").expect("write");
+        fs::write(r.dir.join("kept.txt"), "k1\nk2\nk3\nk4\nk5\n").expect("write");
+        r.commit("files");
+        fs::write(r.dir.join("a.txt"), "changed\n").expect("write");
+        r.git(&["mv", "moved.txt", "there.txt"]);
+        fs::write(r.dir.join("copy.txt"), "k1\nk2\nk3\nk4\nk5\n").expect("write");
+        fs::write(r.dir.join("kept.txt"), "k1\nk2\nk3\nk4\nk5\nk6\n").expect("write");
+        r.git(&["add", "copy.txt"]);
+        let want = diff(&r.dir, None).expect("diff");
+        assert!(want.contains("diff --git a/a.txt b/a.txt\n"), "{want}");
+        assert!(want.contains("rename to there.txt\n"), "{want}");
+        let count = status(&r.dir).expect("status").files_changed;
+        for (key, value) in [
+            ("diff.mnemonicPrefix", "true"),
+            ("diff.noprefix", "true"),
+            ("diff.renames", "false"),
+            ("diff.renames", "copies"),
+            ("diff.srcPrefix", "old/"),
+            ("status.renames", "false"),
+        ] {
+            r.git(&["config", key, value]);
+            assert_eq!(diff(&r.dir, None).expect("diff"), want, "{key}={value}");
+            assert_eq!(
+                status(&r.dir).expect("status").files_changed,
+                count,
+                "{key}={value}"
+            );
+            r.git(&["config", "--unset", key]);
+        }
+    }
+
+    // F518751 (t-13509): `git status` compares twice (HEAD with the index, the index with the disk) and lists what each finds, so a
+    // `mv` of which only the new name was added counted as two files beside a list of one, and a file added and removed again as one.
+    #[test]
+    fn the_count_of_changed_files_is_the_length_of_their_list() {
+        let r = Repo::new(None);
+        fs::write(r.dir.join("old.txt"), "1\n2\n3\n4\n5\n").expect("write");
+        r.commit("files");
+        let same = |what: &str| {
+            let counted = status(&r.dir).expect("status").files_changed;
+            let (listed, cut) = changed_paths(&r.dir, None).expect("paths");
+            assert!(!cut);
+            assert_eq!(counted as usize, listed.len(), "{what}: {listed:?}");
+            counted
+        };
+        fs::rename(r.dir.join("old.txt"), r.dir.join("new.txt")).expect("mv");
+        assert_eq!(same("moved, not added"), 2);
+        r.git(&["add", "new.txt"]);
+        assert_eq!(same("moved, the new name added"), 1);
+        fs::write(r.dir.join("short.txt"), "x\n").expect("write");
+        r.git(&["add", "short.txt"]);
+        fs::remove_file(r.dir.join("short.txt")).expect("rm");
+        assert_eq!(same("added and removed again"), 1);
+        fs::write(r.dir.join("other.txt"), "x\n").expect("write");
+        fs::write(r.dir.join("a.txt"), "changed\n").expect("write");
+        assert_eq!(same("a new and a changed file"), 3);
+    }
+
+    #[test]
+    fn a_conflict_counts_each_file_once() {
+        let r = Repo::new(None);
+        r.git(&["checkout", "-q", "-b", "other"]);
+        fs::write(r.dir.join("a.txt"), "theirs\n").expect("write");
+        r.commit("theirs");
+        r.git(&["checkout", "-q", "-"]);
+        fs::write(r.dir.join("a.txt"), "ours\n").expect("write");
+        r.commit("ours");
+        let merged = raw_git()
+            .arg("-C")
+            .arg(&r.dir)
+            .args(["merge", "other"])
+            .output();
+        assert!(!merged.expect("git").status.success(), "a conflict");
+        assert_eq!(status(&r.dir).expect("status").files_changed, 1);
+        assert_eq!(changed_paths(&r.dir, None).expect("paths").0.len(), 1);
+    }
+
+    // F518752 (t-13509): the window offers to read one file on its own; a new file over the 64 KiB of the whole diff stayed unread then too.
+    #[test]
+    fn a_large_new_file_is_read_when_it_is_asked_for_alone() {
+        let r = Repo::new(None);
+        let text = "a line of the new file\n".repeat(8_000);
+        assert!(text.len() as u64 > MAX_UNTRACKED_BYTES);
+        fs::write(r.dir.join("large.txt"), &text).expect("write");
+        assert_eq!(diff(&r.dir, None).expect("diff"), "");
+        let alone = diff(&r.dir, Some("large.txt")).expect("diff");
+        assert!(alone.contains("@@ -0,0 +1,8000 @@\n"));
+        assert_eq!(
+            alone
+                .lines()
+                .filter(|l| *l == "+a line of the new file")
+                .count(),
+            8_000
+        );
+        fs::write(r.dir.join("huge.txt"), "0123456\n".repeat(80_000)).expect("write");
+        assert_eq!(diff(&r.dir, Some("huge.txt")).expect("diff"), "");
     }
 
     #[test]
@@ -4446,7 +4744,10 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         )
         .expect("ls");
         let names: Vec<&str> = listed.split('\0').filter(|n| !n.is_empty()).collect();
-        want.push_str(&untracked_diff(&r.dir, &names, true, &mut Vec::new()).expect("untracked"));
+        want.push_str(
+            &untracked_diff(&r.dir, &names, MAX_UNTRACKED_BYTES, true, &mut Vec::new())
+                .expect("untracked"),
+        );
         let d = diff(&r.dir, None).expect("diff");
         assert_eq!(d, want);
         assert!(
