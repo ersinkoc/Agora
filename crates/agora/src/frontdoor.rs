@@ -648,7 +648,7 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
         );
         if wants_autostart(read_answer(&mut std::io::stdin().lock()).as_deref()) {
             // Registered for the roles that run now; the output says so (they run already, so nothing starts twice).
-            let _ = crate::servicecmd::install(say, &h, &m);
+            let _ = crate::servicecmd::install_at_setup(say, &h, &m);
         } else {
             say.out(key!("frontdoor-autostart-later"), &[]);
         }
@@ -1819,6 +1819,27 @@ fn supervised_version(run: &Path, role: Role, child: u32) -> Option<String> {
     (pid == child).then_some(version)
 }
 
+/// Keep the bound address (including a wildcard) distinct from a saved change and from the local dial address.
+fn hub_listener_line(say: &Say, home: &Path, m: &Machine) -> String {
+    let current = running_hub_listener(home, m);
+    let key = match current {
+        None => key!("status-hub-configured"),
+        Some(addr) if Some(addr) != m.hub_listen.parse().ok() => key!("status-hub-next"),
+        Some(_) => key!("status-hub"),
+    };
+    say.text(
+        key,
+        &[
+            (
+                "addr",
+                current.map_or_else(String::new, |a| a.to_string()).into(),
+            ),
+            ("next", m.hub_listen.clone().into()),
+            ("dir", m.hub_dir.display().to_string().into()),
+        ],
+    )
+}
+
 /// `agora status`: one screen about what this machine runs.
 pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
     let h = home();
@@ -1890,14 +1911,7 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
         }
         match role {
             Role::Hub => {
-                detail(
-                    say,
-                    key!("status-hub"),
-                    &[
-                        ("addr", m.hub_listen.clone().into()),
-                        ("dir", m.hub_dir.display().to_string().into()),
-                    ],
-                );
+                detail_text(&hub_listener_line(say, &h, &m));
                 // ADR-0086 Amendment E (t-3558 S1): what automatic takeover would have done, while it is off; only with three
                 // machines or more, and only from a running hub's file.
                 if let Some(line) = held.as_ref().and_then(|_| {
@@ -2883,7 +2897,7 @@ mod tests {
     #[test]
     fn the_running_hub_is_reached_where_it_listens() {
         let home = tmp("hub-addr");
-        let m = Machine {
+        let mut m = Machine {
             roles: vec!["hub".into()],
             ui: Ui::None,
             hub_listen: "127.0.0.1:7446".into(),
@@ -2916,13 +2930,26 @@ mod tests {
         touch(&lock, at);
         touch(&record, at + secs);
         assert_eq!(hub_addr(&home, &m).as_deref(), Some("127.0.0.1:7445"));
+        m.hub_listen = "127.0.0.1:7445".into();
+        assert!(!hub_listener_line(&say(), &home, &m).contains("next start"));
+        m.hub_listen = "127.0.0.1:7446".into();
+        let line = hub_listener_line(&say(), &home, &m);
+        assert!(line.contains("listens on 127.0.0.1:7445"), "{line}");
+        assert!(line.contains("next start: 127.0.0.1:7446"), "{line}");
         // Its port, reached on loopback, as `hub_listen`'s is.
         std::fs::write(&record, "0.0.0.0:7447").unwrap();
         touch(&record, at + secs);
         assert_eq!(hub_addr(&home, &m).as_deref(), Some("127.0.0.1:7447"));
+        assert!(hub_listener_line(&say(), &home, &m).contains("0.0.0.0:7447"));
         // A record older than the lock is a hub before's: not believed.
         touch(&record, at - secs);
         assert_eq!(hub_addr(&home, &m).as_deref(), Some("127.0.0.1:7446"));
+        let line = hub_listener_line(&say(), &home, &m);
+        assert!(
+            !line.contains("listens on") && !line.contains("7447"),
+            "{line}"
+        );
+        assert!(line.contains("127.0.0.1:7446"), "{line}");
         let _ = std::fs::remove_dir_all(home);
     }
 

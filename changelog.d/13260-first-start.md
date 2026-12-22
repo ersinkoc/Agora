@@ -1,0 +1,1 @@
+- `agora status` shows the current address alongside a change saved for the next start. First setup explains when automatic startup is unavailable, and `agora agent start --worktree` explains when Git, a checkout or a first commit is missing (t-13260).

@@ -221,6 +221,9 @@ cli-team-refused-moving = The board of { $project } is moving to be shared. Try 
 cli-team-refused-project = That machine does not keep the team of { $project } now, or its board has moved to be shared. Read it again with `agora team show { $project }`, then choose again. Nothing was changed.
 cli-error = Error { $code }: { $message }
 cli-invalid-directory-identity_changed = This folder's project identity changed since an agent last started here. Add --accept-project-id-change to start one anyway.
+cli-worktree-git-missing = Git was not found on this machine. Install Git and check it with `git --version`.
+cli-worktree-no-checkout = No usable Git checkout was found here. Choose a repository you own. For a new project, run `git init` and make a first commit.
+cli-worktree-no-commit = This Git repository has no commit yet. Review your staged files and run `git commit`.
 
 doctor-status-ok = ok
 doctor-status-warn = note
@@ -1176,6 +1179,8 @@ status-standby-diverged = Standby copy: it did not take what your Agora sent { $
 status-standby-copy-broken = Standby copy: it could not be read or written { $seconds } s ago, in { $dir }.
 status-stopped = The { $role } is not running
 status-hub = listens on { $addr }; data folder { $dir }
+status-hub-next = listens on { $addr } now. From the next start: { $next }. Data folder: { $dir }
+status-hub-configured = configured to listen on { $next } at the next start. Data folder: { $dir }
 # ADR-0086 Amendment E (t-3558 S1): automatic takeover is only watched, never acted on. "Would have" throughout: nothing paused.
 status-hub-takeover-watch-none = Automatic takeover is off. Had it been on with these { $machines } machines, your Agora would not have paused in the last { $minutes } min; it hears { $heard } of { $machines } now.
 status-hub-takeover-watch = Automatic takeover is off. Had it been on with these { $machines } machines, your Agora would have paused { $lapses ->
@@ -1271,6 +1276,7 @@ service-status-running = running now (process { $pid })
 service-status-stopped = not running now
 service-unavailable = Starting Agora when you log in is not available on this machine: on Linux it needs systemd's per-user services (`systemctl`), which were not found; on macOS it needs your login session (log in at the screen; SSH alone is not enough). Start it with `agora` after logging in.
 service-no-user-manager = Could not reach your user's service manager for "{ $name }": this session has no systemd user bus (for example `su`, or an SSH session while your user manager is not running), or on macOS no login session (an SSH session while you are not logged in at the screen). Log in on this machine and try again; nothing was changed.
+service-setup-no-manager = This session cannot set up automatic startup. Agora is running now, but you will need to run `agora` when you log in.
 service-in-the-way = { $path } is a link or not a plain file, so Agora does not replace it. If it is not yours to keep, remove it and try again.
 service-bad-path-control = "{ $path }" cannot go into the login entry: it contains a line break or another control character. Move Agora or its folder to a plain path.
 service-bad-path-relative = "{ $path }" cannot go into the login entry: it is not a full path. Run Agora by its full path, or name its folder with a full path.
@@ -1427,7 +1433,10 @@ cli-secret-name-collides = A secret whose name differs only in capital letters i
 pair-no-hub = Your Agora is not running from { $dir }. Start it with `agora` (or `agora hub run`), then run this again on the machine that runs it.
 pair-hub-unreachable = Your Agora did not answer ({ $reason }). Is it running? Start it with `agora` or `agora hub run`.
 pair-minutes-usage = --minutes takes a number from 1 to { $max }.
-pair-opened = Your Agora is open for new machines for { $minutes } minutes.
+pair-opened = Your Agora is open for new machines for { $minutes ->
+    [one] 1 minute
+   *[other] { $minutes } minutes
+}.
 pair-open-next = On the new machine, run `agora join { $address }`. The new machine shows a number, and this screen shows one too: approve only if they are the same.
 pair-open-also = If that does not reach this computer from the new machine, your Agora also answers at: { $addresses }.
 pair-open-next-name = On the new machine, run `agora join { $address }`, if that name leads to this computer from there: the certificate for your Agora names it, but your network decides where it leads. The new machine shows a number, and this screen shows one too: approve only if they are the same.
@@ -1440,7 +1449,10 @@ pair-open-local-only-no-lan = This Agora listens on this computer only ({ $liste
 pair-open-local-join = Another Agora on this same computer can join now: run `agora join { $address }` there. It shows a number, and this screen shows one too: approve only if they are the same.
 pair-open-no-address = The certificate for your Agora names no address another machine can dial yet. Start your Agora with `--name ADDRESS` (the address the new machine will dial), then run `agora pair open` again.
 pair-open-waiting = Waiting for a machine. Leave with Ctrl+C: your Agora stays open until its time is up, or until you run `agora pair close`.
-pair-status-open = Open for new machines. It closes in { $minutes } minutes.
+pair-status-open = Open for new machines. It closes in { $minutes ->
+    [one] 1 minute
+   *[other] { $minutes } minutes
+}.
 pair-status-closed = Closed to new machines. Run `agora pair open` to let one join.
 pair-status-waiting = { $count ->
     [one] One machine is waiting for your answer.
@@ -1448,7 +1460,10 @@ pair-status-waiting = { $count ->
 }
 pair-closed-now = Your Agora is closed to new machines.
 pair-closed-after = Your Agora is closed to new machines again. Run `agora pair open` to add another.
-pair-reopened-elsewhere = Your Agora was opened for new machines again somewhere else (it closes in { $minutes } minutes), so this screen leaves it open. Run `agora pair close` to close it.
+pair-reopened-elsewhere = Your Agora was opened for new machines again somewhere else (it closes in { $minutes ->
+    [one] 1 minute
+   *[other] { $minutes } minutes
+}), so this screen leaves it open. Run `agora pair close` to close it.
 pair-status-unknown = Could not tell whether your Agora is still open to new machines ({ $reason }), so nothing was closed from here. Run `agora pair status` to see, and `agora pair close` to close it.
 pair-time-up = The time you gave is up. Your Agora is closed to new machines.
 pair-needs-terminal = Approving a machine needs you at a terminal: `agora pair open` reads your answer from the keyboard only, never from a pipe or a script. Run it in a terminal window. Nothing was opened.

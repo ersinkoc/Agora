@@ -251,23 +251,23 @@ pub fn service(say: &Say, op: &str) -> ExitCode {
         return ExitCode::from(1);
     };
     match op {
-        "install" => install(say, &h, &m),
+        "install" => install_roles(say, &h, &roles(&m), false),
         "remove" => remove(say, &h, &m),
         _ => status(say, &h, &m),
     }
 }
 
-pub(crate) fn install(say: &Say, h: &Path, m: &Machine) -> ExitCode {
-    install_roles(say, h, &roles(m))
+pub(crate) fn install_at_setup(say: &Say, h: &Path, m: &Machine) -> ExitCode {
+    install_roles(say, h, &roles(m), true)
 }
 
 /// Registers `role`'s login service alone (`agora hub standby enable`: the other roles' services stay exactly as they are, a unit
 /// turned off by hand included).
 pub(crate) fn install_role(say: &Say, h: &Path, role: Role) -> ExitCode {
-    install_roles(say, h, &[role])
+    install_roles(say, h, &[role], false)
 }
 
-fn install_roles(say: &Say, h: &Path, roles: &[Role]) -> ExitCode {
+fn install_roles(say: &Say, h: &Path, roles: &[Role], setup: bool) -> ExitCode {
     // Before anything is written (`sudo` would leave root's folders in the user's Agora folder).
     if !may_act(say) {
         return ExitCode::from(1);
@@ -401,6 +401,17 @@ fn install_roles(say: &Say, h: &Path, roles: &[Role]) -> ExitCode {
             ],
         );
         if let Err(e) = agora_platform::service_install(&spec) {
+            // The first run already brought up the roles. They share the same login session.
+            if setup
+                && !registered
+                && matches!(
+                    agora_platform::service_problem(&e),
+                    Some(ServiceProblem::NoUserManager)
+                )
+            {
+                say.err(key!("service-setup-no-manager"), &[]);
+                return ExitCode::from(1);
+            }
             failed(say, key!("service-install-failed"), &spec.name, &e);
             code = ExitCode::from(1);
             continue;

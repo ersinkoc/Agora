@@ -217,6 +217,9 @@ cli-team-refused-moving = { $project } projesinin görevleri ortak görev listes
 cli-team-refused-project = O makine artık { $project } projesinin ekibini tutmuyor ya da görevler ortak görev listesine taşındı. `agora team show { $project }` ile yeniden kontrol edip seçiminizi yapın. Hiçbir şey değiştirilmedi.
 cli-error = Hata { $code }: { $message }
 cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
+cli-worktree-git-missing = Bu makinede Git bulunamadı. Git’i kurup `git --version` ile kontrol edin.
+cli-worktree-no-checkout = Bu klasörde kullanılabilir bir Git deposu bulunamadı. Size ait bir depo seçin. Yeni bir proje için `git init` çalıştırıp ilk commit’i oluşturun.
+cli-worktree-no-commit = Bu Git deposunda henüz commit yok. Hazırladığınız dosyaları gözden geçirip `git commit` çalıştırın.
 
 doctor-status-ok = tamam
 doctor-status-warn = not
@@ -1117,6 +1120,8 @@ status-standby-diverged = Yedek kopya: { $seconds } sn önce Agora'nın gönderd
 status-standby-copy-broken = Yedek kopya: { $seconds } sn önce { $dir } içinde okunamadı ya da yazılamadı.
 status-stopped = { $role } çalışmıyor
 status-hub = dinlediği adres { $addr }; veri klasörü { $dir }
+status-hub-next = şu anda { $addr } adresini dinliyor. Sonraki başlangıçta: { $next }. Veri klasörü: { $dir }
+status-hub-configured = sonraki başlangıçta { $next } adresini dinleyecek şekilde ayarlandı. Veri klasörü: { $dir }
 # ADR-0086 Amendment E (t-3558 S1): otomatik devir yalnızca izleniyor, hiçbir şey yapılmıyor. Hep "olurdu": hiçbir şey duraklamadı.
 status-hub-takeover-watch-none = Otomatik devir kapalı. Bu { $machines } makineyle açık olsaydı Agora'nız son { $minutes } dakikada hiç duraklamazdı; şu an { $machines } makineden { $heard } tanesini duyuyor.
 status-hub-takeover-watch = Otomatik devir kapalı. Bu { $machines } makineyle açık olsaydı Agora'nız son { $minutes } dakikada { $lapses ->
@@ -1206,6 +1211,7 @@ service-status-running = şu anda çalışıyor (süreç { $pid })
 service-status-stopped = şu anda çalışmıyor
 service-unavailable = Oturum açınca Agora'yı başlatma bu makinede kullanılamıyor: Linux'ta systemd'nin kullanıcı hizmetleri (`systemctl`) gerekiyor ve bulunamadı; macOS'ta oturumunuz gerekiyor (ekranda oturum açın; yalnızca SSH yetmez). Oturum açtıktan sonra `agora` ile başlatın.
 service-no-user-manager = "{ $name }" için kullanıcınızın hizmet yöneticisine ulaşılamadı: bu oturumda systemd kullanıcı veri yolu yok (örneğin `su` ya da kullanıcı yöneticiniz çalışmıyorken açılmış bir SSH oturumu) ya da macOS'ta oturum yok (ekranda oturum açık değilken bağlanılmış bir SSH oturumu). Bu makinede oturum açıp yeniden deneyin; hiçbir şey değiştirilmedi.
+service-setup-no-manager = Bu oturumda otomatik başlatma ayarlanamadı. Agora şu anda çalışıyor ancak oturum açtığınızda `agora` komutunu çalıştırmanız gerekecek.
 service-in-the-way = { $path } bir bağlantı ya da düz bir dosya değil, bu yüzden Agora onu değiştirmiyor. Saklamanız gereken bir şey değilse silin ve yeniden deneyin.
 service-bad-path-control = "{ $path }" oturum açılış kaydına konamıyor: satır sonu ya da başka bir denetim karakteri içeriyor. Agora'yı ya da klasörünü sade bir yola taşıyın.
 service-bad-path-relative = "{ $path }" oturum açılış kaydına konamıyor: tam yol değil. Agora'yı tam yoluyla çalıştırın ya da klasörünü tam yolla belirtin.

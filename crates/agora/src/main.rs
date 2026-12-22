@@ -453,6 +453,18 @@ impl Say {
         let Some(Value::Str(field)) = e.params.get("field").and_then(|v| v.value.as_ref()) else {
             return None;
         };
+        if field == "directory.git_root" {
+            if let Some(Value::Str(reason)) = e.params.get("reason").and_then(|v| v.value.as_ref())
+            {
+                let key = match reason.as_str() {
+                    "git_missing" => key!("cli-worktree-git-missing"),
+                    "no_commit" => key!("cli-worktree-no-commit"),
+                    "no_checkout" => key!("cli-worktree-no-checkout"),
+                    _ => return None,
+                };
+                return Some(self.text(key, &[]));
+            }
+        }
         self.0
             .render(&format!("cli-invalid-{}", field.replace('.', "-")), args)
     }
@@ -2655,6 +2667,27 @@ mod remote_error_tests {
             .to_info();
         let en = Say(Catalog::english()).remote_error_text(&other);
         assert!(en.contains("field: directory.project_id"), "{en}");
+    }
+
+    #[test]
+    fn separate_worktree_refusals_name_the_next_step() {
+        for (reason, command) in [
+            ("git_missing", "git --version"),
+            ("no_checkout", "git init"),
+            ("no_commit", "git commit"),
+        ] {
+            let error = Error::new(ErrorCode::ProtocolInvalidMessage)
+                .with("field", "directory.git_root")
+                .with("reason", reason)
+                .to_info();
+            for say in [Say(Catalog::english()), Say(Catalog::turkish())] {
+                let line = say.remote_error_text(&error);
+                assert!(
+                    line.contains(command) && !line.contains("directory.git_root"),
+                    "{line}"
+                );
+            }
+        }
     }
 
     #[test]

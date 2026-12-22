@@ -26,6 +26,8 @@ New here? The [step-by-step guides](docs/guides/README.md) go from installing to
    ```
    Or download the binary from [GitHub Releases](https://github.com/ersinkoc/Agora/releases) and
    [verify it yourself](#install-a-release).
+   After installation, **open a new terminal**. To keep using the current Bash or Zsh terminal with the
+   default install folder, run `export PATH="$HOME/.local/bin:$PATH"` first.
 2. Run `agora` from a project folder and choose **Start Agora here**. For a new Git repository, make the first
    commit before running setup in that folder. The first run starts a local hub and node in the background
    and signs you in. It opens the browser on a desktop and the terminal client over SSH or on Linux without

@@ -515,11 +515,22 @@ fn the_local_node_follows_the_hubs_listener_after_a_restart() {
     let (code, out, err) = run(&home, &["--listen", &next]);
     assert_eq!(code, 0, "{out}{err}{}", logs(&home));
     assert_eq!(std::fs::read_to_string(link.join("url")).unwrap(), old_url);
+    let status = run(&home, &["status"]).1;
+    assert!(
+        has_row(
+            &status,
+            &format!("listens on {original} now. From the next start: {next}.")
+        ),
+        "{status}"
+    );
     let (code, out, err) = run(&home, &["down"]);
     assert_eq!(code, 0, "{out}{err}{}", logs(&home));
     let (code, out, err) = run(&home, &[]);
     assert_eq!(code, 0, "{out}{err}{}", logs(&home));
     let url = std::fs::read_to_string(link.join("url")).unwrap();
+    let status = run(&home, &["status"]).1;
+    assert!(has_row(&status, &format!("listens on {next}")), "{status}");
+    assert!(!status.contains("From the next start:"), "{status}");
     assert_ne!(url, old_url);
     // The front door returns once both run; the node may still be dialling, so wait for its link as the other tests do.
     wait_for_link(&home, &url);

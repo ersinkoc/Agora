@@ -46,7 +46,8 @@ After opening a new PowerShell window, check which copy runs with `(Get-Command 
 The installer checks the download's checksum and the release signature before it changes anything. It never stops an Agora that is
 already running.
 
-**Open a new terminal** to load the updated `PATH`. If it still cannot find `agora`, follow the step for your system.
+**Open a new terminal** to load the updated `PATH`. To stay in the current Bash or Zsh terminal with the default install
+folder, run `export PATH="$HOME/.local/bin:$PATH"` before `agora`. If the terminal still cannot find `agora`, follow the step for your system.
 
 - **Linux or macOS** — Run the `export PATH=...` command the installer printed in the terminal you want to use.
 - **Windows (PowerShell)** — Check the default installation with `& "$env:LOCALAPPDATA\Programs\agora\agora.exe" --version`.
@@ -104,6 +105,8 @@ last question (on Windows, macOS, and Linux with systemd):
 
 - `Start Agora when you log in? [Y/n]`: Enter (yes) starts Agora at every login, for you only, and says what it registers. Answer
   `n` to start it yourself with `agora` each time (`agora service install` sets it up later).
+  If your session cannot register a login service, Agora still runs now. Start it with `agora` after your next login,
+  or run `agora service install` from a session with access to your user service manager.
 
 On a computer with a desktop, your browser opens the window, already signed in.
 

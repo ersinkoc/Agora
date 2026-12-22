@@ -2960,7 +2960,10 @@ fn launch_checked(
         .filter(agora_platform::HeldFolder::in_place)
         .ok_or_else(|| invalid("directory.path"))?;
     if a.separate_worktree && info.git_root.is_empty() {
-        return Err(invalid("directory.git_root"));
+        return Err(invalid("directory.git_root").with(
+            "reason",
+            crate::git::worktree_failure(Path::new(&info.path)),
+        ));
     }
     // ADR-0154: a picked earlier conversation must be in the kind's own list for this folder and account now (read off the
     // supervisor's lock); never a new conversation instead.

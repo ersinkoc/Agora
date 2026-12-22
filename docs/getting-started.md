@@ -7,8 +7,10 @@ you should see, see the [guides](guides/README.md).
    macOS, `irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1 | iex` in Windows PowerShell. Either checks the
    release's checksum and signature, installs it for you and puts it on your `PATH` (README, "Install a release"). Or download a
    release yourself, or `cargo build --release -p agora`, and put it on your `PATH`.
+   After installing, open a new terminal. In Bash or Zsh you can use the default install folder in the current terminal
+   with `export PATH="$HOME/.local/bin:$PATH"`.
 2. **Type `agora`** in a terminal, in the folder of a project if you like (a git checkout there is offered to your agents). The
-   first time it asks one question:
+   first question is:
    ```
    1) Start Agora here: your agents run on this machine and you open them from here
    2) Just this machine, alone

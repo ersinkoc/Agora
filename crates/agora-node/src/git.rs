@@ -1238,6 +1238,31 @@ pub fn discover_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
     with_links(path, || compute_checkout(path))
 }
 
+/// Explain a refused separate worktree only after discovery failed. Ask on the node, whose PATH
+/// can differ from the calling terminal's. Keep the same pin checks as discovery for every ref read.
+pub(crate) fn worktree_failure(dir: &Path) -> &'static str {
+    worktree_failure_with(dir, Command::new("git"))
+}
+
+fn worktree_failure_with(dir: &Path, mut git: Command) -> &'static str {
+    if agora_platform::no_console_window(&mut git)
+        .arg("--version")
+        .output()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return "git_missing";
+    }
+    if git_refs(dir, &["symbolic-ref", "--quiet", "HEAD"]).is_ok()
+        && refs_only(dir)
+            .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+            .output()
+            .is_ok_and(|out| out.status.code() == Some(1))
+    {
+        return "no_commit";
+    }
+    "no_checkout"
+}
+
 fn compute_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
     // The identity queries are asked at `path` side by side with the root query. When `path` is the checkout's root (a project's own
     // folder, as a rule) those are the answers asked at the root, and the start saves one serial git round (about 50 ms each on
@@ -3824,6 +3849,20 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     }
 
     #[test]
+    fn separate_worktree_needs_git_even_in_a_checkout() {
+        let r = Repo::new(None);
+        let missing = Command::new(r.dir.join("no-such-git"));
+        assert_eq!(worktree_failure_with(&r.dir, missing), "git_missing");
+    }
+
+    #[test]
+    fn separate_worktree_needs_a_first_commit() {
+        let r = Repo::unborn();
+        assert!(discover_checkout(&r.dir).is_err());
+        assert_eq!(worktree_failure(&r.dir), "no_commit");
+    }
+
+    #[test]
     fn not_a_repository_is_an_error() {
         let dir = std::env::temp_dir().join(format!("agora-not-git-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("mkdir");
@@ -3831,6 +3870,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             discover_checkout(&dir),
             Err(GitError::NotARepository(_))
         ));
+        assert_eq!(worktree_failure(&dir), "no_checkout");
         let _ = fs::remove_dir_all(dir);
     }
 
