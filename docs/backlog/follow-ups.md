@@ -998,11 +998,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agent.not_found` races below). No repro on gmktec-ubuntu (2026-11-30): the whole of `agent_spawn.rs` 24 times, 6 at a time beside
   12 busy loops, all green.
 
-- `hub_streams::a_negotiated_handoff_returns_one_receipt_and_rejects_a_different_run` (tests/hub_streams.rs, the inbox count `== 1`):
-  1 in 1 full `agora-node` run on blackview on 2026-11-29. Not a late write: the receipt is answered only after the record is stored
-  and published under the mesh lock. No repro on 2026-11-30 (64 runs alone, 8 at a time; 24 runs of the whole file, 4 at a time). Left:
-  the run hook binding the inbox again (the shell ended, or another run). The failure now prints the files and the shell's events.
-
 - A Linux agent failed to start under `systemd-run --user --scope`. After `d22b45d6f` fixed duplicate scope names
   (t-3936), capture systemd-run's error on any new immediate exit. One `workspace_node.rs` failure in the first
   `by_hand` check with two cargo runs may be related. It passed 3/3 alone and the original panic was not kept.
