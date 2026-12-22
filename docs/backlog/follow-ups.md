@@ -8,11 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **win: a confinement ledger that cannot be read counts as "no agent uses it"** (t-13053, F517902, by reading only). In
-  `winconfine.rs` `line_in_use_elsewhere`, `live_ledgers` and `live_writes`, a live ledger another program holds for a moment can cost a
-  running agent its permission, or keep a program folder beside its worktree.
-- **win: a folder on a share or drive that is away counts as gone** (t-13053, F517903, by reading only). `winconfine.rs` `recover_one`
-  asks `folder.exists()`, removes its ledger, and the entry stays on the folder when it is back.
 - **Check both Git outputs if an unreadable path appears deleted again** (t-13036, F517860). With long paths disabled on
   Windows, Git exited successfully for a 357-character path the node could read. The patch said `deleted file mode` and the
   raw list said `D`. Enabling long paths for the command fixed that case. A directory warning alone can concern an unrelated

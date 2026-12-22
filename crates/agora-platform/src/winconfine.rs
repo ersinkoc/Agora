@@ -785,6 +785,12 @@ fn is_reparse(meta: &std::fs::Metadata) -> bool {
 
 /// `path` opened as itself, never followed (a link or junction there is opened, not its target), with `access`.
 fn open_unfollowed(path: &Path, access: u32) -> Option<std::fs::File> {
+    open_unfollowed_or_why(path, access).ok()
+}
+
+/// [`open_unfollowed`] with the reason it could not open: a take-back tells "gone" (not found, its drive there) from "cannot reach it
+/// now" (access denied, held without sharing, a drive that is away), agent-305's M2 of the F517902 read.
+fn open_unfollowed_or_why(path: &Path, access: u32) -> io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -793,7 +799,12 @@ fn open_unfollowed(path: &Path, access: u32) -> Option<std::fs::File> {
         .access_mode(access)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)
-        .ok()
+}
+
+/// Whether a socket that could not be opened (`e`) is gone: not found, with its drive or share there ([`folder_place`]). Anything else
+/// is not done: its entry and label may still be on it.
+fn socket_gone(path: &Path, e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::NotFound && folder_place(path) == FolderPlace::Gone
 }
 
 /// What an owner-listed socket file gets (ADR-0083 Amendment A): only what a connection asks for, `FILE_WRITE_DATA` and `SYNCHRONIZE`
@@ -1875,13 +1886,19 @@ fn set_socket_label(file: &std::fs::File, low: bool) -> io::Result<()> {
 /// tag stripped, which must not keep the agent's entry. Anything else at that name (gone, a folder, a link or a junction swapped in)
 /// is left alone, and nothing is walked as a tree. Whether all of it is gone.
 fn take_socket_back(path: &Path, sid: PSID, label: bool) -> bool {
-    let Some(file) = open_unfollowed(path, SOCKET_HANDLE_ACCESS).filter(|f| {
-        is_af_unix(f)
-            || f.metadata()
-                .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink() && !is_reparse(&m))
-    }) else {
-        return true;
+    let file = match open_unfollowed_or_why(path, SOCKET_HANDLE_ACCESS) {
+        Ok(file) => file,
+        // Gone has nothing to undo; one that cannot be reached now is not done (M2).
+        Err(e) => return socket_gone(path, &e),
     };
+    // Another thing at that name now (not a socket, not the plain file a stripped socket is): nothing of the agent's to undo there.
+    if !(is_af_unix(&file)
+        || file
+            .metadata()
+            .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink() && !is_reparse(&m)))
+    {
+        return true;
+    }
     let mut done = true;
     if matches!(socket_dacl_facts(&file, sid), Some((_, true)))
         && change_socket_acl(&file, sid, false).is_err()
@@ -2011,6 +2028,12 @@ fn has_explicit_ace_for(path: &Path, sid: PSID) -> bool {
 }
 
 fn grants_write_to(path: &Path, sids: &[Sid]) -> bool {
+    grants_write_checked(path, sids).unwrap_or(false)
+}
+
+/// [`grants_write_to`], with a DACL that cannot be read as the error it is (F517830 round): for a caller that must not take "cannot
+/// tell" for "grants nothing".
+fn grants_write_checked(path: &Path, sids: &[Sid]) -> io::Result<bool> {
     let name = wide(path.as_os_str());
     let (mut dacl, mut descriptor) = (null_mut::<ACL>(), null_mut());
     // SAFETY: a NUL-terminated path; out pointers freed below.
@@ -2060,7 +2083,11 @@ fn grants_write_to(path: &Path, sids: &[Sid]) -> bool {
         // SAFETY: allocated by GetNamedSecurityInfoW.
         unsafe { LocalFree(descriptor) };
     }
-    found
+    if err != 0 {
+        // The Win32 error GetNamedSecurityInfoW returned (all of them fit in an i32).
+        return Err(io::Error::from_raw_os_error(err as i32));
+    }
+    Ok(found)
 }
 
 /// Amendment B, 4: refuses a profile whose writable folders (or anything below them) let `Users` or `Everyone` write, and (#571) a
@@ -2372,17 +2399,30 @@ fn owner_change_writer(path: &Path) -> Option<u32> {
 
 fn line_in_use_elsewhere(line: &str, own: &Path) -> bool {
     // The other ledgers sit next to this one.
-    let Some(Ok(dir)) = own.parent().map(std::fs::read_dir) else {
+    let Some(dir) = own.parent() else {
         return false;
     };
-    for e in dir.flatten() {
-        let path = e.path();
+    let entries = match ledger_entries(dir) {
+        Ok(Some(entries)) => entries,
+        Ok(None) => return false,
+        // A ledger folder that cannot be listed may hold a ledger that lists this line (M1).
+        Err(()) => return true,
+    };
+    for path in entries {
         // Not a ledger: one left by a node that ended before its rename would otherwise keep a stale ledger's labels on for good.
         if path == own || owner_change_writer(&path).is_some() {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            // Removed or renamed away since the folder was listed: it lists nothing.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            // F517902: there but unreadable (held open, permissions changed): it may be a running agent's and list this line, so
+            // the line counts as in use and nothing is taken back on a guess.
+            Err(e) => {
+                unreadable_ledger(&path, &e);
+                return true;
+            }
         };
         let wanted = line_key(line);
         if text.lines().next().is_some_and(owner_alive)
@@ -2896,7 +2936,7 @@ impl Confinement {
             if sandbox
                 .write
                 .iter()
-                .any(|w| w.exists() && listed.roots.iter().any(|root| nested(w, &root.path)))
+                .any(|w| may_exist(w) && listed.roots.iter().any(|root| nested(w, &root.path)))
             {
                 return Err(refused(SandboxRefusal::ProgramFolderOverlap));
             }
@@ -2917,10 +2957,14 @@ impl Confinement {
             _ => None,
         };
         let kept: Vec<PathBuf> = match readers.as_mut() {
-            Some(r) => keepable_programs(sandbox, &live_writes(dir))
-                .into_iter()
-                .filter(|p| p.exists() && r.keep(p))
-                .collect(),
+            Some(r) => match live_writes(dir) {
+                Some(writes) => keepable_programs(sandbox, &writes)
+                    .into_iter()
+                    .filter(|p| p.exists() && r.keep(p))
+                    .collect(),
+                // A ledger that cannot be read: the trees are granted per run this time.
+                None => Vec::new(),
+            },
             None => Vec::new(),
         };
         // Folders that exist, read ones first; a folder that is also writable keeps the stronger entry.
@@ -3944,9 +3988,10 @@ fn nested(a: &Path, b: &Path) -> bool {
 /// Whether `dir` lies in a git checkout (a `.git` in it or a folder above it) or holds one directly below it: a project's own program
 /// (`node_modules\.bin`, a tool in the project) is never kept, so no project folder is opened to every confined agent.
 fn in_or_holds_checkout(dir: &Path) -> bool {
-    dir.ancestors().any(|a| a.join(".git").exists())
+    // A `.git` that cannot be looked at may be one: such a tree is not kept.
+    dir.ancestors().any(|a| may_exist(&a.join(".git")))
         || std::fs::read_dir(dir)
-            .is_ok_and(|entries| entries.flatten().any(|e| e.path().join(".git").exists()))
+            .is_ok_and(|entries| entries.flatten().any(|e| may_exist(&e.path().join(".git"))))
 }
 
 /// The program trees of `sandbox` that may be kept: each listed once, read (not written) by this run, and neither at, below nor above
@@ -4036,17 +4081,25 @@ pub(crate) fn program_reads_kept(file: &Path) -> io::Result<Vec<crate::KeptProgr
 
 /// The folders that running agents write (each live ledger's labelled folders, in `dir`): a tree holding or inside one is never kept,
 /// or a running agent's worktree would take the tree's entry for every confined agent (the guard checks only the starting run's).
-fn live_writes(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+/// None when a ledger there cannot be read (F517902): what it lists is unknown, so no tree is kept for this run.
+fn live_writes(dir: &Path) -> Option<Vec<PathBuf>> {
+    let entries = match ledger_entries(dir) {
+        Ok(Some(entries)) => entries,
+        Ok(None) => return Some(Vec::new()),
+        Err(()) => return None,
     };
     let mut out = Vec::new();
-    for e in entries.flatten() {
-        if !e.path().extension().is_some_and(|x| x == "acl") {
+    for path in entries {
+        if !path.extension().is_some_and(|x| x == "acl") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(e.path()) else {
-            continue;
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => {
+                unreadable_ledger(&path, &err);
+                return None;
+            }
         };
         if !text.lines().next().is_some_and(owner_alive) {
             continue;
@@ -4057,20 +4110,28 @@ fn live_writes(dir: &Path) -> Vec<PathBuf> {
                 .map(path_from_ledger)
         }));
     }
-    out
+    Some(out)
 }
 
 /// Whether a ledger in `dir` belongs to a node that still runs (a confined agent of it may run).
 fn live_ledgers(dir: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
+    let entries = match ledger_entries(dir) {
+        Ok(Some(entries)) => entries,
+        Ok(None) => return false,
+        // M1: a ledger folder that cannot be listed may hold a running node's ledger.
+        Err(()) => return true,
     };
-    entries.flatten().any(|e| {
-        e.path().extension().is_some_and(|x| x == "acl")
-            && std::fs::read_to_string(e.path())
-                .ok()
-                .and_then(|t| t.lines().next().map(owner_alive))
-                .unwrap_or(false)
+    // F517902: a ledger there that cannot be read (but was not removed since the listing) may be a running node's: it counts as live.
+    entries.into_iter().any(|path| {
+        path.extension().is_some_and(|x| x == "acl")
+            && match std::fs::read_to_string(&path) {
+                Ok(t) => t.lines().next().is_some_and(owner_alive),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+                Err(err) => {
+                    unreadable_ledger(&path, &err);
+                    true
+                }
+            }
     })
 }
 
@@ -4288,6 +4349,17 @@ fn recover_in(ledgers: &Path) {
     };
     for entry in dir.flatten() {
         let path = entry.path();
+        // Where its folders are, looked up before the lock (a share that does not answer can take many seconds); a ledger that changes
+        // meanwhile has its new folders looked up under the lock.
+        let places = match std::fs::read_to_string(&path) {
+            Ok(text)
+                if owner_change_writer(&path).is_none()
+                    && !text.lines().next().is_some_and(owner_alive) =>
+            {
+                ledger_places(&text)
+            }
+            _ => std::collections::HashMap::new(),
+        };
         // One stale ledger at a time under the lock, so a starting agent never counts on a label this is removing.
         let _lock = LedgerLock::acquire();
         // t-11636 slice 4b: the file a ledger's owner change was being written to (`Confinement::set_owner`, renamed over the ledger
@@ -4307,7 +4379,86 @@ fn recover_in(ledgers: &Path) {
         if text.lines().next().is_some_and(owner_alive) {
             continue;
         }
-        recover_one(&path, &text);
+        recover_one_with(&path, &text, &places);
+    }
+}
+
+/// The entries of the ledger folder `dir` (agent-305's M1 of the F517902 read): `Ok(None)` only when it is not there (no agent ever
+/// ran); a folder that cannot be listed, or an entry that fails, is said once in the log and answers `Err`: its ledgers may be running
+/// agents' and are not taken for none.
+fn ledger_entries(dir: &Path) -> Result<Option<Vec<PathBuf>>, ()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            unreadable_ledger(dir, &e);
+            return Err(());
+        }
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => out.push(entry.path()),
+            Err(e) => {
+                unreadable_ledger(dir, &e);
+                return Err(());
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
+/// F517902: a ledger that is there but cannot be read is taken as a running agent's (nothing it may list is taken back), and said once
+/// in the log, naming the file, so a stray one that stays unreadable is found rather than silently holding its lines for good.
+fn unreadable_ledger(path: &Path, e: &io::Error) {
+    if first_time_left_out(path) {
+        eprintln!(
+            "agora-platform: confinement: ledger {} cannot be read, counted as a running agent's: {e}",
+            path.display()
+        );
+    }
+}
+
+/// Whether `path` may be there: anything but the system's "not found" (access denied, a share answering with an error) counts as
+/// there. For checks that refuse or withhold when a folder is there, where `exists()` (false for every error) would let an unreadable
+/// one through (the F517830 round).
+fn may_exist(path: &Path) -> bool {
+    !matches!(std::fs::metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
+}
+
+/// A ledger kept because a folder (or socket) it names cannot be reached: said once per run, naming both (agent-305's S of the F517902
+/// read), so a drive that never returns is seen rather than silently looked up at each start.
+fn away_once(ledger: &Path, folder: &Path) {
+    if first_time_left_out(folder) {
+        eprintln!(
+            "agora-platform: confinement: ledger {} kept: {} cannot be reached now",
+            ledger.display(),
+            folder.display()
+        );
+    }
+}
+
+/// F517903: where a folder a ledger names is. `Gone` only when the system says it is not found and its root (drive or share) is
+/// there. `Away` for everything else that is not `Here`: a root that is not there (a drive taken out, a share that does not answer),
+/// or a folder that cannot be looked at (access denied, a share answering with an error). Its entries are not gone, so the ledger
+/// is kept for a later recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderPlace {
+    Here,
+    Gone,
+    Away,
+}
+
+fn folder_place(folder: &Path) -> FolderPlace {
+    match std::fs::metadata(folder) {
+        Ok(_) => FolderPlace::Here,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match folder.ancestors().last() {
+            Some(root) if !root.as_os_str().is_empty() && std::fs::metadata(root).is_err() => {
+                FolderPlace::Away
+            }
+            _ => FolderPlace::Gone,
+        },
+        Err(_) => FolderPlace::Away,
     }
 }
 
@@ -4315,6 +4466,48 @@ fn recover_in(ledgers: &Path) {
 /// [`take_back_kept_ledger`]): every entry it lists is taken back unless another live ledger still lists it, and the file is removed
 /// when all of them went. Answers whether all went. The caller holds the ledger lock.
 fn recover_one(path: &Path, text: &str) -> bool {
+    recover_one_with(path, text, &ledger_places(text))
+}
+
+/// The folders a ledger names (its label, self-grant and agent lines), each with where it is. Looked up before the ledger lock is taken:
+/// a share that does not answer takes its time (21 s measured on WHITE for an address nobody answers), and a starting confined agent
+/// waits on the same lock (agent-305's read of F517903).
+fn ledger_places(text: &str) -> std::collections::HashMap<PathBuf, FolderPlace> {
+    let mut places = std::collections::HashMap::new();
+    for line in text.lines() {
+        let Some((mark, rest)) = line.split_once('\t') else {
+            continue;
+        };
+        let folder = if mark == LABEL_LINE {
+            rest
+        } else if mark == WO_LINE {
+            match rest.rsplit_once('\t') {
+                Some((folder, _)) => folder,
+                None => continue,
+            }
+        } else if mark.starts_with('#') || Sid::from_string(mark).is_err() {
+            continue;
+        } else {
+            match rest.rsplit_once('\t') {
+                Some((folder, HERE_MARK)) => folder,
+                _ => rest,
+            }
+        };
+        let folder = path_from_ledger(folder);
+        let at = folder_place(&folder);
+        places.insert(folder, at);
+    }
+    places
+}
+
+/// [`recover_one`] with the folders' places looked up already ([`ledger_places`]); a folder not among them (the ledger changed since)
+/// is looked up here.
+fn recover_one_with(
+    path: &Path,
+    text: &str,
+    places: &std::collections::HashMap<PathBuf, FolderPlace>,
+) -> bool {
+    let place = |p: &Path| places.get(p).copied().unwrap_or_else(|| folder_place(p));
     let mut clean = true;
     // Labels and self-grants first (the label may need the self-grant), each only if no live agent still uses the folder.
     for line in text.lines() {
@@ -4323,19 +4516,45 @@ fn recover_one(path: &Path, text: &str) -> bool {
         };
         if mark == SOCKET_LABEL_LINE {
             // Through a handle to the socket itself; one that is gone or no longer a socket is left alone.
-            if !line_in_use_elsewhere(line, path)
-                && open_socket(&path_from_ledger(folder))
-                    .is_some_and(|f| set_socket_label(&f, false).is_err())
-            {
-                clean = false;
+            if line_in_use_elsewhere(line, path) {
+                continue;
+            }
+            let socket = path_from_ledger(folder);
+            match open_unfollowed_or_why(&socket, SOCKET_HANDLE_ACCESS) {
+                Ok(f) if is_af_unix(&f) => {
+                    if set_socket_label(&f, false).is_err() {
+                        clean = false;
+                    }
+                }
+                // No longer a socket: left alone, as before.
+                Ok(_) => {}
+                Err(e) if socket_gone(&socket, &e) => {}
+                // Cannot be reached now (M2): the ledger stays for a later recovery.
+                Err(_) => {
+                    away_once(path, &socket);
+                    clean = false;
+                }
             }
             continue;
         }
-        let folder_path = &path_from_ledger(folder);
-        if !folder_path.exists() || line_in_use_elsewhere(line, path) {
+        // Only label lines are undone here; the others (an owner line, a self-grant, a window line) hold more fields after the tab.
+        if mark != LABEL_LINE {
             continue;
         }
-        if mark == LABEL_LINE && !take_label_back(folder_path) {
+        let folder_path = &path_from_ledger(folder);
+        match place(folder_path) {
+            FolderPlace::Here => {}
+            FolderPlace::Gone => continue,
+            FolderPlace::Away => {
+                away_once(path, folder_path);
+                clean = false;
+                continue;
+            }
+        }
+        if line_in_use_elsewhere(line, path) {
+            continue;
+        }
+        if !take_label_back(folder_path) {
             clean = false;
         }
     }
@@ -4349,6 +4568,11 @@ fn recover_one(path: &Path, text: &str) -> bool {
                 continue;
             };
             let folder_path = &path_from_ledger(folder);
+            if place(folder_path) == FolderPlace::Away {
+                away_once(path, folder_path);
+                clean = false;
+                continue;
+            }
             if let Ok(granter) = Sid::from_string(granter) {
                 if folder_path.exists()
                     && !line_in_use_elsewhere(line, path)
@@ -4397,9 +4621,16 @@ fn recover_one(path: &Path, text: &str) -> bool {
             _ => (folder, false),
         };
         let folder = &path_from_ledger(folder);
-        // A folder that is gone has nothing to undo; one the user may not change was skipped when granting.
-        if !folder.exists() {
-            continue;
+        // A folder that is gone has nothing to undo; one the user may not change was skipped when granting. One on a drive that is
+        // away keeps its ledger (F517903).
+        match place(folder) {
+            FolderPlace::Here => {}
+            FolderPlace::Gone => continue,
+            FolderPlace::Away => {
+                away_once(path, folder);
+                clean = false;
+                continue;
+            }
         }
         let undone = if here {
             change_acl_here(folder, sid.0, 0, false).or_else(|e| {
@@ -4529,9 +4760,17 @@ fn ledger_within_plan(text: &str, sid: &str, profile: &Sandbox) -> Result<bool, 
                 .is_some_and(|dir| read_here.contains(&key(dir)))
     };
     // A path the ledger names is written as `ledger_path` wrote it; read back the same way.
-    let lets_write = |p: &str| {
+    // Asked only once a line passed its check by name, so a line refused by name stays `Wider`. A path that is not there was checked
+    // by name only, as before; one that cannot be looked at (a drive that is away, a DACL that cannot be read) is `Unreadable`: whether
+    // it is wider is not known (F517830 round, agent-305's read).
+    let lets_write = |p: &str| -> Result<bool, KeptLedgerRefusal> {
         let path = path_from_ledger(p);
-        path.exists() && grants_write_to(&path, std::slice::from_ref(&agent))
+        match folder_place(&path) {
+            FolderPlace::Gone => Ok(false),
+            FolderPlace::Away => Err(KeptLedgerRefusal::Unreadable),
+            FolderPlace::Here => grants_write_checked(&path, std::slice::from_ref(&agent))
+                .map_err(|_| KeptLedgerRefusal::Unreadable),
+        }
     };
     let window = match own_window_names() {
         Ok((station, desktop)) => Some(window_line(this_session(), &station, &desktop, sid)),
@@ -4555,12 +4794,12 @@ fn ledger_within_plan(text: &str, sid: &str, profile: &Sandbox) -> Result<bool, 
                 Some((path, HERE_MARK)) => {
                     let k = line_key(path);
                     (above(path) || in_read_here(path) || git_file.as_deref() == Some(k.as_str()))
-                        && !lets_write(path)
+                        && !lets_write(path)?
                 }
                 Some(_) => false,
                 None => {
                     let k = line_key(rest);
-                    grants.contains(&k) && (writes.contains(&k) || !lets_write(rest))
+                    grants.contains(&k) && (writes.contains(&k) || !lets_write(rest)?)
                 }
             },
             _ => false,
@@ -6163,6 +6402,175 @@ mod tests {
         let left = files_in(&ledgers);
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(left.len(), 1, "{left:?}");
+    }
+
+    /// F517902: a ledger that is there but cannot be read (here a folder named like one; on a machine, one held open by another writer
+    /// or whose permissions changed) may belong to a running agent. It counts as using every line, as live, and makes the folders
+    /// running agents write unknown, so nothing a running agent may need is taken back or kept away from it. A ledger removed since
+    /// the folder was listed (not found) still counts as nothing.
+    #[test]
+    fn a_ledger_that_cannot_be_read_is_taken_as_in_use() {
+        let root = scratch("unreadable-ledger");
+        let ledgers = root.join("ledgers");
+        let own = ledgers.join("own.acl");
+        std::fs::write(&own, format!("{ENDED_OWNER}\n")).unwrap();
+        let line = format!(
+            "{}	{}",
+            random_sid_string().unwrap(),
+            root.join("work").display()
+        );
+        assert!(
+            !line_in_use_elsewhere(&line, &own),
+            "alone, nobody else uses it"
+        );
+        assert!(!live_ledgers(&ledgers));
+        assert_eq!(live_writes(&ledgers), Some(vec![]));
+        std::fs::create_dir(ledgers.join("unreadable.acl")).unwrap();
+        let in_use = line_in_use_elsewhere(&line, &own);
+        let live = live_ledgers(&ledgers);
+        let writes = live_writes(&ledgers);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(in_use, "an unreadable ledger may list the line");
+        assert!(live, "an unreadable ledger may be a running node's");
+        assert_eq!(writes, None, "what it lists is unknown");
+    }
+
+    /// F517903: a folder on a drive or share that is away (its root does not answer) is not gone: the ledger that names it is kept,
+    /// to be taken back when the drive is there again. A folder that is gone from a drive that is there has nothing to undo.
+    #[test]
+    fn recovery_keeps_a_ledger_whose_folder_is_on_a_drive_that_is_away() {
+        let Some(away) = ('D'..='Z')
+            .rev()
+            .find(|c| !Path::new(&format!("{c}:\\")).exists())
+        else {
+            eprintln!("skipped: every drive letter is in use");
+            return;
+        };
+        let root = scratch("drive-away");
+        let ledgers = root.join("ledgers");
+        let sid = random_sid_string().unwrap();
+        let on_away = ledgers.join("away.acl");
+        std::fs::write(
+            &on_away,
+            format!("{ENDED_OWNER}\n{sid}\t{away}:\\agora-away\\work\n"),
+        )
+        .unwrap();
+        let gone = ledgers.join("gone.acl");
+        let gone_folder = root.join("removed-work");
+        std::fs::write(
+            &gone,
+            format!("{ENDED_OWNER}\n{sid}\t{}\n", gone_folder.display()),
+        )
+        .unwrap();
+        recover_in(&ledgers);
+        let kept = on_away.exists();
+        let dropped = !gone.exists();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            kept,
+            "a ledger naming a folder on a drive that is away is kept"
+        );
+        assert!(dropped, "a ledger naming a folder that is gone is removed");
+        // Only "not found" with the root there is gone: an error of another kind (here a name the system refuses) is away.
+        let temp = std::env::temp_dir();
+        assert_eq!(folder_place(&temp), FolderPlace::Here);
+        assert_eq!(
+            folder_place(&temp.join("agora-no-such-folder")),
+            FolderPlace::Gone
+        );
+        assert_eq!(folder_place(&temp.join("bad<name")), FolderPlace::Away);
+        assert!(may_exist(&temp));
+        assert!(!may_exist(&temp.join("agora-no-such-folder")));
+        assert!(
+            may_exist(&temp.join("bad<name")),
+            "an error that is not \"not found\" may be a folder"
+        );
+        assert_eq!(
+            folder_place(Path::new(&format!("{away}:\\x"))),
+            FolderPlace::Away
+        );
+    }
+
+    /// agent-305's M1 of the F517902 read: a ledger folder that is there but cannot be listed (here a file stands at its place) may hold
+    /// running agents' ledgers: every line counts as in use, a ledger as live, and what they write as unknown. A ledger folder that is
+    /// not there (no agent ever ran) holds none.
+    #[test]
+    fn a_ledger_folder_that_cannot_be_listed_is_taken_as_in_use() {
+        let root = scratch("unlistable-ledgers");
+        let missing = root.join("no-ledgers");
+        let blocked = root.join("blocked");
+        std::fs::write(&blocked, "not a folder").unwrap();
+        let line = format!(
+            "{}\t{}",
+            random_sid_string().unwrap(),
+            root.join("work").display()
+        );
+        let missing_answers = (
+            line_in_use_elsewhere(&line, &missing.join("own.acl")),
+            live_ledgers(&missing),
+            live_writes(&missing),
+        );
+        let blocked_answers = (
+            line_in_use_elsewhere(&line, &blocked.join("own.acl")),
+            live_ledgers(&blocked),
+            live_writes(&blocked),
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(missing_answers, (false, false, Some(vec![])));
+        assert_eq!(blocked_answers, (true, true, None));
+    }
+
+    /// agent-305's M2 of the F517902 read: a socket that cannot be reached now (here on a drive that is away) is not taken back, so the
+    /// ledger naming it stays; one that is gone from a drive that is there has nothing to undo.
+    #[test]
+    fn a_socket_that_cannot_be_reached_keeps_its_ledger() {
+        let Some(away) = ('D'..='Z')
+            .rev()
+            .find(|c| !Path::new(&format!("{c}:\\")).exists())
+        else {
+            eprintln!("skipped: every drive letter is in use");
+            return;
+        };
+        let root = scratch("socket-away");
+        let ledgers = root.join("ledgers");
+        let sid_text = random_sid_string().unwrap();
+        let sid = Sid::from_string(&sid_text).unwrap();
+        let on_away = PathBuf::from(format!("{away}:\\agora-away\\agent.sock"));
+        let gone = root.join("gone.sock");
+        assert!(
+            !take_socket_back(&on_away, sid.0, true),
+            "not reached: not done"
+        );
+        assert!(
+            take_socket_back(&gone, sid.0, true),
+            "gone: nothing to undo"
+        );
+        let away_ledger = ledgers.join("away.acl");
+        std::fs::write(
+            &away_ledger,
+            format!("{ENDED_OWNER}\n{}\n", socket_line(&on_away, &sid_text)),
+        )
+        .unwrap();
+        let label_ledger = ledgers.join("label.acl");
+        std::fs::write(
+            &label_ledger,
+            format!("{ENDED_OWNER}\n{}\n", socket_label_line(&on_away)),
+        )
+        .unwrap();
+        let gone_ledger = ledgers.join("gone.acl");
+        std::fs::write(
+            &gone_ledger,
+            format!("{ENDED_OWNER}\n{}\n", socket_line(&gone, &sid_text)),
+        )
+        .unwrap();
+        recover_in(&ledgers);
+        let kept = (
+            away_ledger.exists(),
+            label_ledger.exists(),
+            gone_ledger.exists(),
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(kept, (true, true, false));
     }
 
     #[test]
@@ -7913,6 +8321,40 @@ mod kept_take_up_tests {
             );
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// F517830 round (agent-305's read): a read-here entry whose folder cannot be looked at (here on a drive that is away) is
+    /// `Unreadable`, not taken as granting nothing; whether the ledger is wider than the plan is not known. A folder that is gone was
+    /// checked by name only, as before.
+    #[test]
+    fn a_kept_ledger_naming_a_folder_that_cannot_be_looked_at_is_unreadable() {
+        let Some(away) = ('D'..='Z')
+            .rev()
+            .find(|c| !Path::new(&format!("{c}:\\")).exists())
+        else {
+            eprintln!("skipped: every drive letter is in use");
+            return;
+        };
+        let root = scratch("lets-write-away");
+        let dir = root.join("ledgers");
+        let sid = random_sid_string().unwrap();
+        let away_folder = PathBuf::from(format!("{away}:\\agora-away\\npm"));
+        let gone_folder = root.join("npm-gone");
+        let mut sb = profile(&root);
+        sb.read_here = vec![away_folder.clone(), gone_folder.clone()];
+        let mut lines = plan_lines(&root, &sid);
+        lines.push(format!("{sid}\t{}\t{HERE_MARK}", ledger_path(&gone_folder)));
+        write_ledger_text(&dir, &sid, HOLDER, &lines);
+        let gone = kept_ledgers_in(&dir, &sid, HOLDER, &sb);
+        lines.push(format!("{sid}\t{}\t{HERE_MARK}", ledger_path(&away_folder)));
+        write_ledger_text(&dir, &sid, HOLDER, &lines);
+        let away_answer = kept_ledgers_in(&dir, &sid, HOLDER, &sb);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            gone.is_ok(),
+            "a gone folder is checked by name only: {gone:?}"
+        );
+        assert_eq!(away_answer, Err(KeptLedgerRefusal::Unreadable));
     }
 
     #[test]
