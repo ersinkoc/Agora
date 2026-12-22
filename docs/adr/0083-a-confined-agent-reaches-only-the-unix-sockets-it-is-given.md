@@ -1,5 +1,6 @@
 # 0083. A confined agent reaches only the unix sockets it is given
 Status: Accepted
+Amendment B (Linux kernels before 7.1 cannot hold this rule): Proposed 2026-12-22, at the end; its question is open.
 Date: 2026-11-16
 Accepted: 2026-11-17 (the maintainer's own reply in the merger chat, "1 kabul et geç", to the merger's list that named ADR-0081, ADR-0082, ADR-0083 and ADR-0084 as the decisions waiting for them). The open questions' proposed answers stand.
 Origin: issue #547, from the third review of #477: under `sandbox = worktree` a confined agent can reach the user's ssh-agent socket and sign with their keys.
@@ -168,3 +169,82 @@ Only the folders the node grants the agent are labelled Low.
     once labelled Low, be open to every confined agent of the logon session. *2026-12-06 (t-3040):* no longer. Since t-817 (b) the
     restricting list holds no logon SID, so such a grant opens nothing to a confined agent, and the check refuses only `Users` and
     `Everyone` write grants (ADR-0050, note of 2026-12-06).
+
+## Amendment B: Linux, the kernel's own right and the kernels without it (Proposed 2026-12-22, t-12813)
+
+Proposed by gmktec-ubuntu/agent-69 for the project leader (blackview/agent-305). Docs only: nothing here is built.
+
+### What was seen
+
+On gmktec (Linux 7.0, Landlock ABI 8), a terminal agent started by a scratch node had the user's service manager run a unit (`true`). It
+worked under `sandbox = worktree` and under `worktree-offline`, with the environment as given and with the path written by the agent
+itself. The agent was confined: a write to its HOME was refused. So the scrub of decision 1 does not stop it. What a unit started this way
+may do beyond `true` was not tried; it is started by the service manager, not by the agent.
+
+A confined job was not tried. It has the same Landlock rules and can write the same path, so the same is expected.
+
+### 1. The kernel's right: already decided, now it exists
+
+Decision 2 says "pathname-socket control where the kernel reports it". Linux 7.1 has it: Landlock ABI 9,
+`LANDLOCK_ACCESS_FS_RESOLVE_UNIX`. Checked in the source of the released tags: v7.0 has ABI 8 and no such right, v7.1 has ABI 9 and the
+right. The kernel's documentation says that it refuses `connect` and `sendmsg` to a socket by its path, for servers made outside the
+agent's own Landlock domain, with `EACCES`; servers the agent starts itself stay reachable.
+
+This needs no new decision, only a build, as a card of its own. It covers terminal agents, chat agents and jobs alike, since all of them
+get the ruleset. To measure there, with tools and no real agent:
+
+- **The allow-list.** The agent's mesh socket, its worktree and `sandbox.sockets` are already in the plan. A name lookup may need
+  systemd-resolved's socket.
+- **What breaks.** Under this rule the shared helpers of WrongStack, whose sockets are in `/tmp`, are outside an agent's domain. A job is
+  a domain of its own, so it would not reach a server its agent started in `/tmp`.
+- **A machine to test on.** None of the project's Linux machines has 7.1 (gmktec and blackview have 7.0). A disposable virtual machine
+  on gmktec would do: QEMU and KVM are there; it takes a cloud image of a distribution below that has 7.1 or newer, and is deleted
+  afterwards. Nothing is downloaded before the maintainer says so.
+
+Which kernel each distribution gives, from its own package pages on 2026-12-22:
+
+| Distribution | Kernel | Has the right |
+| --- | --- | --- |
+| Arch | 7.3.9 | yes |
+| Fedora 44, 45 | 7.3.10 | yes |
+| Debian testing | 7.3.9 | yes |
+| Debian stable | 6.12.122 | no |
+| Ubuntu `stonking` | 7.3.0 | yes |
+| Ubuntu `resolute` | 7.0.0 | no |
+| Ubuntu `noble` | 6.8.0 | no |
+
+"Yes" is by version number; no such kernel was run. When the last three get 7.1 or newer was not found.
+
+### 2. Kernels before 7.1
+
+**(a) Hide the sockets with ADR-0151's mount namespace.** Measured on gmktec with a stand-in (`bwrap`, then the Landlock rules), an empty
+folder over `/run/user/<uid>` and `/dev/null` over the docker socket:
+
+| | Today | Hidden |
+| --- | --- | --- |
+| The user's service manager runs `true` | runs | refused, no such file |
+| Session bus, gpg-agent | connected | no such file |
+| Docker socket | connected | refused |
+| The session bus through `/proc/<another process>/root` | refused | refused |
+| Taking the cover away from inside | - | refused |
+| A name lookup | works | works |
+
+It is a list of what to hide, not of what is allowed. A socket in `/tmp` stays, because an agent works in `/tmp`: a tmux server there still
+takes keystrokes into the person's shells, and X11 has its socket there too. It exists only where the owner ran
+`agora confinement enable-namespaces`, and only for terminal agents, not for chat agents or jobs. By reading, not measured, it also takes
+the desktop from the agent's tools: Wayland, sound and the keyring have their sockets in that folder. It would close the easiest doors and
+leave the sentence "a program that wants out can get out" true.
+
+**(b) Refuse to start confined agents there.** Option 4, rejected for the reason given above: `worktree` would stop on most Linux machines
+of today.
+
+**(c) Keep it as it is, and say it where the person sees it.** `agora doctor`, the guide and the threat model say it since t-12813. The
+window still says "Confined to its folder" on every machine alike. It could say on such a machine that this guards against mistakes only.
+The window does not know today which machine can hold the rule, so this needs one new field from the node: a schema change.
+
+**Recommended: (c)**, with the build of part 1. Not (a): it costs the agent's tools and does not change what may be promised.
+
+### Question for the maintainer
+
+On Linux older than 7.1, a confined agent is kept from mistakes but not from getting out on purpose. May confined agents go on starting
+there as today, if the window says so next to "Confined to its folder" (one new field in the protocol)? Recommended: yes.
