@@ -829,6 +829,10 @@ runs.
   rule); before the fix the panel opened empty at the same step in every run. The driver was local and not committed: a release
   build under its own identifier that hands `NSEvent`s to its own window (mouse moves through the web view's tracking areas) and gives
   WebKit a fixed WebCrypto key, as its scratch home has no keychain. Windows WebView2 is pending, so t-6678 stays open.
+- The same fault on Linux (2026-12-22, t-6678, gmktec): a stand-in, not the app. The system's WebKitGTK 2.52.6, the library the app draws
+  with, on an Xvfb display loaded `apps/web/public/plugin-frame.html` in a sandboxed frame from a local server with the hub's policies. It
+  asked for `plugin-frame.js` as `cross-site`, `no-cors`, `script`, which the tunnel of 0.3.88 to 0.3.93 refuses. With that refusal the
+  loader did not run, without it it did. So the panels were empty in the Linux app too, and the request is the one the mended tunnel takes.
 - Reload on save in a real browser (`scripts/screenshots-plugin-reload.mjs`, headless Chromium under the hub's headers per path, the
   file picker stood in for): a plugin loaded through the picker is listed as watched, a changed package that passes starts a new frame
   that draws the new version and is inert, and one that fails keeps the running frame with the reason above it; screenshots
