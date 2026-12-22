@@ -129,6 +129,35 @@ fn the_holder_writes_a_checkpoint_on_this_nodes_board_and_a_shared_project_waits
 /// run now; the hub's answer reaches the agent as the hub wrote it.
 #[test]
 fn a_shared_projects_checkpoint_goes_to_the_hub_stamped_with_the_run() {
+    shared_checkpoint(false);
+}
+
+/// During adoption the supervisor announces the kept run, reopens its endpoint and only later
+/// installs the live gate. The fake agent reconnects and reads its inbox in that interval.
+#[test]
+fn a_kept_agents_early_connection_can_checkpoint_after_the_gate_is_ready() {
+    shared_checkpoint(true);
+}
+
+#[test]
+fn startup_stamps_end_with_the_run_or_an_incomplete_startup() {
+    let dir = std::env::temp_dir().join(format!("ckpt-boot-{}", std::process::id()));
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    let runs = Arc::clone(&server.take_next);
+    let agent = AgentId::new("a");
+    let stop = AtomicBool::new(false);
+    server.bind_handoff_run(&agent, "p", Some([7; 16]));
+    assert_eq!(runs.bind_github_reporting_run(&agent, &stop), Some([7; 16]));
+    assert!(runs.github_reporting_run(&agent).is_err());
+    server.bind_handoff_run(&agent, "p", None);
+    assert_eq!(runs.bind_github_reporting_run(&agent, &stop), None);
+    server.bind_handoff_run(&agent, "p", Some([8; 16]));
+    drop(server);
+    assert_eq!(runs.bind_github_reporting_run(&agent, &stop), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn shared_checkpoint(kept: bool) {
     struct Run(Mutex<[u8; 16]>);
     impl TakeNextGate for Run {
         fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
@@ -176,17 +205,26 @@ fn a_shared_projects_checkpoint_goes_to_the_hub_stamped_with_the_run() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("ckpt-shared-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ckpt-shared-{kept}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let server = MeshServer::new(&dir, Limits::default()).unwrap();
     let hub = Arc::new(Hub::default());
     let run = Arc::new(Run(Mutex::new([7; 16])));
-    server.set_take_next_gate(Arc::clone(&run) as Arc<dyn TakeNextGate>);
+    if kept {
+        server.bind_handoff_run(&AgentId::new("a"), "p", Some([7; 16]));
+    } else {
+        server.set_take_next_gate(Arc::clone(&run) as Arc<dyn TakeNextGate>);
+    }
     server.set_remote(Arc::clone(&hub) as Arc<dyn RemoteLink>);
     server.open_local_boards(&dir, "n", &["p".to_owned()].into());
     server.mark_shared_for_test("p");
     let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
     let args = json!({"task_id": "t-9", "summary": "half", "commits": ["ab".repeat(20)]});
+    if kept {
+        assert!(a.tool("inbox", json!({})).unwrap().is_array());
+        server.set_take_next_gate(Arc::clone(&run) as Arc<dyn TakeNextGate>);
+        assert!(server.take_next.gate.lock().unwrap().starting.is_empty());
+    }
 
     // A hub that did not agree: not listed, and not taken.
     server.hub_welcomed(&[]);

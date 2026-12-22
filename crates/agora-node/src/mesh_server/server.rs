@@ -725,7 +725,10 @@ impl MeshServer {
             .take_next
             .gate
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(gate);
+            .unwrap_or_else(|e| e.into_inner()) = RunSources {
+            live: Some(gate),
+            ..RunSources::default()
+        };
     }
 
     /// ADR-0131: whether the node offers `board.take_next.v1` to the hub.
@@ -944,6 +947,7 @@ impl MeshServer {
         project: &str,
         run: Option<crate::handoff_store::Id>,
     ) {
+        self.take_next.starting_run(agent, run);
         // ADR-0079: the run's durable inbox, read (or removed when the run ended) before the broker's lock is taken.
         let restored = {
             let mut store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
@@ -3752,6 +3756,7 @@ impl MeshServer {
     }
 
     fn leave_as(&self, agent: &AgentId, reason: &'static str, dormant_until: Option<u64>) {
+        self.take_next.starting_run(agent, None);
         // ADR-0039: closing the endpoint can take a while (its connections are joined); nothing of the agent is renewed meanwhile.
         self.renewals.lock().agent_leaving(agent);
         // #1093: marked as closing in the same step that takes it out of `agents`, so a registration that no longer finds it waits
@@ -4016,6 +4021,13 @@ impl MeshServer {
 impl Drop for MeshServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        // A failed startup can drop the server before set_take_next_gate.
+        self.take_next
+            .gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .starting
+            .clear();
         // ADR-0169 (t-6004 S4b-2): a check still running is ended with the node, never left to run on unwatched.
         if let Some(checks) = self.flow_checks.get() {
             checks.end_all();

@@ -594,7 +594,7 @@ pub(super) fn take_next_reply(
         }
         info.project.clone()
     };
-    let gate = tn.gate.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let gate = tn.live_gate();
     let run = match gate.map(|g| g.run(&agent)) {
         Some(Ok(run)) => run,
         Some(Err(reason)) => return Some(off(reason)),

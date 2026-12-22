@@ -353,9 +353,17 @@ pub trait TakeNextGate: Send + Sync {
 pub struct TakeNext {
     allowed: AtomicBool,
     agreed: AtomicBool,
-    gate: Mutex<Option<Arc<dyn TakeNextGate>>>,
+    gate: Mutex<RunSources>,
     seqs: Mutex<HashMap<AgentId, ([u8; 16], u64)>>,
     under_way: Mutex<HashSet<AgentId>>,
+}
+
+/// A kept agent can reconnect while the supervisor is still taking up other agents.
+/// Only connection setup reads these ids. Tool calls still require the live gate.
+#[derive(Default)]
+struct RunSources {
+    live: Option<Arc<dyn TakeNextGate>>,
+    starting: HashMap<AgentId, [u8; 16]>,
 }
 
 /// An agent's request under way; it is no longer when this goes.
@@ -372,16 +380,31 @@ impl Drop for UnderWay<'_> {
 }
 
 impl TakeNext {
+    fn live_gate(&self) -> Option<Arc<dyn TakeNextGate>> {
+        self.gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .live
+            .clone()
+    }
+
+    fn starting_run(&self, agent: &AgentId, run: Option<[u8; 16]>) {
+        let mut sources = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        if sources.live.is_none() {
+            if let Some(run) = run {
+                sources.starting.insert(agent.clone(), run);
+            } else {
+                sources.starting.remove(agent);
+            }
+        }
+    }
+
     fn capture_task_anchor(
         &self,
         agent: &AgentId,
         project: &str,
     ) -> Option<agora_protocol::v1::TaskAnchor> {
-        let gate = self
-            .gate
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()?;
+        let gate = self.live_gate()?;
         let anchor = gate.task_anchor(agent, project);
         if anchor.is_none() {
             crate::log_line!("local board: assignment context unavailable from the active run");
@@ -405,12 +428,7 @@ impl TakeNext {
     }
 
     fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
-        let gate = self
-            .gate
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .ok_or("unknown_run")?;
+        let gate = self.live_gate().ok_or("unknown_run")?;
         gate.reporting_run(agent)
     }
 
@@ -448,6 +466,18 @@ impl TakeNext {
     }
 
     fn bind_github_reporting_run(&self, agent: &AgentId, stop: &AtomicBool) -> Option<[u8; 16]> {
+        // The supervisor announces the kept process before reopening its endpoint. Bind once,
+        // never to whatever run happens to be current on the connection's first tool call.
+        {
+            let sources = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+            if sources.live.is_none() {
+                return sources
+                    .starting
+                    .get(agent)
+                    .copied()
+                    .filter(|_| !stop.load(Ordering::Acquire));
+            }
+        }
         // The MCP bridge can connect before its launch releases the supervisor. If the
         // launch fails instead, unregister sets stop before waiting on this connection.
         while !stop.load(Ordering::Acquire) {
@@ -463,11 +493,7 @@ impl TakeNext {
     fn may_offer(&self, remote_allowed: &AtomicBool) -> bool {
         self.allowed.load(Ordering::Acquire)
             && remote_allowed.load(Ordering::Acquire)
-            && self
-                .gate
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_some()
+            && self.live_gate().is_some()
     }
 
     /// Whether agents are offered the tool now: as above, and the hub's link agreed.
