@@ -8,6 +8,7 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+mod short_socket;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -44,16 +45,32 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
 struct Rig {
     root: PathBuf,
     folder: PathBuf,
+    /// The place of a rig whose agents are confined ([`Rig::confined`]).
+    _place: Option<short_socket::SocketDir>,
 }
 
 impl Rig {
     fn new(tag: &str, launch: &[String]) -> Rig {
+        Rig::at(Rig::temp_root(tag), None, launch)
+    }
+
+    /// A rig that starts confined agents: the node's home is out of their reach. On Linux they may write all of `/tmp`, so with the
+    /// system temp folder there (CI) the node refuses every confined start (`control_token_reachable`).
+    fn confined(tag: &str, launch: &[String]) -> Rig {
+        let place = short_socket::SocketDir::new(&Rig::temp_root(tag), tag);
+        Rig::at(place.path().to_path_buf(), Some(place), launch)
+    }
+
+    fn temp_root(tag: &str) -> PathBuf {
         static N: AtomicU32 = AtomicU32::new(0);
-        let root = std::env::temp_dir().join(format!(
+        std::env::temp_dir().join(format!(
             "agora-hn-{tag}-{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::SeqCst)
-        ));
+        ))
+    }
+
+    fn at(root: PathBuf, place: Option<short_socket::SocketDir>, launch: &[String]) -> Rig {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("manifests")).expect("manifests");
         std::fs::create_dir_all(root.join("data")).expect("data");
@@ -69,7 +86,11 @@ impl Rig {
         let me = std::process::id();
         let start = agora_platform::process_start_time(me).expect("own start time");
         std::fs::write(root.join("run/node.lock"), format!("{me} {start} test\n")).expect("lock");
-        Rig { root, folder }
+        Rig {
+            root,
+            folder,
+            _place: place,
+        }
     }
 
     fn cfg(&self) -> NodeConfig {
@@ -816,7 +837,10 @@ fn a_held_agents_own_reporter_is_taken_and_one_outside_its_tree_is_not() {
 /// that file's `Notification` command. The node in this process writes its own program (this test) into the commands; the agent's copy
 /// names the real `agora` in its place, every other word as the node wrote it.
 fn token_rig(tag: &str, policy: Option<&str>) -> (Rig, PathBuf) {
-    let mut rig = Rig::new(tag, &up_and_wait());
+    let mut rig = match policy {
+        Some(_) => Rig::confined(tag, &up_and_wait()),
+        None => Rig::new(tag, &up_and_wait()),
+    };
     if let Some(policy) = policy {
         std::fs::write(rig.root.join("data/policy"), policy).expect("policy");
         // A confined agent never starts in a folder below the node's home: its work folder beside it, gone with the rig.
