@@ -43,6 +43,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Paging back ends early after a moved conversation's older file was deleted** (t-13531). When the chat view already held turns of
   the older file and that file is deleted then, a page further back finds it gone and says the history ends, although the newer file
   still has copies of those turns. A page could show copies of a deleted file whose place is before what the live view holds.
+- **What one window has read, the other still marks as new** (t-13484). The "New" mark of a finished agent and the closed agents cleared
+  from the list are each window's own, so a phone marks what was read on the computer. Making them the person's needs a state in the
+  hub and a schema change. See the [two windows report](../reviews/2026-12-22-two-windows.md).
 - **What a phone still loses when it drops the page** (t-13424). The words of the chat on screen come back; a draft of a chat already
   left and images waiting to be sent do not. A message held by a silent link also says nothing for about 10 seconds. None of it was
   tried on a real phone. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).

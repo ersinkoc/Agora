@@ -43,7 +43,8 @@ person and both trusted. **No real phone was used.** Rows were walked in Chromiu
 ## Decisions
 
 - Should "New" marks and cleared agents be the person's, on all devices, instead of each window's?
-- Should removing a device end its sign-ins too? The hub does not know which sign-in belongs to which device today. A proposal follows.
+- Should removing a device end its sign-ins too? The hub does not know which sign-in belongs to which device today. [ADR-0203](../adr/0203-removing-a-device-signs-it-out.md)
+  proposes how.
 
 ## Not tried
 
