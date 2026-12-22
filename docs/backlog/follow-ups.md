@@ -1030,6 +1030,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `project_notice.rs` (`KEEP_MS`), `github/webhook/journal.rs` (`RETENTION_MS`) and `github/actions/delivery.rs` (`DELIVERED_KEPT_MS`) drop
   what is older than 30 days by the wall clock alone, so a clock that reads weeks ahead for a moment empties them. A way: `AgedSweep` of
   `steady_clock.rs`, as for the chat history.
+- **The window cannot say that a job runs without a memory limit, or why one ended** (t-13310 round, 2026-12-22; read). `JobChanged` has no
+  field for the cap or the reason, so the window shows `Ended` alone; the agent is told both by `job_status`. A way: two fields appended to
+  the message (schema: the maintainer's OK).
 - **The terminal client reads nothing from its hub while a question is on its screen** (F518220 round, 2026-12-22; read). Starting an
   agent, an approval's answer and the folder picker wait for keys only (`Asker`, `keys.rs`), so the client answers no ping and the hub
   gives it 10 minutes without a sign of life instead of a window's 90 s (`TERMINAL_CLIENT_SILENCE`). A way: read the session between
