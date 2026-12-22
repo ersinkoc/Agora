@@ -14,6 +14,8 @@ const KEYS: Record<string, string> = {
   // this code shows it as a start that failed.
   'agent.node_restart_needed': 'start-node-restart-needed',
   'node.resource_limit': 'start-limit',
+  // t-13332: `node.resource_limit` with a resource that is the machine's disk (see `refusalCode`).
+  'node.resource_limit.disk': 'start-disk-full',
   // t-591/t-606: an ACP agent nobody signed in, on a machine that cannot sign it in from the window (one that can opens its card).
   'agent.sign_in_required': 'start-needs-sign-in',
   // T16 (F2460): one that signs in only through a browser, which it cannot open there while confined: no card comes. A window built
@@ -23,6 +25,9 @@ const KEYS: Record<string, string> = {
   'auth.forbidden': 'start-directory-forbidden',
   role: 'start-role',
 };
+
+/** The resources of a `node.resource_limit` that are the machine's disk: no room at all, or less free than its policy keeps. */
+const DISK = new Set(['disk', 'free_disk_gb']);
 
 /** The window's own reason (never a protocol code: those all hold a dot) for a command the hub refused because of the person's role or
  * projects (ADR-0049): a viewer, or a member outside their projects. Places that keep only a code word it for the person, not a device. */
@@ -37,6 +42,7 @@ export const ROLE_REFUSAL = 'role';
 export function refusalCode(e: unknown, command: string): string | undefined {
   if (typeof e !== 'object' || e === null) return undefined;
   const { code, params } = e as { code?: string; params?: Record<string, string> };
+  if ((command === 'AgentLaunch' || command === 'AgentResume') && code === 'node.resource_limit' && DISK.has(params?.resource ?? '')) return 'node.resource_limit.disk';
   return code === 'auth.forbidden' && params?.action === command ? ROLE_REFUSAL : code;
 }
 

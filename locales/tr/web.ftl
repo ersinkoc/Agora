@@ -372,6 +372,7 @@ start-kind-unknown = Bu makine o ajanı tanımıyor.
 start-program-missing = O makine bu ajanın programını PATH içinde bulamıyor. Programı oraya kurun ya da Agora'yı o makinede programın çalıştığı bir terminalden başlatın.
 start-node-restart-needed = O makinedeki Agora çalışırken güncellendi, bu yüzden kısıtlı ajanları başlayamıyor. Agora'yı orada yeniden başlatın (agora down, sonra agora), sonra ajanı yeniden başlatın.
 start-limit = Makine kapasitesine ulaştı. Bir ajanı durdurup yeniden deneyin.
+start-disk-full = O makinenin diski dolu ya da dolmak üzere. Üzerinde biraz yer açıp yeniden deneyin.
 start-failed = Ajan başlamadı. Yeniden deneyin.
 start-needs-sign-in = Bu ajanın başlayabilmesi için o makinede oturum açılması gerekiyor. Makinenin sahibi kendi penceresinden oturum açtırabilir ya da orada ajanın kendi girişiyle oturum açılabilir; sonra yeniden başlatın.
 # t-606 (mac/agent-40): needs a native read.

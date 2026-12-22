@@ -3,6 +3,7 @@ import { setLanguage, t } from '../i18n';
 import { noticeKey } from './chat';
 import { opensSignInCard } from './signIn';
 import { ROLE_REFUSAL, refusalCode, startRefusalKey } from './startRefusal';
+import { resumeReasonKey } from './directory';
 
 describe('a refused start and an adapter that ended (#902, #903)', () => {
   beforeEach(() => setLanguage('en'));
@@ -20,6 +21,15 @@ describe('a refused start and an adapter that ended (#902, #903)', () => {
     expect(startRefusalKey('internal')).toBe('start-failed');
     expect(startRefusalKey('toString')).toBe('start-failed');
     expect(startRefusalKey(undefined)).toBe('start-failed');
+  });
+  it('says a full disk as one, and any other limit as a limit (t-13332)', () => {
+    const why = (resource: string, command = 'AgentLaunch') => startRefusalKey(refusalCode({ code: 'node.resource_limit', params: { resource, limit: '0' } }, command));
+    expect([why('disk'), why('free_disk_gb'), why('agents')]).toEqual(['start-disk-full', 'start-disk-full', 'start-limit']);
+    expect(refusalCode({ code: 'node.resource_limit' }, 'AgentLaunch')).toBe('node.resource_limit');
+    const full = refusalCode({ code: 'node.resource_limit', params: { resource: 'disk' } }, 'AgentResume');
+    expect(resumeReasonKey(full ?? '')).toBe('start-disk-full');
+    expect(refusalCode({ code: 'node.resource_limit', params: { resource: 'disk' } }, 'DirectoryInspect')).toBe('node.resource_limit');
+    expect(t('start-disk-full')).toContain('disk is full');
   });
   it('says the node\'s restart and give-up notices with their numbers, in English and Turkish', () => {
     for (const lang of ['en', 'tr']) {

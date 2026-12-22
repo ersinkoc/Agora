@@ -22,7 +22,12 @@ node-policy_denied = { $rule ->
         [gh_read_off] Bu makinenin politikası bir projenin GitHub'ı makinenin kendi gh oturumuyla okumasına izin vermiyor (`github.gh_read`: `off`).
        *[other] { $node_id } makinesi buna izin vermiyor (kural: { $rule }).
     }
-node-resource_limit = { $resource } için makine sınırına ulaşıldı (sınır: { $limit }).
+node-resource_limit =
+    { $resource ->
+        [disk] Bu makinenin diski dolu. Biraz yer açıp yeniden deneyin.
+        [free_disk_gb] Bu makinede { $limit } GB'tan az boş disk alanı var; makine en az bu kadarını boş tutar. Biraz yer açıp yeniden deneyin.
+       *[other] { $resource } için makine sınırına ulaşıldı (sınır: { $limit }).
+    }
 remote-not_hub_machine = Dışarıdan erişim yalnızca Agora'yı çalıştıran makinede değiştirilebilir, { $node_id } makinesinde değil.
 workspace-unknown = Bu makine { $path } klasörünü bir ajan için oluşturmadı, orada hiçbir şey temizlemez.
 project-not_found = { $project_id } projesi bulunamadı.

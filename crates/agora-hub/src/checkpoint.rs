@@ -145,6 +145,8 @@ fn run(
     stats: &WalStats,
 ) {
     let mut warned: Option<Instant> = None;
+    // t-13332: a pass that fails (a full disk) is said once, and once when a pass works again: this runs several times a second.
+    let mut failing = false;
     loop {
         let stopping = {
             let (flag, wake) = stop;
@@ -173,6 +175,9 @@ fn run(
         stats.passes.fetch_add(1, Ordering::Relaxed);
         match done {
             Ok(p) => {
+                if std::mem::take(&mut failing) {
+                    crate::log_line!("store.checkpoint_works_again");
+                }
                 stats.uncopied.store(p.uncopied(), Ordering::Relaxed);
                 if p.stuck() && warned.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
                     warned = Some(Instant::now());
@@ -184,7 +189,11 @@ fn run(
                     );
                 }
             }
-            Err(e) => crate::log_line!("store.checkpoint_failed[{e}]"),
+            Err(e) => {
+                if !std::mem::replace(&mut failing, true) {
+                    crate::log_line!("store.checkpoint_failed[{e}]");
+                }
+            }
         }
         if stopping {
             return;

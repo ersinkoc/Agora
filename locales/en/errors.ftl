@@ -23,7 +23,12 @@ node-policy_denied = { $rule ->
         [gh_read_off] This machine's policy does not let a project read GitHub with its own gh login (`github.gh_read` is `off`).
        *[other] Machine { $node_id } does not allow this (rule: { $rule }).
     }
-node-resource_limit = Machine limit reached for { $resource } (limit: { $limit }).
+node-resource_limit =
+    { $resource ->
+        [disk] This machine's disk is full. Free some space on it, then try again.
+        [free_disk_gb] This machine has less than { $limit } GB of free disk space, the least it keeps. Free some space on it, then try again.
+       *[other] Machine limit reached for { $resource } (limit: { $limit }).
+    }
 remote-not_hub_machine = Access from outside can only be changed on the machine that runs your Agora, not on { $node_id }.
 workspace-unknown = This machine did not make { $path } for an agent, so it cleans nothing there.
 project-not_found = Project { $project_id } was not found.

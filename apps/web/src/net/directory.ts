@@ -150,6 +150,8 @@ export function resumeReasonKey(code: string): string {
     case 'node.offline': return 'resume-failed-offline';
     case 'auth.forbidden': return 'resume-failed-forbidden';
     case ROLE_REFUSAL: return 'resume-failed-role';
+    // t-13332: the machine's disk has no room (startRefusal.ts, `refusalCode`).
+    case 'node.resource_limit.disk': return 'start-disk-full';
     default: return 'resume-failed';
   }
 }

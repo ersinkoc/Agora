@@ -8,6 +8,17 @@ pub const METADATA: &str = ".agent-project.json";
 /// The owner-confirmed folder bindings ([`Bindings`]), in the node's worktree folder.
 pub const BINDINGS_FILE: &str = ".directory-bindings.json";
 
+/// The folder's confirmation could not be written: a disk without room is said as what it is (t-13332), so a person knows what to do.
+fn not_kept(e: &std::io::Error) -> Error {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    if matches!(e.kind(), StorageFull | QuotaExceeded) {
+        return Error::new(ErrorCode::NodeResourceLimit)
+            .with("resource", "disk")
+            .with("limit", 0);
+    }
+    invalid("directory.bindings")
+}
+
 pub fn invalid(field: &'static str) -> Error {
     Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
 }
@@ -310,11 +321,10 @@ impl Bindings {
         let mut ids = self.ids.clone();
         ids.insert(info.path.clone(), info.project_id.clone());
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|_| invalid("directory.bindings"))?;
+            std::fs::create_dir_all(parent).map_err(|e| not_kept(&e))?;
         }
         let bytes = serde_json::to_vec(&ids).map_err(|_| invalid("directory.bindings"))?;
-        agora_platform::write_private(&self.path, &bytes)
-            .map_err(|_| invalid("directory.bindings"))?;
+        agora_platform::write_private(&self.path, &bytes).map_err(|e| not_kept(&e))?;
         self.ids = ids;
         Ok(())
     }
@@ -1444,6 +1454,16 @@ mod tests {
         std::fs::write(&file, b"invalid").unwrap();
         assert!(Bindings::load(file).confirm(&changed).is_err());
         let _ = std::fs::remove_dir_all(p);
+    }
+
+    /// t-13332: a start on a full disk was refused as a request that was not valid; it names the disk now, and only then.
+    #[test]
+    fn a_confirmation_the_disk_has_no_room_for_names_the_disk() {
+        let e = not_kept(&std::io::ErrorKind::StorageFull.into());
+        assert_eq!(e.code, ErrorCode::NodeResourceLimit);
+        assert_eq!(e.params.get("resource"), Some(&"disk".into()));
+        let e = not_kept(&std::io::ErrorKind::PermissionDenied.into());
+        assert_eq!(e.code, ErrorCode::ProtocolInvalidMessage);
     }
 
     /// ADR-0115: a folder confirmed while this node kept the case of a GitHub remote's path is the same project once it folds it: no
