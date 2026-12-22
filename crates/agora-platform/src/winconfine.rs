@@ -1925,17 +1925,42 @@ fn broad_writer_below(
     let need_owner = !self_grant_enabled();
     let mut stack = vec![(root.to_path_buf(), check_links)];
     while let Some((p, links)) = stack.pop() {
-        // Without the self-grant, a file or folder whose label the user cannot set is refused here, before anything changes.
-        if grants_write_to(&p, &refused) {
-            return Ok(Some((p, SandboxRefusal::BroadWriteGrant)));
+        // A DACL that cannot be read is refused as one that lets everyone write, naming the file itself (F517830 round): "cannot tell"
+        // is never "grants nothing". A child that vanished since its folder was listed (builds and editors delete files all the time)
+        // is skipped; the root itself gone stays an error.
+        match grants_write_checked(&p, &refused) {
+            Ok(false) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound && p != root => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(e),
+            Ok(true) | Err(_) => return Ok(Some((p, SandboxRefusal::BroadWriteGrant))),
         }
+        // Without the self-grant, a file or folder whose label the user cannot set is refused here, before anything changes. A child
+        // that vanished since is skipped, as above.
         if need_owner && !may_write_owner(&p) {
+            if p != root
+                && matches!(std::fs::symlink_metadata(&p), Err(e) if e.kind() == io::ErrorKind::NotFound)
+            {
+                continue;
+            }
             return Ok(Some((p, SandboxRefusal::LabelFailed)));
         }
         // A reparse point (junction, link) is not followed: its target is not part of the allowed folder.
-        let meta = std::fs::symlink_metadata(&p)?;
+        let meta = match std::fs::symlink_metadata(&p) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && p != root => continue,
+            m => m?,
+        };
         if meta.is_dir() && !meta.file_type().is_symlink() {
-            for e in std::fs::read_dir(&p)?.flatten() {
+            let entries = match std::fs::read_dir(&p) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound && p != root => continue,
+                d => d?,
+            };
+            for e in entries {
+                // An entry that could not be listed is not left out: anything but "not found" refuses, naming its folder.
+                let e = match e {
+                    Ok(e) => e,
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                    Err(_) => return Ok(Some((p, SandboxRefusal::BroadWriteGrant))),
+                };
                 // Only a real folder of such a name is exempt: a file named `node_modules` (or a link, a junction) is checked as any
                 // other (#591 review).
                 let exempt_folder = e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink())
@@ -2027,12 +2052,9 @@ fn has_explicit_ace_for(path: &Path, sid: PSID) -> bool {
     found
 }
 
-fn grants_write_to(path: &Path, sids: &[Sid]) -> bool {
-    grants_write_checked(path, sids).unwrap_or(false)
-}
-
-/// [`grants_write_to`], with a DACL that cannot be read as the error it is (F517830 round): for a caller that must not take "cannot
-/// tell" for "grants nothing".
+/// Whether `path`'s own DACL lets any of `sids` write (an allow entry with a write right that applies to the object itself; a NULL
+/// DACL lets everyone). A DACL that cannot be read is the error it is (F517830 round): no caller takes "cannot tell" for "grants
+/// nothing".
 fn grants_write_checked(path: &Path, sids: &[Sid]) -> io::Result<bool> {
     let name = wide(path.as_os_str());
     let (mut dacl, mut descriptor) = (null_mut::<ACL>(), null_mut());
@@ -6571,6 +6593,70 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(kept, (true, true, false));
+    }
+
+    /// F517830 round (agent-305's read): a file below a writable folder whose DACL cannot be read is refused as a broad write grant,
+    /// naming the file. Here `OWNER RIGHTS` is denied `READ_CONTROL` on one scratch file (an `OWNER RIGHTS` entry takes the owner's
+    /// implicit rights away), so even its owner cannot read its DACL.
+    #[test]
+    fn a_file_whose_permissions_cannot_be_read_is_refused_by_name() {
+        let root = scratch("dacl-unreadable");
+        let work = root.join("work");
+        std::fs::create_dir_all(work.join("sub")).unwrap();
+        let hidden = work.join("sub").join("closed.txt");
+        std::fs::write(&hidden, "x").unwrap();
+        assert_eq!(
+            broad_writer_below(&work, false).unwrap(),
+            None,
+            "readable: nothing to refuse"
+        );
+        icacls(&[&hidden.to_string_lossy(), "/deny", "*S-1-3-4:(RC)"]);
+        let hit = broad_writer_below(&work, false).unwrap();
+        icacls(&[&hidden.to_string_lossy(), "/remove:d", "*S-1-3-4"]);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(hit, Some((hidden, SandboxRefusal::BroadWriteGrant)));
+    }
+
+    /// agent-305's read of (f): the walk never follows a link or junction, so neither is asked about its target. A dangling junction and
+    /// one to a folder whose DACL nobody can read, both inside the writable folder, refuse nothing.
+    #[test]
+    fn a_junction_is_asked_about_itself_not_its_target() {
+        let root = scratch("junction-target");
+        let work = root.join("work");
+        let closed = root.join("closed");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&closed).unwrap();
+        let mklink = |link: &Path, target: &Path| {
+            let ok = std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "mklink /J {link:?}");
+        };
+        mklink(&work.join("dangling"), &root.join("not-there"));
+        mklink(&work.join("to-closed"), &closed);
+        icacls(&[&closed.to_string_lossy(), "/deny", "*S-1-3-4:(RC)"]);
+        let target_unreadable = grants_write_checked(&closed, &[]).is_err();
+        let hit = broad_writer_below(&work, false).unwrap();
+        icacls(&[&closed.to_string_lossy(), "/remove:d", "*S-1-3-4"]);
+        let _ = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "rmdir"])
+            .arg(work.join("dangling"))
+            .status();
+        let _ = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "rmdir"])
+            .arg(work.join("to-closed"))
+            .status();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            target_unreadable,
+            "the junction's target cannot be read: the test means something"
+        );
+        assert_eq!(hit, None);
     }
 
     #[test]
