@@ -22,6 +22,17 @@ when Agora restarts or updates. This is on by default. This page says what it co
 
 A kept agent keeps the confinement it started with. A narrower policy reaches it at its next start.
 
+## What confinement does not hold on Linux
+
+On Linux, confinement guards against mistakes: an agent's own commands cannot write outside the folders it was given. It does not hold a
+program that wants out. Linux before 7.1 cannot refuse a connection to a socket that is a file, and Agora does not use the newer kernels'
+right for it yet. So such a program can ask a service that runs as you, such as systemd or docker, to start something outside the
+confinement. This is so with `sandbox = worktree` and with `sandbox = worktree-offline`. Checked on 2026-12-22 (Ubuntu, Linux 7.0): in
+both, a confined agent had the user's systemd run a program that does nothing.
+
+For work you do not trust, use a machine or an account of its own. `agora doctor` says what each machine can refuse
+(**sockets-abstract**, **sockets-none**).
+
 ## Go back
 
 1. Add this line to the machine's policy file (`policy` in the machine's data folder):
