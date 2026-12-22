@@ -253,6 +253,10 @@ struct State {
     used: BTreeMap<String, ShareItemSigned>,
     /// The newest `issued_ms` seen for each name (kept on disk; never goes back).
     newest: BTreeMap<String, u64>,
+    /// The file of `newest` was read (or there is none): until then no word is judged, as an older one could not be told.
+    newest_read: bool,
+    /// Said once in the node's log, not at every item.
+    newest_said: bool,
     /// Latest refused revision per content digest. A new scope can reuse the digest.
     refused: BTreeMap<(String, String), u64>,
     /// Latest revision being fetched for a name and digest.
@@ -908,17 +912,12 @@ impl SharedItems {
     /// [`Self::open`] with the trust check given (tests).
     pub fn open_with(data: &Path, node_id: &str, vouch: Vouch, policy: SharePolicy) -> Self {
         let dir = data.join(DIR);
-        let newest: BTreeMap<String, u64> = std::fs::read_to_string(dir.join(NEWEST_FILE))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
         let me = Self {
             dir,
             node_id: node_id.to_string(),
             vouch,
             state: Mutex::new(State {
                 policy,
-                newest,
                 ..State::default()
             }),
             link: Mutex::new(None),
@@ -1534,7 +1533,8 @@ impl SharedItems {
             None => {
                 let written = {
                     let _guard = self.codex_lock.lock().unwrap_or_else(|e| e.into_inner());
-                    self.codex_written()
+                    // One this node cannot tell from the list now gets no plugin, not one at a guessed place.
+                    self.codex_written().ok()?
                 };
                 match written
                     .into_iter()
@@ -1553,11 +1553,12 @@ impl SharedItems {
     }
 
     /// The Codex plugin folders this node wrote and has not removed ([`CODEX_PLUGINS_FILE`]).
-    fn codex_written(&self) -> Vec<PathBuf> {
-        std::fs::read_to_string(self.dir.join(CODEX_PLUGINS_FILE))
-            .ok()
+    /// An error while the list cannot be read: written over then, the folders on it would never be removed.
+    fn codex_written(&self) -> std::io::Result<Vec<PathBuf>> {
+        let text = crate::if_there::text(&self.dir.join(CODEX_PLUGINS_FILE))?;
+        Ok(text
             .and_then(|t| serde_json::from_str::<Vec<PathBuf>>(&t).ok())
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     fn set_codex_written(&self, paths: &[PathBuf]) -> std::io::Result<()> {
@@ -1576,7 +1577,7 @@ impl SharedItems {
     ) -> std::io::Result<()> {
         if layout == agora_adapters::manifest::SkillsLayout::CodexPluginCache {
             let _guard = self.codex_lock.lock().unwrap_or_else(|e| e.into_inner());
-            let mut written = self.codex_written();
+            let mut written = self.codex_written()?;
             if !written.iter().any(|p| p == dir) {
                 written.push(dir.to_path_buf());
                 self.set_codex_written(&written)?;
@@ -1594,7 +1595,12 @@ impl SharedItems {
             .remove(agent);
         let name = codex_plugin(agent);
         let _guard = self.codex_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut written = self.codex_written();
+        let Ok(mut written) = self.codex_written() else {
+            crate::log_line!(
+                "shared skills: the list of Codex plugin folders cannot be read; none removed"
+            );
+            return;
+        };
         let before = written.len();
         written.retain(|p| {
             if p.file_name() != Some(std::ffi::OsStr::new(&name)) {
@@ -1612,7 +1618,12 @@ impl SharedItems {
     /// holds (`keep`, its agents' ids) is removed. A folder another node wrote is never on this node's list, so it stays.
     pub fn sweep_codex_plugins(&self, keep: &BTreeSet<String>) {
         let _guard = self.codex_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut written = self.codex_written();
+        let Ok(mut written) = self.codex_written() else {
+            crate::log_line!(
+                "shared skills: the list of Codex plugin folders cannot be read; none removed"
+            );
+            return;
+        };
         let before = written.len();
         written.retain(|p| {
             let agent = p
@@ -2166,10 +2177,11 @@ impl SharedItems {
                 gone.len()
             );
             let path = self.agent_file(agent);
-            if let Some(mut file) = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            {
+            let read = self.servers_file_or_gone(agent, &path);
+            if read.is_err() {
+                keep.retain(|i| skill_names.contains(&i.name));
+            }
+            if let Ok(Some(mut file)) = read {
                 let changed = file
                     .get_mut("mcpServers")
                     .and_then(Value::as_object_mut)
@@ -2210,6 +2222,33 @@ impl SharedItems {
             .insert(agent.to_string(), keep);
     }
 
+    /// What `agent`'s servers' file at `path` holds, for taking out what is no longer shared. One that cannot be read (or is not one)
+    /// could still name a removed server, and the agent may read it a moment later: one with no server takes its place (the restart's
+    /// arguments name the file, and a program may refuse to start without it), or it is removed when that fails.
+    fn servers_file_or_gone(&self, agent: &str, path: &Path) -> Result<Option<Value>, ()> {
+        let text = crate::if_there::text(path);
+        if let Ok(None) = text {
+            return Ok(None);
+        }
+        let file = text
+            .ok()
+            .flatten()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        if file.is_none() {
+            let none = agora_adapters::inject::shared_json(&[]);
+            let did = if agora_platform::write_private(path, none.as_bytes()).is_ok() {
+                "it restarts without shared servers"
+            } else if std::fs::remove_file(path).is_ok() {
+                "removed"
+            } else {
+                "and it can be neither replaced nor removed"
+            };
+            crate::log_line!("shared items: {agent}'s servers' file cannot be read; {did}");
+            return Err(());
+        }
+        Ok(file)
+    }
+
     /// The skills folder of `agent` written again with exactly `skills`, as `layout` lays it out: with none it stays, empty (a terminal
     /// kind's restart arguments still name it). Says whether any skill is there now; a folder that cannot be written is removed.
     fn rewrite_skills(
@@ -2248,9 +2287,7 @@ impl SharedItems {
             Some(layout) => self.skills_dir_for(agent, layout),
             None => Some(self.skills_dir(agent)),
         };
-        let file = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let file = self.servers_file_or_gone(agent, &path).ok().flatten();
         let has_folder = dir
             .as_ref()
             .is_some_and(|d| std::fs::symlink_metadata(d).is_ok());
@@ -2664,10 +2701,41 @@ impl SharedItems {
         }
     }
 
+    /// Reads the newest words seen, once. `false` while the file cannot be read.
+    fn newest_known(&self, st: &mut State) -> bool {
+        if !st.newest_read {
+            match crate::if_there::text(&self.dir.join(NEWEST_FILE)) {
+                Ok(text) => {
+                    st.newest = text
+                        .and_then(|t| serde_json::from_str(&t).ok())
+                        .unwrap_or_default();
+                    st.newest_read = true;
+                    if st.newest_said {
+                        crate::log_line!(
+                            "shared items: the newest versions seen can be read again"
+                        );
+                    }
+                }
+                Err(e) if !st.newest_said => {
+                    st.newest_said = true;
+                    crate::log_line!(
+                        "shared items: the newest versions seen cannot be read ({e}); no item is taken"
+                    );
+                }
+                Err(_) => {}
+            }
+        }
+        st.newest_read
+    }
+
     /// Judges a word with this node's trust and policy; uses it, ends what it removes, or says why not (once per version).
     fn take(&self, w: ShareItemSigned) {
         let now_ms = crate::daemon::now_ms();
         let mut st = self.st();
+        // Nothing is said or remembered of it: the hub's next list brings it again.
+        if !self.newest_known(&mut st) {
+            return;
+        }
         let newest = st.newest.get(&w.name).copied();
         let verdict = judge(&w, newest, &st.policy, |signer, message, signature| {
             (self.vouch)(signer, message, signature, now_ms)
@@ -3108,6 +3176,65 @@ mod tests {
             ..SharePolicy::default()
         });
         assert!(s.for_launch("p", "claude-code").is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Takes every right off `path`, or gives the owner's back.
+    #[cfg(unix)]
+    fn seal(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// F517891: while the newest words seen cannot be read, a word is not judged as if none had been, and the file is not lost.
+    #[cfg(unix)]
+    #[test]
+    fn a_removed_item_does_not_come_back_when_the_newest_words_cannot_be_read() {
+        let d = temp("newest-unreadable");
+        let s = open(&d, SharePolicy::default());
+        let db = || word("db", Some(item("db", "npx", "")), 20, ShareScope::default());
+        s.take(db());
+        s.take(word("db", None, 21, ShareScope::default()));
+        assert!(s.for_launch("p", "claude-code").is_empty());
+        let newest = d.join(DIR).join(NEWEST_FILE);
+        drop(s);
+        seal(&newest, 0o000);
+        let s = open(&d, SharePolicy::default());
+        s.take(db());
+        let given = s.for_launch("p", "claude-code").len();
+        drop(s);
+        seal(&newest, 0o600);
+        assert_eq!(given, 0, "the word before the removal came back");
+        let s = open(&d, SharePolicy::default());
+        s.take(db());
+        assert!(
+            s.for_launch("p", "claude-code").is_empty(),
+            "the newest words were lost"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// F517892: a restart whose servers' file cannot be read does not keep a server removed since.
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_does_not_keep_a_removed_server_in_a_file_that_cannot_be_read() {
+        let d = temp("servers-unreadable");
+        let s = open(&d, SharePolicy::default());
+        for name in ["db", "docs"] {
+            let it = item(name, "npx", "");
+            s.take(word(name, Some(it), 1, ShareScope::default()));
+        }
+        let servers = s.servers_for("agent-1", "p", "claude-code", Path::new("/run/m/a.sock"));
+        let file = s.agent_file("agent-1");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, agora_adapters::inject::shared_json(&servers)).unwrap();
+        s.take(word("db", None, 2, ShareScope::default()));
+        seal(&file, 0o000);
+        s.prune_for_restart("agent-1", "p", "claude-code", PLUGIN);
+        seal(&file, 0o600);
+        // A valid file with no server: the restart's arguments name it.
+        let left: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(left, json!({ "mcpServers": {} }));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3576,7 +3703,7 @@ mod tests {
         assert!(!cache_of(&node_home)
             .join("shared-with-agents-agent-1")
             .exists());
-        assert_eq!(s.codex_written(), vec![in_account.clone()]);
+        assert_eq!(s.codex_written().unwrap(), vec![in_account.clone()]);
         // The node restarts: the run's launch is not said again, and its plugin is found where it was written.
         let again = open(&d.join("data"), SharePolicy::default());
         again.set_codex_home(Some(node_home.clone()));
@@ -3587,7 +3714,7 @@ mod tests {
         // It ends: its plugin in the account's folder goes, and the list with it.
         again.remove_skills("agent-1");
         assert!(!in_account.exists());
-        assert!(again.codex_written().is_empty());
+        assert!(again.codex_written().unwrap().is_empty());
     }
 
     /// ADR-0122 Amendment B decisions 1, 3 and 6: a Codex agent's skills go into its own plugin in the Codex home's cache, named by the
@@ -3655,7 +3782,7 @@ mod tests {
             Body::ShareItemRefused(r) if r.reason == "skills_not_loaded"
         )));
         assert!(!plugin.exists());
-        assert!(s.codex_written().is_empty());
+        assert!(s.codex_written().unwrap().is_empty());
         // Each launch says anew why: the earlier reason is gone.
         assert_eq!(started(&s), [("review".into(), "skills_not_loaded".into())]);
         let given = s.skills_for("agent-1", "p", "codex", codex, true);
@@ -3673,7 +3800,7 @@ mod tests {
             !s.skills_dir("agent-1").exists(),
             "nothing in the node's own folder"
         );
-        assert_eq!(s.codex_written(), vec![plugin.clone()]);
+        assert_eq!(s.codex_written().unwrap(), vec![plugin.clone()]);
         // The flag names the agent's plugin, never a path.
         let spec = agora_adapters::manifest::SkillsSpec {
             layout: codex,
@@ -3694,7 +3821,7 @@ mod tests {
         s.agent_ended("agent-1");
         assert!(!plugin.exists(), "gone when the agent ends");
         assert!(cache.exists(), "the marketplace folder stays");
-        assert!(s.codex_written().is_empty());
+        assert!(s.codex_written().unwrap().is_empty());
 
         // The start's sweep: agent-2 is gone, agent-3 is still this node's, agent-4's folder is another node's.
         for a in ["agent-2", "agent-3"] {
@@ -3711,7 +3838,7 @@ mod tests {
             "another node's folder is never on this node's list"
         );
         assert_eq!(
-            s.codex_written(),
+            s.codex_written().unwrap(),
             vec![cache.join("shared-with-agents-agent-3")]
         );
         // The list survives the node: a new start reads it.
@@ -3760,14 +3887,18 @@ mod tests {
         s.agent_ended("agent-1");
         let stuck = plugin.exists();
         if stuck {
-            assert_eq!(s.codex_written(), vec![plugin.clone()], "kept to try again");
+            assert_eq!(
+                s.codex_written().unwrap(),
+                vec![plugin.clone()],
+                "kept to try again"
+            );
             s.sweep_codex_plugins(&BTreeSet::new());
-            assert_eq!(s.codex_written(), vec![plugin.clone()]);
+            assert_eq!(s.codex_written().unwrap(), vec![plugin.clone()]);
             lock(0o700);
         }
         s.sweep_codex_plugins(&BTreeSet::new());
         assert!(!plugin.exists());
-        assert!(s.codex_written().is_empty());
+        assert!(s.codex_written().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3827,7 +3958,7 @@ mod tests {
         s.given.lock().unwrap().insert("agent-1".into(), Vec::new());
         s.prune_for_restart("agent-1", "p", "codex", Some(codex));
         assert!(!plugin.exists());
-        assert!(s.codex_written().is_empty());
+        assert!(s.codex_written().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
