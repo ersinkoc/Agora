@@ -1018,6 +1018,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `project_notice.rs` (`KEEP_MS`), `github/webhook/journal.rs` (`RETENTION_MS`) and `github/actions/delivery.rs` (`DELIVERED_KEPT_MS`) drop
   what is older than 30 days by the wall clock alone, so a clock that reads weeks ahead for a moment empties them. A way: `AgedSweep` of
   `steady_clock.rs`, as for the chat history.
+- **The terminal client reads nothing from its hub while a question is on its screen** (F518220 round, 2026-12-22; read). Starting an
+  agent, an approval's answer and the folder picker wait for keys only (`Asker`, `keys.rs`), so the client answers no ping and the hub
+  gives it 10 minutes without a sign of life instead of a window's 90 s (`TERMINAL_CLIENT_SILENCE`). A way: read the session between
+  keys, as `agora pair` does. The clients already installed then still need the longer time.
+- **The terminal client connects again after each change on a machine** (F518220 round, 2026-12-22; measured about once a minute on a quiet
+  hub, 0.3.92 too). Its machines list takes changes only from a fresh snapshot, so `tuicmd/mod.rs` opens a new session half a second after
+  any event: the screen is redrawn and each time costs a whole snapshot. A way: apply the events to the list, as the window does.
 - **A hub that slept may serve for up to a second after it wakes** (F517950 round, 2026-12-22, read, not run; only with automatic takeover,
   which no release build has). ADR-0086 Amendment E has the hub count its members again before it serves anything after a sleep, but
   `LeaseGate::lapsed` judges the age of the last look by the monotonic clock, which stands still in sleep on macOS and Linux. So the last
