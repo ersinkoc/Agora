@@ -782,6 +782,7 @@
   .terminal-float { @apply pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-col items-end gap-2; }
   .terminal-float > * { @apply pointer-events-auto; }
   .terminal-float > .terminal-link { @apply pointer-events-none; }
+  .terminal-float > .terminal-typing { @apply static w-full; }
   .terminal-offer { @apply grid w-full gap-2 rounded-m border border-line bg-surface-1 p-3 text-sm text-ink; box-shadow: var(--shadow); }
   .terminal-offer__preview { @apply m-0 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-xs border border-line bg-surface-0 p-2 font-mono text-xs text-ink; }
   /* #1263: several lines get a taller preview, still wrapped (pre-wrap, break-all) so nothing of a line is out of sight sideways; it

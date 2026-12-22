@@ -40,6 +40,8 @@ export interface TerminalRenderer {
   /** How many lines the terminal's own history holds (ADR-0100 Amendment B: its scrollback's lines, a wrapped one counted once), for deciding
    *  whether a replay would replace any of them. */
   historyLines(): number;
+  /** Whether the cursor is in the upper half of the screen shown: what covers the top would cover where the person types. */
+  cursorHigh?(): boolean;
   /** Shows the terminal at the size the node reports (which may be smaller than the element: it is shared, see sizing.ts). */
   resize(cols: number, rows: number): void;
   /** Size that fits the mounted element, to report to the node. Measures only: the terminal keeps its size. */
@@ -648,6 +650,10 @@ export class XtermRenderer implements TerminalRenderer {
     let lines = 0;
     for (let y = 0; y < end; y++) if (!buffer.getLine(y)?.isWrapped) lines++;
     return lines;
+  }
+
+  cursorHigh(): boolean {
+    return this.term.buffer.active.cursorY < this.term.rows / 2;
   }
 
   measure(): { cols: number; rows: number } | undefined {

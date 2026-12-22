@@ -1000,6 +1000,10 @@ typing-never-again = Her seferinde yeniden sorulması için orada şunu çalış
 typing-never-status = Şu an nasıl ayarlı olduğunu görmek için:
 typing-never-team = { $machine } üzerindeki bir cihaz bazı projelerle sınırlıysa makine bunu reddeder ve sormaya devam eder.
 typing-never-close = Kapat
+# F518222: makineden yanıt alamayan yazılar. Satır, ne yazıldığını hiç göstermez.
+typing-lost-away = Bağlantı yok. Yazdıklarınız gönderilmiyor.
+typing-lost-maybe = Son yazdıklarınız bu makineye ulaşmamış olabilir. Yeniden yazmadan önce ekrana bakın.
+typing-lost-close = Kapat
 # ADR-0041 Amendment C (t-3922): bir makinenin ajanlarına yazmayı nasıl kapıladığını bildirmesi. $state aşağıdaki machine-typing-* satırlarından biridir.
 machine-typing-reported = Bu makinenin bildirdiği: { $state }
 machine-typing-last-known = Bilinen son durum ({ $when }): { $state }

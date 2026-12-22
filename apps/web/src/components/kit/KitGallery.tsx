@@ -8,6 +8,8 @@ import { AgentAvatar, AppliesTo, BrandMark, BulkBar, Button, Callout, Card, Copy
 import { MainHead } from '../../shell/mainHead';
 import { AgentUseBreakdown, AgentUseFigure } from '../AgentUse';
 import type { AgentResourcesV } from '../../net/agentResources';
+import type { TypingLostGate } from '../../terminal/source';
+import { TypingLost } from '../../terminal/TypingLost';
 
 // The widget kit in every state, for the gallery (one per theme panel). Demo data only; nothing here is sent anywhere.
 const VARIANTS: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger', 'danger-ghost'];
@@ -62,6 +64,8 @@ const POPOVER_USE: AgentResourcesV = {
   children: [{ name: 'cargo test -p agora-node --all-features --no-fail-fast', ageS: 312, cpuPermille: 86 }, { name: 'rust-analyzer', ageS: 1840, cpuPermille: 21 }, { name: 'node', ageS: 95, cpuPermille: 4 }],
   history: [20, 40, 80, 120, 90, 60, 110, 124],
 };
+const lostSample: TypingLostGate = { state: () => 'maybe', subscribe: () => () => {}, dismiss: () => {} };
+
 function Popovers() {
   const name = 'claude-code · amber on a machine with a long name';
   // The control first and the panel under it, both at the start: where the real one opens. Drawn in place, the panel is held to its
@@ -185,6 +189,8 @@ export function KitGallery() {
         <Callout tone="info" icon="machine" title={t('kit-sample-offline')}>{t('kit-sample-offline-line')}</Callout>
         <Callout tone="danger" icon="warn" title={t('approval-failed')} actions={<Button size="sm" variant="ghost">{t('fleet-filter-clear')}</Button>} />
         <Callout tone="success" icon="check" title={t('kit-sample-joined')} />
+        {/* F518222: the line over a terminal whose keys may not have arrived. A real one needs a cut link, so it is shown here. */}
+        <div className="relative h-40 sm:h-20" data-kit-typing-lost=""><TypingLost gate={lostSample} asking={false} onClosed={() => {}} /></div>
       </Section>
       <Section title={t('kit-empty')}>
         <div className="grid gap-3 sm:grid-cols-2">

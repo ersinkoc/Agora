@@ -1,6 +1,7 @@
 import { type TerminalEvent } from './frames';
 import type { GrantAsk } from '../net/grant';
 import type { TypingState } from './typingHold';
+import type { TypingLostState } from './typingWatch';
 
 /** t-3728: the keys a machine refused for want of the owner's OK, held until they answer (typingHold.ts). `ask` is the OK to sign
  *  for typing into this terminal's agent on `node`. */
@@ -19,6 +20,14 @@ export interface TypingGate {
   retry(): void;
 }
 
+/** F518222: what the person typed that ended without the machine's answer (typingWatch.ts). */
+export interface TypingLostGate {
+  state(): TypingLostState;
+  subscribe(listener: () => void): () => void;
+  /** The person closed the line. */
+  dismiss(): void;
+}
+
 // Where a terminal's bytes come from. The hub connection implements this; until it exists the demo source stands in.
 export interface TerminalSession {
   /** `automatic`: the terminal's own reply to the program (focus, cursor position, device attributes), not the person typing: it
@@ -33,6 +42,8 @@ export interface TerminalSession {
   historyGiven?(): { lines: number; capped: boolean } | undefined;
   /** Present when the machine may ask for the owner's OK before it takes typing (the hub's sessions). */
   typing?: TypingGate;
+  /** Present when what is typed can be lost on its way (the hub's sessions). */
+  lost?: TypingLostGate;
 }
 
 // `historyLines`: how many lines of history the window wants before the first screen (ADR-0100 decision 2), its own history

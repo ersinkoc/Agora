@@ -419,6 +419,22 @@ back to the terminal, and the keys still wait. The window only says this: it nev
 (the machine does not report it; ADR-0041 Amendment C, Proposed). A member's or viewer's bar does not offer it.
 Tested in `scripts/e2e-terminal-typing-grant.mjs` (Chromium, a program asking DA and CPR with focus reports on: no question until a
 key; three keys typed at once wait in the bar, and after Allow all three and the next reply reach it, in order).
+
+### Keys that may not have arrived
+
+Every key the window sends to a machine is answered. One that ends without the machine's answer (the window's link ended, the machine was
+away, or no answer came in time) may or may not have been typed there. It is never sent again, as a late Enter can do harm; the terminal
+says so (F518222, `terminal/typingWatch.ts`, `terminal/TypingLost.tsx`):
+
+- With no link, once a key is typed: "Not connected. What you type is not sent."
+- With a link: "What you typed last may not have reached this machine. Look at the screen before you type it again." It stays for 6 s at
+  least, until a later key is answered or it is closed.
+
+A link that is back with every key answered says nothing. A refusal is an answer and keeps its own way of being told; keys that wait for
+the owner's OK wait on, and while that bar shows this line does not. The pointer's reports and the terminal's own replies do not count.
+The line never shows what was typed (it may be a password). It lies over the terminal, which keeps its size: on top as the bar above, or
+over the bottom when the cursor is in the upper half, so it does not cover what the person is asked to look at.
+
 ## Copy and paste on the window's device (t-5567)
 
 Window Copy actions use the system clipboard of the device running the window. If the browser's Clipboard API is absent or

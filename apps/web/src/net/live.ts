@@ -14,6 +14,7 @@ import { noteHubTime } from './hubClock';
 import { BEHIND_AFTER_MS, LAG_PROBE_GAP_MS, LAG_RESET, LAG_SLEPT_MS, lagAnswered, lagSent, lagWaited, type Lag } from './behind';
 import { grantFor } from './grant';
 import { TypingHold } from '../terminal/typingHold';
+import { isMouseReport, nobodyKnows, TypingLostWatch } from '../terminal/typingWatch';
 import { applyEvent, emptyView, fromSnapshot, num, type View } from './view';
 import { applyActivity } from './activity';
 import { addLine, keepRecentRuns, type SelfUpdateLine } from './agentSelfUpdate';
@@ -191,12 +192,17 @@ export function connectLive(o: LiveOptions): Live {
   // and the role may have changed since the last connection. Typing meanwhile waits here (a few frames at most).
   let roleKnown = false;
   let held: (() => void)[] = [];
+  // F518222: each open terminal's watch over what was typed and never answered; told when the link comes and goes.
+  const typed = new Map<number, TypingLostWatch>();
+  // The watches of the keys in `held`: a link that ends before it says the role takes them with it.
+  let heldTyped: TypingLostWatch[] = [];
   const HELD_MAX = 256;
   const settle = (named: PersonRole) => {
     roleKnown = true;
     if (named !== role) { role = named; o.onRole?.(role); }
     const waiting = held;
     held = [];
+    heldTyped = [];
     if (!mayChange(role)) return;
     for (const t of terminals.values()) if (t.size) sendSize(t.node, t.terminalId, t.size);
     for (const send of waiting) send();
@@ -345,6 +351,9 @@ export function connectLive(o: LiveOptions): Live {
     // Only a connection that opened and was dropped without a word counts: an unreachable hub is not a refusal.
     const dropped = mayBeRefusal && isOpen && !heard;
     isOpen = false;
+    for (const w of typed.values()) w.link(false);
+    for (const w of heldTyped) w.unanswered();
+    heldTyped = [];
     refusals = heard ? 0 : dropped ? refusals + 1 : refusals;
     for (const p of pending.values()) p.reject(new CommandError('node.offline'));
     // History whose snapshot never came belongs to a subscription that is over.
@@ -445,8 +454,10 @@ export function connectLive(o: LiveOptions): Live {
       if (opening) clearTimeout(opening);
       opening = undefined;
       isOpen = true;
+      for (const w of typed.values()) w.link(true);
       roleKnown = false;
       held = [];
+      heldTyped = [];
       heard = false;
       o.onPair?.({ type: 'reset' });
       o.onCapabilities?.([]);
@@ -658,11 +669,19 @@ export function connectLive(o: LiveOptions): Live {
         if (isOpen) subscribeTerminal(stream);
         // t-3728: what the person types goes through the hold, so a key the machine refuses for want of the owner's OK waits for their
         // answer in the terminal's own bar (terminal/TypingBar.tsx) instead of being lost; the window-wide question is not raised.
+        // F518222: a key that ends without the machine's answer is not sent again, and the terminal says so (terminal/TypingLost.tsx).
+        const lost = new TypingLostWatch(isOpen);
+        typed.set(stream, lost);
         const hold = new TypingHold((bytes, answered) => {
           if (!terminals.has(stream) || !mayChange(role)) { answered(false); return; }
+          const seq = isMouseReport(bytes) ? undefined : lost.sent();
           request(STREAM_COMMANDS, node, { terminalInput: { terminalId, data: bytes } }, true).then(
-            () => answered(false),
-            (e: unknown) => answered(terminals.has(stream) && (e as { code?: string })?.code === 'approval.grant_required'),
+            () => { answered(false); if (seq !== undefined) lost.answered(seq); },
+            (e: unknown) => {
+              const code = (e as { code?: string })?.code;
+              answered(terminals.has(stream) && code === 'approval.grant_required');
+              if (seq !== undefined && nobodyKnows(code)) lost.unanswered();
+            },
           );
         });
         const ask = grantFor({ terminalInput: { terminalId } });
@@ -686,7 +705,13 @@ export function connectLive(o: LiveOptions): Live {
               ? () => { if (terminals.has(stream)) request(STREAM_COMMANDS, node, { terminalInput: { terminalId, data: bytes } }, true).catch(() => {}); }
               : () => { if (terminals.has(stream)) hold.type(bytes); };
             // ADR-0106: a viewer's keys are not sent (the hub would refuse each and write it down); before the role is known they wait.
-            if (!roleKnown) { if (held.length < HELD_MAX) held.push(send); return; }
+            // With no link nothing is held: the next one starts anew, so the key goes the way of any other and is told as lost (F518222).
+            if (!roleKnown && isOpen) {
+              const kept = held.length < HELD_MAX;
+              if (kept) held.push(send);
+              if (!opts?.automatic && !isMouseReport(bytes)) { if (kept) heldTyped.push(lost); else lost.unanswered(); }
+              return;
+            }
             if (mayChange(role)) send();
           },
           pasteShared(bytes) {
@@ -700,9 +725,12 @@ export function connectLive(o: LiveOptions): Live {
             t.size = { cols, rows };
             if (isOpen) sendSize(node, terminalId, { cols, rows });
           },
+          lost: { state: () => lost.state(), subscribe: (l: () => void) => lost.subscribe(l), dismiss: () => lost.dismiss() },
           historyGiven: () => terminals.get(stream)?.historyReceived,
           close() {
             if (!forget(terminals, stream)) return;
+            lost.close();
+            typed.delete(stream);
             if (isOpen && sock) sock.send(encodeFrame({ streamId: stream, kind: STREAM_CLOSE, payload: new Uint8Array() }));
           },
         };
@@ -747,6 +775,7 @@ export function connectLive(o: LiveOptions): Live {
       if (lapseTimer) clearTimeout(lapseTimer);
       if (opening) clearTimeout(opening);
       for (const t of terminals.values()) clearTimeout(t.timer);
+      for (const w of typed.values()) w.close();
       for (const c of chats.values()) clearTimeout(c.timer);
       const s = sock;
       if (s) {

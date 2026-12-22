@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { binaryBytes, inputBytes, replayTail, snapshotAfterSize } from './frames';
 import { historyCapLine, reconnectLine } from './reconnectLine';
 import { TerminalFloat } from './TerminalFloat';
@@ -16,6 +16,7 @@ import { isTerminalReply } from './replies';
 import { pasteLines } from './paste';
 import { PasteConfirm } from './PasteConfirm';
 import { TypingBar } from './TypingBar';
+import { TypingLost, useTypingLost } from './TypingLost';
 import type { TypingPlaces } from './typingChoice';
 import { t } from '../i18n';
 import { TerminalPluginLinkContext, type TerminalPluginLink } from './pluginLinks';
@@ -27,6 +28,8 @@ import { inDesktopApp } from '../net/desktopShell';
 import type { AgentTileModel } from '../model';
 import { PaneImagesContext, onGivenImages } from './paneImages';
 import { droppedFiles, useImagePaste } from './useImagePaste';
+
+const noChange = () => () => {};
 
 interface PendingPaste {
   id: number;
@@ -142,6 +145,12 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
   }, [images === undefined, source, touch]); // eslint-disable-line react-hooks/exhaustive-deps -- only whether it takes images
   // t-3728: the session's hold of keys its machine refused for want of the owner's OK (TypingBar.tsx shows it).
   const [typing, setTyping] = useState<TerminalSession['typing']>(undefined);
+  // F518222: what was typed and never answered (TypingLost.tsx shows it).
+  const [lost, setLost] = useState<TerminalSession['lost']>(undefined);
+  // Chosen each time the line shows or changes, so it does not jump while it is read.
+  const lostState = useTypingLost(lost);
+  const lostLow = useMemo(() => lostState !== 'none' && !!renderer.current?.cursorHigh?.(), [lostState]);
+  const asking = useSyncExternalStore(typing ? typing.subscribe : noChange, () => !!typing?.state().holding);
   useEffect(() => {
     const el = host.current;
     if (!el || dropMachine === undefined) return;
@@ -280,6 +289,7 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
     const live = s;
     session.current = live;
     setTyping(live.typing);
+    setLost(live.lost);
     const unregisterClipboard = registerClipboardTarget(el, (text, refused) => {
       const current = () => renderer.current === r && sourceNow.current === source && touchNow.current === touch && session.current === live;
       const send = live.pasteShared;
@@ -333,6 +343,7 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
       renderer.current = undefined;
       session.current = undefined;
       setTyping(undefined);
+      setLost(undefined);
       ctrlRef.current = false; setCtrl(false);
       setAtBottom(true); offerRef(undefined); setFinding(false); setLink(undefined); setPluginHint(undefined); setPluginNote(undefined);
     };
@@ -352,11 +363,13 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
       renderer.current?.focus();
     }, () => { if (offerVersion.current === version) setOfferCopyFailed(true); });
   };
+  const lostLine = <TypingLost gate={lost} asking={asking} onClosed={() => renderer.current?.focus()} />;
   const view = (
     <div className="terminal-frame">
       <div ref={host} className="terminal-host" role="region" aria-label={label} title={!link ? pluginHint : undefined} dir="ltr" />
       {away !== undefined && !drawn && <p role="status" className="terminal-away" data-terminal-away="">{t('terminal-past-away', { name: `\u2068${away}\u2069` })}</p>}
       <TypingBar gate={typing} agent={agent} places={places} onAnswered={() => renderer.current?.focus()} />
+      {!lostLow && lostLine}
       {finding && <FindBar find={(q, back) => renderer.current?.find(q, back) ?? false} onClose={closeFind} />}
       {pasteQuestion && pasteQuestion.source === source && pasteQuestion.touch === touch && <PasteConfirm key={pasteQuestion.id}
         lines={pasteLines(pasteQuestion.text)} onPaste={() => decidePaste(true, pasteQuestion.id)} onCancel={() => decidePaste(false, pasteQuestion.id)}
@@ -364,7 +377,7 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
           // A dismissed question returns typing to its terminal, unless a newer question or a different terminal owns focus now.
           if (!pendingPaste.current && renderer.current === pasteQuestion.renderer && sourceNow.current === pasteQuestion.source && touchNow.current === pasteQuestion.touch) pasteQuestion.renderer.focus();
         }} />}
-      <TerminalFloat atBottom={atBottom} onJump={() => renderer.current?.scrollToBottom()} link={link ?? pluginHint} offer={offer?.text}
+      <TerminalFloat first={lostLow && lostLine} atBottom={atBottom} onJump={() => renderer.current?.scrollToBottom()} link={link ?? pluginHint} offer={offer?.text}
         onShare={canShare && offer ? () => {
           if (sourceNow.current === offer.source) share?.({ text: offer.text, source: offer.agent ? { agent: offer.agent } : undefined });
         } : undefined}

@@ -1062,6 +1062,10 @@ typing-never-again = To be asked each time again, run there:
 typing-never-status = To see how it is set now:
 typing-never-team = If a device on { $machine } is limited to some projects, the machine refuses this and keeps asking.
 typing-never-close = Close
+# F518222: typing that did not get an answer from the machine. The line never shows what was typed.
+typing-lost-away = Not connected. What you type is not sent.
+typing-lost-maybe = What you typed last may not have reached this machine. Look at the screen before you type it again.
+typing-lost-close = Close
 # ADR-0041 Amendment C (t-3922): how a machine reports it gates typing into its agents. $state is one of the machine-typing-* lines below.
 machine-typing-reported = This machine reports: { $state }
 machine-typing-last-known = Last known, as of { $when }: { $state }

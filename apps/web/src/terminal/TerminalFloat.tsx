@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { offerLines } from './clipboard';
@@ -5,7 +6,7 @@ import { offerLines } from './clipboard';
 // What floats over the bottom of a terminal, in one column so nothing can lie on another: a clipboard offer, "Jump to latest", a note
 // about a file dropped on it that was not pasted (net/desktopDrop.ts), and the address of the link under the pointer (last, nearest the
 // edge). It never reaches into the text above: the column is only as tall as what it holds.
-export function TerminalFloat({ atBottom, onJump, offer, onCopy, onShare, onIgnore, link, note, offerCopyFailed, load, onLoad }: {
+export function TerminalFloat({ atBottom, onJump, offer, onCopy, onShare, onIgnore, link, note, offerCopyFailed, load, onLoad, first }: {
   atBottom: boolean;
   onJump: () => void;
   offer?: string;
@@ -18,9 +19,12 @@ export function TerminalFloat({ atBottom, onJump, offer, onCopy, onShare, onIgno
   /** ADR-0100 Amendment B: a reconnect's replay would replace this pane's oldest lines; the person may load it anyway. */
   load?: { given: number; own: number; text: string };
   onLoad?: () => void;
+  /** Drawn first in the column (the line about keys that may not have arrived, TypingLost.tsx). */
+  first?: ReactNode;
 }) {
   return (
     <div className="terminal-float">
+      {first}
       {!atBottom && (
         <button type="button" className="terminal-jump" onClick={onJump}>
           <Icon name="chevron" className="size-4 rotate-90" />{t('terminal-jump-bottom')}

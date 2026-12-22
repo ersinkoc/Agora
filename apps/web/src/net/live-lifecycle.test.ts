@@ -360,4 +360,111 @@ describe('live stream ownership', () => {
     expect(closes()).toBe(1);
     t.live.close();
   });
+
+  // F518222: a key whose answer never came is never sent again, and the terminal can say so.
+  const typing = (role = true) => {
+    const t = setup();
+    const s = t.sockets[0]!;
+    s.onopen!();
+    if (role) s.onmessage!(snapshot(1));
+    const session = t.live.terminal('n', 'x').connect(() => {});
+    const inputs = (on = t.sockets.at(-1)!) => on.sent.map(b => decodeFrame(b)!).filter(f => f.streamId === STREAM_COMMANDS && f.kind === 0)
+      .map(f => agora.v1.CommandRequest.decode(f.payload)).filter(r => r.terminalInput);
+    const answer = async (on: DeferredSocket, requestId: string, body: Record<string, unknown>) => {
+      on.onmessage!({ data: encodeFrame({ streamId: STREAM_COMMANDS, kind: 1, payload: agora.v1.CommandResponse.encode({ requestId, ...body }).finish() }) });
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    const type = (text: string, automatic = false) => session.sendInput(new TextEncoder().encode(text), automatic ? { automatic } : undefined);
+    const back = async () => {
+      if (t.sockets.at(-1)!.onopen === null || t.sockets.at(-1) === s) { t.live.retry(); }
+      const n = t.sockets.at(-1)!;
+      n.onopen!(); n.onmessage!(snapshot(2));
+      await vi.advanceTimersByTimeAsync(0);
+      return n;
+    };
+    return { ...t, s, session, inputs, answer, type, back, lost: () => session.lost!.state() };
+  };
+
+  it('says that a key may not have arrived when its answer is lost, the machine is away or it answers too late (F518222)', async () => {
+    for (const code of ['node.offline', 'node.timeout']) {
+      const t = typing();
+      t.type('a');
+      await t.answer(t.s, t.inputs()[0]!.requestId!, { err: { code } });
+      expect(t.lost(), code).toBe('maybe');
+      expect(t.inputs()).toHaveLength(1); // never sent again
+      t.live.close();
+    }
+    const t = typing();
+    t.type('hunter2');
+    t.s.onclose!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.lost()).toBe('away');
+    const n = await t.back();
+    expect(t.lost()).toBe('maybe');
+    expect(t.inputs(n)).toHaveLength(0);
+    expect(t.session.typing!.state().held).toBe(0);
+    t.live.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('says that a key typed with no link is not sent, also one typed before the link said the role (F518222)', async () => {
+    const t = typing();
+    t.s.onclose!();
+    t.type('\x1b[I', true);
+    t.type('\x1b[<0;3;4M');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.lost()).toBe('none');
+    t.type('l');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.lost()).toBe('away');
+    t.live.close();
+
+    const early = typing(false);
+    early.type('l');
+    expect(early.inputs()).toHaveLength(0);
+    early.s.onclose!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(early.lost()).toBe('away');
+    early.live.close();
+  });
+
+  it('says that a key is lost when it was typed with no link and no role known yet (F518222)', async () => {
+    const t = typing(false);
+    t.s.onclose!(); // the link ended before it said the role
+    t.type('l');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.lost()).toBe('away');
+    const n = await t.back();
+    expect(t.inputs(n)).toHaveLength(0);
+    expect(t.lost()).toBe('maybe');
+    t.live.close();
+
+    const first = setup(); // the first try is still going
+    const session = first.live.terminal('n', 'x').connect(() => {});
+    session.sendInput(new TextEncoder().encode('\x1b[I'), { automatic: true });
+    session.sendInput(new TextEncoder().encode('\x1b[<0;3;4M'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.lost!.state()).toBe('none');
+    session.sendInput(new TextEncoder().encode('l'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.lost!.state()).toBe('away');
+    first.live.close();
+  });
+
+  it('says nothing over a refusal, an answered key, or a cut with nothing on its way (F518222)', async () => {
+    const t = typing();
+    t.type('a');
+    await t.answer(t.s, t.inputs()[0]!.requestId!, { ok: {} });
+    t.type('b');
+    await t.answer(t.s, t.inputs()[1]!.requestId!, { err: { code: 'terminal.not_found' } });
+    t.type('c');
+    await t.answer(t.s, t.inputs()[2]!.requestId!, { err: { code: 'approval.grant_required' } });
+    expect(t.session.typing!.state().holding).toBe(true);
+    t.s.onclose!();
+    t.type('d'); // waits for the owner's OK with the other: not lost
+    await t.back();
+    expect(t.lost()).toBe('none');
+    expect(t.session.typing!.state().held).toBe(2);
+    t.live.close();
+  });
 });

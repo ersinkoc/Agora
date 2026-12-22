@@ -190,6 +190,7 @@
     {"id": "phone.machine.address.permissions", "steps": [{"hash": "#/machines/{machine}/permissions"}], "expect": "[data-machine-part=\"permissions\"][aria-current=\"page\"]"},
     {"id": "phone.machine.address.settings", "steps": [{"hash": "#/machines/{machine}/settings"}], "expect": "[data-machine-part=\"settings\"][aria-current=\"page\"]"},
     {"id": "gallery.kit-popover", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-popover] [data-agent-use-children]"},
+    {"id": "gallery.typing-lost", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-typing-lost] [data-typing-lost] button"},
     {"id": "gallery.kit-brandmark", "steps": [{"hash": "#/gallery"}], "expect": ".kit-brandmark--xl svg path"}
   ]
 }
