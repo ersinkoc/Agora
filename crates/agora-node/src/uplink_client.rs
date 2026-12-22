@@ -194,6 +194,8 @@ pub const REDIAL_SLOW_MAX: Duration = Duration::from_secs(30);
 /// A connection the hub accepted that lasted this long was healthy, and the next loss starts the schedule over. One that ended
 /// sooner (a hub that accepts and drops at once) keeps it going, so such a hub is not dialled every [`REDIAL_MIN`].
 const REDIAL_STEADY: Duration = Duration::from_secs(2);
+/// How soon the note of a link that is up is written again when the disk did not take it.
+const NOTE_AGAIN: Duration = Duration::from_secs(5);
 /// How often a wait between dials looks whether the node stops or the machine slept.
 const REDIAL_STEP: Duration = Duration::from_millis(100);
 
@@ -4703,6 +4705,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                     let mut last = String::new();
                     let note = |s: crate::link_state::LinkState| {
                         if let Some(d) = &link.state_dir {
+                            // One that is not kept is written again with the next dial.
                             s.write(d);
                         }
                     };
@@ -4808,24 +4811,26 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                     tokio::time::sleep(Duration::from_millis(50)).await;
                                 }
                                 sink.set_hub_link(crate::daemon::HubLinkState::Up);
-                                if let Some(dir) = &dialled.state_dir {
-                                    let url = connected_url.lock().ok().and_then(|url| url.clone());
-                                    if let Some(url) = url {
-                                        crate::link_state::LinkState::write_connected(
-                                            dir,
-                                            sink.node_id(),
-                                            &url,
-                                            &dialled.ca_pem,
-                                        );
-                                    } else {
-                                        crate::link_state::LinkState::Up.write(dir);
-                                    }
-                                }
                                 if let Some(source) = dialled.certs.clone() {
                                     let pem = dialled.cert_pem.clone();
                                     drop(tokio::task::spawn_blocking(move || {
                                         source.accepted(&pem);
                                     }));
+                                }
+                                if let Some(dir) = &dialled.state_dir {
+                                    let url = connected_url.lock().ok().and_then(|url| url.clone());
+                                    let write = || match &url {
+                                        Some(url) => {
+                                            crate::link_state::LinkState::write_connected(
+                                                dir,
+                                                sink.node_id(),
+                                                url,
+                                                &dialled.ca_pem,
+                                            )
+                                        }
+                                        None => crate::link_state::LinkState::Up.write(dir),
+                                    };
+                                    crate::link_state::until_kept(NOTE_AGAIN, write).await;
                                 }
                                 std::future::pending::<()>().await;
                             };

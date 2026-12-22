@@ -157,14 +157,14 @@ impl LinkState {
         }
     }
 
-    /// Writes the state for `agora status`; a failure is ignored (the link itself never depends on it).
-    pub fn write(&self, dir: &Path) {
-        write_note(dir, &self.encode());
+    /// Writes the state for `agora status`, and says whether it was kept (the link itself never depends on it).
+    pub fn write(&self, dir: &Path) -> bool {
+        write_note(dir, &self.encode())
     }
 
     /// The local desktop also needs the identity of the connection the node took.
     /// Older readers still see `up` on its first line.
-    pub(crate) fn write_connected(dir: &Path, machine: &str, url: &str, ca_pem: &str) {
+    pub(crate) fn write_connected(dir: &Path, machine: &str, url: &str, ca_pem: &str) -> bool {
         use rustls::pki_types::{pem::PemObject, CertificateDer};
 
         if !url.starts_with("wss://")
@@ -172,12 +172,10 @@ impl LinkState {
                 .iter()
                 .any(|text| text.chars().any(char::is_control))
         {
-            Self::Up.write(dir);
-            return;
+            return Self::Up.write(dir);
         }
         let Some(Ok(ca)) = CertificateDer::pem_slice_iter(ca_pem.as_bytes()).next() else {
-            Self::Up.write(dir);
-            return;
+            return Self::Up.write(dir);
         };
         let digest = ring::digest::digest(&ring::digest::SHA256, ca.as_ref());
         let fingerprint = digest
@@ -187,16 +185,14 @@ impl LinkState {
             .collect::<Vec<_>>()
             .join(":");
         if agora_platform::close_to_others(dir).is_err() {
-            Self::Up.write(dir);
-            return;
+            return Self::Up.write(dir);
         }
         let text = format!(
             "up\n{}\n{machine}\n{url}\n{fingerprint}\n",
             std::process::id()
         );
-        if agora_platform::write_private(&dir.join(FILE), text.as_bytes()).is_err() {
-            Self::Up.write(dir);
-        }
+        agora_platform::write_private(&dir.join(FILE), text.as_bytes()).is_ok()
+            || Self::Up.write(dir)
     }
 
     /// Removes the file (a node that starts, so an earlier run's state is never read as this one's).
@@ -205,10 +201,23 @@ impl LinkState {
     }
 }
 
-fn write_note(dir: &Path, text: &str) {
+/// When the new state cannot be written (a full disk), the old one goes: it would be read as true ("connected" while the link is down).
+fn write_note(dir: &Path, text: &str) -> bool {
     let tmp = dir.join(format!("{FILE}.tmp"));
-    if std::fs::write(&tmp, text).is_ok() {
-        let _ = std::fs::rename(&tmp, dir.join(FILE));
+    let kept = std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, dir.join(FILE)))
+        .is_ok();
+    if !kept {
+        let _ = std::fs::remove_file(&tmp);
+        LinkState::clear(dir);
+    }
+    kept
+}
+
+/// Writes a state that lasts (a link that is up) again until it is kept: nothing else would write it once there is room (t-13343).
+pub(crate) async fn until_kept(every: std::time::Duration, write: impl Fn() -> bool) {
+    while !write() {
+        tokio::time::sleep(every).await;
     }
 }
 
@@ -223,6 +232,41 @@ fn clip(s: &str) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// t-13343: a state that cannot be written leaves none, never the one before it.
+    #[test]
+    fn a_state_that_cannot_be_written_does_not_leave_the_old_one() {
+        let dir = std::env::temp_dir().join(format!("agora-link-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        LinkState::Up.write(&dir);
+        assert_eq!(LinkState::read(&dir), Some(LinkState::Up), "control");
+        // A folder in the way of the file it writes first: the write fails as on a full disk.
+        std::fs::create_dir(dir.join(format!("{FILE}.tmp"))).unwrap();
+        assert!(!LinkState::Connecting.write(&dir));
+        assert_eq!(LinkState::read(&dir), None);
+        // Room again, and the link does not change any more: the state it has is there.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let every = std::time::Duration::from_millis(5);
+            let room = async {
+                tokio::time::sleep(every * 4).await;
+                assert_eq!(LinkState::read(&dir), None, "control: no room yet");
+                std::fs::remove_dir(dir.join(format!("{FILE}.tmp"))).unwrap();
+            };
+            let kept = until_kept(every, || LinkState::Up.write(&dir));
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                tokio::join!(kept, room)
+            })
+            .await
+            .unwrap();
+        });
+        assert_eq!(LinkState::read(&dir), Some(LinkState::Up));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn os_errors_map_to_a_small_set_of_codes() {
