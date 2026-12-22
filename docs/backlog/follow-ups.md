@@ -821,10 +821,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `e2e-connect-src`, `e2e-plugin-presentation`, `e2e-preview-inspection-gestures`, `e2e-window-clipboard`.
 - A person who clicked through a certificate warning may have to reload the window after Chromium's network process died: with such an
   exception its WebSocket did not come back in Chrome 159 on macOS (t-12839, `docs/design/testing.md`). Rare; nothing is built for it.
-- `scripts/e2e-card-fit.mjs` once lost its page on CI with the network process alive (web job of run 50942254515, 2026-12-22): 0.24 s after
-  a reload 190 requests ended in `net::ERR_ABORTED` within 20 ms, and the page then answered nothing for 30 s. So it is not the case above,
-  and the step rightly was not done again. Cause unknown. The script now also prints whether the page asked for another page, crashed or
-  lost its socket, and whether the server and a new page still answered: read those first if it comes back.
 - `scripts/e2e-preview-notice.mjs`: one timeout the cause of which is unknown (gmktec, 2026-12-19, t-10930). It came from an earlier
   form of the script (the layout seeded, a reload, `[data-layout-root]`, then the card), in 1 of 12 runs. Its output kept only
   `TimeoutError`, so the step is unknown. A node log kept since showed no back-off: the wait stays 5 s, a quiet round takes 0.4 ms,
