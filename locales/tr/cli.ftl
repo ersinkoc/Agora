@@ -191,7 +191,7 @@ cli-manual-topic-layouts = Bir yerleşim dosyası yazın: bölünmeler, sekme gr
 cli-manual-topic-keys = Web penceresi ve terminal istemcisi için bir tuş dosyası yazın.
 cli-manual-topic-plugins = Bir eklenti yazın: web penceresinde kendi korumalı bölmesinde çalışan bir panel.
 cli-manual-topic-mesh = Ajanlar birlikte çalışmak, görev oluşturmak ve görevleri geri bırakmak için bu araçları kullanır.
-cli-manual-topic-board = Görev panosunu kullanın, bir ajana görev verin ve çalışmasını inceleyin.
+cli-manual-topic-board = Görev listesini kullanın, bir ajana görev verin ve çalışmasını inceleyin.
 cli-manual-topic-files = Agora klasöründe her dosyanın yeri ve nasıl okunduğu.
 cli-manual-topic-github = Bir depo bağlayın, pull request ve issue’ları takip edin.
 # t-2158: needs a native read.
@@ -211,8 +211,8 @@ cli-team-refused-changed = { $project } projesinin ekibini önce başka biri de�
 cli-team-refused-run = { $agent } ajanının çalışması bu arada değişti ya da onu başka bir rol tutuyor. Ekibi `agora team show { $project }` ile yeniden okuyup yeniden seçin. Hiçbir şey değiştirilmedi.
 cli-team-refused-agent = Agora { $agent } ajanının hangisi olduğunu kanıtlayamıyor ya da ajan { $project } projesinde çalışmıyor. Hiçbir şey değiştirilmedi.
 cli-team-refused-unchanged = Bu hiçbir şeyi değiştirmez: { $project } projesinin ekibi zaten böyle.
-cli-team-refused-moving = { $project } projesinin panosu paylaşılmaya taşınıyor. Biraz sonra yeniden deneyin. Hiçbir şey değiştirilmedi.
-cli-team-refused-project = O makine { $project } projesinin ekibini artık tutmuyor ya da panosu paylaşılmaya taşındı. `agora team show { $project }` ile yeniden okuyup yeniden seçin. Hiçbir şey değiştirilmedi.
+cli-team-refused-moving = { $project } projesinin görevleri ortak görev listesine taşınıyor. Biraz sonra yeniden deneyin. Hiçbir şey değiştirilmedi.
+cli-team-refused-project = O makine artık { $project } projesinin ekibini tutmuyor ya da görevler ortak görev listesine taşındı. `agora team show { $project }` ile yeniden kontrol edip seçiminizi yapın. Hiçbir şey değiştirilmedi.
 cli-error = Hata { $code }: { $message }
 cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
 
@@ -403,13 +403,13 @@ doctor-runner-folders-left = Herkese açık ajan listesindeki ajanların başlad
         [one] 1 klasör
        *[other] { $detail } klasör
     } tamamen silinemedi (yerel hizmetin sildiğinden daha derin ya da büyük, ya da kullanmadığı adlar içeriyor); veri klasöründeki `runner` klasöründe `….left` adıyla duruyor ve elle silinebilir.
-doctor-board-rows-aside = Bu makinenin panosundaki { $detail ->
+doctor-board-rows-aside = Bu makinenin kendi görev listesindeki { $detail ->
         [one] 1 kart
        *[other] { $detail } kart
-    } okunamadı ve { $path } dosyasına ayrıldı; panonun geri kalanı çalışıyor. Yerel hizmet bu dosyayı saklar ve asla silmez: içindekine bakın, sonra elle silin.
-doctor-board-rows-aside-unreadable = Bu makinenin panosunun ayırdığı kartlar, { $detail } içinde, okunamıyor. Yerel hizmet dosyayı saklar ve asla silmez; dosya yeniden okunabilene kadar panonun okuyamadığı bir kart panonun açılmasını engeller: görevleri reddedilir, deposu olduğu gibi saklanır.
-doctor-board-project-former-id = Bu makinenin panosu { $detail } projesini bu adla tutuyor, çünkü aynı projeyi şimdiki adıyla, { $now }, de tutuyor (deposu taşındı ya da adı yalnızca harf büyüklüğünde farklı). Hiçbir şey birleştirilmedi ya da silinmedi: eski addaki kartlar olduğu gibi duruyor ve panonun geri kalanı çalışıyor.
-doctor-board-rows-aside-near-full = Bu makinenin panosunun ayırdığı kartların dosyası, { $path }, %{ $detail } dolu. Dolduğunda panonun okuyamadığı bir kart, siz dosyayı temizleyene kadar panonun açılmasını engeller (görevleri reddedilir, deposu olduğu gibi saklanır): içindekine bakın, sonra elle silin.
+    } okunamadığı için { $path } dosyasına ayrıldı. Listenin geri kalanı kullanılabilir. Yerel hizmet bu dosyayı silmez. İçeriğini inceleyip dosyayı elle silin.
+doctor-board-rows-aside-unreadable = Bu makinenin kendi görev listesinden ayrılan kartların bulunduğu { $detail } dosyası okunamıyor. Yerel hizmet dosyayı silmez. Dosya yeniden okunabilir hale gelene kadar okunamayan bir kart listenin açılmasını engeller. Görevler reddedilir, kayıtlar korunur.
+doctor-board-project-former-id = Bu makine { $detail } projesini hem eski adıyla hem de yeni adıyla ({ $now }) tutuyor. Depo taşınmış ya da adın yalnızca büyük ve küçük harfleri değişmiş olabilir. Hiçbir şey birleştirilmedi veya silinmedi. Eski adın altındaki kartlar korunuyor. Görev listesinin geri kalanı kullanılabilir.
+doctor-board-rows-aside-near-full = Bu makinenin kendi görev listesinden ayrılan kartların bulunduğu { $path } dosyası %{ $detail } dolu. Dosya dolarsa okunamayan bir kart, siz dosyayı temizleyene kadar listenin açılmasını engeller. Görevler reddedilir, kayıtlar korunur. Dosyayı inceleyip elle silin.
 doctor-registry-off = Herkese açık ajan listesindeki ajanlar bu makinede kapalı (politika satırı `agents.registry = off`): makine onları ne sunar ne başlatır. Kendi ajan tanımlarınız etkilenmez.
 doctor-registry-denied = Herkese açık ajan listesinden { $detail ->
         [one] 1 ajan
@@ -1624,10 +1624,10 @@ cli-workspaces-kept = { $path } çalışma alanı tutuldu: { $reason ->
 cli-workspaces-clean-summary = { $removed } silindi, { $kept } bırakıldı (her birinin nedeni yukarıda).
 cli-workspaces-clean-dry-summary = { $removed } silinecekti, { $kept } bırakılacaktı. Hiçbir şey değiştirilmedi.
 
-cli-hub-task-parent-notices-enabled = { $project } ortak panosunda üst ajanlara görev kabul bildirimi gönderilecek.
-cli-hub-task-review-enabled = { $project } projesinin ortak panosunda İnceleme kullanılacak.
-# t-2417: tek makinede tutulan bir pano; İnceleme o makinenin düğüm ilkesinde açılır.
-cli-hub-task-review-local-board = { $project } tek makinede tutulan bir pano, bu yüzden Agora'nın İnceleme ayarı ona uygulanmaz. İncelemeyi o makinenin yerel hizmet ilkesinde açın: board.local_review = { $project }
+cli-hub-task-parent-notices-enabled = { $project } projesinin ortak görev listesinde üst ajanlara görev kabul bildirimi gönderilecek.
+cli-hub-task-review-enabled = { $project } projesinin ortak görev listesinde İnceleme kullanılacak.
+# t-2417: tek makinede tutulan görev listesi. İnceleme o makinenin yerel hizmet ilkesinde açılır.
+cli-hub-task-review-local-board = { $project } projesi tek bir makinenin kendi görev listesini kullandığı için Agora'nın İnceleme ayarı burada geçerli değil. İncelemeyi o makinenin yerel hizmet ilkesinde açın: board.local_review = { $project }
 
 cli-alternates-node-required = Bu makinedeki ajanlar listelenemedi. Yerel hizmeti başlatıp yeniden deneyin.
 cli-alternates-invalid = Bu çalışma kopyasında desteklenen doğrudan yerel Git nesne depoları yok.
@@ -1766,10 +1766,10 @@ cli-advice-why = { $reason ->
 cli-advice-none-ready = Şu an hazır bir yer yok.
 
 # ADR-0156 slice 3 (t-3205 S9): `agora task checkpoint` (yalnızca okur) ve `agora task transfer` (sahibin bir ara kayıtta devretmesi).
-cli-task-no-hub = { $dir } klasöründen çalışan bir Agora yok. `agora task` Agora'nızın gösterdiği panoları okur; bu yüzden onu Agora'yı çalıştıran makinede çalıştırın.
+cli-task-no-hub = { $dir } klasöründen çalışan bir Agora yok. `agora task` komutunu görev listelerini gösteren Agora'nın çalıştığı makinede çalıştırın.
 cli-task-hub-unreachable = Agora yanıt vermedi ({ $reason }). Hiçbir şey değiştirilmedi.
-cli-task-not-found-shared = { $task } görevi { $project } projesinin ortak panosunda yok ya da onu göremiyorsunuz.
-cli-task-not-found-board = { $task } görevi { $project } projesinin { $machine } makinesindeki kendi panosunda yok ya da onu göremiyorsunuz.
+cli-task-not-found-shared = { $task } görevi { $project } projesinin ortak görev listesinde yok ya da bu görevi göremiyorsunuz.
+cli-task-not-found-board = { $task } görevi { $project } projesi için { $machine } makinesinin kendi görev listesinde yok ya da bu görevi göremiyorsunuz.
 cli-task-title-held = { $task } görevi ({ $title }), { $holder } üzerinde.
 cli-task-title-open = { $task } görevi ({ $title }) açık: hiçbir ajan üstlenmedi.
 cli-task-title-done = { $task } görevi ({ $title }) bitti.
@@ -1799,7 +1799,7 @@ cli-task-transfer-done-task = { $task } görevi bitti; devredilecek bir şey yok
 cli-task-transfer-open = { $task } görevini hiçbir ajan üstlenmedi, devredilecek bir şey yok. Bunun yerine bir ajana verin.
 cli-task-transfer-same-agent = { $task } görevi zaten { $agent } üzerinde.
 cli-task-transfer-no-checkpoint = { $task } görevinin şu anki üstlenmede ara kayıt yok, bu yüzden devredilmedi. Üzerinde çalışan ajan task_checkpoint ile bir tane yazar.
-cli-task-transfer-other-machine = { $agent }, { $machine } makinesinde değil: bir makinenin kendi panosundaki görev o makinenin bir ajanına gider.
+cli-task-transfer-other-machine = { $agent }, { $machine } makinesinde değil. Bir makinenin kendi görev listesindeki görev yalnızca o makinedeki bir ajana devredilebilir.
 cli-task-transfer-target-unknown = { $agent }, bu Agora'nın bildiği { $project } projesi ajanlarından biri değil.
 cli-task-transfer-target-unproven = Agora, { $agent } ajanını aynı kimlikli daha önceki bir ajandan henüz ayıramıyor; makinesi onu bildirene kadar bekleyip yeniden deneyin.
 cli-task-transfer-target-stopped = { $agent } çalışmıyor. Önce başlatın, sonra görevi devredin.
@@ -1807,13 +1807,13 @@ cli-task-transfer-plan = { $task } görevi { $holder } ajanından { $agent } aja
 cli-task-transfer-stays = Görevi tutan ajanın commit etmediği değişiklikler çalıştığı yerde kalır; görevle yalnızca ara kaydın adlandırdıkları gider.
 cli-task-transfer-done = { $task } görevi { $agent } ajanına devredildi ({ $claim }. üstlenme).
 cli-task-transfer-replayed = { $task } görevi bu istekle zaten { $agent } ajanına devredilmişti ({ $claim }. üstlenme); şimdi hiçbir şey değişmedi.
-cli-task-transfer-shared-not-yet = Agora ya da hedef makine ortak panoda henüz devir kabul etmiyor (güncelleme gerekebilir). Hiçbir şey değişmedi.
+cli-task-transfer-shared-not-yet = Agora ya da hedef makine ortak görev listesinde henüz devir kabul etmiyor. Güncelleme gerekebilir. Hiçbir şey değişmedi.
 cli-task-transfer-machine-not-yet = { $machine } henüz devir kabul etmiyor (güncelleme gerekebilir). Hiçbir şey değişmedi.
 cli-task-transfer-stale = { $task } görevi bu komut onu okuduktan sonra değişti (başka bir üstlenme ya da devir). agora task checkpoint ile yeniden bakın. Hiçbir şey değişmedi.
 cli-task-transfer-target-gone = { $agent }, bu komutun gördüğü haliyle artık çalışmıyor. Hiçbir şey değişmedi.
 
 # t-3205 S6: `agora task take-back`, sahip üstlenilmiş bir görevi geri alır ve görev yeniden açık olur.
-cli-task-take-back-not-supported = Bu Agora bir makinenin kendi panosundaki görevleri henüz geri almıyor.
+cli-task-take-back-not-supported = Bu Agora bir makinenin kendi görev listesindeki görevleri henüz geri alamıyor.
 cli-task-take-back-done-task = { $task } görevi bitti; geri alınacak bir şey yok.
 cli-task-take-back-open = { $task } görevini hiçbir ajan üstlenmedi, geri alınacak bir şey yok.
 cli-task-take-back-no-claim = { $task } görevinde geri almak için bir üstlenme görünmüyor (ara kayıt da, üstlenen ajana yapılmış bir devir de yok). Üstlenmeyi --claim N ile verin.
