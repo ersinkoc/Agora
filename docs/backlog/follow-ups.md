@@ -818,11 +818,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   wait. One real miss was found and fixed on the way: a socket seen before the supervisor put its agent in place (t-6088) was cached
   as no-one's for its whole life (`ListenerScan::forget_unowned`). If the script fails again, keep the node log (`AGORA_E2E_LOGS`)
   before widening the wait.
-- On gmktec (2026-12-19, t-10930), `apps/web` `src/shell/shellTopBar.test.tsx` (`keeps Tools and the theme after the centred search`)
-  once found More holding only Layout, in a cold four-file `vitest run`. It passed in 3 runs of the file alone and in the same
-  four-file set again. The demo's previews load lazily (`useDemo`), so the menu may open before they arrive; not checked. Again on
-  blackview (2026-12-20, a full vitest with 2 workers under load, b8df5156f + t-11614 slice 2, which touches no top bar code), and
-  agent-272's t-11708 gate the same hour: 3/3 alone both times. Wait for the Preview item instead of the test's one `wait(0)`.
 - `agora-node` `git::checkpoint_fetch` tests: one failure the fix did not explain (gmktec, 2026-12-19, t-10871 / a25f1f87f). In the
   load proof, 24 copies of the module ran on one CPU with 16 busy loops. After the loaded-deadline seam and the deadline test's
   retry, 1 of 888 tests failed in one round. That round's output was not kept, so the test and the cause are unknown; it may not have
@@ -833,10 +828,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The adapter flood and cancellation tests were fixed in `3ddf8b051` and `6623e6311`. The separate restore drill
   measured 0.5 s unloaded and 2.4–2.8 s with eight busy processes. A starved core can miss the approved 5 s target.
   Keep that target (the maintainer, 2026-12-16).
-- Two `agora-node` tests failed in a parallel run on WHITE (`8196baa21`) and passed alone and under CPU load.
-  `webhook_queues_a_fifth_delivery_when_four_workers_are_busy` saw `ConnectionReset`.
-  `a_hub_that_goes_silent_is_dropped_after_the_deadline_so_the_node_dials_again` saw `Suspended` instead of `Silent`.
-  Capture I/O and scheduling delays on recurrence. The separate flow timeout check was fixed in `af1df23e3`.
+- On WHITE, `webhook_queues_a_fifth_delivery_when_four_workers_are_busy` saw `ConnectionReset` in a parallel run
+  (`8196baa21`) and passed alone and under CPU load. The 750 ms header deadline starts at accept. Delaying the first read
+  by 751 ms gave a 408 even with all headers ready (t-12684). This does not explain the reset. Capture accept, read and
+  write times if it recurs.
+- On WHITE, `apps/web/src/net/team.test.ts:103` hit the 5 s timeout once during the full suite on 513c7187e with the
+  top bar test and Turkish task labels. Both files passed together (21 tests). Check scheduling and fixture read time
+  if the full-team restatement case times out again.
 - **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}` are not byte-stable, but never fail** (blackview, agent-205,
   2026-12-08, t-4543, on 7bf84fc75 with current baselines). In three back-to-back `--update` runs, these six shots differed byte
   for byte between runs, and the other 20 never did. Each pair differed by 3–31 pixels, max channel Δ 1–4, and pixelmatch at the
@@ -988,8 +986,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - Phone touch targets under 44 px, found by the visual pass's audit (t-6672, 2026-12-13, demo data): the Terminal / Conversation switch on an agent's
   screen is 38 px high, the four frame-colour dots on a Machines card are 16 × 16, "Leave safe mode" is 16 px high and a Settings "Off" button is
   39 px wide. Each is a layout decision for its screen; remove the line when the last is fixed. Re-run `scripts/screenshots-visual-pass.mjs --audit`.
-- The terminal client's layouts have not been read against the UI vocabulary or in Turkish (t-6672; its text has): run
-  `cargo run -p agora-tui --example app_demo` on mac or WHITE, in English and with `AGORA_LANG=tr`, read every screen, remove this line.
 - **`credentials` tests failed once in a Codex agent's full-workspace run on gmktec** (2026-12-13; agora-node `a_grant_that_reaches_the_secrets_folder_refuses_the_start` and `..._adapter_start_and_resume`, c6a147357). Not reproducible from a normal shell, through cargo, under load or with the workspace's unified features; a grant spelled through a link is refused (9c336fdca); CI's Ubuntu is green. Suspect: the agent's own sandbox around the test process. If it shows again, run the test from a shell that is not an agent, or under `strace -f -e trace=landlock_create_ruleset,landlock_restrict_self`; remove this line then (details: `docs/reviews/2026-12-13-review-card-evidence.md`).
 - **A repository literally named `repo.git` folds into `repo`** (ADR-0115, 2026-12-15; suspected, no reported case). `fold_project_id` strips a lowercase `.git` as the transport suffix, so `owner/repo.git.git` and `owner/repo` become one project id. A fix that kept the literal name was pushed (366764f5c) and taken back: the web's fold, the TUI's board test and ADR-0115 all say a `.git` spelling names the same project, so the fix has to change the Rust and TypeScript folds and their tests together, with the ADR's wording.
 - **A paused or wedged hub is never taken over automatically** (t-6793 A5, 2026-12-14; proven, a decision for the maintainer). The standbys' probe of the old hub's addresses (`takeovercmd::probe`) is a TCP connect, which a SIGSTOPped (or deadlocked) process's kernel still completes, so both standbys log `old_hub_answers`, never ask for a vote, and no one takes over; the woken hub stays the hub (one hub, no split brain). The plan's A5 expected a takeover while it is paused. `a5_a_paused_hub_is_not_taken_over_because_its_kernel_still_answers` in `takeover_auto_drill.rs` pins what happens (A1, a killed hub, is the control: laptop takes over in 11.6 s). Decide: keep (the probe stays a connection; a wedged hub is the person's to restart), or make the probe need an answer (a TLS handshake that completes within a second) so a wedged hub counts as lost. Either way, change the test and the plan's A5 line in the same commit, and remove this line. A2 (a hub cut from its standbys) is still unbuilt: it needs a seam for the hub's lease clock and a root-free way to cut one process from the others.
