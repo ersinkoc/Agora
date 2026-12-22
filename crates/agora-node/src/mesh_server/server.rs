@@ -4125,12 +4125,22 @@ fn flush_inboxes(mesh: &Mutex<Mesh>, store: &Mutex<Option<crate::inbox_store::In
     };
     // ADR-0147 (verification 4): the marks first, so a crash between the two never leaves a run's inbox written without its mark (read
     // after a restart as one from before read marks: every item taken as read). A mark without the newest items is harmless.
-    s.write_marks(marks.into_iter().flatten().collect());
+    let marks_back = s.write_marks(marks.into_iter().flatten().collect());
     #[cfg(test)]
     if CRASH_BETWEEN_MARK_AND_INBOX.with(std::cell::Cell::get) {
         panic!("a crash between the mark and the inbox");
     }
-    s.write(got);
+    let back = s.write(got);
+    if !marks_back.is_empty() || !back.is_empty() {
+        // Files that could not be read when their runs were bound, as `bind_handoff_run` puts them back.
+        let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        for (agent, messages) in back {
+            m.restore_inbox(&agent, messages);
+        }
+        for (agent, n) in marks_back {
+            m.restore_read_mark(&agent, n);
+        }
+    }
 }
 
 /// ADR-0156 slice 3 (t-3205 S5): a transfer on this node's own board, as its caller checked it (the target's identity and live run are

@@ -7897,6 +7897,88 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// F517894: a run is taken up while its kept inbox and read mark cannot be read. A message of that time gets its number from the
+    /// node's own reservation, above every kept one; once the files can be read, the kept messages are in the agent's inbox again
+    /// before the new one, the mark is the kept one, and the file holds them all.
+    #[cfg(unix)]
+    #[test]
+    fn an_inbox_unreadable_at_a_restart_comes_back_with_what_came_meanwhile() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("agora-unread-inbox-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        std::fs::create_dir_all(data.join(crate::ledger::LEDGER_DIR)).unwrap();
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let run = [5u8; 16];
+        let hex: String = run.iter().map(|x| format!("{x:02x}")).collect();
+        let (file, mark) = (
+            data.join("inboxes").join(&hex),
+            data.join("inboxes").join(format!("{hex}.read")),
+        );
+        let seal = |mode| {
+            for f in [&file, &mark] {
+                std::fs::set_permissions(f, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        let start = || {
+            let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+            assert!(server.reserve_ids(&data));
+            server.open_inboxes(&data).unwrap();
+            server.bind_handoff_run(&a, "p", Some(run));
+            server.register(notice_info("a1")).unwrap();
+            server.register(notice_info("b1")).unwrap();
+            server
+        };
+        let send = |server: &MeshServer, body: &str| {
+            let mut m = server.mesh.lock().unwrap();
+            m.send_message(&b, "a1", body, &[], None, now_ms()).unwrap();
+        };
+        let held = |server: &MeshServer| -> Vec<(u64, String)> {
+            let m = server.mesh.lock().unwrap();
+            m.ordinary_after(&a, 0)
+                .into_iter()
+                .filter(|x| x.kind == "message")
+                .map(|x| (x.id[2..].parse().unwrap(), x.body))
+                .collect()
+        };
+        let one = {
+            let server = start();
+            send(&server, "one");
+            let one = held(&server)[0].0;
+            server.mesh.lock().unwrap().mark_read_upto(&a, one);
+            send(&server, "two");
+            server.flush_inboxes();
+            one
+        };
+        seal(0o000);
+        let server = start();
+        send(&server, "three");
+        server.flush_inboxes();
+        assert_eq!(held(&server).len(), 1);
+        seal(0o600);
+        // Put back at the first pass, written at the next.
+        server.flush_inboxes();
+        server.flush_inboxes();
+        let all = held(&server);
+        assert_eq!(
+            all.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(),
+            ["one", "two", "three"]
+        );
+        assert!(all[0].0 < all[1].0 && all[1].0 < all[2].0, "{all:?}");
+        assert_eq!(std::fs::read_to_string(&mark).unwrap(), one.to_string());
+        assert_eq!(unread_count(&server, &a), 2);
+        let kept = crate::inbox_store::read_records(&std::fs::read(&file).unwrap()).0;
+        let bodies = kept.iter().filter(|x| x.kind == "message");
+        assert_eq!(
+            bodies.map(|x| x.body.as_str()).collect::<Vec<_>>(),
+            ["one", "two", "three"]
+        );
+        server.unregister(&a);
+        server.unregister(&b);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn the_read_mark_survives_a_node_restart_and_a_new_run() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {

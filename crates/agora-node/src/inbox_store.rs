@@ -202,6 +202,27 @@ struct Bound {
     /// ADR-0147: the read mark written to its mark file (`None`: none yet, so the first is written, 0 included: a run with no mark file
     /// is only one kept by a node from before read marks).
     mark: Option<u64>,
+    /// The inbox file, or the mark file, could not be read: neither is written over until it was read.
+    unread: bool,
+    unread_mark: bool,
+}
+
+impl Bound {
+    /// Notes what the run's inbox file holds (`bytes`) and gives its records.
+    fn take(&mut self, bytes: &[u8]) -> Vec<Message> {
+        let (records, good) = read_records(bytes);
+        self.last = records
+            .iter()
+            .filter_map(|m| number(&m.id))
+            .max()
+            .unwrap_or(0);
+        self.count = records.len();
+        self.bytes = good;
+        // A file that was not whole, or had another header, is written again (never appended after a broken tail).
+        self.rewrite = good != bytes.len() || records.is_empty();
+        self.unread = false;
+        records
+    }
 }
 
 /// What a run's files give back when it is bound ([`InboxStore::bind`]).
@@ -235,6 +256,9 @@ impl InboxStore {
         let mut highest = 0;
         for entry in std::fs::read_dir(dir)?.flatten() {
             if run_of(&entry.path()).is_some() {
+                // A file that cannot be read gives no number, and needs none: `sessions/mesh-ids` is what keeps new numbers above the
+                // old ones (`mesh_server::reserve_ids`: the end of the last range, on disk before any of it is handed out; while that
+                // file cannot be read no number is handed out at all). This one is the second line, for a lost `mesh-ids`.
                 let bytes = std::fs::read(entry.path()).unwrap_or_default();
                 let (records, _) = read_records(&bytes);
                 if let Some(n) = records.iter().filter_map(|m| number(&m.id)).max() {
@@ -267,31 +291,38 @@ impl InboxStore {
             return None;
         }
         // ADR-0147: a mark file that does not hold a number is none.
-        let mark = std::fs::read_to_string(self.mark_path(&run))
+        let mark_text = crate::if_there::text(&self.mark_path(&run));
+        let unread_mark = mark_text.is_err();
+        let mark = mark_text
             .ok()
+            .flatten()
             .and_then(|t| t.trim().parse::<u64>().ok());
-        let bytes = std::fs::read(self.path(&run)).unwrap_or_default();
-        let (records, good) = read_records(&bytes);
-        let last = records
-            .iter()
-            .filter_map(|m| number(&m.id))
-            .max()
-            .unwrap_or(0);
-        self.bound.insert(
-            agent.clone(),
-            Bound {
-                run,
-                last,
-                count: records.len(),
-                bytes: good,
-                // A file that was not whole, or had another header, is written again (never appended after a broken tail).
-                rewrite: good != bytes.len() || records.is_empty(),
-                mark,
-            },
-        );
+        let read = crate::if_there::bytes(&self.path(&run));
+        if let Err(e) = &read {
+            crate::log_line!(
+                "mesh: the inbox kept for {} cannot be read ({e}); it is left as it is",
+                agent.as_str()
+            );
+        }
+        let mut bound = Bound {
+            run,
+            last: 0,
+            count: 0,
+            bytes: 0,
+            rewrite: false,
+            mark,
+            unread: true,
+            unread_mark,
+        };
+        let records = match read {
+            Ok(bytes) => bound.take(&bytes.unwrap_or_default()),
+            Err(_) => Vec::new(),
+        };
+        self.bound.insert(agent.clone(), bound);
         Some(Restored {
             messages: records,
-            mark,
+            // A mark that cannot be read says nothing was read: a notice too many, never a message taken as read.
+            mark: if unread_mark { Some(0) } else { mark },
         })
     }
 
@@ -306,21 +337,34 @@ impl InboxStore {
     /// ADR-0147: writes each bound run's read mark that moved since it was last written (a small file of its own, owner-only, through
     /// a temporary file and a rename), and the first one of a run whatever it is (0 for an agent that read nothing yet). A failed write
     /// is tried again at the next pass.
-    pub(crate) fn write_marks(&mut self, marks: Vec<(AgentId, u64)>) {
+    ///
+    /// Returns the marks of files that can be read again ([`Self::bind`] could not): the broker's to take.
+    pub(crate) fn write_marks(&mut self, marks: Vec<(AgentId, u64)>) -> Vec<(AgentId, u64)> {
+        let mut back = Vec::new();
         for (agent, n) in marks {
-            let Some(b) = self.bound.get(&agent) else {
+            let Some(run) = self.bound.get(&agent).map(|b| b.run) else {
                 continue;
             };
+            let path = self.mark_path(&run);
+            let Some(b) = self.bound.get_mut(&agent) else {
+                continue;
+            };
+            if b.unread_mark {
+                let Ok(text) = crate::if_there::text(&path) else {
+                    continue;
+                };
+                b.mark = text.and_then(|t| t.trim().parse::<u64>().ok());
+                b.unread_mark = false;
+                back.extend(b.mark.map(|m| (agent.clone(), m)));
+            }
             if b.mark.is_some_and(|written| n <= written) {
                 continue;
             }
-            let path = self.mark_path(&b.run);
             if agora_platform::write_private(&path, n.to_string().as_bytes()).is_ok() {
-                if let Some(b) = self.bound.get_mut(&agent) {
-                    b.mark = Some(n);
-                }
+                b.mark = Some(n);
             }
         }
+        back
     }
 
     /// What the writer thread asks the broker for, for each run bound.
@@ -335,13 +379,31 @@ impl InboxStore {
             .collect()
     }
 
-    /// Writes what the broker gave for each [`Want`]: appended, or the whole file again for a `whole` one or one past a bound.
-    pub(crate) fn write(&mut self, got: Vec<(Want, Vec<Message>)>) {
+    /// Writes what the broker gave for each [`Want`]: appended, or the whole file again for a `whole` one or one past a bound. Returns
+    /// what files hold that can be read again ([`Self::bind`] could not): the caller puts it back in the broker before the next pass,
+    /// which writes what came meanwhile.
+    pub(crate) fn write(&mut self, got: Vec<(Want, Vec<Message>)>) -> Vec<(AgentId, Vec<Message>)> {
+        let mut back = Vec::new();
         for (want, messages) in got {
+            let Some(path) = self.bound.get(&want.agent).map(|b| self.path(&b.run)) else {
+                continue;
+            };
+            if let Some(b) = self.bound.get_mut(&want.agent).filter(|b| b.unread) {
+                if let Ok(bytes) = crate::if_there::bytes(&path) {
+                    let bytes = bytes.unwrap_or_default();
+                    let records = b.take(&bytes);
+                    crate::log_line!(
+                        "mesh: the inbox kept for {} can be read again: {} messages put back",
+                        want.agent.as_str(),
+                        records.len()
+                    );
+                    back.push((want.agent, records));
+                }
+                continue;
+            }
             let Some(b) = self.bound.get(&want.agent) else {
                 continue;
             };
-            let path = self.path(&b.run);
             let records: Vec<(u64, Vec<u8>)> = messages
                 .iter()
                 .filter_map(|m| Some((number(&m.id)?, encode(m))))
@@ -361,6 +423,7 @@ impl InboxStore {
                 self.append(&want.agent, &path, records);
             }
         }
+        back
     }
 
     fn append(&mut self, agent: &AgentId, path: &Path, records: Vec<(u64, Vec<u8>)>) {
@@ -736,6 +799,47 @@ mod tests {
         // The run ends: its file goes.
         again.unbind(&agent);
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Takes every right off `path`, or gives the owner's back.
+    #[cfg(unix)]
+    fn seal(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// F517894: a run's file that cannot be read now is not written over: its messages come back once it can be.
+    #[cfg(unix)]
+    #[test]
+    fn an_inbox_that_cannot_be_read_is_not_written_over() {
+        let d = dir("unreadable");
+        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+        let (agent, run) = (AgentId::new("agent-1"), [7u8; 16]);
+        store.bind(&agent, run);
+        let old = vec![message(1, "a"), message(2, "b")];
+        let g = got(&store, &old);
+        store.write(g);
+        store.write_marks(vec![(agent.clone(), 1)]);
+        let (path, mark) = (d.join(hex(&run)), store.mark_path(&run));
+        seal(&path, 0o000);
+        seal(&mark, 0o000);
+        // The node starts again.
+        if let Ok((mut again, _)) = InboxStore::open(&d, 10) {
+            again.bind(&agent, run);
+            let new = vec![message(9, "new")];
+            let g = got(&again, &new);
+            again.write(g);
+            again.write_marks(vec![(agent.clone(), 0)]);
+        }
+        seal(&path, 0o600);
+        seal(&mark, 0o600);
+        let back = read_records(&std::fs::read(&path).unwrap()).0;
+        assert_eq!(
+            back.iter().take(2).collect::<Vec<_>>(),
+            old.iter().collect::<Vec<_>>()
+        );
+        assert_eq!(std::fs::read_to_string(&mark).unwrap().trim(), "1");
         let _ = std::fs::remove_dir_all(&d);
     }
 
