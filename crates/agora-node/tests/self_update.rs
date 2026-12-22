@@ -41,6 +41,8 @@ struct Bed {
     lines: Arc<Mutex<Vec<v1::AgentSelfUpdateOutput>>>,
     finished: mpsc::Receiver<v1::AgentSelfUpdateFinished>,
     busy: Arc<AtomicBool>,
+    /// Whether the stored secrets' names can be told.
+    names_told: Arc<AtomicBool>,
 }
 
 fn bed(extra: &[&str], limit: Duration) -> Bed {
@@ -106,6 +108,8 @@ fn bed_npm(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool, 
     let (tx, finished) = mpsc::channel();
     let tx = Mutex::new(tx);
     let busy = Arc::new(AtomicBool::new(false));
+    let names_told = Arc::new(AtomicBool::new(true));
+    let told = Arc::clone(&names_told);
     let (r, l, found) = (Arc::clone(&running), Arc::clone(&lines), exe.clone());
     let updates = SelfUpdates::new(
         "laptop".into(),
@@ -123,7 +127,10 @@ fn bed_npm(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool, 
             })
         }),
         Arc::new(|text: &str| text.replace("fake updater", "<redacted>")),
-        Arc::new(|| vec![SECRET_VAR.to_string()]),
+        Arc::new(move || {
+            told.load(Ordering::Acquire)
+                .then(|| vec![SECRET_VAR.to_string()])
+        }),
     )
     .with_locate(
         Arc::new(move |program, _| {
@@ -148,6 +155,7 @@ fn bed_npm(extra: &[&str], limit: Duration, shim: Option<&MakeShim>, off: bool, 
         lines,
         finished,
         busy,
+        names_told,
     }
 }
 
@@ -254,6 +262,29 @@ fn the_updater_never_sees_the_nodes_variables_credentials_or_secrets() {
         names.iter().any(|n| n.eq_ignore_ascii_case("PATH")),
         "{names:?}"
     );
+}
+
+/// While the names of the stored secrets cannot be told, nothing is planned and a plan signed before runs nothing.
+#[test]
+fn an_update_waits_while_the_stored_secrets_names_cannot_be_told() {
+    let b = bed(&[], Duration::from_secs(60));
+    let plan = b.plan(false, false);
+    b.names_told.store(false, Ordering::Release);
+    let refused = b
+        .updates
+        .plan_result(&v1::AgentSelfUpdatePlan {
+            kind: "kk".into(),
+            check: false,
+            allow_while_running: false,
+        })
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("secrets_unreadable"),
+        "{refused:?}"
+    );
+    let f = b.run(&plan);
+    assert!(!f.error_code.is_empty(), "{f:?}");
+    assert!(b.file("fake-update-args.txt").is_none(), "the updater ran");
 }
 
 #[test]

@@ -90,6 +90,15 @@ fn set_reads_standard_input_and_never_shows_the_value() {
     assert_eq!(code, 1, "{err}");
     let (code, out, _) = run(&h, &["node", "secret", "list"], "");
     assert_eq!((code, out.contains("No secret")), (0, true));
+    // A folder that cannot be read is said so, never as holding none.
+    let folder = h.join("data/secrets");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o300)).unwrap();
+    if std::fs::read_dir(&folder).is_err() {
+        let (code, out, err) = run(&h, &["node", "secret", "list"], "");
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(err.contains("cannot be read"), "{err}");
+    }
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
     let _ = std::fs::remove_dir_all(&h);
 }
 

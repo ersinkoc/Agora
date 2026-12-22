@@ -309,8 +309,8 @@ pub struct Store {
     secrets: Option<SecretStore>,
     /// ADR-0084: values the node passes from its own environment (a `credentials.<kind>` name it does not hold in its store).
     env_values: Vec<String>,
-    /// The secret values last read, longest first, and what their folder looked like then.
-    known: Mutex<(Option<Fingerprint>, Vec<String>)>,
+    /// The secret values last read.
+    known: Mutex<Known>,
     /// #1147: those values with what finding their pieces needs, made again only when they change. The writer refreshes it
     /// ([`Self::secrets`]); the chat path only reads it ([`Self::current`]), so no folder is read on an agent's path.
     live: Mutex<Option<Arc<Secrets>>>,
@@ -426,6 +426,17 @@ pub(crate) const MIN_PART: usize = MIN_PIECE;
 struct Fingerprint {
     folder: SystemTime,
     files: Vec<(std::ffi::OsString, u64, Option<SystemTime>)>,
+}
+
+/// The secret values as last read ([`Store::known_secrets`]).
+#[derive(Default)]
+struct Known {
+    /// What the folder looked like at a reading in which nothing was missing; `None` makes the next call read again.
+    seen: Option<Fingerprint>,
+    /// Each stored secret's value, by its name.
+    stored: BTreeMap<String, String>,
+    /// What is looked for, longest first: the stored values, the environment's, and their escaped forms.
+    values: Vec<String>,
 }
 
 impl Fingerprint {
@@ -1349,7 +1360,7 @@ impl Store {
             limits,
             secrets,
             env_values: Vec::new(),
-            known: Mutex::new((None, Vec::new())),
+            known: Mutex::default(),
             live: Mutex::new(None),
             read_at: Mutex::new(None),
         }
@@ -1363,7 +1374,7 @@ impl Store {
             .filter_map(|n| std::env::var(n).ok())
             .filter(|v| v.len() >= MIN_SECRET)
             .collect();
-        self.known = Mutex::new((None, Vec::new()));
+        self.known = Mutex::default();
         self.live = Mutex::new(None);
         self
     }
@@ -1411,20 +1422,32 @@ impl Store {
             })
         });
         let mut g = self.known.lock().unwrap_or_else(|e| e.into_inner());
-        if g.0 != changed || racy {
-            let mut values: Vec<String> = self
-                .secrets
-                .iter()
-                .flat_map(|store| {
-                    store
-                        .list()
-                        .iter()
-                        .filter_map(|n| store.get(n))
-                        .map(|s| s.expose().to_string())
-                        .collect::<Vec<_>>()
-                })
+        if g.seen != changed || racy {
+            let mut stored = BTreeMap::new();
+            let mut complete = true;
+            // A folder or a secret that cannot be read says nothing: the value known until now is still kept out of the files, and the
+            // next call reads again, as rights given back change nothing the fingerprint sees.
+            match self.secrets.as_ref().map(|s| (s, s.stored().names())) {
+                None => {}
+                Some((_, None)) => {
+                    complete = false;
+                    stored.clone_from(&g.stored);
+                }
+                Some((store, Some(names))) => {
+                    for name in names {
+                        let read = store.get(&name).map(|s| s.expose().to_string());
+                        complete &= read.is_some();
+                        if let Some(value) = read.or_else(|| g.stored.get(&name).cloned()) {
+                            stored.insert(name, value);
+                        }
+                    }
+                }
+            }
+            let mut values: Vec<String> = stored
+                .values()
                 .filter(|v| v.len() >= MIN_SECRET)
-                .chain(self.env_values.iter().cloned())
+                .chain(&self.env_values)
+                .cloned()
                 .collect();
             // Review of #1103 (N2): a tool's arguments and a call's text are JSON, where a value with `"` or `\` is escaped.
             let escaped: Vec<String> = values
@@ -1438,9 +1461,13 @@ impl Store {
             values.extend(escaped);
             values.sort_by_key(|v| std::cmp::Reverse(v.len()));
             values.dedup();
-            *g = (changed, values);
+            *g = Known {
+                seen: changed.filter(|_| complete),
+                stored,
+                values,
+            };
         }
-        g.1.clone()
+        g.values.clone()
     }
 
     /// The longest value looked for (0: none), so the board gathers enough of a run around a piece and holds back enough of it.
@@ -2676,6 +2703,81 @@ mod tests {
         };
         let page = store.task_page("a", &request).unwrap();
         assert_eq!(page.entries[0].text, REDACTED);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A secrets folder that cannot be read for a while does not make the node forget the values it keeps out of the history.
+    #[cfg(unix)]
+    #[test]
+    fn a_secrets_folder_that_cannot_be_read_keeps_the_known_values() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("secrets-unreadable");
+        let secrets = SecretStore::in_data(&dir);
+        let store = Store::new(&dir, Limits::default(), Some(SecretStore::in_data(&dir)));
+        let token = "a-value-known-before";
+        secrets
+            .set("TOKEN", &crate::credentials::Secret::new(token).unwrap())
+            .unwrap();
+        assert_eq!(store.known_secrets(), [token]);
+        let mode = |m| {
+            std::fs::set_permissions(secrets.dir(), std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        // Neither listed nor entered, then listed only: its files cannot be read.
+        for m in [0o000, 0o400] {
+            mode(m);
+            let known = store.known_secrets();
+            mode(0o700);
+            assert_eq!(known, [token], "{m:o}");
+        }
+        secrets.remove("TOKEN").unwrap();
+        assert!(store.known_secrets().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// However often it is asked while the folder cannot be read, a value with a quote stays its two forms (agent-305's M1).
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_secrets_folder_does_not_make_the_known_values_grow() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("secrets-grow");
+        let secrets = SecretStore::in_data(&dir);
+        let store = Store::new(&dir, Limits::default(), Some(SecretStore::in_data(&dir)));
+        let quoted = crate::credentials::Secret::new(r#"a"value\with-both"#).unwrap();
+        secrets.set("TOKEN", &quoted).unwrap();
+        let before = store.known_secrets();
+        assert_eq!(before.len(), 2);
+        std::fs::set_permissions(secrets.dir(), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let after = (0..100).map(|_| store.known_secrets()).last().unwrap();
+        std::fs::set_permissions(secrets.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(after, before);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A secret that could not be read is known once it can be, though nothing the fingerprint sees changed (agent-305's M2).
+    #[cfg(unix)]
+    #[test]
+    fn a_secret_whose_file_becomes_readable_is_known() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("secret-readable-later");
+        let secrets = SecretStore::in_data(&dir);
+        let store = Store::new(&dir, Limits::default(), Some(SecretStore::in_data(&dir)));
+        let token = "a-value-readable-later";
+        secrets
+            .set("TOKEN", &crate::credentials::Secret::new(token).unwrap())
+            .unwrap();
+        let file = secrets.dir().join("TOKEN");
+        // Old times, so no call reads again only because they are young.
+        let old = SystemTime::now() - Duration::from_secs(60);
+        for p in [file.as_path(), secrets.dir()] {
+            std::fs::File::open(p).unwrap().set_modified(old).unwrap();
+        }
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads it all the same.
+        if std::fs::read(&file).is_err() {
+            assert!(store.known_secrets().is_empty());
+        }
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(store.known_secrets(), [token]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

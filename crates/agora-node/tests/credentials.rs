@@ -63,8 +63,13 @@ impl Setup {
     /// Under the target folder, not `/tmp`: a confined node refuses to start where agents may write (ADR-0082).
     fn new(name: &str) -> Self {
         private_home::init();
-        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("cred-{}-{name}", std::process::id()));
+        let mut base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+        // A target folder given as `../x` keeps its `..` here, and the policy takes no path with one: the grants of these tests would
+        // be dropped, and the starts they refuse allowed.
+        if cfg!(unix) {
+            base = std::fs::canonicalize(base).unwrap();
+        }
+        let root = base.join(format!("cred-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -586,6 +591,44 @@ fn a_grant_that_reaches_the_secrets_folder_refuses_the_start() {
     // A refused start leaves nothing behind: not the agent's private temp folder either (follow-ups, agent-67 2026-12-07).
     let temp = agora_node::sandbox::agent_temp(&s.worktree("g1"));
     assert!(!temp.exists(), "a refused start left {}", temp.display());
+}
+
+/// A folder of secrets that cannot be listed may hold some, and each is still read by its name: a grant that reaches it is refused as if
+/// it did.
+#[cfg(unix)]
+#[test]
+fn a_grant_that_reaches_a_secrets_folder_that_cannot_be_listed_refuses_the_start() {
+    use std::os::unix::fs::PermissionsExt;
+    if !agora_platform::sandbox_supported() {
+        return;
+    }
+    let s = Setup::new("unlisted");
+    s.put("CRU_TOKEN", "x");
+    let policy = format!(
+        "sandbox = worktree\nsandbox.read = {}\ncredentials.cru = CRU_TOKEN\n",
+        s.store().dir().display()
+    );
+    let mut sup = s.supervisor(&policy, &[("cru", &["CRU_TOKEN"])]);
+    let dir = s.store().dir().to_path_buf();
+    let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o300);
+    // Root lists it all the same.
+    let unlisted = std::fs::read_dir(&dir).is_err();
+    let readable = s.store().get("CRU_TOKEN").is_some();
+    let started = sup.start(&s.request("cru", "u1"), Instant::now());
+    mode(0o700);
+    if !unlisted {
+        return;
+    }
+    assert!(readable, "the secret is read by its name");
+    let e = started.unwrap_err();
+    assert!(
+        matches!(
+            e,
+            SupervisorError::SandboxRefused(_, _, "secrets_reachable")
+        ),
+        "{e:?}"
+    );
 }
 
 /// The value is nowhere a node writes: not in the event store, the ledger, or any file of the node's data folder but the store itself.

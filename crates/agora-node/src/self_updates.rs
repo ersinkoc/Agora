@@ -63,7 +63,8 @@ pub struct KindView {
 pub type ViewFn = dyn Fn(&str) -> Option<KindView> + Send + Sync;
 pub type LocateFn = dyn Fn(&str, &[PathBuf]) -> Option<PathBuf> + Send + Sync;
 pub type TextFn = dyn Fn(&str) -> String + Send + Sync;
-pub type NamesFn = dyn Fn() -> Vec<String> + Send + Sync;
+/// The stored secrets' names; `None` when they cannot be told, and then no program is run.
+pub type NamesFn = dyn Fn() -> Option<Vec<String>> + Send + Sync;
 pub type OutputFn = dyn Fn(v1::AgentSelfUpdateOutput) + Send + Sync;
 
 /// Lines waiting for the hub link (step 3): at most this many; a line past it is dropped, never waited for.
@@ -298,7 +299,9 @@ impl SelfUpdates {
         let exe = (self.locate)(&v.program, &v.install_dirs).ok_or_else(no)?;
         // A program whose path is not text cannot be shown or signed as it is: not offered.
         let executable = exe.to_str().ok_or_else(no)?.to_string();
-        let scrub = self.scrub_names(&v);
+        let scrub = self
+            .scrub_names(&v)
+            .ok_or_else(|| no().with("detail", "secrets_unreadable"))?;
         // t-6307: npm would install the update without the program's install scripts, which leaves it unable to start.
         if !check {
             if let Some(package) = npm::scripted_package(&exe) {
@@ -357,10 +360,11 @@ impl SelfUpdates {
         })
     }
 
-    fn scrub_names(&self, v: &KindView) -> Vec<String> {
+    /// The names kept out of an updater's environment; `None` when they cannot be told.
+    fn scrub_names(&self, v: &KindView) -> Option<Vec<String>> {
         let mut names = v.credential_env.clone();
-        names.extend((self.secret_names)());
-        names
+        names.extend((self.secret_names)()?);
+        Some(names)
     }
 
     /// `AgentSelfUpdate`, its signature already verified. Refused at once when the policy is off, the kind has no updater here, or
@@ -551,7 +555,13 @@ impl Runner {
         let Some(view) = (planner.view)(kind) else {
             return fail(ErrorCode::AgentUpdateNoUpdater, "kind", &plan.from_version);
         };
-        let scrub = updates.scrub_names(&view);
+        let Some(scrub) = updates.scrub_names(&view) else {
+            return fail(
+                ErrorCode::AgentUpdateNoUpdater,
+                "secrets_unreadable",
+                &plan.from_version,
+            );
+        };
         let marker = self.markers.join(id);
         let wrote = std::fs::create_dir_all(&self.markers).and_then(|()| {
             agora_platform::write_private(

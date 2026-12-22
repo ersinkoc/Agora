@@ -59,7 +59,13 @@ pub fn secret(say: &Say, o: &Opts) -> ExitCode {
     let args: Vec<&str> = o.positional.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["list"] => {
-            let names = store.list();
+            let Some(names) = store.stored().names() else {
+                say.err(
+                    key!("cli-secret-unreadable"),
+                    &[("folder", store.dir().display().to_string().into())],
+                );
+                return ExitCode::from(1);
+            };
             if names.is_empty() {
                 say.out(key!("cli-secret-none"), &[]);
             }

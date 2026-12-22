@@ -94,6 +94,34 @@ impl std::fmt::Debug for SecretStore {
     }
 }
 
+/// What the folder of secrets answers when asked which it holds. [`Unreadable`](Self::Unreadable) is never the same as holding none: a
+/// folder or an entry of it that cannot be read may still hold secrets that are read by their names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stored {
+    /// There is no such folder: nothing was ever stored.
+    NotThere,
+    /// Every entry was read: the names, sorted. Never a value.
+    Names(Vec<String>),
+    /// The folder, or an entry of it, cannot be read.
+    Unreadable,
+}
+
+impl Stored {
+    /// Whether it may hold a secret: anything but a certain no.
+    pub fn may_hold_any(&self) -> bool {
+        !matches!(self, Self::NotThere) && *self != Self::Names(Vec::new())
+    }
+
+    /// The names; `None` when they cannot be told.
+    pub fn names(self) -> Option<Vec<String>> {
+        match self {
+            Self::NotThere => Some(Vec::new()),
+            Self::Names(names) => Some(names),
+            Self::Unreadable => None,
+        }
+    }
+}
+
 impl SecretStore {
     /// The store of the node whose data folder is `data_dir`.
     pub fn in_data(data_dir: &Path) -> Self {
@@ -111,31 +139,45 @@ impl SecretStore {
         if !name_ok(name) {
             return Err(CredentialError::NameInvalid);
         }
-        if self
-            .list()
+        agora_platform::ensure_private_dir(&self.dir).map_err(CredentialError::Io)?;
+        let names = self.stored().names().ok_or_else(|| {
+            CredentialError::Io(io::Error::other("the secrets folder cannot be read"))
+        })?;
+        if names
             .iter()
             .any(|n| n != name && n.eq_ignore_ascii_case(name))
         {
             return Err(CredentialError::NameCollides);
         }
-        agora_platform::ensure_private_dir(&self.dir).map_err(CredentialError::Io)?;
         agora_platform::write_private(&self.dir.join(name), value.expose().as_bytes())
             .map_err(CredentialError::Io)
     }
 
-    /// The names of the stored secrets, sorted. Never a value.
-    pub fn list(&self) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else {
-            return Vec::new();
+    /// The stored secrets' names, or that they cannot be told.
+    pub fn stored(&self) -> Stored {
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Stored::NotThere,
+            Err(_) => return Stored::Unreadable,
         };
-        let mut names: Vec<String> = entries
-            .filter_map(Result::ok)
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| name_ok(n))
-            .collect();
+        let mut names = Vec::new();
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return Stored::Unreadable;
+            };
+            let Some(name) = entry.file_name().into_string().ok().filter(|n| name_ok(n)) else {
+                continue;
+            };
+            match entry.file_type() {
+                Ok(t) if t.is_file() => names.push(name),
+                Ok(_) => {}
+                // Removed since it was listed.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => return Stored::Unreadable,
+            }
+        }
         names.sort();
-        names
+        Stored::Names(names)
     }
 
     /// Whether `name` is stored (no value is read).
@@ -321,24 +363,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// "Cannot tell" is never "holds none": not for the folder, nor for what is in its way.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("unreadable");
+        let store = SecretStore::in_data(&d);
+        assert!(!store.stored().may_hold_any());
+        std::fs::create_dir_all(store.dir()).unwrap();
+        assert!(!store.stored().may_hold_any());
+        store.set("A_TOKEN", &Secret::new("one").unwrap()).unwrap();
+        std::fs::set_permissions(store.dir(), std::fs::Permissions::from_mode(0o300)).unwrap();
+        // Root reads it all the same.
+        if std::fs::read_dir(store.dir()).is_err() {
+            assert_eq!(store.stored(), Stored::Unreadable);
+            assert!(store.stored().may_hold_any());
+            assert_eq!(store.get("A_TOKEN").unwrap().expose(), "one");
+            let two = Secret::new("two").unwrap();
+            assert!(matches!(
+                store.set("B_KEY", &two),
+                Err(CredentialError::Io(_))
+            ));
+        }
+        std::fs::set_permissions(store.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(store.stored().names().unwrap(), ["A_TOKEN"]);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(store.dir(), "a file where the folder belongs").unwrap();
+        assert_eq!(store.stored(), Stored::Unreadable);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_store_round_trips_and_lists_names_only() {
         let d = tmp("store");
         let store = SecretStore::in_data(&d);
-        assert!(store.list().is_empty());
+        assert_eq!(store.stored(), Stored::NotThere);
         store.set("B_KEY", &Secret::new("one").unwrap()).unwrap();
         store.set("A_TOKEN", &Secret::new("two").unwrap()).unwrap();
         store
             .set("A_TOKEN", &Secret::new("three").unwrap())
             .unwrap();
-        assert_eq!(store.list(), ["A_TOKEN", "B_KEY"]);
+        assert_eq!(store.stored().names().unwrap(), ["A_TOKEN", "B_KEY"]);
         assert_eq!(store.get("A_TOKEN").unwrap().expose(), "three");
         assert!(store.has("B_KEY") && !store.has("C"));
         assert!(store.get("C").is_none());
         // A stray file that is not a plain name is not listed.
         std::fs::write(store.dir().join("A.tmp-1"), "x").unwrap();
         std::fs::write(store.dir().join("not a name"), "x").unwrap();
-        assert_eq!(store.list(), ["A_TOKEN", "B_KEY"]);
+        assert_eq!(store.stored().names().unwrap(), ["A_TOKEN", "B_KEY"]);
         assert!(matches!(
             store.set("PATH", &Secret::new("x").unwrap()),
             Err(CredentialError::NameInvalid)
@@ -360,10 +434,10 @@ mod tests {
             store.set("a_token", &Secret::new("x").unwrap()),
             Err(CredentialError::NameCollides)
         ));
-        assert_eq!(store.list(), ["A_TOKEN", "B_KEY"]);
+        assert_eq!(store.stored().names().unwrap(), ["A_TOKEN", "B_KEY"]);
         assert!(store.remove("A_TOKEN").unwrap());
         assert!(!store.remove("A_TOKEN").unwrap());
-        assert_eq!(store.list(), ["B_KEY"]);
+        assert_eq!(store.stored().names().unwrap(), ["B_KEY"]);
         assert!(matches!(
             store.remove("a/b"),
             Err(CredentialError::NameInvalid)
@@ -387,7 +461,7 @@ mod tests {
         std::fs::write(d.join("elsewhere"), "stolen").unwrap();
         std::os::unix::fs::symlink(d.join("elsewhere"), store.dir().join("B_KEY")).unwrap();
         assert!(store.get("B_KEY").is_none());
-        assert_eq!(store.list(), ["A_TOKEN"]);
+        assert_eq!(store.stored().names().unwrap(), ["A_TOKEN"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

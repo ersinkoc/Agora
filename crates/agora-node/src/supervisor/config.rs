@@ -2700,7 +2700,7 @@ impl Supervisor {
 
     /// ADR-0082, decision 4: where the node requires its control token, the file must lie outside every folder the agent may read or
     /// write, because Landlock cannot say "except" (`Sandbox::deny` is ignored there). ADR-0084: the same for the folder of stored
-    /// secrets (only once it holds one): a grant that reaches it would hand a confined agent every secret in it. #1114: and, where
+    /// secrets (only once it holds one, or cannot be read): a grant that reaches it would hand a confined agent every secret in it. #1114: and, where
     /// `Sandbox::deny` is ignored, for every path the node keeps closed to agents. Refused, never started. #1150: the paths checked are
     /// handed to the platform (`Sandbox::closed`, with `link_ok` as `Sandbox::closed_links_ok`, #1146), which checks each grant again
     /// as it opens it for the kernel.
@@ -2720,7 +2720,8 @@ impl Supervisor {
             ));
         }
         if let Some(store) = self.credentials.store() {
-            if !store.list().is_empty() {
+            // One that cannot be read counts as holding some: "cannot tell" refuses.
+            if store.stored().may_hold_any() {
                 if sb.path_reachable(store.dir(), profile) {
                     return Err(SupervisorError::SandboxRefused(
                         kind.to_string(),

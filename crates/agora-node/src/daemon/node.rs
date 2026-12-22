@@ -1251,11 +1251,15 @@ impl Node {
                 cfg.data_dir.clone(),
                 installs.busy_slot(),
                 Arc::new(move || {
-                    let (candidates, mut scrub) = sup
+                    let (mut candidates, mut scrub) = sup
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .version_candidates();
-                    scrub.extend(store.list());
+                    match store.stored().names() {
+                        Some(names) => scrub.extend(names),
+                        // Which names to keep from a program is not known: none is run for its version now.
+                        None => candidates.iter_mut().for_each(|c| c.update = None),
+                    }
                     (candidates, scrub)
                 }),
                 Arc::new(move |text| board.redact_text(text)),
@@ -1282,7 +1286,7 @@ impl Node {
                             .self_update_view(kind)
                     }),
                     Arc::new(move |text: &str| board.redact_text(text)),
-                    Arc::new(move || store.list()),
+                    Arc::new(move || store.stored().names()),
                 )
                 .with_policy_file(cfg.data_dir.join(POLICY_FILE))
                 .with_finished(Arc::new(move |event, path| versions.record(event, path)))

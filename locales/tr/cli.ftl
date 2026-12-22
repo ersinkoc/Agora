@@ -1363,6 +1363,7 @@ cli-secret-set = { $name } bu makinede saklandı. Değer burada kalır: Agora'ya
 cli-secret-removed = { $name } silindi.
 cli-secret-not-found = Burada { $name } adlı bir sır saklı değil.
 cli-secret-none = Bu makinede saklı bir sır yok.
+cli-secret-unreadable = Saklı sırların klasörü okunamıyor, bu yüzden adları gösterilemiyor: { $folder }. Klasörün sizin olduğunu ve onu açabildiğinizi denetleyin. O zamana kadar ona erişebilecek bir ajan başlatılmaz.
 cli-secret-name = { $name }
 cli-secret-bad-name = Bu ad kullanılamaz: yalnızca harf, rakam ve alt çizgi kullanın, rakamla başlamasın ve sistemin ya da Agora'nın kullandığı bir ad olmasın.
 cli-secret-bad-value = Değer en çok 8192 baytlık tek bir satır olmalı, denetim karakteri içermemeli. Hiçbir şey saklanmadı.

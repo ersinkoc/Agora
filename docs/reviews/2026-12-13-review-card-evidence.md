@@ -45,6 +45,9 @@ and `..._refuses_an_adapter_start_and_resume` (`unwrap_err()` on an Ok: the star
 - **Left:** the failing run's own environment. Running the binary directly without `CARGO` or the toolchain on `PATH` fails the other way (the test
   builds the fake agent with `cargo`, `NotFound`), which is not this failure. To decide it: run the failing test from a shell that is not an agent
   (or under strace for `landlock_*`), and compare; agent-46 (Codex) did not give its process environment.
+- **Settled 2026-12-22 (agent-69).** With the target folder given through a `..` (`CARGO_TARGET_DIR=<a>/../<b>`), both tests fail in just this
+  way, every time: the tests build their grant from that path, and the policy takes no path with `..`, so the grant is gone and the start is
+  allowed. Whether agent-46's run had such a path is not known. The tests now use the folder's real path.
 
 ## WHITE, 0.3.71
 

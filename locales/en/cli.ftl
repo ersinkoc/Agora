@@ -1405,6 +1405,7 @@ cli-secret-set = Stored { $name } on this machine. The value stays here: it is n
 cli-secret-removed = Removed { $name }.
 cli-secret-not-found = No secret named { $name } is stored here.
 cli-secret-none = No secret is stored on this machine.
+cli-secret-unreadable = The folder of stored secrets cannot be read, so its names cannot be shown: { $folder }. Check that it is yours and that you can open it. Until then, an agent that could reach it is not started.
 cli-secret-name = { $name }
 cli-secret-bad-name = That is not a usable name: use letters, digits and underscores only, not starting with a digit, and not a name the system or Agora uses.
 cli-secret-bad-value = The value must be one line of at most 8192 bytes, with no control characters. Nothing was stored.

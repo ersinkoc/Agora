@@ -178,7 +178,8 @@ names Claude Code and Codex read are removed from every agent that is not listed
 
 Three limits of the protection around the store itself. (a) With `sandbox = off` an agent is not confined and can read `<data>/secrets` like any
 file of yours; the store protects nothing from an unconfined agent. (b) The node refuses to start a confined agent whose read or write grants
-reach the secrets folder (`agent.sandbox_unavailable`, reason `secrets_reachable`), but only **at start** and only once a secret is stored
+reach the secrets folder (`agent.sandbox_unavailable`, reason `secrets_reachable`), but only **at start** and only once a secret is stored, or while
+the folder cannot be read
 (on Linux a grant that reaches the data folder is refused whether or not a secret is stored, reason `protected_path_reachable`, #1114):
 a secret you add while an agent with a broad grant (a read grant on your whole data folder or above) is already running is not caught, so
 restart such agents after storing a secret. (c) Names Windows cannot use as file names (`CON`, `NUL`, `COM1`, ...) and a name that differs from
