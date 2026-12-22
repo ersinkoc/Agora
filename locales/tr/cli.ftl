@@ -273,6 +273,7 @@ doctor-program-reads-unreadable = Kısıtlı ajanlara açık tutulan program kla
 # K19: needs a native read.
 doctor-shutdown-notice-missing = Bu makine kapanırken ya da yeniden başlarken yerel hizmete haber vermiyor (sistem veriyolunda logind yok; bir konteynerde ya da systemd'siz bir sistemde olduğu gibi): yerel hizmet durumunu yalnızca durması istendiğinde kaydeder, bu yüzden o anda yazmakta olduğu şey yarım kalabilir.
 doctor-disk-low = { $detail } klasörünü tutan diskte yalnızca { $free } GB boş yer var (diskin %{ $percent }'i). Dolu bir diskte yerel hizmet başlayamaz, çalışan da kaydedemediklerini kaybeder. O diskte yer açın.
+doctor-disk-full = { $detail } klasörünü tutan disk dolu: Agora oraya hiçbir şey kaydedemiyor. O diskte yer açın. Çalışan ajanlar çalışmaya devam eder.
 doctor-confined-namespaces-off = Kısıtlı ajanlar burada kendilerine ait ad alanı alamıyor ({ $detail ->
     [userns_restricted] Ubuntu, bir programa kullanıcı ad alanını yalnızca buna izin veren bir AppArmor profiliyle veriyor; `sudo agora confinement enable-namespaces` Agora için bir tane yazar
     [userns_disabled] ayrıcalıksız kullanıcı ad alanları kapalı: kernel.unprivileged_userns_clone = 0
@@ -533,7 +534,7 @@ cli-devices-not-enrolled = Bu makine bir Agora'ya kayıtlı değil. Önce "agora
 cli-node-in-use = { $dir } veri klasöründe (ya da onun denetim soketinde) zaten başka bir yerel hizmet çalışıyor. Hiçbir şey okunmadı ya da değiştirilmedi. Önce o yerel hizmeti durdurun ya da başka bir veri klasörü kullanın.
 cli-link-busy = { $dir } bağlantı klasörü, zamanında bitmeyen başka bir Agora komutunun elinde (durdurulmuş ya da yanıt vermiyor). Ondan hiçbir şey okunmadı. O komutu sonlandırıp yeniden deneyin.
 cli-link-unreadable = { $dir } bağlantı klasörü okunamadı ({ $reason }). Ondan hiçbir şey okunmadı.
-cli-storage-full = { $dir } klasörüne yeni veri yazılamıyor: diskinde boş yer kalmadı. O diskte yer açın, sonra yeniden başlatın.
+cli-storage-full = { $dir } klasörüne yeni veri yazılamıyor: diskinde boş yer kalmadı. O diskte yer açın, sonra yeniden başlatın. Çalışan ajanlar çalışmaya devam eder.
 cli-storage-read-only = { $dir } klasörüne yazılamıyor: salt okunur bir diskte. Yazılabilir bir diskteki klasörü kullanın ya da o diski yazılabilir yapın, sonra yeniden başlatın.
 cli-storage-denied = Kullanıcınızın { $dir } klasörüne yazma izni yok. Kullanıcınıza yazma izni verin ya da başka bir klasör kullanın, sonra yeniden başlatın.
 cli-local-link-address-unsaved = Agora bağlantı kabul ediyor. Bu makinenin bağlantı adresi kaydedilemedi ({ $reason }).

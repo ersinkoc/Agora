@@ -1187,23 +1187,34 @@ pub fn disk_space_of(folder: &Path) -> Option<(String, u64, u64)> {
         .map(|d| (d.mount, d.total_bytes, d.free_bytes))
 }
 
-/// t-8085: one note (`disk-low`, detail: the folder, args: `free` in GB and `percent` of the disk) per disk that holds one of `folders`
-/// (the node's data folder, the hub's) and has under 10% or under 5 GiB free: a node on a full disk cannot start, and one that runs
-/// loses what it writes. `space` reads a folder's disk (see [`disk_space_of`]); two folders on one disk are one note.
+/// t-8085: one line (`disk-low`, detail: the folder) per disk that holds one of `folders` (the node's data folder, the hub's). A failure
+/// where nothing more fits into the folder (`full`, a write that is tried, so it holds on every file system and without inodes or quota
+/// too, t-13343). Else a note (args: `free` in GB and `percent` of the disk) under 10% or under 5 GiB free, where `space` can read the
+/// disk (see [`disk_space_of`]). Two folders on one disk are one line, the full one's before the low one's.
 pub fn disk_checks(
     folders: &[&Path],
     space: impl Fn(&Path) -> Option<(String, u64, u64)>,
+    full: impl Fn(&Path) -> bool,
 ) -> Vec<Check> {
     let mut seen: Vec<String> = Vec::new();
     let mut out = Vec::new();
-    for folder in folders {
-        let Some((mount, total, free)) = space(folder) else {
-            continue;
-        };
-        if total == 0 || seen.contains(&mount) {
+    let mut read: Vec<_> = folders.iter().map(|f| (f, full(f), space(f))).collect();
+    read.sort_by_key(|(_, full, _)| !full);
+    for (folder, full, space) in read {
+        if let Some((mount, _, _)) = &space {
+            if seen.contains(mount) {
+                continue;
+            }
+            seen.push(mount.clone());
+        }
+        let name = folder.display().to_string();
+        if full {
+            out.push(check("disk-low", Status::Fail, name));
             continue;
         }
-        seen.push(mount);
+        let Some((_, total, free)) = space.filter(|(_, total, _)| *total > 0) else {
+            continue;
+        };
         if free < LOW_DISK_BYTES || u128::from(free) * 100 < u128::from(total) * LOW_DISK_PERCENT {
             // One decimal in GB; two under 1 GB, where one would say "0.0".
             let gb = if free < 1024 * 1024 * 1024 {
@@ -1214,7 +1225,7 @@ pub fn disk_checks(
                 format!("{}.{}", tenths / 10, tenths % 10)
             };
             let percent = u128::from(free) * 100 / u128::from(total);
-            let mut c = check("disk-low", Status::Warn, folder.display().to_string());
+            let mut c = check("disk-low", Status::Warn, name);
             c.args = vec![("free", gb), ("percent", percent.to_string())];
             out.push(c);
         }
@@ -3890,17 +3901,17 @@ mod tests {
         let a = Path::new("/data/a");
         let b = Path::new("/data/b");
         // Control: plenty of room (40%), and exactly 10% and exactly 5 GiB are not "under".
-        assert!(disk_checks(&[a], disk("/", 1000 * GIB, 400 * GIB)).is_empty());
+        assert!(disk_checks(&[a], disk("/", 1000 * GIB, 400 * GIB), |_: &Path| false).is_empty());
         assert!(
-            disk_checks(&[a], disk("/", 1000 * GIB, 100 * GIB)).is_empty(),
+            disk_checks(&[a], disk("/", 1000 * GIB, 100 * GIB), |_: &Path| false).is_empty(),
             "exactly 10%"
         );
         assert!(
-            disk_checks(&[a], disk("/", 20 * GIB, 5 * GIB)).is_empty(),
+            disk_checks(&[a], disk("/", 20 * GIB, 5 * GIB), |_: &Path| false).is_empty(),
             "exactly 5 GiB"
         );
         // Under 10% of a big disk.
-        let low = disk_checks(&[a], disk("/", 1000 * GIB, 40 * GIB));
+        let low = disk_checks(&[a], disk("/", 1000 * GIB, 40 * GIB), |_: &Path| false);
         assert_eq!(low.len(), 1);
         assert_eq!((low[0].id, low[0].status), ("disk-low", Status::Warn));
         assert_eq!(low[0].detail, "/data/a");
@@ -3909,20 +3920,33 @@ mod tests {
             vec![("free", "40.0".to_string()), ("percent", "4".to_string())]
         );
         // Under 5 GiB of a small disk, though 20% of it.
-        let small = disk_checks(&[a], disk("/", 20 * GIB, 4 * GIB + GIB / 2));
+        let small = disk_checks(&[a], disk("/", 20 * GIB, 4 * GIB + GIB / 2), |_: &Path| {
+            false
+        });
         assert_eq!(small[0].args[0], ("free", "4.5".to_string()));
-        let tiny = disk_checks(&[a], disk("/", 20 * GIB, GIB / 4));
+        let tiny = disk_checks(&[a], disk("/", 20 * GIB, GIB / 4), |_: &Path| false);
         assert_eq!(
             tiny[0].args[0],
             ("free", "0.25".to_string()),
             "under 1 GB: two decimals"
         );
         // Two folders on one disk: one note, for the first; on two disks: two.
-        assert_eq!(disk_checks(&[a, b], disk("/", 1000 * GIB, GIB)).len(), 1);
+        assert_eq!(
+            disk_checks(&[a, b], disk("/", 1000 * GIB, GIB), |_: &Path| false).len(),
+            1
+        );
         let two = |p: &Path| Some((p.display().to_string(), 1000 * GIB, GIB));
-        assert_eq!(disk_checks(&[a, b], two).len(), 2);
+        assert_eq!(disk_checks(&[a, b], two, |_: &Path| false).len(), 2);
         // A disk that cannot be read, or reports no size, gives no note.
-        assert!(disk_checks(&[a], |_: &Path| None).is_empty());
-        assert!(disk_checks(&[a], disk("/", 0, 0)).is_empty());
+        assert!(disk_checks(&[a], |_: &Path| None, |_: &Path| false).is_empty());
+        assert!(disk_checks(&[a], disk("/", 0, 0), |_: &Path| false).is_empty());
+        // t-13343: a full one is a failure, also on a file system whose room is not read, and before the low one on the same disk.
+        let b_full = |f: &Path| f == b;
+        let line = |c: &Check| (c.id, c.status, c.detail.clone());
+        let failure = vec![("disk-low", Status::Fail, b.display().to_string())];
+        for space in [Some(("/".to_string(), 1000 * GIB, GIB)), None] {
+            let found = disk_checks(&[a, b], |_: &Path| space.clone(), b_full);
+            assert_eq!(found.iter().map(line).collect::<Vec<_>>(), failure);
+        }
     }
 }

@@ -830,7 +830,7 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     crate::private_home(&h);
     for d in ["run", "logs"] {
         if let Err(e) = std::fs::create_dir_all(h.join(d)) {
-            return fail(&e);
+            return frontdoor::start_failed(say, &h, &e);
         }
     }
     let lock = role.lock(&h);

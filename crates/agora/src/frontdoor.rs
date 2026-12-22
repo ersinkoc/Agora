@@ -571,7 +571,7 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
             }
             if changed {
                 if let Err(e) = save(&h, &m) {
-                    return failed(say, &e.to_string());
+                    return start_failed(say, &h, &e);
                 }
             }
             if resume_saved {
@@ -621,7 +621,7 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
                         m.hub_listen = l;
                     }
                     if let Err(e) = save(&h, &m) {
-                        return failed(say, &e.to_string());
+                        return start_failed(say, &h, &e);
                     }
                     say.out(
                         key!("frontdoor-saved"),
@@ -866,7 +866,7 @@ pub(crate) fn lock_failed(say: &Say, lock: &Path, e: &std::io::Error) -> ExitCod
         std::io::ErrorKind::TimedOut => key!("frontdoor-lock-busy"),
         std::io::ErrorKind::InvalidInput => key!("frontdoor-lock-unsafe"),
         std::io::ErrorKind::PermissionDenied => key!("frontdoor-lock-not-yours"),
-        _ => return failed(say, &e.to_string()),
+        _ => return start_failed(say, lock.parent().unwrap_or(lock), e),
     };
     say.err(id, &[("path", path)]);
     ExitCode::from(1)
@@ -885,6 +885,15 @@ fn down_lock_failed(say: &Say, lock: &Path, e: &std::io::Error) -> ExitCode {
         &[("path", PathBuf::from(guard).display().to_string().into())],
     );
     ExitCode::from(1)
+}
+
+/// A start that failed on a write in `dir`: a full, read-only or closed folder is named with what to do (t-13343), anything else is passed
+/// on as the reason.
+pub(crate) fn start_failed(say: &Say, dir: &Path, e: &std::io::Error) -> ExitCode {
+    if crate::storagecheck::say_error(say, dir, e) {
+        return ExitCode::from(1);
+    }
+    failed(say, &e.to_string())
 }
 
 fn failed(say: &Say, reason: &str) -> ExitCode {
@@ -1427,6 +1436,9 @@ pub(crate) fn ensure(
                     );
                     return Err(ExitCode::from(1));
                 }
+                if crate::storagecheck::say_error(say, home, &e) {
+                    return Err(ExitCode::from(1));
+                }
                 say.err(
                     key!("frontdoor-not-ready"),
                     &[
@@ -1485,7 +1497,7 @@ fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<(), E
     // t-5219 F2560: Agora's folder is made (or closed) as the person's only before anything is put in it.
     crate::private_home(home);
     for d in ["logs", "run"] {
-        std::fs::create_dir_all(home.join(d)).map_err(|e| failed(say, &e.to_string()))?;
+        std::fs::create_dir_all(home.join(d)).map_err(|e| start_failed(say, home, &e))?;
     }
     if m.has("hub") {
         // ADR-0067: the hub is never started on a public address without the screen password; said here, in words, instead of in a log.
@@ -1940,6 +1952,19 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
             ("ui", m.ui.as_str().into()),
         ],
     );
+    // t-13343: a full disk explains whatever else is wrong below, so it comes first. Tried here, as `agora doctor` does, so it is said while
+    // nothing runs too.
+    let data = o_data.clone().unwrap_or_else(|| h.join("data"));
+    for full in crate::disk_checks_here(&data, &m.hub_dir)
+        .into_iter()
+        .filter(|c| c.status == agora_node::doctor::Status::Fail)
+    {
+        detail(
+            say,
+            key!("doctor-disk-full"),
+            &[("detail", full.detail.into())],
+        );
+    }
     for role in [Role::Hub, Role::Node, Role::Standby] {
         if !m.has(role.name()) {
             continue;
@@ -2027,7 +2052,6 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                         .map(|t| t.trim().to_string())
                 };
                 let running = held.is_some() || answers;
-                let data = o_data.clone().unwrap_or_else(|| h.join("data"));
                 if let Some(line) = link_line(
                     say,
                     read("url").zip(read("node-id")),

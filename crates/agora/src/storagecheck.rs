@@ -41,9 +41,22 @@ impl Problem {
     }
 }
 
-/// Writes one block into a scratch file in `dir` (the nearest folder that exists, when `dir` is not made yet) and removes it. A full
-/// disk often still makes the empty file, so the block is written and flushed to disk. `None` when it worked or failed another way.
+/// How much [`probe`] writes: a start needs more than one block (logs, locks, a database's log), so a disk with a few kB left is full too.
+const PROBE: usize = 1 << 20;
+
+/// Writes [`PROBE`] bytes into a scratch file in `dir` (the nearest folder that exists, when `dir` is not made yet) and removes it. A full
+/// disk often still makes the empty file, so they are written and flushed to disk. `None` when it worked or failed another way.
 pub(crate) fn probe(dir: &Path) -> Option<Problem> {
+    probe_with(dir, |f| {
+        f.write_all(&vec![0u8; PROBE]).and_then(|()| f.sync_all())
+    })
+}
+
+/// [`probe`] with the write given: whatever it does, half a write too, the file it was given is gone afterwards.
+fn probe_with(
+    dir: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Option<Problem> {
     let mut at = dir;
     while !at.is_dir() {
         at = at.parent()?;
@@ -56,12 +69,32 @@ pub(crate) fn probe(dir: &Path) -> Option<Problem> {
         .open(&file)
         .and_then(|mut f| {
             created = true;
-            f.write_all(&[0u8; 4096]).and_then(|()| f.sync_all())
+            write(&mut f)
         });
     if created {
         let _ = std::fs::remove_file(&file);
     }
     result.err().as_ref().and_then(Problem::from_io)
+}
+
+/// Says which folder cannot be written and what to do, when `e`, the error of a write in `dir`, means that. `false` leaves the caller to
+/// say what it did before.
+pub(crate) fn say_error(say: &Say, dir: &Path, e: &std::io::Error) -> bool {
+    let Some(problem) = Problem::from_io(e) else {
+        return false;
+    };
+    say_problem(say, dir, problem);
+    true
+}
+
+fn say_problem(say: &Say, dir: &Path, problem: Problem) {
+    say.err(problem.id(), &[("dir", dir.display().to_string().into())]);
+}
+
+/// Whether nothing more fits into `dir`: no room, no inodes or a quota that is used up, on any file system. A folder this user may not
+/// write in is not that.
+pub(crate) fn is_full(dir: &Path) -> bool {
+    probe(dir) == Some(Problem::Full)
 }
 
 /// After a start failed: says which folder cannot be written and what to do, when it is the cause. `false` leaves the caller to say
@@ -70,7 +103,7 @@ pub(crate) fn say_if_unwritable(say: &Say, dir: &Path) -> bool {
     let Some(problem) = probe(dir) else {
         return false;
     };
-    say.err(problem.id(), &[("dir", dir.display().to_string().into())]);
+    say_problem(say, dir, problem);
     true
 }
 
@@ -110,6 +143,26 @@ mod tests {
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
         let _ = std::fs::remove_dir_all(&closed);
         let _ = std::fs::remove_dir_all(&ok);
+    }
+
+    /// t-13343: a disk that fills in the middle of the write leaves no scratch file, and only a lack of room counts as full.
+    #[test]
+    fn a_write_that_stops_half_way_leaves_nothing_and_is_a_full_disk() {
+        let dir = scratch("half");
+        for (kind, full) in [
+            (std::io::ErrorKind::StorageFull, true),
+            (std::io::ErrorKind::QuotaExceeded, true),
+            (std::io::ErrorKind::PermissionDenied, false),
+        ] {
+            let found = probe_with(&dir, |f| {
+                f.write_all(b"half")?;
+                Err(kind.into())
+            });
+            assert_eq!(found == Some(Problem::Full), full, "{kind:?}");
+            assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+        }
+        assert!(!is_full(&dir), "control: room");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

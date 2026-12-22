@@ -277,6 +277,7 @@ doctor-program-reads-unreadable = The list of program folders kept open to confi
 # K19: Linux without logind: no shutdown notice reaches the node.
 doctor-shutdown-notice-missing = This machine does not tell the local service when it shuts down or restarts (no logind on the system bus, as in a container or a system without systemd): the local service saves its state only when it is told to stop, so what it was writing at that moment can be cut short.
 doctor-disk-low = The disk that holds { $detail } has only { $free } GB free ({ $percent }% of it). A local service cannot start on a full disk, and one that runs loses what it cannot save. Free some space on that disk.
+doctor-disk-full = The disk that holds { $detail } is full: Agora cannot save anything there. Free some space on that disk. Agents that are running go on.
 doctor-confined-namespaces-off = Confined agents get no namespaces of their own here ({ $detail ->
     [userns_restricted] Ubuntu lets a program have user namespaces only under an AppArmor profile that allows them; `sudo agora confinement enable-namespaces` writes one for Agora
     [userns_disabled] unprivileged user namespaces are switched off: kernel.unprivileged_userns_clone = 0
@@ -577,7 +578,7 @@ cli-devices-not-enrolled = This machine is not enrolled with an Agora. Run "agor
 cli-node-in-use = Another local service already runs on the data folder { $dir } (or on its control socket). Nothing was read or changed. Stop that local service first, or use another data folder.
 cli-link-busy = The link folder { $dir } is held by another Agora command that has not finished in time (stopped, or not answering). Nothing was read from it. End that command, then try again.
 cli-link-unreadable = The link folder { $dir } could not be read ({ $reason }). Nothing was read from it.
-cli-storage-full = The folder { $dir } cannot take new data: its disk has no space left. Free some space on that disk, then start again.
+cli-storage-full = The folder { $dir } cannot take new data: its disk has no space left. Free some space on that disk, then start again. Agents that are running go on.
 cli-storage-read-only = The folder { $dir } cannot be written: it is on a read-only disk. Use a folder on a disk that can be written to, or make that disk writable, then start again.
 cli-storage-denied = Your user may not write in the folder { $dir }. Give your user write access to it, or use another folder, then start again.
 cli-local-link-address-unsaved = Your Agora is listening. The address for this machine's connection could not be saved ({ $reason }).

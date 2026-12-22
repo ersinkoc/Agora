@@ -1261,6 +1261,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("confined-folder-unlabelable", _) => key!("doctor-confined-folder-unlabelable"),
         ("confined-shared-shm", _) => key!("doctor-confined-shared-shm"),
         ("shutdown-notice-missing", _) => key!("doctor-shutdown-notice-missing"),
+        ("disk-low", Status::Fail) => key!("doctor-disk-full"),
         ("disk-low", _) => key!("doctor-disk-low"),
         ("show-secret", _) => key!("doctor-show-secret"),
         ("agent-install-dir-refused", _) => key!("doctor-agent-install-dir-refused"),
@@ -1433,6 +1434,23 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
     })
 }
 
+/// t-8085: the disk that holds the node's data folder, and the hub's folder when this machine has one, is nearly full or full. For
+/// `agora doctor`, and `agora status` says the full one.
+fn disk_checks_here(
+    data: &std::path::Path,
+    hub: &std::path::Path,
+) -> Vec<agora_node::doctor::Check> {
+    let mut folders = vec![data];
+    if hub.exists() {
+        folders.push(hub);
+    }
+    agora_node::doctor::disk_checks(
+        &folders,
+        agora_node::doctor::disk_space_of,
+        storagecheck::is_full,
+    )
+}
+
 fn doctor(say: &Say, o: &Opts) -> ExitCode {
     use agora_node::doctor::{healthy, run, Inputs, Status};
     let h = home();
@@ -1442,19 +1460,10 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
         manifests_dir: o.manifests.clone().unwrap_or_else(|| h.join("manifests")),
         agora_home: agora_adapters::package::agora_home(),
     });
-    // t-8085: the disk that holds the node's data folder, and the hub's folder when this machine has one, is nearly full.
-    {
-        let data = o.data.clone().unwrap_or_else(|| h.join("data"));
-        let hub = hubcli::hub_dir(o);
-        let mut folders: Vec<&std::path::Path> = vec![&data];
-        if hub.exists() {
-            folders.push(&hub);
-        }
-        checks.extend(agora_node::doctor::disk_checks(
-            &folders,
-            agora_node::doctor::disk_space_of,
-        ));
-    }
+    checks.extend(disk_checks_here(
+        &o.data.clone().unwrap_or_else(|| h.join("data")),
+        &hubcli::hub_dir(o),
+    ));
     checks.extend(alternatescmd::doctor(o));
     // ADR-0151 decision 4: the AppArmor profile that gives confined agents namespaces names a program an update moved.
     checks.extend(confinementcmd::doctor());

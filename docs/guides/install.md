@@ -393,7 +393,8 @@ Stop the command-line program before removing it. The Windows desktop app is a s
 ## If something goes wrong
 
 Run `agora doctor` on the affected machine. A disk warning identifies the data folder and remaining space
-when less than 10% or less than 5 GB is free. Free space on the disk that holds that folder. If startup
+when less than 10% or less than 5 GB is free. A full disk is reported as a failure. Free space on the
+disk that holds that folder; agents that are running go on. If startup
 reports a read-only disk or denied access, check that the account running the service can write to the
 named folder and that the disk is writable. Retry startup after fixing the reported problem.
 
