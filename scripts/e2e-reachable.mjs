@@ -9,6 +9,7 @@ import { collectPageErrors, root, startStack } from './browser-harness.mjs';
 
 const DOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 import { meshRelay } from './mesh-relay.mjs';
+import { checkPluginTerminalLink } from './plugin-terminal-link.mjs';
 import { goPlace } from './e2e-frame.mjs';
 
 const list = JSON.parse(readFileSync(join(root, 'scripts/reachable.json'), 'utf8'));
@@ -91,6 +92,12 @@ try {
     else if (s.select) {
       const el = page.locator(s.select).locator('visible=true').first();
       if ((await el.getAttribute('aria-selected')) !== 'true' && (await el.getAttribute('aria-current')) !== 'page') await el.click();
+    }
+    else if (s.pluginLink) {
+      const browser = page.context().browser();
+      await checkPluginTerminalLink(browser, origin, browser.browserType().name(), (ok, what) => {
+        if (!ok) throw new Error(what);
+      });
     }
     else if (s.key) await page.keyboard.press(s.key);
     // A file picker opened from a button gets one 1x1 PNG (an image to send); `fill` puts words in a text box.

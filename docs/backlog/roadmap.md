@@ -596,7 +596,9 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   - [x] P2 palette commands and keybindings declared by a plugin (the safe-mode key stays unbindable): `commands` in the manifest with
     `commands.add`, listed under Plugins, keys the person gives, never the palette's or Needs you's ([keybindings](../ux/keybindings.md#plugins-commands-adr-0114-amendment-b-b6), T82)
   - [x] P3 a status-line segment and notices the window draws ([ADR-0114 Amendment C](../adr/0114-community-plugins-run-sandboxed-and-ask-for-what-they-see.md#amendment-c-accepted-2026-12-05-proposed-2026-12-04-p3-a-status-line-segment-and-notices-the-host-draws), `95e3d5d3d`)
-  - [ ] P4 link handlers (t-6655): a declared pattern in terminal output opens the plugin's panel. Gate the terminal step on the benchmark.
+  - [x] P4 link handlers (t-6655). Clicking a match in the desktop browser terminal opens the granted plugin's panel.
+    The local plugin build (`9018366df`) records the hover and pane benchmarks. Reviewed hub packages followed in
+    `270ebdb9f`. Checks in the Linux, macOS and Windows desktop webviews remain under t-6678.
   - [ ] P5 read-only window-side events (**decision**). Node-side automations need their own ADR, with timing also to be decided.
 - [x] **M5.5 A gallery** for the theme and plugin catalogs (ADR-0120): previews, sort by popular, new, name or author, search, plugin
   screenshots, one-step theme install (a plugin is still installed by the hub's owner)
