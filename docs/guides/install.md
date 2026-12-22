@@ -177,7 +177,7 @@ right-click > Open the first time, and Windows SmartScreen asks you to choose Mo
 
 ### Connect the desktop app
 
-1. On **Connect to a hub**, enter the **Hub address** with its port, for example `192.168.2.111:7443`.
+1. On **Connect to your Agora**, enter **Your Agora's address** with its port, for example `192.168.2.111:7443`.
    If `agora desktop` already filled in the correct address and certificate, go to step 3.
 2. Choose **Get it from this address**. If the app cannot get the certificate, run `agora hub ca` on
    the machine that runs your Agora. Paste the complete output, including the first and last lines,
