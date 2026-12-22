@@ -86,11 +86,15 @@ fn a_stop_that_keeps_agents_ends_a_confined_one_and_takes_its_permissions_back()
         Ok(_) => {}
         // Refused before start where every user may create files, or the label cannot be set (as in `confined_git_commit.rs`): keep
         // only the user, with Full control, and SYSTEM, and start again.
-        Err(SupervisorError::SandboxRefused(
-            _,
-            _,
-            why @ ("broad_write_grant" | "label_failed"),
-        )) => {
+        Err(
+            SupervisorError::SandboxRefused(_, _, why @ ("broad_write_grant" | "label_failed"))
+            | SupervisorError::SandboxRefusedAt(
+                _,
+                _,
+                why @ ("broad_write_grant" | "label_failed"),
+                _,
+            ),
+        ) => {
             eprintln!("refused before start ({why}); tightening the test folder");
             let who = Command::new("whoami").output().unwrap();
             let who = String::from_utf8_lossy(&who.stdout).trim().to_string();

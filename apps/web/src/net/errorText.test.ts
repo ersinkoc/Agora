@@ -47,3 +47,18 @@ it('says a refusal the window has no words of its own for in the shared words, i
   expect(refusalWords('approval-failed', 'approval-failed', { code: 'device.trust_file_unreadable', params: { file: 'device-revocations' } })).toBe(t('approval-failed'));
   expect(refusalWords('approval-failed', 'approval-failed', 'gone')).toBe(t('approval-failed'));
 });
+
+it.each(['en', 'tr'])('names the folder a confined start was refused at only when the machine says where (t-12416, %s)', async (language) => {
+  setLanguage(language);
+  await languageReady();
+  const base = { kind: 'k', level: 'worktree', reason: 'label_failed' };
+  const old = errorText('agent.sandbox_unavailable', base);
+  expect(old).toBeTruthy();
+  expect(old).not.toMatch(unresolved);
+  const inside = errorText('agent.sandbox_unavailable', { ...base, where: 'inside', path: 'vendor\\locked' });
+  expect(inside).toContain('vendor\\locked');
+  expect(inside!.length).toBeGreaterThan(old!.length);
+  const elsewhere = errorText('agent.sandbox_unavailable', { ...base, where: 'elsewhere', path: 'never-shown' });
+  expect(elsewhere).not.toContain('never-shown');
+  expect(elsewhere).not.toMatch(unresolved);
+});

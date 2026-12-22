@@ -59,9 +59,19 @@ agent-update-timeout = Updating { $kind } took too long and was stopped.
 agent-update-probe_failed = { $kind } was updated, but its version could not be read ({ $detail }).
 agent-publisher_revoked = The adapter for { $kind } comes from { $publisher }, which the registry has revoked. Remove it or install it from another publisher.
 agent-sandbox_unavailable = This machine is set to confine agents ({ $level }), but { $kind } cannot be confined here, so it was not started.{ $reason ->
-        [broad_write_grant] {" "}A folder it would use lets every user write to it.
+        [broad_write_grant] {" "}A folder it would use lets every user write to it.{ $where ->
+            [folder] {" "}It is the folder it works in.
+            [inside] {" "}It is { $path }, inside the folder it works in.
+            [elsewhere] {" "}It is a folder it is given besides the one it works in (for example its account, or a folder this machine's rules add).
+           *[other] {""}
+        }
         [control_token_reachable] {" "}A folder it would be given contains the key this machine's Agora uses to tell you apart from agents, so it could act as you. Keep this machine's Agora folder outside the folders agents may use; agora doctor names it.
-        [label_failed] {" "}A folder it would use cannot be marked for confined agents: you may not change its label there (a data drive's default permissions, as on D:, leave that out). Run `agora confinement prepare-folder` once for that folder; `agora doctor`, run in it, says so.
+        [label_failed] {" "}A folder it would use cannot be marked for confined agents: you may not change its label there (a data drive's default permissions, as on D:, leave that out).{ $where ->
+            [folder] {" "}It is the folder it works in.
+            [inside] {" "}It is { $path }, inside the folder it works in.
+            [elsewhere] {" "}It is a folder it is given besides the one it works in (for example its account, or a folder this machine's rules add).
+           *[other] {""}
+        } Run `agora confinement prepare-folder` once for that folder; `agora doctor`, run in it, says so.
         [protected_path_unresolved] {" "}This machine's own Agora folder cannot be found, so it could not be kept closed to the agent.
         [protected_path_reachable] {" "}A folder it would be given contains or leads to this machine's own Agora files (its data or agent types), and this system cannot keep them closed inside a folder the agent may use. Move them out of it (not under /tmp, /var or /opt); agora doctor names it when a setting is the cause. If it names nothing, a folder the agent is given was a link to them when it started: check that link and remove it.
         [secrets_reachable] {" "}A folder it would be given contains the secrets this machine stores. Remove that folder from this machine's rules for agents.

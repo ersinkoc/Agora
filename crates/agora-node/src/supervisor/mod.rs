@@ -710,6 +710,9 @@ pub enum SupervisorError {
     /// The node confines agents and a folder this agent would be given cannot be kept closed (ADR-0050 Amendment B): `(kind, level,
     /// reason)`, the reason a stable token (`broad_write_grant`, `label_failed`). Nothing was started.
     SandboxRefused(String, &'static str, &'static str),
+    /// t-12416: [`Self::SandboxRefused`] where the check named the file or folder it refused (Windows: `label_failed`,
+    /// `broad_write_grant`), with where that lies for the agent. Sent only in the answer to the start.
+    SandboxRefusedAt(String, &'static str, &'static str, RefusedPlace),
     /// The node confines agents and the selected folder is one they may never be launched in (a root, the home folder, a secret
     /// folder, the node's own folder).
     ProtectedDirectory,
@@ -840,6 +843,17 @@ impl SupervisorError {
                 .with("kind", k.as_str())
                 .with("level", *l)
                 .with("reason", "unsupported"),
+            Self::SandboxRefusedAt(k, l, r, place) => {
+                let e = Error::new(ErrorCode::AgentSandboxUnavailable)
+                    .with("kind", k.as_str())
+                    .with("level", *l)
+                    .with("reason", *r)
+                    .with("where", place.word());
+                match place {
+                    RefusedPlace::Inside(path) => e.with("path", path.as_str()),
+                    RefusedPlace::Folder | RefusedPlace::Elsewhere => e,
+                }
+            }
             Self::SandboxRefused(k, l, r) => Error::new(ErrorCode::AgentSandboxUnavailable)
                 .with("kind", k.as_str())
                 .with("level", *l)
@@ -948,6 +962,78 @@ impl SupervisorError {
                 .with("resource", *resource)
                 .with("limit", i64::try_from(*limit).unwrap_or(i64::MAX)),
         }
+    }
+}
+
+/// t-12416: where the file or folder a confined start was refused at lies for the agent: its own folder itself, something inside it
+/// (that thing's folder, relative to the agent's folder, its hidden and control characters made visible and cut to
+/// [`REFUSED_PATH_MAX`] characters: a name from the repository is untrusted text), or a folder it is given besides its own (an account
+/// or Git settings folder), whose path is not shown.
+#[derive(Clone, PartialEq, Eq)]
+pub enum RefusedPlace {
+    Folder,
+    Inside(String),
+    Elsewhere,
+}
+
+/// The longest path a refusal shows, in characters.
+pub const REFUSED_PATH_MAX: usize = 160;
+
+impl RefusedPlace {
+    /// The `where` parameter's word.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Self::Folder => "folder",
+            Self::Inside(_) => "inside",
+            Self::Elsewhere => "elsewhere",
+        }
+    }
+
+    /// Where `item` (a file stands for its folder) lies against the agent's own folder `own`, the folder its launch was made with (the
+    /// checkout or worktree it works in). Never against every folder the agent may write (`Sandbox::reopen` also holds its account
+    /// folder and an ACP runner's, agent-305's M1 of the t-12416 read): those are `elsewhere`, with no path. The preflight walks from
+    /// the profile's own spelling of that folder; a spelling that still differs (case, a `\\?\` prefix) is compared as the system
+    /// resolves both, so the agent's own folder is never read as `elsewhere`.
+    pub fn of(item: &std::path::Path, is_file: bool, own: Option<&std::path::Path>) -> Self {
+        let folder = if is_file {
+            item.parent().unwrap_or(item)
+        } else {
+            item
+        };
+        let Some(own) = own else {
+            return Self::Elsewhere;
+        };
+        let rest = folder
+            .strip_prefix(own)
+            .map(std::path::Path::to_path_buf)
+            .or_else(|_| {
+                let folder = std::fs::canonicalize(folder)?;
+                let own = std::fs::canonicalize(own)?;
+                folder
+                    .strip_prefix(&own)
+                    .map(std::path::Path::to_path_buf)
+                    .map_err(|_| std::io::Error::from(std::io::ErrorKind::NotFound))
+            });
+        let Ok(rest) = rest else {
+            return Self::Elsewhere;
+        };
+        if rest.as_os_str().is_empty() {
+            return Self::Folder;
+        }
+        let shown = agora_core::text::visible(&rest.to_string_lossy());
+        let mut cut: String = shown.chars().take(REFUSED_PATH_MAX).collect();
+        if cut.len() < shown.len() {
+            cut.pop();
+            cut.push('\u{2026}');
+        }
+        Self::Inside(cut)
+    }
+}
+
+/// Never the path (t-12416, agent-305's M3): a log line that prints the error names only where.
+impl std::fmt::Debug for RefusedPlace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.word())
     }
 }
 
@@ -2173,3 +2259,119 @@ impl Supervisor {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod refused_place_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn rel(parts: &[&str]) -> String {
+        parts
+            .iter()
+            .collect::<PathBuf>()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// t-12416 (agent-305's M1-M3): where a refusal's item lies for the agent, against its own folder alone. That folder; a folder
+    /// inside it as a relative path, a file as its folder; anything outside it with no path; a name's hidden characters made visible
+    /// and a long one cut.
+    #[test]
+    fn a_refused_item_is_placed_against_the_agents_folder() {
+        let wt = std::env::temp_dir().join("agora-t12416").join("repo");
+        let own = Some(wt.as_path());
+        assert_eq!(RefusedPlace::of(&wt, false, own), RefusedPlace::Folder);
+        assert_eq!(
+            RefusedPlace::of(&wt.join("vendor").join("locked"), false, own),
+            RefusedPlace::Inside(rel(&["vendor", "locked"]))
+        );
+        assert_eq!(
+            RefusedPlace::of(&wt.join("vendor").join("a.txt"), true, own),
+            RefusedPlace::Inside("vendor".into())
+        );
+        assert_eq!(
+            RefusedPlace::of(&wt.join("a.txt"), true, own),
+            RefusedPlace::Folder
+        );
+        assert_eq!(
+            RefusedPlace::of(&std::env::temp_dir().join("accounts"), false, own),
+            RefusedPlace::Elsewhere
+        );
+        assert_eq!(RefusedPlace::of(&wt, false, None), RefusedPlace::Elsewhere);
+        // A name from the repository is untrusted: a bidi override and a control character are shown, never acted on.
+        let RefusedPlace::Inside(odd) = RefusedPlace::of(&wt.join("a\u{202e}b\u{7}c"), false, own)
+        else {
+            panic!("inside")
+        };
+        assert_eq!(odd, r"a\u{202e}b\u{7}c");
+        let RefusedPlace::Inside(long) = RefusedPlace::of(&wt.join("x".repeat(400)), false, own)
+        else {
+            panic!("inside")
+        };
+        assert_eq!(long.chars().count(), REFUSED_PATH_MAX);
+        assert!(long.ends_with('\u{2026}'));
+        // A log line that prints it names only where.
+        assert_eq!(
+            format!("{:?}", RefusedPlace::Inside("secret-name".into())),
+            "inside"
+        );
+    }
+
+    /// agent-305's M1: the account's folder is one the agent may write (`grant_account` puts it in `write` and `reopen`), but it is
+    /// not the agent's own: a refusal there, or below it, is `elsewhere` with no path.
+    #[test]
+    fn a_refusal_in_the_account_folder_is_elsewhere_with_no_path() {
+        let base = std::env::temp_dir().join("agora-t12416");
+        let wt = base.join("repo");
+        let account = base.join("accounts").join("k");
+        let mut profile = agora_platform::Sandbox {
+            write: vec![wt.clone()],
+            reopen: vec![wt.clone()],
+            ..Default::default()
+        };
+        let launch: config::AccountLaunch = ("k".into(), account.clone(), "work".into());
+        config::grant_account(&mut profile, Some(&launch));
+        assert!(
+            profile.reopen.contains(&account),
+            "the account folder is one the agent writes"
+        );
+        for item in [account.clone(), account.join("settings")] {
+            assert_eq!(
+                RefusedPlace::of(&item, false, Some(wt.as_path())),
+                RefusedPlace::Elsewhere,
+                "{item:?}"
+            );
+        }
+        assert_eq!(
+            RefusedPlace::of(&account.join("token.json"), true, Some(wt.as_path())),
+            RefusedPlace::Elsewhere
+        );
+    }
+
+    /// The refusal's parameters: `where` always, `path` only inside the agent's folder.
+    #[test]
+    fn a_refusal_sends_where_and_a_path_only_from_inside() {
+        let params = |place: RefusedPlace| {
+            let e =
+                SupervisorError::SandboxRefusedAt("k".into(), "worktree", "label_failed", place)
+                    .to_protocol();
+            (
+                e.params.get("where").map(|v| format!("{v:?}")),
+                e.params.get("path").map(|v| format!("{v:?}")),
+                e.params.get("reason").map(|v| format!("{v:?}")),
+            )
+        };
+        let (w, p, r) = params(RefusedPlace::Inside("vendor".into()));
+        assert!(
+            w.unwrap().contains("inside")
+                && p.unwrap().contains("vendor")
+                && r.unwrap().contains("label_failed")
+        );
+        for place in [RefusedPlace::Folder, RefusedPlace::Elsewhere] {
+            let (w, p, _) = params(place.clone());
+            assert!(w.unwrap().contains(place.word()));
+            assert_eq!(p, None);
+        }
+    }
+}

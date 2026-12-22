@@ -86,7 +86,8 @@ impl Supervisor {
     /// where the system can open one file below the node's folders ([`agora_platform::NODE_FILE_GRANT_WHEN_CONFINED`]: Linux and macOS).
     /// On Windows (ADR-0050 Amendment D, [`agora_platform::HOOK_SETTINGS_BY_HANDLE`]) a confined agent's file has a fresh name for each
     /// start and is granted by handle for as long as its run lives ([`HookLaunch::hook_settings`], never `read`); a grant that cannot be
-    /// made starts the run without it, on its screen. Hooks given as arguments keep a confined Windows agent to its screen (t-10760).
+    /// made starts the run without it, on its screen. Hooks given as arguments keep a confined Windows agent to its screen: Codex runs
+    /// them in PowerShell, which does not start in a confined agent (ADR-0050's note of 2026-12-14, t-6742; t-10760).
     ///
     /// ADR-0091 step 4: a kind with `[status_line]` gets its status line reporter in the same file (one file, one flag: the tool is
     /// not known to take two), on the same terms; the person's own status line, from their user-level settings only, is chained.

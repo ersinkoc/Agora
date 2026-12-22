@@ -1019,9 +1019,3 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the node takes in the milliseconds between that second look and the write is still replaced. Closing it needs one lock both take.
 - **A browser's DevTools View is by design for `--remote-allow-origins=*` only; View opens the browser's own page** (ADR-0196 D3, t-11594, the leader, 2026-12-20; not built, not planned): the `Origin` a forward carries is the preview's, with a port assigned when the person opens it (or the app's loopback mirror), so no program can list it when it starts its browser, and an exact origin never matches in practice. A port the node found for `--remote-debugging-port=0` is the one listener of the browser's own process; if it were a wrong service, View opens that service's page, which the person sees. Reopen only if a real case shows otherwise.
 - **Fix the `allow_origins` comment in `schema/agora/v1/open_url.proto`** (ADR-0196 D3, t-11594): it says a window offers View "for `*` or its own origin"; View is for `*` only now. A comment only, but the schema directory needs the maintainer's OK: do it with the next schema step.
-- **Windows confinement fails under a folder whose ACLs give the user no WRITE_OWNER** (t-11636, found on WHITE, 2026-12-21). The
-  confinement labels the agent's folders Low, which needs WRITE_OWNER on each. WHITE's `D:\Codebox` tree carries explicit ACLs (a
-  `CodexSandboxUsers` group, the user reaching it only through `Authenticated Users:(M)`), so `Confinement::new` fails there with
-  `LabelFailed` (PermissionDenied), for the node's own start and the kept one alike; the same tree copied to `%TEMP%` confines fine.
-  Wanted: `agora doctor` names the missing right and the folder, and the refusal the window shows says which folder. No change to
-  WHITE's ACLs (the leader).

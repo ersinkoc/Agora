@@ -4,7 +4,7 @@
 //! No `#[cfg(target_os)]` or `#[cfg(unix)]` is allowed outside this crate (AGENTS.md).
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 mod confined;
@@ -4415,11 +4415,43 @@ impl std::fmt::Display for SandboxRefusal {
 
 impl std::error::Error for SandboxRefusal {}
 
+/// t-12416: a refusal with the file or folder the check found it at (Windows: [`SandboxRefusal::LabelFailed`] and
+/// [`SandboxRefusal::BroadWriteGrant`]). Its `Display` is the reason's token alone, so a log line that prints the error names no path.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SandboxRefusedAt {
+    pub why: SandboxRefusal,
+    pub path: PathBuf,
+}
+
+/// Never the path, as `Display` (agent-305's S1 of the t-12416 read): a log line printing `{e:?}` names only the reason.
+impl std::fmt::Debug for SandboxRefusedAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SandboxRefusedAt({:?}, ..)", self.why)
+    }
+}
+
+impl std::fmt::Display for SandboxRefusedAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.why.fmt(f)
+    }
+}
+
+impl std::error::Error for SandboxRefusedAt {}
+
 /// The refusal inside an error from [`spawn`], if that is what it was.
 pub fn sandbox_refusal(e: &io::Error) -> Option<SandboxRefusal> {
-    e.get_ref()
-        .and_then(|inner| inner.downcast_ref::<SandboxRefusal>())
+    let inner = e.get_ref()?;
+    inner
+        .downcast_ref::<SandboxRefusal>()
         .copied()
+        .or_else(|| inner.downcast_ref::<SandboxRefusedAt>().map(|r| r.why))
+}
+
+/// t-12416: the file or folder a refusal inside an error from [`spawn`] was found at, when the check says (Windows).
+pub fn sandbox_refusal_path(e: &io::Error) -> Option<&Path> {
+    e.get_ref()?
+        .downcast_ref::<SandboxRefusedAt>()
+        .map(|r| r.path.as_path())
 }
 
 /// Checks, before anything starts, that `sandbox` can be enforced as promised (ADR-0050 Amendment B, 4): on Windows a writable folder,

@@ -588,6 +588,64 @@ mod tests {
         );
     }
 
+    /// t-12416 (agent-305's S1): a refusal from a node that names where it found the folder says so, with the path only for one inside
+    /// the agent's folder; one from an older node (no `where`) reads exactly as before; and an older window's line, which has no
+    /// `where`, is not changed by the new parameters.
+    #[test]
+    fn a_refused_folder_is_named_only_when_the_node_says_where() {
+        for c in [Catalog::english(), Catalog::turkish()] {
+            let base: Vec<(&str, Arg)> = vec![
+                ("level", "worktree".into()),
+                ("kind", "k".into()),
+                ("reason", "label_failed".into()),
+            ];
+            let old = c.render("agent-sandbox_unavailable", &base).unwrap();
+            let with = |more: &[(&'static str, &'static str)]| {
+                let mut args = base.clone();
+                args.extend(more.iter().map(|(k, v)| (*k, Arg::from(*v))));
+                c.render("agent-sandbox_unavailable", &args).unwrap()
+            };
+            let inside = with(&[("where", "inside"), ("path", r"vendor\locked")]);
+            assert!(inside.contains(r"vendor\locked"), "{inside}");
+            assert!(inside.contains("prepare-folder`"), "{inside}");
+            assert!(
+                !inside.contains(r"prepare-folder vendor"),
+                "the path is never in the command: {inside}"
+            );
+            for w in ["folder", "elsewhere"] {
+                let t = with(&[("where", w), ("path", "never-shown")]);
+                assert!(!t.contains("never-shown"), "{w}: {t}");
+                assert!(t.len() > old.len(), "{w} adds its sentence: {t}");
+                assert!(!t.contains("  "), "{w}: {t}");
+            }
+            assert!(!old.contains("  ") && !old.contains("{"), "{old}");
+            let broad = |args: &[(&'static str, &'static str)]| {
+                let mut a: Vec<(&str, Arg)> =
+                    vec![("level", "worktree".into()), ("kind", "k".into())];
+                a.extend(args.iter().map(|(k, v)| (*k, Arg::from(*v))));
+                c.render("agent-sandbox_unavailable", &a).unwrap()
+            };
+            let plain = broad(&[("reason", "broad_write_grant")]);
+            assert!(plain.ends_with('.') && !plain.contains("  "), "{plain}");
+            let named = broad(&[
+                ("reason", "broad_write_grant"),
+                ("where", "inside"),
+                ("path", "only-here"),
+            ]);
+            assert!(
+                named.contains("only-here") && named.starts_with(&plain[..plain.len() - 1]),
+                "{named}"
+            );
+        }
+        // An older window: its line has no `where`, so the new parameters change nothing in it.
+        let older = cat("m = Refused.{ $reason ->\n    [label_failed] {\" \"}Old words.\n   *[other] {\"\"}\n}\n");
+        let a: Vec<(&str, Arg)> = vec![("reason", "label_failed".into())];
+        let mut b = a.clone();
+        b.push(("where", "inside".into()));
+        b.push(("path", "p".into()));
+        assert_eq!(older.render("m", &a), older.render("m", &b));
+    }
+
     #[test]
     fn a_selector_with_an_empty_default_leaves_no_space_at_the_end() {
         // `agent-sandbox_unavailable` is sent without `reason` (the node's supervisor), and its default variant is empty.

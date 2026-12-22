@@ -58,9 +58,19 @@ agent-update-timeout = { $kind } güncellemesi çok uzun sürdü ve durduruldu.
 agent-update-probe_failed = { $kind } güncellendi ama sürümü okunamadı ({ $detail }).
 agent-publisher_revoked = { $kind } bağdaştırıcısı, kayıt defterinin iptal ettiği { $publisher } yayımcısından geliyor. Kaldırın ya da başka bir yayımcıdan kurun.
 agent-sandbox_unavailable = Bu makine ajanları kısıtlayacak şekilde ayarlı ({ $level }), ancak { $kind } burada kısıtlanamıyor; bu yüzden başlatılmadı.{ $reason ->
-        [broad_write_grant] {" "}Kullanacağı bir klasöre her kullanıcı yazabiliyor.
+        [broad_write_grant] {" "}Kullanacağı bir klasöre her kullanıcı yazabiliyor.{ $where ->
+            [folder] {" "}Bu, çalıştığı klasörün kendisi.
+            [inside] {" "}Bu, çalıştığı klasörün içindeki { $path }.
+            [elsewhere] {" "}Bu, çalıştığı klasör dışında ona verilen bir klasör (örneğin hesabı ya da bu makinenin kurallarının eklediği bir klasör).
+           *[other] {""}
+        }
         [control_token_reachable] {" "}Verilecek bir klasör, bu makinedeki Agora'nın sizi ajanlardan ayırmak için kullandığı anahtarı içeriyor; ajan sizin yerinize işlem yapabilirdi. Bu makinenin Agora klasörünü ajanların kullanabildiği klasörlerin dışında tutun; agora doctor hangisi olduğunu söyler.
-        [label_failed] {" "}Kullanacağı bir klasör kısıtlı ajanlar için işaretlenemiyor: orada etiketini değiştiremezsiniz (D: gibi bir veri sürücüsünün varsayılan izinleri bunu vermez). O klasör için bir kez `agora confinement prepare-folder` çalıştırın; klasörün içinde çalıştırılan `agora doctor` bunu söyler.
+        [label_failed] {" "}Kullanacağı bir klasör kısıtlı ajanlar için işaretlenemiyor: orada etiketini değiştiremezsiniz (D: gibi bir veri sürücüsünün varsayılan izinleri bunu vermez).{ $where ->
+            [folder] {" "}Bu, çalıştığı klasörün kendisi.
+            [inside] {" "}Bu, çalıştığı klasörün içindeki { $path }.
+            [elsewhere] {" "}Bu, çalıştığı klasör dışında ona verilen bir klasör (örneğin hesabı ya da bu makinenin kurallarının eklediği bir klasör).
+           *[other] {""}
+        } O klasör için bir kez `agora confinement prepare-folder` çalıştırın; klasörün içinde çalıştırılan `agora doctor` bunu söyler.
         [protected_path_unresolved] {" "}Bu makinenin kendi Agora klasörü bulunamıyor; ajana kapalı tutulamazdı.
         [protected_path_reachable] {" "}Verilecek bir klasör bu makinenin kendi Agora dosyalarını (verilerini ya da ajan türlerini) içeriyor ya da onlara götürüyor ve bu sistem onları ajanın kullanabildiği bir klasörün içinde kapalı tutamıyor. Onları oradan taşıyın (/tmp, /var ya da /opt altına koymayın); neden bir ayarsa agora doctor hangisi olduğunu söyler. Hiçbirini söylemiyorsa, ajana verilen bir klasör başlarken onlara giden bir bağlantıydı: o bağlantıyı denetleyip kaldırın.
         [secrets_reachable] {" "}Verilecek bir klasör bu makinenin sakladığı gizli bilgileri içeriyor. O klasörü bu makinenin ajan kurallarından çıkarın.

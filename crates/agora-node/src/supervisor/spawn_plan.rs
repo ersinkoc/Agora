@@ -482,6 +482,8 @@ fn spawn_planned(
             };
         }
     }
+    // t-12416: the agent's own folder (the one its launch was made with), to say where a refused start's file or folder lies.
+    let own_folder = cfg.cwd.clone();
     // The process has its configuration (or failed to start): the logins in it are dropped now, not when the caller lets go.
     drop(cfg);
     let pty = started.map_err(|e| {
@@ -494,7 +496,13 @@ fn spawn_planned(
         // A folder the confinement cannot keep closed (a broad write grant, ADR-0050 Amendment B, 4) or whose label cannot be set
         // (2) is refused before the agent starts: `agent.sandbox_unavailable` with the reason, not an internal error.
         match agora_platform::sandbox_refusal(&e) {
-            Some(why) => SupervisorError::SandboxRefused(kind.clone(), level, why.token()),
+            Some(why) => match agora_platform::sandbox_refusal_path(&e) {
+                Some(at) => {
+                    let place = super::RefusedPlace::of(at, at.is_file(), own_folder.as_deref());
+                    SupervisorError::SandboxRefusedAt(kind.clone(), level, why.token(), place)
+                }
+                None => SupervisorError::SandboxRefused(kind.clone(), level, why.token()),
+            },
             None => restart_needed(
                 &kind,
                 namespaced && agora_platform::program_replaced(std::process::id()),

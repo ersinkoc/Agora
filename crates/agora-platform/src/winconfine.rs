@@ -49,6 +49,17 @@ fn refused(why: SandboxRefusal) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, why)
 }
 
+/// [`refused`] with the file or folder the check found it at (t-12416), for the refusal the person is shown.
+fn refused_at(why: SandboxRefusal, path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        crate::SandboxRefusedAt {
+            why,
+            path: path.to_path_buf(),
+        },
+    )
+}
+
 /// The switch. Off until the maintainer enables it (ADR-0050 asks for real-machine checks first); `AGORA_WINDOWS_CONFINEMENT=1`
 /// turns it on for one run so those checks can be made without a build.
 const ENABLED: bool = false;
@@ -2857,8 +2868,8 @@ impl Confinement {
         let _lock = LedgerLock::acquire();
         // Amendment B, 4: refused before anything changes, so there is nothing to roll back. The caller maps `PermissionDenied` to
         // `agent.sandbox_unavailable`.
-        if let Err((_, why)) = preflight(sandbox) {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
+        if let Err((path, why)) = preflight(sandbox) {
+            return Err(refused_at(why, &path));
         }
         // One ledger per spawn: a relaunch keeps the agent's SID (its mesh endpoint admits exactly that SID), and must neither
         // overwrite a ledger an earlier spawn kept after a failed removal nor have its own deleted when that spawn ends.
@@ -3120,7 +3131,7 @@ impl Confinement {
             }
             if set_low_label(&path, true).is_err() {
                 if !self_grant_enabled() {
-                    return Err(refused(SandboxRefusal::LabelFailed));
+                    return Err(refused_at(SandboxRefusal::LabelFailed, &path));
                 }
                 // The owner may change the DACL but not the owner/label (a data volume's default ACL): give the node's logon SID
                 // `WRITE_OWNER` on the tree for as long as the label is there, then label again.
@@ -5344,9 +5355,14 @@ mod tests {
         };
         // The check that runs before any change already finds it (re-review note 2).
         let checked = preflight(&sandbox).err().map(|(_, why)| why);
-        let err = Confinement::in_ledger_dir(&sandbox, &ledgers, Some(&identity))
-            .err()
-            .map(|e| crate::sandbox_refusal(&e));
+        let failed = Confinement::in_ledger_dir(&sandbox, &ledgers, Some(&identity)).err();
+        let err = failed.as_ref().map(crate::sandbox_refusal);
+        // t-12416: the refusal names the folder the check found, for the person; its text, for a log, does not.
+        let at = failed
+            .as_ref()
+            .and_then(|e| crate::sandbox_refusal_path(e).map(Path::to_path_buf));
+        let logged = failed.as_ref().map(ToString::to_string);
+        let debugged = failed.as_ref().map(|e| format!("{e:?}"));
         let left = format!(
             "{}{}",
             icacls(&[&work.to_string_lossy(), "/T", "/C"]),
@@ -5359,6 +5375,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(checked, Some(SandboxRefusal::LabelFailed));
         assert_eq!(err, Some(Some(SandboxRefusal::LabelFailed)));
+        assert_eq!(at.as_deref(), Some(work.as_path()));
+        assert_eq!(logged.as_deref(), Some("label_failed"));
+        let debugged = debugged.unwrap_or_default();
+        assert!(
+            !debugged.contains(&*work.to_string_lossy()) && debugged.contains("LabelFailed"),
+            "{debugged}"
+        );
         assert!(!left.contains(&identity), "left: {left}");
         assert!(ledger_files.is_empty(), "ledgers left: {ledger_files:?}");
         assert!(nothing_to_undo);

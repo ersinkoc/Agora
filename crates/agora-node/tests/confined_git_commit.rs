@@ -118,11 +118,15 @@ fn a_confined_agent_commits_in_its_own_worktree() {
         // A target folder where every user may create files (the inherited `Users` entries of a volume root, as on CI runners), or whose
         // label the user cannot set (a data volume's default ACL), is refused before start (ADR-0050 Amendment B, decisions 2 and 4), and
         // the refused start leaves no worktree. Do what the recipe says (keep only the user, with Full control, and SYSTEM) and start again.
-        Err(SupervisorError::SandboxRefused(
-            _,
-            _,
-            why @ ("broad_write_grant" | "label_failed"),
-        )) => {
+        Err(
+            SupervisorError::SandboxRefused(_, _, why @ ("broad_write_grant" | "label_failed"))
+            | SupervisorError::SandboxRefusedAt(
+                _,
+                _,
+                why @ ("broad_write_grant" | "label_failed"),
+                _,
+            ),
+        ) => {
             eprintln!("refused before start ({why}); tightening the test folder");
             // t-783: on CI runners the test folder and `.git` hold the volume's entries as explicit ones (no `(I)`), which
             // `/inheritance:r` keeps; on WHITE they are inherited. Name where they come from: each place's ACL and SDDL as it is now.
