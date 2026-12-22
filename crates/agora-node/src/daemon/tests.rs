@@ -1433,7 +1433,7 @@ mod announce_tests {
             ("kind-cannot", false),
             ("no-session", true),
         ] {
-            s.record_exit(&AgentId::new(id), 0, true, kind_resumes);
+            s.record_exit(&AgentId::new(id), 0, true, kind_resumes, false);
         }
         let offers: Vec<(String, bool, bool)> = said(&s, mark)
             .into_iter()
@@ -2664,6 +2664,163 @@ mod process_record_tests {
                     "a finished agent was brought back by a stale copy"
                 );
                 assert_eq!(e.last_state, "done");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// t-13524 (F518835): an agent that crashed and waits for its restart is not written down as finished. The supervisor says Exited
+    /// and Restarting in one tick; a node stopped, killed or cut off inside the restart's wait (1 s and more) must find it interrupted
+    /// at its next start, offered to Resume and brought back by `resume = auto`. Ended it is only by a clean exit, by the node giving
+    /// up (at once, or when a restart cannot even start), or by a stop.
+    #[test]
+    fn an_agent_waiting_for_its_restart_is_not_written_down_as_finished() {
+        use super::EventSink;
+        use crate::supervisor::{AgentView, SupervisorEvent};
+        use agora_core::AgentState;
+        let view = |running: bool, state: AgentState| AgentView {
+            resumable_kind: false,
+            launch_settings: Vec::new(),
+            directory: false,
+            terminal: true,
+            level: agora_core::IntegrationLevel::L1Manifest,
+            id: AgentId::new("agent-1"),
+            kind: "fake".into(),
+            state,
+            reported: false,
+            worktree: std::path::PathBuf::from("/wt/agent-1"),
+            branch: "main".into(),
+            project: "p".into(),
+            running,
+            restarts: 0,
+            run_id: None,
+            parent: None,
+            launch_options: Vec::new(),
+            skips_permissions: false,
+            resume_permission_reason: None,
+            runs_inside: None,
+            account: None,
+            confinement: None,
+            confinement_next: "off",
+            held_confined: None,
+            kept_job: None,
+            unconfined_kept_job: None,
+            picked: false,
+            fork: None,
+            moved: None,
+            mesh_tools: true,
+            host_restarted: false,
+        };
+        let id = || AgentId::new("agent-1");
+        let exited = |code| SupervisorEvent::Exited {
+            agent: id(),
+            status: agora_platform::ExitStatus {
+                code: Some(code),
+                signal: None,
+            },
+        };
+        let restarting = || SupervisorEvent::Restarting {
+            agent: id(),
+            attempt: 1,
+            after: std::time::Duration::from_secs(1),
+        };
+        let gave_up = |exit_code| SupervisorEvent::GaveUp {
+            agent: id(),
+            exit_code,
+        };
+        let done = SupervisorEvent::StateChanged {
+            agent: id(),
+            state: AgentState::Done,
+            reported: false,
+        };
+        let stopped = || SupervisorEvent::Stopped {
+            agent: id(),
+            already_ended: true,
+        };
+        let down = [view(false, AgentState::Unknown)];
+        // (what the ticks said after its start, whether it is to be offered at the next start)
+        let cases: [(&str, Vec<Vec<SupervisorEvent>>, bool); 5] = [
+            (
+                "crashed, restart pending",
+                vec![vec![exited(1), restarting()]],
+                true,
+            ),
+            (
+                "crashed and given up at once",
+                vec![vec![exited(1), gave_up(Some(1))]],
+                false,
+            ),
+            (
+                "crashed, then its restart could not start and the node gave up",
+                vec![vec![exited(1), restarting()], vec![gave_up(None)]],
+                false,
+            ),
+            (
+                "ended by itself with 0",
+                vec![vec![exited(0), done.clone()]],
+                false,
+            ),
+            (
+                "crashed, then stopped by a person while its restart waited",
+                vec![vec![exited(1), restarting()], vec![stopped()]],
+                false,
+            ),
+        ];
+        for (what, ticks, offered) in cases {
+            let dir = std::env::temp_dir().join(format!(
+                "agora-crash-wait-{}-{}",
+                what.len(),
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let ledger = std::sync::Arc::new(crate::ledger::Ledger::open(&dir, 1).unwrap());
+            let sink = EventSink::open(&dir.join("events"), "n1").unwrap();
+            sink.set_ledger(std::sync::Arc::clone(&ledger));
+            sink.supervisor_events(
+                &[SupervisorEvent::Started { agent: id() }],
+                &[view(true, AgentState::Working)],
+            );
+            let mut recorded = HashMap::new();
+            record_new_processes(
+                &ledger,
+                &mut recorded,
+                &[(id(), 4242)],
+                &HashMap::new(),
+                identity,
+                2,
+            );
+            for tick in &ticks {
+                sink.supervisor_events(tick, &down);
+            }
+            // The node is killed here, inside the restart's wait: what the next start reads is the file as it lies (no flush of
+            // ours; the ledger must have written what it learned by itself).
+            drop((sink, ledger));
+            let e = crate::ledger::Ledger::open(&dir, 10)
+                .unwrap()
+                .get("agent-1")
+                .unwrap();
+            assert_eq!(
+                e.interrupted(),
+                offered,
+                "{what}: interrupted {}",
+                e.interrupted()
+            );
+            assert_eq!(
+                e.ended, !offered,
+                "{what}: ended {} end {:?}",
+                e.ended, e.end
+            );
+            if offered {
+                assert_eq!(
+                    e.process().map(|p| p.pid),
+                    None,
+                    "{what}: its old process is not taken for a live one"
+                );
+            } else if what.contains("stopped") {
+                assert_eq!(e.end, crate::ledger::END_REQUEST, "{what}");
+            } else {
+                assert_eq!(e.end, crate::ledger::END_SELF, "{what}");
             }
             let _ = std::fs::remove_dir_all(&dir);
         }

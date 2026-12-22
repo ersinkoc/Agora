@@ -1176,12 +1176,32 @@ impl EventSink {
                     }));
                 }
                 SupervisorEvent::Exited { agent, status } => {
+                    // t-13524: one that is started again after a wait is not an end for the ledger (it says Restarting in the same tick).
+                    let restarting = events.iter().any(
+                        |x| matches!(x, SupervisorEvent::Restarting { agent: a, .. } if a == agent),
+                    );
                     self.record_exit(
                         agent,
                         exit_code(status),
                         !is_chat(views, agent),
                         kind_resumes(views, agent),
+                        restarting,
                     );
+                }
+                // t-13524: giving up on an agent that waited for its restart ends it (one whose exit already ended it stays so).
+                SupervisorEvent::GaveUp { agent, .. } => {
+                    if let Some(ledger) = self.ledger.get() {
+                        ledger.end_in_wait(agent.as_str(), false, now_ms());
+                    }
+                }
+                // t-13524: a stop of one that waited for its restart said its exit then (nothing is said twice); the ledger ends it now.
+                SupervisorEvent::Stopped {
+                    agent,
+                    already_ended: true,
+                } => {
+                    if let Some(ledger) = self.ledger.get() {
+                        ledger.end_in_wait(agent.as_str(), true, now_ms());
+                    }
                 }
                 SupervisorEvent::Adapter { agent, event } => match event {
                     AdapterEvent::Usage {
@@ -1265,6 +1285,7 @@ impl EventSink {
                         crate::ledger::STOPPED_ON_REQUEST,
                         !is_chat(views, agent),
                         kind_resumes(views, agent),
+                        false,
                     );
                 }
                 _ => {}
@@ -1363,6 +1384,7 @@ impl EventSink {
         exit_code: i32,
         terminal: bool,
         kind_resumes: bool,
+        restarting: bool,
     ) {
         if terminal
             && self
@@ -1376,12 +1398,22 @@ impl EventSink {
             .ledger
             .get()
             .and_then(|l| l.restart_offer(agent.as_str()));
-        self.record(Body::AgentExited(v1::AgentExited {
+        let exited = Body::AgentExited(v1::AgentExited {
             agent_id: agent.as_str().into(),
             exit_code,
             restartable: offer.is_some(),
             resumable: offer == Some(true) && kind_resumes,
-        }));
+        });
+        // t-13524 (F518835): an agent the node starts again after a wait stays a running one in the ledger (its process fields go), so a
+        // node that stops inside the wait offers it to Resume; the hub hears its exit as before.
+        if restarting {
+            if let Some(ledger) = self.ledger.get() {
+                ledger.crash_wait(agent.as_str(), now_ms());
+            }
+            self.record_as(exited, false);
+        } else {
+            self.record(exited);
+        }
         if terminal {
             self.record(Body::TerminalClosed(v1::TerminalClosed {
                 terminal_id: crate::control::terminal_id_of(agent),

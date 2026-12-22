@@ -1082,6 +1082,15 @@ impl Entry {
         !self.ended && self.interrupted_at_ms != 0
     }
 
+    /// Forgets the process it ran as (its exit, or a crash whose restart waits), so a next start never takes another process for it.
+    fn clear_process(&mut self) {
+        (self.pid, self.process_group, self.process_started) = (0, 0, 0);
+        self.process_since_ms = 0;
+        self.host_protocol = 0;
+        self.process_boot.clear();
+        self.process_name.clear();
+    }
+
     /// ADR-0060: the `AgentInterrupted` the node says for this entry, the one builder for the event announced to the hub and the row
     /// `agent.list` gives (ADR-0107), so the two never differ. `resumable`: [`Supervisor::offers_resume`](crate::supervisor::Supervisor::offers_resume).
     /// Reads whether its process still runs (a look at the system): callers build it outside the supervisor's lock.
@@ -1569,6 +1578,47 @@ impl Ledger {
         let mut st = self.st();
         st.restarting.insert(id.into(), fresh);
         st.publishing.insert(id.into(), None);
+    }
+
+    /// t-13524 (F518835): `id` exited and the node starts it again after a wait (`SupervisorEvent::Restarting` in the same tick). It is
+    /// not ended: its process is gone (the fields go, so a next start never takes another process for it), but the agent runs on for
+    /// the node, so a node stopped, killed or cut off inside the wait finds it interrupted and offers it to Resume. Its
+    /// `AgentExited` still reaches the hub as it did; only this ledger does not read it as an end.
+    pub(crate) fn crash_wait(&self, id: &str, now_ms: u64) {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(id).filter(|e| !e.ended) else {
+            return;
+        };
+        e.clear_process();
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        // Written at once, as an exit is: a node killed or cut off inside the wait reads the file as it lies.
+        let _ = self.flush();
+    }
+
+    /// t-13524: `id`, whose exit [`Self::crash_wait`] did not count as an end, ends while it waits for its restart: the node gave up on
+    /// it (a restart that could not even start, `stopped` false: the run's own end) or someone stopped it (`stopped` true, a stop on
+    /// request). One already ended stays as it is.
+    pub(crate) fn end_in_wait(&self, id: &str, stopped: bool, now_ms: u64) {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(id).filter(|e| !e.ended) else {
+            return;
+        };
+        e.ended = true;
+        e.end = if stopped || e.kind == crate::manifests::SHELL_KIND {
+            END_REQUEST
+        } else {
+            END_SELF
+        }
+        .to_string();
+        e.interrupted_at_ms = 0;
+        e.clear_process();
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        // Written at once, as an exit is: a stop that a kill or a power cut follows must never come back as an agent to resume.
+        let _ = self.flush();
     }
 
     pub(crate) fn defer_restart_exit(&self, id: &str, code: i32) -> bool {
@@ -2670,11 +2720,7 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 }
                 .to_string();
                 e.interrupted_at_ms = 0;
-                (e.pid, e.process_group, e.process_started) = (0, 0, 0);
-                e.process_since_ms = 0;
-                e.host_protocol = 0;
-                e.process_boot.clear();
-                e.process_name.clear();
+                e.clear_process();
                 e.updated_at_ms = now;
                 st.dirty = true;
                 true

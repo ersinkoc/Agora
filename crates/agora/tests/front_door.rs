@@ -2452,6 +2452,17 @@ fn a_windows_session_end_that_reaches_agents_first_leaves_them_to_resume() {
     }
 }
 
+/// t-13524 (F518835): the agents ended 400 ms before the node hears the session's end: the killed terminal agent is then inside its
+/// restart's wait, and was written down as finished (ended by itself) there, so it was not offered to Resume. CI run 51153704727 caught
+/// the same at 20 ms when the node saw the exit first.
+#[cfg(windows)]
+#[test]
+fn a_windows_session_end_inside_a_killed_agents_restart_wait_leaves_it_to_resume() {
+    for (id, ended, offered) in windows_session_end("se-agents-400", Some(400), false, false) {
+        assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
+    }
+}
+
 /// t-13371: as above, with the agents ended 3 s before the node hears the end: a node that hears late (the order Windows does not fix
 /// between processes of one shutdown level). Shows what the ledger then says.
 #[cfg(windows)]
