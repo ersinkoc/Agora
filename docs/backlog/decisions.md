@@ -39,6 +39,20 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-22 · Confinement on Linux: jobs, sockets and a test machine (t-12772, t-12813, t-12834)
+
+The maintainer answered "her şey evet" to the list of open decisions (22 December, about 10:49, relayed by blackview/agent-305):
+
+- [ADR-0197 Amendment A](../adr/0197-agora-runs-agents-heavy-jobs-and-shows-what-each-agent-uses.md) is Accepted as recommended: a confined agent's job on Linux
+  gets a scope the node makes. No schema change.
+- [ADR-0083 Amendment B](../adr/0083-a-confined-agent-reaches-only-the-unix-sockets-it-is-given.md) is Accepted as recommended: option (c), with the build of
+  part 1 (the kernel's own right, Linux 7.1). Schema approved: the one new field from the node that lets the window say what a machine
+  cannot hold, and nothing else.
+- A temporary virtual machine on gmktec to test part 1: 861 MB to download, at most 10 GB of disk and 4 GB of memory, deleted after the
+  test, with no change that stays on the machine.
+
+Built by gmktec-ubuntu/agent-69; the field goes to agent-305 as a schema diff before anything stands on it.
+
 ### 2026-12-20 · A theme may suggest a card look (ADR-0113 amendment, t-11470 step 5)
 
 The maintainer answered "önerilerine evet" (relayed by agent-224, 20 December): option (b) of `docs/ux/agent-cards.md` section 6. Theme

@@ -1,7 +1,6 @@
 # 0197. Agora runs agents' heavy jobs and shows what each agent uses
 Status: Accepted 2026-12-19 (the maintainer, relayed by agent-224: "önerilerine evet"; option A, the four questions as recommended)
-Amendment A (a confined agent's job on Linux gets a scope the node makes): Proposed 2026-12-22, at the end; not to be built until
-accepted.
+Amendment A (a confined agent's job on Linux gets a scope the node makes): Accepted 2026-12-22, at the end; not built yet.
 Date: 2026-12-19
 Task: t-11153
 
@@ -577,10 +576,10 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   (ADR-0169 decision 4; a follow-ups row). A job whose agent's confinement cannot be put on it is refused `confinement`, never
   `agent_not_running`. Tested end to end by a real node restart with the holder (`job_runner.rs`).
 
-## Amendment A: a confined agent's job on Linux gets a scope the node makes (Proposed 2026-12-22, t-12772)
+## Amendment A: a confined agent's job on Linux gets a scope the node makes (Accepted 2026-12-22, t-12772)
 
-Proposed by gmktec-ubuntu/agent-69 for the project leader (blackview/agent-305). Not to be built until the maintainer accepts it. No
-message and no setting changes.
+Proposed by gmktec-ubuntu/agent-69 for the project leader (blackview/agent-305). Accepted as recommended on 2026-12-22:
+the maintainer's "her şey evet" to the list of open decisions, about 10:49, relayed by blackview/agent-305. No message and no setting changes.
 
 ### Why
 
@@ -594,7 +593,7 @@ with it. A confined agent's job has no scope, because the job's own `systemd-run
 
 A confined job has Landlock only. It has no namespace: a program on pipes never gets ADR-0151's plan, which is for terminals.
 
-### Decision (recommended)
+### Decision
 
 The node makes the scope from outside the confinement, before anything of the job runs. The start step already waits on its socket for
 the plan (ADR-0160). While it waits, the node asks the user's service manager for a transient scope holding the step's process, with the
@@ -649,4 +648,4 @@ The kernel ends everything in a process namespace with its first process, `setsi
 ### Question for the maintainer
 
 On Linux, may Agora give a confined agent's heavy job the same memory limit and the same clean end as any other agent's job, if that
-job then starts about 15 ms later, and does not start at all when the limit cannot be put on it? Recommended: yes.
+job then starts about 15 ms later, and does not start at all when the limit cannot be put on it? Recommended: yes. Answered yes on 2026-12-22.

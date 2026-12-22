@@ -1,6 +1,6 @@
 # 0083. A confined agent reaches only the unix sockets it is given
 Status: Accepted
-Amendment B (Linux kernels before 7.1 cannot hold this rule): Proposed 2026-12-22, at the end; its question is open.
+Amendment B (Linux kernels before 7.1 cannot hold this rule): Accepted 2026-12-22 with option (c), at the end; not built yet.
 Date: 2026-11-16
 Accepted: 2026-11-17 (the maintainer's own reply in the merger chat, "1 kabul et geç", to the merger's list that named ADR-0081, ADR-0082, ADR-0083 and ADR-0084 as the decisions waiting for them). The open questions' proposed answers stand.
 Origin: issue #547, from the third review of #477: under `sandbox = worktree` a confined agent can reach the user's ssh-agent socket and sign with their keys.
@@ -170,9 +170,11 @@ Only the folders the node grants the agent are labelled Low.
     restricting list holds no logon SID, so such a grant opens nothing to a confined agent, and the check refuses only `Users` and
     `Everyone` write grants (ADR-0050, note of 2026-12-06).
 
-## Amendment B: Linux, the kernel's own right and the kernels without it (Proposed 2026-12-22, t-12813)
+## Amendment B: Linux, the kernel's own right and the kernels without it (Accepted 2026-12-22, t-12813)
 
-Proposed by gmktec-ubuntu/agent-69 for the project leader (blackview/agent-305). Docs only: nothing here is built.
+Proposed by gmktec-ubuntu/agent-69 for the project leader (blackview/agent-305). Accepted as recommended on 2026-12-22: option (c) with the
+build of part 1, and the one new field from the node that (c) needs; no other schema change (the maintainer's "her şey evet" to the list of open decisions, about 10:49, relayed by blackview/agent-305).
+Nothing here is built yet.
 
 ### What was seen
 
@@ -247,4 +249,5 @@ The window does not know today which machine can hold the rule, so this needs on
 ### Question for the maintainer
 
 On Linux older than 7.1, a confined agent is kept from mistakes but not from getting out on purpose. May confined agents go on starting
-there as today, if the window says so next to "Confined to its folder" (one new field in the protocol)? Recommended: yes.
+there as today, if the window says so next to "Confined to its folder" (one new field in the protocol)? Recommended: yes. Answered yes on
+2026-12-22.
