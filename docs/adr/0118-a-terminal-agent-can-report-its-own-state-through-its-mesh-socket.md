@@ -671,3 +671,17 @@ numbers are the next free ones when it is built (9, 22 and 79 at writing).
    new (version 9) holder, then a node update, then that agent's reported states and an ADR-0200 ask after it.
 
 agent-249 read this text on 2026-12-21 and backs it with no musts; its notes are folded in above.
+
+### Amendment E, status of the build (2026-12-21)
+
+Steps 1 and 2 are one change: the holder link's version 9 (`docs/specs/holder-link.md`, "Report tokens"), the holder's keep, hand-back
+and forget rules with Linux `PR_SET_DUMPABLE`, the node's `RunToken` after each start the holder made, and the take-up's use with the
+sequence floor and the once-a-run `stale` log line. The install and start-an-agent guides say which agents keep their reports. Two
+points the text above did not settle:
+- An `ask` (ADR-0200) carries no sequence, so the floor does not touch it. It also needs the permission hook's binding, which the
+  take-up makes afresh (`extras_for` writes a new hooks file for a later restart), while the running tool keeps the one it read at its
+  launch; so a taken-up run's question is still refused (`binding`) and its own dialog decides, as before. Passing the binding is
+  outside this amendment.
+- The token is not given to a host-mode run (ADR-0190): a taken-up run's mode is not known.
+- The holder turns `PR_SET_DUMPABLE` off right before it keeps its first token, not at its start: a holder with no token keeps
+  nothing it did not before, and the holder tests that check its descriptors through `/proc` keep working.

@@ -67,8 +67,10 @@ project; **Machine** above that list groups the agents by machine instead. On **
 
 - When the agent waits for you (a question, an approval), it shows **Needs you** and appears in the **Needs you** panel on the right.
 - **Back to Home** returns to all your agents; the agent keeps running.
-- After Agora on that machine restarts or updates, an agent that kept running shows the state read from its screen until it is
-  started again: the state it reports itself, and anything that needs that report, comes back with its next start.
+- After Agora on that machine restarts or updates, an agent that kept running keeps the state it reports itself when its keeper
+  (the small program that keeps agents running through a restart) is of this version or later; the keeper is replaced only once no
+  agent runs there. Any other agent shows the state read from its screen until it is started again: the state it reports itself,
+  and anything that needs that report, comes back with its next start.
 - To end an agent, choose **Close agent** in its menu (`...` beside it in **Agents**, or a right click on its card on **Home**). It
   asks "Close fake-acp · sky? Ends this agent. …" with **Keep it running** and **Close agent**. Its conversation stays in the closed
   list.

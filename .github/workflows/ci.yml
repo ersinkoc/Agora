@@ -122,8 +122,10 @@ jobs:
           cargo test -p agora-platform --test confined_namespaces -- --nocapture 2>&1 | tee ns-int.log
           # ADR-0160: the same namespaces through the start step (the real agora binary), compared with the fork.
           cargo test -p agora --test start_step -- --nocapture 2>&1 | tee ns-step.log
+          cargo test -p agora --test hold_node -- a_confined_run_taken_up_after_a_node_restart_keeps_its_report_token a_second_confined_start_after_a_token_still_runs_in_the_holder --nocapture 2>&1 | tee ns-hold.log
+          grep -q "test result: ok. 2 passed" ns-hold.log
           grep -h "namespace probe on this machine" ns-lib.log
-          if grep -h "skipped:" ns-lib.log ns-int.log ns-step.log | grep -v "gives confined agents namespaces of their own"; then
+          if grep -h "skipped:" ns-lib.log ns-int.log ns-step.log ns-hold.log | grep -v "gives confined agents namespaces of their own"; then
             echo "a namespace test skipped on a runner that should allow them" >&2
             exit 1
           fi

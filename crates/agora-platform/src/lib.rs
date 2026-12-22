@@ -5248,6 +5248,20 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
     }
 }
 
+/// ADR-0118 Amendment E: makes this process not dumpable where the system allows it (Linux `PR_SET_DUMPABLE`), so a crash writes no
+/// core with what it keeps in memory (the holder's report tokens). A child gets its own setting back when it runs its program
+/// (`execve`), so the agents the holder starts are not changed. `false` where nothing was changed (every other system, or a refusal).
+pub fn forbid_core_dumps() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::forbid_core_dumps()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// The path of the program process `pid` runs (as it was when it started: a file an update replaced since is named by its path):
 /// Linux only, where the namespaces profile is. `None` on every other system, and when the process cannot be read.
 pub fn process_program(pid: u32) -> Option<PathBuf> {

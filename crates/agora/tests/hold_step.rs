@@ -58,7 +58,7 @@ impl Rig {
         rig
     }
 
-    /// An attached node of link version 8.
+    /// An attached node of link version 9.
     fn node(&self) -> Client {
         let end = Instant::now() + Duration::from_secs(10);
         let mut c = loop {
@@ -70,7 +70,7 @@ impl Rig {
                 Err(e) => panic!("connect: {e}"),
             }
         };
-        assert_eq!(c.version, agora_node::holder_link::LINK_VERSION_KEPT);
+        assert_eq!(c.version, agora_node::holder_link::LINK_VERSION_TOKEN);
         assert!(c.attach().unwrap().is_empty());
         c
     }
@@ -407,4 +407,77 @@ fn a_starting_step_ends_with_its_holder() {
     }
     assert!(!running(pid), "the step outlived its holder");
     drop(t);
+}
+
+/// ADR-0118 Amendment E: a run the holder kept through `Keep` (the confined start on Linux) takes the report token for the pid its
+/// `Spawned` named, as the node sends it; the next node gets it back in `Attach` with that terminal.
+#[test]
+fn a_kept_step_takes_its_report_token_and_the_next_node_gets_it_back() {
+    use agora_node::holder_link::ReportToken;
+    let rig = Rig::new("token");
+    let mut c = rig.node();
+    let mut t = HeldStepTest::new(Path::new(AGORA), true).unwrap();
+    let pid = spawned(start_step(&mut c, "s1", &t, StepMode::Terminal), "s1");
+    let token = ReportToken::from_bytes([3; 32]);
+    assert!(
+        c.run_token("s1", pid, &token).is_err(),
+        "not before it is kept"
+    );
+    assert!(t.send_plan(&["/bin/sleep", "600"]).unwrap());
+    let master = t.master().unwrap();
+    assert_eq!(
+        c.exchange_beside(&Request::Keep { agent: "s1".into() }, &[&master])
+            .unwrap(),
+        Reply::Ok
+    );
+    assert_eq!(c.run_token("s1", pid, &token).ok(), Some(true));
+    drop(c);
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut next = loop {
+        match Client::connect(&socket_path(&rig.home)) {
+            Ok(c) => break c,
+            Err(LinkError::Refused(Refusal::Busy, _)) if Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(25))
+            }
+            Err(e) => panic!("connect: {e}"),
+        }
+    };
+    let held = next.attach().unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].info.info.pid, pid);
+    assert!(held[0].terminal.is_some());
+    assert_eq!(held[0].token.as_ref(), Some(&token));
+    // agent-249's M1: the holder is not dumpable now, yet a confined start after it still enters its namespaces. The holder never
+    // writes a namespace's maps itself: it runs its own image as the start step, and that step (which writes `/proc/self/uid_map`
+    // when it enters them) has its own dumpable setting back from that exec. Its `/proc` entry is the user's, and it runs and is kept.
+    let holder_owner = std::os::unix::fs::MetadataExt::uid(
+        &std::fs::metadata(format!("/proc/{}/environ", rig.holder.id())).unwrap(),
+    );
+    assert_eq!(
+        holder_owner, 0,
+        "the holder keeping a token is still dumpable"
+    );
+    let mut second = HeldStepTest::new(Path::new(AGORA), true).unwrap();
+    let step = spawned(
+        start_step(&mut next, "s2", &second, StepMode::Terminal),
+        "s2",
+    );
+    let me = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap());
+    let step_owner = std::os::unix::fs::MetadataExt::uid(
+        &std::fs::metadata(format!("/proc/{step}/environ")).unwrap(),
+    );
+    assert_eq!(
+        step_owner, me,
+        "the start step after a token is not dumpable: it could not write its namespace maps"
+    );
+    assert!(second.send_plan(&["/bin/sleep", "600"]).unwrap());
+    let master = second.master().unwrap();
+    assert_eq!(
+        next.exchange_beside(&Request::Keep { agent: "s2".into() }, &[&master])
+            .unwrap(),
+        Reply::Ok
+    );
+    assert!(listed(&mut next, "s2"));
+    next.stop("s2", true).unwrap();
+    next.stop("s1", true).unwrap();
 }

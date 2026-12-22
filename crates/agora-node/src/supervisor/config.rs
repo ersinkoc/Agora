@@ -512,6 +512,14 @@ impl Supervisor {
         crate::terminal_modes::read(data, id.as_str(), &run)
     }
 
+    /// ADR-0118 Amendment E: whether a launch of `kind` gets a report token (a kind with `[hooks]` or `[status_line]`, as
+    /// `inject` decides), so a token taken up for a kind that lost both is dropped.
+    fn reports_at_launch(&self, kind: &str) -> bool {
+        self.kinds
+            .get(kind)
+            .is_some_and(|k| k.manifest.hooks.is_some() || k.manifest.status_line.is_some())
+    }
+
     /// ADR-0079 decision 4: takes an agent the holder kept running while the node was away: it is put back as `r.id` with its terminal,
     /// which first shows what it printed meanwhile (`held.info.buffer`) and then gets a resize nudge, so full-screen agents redraw.
     /// Nothing is started. On failure nothing is left behind, and the agent stays in the holder.
@@ -533,10 +541,16 @@ impl Supervisor {
             info,
             terminal,
             snapshot,
+            token,
         } = held;
         let Some(master) = terminal else {
             return Err(SupervisorError::Spawn("no terminal".into()));
         };
+        // ADR-0118 Amendment E: the run's report token, handed back by a holder that proved itself (version 9) for this very agent
+        // and process, goes on only for a kind that gets one at launch and while self reports are on; otherwise it is dropped here.
+        let token = token
+            .filter(|_| !self.self_report_off && self.reports_at_launch(&kind))
+            .map(|t| t.to_hex());
         self.restore(r)?;
         let kept = self.kept_for_take_up(&id, info.info.pid, snapshot.is_some());
         let made = agora_platform::held_pty(master, info.info.pid, session.control_of(id.as_str()))
@@ -556,7 +570,12 @@ impl Supervisor {
                 None => t,
             })
             // ADR-0190 decision 3: how it was started (host mode or not) is not known here.
-            .map(TerminalHandle::into_taken_up);
+            .map(TerminalHandle::into_taken_up)
+            // ADR-0118 Amendment E: the report token only; the open-URL token (ADR-0196) is not passed.
+            .map(|t| match token {
+                Some(token) => t.with_run_tokens(Some(token), None),
+                None => t,
+            });
         let terminal = match made {
             Ok(t) => t,
             Err(e) => {
@@ -624,7 +643,18 @@ impl Supervisor {
             }
             self.kept_shared.insert(id.clone());
             e.run_id = run_id;
+            // ADR-0118 Amendment E: the last accepted sequence is not passed on. A run that kept its token starts from the take-up's
+            // wall-clock time in microseconds, the hooks' own default sequence, so a report made before the take-up is stale.
+            let launch = terminal.launch();
+            let floor = terminal.report_token().map(|_| take_up_floor());
             e.terminal = Some(terminal);
+            if let Some(floor) = floor {
+                e.report_run = ReportRun {
+                    launch: Some(launch),
+                    last_seq: floor,
+                    ..ReportRun::default()
+                };
+            }
             e.pacer = Pacer::default();
             // ADR-0117: a new process has a new terminal: its input count starts again, and nothing of the old screen waits.
             e.inputs_seen = 0;

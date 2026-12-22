@@ -154,6 +154,7 @@ impl Drop for Rig {
             }
         }
         let _ = std::fs::remove_dir_all(&self.root);
+        let _ = std::fs::remove_dir_all(self.root.with_extension("work"));
     }
 }
 
@@ -808,6 +809,294 @@ fn a_held_agents_own_reporter_is_taken_and_one_outside_its_tree_is_not() {
     std::io::BufRead::read_line(&mut std::io::BufReader::new(s), &mut outside).unwrap();
     let outside: serde_json::Value = serde_json::from_str(&outside).unwrap();
     assert_eq!(outside["error"]["data"]["reason"], "process", "{outside}");
+}
+
+/// ADR-0118 Amendment E (t-12359): a terminal agent of a kind with `[hooks]`, started through the holder: it keeps the hooks file it
+/// was given at launch (as Claude Code reads its settings once) and, on the test's word, sends one report numbered 1 and later runs
+/// that file's `Notification` command. The node in this process writes its own program (this test) into the commands; the agent's copy
+/// names the real `agora` in its place, every other word as the node wrote it.
+fn token_rig(tag: &str, policy: Option<&str>) -> (Rig, PathBuf) {
+    let mut rig = Rig::new(tag, &up_and_wait());
+    if let Some(policy) = policy {
+        std::fs::write(rig.root.join("data/policy"), policy).expect("policy");
+        // A confined agent never starts in a folder below the node's home: its work folder beside it, gone with the rig.
+        let beside = rig.root.with_extension("work");
+        let _ = std::fs::remove_dir_all(&beside);
+        std::fs::create_dir_all(&beside).expect("work beside");
+        rig.folder = beside;
+    }
+    let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let at = |name: &str| rig.folder.join(name).display().to_string();
+    let script = at("agent-script.toml");
+    std::fs::write(
+        &script,
+        "[[frame]]\ntext = \"reported\"\nhook = \"Notification\"\n[[frame]]\ntext = \"after\"\nclear = false\ndelay_ms = 600000\n",
+    )
+    .expect("script");
+    let line = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_state",
+        "params": {"token": "@TOKEN@", "state": "working", "seq": 1}})
+    .to_string();
+    let me = std::env::current_exe()
+        .expect("this test")
+        .display()
+        .to_string();
+    let fake = fake_agent_bin::path();
+    let wrap = format!(
+        "sed \"s|{me}|{AGORA}|g\" \"$1\" > {snap}; echo up; while [ ! -e {stale} ]; do sleep 0.1; done; {fake} --send-report {line} {answer}; \
+         while [ ! -e {go} ]; do sleep 0.1; done; exec {fake} --script {script} --settings {snap}",
+        snap = q(&at("launch-hooks.json")),
+        stale = q(&at("stale-now")),
+        go = q(&at("report-now")),
+        answer = q(&at("stale-answer")),
+        fake = q(&fake),
+        line = q(&line),
+        script = q(&script),
+    );
+    let launch = serde_json::to_string(&["/bin/sh".to_string(), "-c".into(), wrap]).unwrap();
+    std::fs::write(
+        rig.root.join("manifests/k.toml"),
+        format!(
+            "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\n\
+             [[hooks.event]]\nname = \"Notification\"\nstate = \"blocked\"\n",
+        ),
+    )
+    .unwrap();
+    let folder = rig.folder.clone();
+    (rig, folder)
+}
+
+fn state_of(node: &Node, id: &str) -> Option<agora_core::AgentState> {
+    node.supervisor
+        .lock()
+        .unwrap()
+        .list()
+        .into_iter()
+        .find(|v| v.id.as_str() == id)
+        .map(|v| v.state)
+}
+
+/// Every file below `dir` (not following links) whose bytes hold `needle`.
+fn files_holding(dir: &Path, needle: &[u8]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return found;
+    };
+    for e in read.flatten() {
+        let path = e.path();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => found.extend(files_holding(&path, needle)),
+            Ok(t)
+                if t.is_file()
+                    && std::fs::read(&path)
+                        .is_ok_and(|b| b.windows(needle.len()).any(|w| w == needle)) =>
+            {
+                found.push(path)
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// A [`token_rig`] agent launched, the node dropped and the next one up: the new node, the agent's id, its pid and launch token.
+fn launched_and_taken_up(rig: &Rig) -> (Node, String, u32, String) {
+    let node = rig.node();
+    let id = rig.launch(&node);
+    assert!(held(&node, &id));
+    let launched = node
+        .supervisor
+        .lock()
+        .unwrap()
+        .report_token(&AgentId::new(&id))
+        .expect("a token at launch");
+    wait_for("the holder in the ledger", || {
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+    });
+    wait_for("the launch's hooks file copied", || {
+        rig.folder.join("launch-hooks.json").exists()
+    });
+    let pid = pid_of(&node, &id);
+    drop(node);
+    let node = rig.node();
+    wait_for("the take-up", || {
+        held(&node, &id) && pid_of(&node, &id) == pid
+    });
+    (node, id, pid, launched)
+}
+
+/// ADR-0118 Amendment E (t-12359): a run the next node takes up from the holder keeps its report token, so the hook command written at
+/// its launch reports after the node restart, and a report numbered below the take-up is refused as stale. The token is written to no
+/// file under the node's home or the agent's folder. Before the amendment the taken-up run had no token and every report was refused
+/// (`disabled`) until its next launch.
+#[test]
+fn a_run_taken_up_after_a_node_restart_keeps_its_report_token_and_its_hooks_report() {
+    if !holder_here() || cfg!(windows) {
+        return;
+    }
+    let _serial = serial();
+    let (rig, folder) = token_rig("token", None);
+    let (node, id, _, launched) = launched_and_taken_up(&rig);
+    assert_eq!(
+        node.supervisor
+            .lock()
+            .unwrap()
+            .report_token(&AgentId::new(&id))
+            .as_deref(),
+        Some(launched.as_str()),
+        "the taken-up run keeps the token it was launched with"
+    );
+    // A report numbered 1 is older than the take-up: refused as stale, not as lacking a token.
+    std::fs::write(folder.join("stale-now"), b"").unwrap();
+    wait_for("the stale report's answer", || {
+        folder.join("stale-answer").exists()
+    });
+    let answer: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("stale-answer")).unwrap())
+            .unwrap();
+    assert_eq!(answer["error"]["data"]["reason"], "stale", "{answer}");
+    assert_ne!(state_of(&node, &id), Some(agora_core::AgentState::Blocked));
+    // The hook written at the launch reports after the take-up.
+    std::fs::write(folder.join("report-now"), b"").unwrap();
+    wait_for("the launch hook's report after the take-up", || {
+        state_of(&node, &id) == Some(agora_core::AgentState::Blocked)
+    });
+    let on_disk = files_holding(&rig.root, launched.as_bytes());
+    assert!(
+        on_disk.is_empty(),
+        "the report token is written to {on_disk:?}"
+    );
+}
+
+/// The same through a confined launch (Linux: the holder's step, then `Keep`): the pid the node names with the token is the one the
+/// holder kept, so the take-up hands it back.
+#[test]
+fn a_confined_run_taken_up_after_a_node_restart_keeps_its_report_token() {
+    if !holder_here() || cfg!(windows) || !agora_platform::sandbox_supported() {
+        return;
+    }
+    // The holder keeps a confined run only where agents get namespaces of their own (blackview's Ubuntu restricts them); the `Keep`
+    // path is covered at the link in `hold_step.rs` everywhere on Linux.
+    if cfg!(target_os = "linux")
+        && agora_platform::probe_agent_namespaces() != agora_platform::NamespaceSupport::Yes
+    {
+        eprintln!("skipped: agents get no namespaces of their own here");
+        return;
+    }
+    let _serial = serial();
+    let (rig, _) = token_rig("token-conf", Some("sandbox = worktree\n"));
+    let (node, id, _, launched) = launched_and_taken_up(&rig);
+    assert_ne!(
+        node.ledger
+            .get(&id)
+            .and_then(|e| e.confinement.clone())
+            .as_deref(),
+        Some("off"),
+        "the run was not confined"
+    );
+    assert_eq!(
+        node.supervisor
+            .lock()
+            .unwrap()
+            .report_token(&AgentId::new(&id))
+            .as_deref(),
+        Some(launched.as_str()),
+        "the taken-up confined run keeps the token it was launched with"
+    );
+}
+
+/// ADR-0118 Amendment E: the holder is not dumpable once it keeps a report token: its `/proc` entry belongs to root, so no core is
+/// written and no process of the user reads its memory there. Before any token it is as before (its descriptors can be checked).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_holder_is_not_dumpable_once_it_keeps_a_token() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let owner = |rig: &Rig| {
+        let holder: u32 = std::fs::read_to_string(rig.hold_pid_file())
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let meta = std::fs::metadata(format!("/proc/{holder}/environ")).unwrap();
+        std::os::unix::fs::MetadataExt::uid(&meta)
+    };
+    // A kind without hooks gets no token: the holder stays as it was.
+    let plain = Rig::new("dump-plain", &up_and_wait());
+    let node = plain.node();
+    let _ = plain.launch(&node);
+    assert_ne!(
+        owner(&plain),
+        0,
+        "the holder was made not dumpable though it keeps no token"
+    );
+    drop(node);
+    let (rig, _) = token_rig("dump", None);
+    let node = rig.node();
+    let _ = rig.launch(&node);
+    assert_eq!(
+        owner(&rig),
+        0,
+        "the holder is still dumpable though it keeps a token"
+    );
+    // agent-249's S1: an agent the holder starts after that gets its own setting back when it runs its program (the kernel resets it
+    // at `execve`): its `/proc` entry is the user's.
+    let later = rig.launch(&node);
+    let me = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap());
+    let meta = std::fs::metadata(format!("/proc/{}/environ", pid_of(&node, &later))).unwrap();
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::uid(&meta),
+        me,
+        "an agent started after the first token is not dumpable"
+    );
+}
+
+/// agent-249's M1: after the holder keeps its first token (and so is not dumpable), a second confined start through it still runs
+/// and is kept: the namespace maps are written by the start step after its own exec, never by a child of the holder. Where agents
+/// get namespaces of their own only (Linux), so not on blackview.
+#[test]
+fn a_second_confined_start_after_a_token_still_runs_in_the_holder() {
+    if !holder_here() || !cfg!(target_os = "linux") || !agora_platform::sandbox_supported() {
+        return;
+    }
+    if agora_platform::probe_agent_namespaces() != agora_platform::NamespaceSupport::Yes {
+        eprintln!("skipped: agents get no namespaces of their own here");
+        return;
+    }
+    let _serial = serial();
+    let (rig, _) = token_rig("token-conf2", Some("sandbox = worktree\n"));
+    let node = rig.node();
+    let first = rig.launch(&node);
+    assert!(
+        held(&node, &first),
+        "the first confined run was not kept by the holder"
+    );
+    assert!(node
+        .supervisor
+        .lock()
+        .unwrap()
+        .report_token(&AgentId::new(&first))
+        .is_some());
+    let second = rig.launch(&node);
+    assert!(
+        held(&node, &second),
+        "a confined start after the first token was not kept by the holder"
+    );
+    let pid = pid_of(&node, &second);
+    assert!(alive(pid));
+    assert_ne!(
+        node.ledger
+            .get(&second)
+            .and_then(|e| e.confinement.clone())
+            .as_deref(),
+        Some("off")
+    );
 }
 
 fn agora(rig: &Rig, args: &[&str]) -> (bool, String) {

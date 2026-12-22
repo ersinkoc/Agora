@@ -756,6 +756,9 @@ pub(super) struct ReportRun {
     pub(super) quota_window: Option<(Instant, u32)>,
     /// ADR-0200 layer 1: the start of the current [`ASK_WINDOW`] and the permission questions taken in it.
     pub(super) ask_window: Option<(Instant, u32)>,
+    /// ADR-0118 Amendment E: whether this run's first `stale` refusal was logged (once a run, so a clock that stepped back across a
+    /// take-up is not silent).
+    pub(super) stale_told: bool,
 }
 
 /// ADR-0200 layer 1: what [`Supervisor::ask_check`] gives of a permission question it took.
@@ -763,6 +766,14 @@ pub(super) struct ReportRun {
 pub struct AskTerms {
     /// The kind's `[hooks] ask_max_s`: the longest its hook waits.
     pub ask_max_s: u64,
+}
+
+/// ADR-0118 Amendment E: the first sequence a run taken up with its report token may report above: the take-up's wall-clock time in
+/// microseconds, what `agora agent report` sends when no `--seq` is given. A clock before 1970 gives 0 (no floor).
+pub(super) fn take_up_floor() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX))
 }
 
 /// 32 random bytes as hex: a run's report token.

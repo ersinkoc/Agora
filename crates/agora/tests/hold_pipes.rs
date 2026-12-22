@@ -228,7 +228,7 @@ fn read_until(c: &mut Client, agent: &str, want: &str) -> Vec<String> {
 fn a_pipe_agent_reads_the_lines_it_is_written_and_its_output_comes_back_as_lines() {
     let rig = Rig::new("lines");
     let mut c = rig.connect();
-    assert_eq!(c.version, LINK_VERSION_KEPT);
+    assert_eq!(c.version, agora_node::holder_link::LINK_VERSION_TOKEN);
     assert!(c.attach().expect("attach").is_empty());
     assert!(c.attach_pipes().expect("attach pipes").is_empty());
     let pid = rig
@@ -394,7 +394,10 @@ fn a_node_of_link_version_one_is_refused_pipes_and_keeps_everything_else() {
     // A version nobody speaks is still refused, with the holder's own version.
     drop(c);
     std::thread::sleep(Duration::from_millis(300));
-    match Client::connect_with_version(&socket_path(&rig.home), LINK_VERSION_KEPT + 1) {
+    match Client::connect_with_version(
+        &socket_path(&rig.home),
+        agora_node::holder_link::LINK_VERSION_TOKEN + 1,
+    ) {
         Err(LinkError::Refused(Refusal::VersionMismatch, v)) => assert_eq!(v, LINK_VERSION),
         other => panic!("expected a version refusal, got {:?}", other.map(|_| ())),
     }
@@ -709,7 +712,7 @@ fn a_new_node_refuses_a_holder_that_only_speaks_version_one() {
     let listener = agora_platform::local_listen(&socket).expect("listen");
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
-        for _ in 0..6 {
+        for _ in 0..7 {
             let mut s = listener.accept().expect("accept");
             s.set_read_timeout(Some(Duration::from_secs(5))).expect("t");
             let (payload, _) = read_frame(&mut s, Duration::from_secs(5))
@@ -725,7 +728,7 @@ fn a_new_node_refuses_a_holder_that_only_speaks_version_one() {
             };
             write_frame(&mut s, &reply.encode(), None).expect("reply");
         }
-        // No seventh hello comes: the node does not greet version 2 or 1.
+        // No eighth hello comes: the node does not greet version 2 or 1.
         listener
             .set_nonblocking(true)
             .expect("nonblocking listener");
@@ -743,6 +746,7 @@ fn a_new_node_refuses_a_holder_that_only_speaks_version_one() {
     assert_eq!(
         server.join().expect("server"),
         [
+            agora_node::holder_link::LINK_VERSION_TOKEN,
             LINK_VERSION_KEPT,
             LINK_VERSION_CONFINED,
             LINK_VERSION_VT,
@@ -779,6 +783,7 @@ fn doctor_names_a_refused_version_two_holder() {
             holder_version: LINK_VERSION_PIPES,
         };
         for version in [
+            agora_node::holder_link::LINK_VERSION_TOKEN,
             LINK_VERSION_KEPT,
             LINK_VERSION_CONFINED,
             LINK_VERSION_VT,
@@ -882,6 +887,7 @@ fn a_new_node_takes_a_running_version_3_holder_without_passing() {
             holder_version: LINK_VERSION,
         };
         for version in [
+            agora_node::holder_link::LINK_VERSION_TOKEN,
             LINK_VERSION_KEPT,
             LINK_VERSION_CONFINED,
             LINK_VERSION_VT,

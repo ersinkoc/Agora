@@ -9424,6 +9424,12 @@ fn exe_path(link: &str) -> &str {
     link.strip_suffix(" (deleted)").unwrap_or(link)
 }
 
+/// [`crate::forbid_core_dumps`] on Linux: `prctl(PR_SET_DUMPABLE, 0)`.
+pub(crate) fn forbid_core_dumps() -> bool {
+    // SAFETY: prctl with PR_SET_DUMPABLE takes plain integers and changes only this process's flag.
+    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) == 0 }
+}
+
 /// [`crate::process_program`]: `/proc/<pid>/exe`'s target, without the kernel's ` (deleted)` mark.
 pub(crate) fn process_program(pid: u32) -> Option<PathBuf> {
     let link = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;

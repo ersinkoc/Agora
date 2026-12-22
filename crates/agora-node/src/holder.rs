@@ -286,6 +286,16 @@ impl HolderSession {
         gone(self.release(agent))
     }
 
+    /// ADR-0118 Amendment E: see [`Client::run_token`].
+    pub(crate) fn run_token(
+        &self,
+        agent: &str,
+        pid: u32,
+        token: &crate::holder_link::ReportToken,
+    ) -> Result<bool, LinkError> {
+        self.call(|c| c.run_token(agent, pid, token))
+    }
+
     pub(crate) fn supports_vt(&self) -> bool {
         self.client().version >= crate::holder_link::LINK_VERSION_VT
     }

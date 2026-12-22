@@ -2165,6 +2165,7 @@ pub(super) fn take_up_held(
                     buffer: Vec::new(),
                 },
                 terminal: None,
+                token: None,
             });
             continue;
         }

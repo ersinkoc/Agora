@@ -1033,3 +1033,73 @@ only: a confined adapter does not start on Windows at all yet, so the node never
   tested.
 - `crates/agora/src/hold.rs` (`a_kept_start_is_refused_in_order_and_the_link_kept`): `BadRequest` on link 7, `NotAttached` before
   `Attach`, `NotHere` after it, for both modes. The link serves the next request after each, and nothing starts.
+
+## Report tokens (ADR-0118 Amendment E, link version 9)
+
+A run taken up by the next node keeps its report token (ADR-0118 decision 2 and its Amendment E, t-12359). The node gives the token
+to the holder after a start the holder made; the holder keeps it in memory with that agent and hands it back only with that agent's
+terminal, on the answer to `Attach`. Nothing of version 8 changes; a holder speaks versions 1 to 9.
+
+### Version negotiation
+A node sends `Hello(9)` first. A holder of version 8 or older answers `Refused(VersionMismatch, v)`, and the node greets it down the same
+chain as before (8, 7, …). On such a link nothing below is sent or taken, and a taken-up run is read from its screen until its next
+launch, as before the amendment.
+
+### New frames
+| Tag | Direction | Frame | Body |
+| --- | --- | --- | --- |
+| 22 | node to holder | `RunToken` | `agent: text`, `pid: u32`, `token`: 32 bytes (no length before them) |
+| 79 | holder to node | `TerminalToken` | `agent: text`, `pid: u32`, `token`: 32 bytes |
+
+The 32 bytes are the token the node puts in the agent's environment (`AGORA_REPORT_TOKEN`, their 64 hex digits). A frame with a cut or
+extra byte, or an agent id that is empty or longer than `MAX_AGENT_ID`, is `Malformed`. Neither frame's `Debug` names a byte of the
+token (`ReportToken`), so no log line made from a frame holds one. Golden fixtures: `hello-v9`, `run-token`, `terminal-token`.
+
+### The holder's rules
+- **Keep.** `RunToken` is answered `Ok` and kept only when the link speaks version 9, this link started that terminal agent (`Start`,
+  `StartAgent`, `StartPassing`, or a confined start it kept with `Keep`) as process `pid`, the agent is held and has not ended, its
+  process is `pid`, and it has no token yet: the first one wins. Anything else is `Refused(BadRequest)` and nothing is kept, so no
+  link can plant a token for a run another link started, and a retry cannot change it.
+- **Hand back.** In the answer to `Attach` on a link of version 9, right before a running agent's `Terminal` (or `TerminalRef` on
+  Windows), the holder sends `TerminalToken` with the token it keeps for that agent's process. It sends none for an ended agent, one
+  whose terminal cannot be handed over, or on a link of version 8 or older; it keeps the token for the next take-up.
+- **Forget.** The token is forgotten (its bytes overwritten, best effort) when that agent's process ends, on a `Stop` that names it
+  (also a `Signal` that ends it), and when it is released or a new agent of the id is started. It is never written to a file or to
+  `hold.log`.
+- **No core.** On Linux the holder makes itself not dumpable (`PR_SET_DUMPABLE`) right before it keeps its first token, and stays so,
+  so a crash writes no core holding one. A holder that keeps none is as before. Its agents get their own setting back when they run
+  their program.
+
+### How the node uses it
+- After each start the holder made (and kept), the node sends `RunToken` with the run's token, on the session it holds then; a
+  refusal is logged without the token (`holder: … keeps no report token`) and the run is read from its screen after a take-up. A
+  host-mode run (ADR-0190) is never given one.
+- In `Attach`, a `TerminalToken` is taken only when the next frame is the `Terminal` of the same agent and pid, with its terminal; any
+  other next frame drops it. The take-up then gives it to the run's terminal (the report token only, not the open-URL token of ADR-0196)
+  when self reports are on and the agent's kind gets a token at launch (`[hooks]` or `[status_line]`); otherwise it is dropped. The
+  link it came on is one whose holder proved itself (ADR-0137).
+- The last accepted sequence is not passed on: the run's reports start above the take-up's wall-clock time in microseconds, the hooks'
+  own default sequence, and the first `stale` refusal of a run is logged once.
+
+### Tested
+- `crates/agora-node/tests/holder_link_token_format.rs`: each frame against its fixture and composed by hand from the table above;
+  cut, extra-byte and empty-id frames refused; a token printed through `Debug` names no byte; a token reads back from its hex and
+  nothing else does.
+- `crates/agora/src/hold.rs` (unit, Unix): a token is refused for another pid, an agent not held and a second time (the first wins),
+  taken for the run this link started, sent right before that run's `Terminal` on two take-ups in a row, refused from a link that did
+  not start the run, and forgotten on `Stop`; a link of version 8 neither gives nor gets one; an ended run keeps none.
+- `crates/agora-node/src/holder_link.rs` (`token_attach_tests`): the node keeps a token only for the same agent and process, with its
+  terminal; a `TerminalToken` on a link below version 9 fails the attach.
+- `crates/agora/tests/hold_step.rs` (Linux, a real holder): a run kept through `Keep` (the confined start) refuses a token before
+  `Keep`, takes it for the pid its `Spawned` named, and the next node's `Attach` gives it back with that terminal.
+- `crates/agora/tests/hold_node.rs` (Unix, a real node and holder, the agent a stand-in that keeps the hooks file it got at launch):
+  after a node restart the taken-up run has the token it was launched with, a report numbered 1 is refused `stale`, the launch's own
+  hook command reports, and no file under the node's home or the agent's folder holds the token. Red on the build before this
+  version: the report was refused (`disabled`). A confined run keeps its token the same way, and a second confined start after
+  the holder keeps a token still runs in it; both need namespaces of the agent's own, so they skip on blackview and gmktec (Ubuntu's
+  user-namespace restriction) and run, never skipped, in CI's `linux-namespaces` job. On Linux the holder's `/proc` entry belongs to
+  root (not dumpable) once it keeps a token, and to the user before.
+- Mutants seen red: the node dropping the token, the holder never handing it back, a token taken from any link, `Stop` keeping it,
+  no sequence floor, and the holder left dumpable.
+- By hand on blackview: a node of this version with a holder of 0.3.90 (version 8) starts and takes up the run as before, and the
+  run's report is refused `disabled`, as before the amendment.

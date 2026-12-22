@@ -512,6 +512,14 @@ impl Supervisor {
             }
         }
         if report.seq <= run.last_seq {
+            if !run.stale_told {
+                run.stale_told = true;
+                // Operational log, not UI text: no token, no sequence, no session.
+                crate::log_line!(
+                    "report: {} refused as stale (the first of this run)",
+                    id.as_str()
+                );
+            }
             return Err("stale");
         }
         run.last_seq = report.seq;

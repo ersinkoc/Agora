@@ -47,6 +47,10 @@ pub const LINK_VERSION_CONFINED: u16 = 7;
 /// `StartKept` [`Refusal::NotHere`]. (Slice 2 added the frames without speaking the version, so no holder that agreed 8 ever answered
 /// `NotHere` to a start whose token the node had already pushed into it.)
 pub const LINK_VERSION_KEPT: u16 = 8;
+/// ADR-0118 Amendment E (t-12359): version 8 plus `RunToken` (22), the node giving the holder a run's report token after a start the
+/// holder made, and `TerminalToken` (79), the holder handing it back right before that agent's terminal in its answer to `Attach`.
+/// Nothing of version 8 changes.
+pub const LINK_VERSION_TOKEN: u16 = 9;
 
 /// The start of every kept job's name; 32 lowercase hex digits follow (`agora_platform`'s `new_kept_job`).
 pub const KEPT_JOB_PREFIX: &str = "Local\\agora-keep-";
@@ -106,6 +110,7 @@ pub fn version_spoken(v: u16) -> bool {
         || v == LINK_VERSION_VT
         || v == LINK_VERSION_CONFINED
         || v == LINK_VERSION_KEPT
+        || v == LINK_VERSION_TOKEN
 }
 
 /// Whether a link of version `v` asks the holder's proof (ADR-0137): 3 and every later version.
@@ -522,6 +527,56 @@ impl KeptStart {
     }
 }
 
+/// ADR-0118 Amendment E: a run's report token as it travels on the link, the 32 bytes the node's hex token names. Never printed (its
+/// `Debug` names no byte) and overwritten when dropped (best effort), so it reaches no log line through a frame's `Debug`.
+///
+/// Its `PartialEq` is not constant-time: tests compare tokens, production code never does (the node checks a report's token with
+/// its own constant-time comparison, and `attach` matches a token to its terminal by agent and pid only).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReportToken([u8; PROOF_KEY_LEN]);
+
+impl ReportToken {
+    /// The token whose hex (64 digits, as the node makes them) is `hex`; `None` for anything else.
+    pub fn from_hex(hex: &str) -> Option<Self> {
+        let raw = hex.as_bytes();
+        if raw.len() != PROOF_KEY_LEN * 2 {
+            return None;
+        }
+        let digit = |c: u8| (c as char).to_digit(16).and_then(|d| u8::try_from(d).ok());
+        let mut b = [0u8; PROOF_KEY_LEN];
+        for (out, [hi, lo]) in b.iter_mut().zip(raw.as_chunks::<2>().0) {
+            *out = digit(*hi)? << 4 | digit(*lo)?;
+        }
+        Some(Self(b))
+    }
+
+    /// The token as the node's hex (lowercase), what the agent's environment holds.
+    pub fn to_hex(&self) -> String {
+        self.0.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    pub fn from_bytes(b: [u8; PROOF_KEY_LEN]) -> Self {
+        Self(b)
+    }
+
+    fn bytes(&self) -> &[u8; PROOF_KEY_LEN] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ReportToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReportToken(..)")
+    }
+}
+
+impl Drop for ReportToken {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        std::hint::black_box(&self.0);
+    }
+}
+
 /// What a node sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -608,6 +663,13 @@ pub enum Request {
         start: KeptStart,
         token: u64,
     },
+    /// ADR-0118 Amendment E, link version 9: the report token of the run the holder started on this link for `agent`, process `pid`.
+    /// Answered `Ok`, or `Refused(BadRequest)` with nothing kept.
+    RunToken {
+        agent: String,
+        pid: u32,
+        token: ReportToken,
+    },
 }
 
 impl Request {
@@ -637,6 +699,7 @@ impl Request {
     /// a tag of a later version than the link's `BadRequest`).
     pub fn version_needed(&self) -> u16 {
         match self {
+            Self::RunToken { .. } => LINK_VERSION_TOKEN,
             Self::StartKept { .. } => LINK_VERSION_KEPT,
             r if r.confined() => LINK_VERSION_CONFINED,
             _ => LINK_VERSION,
@@ -713,6 +776,13 @@ pub enum Reply {
         job_name: LinkJobName,
         terminal: Vec<u8>,
     },
+    /// ADR-0118 Amendment E, link version 9: in the answer to `Attach`, right before `agent`'s `Terminal` or `TerminalRef`, the report
+    /// token the node gave for its running process `pid`.
+    TerminalToken {
+        agent: String,
+        pid: u32,
+        token: ReportToken,
+    },
 }
 
 // ----- encoding -----
@@ -738,6 +808,8 @@ const T_START_STEP: u8 = 18;
 const T_START_CONFINED: u8 = 19;
 const T_KEEP: u8 = 20;
 const T_START_KEPT: u8 = 21;
+const T_RUN_TOKEN: u8 = 22;
+const T_TERMINAL_TOKEN: u8 = 79;
 const T_LOAD_VT: u8 = 76;
 const T_HELLO_OK: u8 = 64;
 const T_REFUSED: u8 = 65;
@@ -1076,6 +1148,12 @@ impl Request {
                 }
                 e.u64(*token);
             }
+            Self::RunToken { agent, pid, token } => {
+                e.u8(T_RUN_TOKEN);
+                e.str(agent);
+                e.u32(*pid);
+                e.0.extend_from_slice(token.bytes());
+            }
         }
         e.0
     }
@@ -1160,6 +1238,17 @@ impl Request {
                 Self::StartKept {
                     start,
                     token: d.u64()?,
+                }
+            }
+            T_RUN_TOKEN => {
+                let agent = d.str()?;
+                if !agent_id_fits(&agent) {
+                    return Err(LinkError::Malformed("agent id"));
+                }
+                Self::RunToken {
+                    agent,
+                    pid: d.u32()?,
+                    token: ReportToken(d.key()?),
                 }
             }
             _ => return Err(LinkError::Malformed("request (unknown tag)")),
@@ -1364,6 +1453,12 @@ impl Reply {
                 e.str(job_name.as_str());
                 e.bytes(terminal);
             }
+            Self::TerminalToken { agent, pid, token } => {
+                e.u8(T_TERMINAL_TOKEN);
+                e.str(agent);
+                e.u32(*pid);
+                e.0.extend_from_slice(token.bytes());
+            }
         }
         e.0
     }
@@ -1459,6 +1554,17 @@ impl Reply {
                     job,
                     job_name: job_name.into(),
                     terminal: terminal.to_vec(),
+                }
+            }
+            T_TERMINAL_TOKEN => {
+                let agent = d.str()?;
+                if !agent_id_fits(&agent) {
+                    return Err(LinkError::Malformed("agent id"));
+                }
+                Self::TerminalToken {
+                    agent,
+                    pid: d.u32()?,
+                    token: ReportToken(d.key()?),
                 }
             }
             _ => return Err(LinkError::Malformed("reply (unknown tag)")),
@@ -1792,6 +1898,18 @@ fn in_band(
     }
 }
 
+/// ADR-0118 Amendment E: the report token the node keeps for the terminal of `info`: the one the frame right before announced
+/// (`waiting`), only for the same agent and process, and only when the terminal itself came.
+fn token_for(
+    waiting: Option<(String, u32, ReportToken)>,
+    info: &AgentInfo,
+    terminal: bool,
+) -> Option<ReportToken> {
+    waiting
+        .filter(|(agent, pid, _)| terminal && *agent == info.agent && *pid == info.pid)
+        .map(|(_, _, t)| t)
+}
+
 // ----- the node's client -----
 
 /// One terminal `Attach` handed over: what it is, what was buffered, and (for a running agent) the terminal itself.
@@ -1800,6 +1918,9 @@ pub struct Held {
     pub snapshot: Option<Vec<u8>>,
     pub info: TerminalInfo,
     pub terminal: Option<TerminalHandle>,
+    /// ADR-0118 Amendment E: the report token the holder handed back for this running process (link version 9), right before its
+    /// terminal and for the same agent and pid; `None` otherwise.
+    pub token: Option<ReportToken>,
 }
 
 /// ADR-0160 Amendment D (t-11636 slice 4a): a kept start the holder made and the node has not kept yet: the suspended agent's pid, its
@@ -1837,7 +1958,12 @@ impl Client {
     /// Connects and says hello with the newest version this build speaks; a holder that answers `VersionMismatch` with an older
     /// version of its own (one built before ADR-0093) is greeted again with that one.
     pub fn connect(socket: &Path) -> Result<Self, LinkError> {
-        // ADR-0160 Amendment D: version 8 first; a holder of 7 or older refuses it and is greeted down the same chain as before.
+        // ADR-0118 Amendment E: version 9 first; a holder of 8 or older refuses it and is greeted down the same chain as before.
+        match Self::connect_with_version(socket, LINK_VERSION_TOKEN) {
+            Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_TOKEN => {}
+            other => return other,
+        }
+        // ADR-0160 Amendment D: version 8 next; a holder of 7 or older refuses it and is greeted down the same chain as before.
         match Self::connect_with_version(socket, LINK_VERSION_KEPT) {
             Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_KEPT => {}
             other => return other,
@@ -2209,6 +2335,8 @@ impl Client {
         write_frame(&mut self.stream, &Request::Attach.encode(), None)?;
         let mut held = Vec::new();
         let mut snapshot = None;
+        // ADR-0118 Amendment E: a token waits only for the very next frame, which must be its agent's terminal; anything else drops it.
+        let mut token: Option<(String, u32, ReportToken)> = None;
         loop {
             let (payload, terminal) = read_frame(&mut self.stream, REPLY_WAIT)?
                 .ok_or_else(|| LinkError::Io(io::Error::from(io::ErrorKind::TimedOut)))?;
@@ -2224,11 +2352,20 @@ impl Client {
                 other => other?,
             };
             let (reply, terminal) = in_band(reply, terminal)?;
+            let waiting = token.take();
             match reply {
+                Reply::TerminalToken {
+                    agent,
+                    pid,
+                    token: t,
+                } if self.version >= LINK_VERSION_TOKEN && terminal.is_none() => {
+                    token = Some((agent, pid, t));
+                }
                 Reply::LoadVt(part) if self.version >= LINK_VERSION_VT && terminal.is_none() => {
                     let _ = VtPart::receive(&mut snapshot, part);
                 }
                 Reply::Terminal(info) => {
+                    let token = token_for(waiting, &info.info, terminal.is_some());
                     let snapshot = snapshot
                         .take()
                         .filter(|p| {
@@ -2241,6 +2378,7 @@ impl Client {
                         info,
                         terminal,
                         snapshot,
+                        token,
                     });
                 }
                 Reply::AttachDone { count } if count as usize == held.len() => return Ok(held),
@@ -2250,6 +2388,29 @@ impl Client {
                 } => return Err(LinkError::Refused(code, holder_version)),
                 _ => return Err(LinkError::Malformed("answer to attach")),
             }
+        }
+    }
+
+    /// ADR-0118 Amendment E: gives the holder the report token of the run it started on this link for `agent`, process `pid`. Sent
+    /// only on a link of version 9 or later; on an older one it does nothing (`Ok(false)`), and the run is read from its screen after a
+    /// take-up, as before. `Ok(true)` once the holder keeps it; a refusal is `Refused` and nothing is kept.
+    pub fn run_token(
+        &mut self,
+        agent: &str,
+        pid: u32,
+        token: &ReportToken,
+    ) -> Result<bool, LinkError> {
+        if self.version < LINK_VERSION_TOKEN {
+            return Ok(false);
+        }
+        let request = Request::RunToken {
+            agent: agent.to_string(),
+            pid,
+            token: token.clone(),
+        };
+        match self.call(&request)? {
+            (Reply::Ok, None) => Ok(true),
+            _ => Err(LinkError::Malformed("answer to run token")),
         }
     }
 
@@ -2664,6 +2825,7 @@ mod holder_identity_tests {
                     .map(|(p, _)| Request::decode(&p).unwrap())
             };
             for version in [
+                LINK_VERSION_TOKEN,
                 LINK_VERSION_KEPT,
                 LINK_VERSION_CONFINED,
                 LINK_VERSION_VT,
@@ -2849,10 +3011,10 @@ mod holder_identity_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hold.sock");
         let listener = agora_platform::local_listen(&path).unwrap();
-        // The node offers versions 8, 7, 6, 5, 4 and 3, and stops there.
+        // The node offers versions 9, 8, 7, 6, 5, 4 and 3, and stops there.
         let serve = std::thread::spawn(move || {
             let mut seen = Vec::new();
-            for _ in 0..6 {
+            for _ in 0..7 {
                 let mut s = listener.accept().unwrap();
                 let (payload, _) = read_frame(&mut s, Duration::from_secs(10))
                     .unwrap()
@@ -2889,6 +3051,7 @@ mod holder_identity_tests {
         assert_eq!(
             seen,
             [
+                LINK_VERSION_TOKEN,
                 LINK_VERSION_KEPT,
                 LINK_VERSION_CONFINED,
                 LINK_VERSION_VT,
@@ -2938,7 +3101,7 @@ mod confined_tests {
     #[test]
     fn version_7_is_spoken_and_its_frames_round_trip() {
         assert!(version_spoken(LINK_VERSION_CONFINED));
-        assert!(!version_spoken(LINK_VERSION_KEPT + 1));
+        assert!(!version_spoken(LINK_VERSION_TOKEN + 1));
         assert!(proof_asked(LINK_VERSION_CONFINED));
         for r in [
             step(StepMode::Terminal),
@@ -3107,6 +3270,89 @@ mod confined_tests {
             .unwrap();
         assert_eq!(got, payload);
         assert_eq!(beside.len(), agora_platform::MAX_BESIDE + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// ADR-0118 Amendment E: what the node's `attach` keeps of a `TerminalToken`.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod token_attach_tests {
+    use super::*;
+
+    fn info(agent: &str, pid: u32) -> AgentInfo {
+        AgentInfo {
+            agent: agent.into(),
+            pid,
+            state: AgentState::Running,
+        }
+    }
+
+    #[test]
+    fn a_token_is_kept_only_for_the_same_agent_and_process_with_its_terminal() {
+        let t = ReportToken::from_bytes([5; PROOF_KEY_LEN]);
+        let waiting = || Some(("a-1".to_string(), 7, t.clone()));
+        assert_eq!(token_for(waiting(), &info("a-1", 7), true), Some(t.clone()));
+        assert_eq!(
+            token_for(waiting(), &info("a-2", 7), true),
+            None,
+            "another agent"
+        );
+        assert_eq!(
+            token_for(waiting(), &info("a-1", 8), true),
+            None,
+            "another process"
+        );
+        assert_eq!(
+            token_for(waiting(), &info("a-1", 7), false),
+            None,
+            "no terminal came"
+        );
+        assert_eq!(
+            token_for(None, &info("a-1", 7), true),
+            None,
+            "none announced"
+        );
+    }
+
+    /// A holder answering `Attach` on a link below version 9 with a `TerminalToken` is not one the node can trust: the attach fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_token_on_a_link_below_version_9_fails_the_attach() {
+        let dir = std::env::temp_dir().join(format!("agora-hl-tok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hold.sock");
+        let listener = agora_platform::local_listen(&path).unwrap();
+        let serve = std::thread::spawn(move || {
+            let mut s = listener.accept().unwrap();
+            let me = std::process::id();
+            let _ = read_frame(&mut s, Duration::from_secs(10))
+                .unwrap()
+                .unwrap();
+            let ok = Reply::HelloOk {
+                version: LINK_VERSION,
+                holder_pid: me,
+                holder_start: agora_platform::process_start_time(me).unwrap_or(1),
+            };
+            write_frame(&mut s, &ok.encode(), None).unwrap();
+            let (attach, _) = read_frame(&mut s, Duration::from_secs(10))
+                .unwrap()
+                .unwrap();
+            assert_eq!(Request::decode(&attach).unwrap(), Request::Attach);
+            let token = Reply::TerminalToken {
+                agent: "a-1".into(),
+                pid: 7,
+                token: ReportToken::from_bytes([5; PROOF_KEY_LEN]),
+            };
+            write_frame(&mut s, &token.encode(), None).unwrap();
+            write_frame(&mut s, &Reply::AttachDone { count: 0 }.encode(), None).unwrap();
+            let _ = read_frame(&mut s, Duration::from_secs(2));
+        });
+        let mut c = Client::connect_with_version(&path, LINK_VERSION).unwrap();
+        assert!(matches!(c.attach(), Err(LinkError::Malformed(_))));
+        drop(c);
+        serve.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

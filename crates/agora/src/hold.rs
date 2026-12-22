@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 use agora_i18n::key;
 use agora_node::holder_link::{
     agent_id_fits, holder_proof, key_path, proof_asked, read_frame, read_frame_beside, socket_path,
-    write_frame, AgentInfo, AgentState, KeptStart, PipeData, Refusal, Reply, Request,
+    write_frame, AgentInfo, AgentState, KeptStart, PipeData, Refusal, Reply, ReportToken, Request,
     StartPipeRequest, StartRequest, StepMode, TerminalInfo, VtPart, LINK_VERSION,
-    LINK_VERSION_PASS, LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_VT, MAX_FRAME,
-    MAX_HELD_AGENTS, PROOF_KEY_LEN, WRITE_SLICE,
+    LINK_VERSION_PASS, LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_TOKEN,
+    LINK_VERSION_VT, MAX_FRAME, MAX_HELD_AGENTS, PROOF_KEY_LEN, WRITE_SLICE,
 };
 use agora_node::holder_note::info_path;
 pub(crate) use agora_node::holder_note::read_identity;
@@ -154,6 +154,9 @@ struct Agent {
     eof: bool,
     /// When the node asked to end it (`Stop`): an ending agent that is still not reaped a moment later has nobody reading its terminal.
     ending: Option<Instant>,
+    /// ADR-0118 Amendment E: the report token the node gave for this process (`RunToken`), in memory only, until the process ends, a
+    /// `Stop` or `Release` names it, or the agent is forgotten (its bytes are overwritten as it is dropped).
+    token: Option<ReportToken>,
 }
 
 /// ADR-0160 Amendment A (t-6584 step 2): a confined start the holder ran (`StartStep`) that the node has not checked yet. It is in no
@@ -277,6 +280,9 @@ struct Node {
     version: u16,
     watch: ProcessWatch,
     attached: bool,
+    /// ADR-0118 Amendment E: the terminal agents this link started and the holder keeps (agent and pid): only for one of them is a
+    /// `RunToken` taken, so no link plants a token for a run another link started.
+    made: Vec<(String, u32)>,
 }
 
 pub(crate) struct Holder {
@@ -453,6 +459,10 @@ impl Holder {
                     a.exit = a.term.try_wait().unwrap_or(None);
                 }
             }
+            if a.exit.is_some() {
+                // ADR-0118 Amendment E: an ended run's token is forgotten.
+                a.token = None;
+            }
             if a.exit.is_some() && !a.eof {
                 // Reading goes on until the terminal ends; with a reader that has seen the end, take what it kept.
                 if a.reader.as_ref().is_some_and(TerminalReader::ended) {
@@ -549,6 +559,7 @@ impl Holder {
             stream,
             watch,
             attached: false,
+            made: Vec::new(),
         });
     }
 
@@ -786,6 +797,7 @@ impl Holder {
                     return self.refuse(Refusal::Failed);
                 }
             };
+            self.made_here(&agent, term.pid());
             self.agents.push(Agent {
                 id: agent,
                 term,
@@ -795,6 +807,7 @@ impl Holder {
                 exit: None,
                 eof: false,
                 ending: None,
+                token: None,
             });
             self.send(&Reply::Ok, None);
             return;
@@ -920,6 +933,7 @@ impl Holder {
         match k.start.resume() {
             Ok(agora_platform::Resumed::Terminal(term)) => {
                 self.had_agents = true;
+                self.made_here(&agent, term.pid());
                 self.agents.push(Agent {
                     id: agent,
                     term,
@@ -929,6 +943,7 @@ impl Holder {
                     exit: None,
                     eof: false,
                     ending: None,
+                    token: None,
                 });
                 self.send(&Reply::Ok, None);
             }
@@ -1077,6 +1092,46 @@ impl Holder {
         self.agents.iter_mut().find(|a| a.id == id)
     }
 
+    /// ADR-0118 Amendment E: notes that the attached link started terminal agent `id` as process `pid`, the only run it may give a
+    /// report token for. Bounded by the agents the holder keeps: an entry whose agent is gone is dropped first.
+    fn made_here(&mut self, id: &str, pid: u32) {
+        let agents = &self.agents;
+        if let Some(n) = self.node.as_mut() {
+            n.made
+                .retain(|(a, p)| agents.iter().any(|x| x.id == *a && x.term.pid() == *p));
+            n.made.push((id.to_string(), pid));
+        }
+    }
+
+    /// ADR-0118 Amendment E: keeps the report token of a run this link started, bound to that agent's current process. Refused
+    /// (`BadRequest`, nothing kept) below link version 9, for a run another link started, an agent that is not held or has ended, a
+    /// pid that is not its process, and a second token for the same process: the first one wins.
+    fn run_token(&mut self, agent: &str, pid: u32, token: ReportToken) {
+        let made = self.node.as_ref().is_some_and(|n| {
+            n.version >= LINK_VERSION_TOKEN && n.made.iter().any(|(a, p)| a == agent && *p == pid)
+        });
+        let kept = made
+            && match self.agent(agent) {
+                Some(a) if a.term.pid() == pid && a.exit.is_none() && a.token.is_none() => {
+                    // ADR-0118 Amendment E: from the first token on, no core of the holder holds one (Linux; it stays so). Not in this
+                    // crate's unit tests, where the holder is the test process itself.
+                    #[cfg(not(test))]
+                    let _ = agora_platform::forbid_core_dumps();
+                    a.token = Some(token);
+                    true
+                }
+                _ => false,
+            };
+        if kept {
+            if let Some(n) = self.node.as_mut() {
+                n.made.retain(|(a, p)| !(a == agent && *p == pid));
+            }
+            self.send(&Reply::Ok, None);
+        } else {
+            self.refuse(Refusal::BadRequest);
+        }
+    }
+
     /// Answers one request; `true` when the holder is done.
     fn handle(&mut self, request: Request, beside: Option<TerminalHandle>) -> bool {
         let attached = self.node.as_ref().is_some_and(|n| n.attached);
@@ -1211,6 +1266,7 @@ impl Holder {
                 self.send(&Reply::Ok, None);
             }
             Request::Release { agent } => return self.release(&agent),
+            Request::RunToken { agent, pid, token } => self.run_token(&agent, pid, token),
         }
         false
     }
@@ -1237,8 +1293,12 @@ impl Holder {
             None => self.refuse(Refusal::UnknownAgent),
             Some(a) => {
                 let r = a.term.signal(signal);
-                if r.is_ok() && matches!(signal, HeldSignal::Kill | HeldSignal::Terminate) {
-                    a.ending.get_or_insert_with(Instant::now);
+                if matches!(signal, HeldSignal::Kill | HeldSignal::Terminate) {
+                    // ADR-0118 Amendment E: a run being ended keeps no token, whether or not the signal went.
+                    a.token = None;
+                    if r.is_ok() {
+                        a.ending.get_or_insert_with(Instant::now);
+                    }
                 }
                 self.answer(r);
             }
@@ -1302,6 +1362,7 @@ impl Holder {
         };
         let pid = term.pid();
         self.had_agents = true;
+        self.made_here(&s.agent, pid);
         self.agents.push(Agent {
             id: s.agent.clone(),
             term,
@@ -1311,6 +1372,7 @@ impl Holder {
             exit: None,
             eof: false,
             ending: None,
+            token: None,
         });
         self.send(
             &Reply::Started {
@@ -1327,6 +1389,9 @@ impl Holder {
         for a in &mut self.agents {
             a.end_read();
             a.exit = a.exit.or_else(|| a.term.try_wait().unwrap_or(None));
+            if a.exit.is_some() {
+                a.token = None;
+            }
             if a.exit.is_some() && !a.eof {
                 // Nobody reads any more: what an ended agent left in its terminal is taken now.
                 a.eof = a.term.drain(&mut a.held).unwrap_or(true);
@@ -1356,6 +1421,29 @@ impl Holder {
             let a = &self.agents[i];
             let ended = a.exit.is_some();
             let terminal = if ended { None } else { a.term.handle().ok() };
+            // ADR-0118 Amendment E: a running agent's kept token goes right before its terminal, on a link of version 9; it stays
+            // kept for the next take-up. Never for an ended agent, or one whose terminal cannot be handed over.
+            let token = a
+                .token
+                .clone()
+                .filter(|_| {
+                    terminal.is_some()
+                        && self
+                            .node
+                            .as_ref()
+                            .is_some_and(|n| n.version >= LINK_VERSION_TOKEN)
+                })
+                .map(|token| Reply::TerminalToken {
+                    agent: a.id.clone(),
+                    pid: a.term.pid(),
+                    token,
+                });
+            if let Some(reply) = token {
+                if !self.send(&reply, None) {
+                    return false;
+                }
+            }
+            let a = &self.agents[i];
             let reply = Reply::Terminal(TerminalInfo {
                 info: a.info(),
                 buffer_dropped: a.held.dropped(),
@@ -1667,6 +1755,7 @@ mod tests {
             exit: None,
             eof: false,
             ending: None,
+            token: None,
         }
     }
 
@@ -1716,6 +1805,7 @@ mod tests {
             LINK_VERSION_VT,
             LINK_VERSION_CONFINED,
             LINK_VERSION_KEPT,
+            LINK_VERSION_TOKEN,
         ] {
             let home = std::env::temp_dir().join(format!("agora-hold-v{version}-{me}"));
             let _ = std::fs::remove_dir_all(&home);
@@ -1762,6 +1852,7 @@ mod tests {
             version: LINK_VERSION_CONFINED,
             watch: ProcessWatch::open(me, agora_platform::process_start_time(me).unwrap()).unwrap(),
             attached: true,
+            made: Vec::new(),
         });
         fn answer(holder: &mut Holder, node: &mut LocalStream) -> Reply {
             assert_eq!(holder.serve_node(), Some(false));
@@ -1914,6 +2005,7 @@ mod tests {
             version: LINK_VERSION_CONFINED,
             watch: ProcessWatch::open(me, agora_platform::process_start_time(me).unwrap()).unwrap(),
             attached: false,
+            made: Vec::new(),
         });
         fn answer(holder: &mut Holder, node: &mut LocalStream) -> Reply {
             assert_eq!(holder.serve_node(), Some(false));
@@ -1990,6 +2082,7 @@ mod tests {
             version: LINK_VERSION_PIPES,
             watch: ProcessWatch::open(me, agora_platform::process_start_time(me).unwrap()).unwrap(),
             attached: true,
+            made: Vec::new(),
         });
         holder.capacity = 2;
         let wait = Duration::from_secs(5);
@@ -2189,6 +2282,7 @@ mod tests {
             version,
             watch: ProcessWatch::open(me, agora_platform::process_start_time(me).unwrap()).unwrap(),
             attached: true,
+            made: Vec::new(),
         });
         (holder, node, home)
     }
@@ -2471,6 +2565,232 @@ mod tests {
         }
     }
 
+    /// ADR-0118 Amendment E: a terminal agent the test starts on `node` (`sleep 30`), and its pid.
+    #[cfg(unix)]
+    fn token_run(holder: &mut Holder, node: &mut LocalStream, home: &Path, id: &str) -> u32 {
+        let req = StartRequest {
+            agent: id.into(),
+            argv: vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()],
+            cwd: Some(home.to_string_lossy().into_owned()),
+            cols: 80,
+            rows: 24,
+            ..StartRequest::default()
+        };
+        write_frame(node, &Request::Start(req).encode(), None).expect("start");
+        assert_eq!(holder.serve_node(), Some(false));
+        let (payload, _) = read_frame(node, Duration::from_secs(5))
+            .expect("read")
+            .expect("started");
+        match Reply::decode(&payload).expect("decode") {
+            Reply::Started { pid, .. } => pid,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    fn give(
+        holder: &mut Holder,
+        node: &mut LocalStream,
+        id: &str,
+        pid: u32,
+        t: &ReportToken,
+    ) -> Reply {
+        let request = Request::RunToken {
+            agent: id.into(),
+            pid,
+            token: t.clone(),
+        };
+        write_frame(node, &request.encode(), None).expect("write");
+        assert_eq!(holder.serve_node(), Some(false));
+        let (payload, _) = read_frame(node, Duration::from_secs(5))
+            .expect("read")
+            .expect("answer");
+        Reply::decode(&payload).expect("decode")
+    }
+
+    /// A second node's link of `version`, not attached yet (the first one's link is gone).
+    #[cfg(unix)]
+    fn next_node(holder: &mut Holder, home: &Path, version: u16) -> LocalStream {
+        holder.detach();
+        let me = std::process::id();
+        let node = agora_platform::local_connect(&socket_path(home)).expect("connect");
+        let stream = holder.listener.accept().expect("accept");
+        holder.node = Some(Node {
+            stream,
+            version,
+            watch: ProcessWatch::open(me, agora_platform::process_start_time(me).unwrap()).unwrap(),
+            attached: false,
+            made: Vec::new(),
+        });
+        node
+    }
+
+    /// Every frame of the answer to `Attach`, `AttachDone` last.
+    #[cfg(unix)]
+    fn attach_frames(holder: &mut Holder, node: &mut LocalStream) -> Vec<Reply> {
+        write_frame(node, &Request::Attach.encode(), None).expect("attach");
+        let _ = holder.serve_node();
+        let mut frames = Vec::new();
+        loop {
+            let (payload, _) = read_frame(node, Duration::from_secs(5))
+                .expect("read")
+                .expect("frame");
+            let reply = Reply::decode(&payload).expect("decode");
+            let done = matches!(reply, Reply::AttachDone { .. });
+            frames.push(reply);
+            if done {
+                return frames;
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn bad_request() -> Reply {
+        Reply::Refused {
+            code: Refusal::BadRequest,
+            holder_version: LINK_VERSION,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_token_is_kept_only_for_a_run_this_link_started_and_goes_back_right_before_its_terminal(
+    ) {
+        let (mut holder, mut a, home) = passing_holder("token-kept", LINK_VERSION_TOKEN);
+        let pid = token_run(&mut holder, &mut a, &home, "t-1");
+        // A second run this link starts and gives no token: no later link may give it one.
+        let other = token_run(&mut holder, &mut a, &home, "t-3");
+        let first = ReportToken::from_bytes([7; 32]);
+        assert_eq!(
+            give(&mut holder, &mut a, "t-1", pid + 1, &first),
+            bad_request(),
+            "another pid"
+        );
+        assert_eq!(
+            give(&mut holder, &mut a, "t-2", pid, &first),
+            bad_request(),
+            "an agent not held"
+        );
+        assert_eq!(give(&mut holder, &mut a, "t-1", pid, &first), Reply::Ok);
+        let second = ReportToken::from_bytes([8; 32]);
+        assert_eq!(
+            give(&mut holder, &mut a, "t-1", pid, &second),
+            bad_request(),
+            "the first one wins"
+        );
+
+        // The next node takes the run up: the token comes right before its terminal, and stays kept for the take-up after it.
+        for round in 0..2 {
+            let mut b = next_node(&mut holder, &home, LINK_VERSION_TOKEN);
+            let frames = attach_frames(&mut holder, &mut b);
+            assert_eq!(frames.len(), 4, "round {round}: {frames:?}");
+            assert_eq!(
+                frames[0],
+                Reply::TerminalToken {
+                    agent: "t-1".into(),
+                    pid,
+                    token: first.clone()
+                },
+                "round {round}"
+            );
+            assert!(
+                matches!(&frames[1], Reply::Terminal(info) if info.info.agent == "t-1" && info.info.pid == pid)
+            );
+            assert!(
+                matches!(&frames[2], Reply::Terminal(info) if info.info.agent == "t-3"),
+                "the run without a token has no token frame: {frames:?}"
+            );
+            assert_eq!(
+                give(&mut holder, &mut b, "t-3", other, &second),
+                bad_request(),
+                "round {round}: a run another link started"
+            );
+            // A link that did not start the run cannot give it a token.
+            assert_eq!(
+                give(&mut holder, &mut b, "t-1", pid, &second),
+                bad_request(),
+                "round {round}"
+            );
+            a = b;
+        }
+        // `Stop` forgets it.
+        assert_eq!(
+            ask_unix(
+                &mut holder,
+                &mut a,
+                &Request::Stop {
+                    agent: "t-1".into(),
+                    force: true
+                }
+            ),
+            Reply::Ok
+        );
+        assert!(
+            holder.agents[0].token.is_none(),
+            "a run being ended keeps no token"
+        );
+        holder.end_agents();
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_below_version_9_neither_gives_nor_gets_a_token_and_an_ended_run_keeps_none() {
+        let (mut holder, mut a, home) = passing_holder("token-old", LINK_VERSION_KEPT);
+        let pid = token_run(&mut holder, &mut a, &home, "t-1");
+        let t = ReportToken::from_bytes([9; 32]);
+        assert_eq!(
+            give(&mut holder, &mut a, "t-1", pid, &t),
+            bad_request(),
+            "link version 8"
+        );
+        // A token kept from a link of version 9 never goes to one of 8.
+        holder.agents[0].token = Some(t.clone());
+        let mut b = next_node(&mut holder, &home, LINK_VERSION_KEPT);
+        let frames = attach_frames(&mut holder, &mut b);
+        assert_eq!(frames.len(), 2, "{frames:?}");
+        assert!(matches!(&frames[0], Reply::Terminal(_)));
+        assert!(
+            holder.agents[0].token.is_some(),
+            "kept for a later node of version 9"
+        );
+
+        // The run ends by itself (not through `Stop`): its token is forgotten, and no later take-up gets one.
+        let _ = holder.agents[0].term.signal(HeldSignal::Kill);
+        let end = Instant::now() + Duration::from_secs(5);
+        while holder.agents[0].exit.is_none() && Instant::now() < end {
+            holder.reap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(holder.agents[0].exit.is_some(), "the run ended");
+        assert!(
+            holder.agents[0].token.is_none(),
+            "an ended run keeps no token"
+        );
+        let mut c = next_node(&mut holder, &home, LINK_VERSION_TOKEN);
+        let frames = attach_frames(&mut holder, &mut c);
+        assert!(
+            !frames
+                .iter()
+                .any(|f| matches!(f, Reply::TerminalToken { .. })),
+            "{frames:?}"
+        );
+        holder.end_agents();
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    fn ask_unix(holder: &mut Holder, node: &mut LocalStream, request: &Request) -> Reply {
+        write_frame(node, &request.encode(), None).expect("write");
+        assert_eq!(holder.serve_node(), Some(false));
+        let (payload, _) = read_frame(node, Duration::from_secs(5))
+            .expect("read")
+            .expect("answer");
+        Reply::decode(&payload).expect("decode")
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_node_that_ends_does_not_start_readers_while_an_earlier_departed_node_still_runs() {
@@ -2512,6 +2832,7 @@ mod tests {
             version: LINK_VERSION,
             watch: child_watch,
             attached: false,
+            made: Vec::new(),
         });
         holder.detach();
         assert!(
@@ -2654,6 +2975,7 @@ mod kept_tests {
             version: LINK_VERSION_KEPT,
             watch: ProcessWatch::open(me, agora_platform::process_start_time(me).unwrap()).unwrap(),
             attached: true,
+            made: Vec::new(),
         });
         node
     }
