@@ -1045,6 +1045,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The window cannot say that a job runs without a memory limit, or why one ended** (t-13310 round, 2026-12-22; read). `JobChanged` has no
   field for the cap or the reason, so the window shows `Ended` alone; the agent is told both by `job_status`. A way: two fields appended to
   the message (schema: the maintainer's OK).
+- **A laptop that changes its Wi-Fi with a window and an agent open was never tried** (t-13271, 2026-12-22; a person's check). By reading,
+  the window and the machine are back within about 25 s without a reload. Look for: the machine Online again, the terminal current.
+- **On a narrow terminal the client's footer cuts "What you typed last may not have reached this machine…"** (F518222, 2026-12-22). At 120
+  columns it ends at "Look at the screen befor…". A way: a shorter sentence below some width; never the box, which covers the screen.
 - **The terminal client reads nothing from its hub while a question is on its screen** (F518220 round, 2026-12-22; read). Starting an
   agent, an approval's answer and the folder picker wait for keys only (`Asker`, `keys.rs`), so the client answers no ping and the hub
   gives it 10 minutes without a sign of life instead of a window's 90 s (`TERMINAL_CLIENT_SILENCE`). A way: read the session between
