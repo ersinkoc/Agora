@@ -8,6 +8,9 @@
 // Chromium window with the GPU (browser-harness.mjs) instead of headless software frames.
 // PERF_PANES=<n> runs the idle baseline and the quiet echo step in a grid of n shells (12, 20, ...); with PERF_FANOUT=1 it also times one
 // flooding pane against the others printing a line a second.
+// PERF_WRITERS=<n> times one echo pane with n other panes writing until the last key (1 to 16). Add PERF_REDRAW=1
+// for staggered ~1 KB coloured redraws at up to 10 Hz or PERF_RATE=1 to cap each writer at 1 MB/s.
+// These modes need Node on the test shells' PATH and local headless Chromium.
 // PERF_SPLIT=<file> times each key of the echo steps on the wire too: when its frame left the page, when the first frame of that pane's
 // stream came back, and when the row changed (wall-clock milliseconds, so they line up with an `strace -tt` of the hub or the node), and
 // writes them to <file> as JSON.
@@ -18,6 +21,7 @@
 // PERF_CHROME_TRACE=<prefix> writes a Chromium performance trace of the four-pane flood and of the keys typed while the others flood.
 // A step "while N flood" whose floods ended before its last key is refused (the exit status is 1): it would time a quiet window.
 // Uses only a throw-away project and shells. See browser-harness.mjs for prerequisites.
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
@@ -34,14 +38,55 @@ const windows = process.platform === 'win32';
 const output = (bytes) => (windows ? `cat flood-${bytes}.txt` : `yes ${line} | head -c ${bytes}`);
 const flood = (tag, bytes = megabytes * 1_000_000) => `${output(bytes)}; echo; echo ${tag}-DONE\n`;
 
+const writers = Number(process.env.PERF_WRITERS ?? 0);
+if (!Number.isInteger(writers) || writers < 0 || writers > 16) throw new Error('PERF_WRITERS must be 0 to 16');
+const redraw = writers > 0 && process.env.PERF_REDRAW === '1';
+
+const mode = redraw ? 'redraw' : writers && process.env.PERF_RATE === '1' ? 'rate' : 'flood';
+
+// Sample only the processes belonging to this stack. Report percent of one logical CPU.
+// On Windows the service interval includes the second PowerShell launch. Time it separately.
+function serviceTimes(pids) {
+  if (!pids.every((pid) => Number.isSafeInteger(pid) && pid > 0)) throw new Error('Expected local test processes');
+  if (windows) {
+    const script = `$ids=@(${pids.join(',')});$cpu=foreach($n in $ids){(Get-Process -Id $n).TotalProcessorTime.TotalSeconds};ConvertTo-Json -Compress @([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(),$cpu)`;
+    const [at, seconds] = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' }));
+    return { at, seconds };
+  }
+  if (process.platform !== 'linux') return null;
+  const seconds = pids.map((pid) => {
+    const fields = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ');
+    return (Number(fields[11]) + Number(fields[12])) / 100;
+  });
+  return { at: Date.now(), seconds };
+}
+
+async function browserTimes(cdp) {
+  const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
+  return { at: Date.now(), cpu: new Map(processInfo.map(({ id, cpuTime }) => [id, cpuTime])) };
+}
+
+function reportCpu(before, after, first, last) {
+  const elapsed = last.at - first.at;
+  let browser = 0;
+  for (const [id, seconds] of last.cpu) if (first.cpu.has(id)) browser += seconds - first.cpu.get(id);
+  const parts = [`Chromium ${ms(browser * 100000 / elapsed)}% over ${elapsed} ms`];
+  if (before && after) {
+    const span = after.at - before.at;
+    const [hub, node, ...background] = after.seconds.map((seconds, i) => (seconds - before.seconds[i]) * 100000 / span);
+    parts.push(`hub ${ms(hub)}%, node ${ms(node)}%, writers ${ms(background.reduce((a, b) => a + b, 0))}% over ${span} ms`);
+  }
+  console.log(`CPU during keys (% of one core): ${parts.join(', ')}`);
+}
+
 let stack;
 try {
   stack = await startStack({ scale });
   const { page, origin, start, proj } = stack;
-  if (windows) for (const bytes of [megabytes * 1_000_000, megabytes * 10_000_000]) writeFileSync(join(proj, `flood-${bytes}.txt`), `${line}\n`.repeat(Math.ceil(bytes / (line.length + 1))).slice(0, bytes));
+  if (windows && !writers) for (const bytes of [megabytes * 1_000_000, megabytes * 10_000_000]) writeFileSync(join(proj, `flood-${bytes}.txt`), `${line}\n`.repeat(Math.ceil(bytes / (line.length + 1))).slice(0, bytes));
   page.setDefaultTimeout(20_000);
   // PERF_PANES=<n>: a grid of n shells (12, 20, ...) instead of the 1/4/6 presets; see `grid` below.
-  const gridMode = Number(process.env.PERF_PANES ?? 0);
+  const gridMode = writers ? writers + 1 : Number(process.env.PERF_PANES ?? 0);
   for (let i = 0; i < Math.max(6, gridMode); i++) await start('Shell');
   if (process.env.PERF_SPLIT) {
     // Every frame the page sends or gets: wall-clock time (the event's own time for one that arrives), direction, stream, payload size
@@ -199,7 +244,7 @@ try {
     return { panes: panes.length, onCard, webgl: gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : 'none' };
   });
   const drawnBy = drawing.onCard ? `terminals drawn by the graphics card in ${drawing.onCard} of ${drawing.panes} panes (WebGL: ${drawing.webgl})` : 'terminals drawn by the page (DOM)';
-  console.log(`${process.env.PERF_HEADED === '1' ? 'Chromium in a window (GPU frames)' : 'headless Chromium (software frames)'}, ${drawnBy}, read ${hook ? "from xterm's buffer" : 'from the drawn rows'}, viewport 1440x900 at scale ${scale}, ${megabytes} MB of output per pane`);
+  console.log(`${process.env.PERF_HEADED === '1' ? 'Chromium in a window (GPU frames)' : 'headless Chromium (software frames)'}, ${drawnBy}, read ${hook ? "from xterm's buffer" : 'from the drawn rows'}, viewport 1440x900 at scale ${scale}, ${writers ? `${writers} background writer(s), ${mode}` : `${megabytes} MB of output per pane`}`);
   if (gpu && drawing.onCard < drawing.panes) console.log(`NOTE: PERF_GPU=1 but ${drawing.panes - drawing.onCard} of ${drawing.panes} panes draw with the page`);
   await watch();
   await page.waitForTimeout(3000);
@@ -269,7 +314,7 @@ try {
       key({ key: 'a', code: 'KeyA', keyCode: 65 });
       out.push(await shown);
       (window.__at ??= []).push([performance.now(), out.at(-1)]);
-      (window.__keys ??= []).push([keyAt, out.at(-1)]);
+      (window.__keys ??= []).push([keyAt, out.at(-1), window.__painted]);
       { const arrived = (window.__arrivals ?? []).find((a) => a >= t0); (window.__arr ??= []).push(arrived === undefined || out.at(-1) < 0 ? null : [arrived - t0, t0 + out.at(-1) - arrived, t0 + (window.__painted ?? out.at(-1)) - arrived]); }
       await new Promise((r) => setTimeout(r, 30));
     }
@@ -277,22 +322,25 @@ try {
   }, [mine, n]);
   const report = (what, echo) => {
     const good = echo.filter((x) => x >= 0);
+    if (writers && good.length !== echo.length) throw new Error('A key was not shown within 2 seconds');
     console.log(`key -> echo frame in one pane, ${what} (${good.length}/${echo.length} shown within 2 s): p50 ${ms(pct(good, 50))} ms, p95 ${ms(pct(good, 95))} ms, max ${ms(Math.max(...good))} ms   [budget p95 <= 16 ms${process.env.PERF_HEADED === '1' ? '' : ' + headless frame pacing'}]`);
   };
   await page.locator(`#${mine} .xterm`).click();
   await page.waitForTimeout(500);
   // PERF_SPLIT: each key's way, from the page's own log: key -> its frame out, frame out -> the pane's first frame back, back -> drawn.
+  let echoStream;
   const split = async (what) => {
     if (!process.env.PERF_SPLIT) return;
     const { wire, keys } = await page.evaluate(() => { const r = { wire: window.__wire ?? [], keys: window.__keys ?? [] }; window.__keys = []; return r; });
     const rows = [];
-    for (const [keyAt, drawnAfter] of keys) {
+    for (const [keyAt, drawnAfter, paintedAfter] of keys) {
       // The key leaves as a `terminalInput` command (stream 1); its echo comes back on the pane's relayed stream as a frame of a few
       // bytes holding the `a` (the floods' frames are kilobytes); the command's answer comes back on stream 1.
       const out = wire.find((w) => w[1] === 0 && w[0] >= keyAt - 1 && w[2] === 1);
-      const back = out && wire.find((w) => w[1] === 1 && w[2] > 2 && w[0] >= out[0] && w[3] < 64 && w[4] === 1);
+      const back = out && wire.find((w) => w[1] === 1 && w[2] > 2 && w[0] >= out[0] && w[3] < 64 && w[4] === 1 && (!echoStream || w[2] === echoStream));
+      if (writers && what === 'quiet' && back) echoStream ??= back[2];
       const answer = out && wire.find((w) => w[1] === 1 && w[2] === 1 && w[0] >= out[0]);
-      rows.push({ keyAt, out: out?.[0], back: back?.[0], backBytes: back?.[3], answer: answer?.[0], drawn: drawnAfter >= 0 ? keyAt + drawnAfter : undefined });
+      rows.push({ keyAt, painted: drawnAfter >= 0 ? keyAt + paintedAfter : undefined, out: out?.[0], back: back?.[0], backBytes: back?.[3], answer: answer?.[0], drawn: drawnAfter >= 0 ? keyAt + drawnAfter : undefined });
     }
     const leg = (f) => rows.map(f).filter((x) => Number.isFinite(x));
     const show = (name, xs) => `${name} p50 ${ms(pct(xs, 50))} p95 ${ms(pct(xs, 95))} max ${ms(Math.max(...xs))}`;
@@ -314,7 +362,7 @@ try {
     console.log(`key -> echo split, the other ${quiet} quiet (${arr.length} keys with an arrival seen; frame ${ms(frame)} ms): key -> bytes arrived p50 ${ms(pct(toArrive, 50))} p95 ${ms(pct(toArrive, 95))} max ${ms(Math.max(...toArrive))} ms; bytes arrived -> drawn p50 ${ms(pct(toDraw, 50))} p95 ${ms(pct(toDraw, 95))} max ${ms(Math.max(...toDraw))} ms; drawn within one frame (+2 ms) of arrival: ${toDraw.filter((x) => x <= frame + 2).length}/${toDraw.length}; bytes arrived -> the frame that paints the change p50 ${ms(pct(toPaint, 50))} p95 ${ms(pct(toPaint, 95))} max ${ms(Math.max(...toPaint))} ms, within one frame (+2 ms): ${toPaint.filter((x) => x <= frame + 2).length}/${toPaint.length}; KEY -> the frame that paints the echo p50 ${ms(pct(keyToPaint, 50))} p95 ${ms(pct(keyToPaint, 95))} max ${ms(Math.max(...keyToPaint))} ms`);
   }
   await split('quiet');
-  if (gridMode) {
+  if (gridMode && !writers) {
     // PERF_FANOUT=1: every other pane prints a line a second and the pane the keys went to floods at the full rate; the page's frame clock
     // for 10 s (the audit's "one noisy terminal and 20 active", t-9977). The echo steps against a flood are the 6-pane run's.
     if (process.env.PERF_FANOUT === '1') {
@@ -336,6 +384,35 @@ try {
     await stack.close();
     process.exit(process.exitCode ?? 0);
   }
+  if (writers) {
+    // All writers start together, except the staggered redraws. No new process per redraw.
+    writeFileSync(join(proj, 'writer.cjs'), String.raw`
+const fs = require('node:fs');
+const [mode, index, offset] = process.argv.slice(2);
+const burst = '0123456789012345678901234567890123456789012345678901234567890123\n'.repeat(1024);
+const chunk = mode === 'rate' ? burst.slice(0, 20000) : burst;
+const end = Date.now() + 120000;
+let i = 0;
+function write() {
+  if (Date.now() > end) process.exit(1);
+  if (fs.existsSync('stop')) return console.log('\nBG-DONE');
+  const text = mode === 'redraw'
+    ? '\x1b[H' + ('\x1b[36mworking...\x1b[0m ' + '1234567890'.repeat(7) + '\x1b[K\r\n').repeat(10) + 'step ' + (++i)
+    : chunk;
+  const next = () => mode === 'flood' ? setImmediate(write) : setTimeout(write, mode === 'rate' ? 20 : 100);
+  if (process.stdout.write(text)) next();
+  else process.stdout.once('drain', next);
+}
+fs.writeFileSync('pid-' + index, String(process.pid));
+console.log('READY');
+function wait() {
+  if (Date.now() > end) process.exit(1);
+  if (!fs.existsSync('go')) return setTimeout(wait, 50);
+  setTimeout(write, Math.max(0, Number(fs.readFileSync('go', 'utf8')) + Number(offset) - Date.now()));
+}
+wait();
+`);
+  }
   const big = (tag) => flood(tag, megabytes * 10_000_000);
   await page.evaluate((xs) => {
     window.__at = [];
@@ -348,25 +425,49 @@ try {
     };
     requestAnimationFrame(poll);
   }, others);
-  for (const id of others) await type(id, big('BG'));
+  for (const [i, id] of others.entries()) {
+    const offset = redraw ? Math.floor(100 * i / writers) : 0;
+    await type(id, writers ? `node writer.cjs ${mode} ${i} ${offset}\n` : big('BG'));
+  }
+  if (writers) {
+    await page.waitForFunction((ids) => ids.every((id) => window.__paneText(id).includes('READY')), others);
+    writeFileSync(join(proj, 'go'), String(Date.now() + 500));
+    await page.waitForFunction(([ids, text]) => ids.every((id) => window.__paneText(id).includes(text)), [others, redraw ? 'step ' : '123456789']).catch(async (err) => {
+      console.log('Writer tails:', await page.evaluate((ids) => ids.map((id) => window.__paneText(id).slice(-100)), others));
+      throw err;
+    });
+  }
   await page.locator(`#${mine} .xterm`).click();
   await page.waitForTimeout(300);
   await traceStart('echo');
+  const cdp = writers ? await page.context().browser().newBrowserCDPSession() : null;
+  const pids = writers ? [stack.hubPid, stack.nodePid, ...others.map((_, i) => Number(readFileSync(join(proj, `pid-${i}`), 'utf8')))] : [];
+  const before = writers && serviceTimes(pids);
+  const first = cdp && await browserTimes(cdp);
   const busy = await echoes(60);
+  if (cdp) {
+    const last = await browserTimes(cdp);
+    reportCpu(before, serviceTimes(pids), first, last);
+    await cdp.detach();
+  }
   await traceStop();
   const still = await page.evaluate((xs) => xs.filter((x) => !window.__paneText(x).split('\n').some((l) => l.trim() === 'BG-DONE')).length, others);
-  report(`while ${quiet} flood (${still} of ${others.length} still flooding at the end)`, busy);
+  if (writers) writeFileSync(join(proj, 'stop'), '');
+  const activity = mode === 'rate' ? 'write at up to 1 MB/s each' : mode;
+  report(`while ${quiet} ${activity} (${still} of ${others.length} still ${redraw ? 'writing' : 'flooding'} at the end)`, busy);
   // A flood that ended before the last key leaves keys typed into a quiet window: the step would time the quiet case again under the
   // flooding one's name (a fast machine drains 4 MB per pane in under two seconds). Refuse it rather than report it.
   if (still < others.length) {
+    if (writers) throw new Error('A writer stopped before the last key');
     console.log(`REFUSED: ${others.length - still} of ${others.length} floods ended before the last key, so the step above is not a measurement under flooding; run again with more megabytes per pane (now ${megabytes}; the floods here are ${megabytes * 10} MB each)`);
     process.exitCode = 1;
   }
-  await split('flooding');
+  await split(mode === 'flood' ? 'flooding' : mode);
   if (process.env.PERF_TRACE) console.log(JSON.stringify(await page.evaluate(() => ({ samples: window.__at.map(([t, v]) => [Math.round(t - window.__t0), Math.round(v)]), done: window.__doneAt }))));
   await done(others, 'BG');
   const heap = await page.evaluate(() => (performance.memory ? performance.memory.usedJSHeapSize / 1e6 : -1));
-  console.log(`page JS heap with 6 panes after ${megabytes * (1 + 4 + 6 + 50)} MB drawn: ${heap.toFixed(0)} MB`);
+  if (writers) console.log(`page JS heap with ${echoPanes} panes: ${heap.toFixed(0)} MB`);
+  else console.log(`page JS heap with 6 panes after ${megabytes * (1 + 4 + 6 + 50)} MB drawn: ${heap.toFixed(0)} MB`);
 } finally {
   await stack?.close();
 }
