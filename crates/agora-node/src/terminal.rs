@@ -373,26 +373,24 @@ fn append_mouse_modes(out: &mut String, m: &Modes) {
     }
 }
 
-/// After a recording overflows, the normal resize nudge still asks the program to repaint.
-/// Programs often enable mouse reporting only once. Start that redraw on a blank screen
-/// with the live mouse modes, so later output (including resets) takes precedence.
-fn mouse_redraw(term: &dyn Terminal) -> Option<Vec<u8>> {
-    let modes = term.modes();
+/// t-13437: what a clean stop hands over of a terminal whose recording is gone (it holds what the program wrote since its start, at most
+/// 1 MiB and 64 sizes, so an agent that has run for a while has none): the screen as it stands, as a window is given it ([`Repaint`]),
+/// after the newest scrollback lines ([`crate::history::HistoryCapture`], none on the alternate screen), as a recording of its own.
+/// Without it the next node starts from a blank screen, and an idle program has no reason to draw again. Not carried: the main screen
+/// under an alternate one, and the start of an escape sequence the program was in the middle of.
+fn standing_screen(term: &mut dyn Terminal) -> Option<Vec<u8>> {
     let size = term.size();
     // Check the VT01 cell budget before allocating the blank terminal.
-    if modes.mouse_tracking == MouseTracking::Off
-        || usize::from(size.cols) * usize::from(size.rows) > 65_536
-    {
+    if usize::from(size.cols) * usize::from(size.rows) > 65_536 {
         return None;
     }
-    let mut setup = String::new();
-    if modes.alt_screen {
-        private_mode(&mut setup, 1049, true);
+    let history = crate::history::HistoryCapture::capture(term, term.history_len()).into_frames();
+    let screen = Repaint::capture(term, 0, None).into_snapshot().repaint?;
+    let mut fresh = AlacrittyTerminal::new_held(size, 0);
+    for bytes in history.iter().chain([&screen]) {
+        fresh.feed(bytes);
     }
-    append_mouse_modes(&mut setup, &modes);
-    let mut blank = AlacrittyTerminal::new_held(size, 0);
-    blank.feed(setup.as_bytes());
-    blank.take_handoff()
+    fresh.take_handoff()
 }
 
 /// Every mode the node's emulator tracks, as an explicit set or reset (ADR-0100 decision 1, step 4), so a window that kept modes
@@ -1223,6 +1221,16 @@ impl TerminalHandle {
         bump(&self.inner, |s| s.term.feed(bytes));
     }
 
+    /// Counts every change of the screen ([`Snapshot::seq`]), without taking one.
+    pub(crate) fn seq(&self) -> u64 {
+        self.inner.lock().seq
+    }
+
+    /// Whether no row of the live screen shows anything.
+    pub(crate) fn blank(&self) -> bool {
+        self.inspect(|t| (0..t.size().rows).all(|row| t.line(row).trim().is_empty()))
+    }
+
     pub(crate) fn vt_size(&self) -> Size {
         self.inner.lock().term.size()
     }
@@ -1249,7 +1257,7 @@ impl TerminalHandle {
             }
             let mut shared = inner.lock();
             let term = shared.term.as_mut();
-            term.take_handoff().or_else(|| mouse_redraw(term))
+            term.take_handoff().or_else(|| standing_screen(term))
         })
     }
 
@@ -2166,30 +2174,106 @@ mod tests {
         );
     }
 
+    /// t-13437: a terminal that wrote more than a recording holds (or changed its size too often) is handed over as its screen stands,
+    /// again and again: text, styles, modes, cursor, scroll region, and on the main screen its scrollback.
     #[test]
-    fn mouse_redraw_uses_live_modes_after_resize_overflow_and_honors_resets() {
-        let mut term = AlacrittyTerminal::new_held(Size { cols: 80, rows: 24 }, 0);
-        term.feed(b"\x1b[?1000hdiscarded");
-        for n in 0..65 {
-            term.resize(Size {
-                cols: 81 + n % 2,
-                rows: 24,
-            });
+    #[ignore = "a measurement: run it by itself in an optimised build"]
+    #[allow(clippy::unwrap_used)]
+    fn measure_the_standing_screens_of_40_terminals() {
+        let size = Size {
+            cols: 200,
+            rows: 50,
+        };
+        let mut terms: Vec<_> = (0..40)
+            .map(|_| {
+                let mut t =
+                    AlacrittyTerminal::new_held(size, TerminalOptions::default().scrollback);
+                for n in 0..12_000 {
+                    t.feed(
+                        format!("\x1b[3{}m{n:>8} \x1b[0m{}\r\n", n % 8, "words ".repeat(18))
+                            .as_bytes(),
+                    );
+                }
+                assert!(t.take_handoff().is_none(), "past its recording");
+                t
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let bytes: usize = terms
+            .iter_mut()
+            .map(|t| standing_screen(t).unwrap().len())
+            .sum();
+        eprintln!(
+            "40 standing screens, {} lines of scrollback each: {:?}, {bytes} bytes",
+            terms[0].history_len(),
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_terminal_past_its_recording_is_handed_over_as_it_stands() {
+        let size = Size { cols: 80, rows: 24 };
+        let overflow = |t: &mut AlacrittyTerminal| {
+            for n in 0..65 {
+                t.resize(Size {
+                    cols: 80,
+                    rows: 24 + n % 2,
+                });
+            }
+            t.resize(size);
+        };
+        for alt in [true, false] {
+            let mut term = AlacrittyTerminal::new_held(size, 200);
+            if alt {
+                term.feed(b"under it\x1b[?1049h\x1b[2J\x1b[H");
+            } else {
+                for n in 0..60 {
+                    term.feed(format!("line {n}\r\n").as_bytes());
+                }
+            }
+            overflow(&mut term);
+            term.feed(
+                "\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[=5;1u\x1b[20;1H\x1b[1;31m› Ask Codex\x1b[0m 漢字\x1b[3;22r\x1b[20;3H\x1b[32m"
+                    .as_bytes(),
+            );
+            assert!(term.take_handoff().is_none(), "the recording is gone");
+            let mut again = standing_screen(&mut term).unwrap();
+            for _ in 0..2 {
+                let mut next = AlacrittyTerminal::from_handoff(again, 200).unwrap();
+                assert_eq!(next.size(), term.size());
+                for row in 0..size.rows {
+                    assert_eq!(next.line(row), term.line(row), "row {row}, alt {alt}");
+                    for col in 0..size.cols {
+                        assert_eq!(next.cell(row, col), term.cell(row, col), "{row},{col}");
+                    }
+                }
+                assert!(
+                    next.line(19).starts_with("› Ask Codex"),
+                    "{}",
+                    next.line(19)
+                );
+                assert_eq!(next.modes(), term.modes());
+                assert_eq!(next.cursor(), term.cursor());
+                assert_eq!(next.margins(), term.margins());
+                assert_eq!(next.pen(), term.pen());
+                let lines = |t: &AlacrittyTerminal| {
+                    (1..=t.history_len())
+                        .map(|back| {
+                            (0..size.cols)
+                                .filter_map(|c| t.history_cell(back, c))
+                                .map(|c| c.ch)
+                                .collect::<String>()
+                        })
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(lines(&next), lines(&term), "scrollback, alt {alt}");
+                if !alt {
+                    assert!(next.history_len() > 30, "{}", next.history_len());
+                }
+                again = next.take_handoff().unwrap();
+            }
         }
-        term.feed(b"\x1b[?1002h\x1b[?1006h");
-        assert!(term.take_handoff().is_none());
-        let Some(redraw) = mouse_redraw(&term) else {
-            panic!("missing mouse modes after replay overflow");
-        };
-        let Some(mut restored) = AlacrittyTerminal::from_handoff(redraw, 0) else {
-            panic!("could not restore the mouse redraw");
-        };
-        assert_eq!(restored.size(), term.size());
-        assert_eq!(restored.modes(), term.modes());
-        assert!(restored.line(0).trim().is_empty());
-        restored.feed(b"\x1b[?1002l\x1b[?1006l");
-        assert_eq!(restored.modes().mouse_tracking, MouseTracking::Off);
-        assert!(mouse_redraw(&restored).is_none());
     }
 
     /// ADR-0100 decision 1: every mode the emulator tracks is written as an explicit set (all on) or reset (all off).

@@ -573,7 +573,8 @@ impl Supervisor {
         let token = token.filter(|_| !self.self_report_off).map(|t| t.to_hex());
         let (token, host_protocol) = self.taken_up_mode(&kind, token, kept.host);
         self.restore(r)?;
-        let modes = self.kept_for_take_up(&id, info.info.pid, snapshot.is_some());
+        let handed_over = snapshot.is_some();
+        let modes = self.kept_for_take_up(&id, info.info.pid, handed_over);
         let made = agora_platform::held_pty(master, info.info.pid, session.control_of(id.as_str()))
             .and_then(|pty| {
                 TerminalHandle::start_held(
@@ -652,12 +653,19 @@ impl Supervisor {
                 }
             })
         });
-        // Two resizes so the program gets a window change even when the size did not differ.
-        if let Ok(ctl) = terminal.input_handle() {
-            let size = terminal.vt_size();
+        // Two resizes so the program gets a window change even when the size did not differ. t-13437: with nothing between them a
+        // program reads its size after both, sees the one it had and draws nothing (Codex 0.179: 60 bytes, against its whole screen
+        // after 20 ms). That is right for a screen that came over whole (Claude Code would print its conversation again); one that did
+        // not stays blank for good, so its program gets one row less now and its own size a moment later (`tick_agent`).
+        let nudge = terminal.input_handle().ok().and_then(|ctl| {
+            let (size, seq) = (terminal.vt_size(), terminal.seq());
             let _ = ctl.resize(size.cols, size.rows.saturating_sub(1).max(1));
-            let _ = ctl.resize(size.cols, size.rows);
-        }
+            if handed_over && !terminal.blank() {
+                let _ = ctl.resize(size.cols, size.rows);
+                return None;
+            }
+            Some(super::Nudge { at: now, seq })
+        });
         let terminal = self.listed(&id, terminal);
         if let Some(e) = self.agents.get_mut(&id) {
             if let Some(extras) = extras {
@@ -677,6 +685,7 @@ impl Supervisor {
                     ..ReportRun::default()
                 };
             }
+            e.nudge = nudge;
             e.pacer = Pacer::default();
             // ADR-0117: a new process has a new terminal: its input count starts again, and nothing of the old screen waits.
             e.inputs_seen = 0;

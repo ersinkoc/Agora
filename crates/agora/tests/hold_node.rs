@@ -336,7 +336,105 @@ fn mouse_tracking_survives_clean_restarts_after_replay_overflow() {
         );
         assert_eq!(modes.mouse_encoding, agora_vt::MouseEncoding::Sgr);
         assert!(modes.alt_screen);
+        // t-13437: and what it last showed, though it never writes again.
+        assert!(
+            screen(&node, &id).contains("ready"),
+            "restart {restart}: {:?}",
+            screen(&node, &id).trim_end()
+        );
     }
+}
+
+/// t-13437: a program whose screen the node lost draws it again after a take-up, though it only draws when its size is not the one it
+/// last saw (as Codex does): the node gives it a row less and then its own size, with time between them. At the end it has its own size.
+#[test]
+fn a_blank_screen_is_drawn_again_after_a_node_restart() {
+    if !holder_here() || cfg!(windows) {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new(
+        "blank",
+        &agent(
+            r#"l=$(stty size); printf '\033[?1049h\033[2J\033[Hup'; read a; printf '\033[2J\033[H'; echo gone > gone
+               while :; do n=$(stty size); [ "$n" = "$l" ] || { l=$n; printf '\033[2J\033[Hdrawn at %s.' "$n"; }; sleep 0.03; done"#,
+            "",
+        ),
+    );
+    let node = rig.node();
+    let id = rig.launch(&node);
+    assert!(held(&node, &id));
+    wait_for("the first screen", || screen(&node, &id).contains("up"));
+    let size = {
+        let s = node.supervisor.lock().unwrap();
+        let size = s.terminal(&AgentId::new(&id)).unwrap().snapshot().size;
+        format!("drawn at {} {}.", size.rows, size.cols)
+    };
+    type_into(&node, &id, "x\n");
+    wait_for("the blank screen", || {
+        rig.folder.join("gone").exists() && screen(&node, &id).trim().is_empty()
+    });
+    drop(node);
+    let node = rig.node();
+    wait_for("the screen drawn again at its own size", || {
+        screen(&node, &id).contains(&size)
+    });
+}
+
+/// t-13437: a node that stops in the middle of a take-up's nudge gives the program its own size back first.
+#[test]
+fn a_node_stopped_in_the_middle_of_a_nudge_leaves_the_program_its_size() {
+    if !holder_here() || cfg!(windows) {
+        return;
+    }
+    let _serial = serial();
+    // It shows nothing and writes the size it has into a file.
+    let rig = Rig::new(
+        "nudge-cut",
+        &agent(
+            "while :; do stty size > size.new && mv size.new size; sleep 0.03; done",
+            "",
+        ),
+    );
+    let size = || std::fs::read_to_string(rig.folder.join("size")).unwrap_or_default();
+    let node = rig.node();
+    let id = rig.launch(&node);
+    assert!(held(&node, &id));
+    wait_for("its size", || !size().is_empty());
+    let own = size();
+    drop(node);
+    let node = rig.node();
+    wait_for("one row less", || size() != own);
+    drop(node);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(size(), own);
+}
+
+/// t-13437: a screen that came over whole is not drawn again: its program sees no other size (Claude Code, told of one, prints its
+/// conversation a second time).
+#[test]
+fn a_screen_handed_over_whole_is_not_drawn_again() {
+    if !holder_here() || cfg!(windows) {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new(
+        "whole",
+        &agent(
+            r#"l=$(stty size); echo "drawn at $l"
+               while :; do n=$(stty size); [ "$n" = "$l" ] || { l=$n; echo "drawn at $l"; }; sleep 0.03; done"#,
+            "",
+        ),
+    );
+    let node = rig.node();
+    let id = rig.launch(&node);
+    assert!(held(&node, &id));
+    let drawn = |node: &Node| screen(node, &id).matches("drawn at").count();
+    wait_for("the first screen", || drawn(&node) == 1);
+    drop(node);
+    let node = rig.node();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(drawn(&node), 1, "{}", screen(&node, &id));
 }
 
 #[test]

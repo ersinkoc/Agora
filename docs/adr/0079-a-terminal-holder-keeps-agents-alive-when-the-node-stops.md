@@ -100,6 +100,7 @@ and typed through them.
        press, Enter at a prompt). Its process and its state are untouched.
        The agent's state is untouched too: the node takes up the state the ledger last knew (source `Screen`, so a rule that matches
        replaces it), and shows `unknown` only when the ledger knew none. Before this, a quiet agent stayed `unknown` until it wrote.
+       (Since t-13437 the nudge leaves time between its two sizes; before, a program that compares them drew nothing. ADR-0183, note.)
      - This is a v1 limit (Consequences). Keeping a periodic snapshot in the holder is open question 5.
    - **Windows clients** take a fresh snapshot, as after any reconnect (ADR-0075 decision 7).
 5. **The node-holder link.**

@@ -1894,6 +1894,35 @@ const FOREGROUND_EVERY: Duration = Duration::from_secs(2);
 /// the process's name on Unix; on Windows the snapshot is shared by every terminal of the tick.
 const FOREGROUND_IDLE_EVERY: Duration = Duration::from_secs(10);
 
+/// t-13437: a terminal taken up from the holder with no screen, or a blank one, is made one row shorter and gets its own size back a moment later, so its program sees
+/// two sizes and draws its screen again. Not sooner than this (20 ms was enough for Codex 0.179 on an idle machine), then once the
+/// program wrote something, and at [`NUDGE_LAST`] whatever it did.
+const NUDGE_BACK: Duration = Duration::from_millis(250);
+const NUDGE_LAST: Duration = Duration::from_secs(1);
+
+/// The half of a take-up's nudge still to come: when it began, and the terminal's output count then.
+#[derive(Debug, Clone, Copy)]
+struct Nudge {
+    at: Instant,
+    seq: u64,
+}
+
+impl Nudge {
+    /// Whether the terminal's own size is due now, its output count being `seq`.
+    fn back(self, now: Instant, seq: u64) -> bool {
+        let since = now.saturating_duration_since(self.at);
+        since >= NUDGE_LAST || (since >= NUDGE_BACK && seq != self.seq)
+    }
+
+    /// The second resize, at the size the terminal has now: a window may have changed it since.
+    fn give_back(terminal: &TerminalHandle) {
+        if let Ok(ctl) = terminal.input_handle() {
+            let size = terminal.vt_size();
+            let _ = ctl.resize(size.cols, size.rows);
+        }
+    }
+}
+
 /// ADR-0118 Amendment D: the longest the restarts of one tick look, all together, for forked sessions' conversations under the
 /// supervisor's lock (one directory read per project folder of the kind's sessions; far less on a usual machine). Past it nothing is
 /// proved, and a restart resumes the agent's own session.
@@ -1949,6 +1978,8 @@ struct Entry {
     inside: Option<String>,
     /// When the foreground program is looked at next ([`FOREGROUND_EVERY`]).
     next_look: Instant,
+    /// A terminal taken up from the holder is one row shorter until this is done ([`Nudge`]).
+    nudge: Option<Nudge>,
     restarts: u32,
     restart_at: Option<Instant>,
     gave_up: bool,

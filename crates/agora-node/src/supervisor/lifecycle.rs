@@ -980,6 +980,10 @@ impl Supervisor {
             .iter_mut()
             .filter_map(|(id, e)| {
                 let term = e.terminal.as_mut()?;
+                // A take-up's nudge cut short: the program goes on at its own size, not a row less.
+                if e.nudge.take().is_some() {
+                    super::Nudge::give_back(term);
+                }
                 Some((id.clone(), term.pid(), term.handoff_job()?))
             })
             .collect();
@@ -1065,6 +1069,11 @@ impl Supervisor {
         let Some(term) = entry.terminal.as_ref() else {
             return;
         };
+
+        if entry.nudge.is_some_and(|n| n.back(now, term.seq())) {
+            entry.nudge = None;
+            super::Nudge::give_back(term);
+        }
 
         let exit = term.exit_status();
         if let Some(status) = exit {
@@ -1827,6 +1836,7 @@ impl Supervisor {
                 next_check: Instant::now(),
                 inside: None,
                 next_look: Instant::now(),
+                nudge: None,
                 visible: true,
                 restarts: 0,
                 restart_at: None,

@@ -44,3 +44,21 @@ the next node's emulator: the wheel then scrolls the window's own history instea
   so a 1004 the node sees is the program's own and is kept alone too (t-12310).
 - **A snapshot that did arrive wins**: the file is not fed on top of it.
 - **Measured** (debug build, Apple M-series): `modes()` plus the closed set 65 ns; 50 terminals' files at once 5.3 ms.
+
+## Note (2026-12-22, t-13437): past the budget the screen itself is handed over, and the nudge has a gap
+
+The recording holds what a program wrote since its start, so every agent that runs for long is past the budget, and so is one whose
+window changed its size more than 64 times. Such an agent came back from every restart and update of its node with a blank screen. The
+redraw path did not help an idle one: the two resizes of the nudge followed each other at once, the program read its size after both,
+found the size it already had and drew nothing (Codex 0.179 in a sandbox: 60 bytes, against 2,784, its whole screen, with 20 ms
+between them). A blank screen matches no rule, so mail was not typed either.
+
+- **At a clean stop** without a recording the node writes a new one: the newest scrollback lines (at most 512 KiB, none on the
+  alternate screen) and the screen as a window is given it (ADR-0100: text, styles, modes, scroll region, cursor, pen). Same `VT01`
+  form, same holder message, still in the holder's memory only. Not carried: the main screen under an alternate one, and the start of an
+  escape sequence cut by the stop. This is done by the node that ends, so it helps from the update after the one that brings it.
+- **At a take-up with no recording, or with one whose screen is blank,** the terminal is one row shorter for 250 ms, then until its program writes something, at most 1 s; then it gets
+  the size it has at that time (a window may have changed it). A node that stops in between gives it back first. This is done by the
+  node that starts, so it also brings back a screen that was already lost, and one lost to a killed node (ADR-0079 decision 4), for
+  every program that draws when its size changes. A quiet shell does not. A screen that came over whole gets the two sizes at once, as
+  before: its program has nothing to draw again, and Claude Code would print its conversation a second time.
