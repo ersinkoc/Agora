@@ -253,7 +253,7 @@ pub struct Screen<'a> {
     /// A question asked over the shell (start which agent, allow this machine, stop its helpers too…): its lines, drawn in a box in
     /// the middle over everything else. The keys it takes are in its own lines; the shell does not handle them meanwhile.
     pub dialog: Option<&'a [String]>,
-    /// The last notice shown whole in a box above the footer (one too long for the footer, until the next key): its lines.
+    /// A long notice above the footer until the next key. The last line is its keyboard hint.
     pub note: Option<&'a [String]>,
     /// ADR-0068: the screens of the other agents on screen in a tiled layout, by agent id (the one in focus is [`Screen::terminal`]).
     pub tiles: &'a [(&'a str, &'a dyn Terminal)],
@@ -1057,21 +1057,43 @@ pub(crate) fn clip_to(s: &str, most: usize) -> String {
     out
 }
 
-/// The box of a long notice: the body's width less a margin, as tall as its wrapped lines (at most half the body), at its bottom.
+/// A long notice grows upwards from the footer until the body is full.
 pub fn note_area(body: Rect, lines: &[String]) -> Rect {
     let width = body.width.saturating_sub(2).max(1).min(body.width);
     let inner = usize::from(width.saturating_sub(4)).max(1);
     let rows: usize = lines.iter().map(|l| wrap(l, inner).len()).sum();
-    let height = u16::try_from(rows + 2)
-        .unwrap_or(u16::MAX)
-        .min((body.height / 2).max(3))
-        .min(body.height);
+    let height = u16::try_from(rows + 2).unwrap_or(u16::MAX).min(body.height);
     Rect {
         x: body.x.saturating_add((body.width - width) / 2),
         y: body.bottom().saturating_sub(height),
         width,
         height,
     }
+}
+
+/// Reserve the copy or close hint first. Mark a cut message at its last visible row.
+fn note_rows(lines: &[String], width: usize, height: usize) -> Vec<String> {
+    let Some((hint, body)) = lines.split_last() else {
+        return Vec::new();
+    };
+    let mut hint = wrap(hint, width);
+    let room = height.saturating_sub(hint.len());
+    let mut rows: Vec<_> = body
+        .iter()
+        .flat_map(|line| wrap(line, width))
+        .take(room + 1)
+        .collect();
+    for (part, limit) in [(&mut rows, room), (&mut hint, height)] {
+        if part.len() > limit {
+            part.truncate(limit);
+            if let Some(last) = part.last_mut() {
+                last.push('…');
+                *last = clip_to(last, width);
+            }
+        }
+    }
+    rows.extend(hint);
+    rows
 }
 
 /// The box a question is asked in, in the middle of `area`, and its lines wrapped to the box: as wide as its longest line (up to the

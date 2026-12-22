@@ -3991,11 +3991,46 @@ mod layout_tests {
     }
 
     #[test]
+    fn narrow_notice_uses_the_space_above_the_footer_and_keeps_its_hint() -> Result<(), &'static str>
+    {
+        for locale in ["en", "tr"] {
+            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let notice = catalog
+                .render(
+                    "tui-not-trusted",
+                    &[
+                        ("id", Arg::Str("device-demo".into())),
+                        ("key", Arg::Str("x".repeat(64))),
+                        ("fingerprint", Arg::Str("DEMO1234".into())),
+                    ],
+                )
+                .ok_or("missing notice")?;
+            let hint = catalog.render("tui-note-copy", &[]).ok_or("missing hint")?;
+            let lines = [notice, hint.clone()];
+            for width in [40, 80] {
+                let area = note_area(Rect::new(0, 0, width, 23), &lines);
+                let inner = usize::from(area.width - 4);
+                let expected: Vec<_> = lines.iter().flat_map(|line| wrap(line, inner)).collect();
+                assert_eq!(usize::from(area.height), expected.len() + 2);
+                assert_eq!(note_rows(&lines, inner, expected.len()), expected);
+                assert_eq!(area.bottom(), 23);
+                let short = note_rows(&lines, inner, 5);
+                let keys = wrap(&hint, inner);
+                assert!(short.ends_with(&keys));
+                assert!(short[short.len() - keys.len() - 1].ends_with('…'));
+                assert!(short.iter().all(|l| text_width(l) <= inner));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn dialog_layout_and_note_area_handle_zero_sized_rect() {
         let (r, _) = dialog_layout(Rect::ZERO, &["hi".into()]);
         assert_eq!(r, Rect::ZERO);
         let n = note_area(Rect::ZERO, &["notice".into()]);
         assert_eq!(n, Rect::ZERO);
+        assert!(note_rows(&["hint".into()], 1, 0).is_empty());
     }
 
     #[test]

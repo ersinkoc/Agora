@@ -444,7 +444,7 @@ impl App {
         }
         Line::from(foot).render(a.footer, buf);
 
-        // A notice too long for the footer, whole, in a box just above it (until the next key).
+        // A notice too long for the footer, with its keyboard hint, until the next key.
         if let Some(lines) = s.note {
             let body = Rect {
                 height: f.area().height.saturating_sub(1),
@@ -463,9 +463,8 @@ impl App {
                 ..inner
             };
             let width = usize::from(inner.width).max(1);
-            let wrapped: Vec<Line<'_>> = lines
-                .iter()
-                .flat_map(|l| wrap(l, width))
+            let wrapped: Vec<Line<'_>> = note_rows(lines, width, usize::from(inner.height))
+                .into_iter()
                 .map(Line::raw)
                 .collect();
             Paragraph::new(wrapped).render(inner, buf);
