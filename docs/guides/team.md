@@ -9,8 +9,8 @@ Three roles: **owner** (everything, you), **member** (works in the projects give
 gives tasks to visible agents and approves what their own browser signs) and **viewer** (reads the projects and their boards).
 The owner can add cards directly to a shared board, change its settings and accept reports.
 
-This guide is about people. The roles of a project's agents (its leader, developers and reviewers) are another thing: see the
-window's **Team** view or `agora manual team`.
+This guide is about people. For agent roles such as leader, developer and reviewer, open **Projects**,
+choose the project and select **Team**, or run `agora manual team`.
 
 ## 1. Add the person
 
@@ -56,7 +56,8 @@ must listen on the network for that: [Add a machine](add-a-machine.md), step 1. 
 
 The code works once, for 10 minutes. `agora hub user login ayla` makes a new one.
 
-Their window shows only the projects you gave them and the associated machines. On **Board**, a member or viewer with a grant on at
+Their window shows only the projects you gave them and the associated machines. To read the shared board, open **Projects**,
+choose the project and select **Tasks**. A member or viewer with a grant on at
 least one of the project's machines can read the shared board. A member can give tasks to agents on the machines covered by their
 grants. A viewer can read cards and reports.
 

@@ -5,15 +5,15 @@ work progresses.
 
 ## 1. Open the board
 
-Choose **Board** in the window's navigation, then choose your project. Use **All projects** to find it if needed. The project
-opens on **Tasks**. If the project is missing, [start an agent](add-an-agent.md) in its folder, then check **Board** again.
+Choose **Projects** in the window's navigation, choose your project in the list and open **Tasks** beside **Overview**.
+If the project is missing, [start an agent](add-an-agent.md) in its folder, then check **Projects** again.
 
 - **Backlog** holds open tasks. Use **To do** to mark what should come next.
 - **Doing** shows work an agent has taken. **Blocked** shows tasks waiting for another task to finish.
 - **Review**, when enabled, holds reports waiting for a decision. **Done** holds finished tasks.
 
-Expand **Show** in the sidebar for filters, **Sort** and **Group**. The first sort choice is **Added**
-or **Board order** when cards have a priority or a custom order. You can also choose **Newest** or **A–Z**.
+Filter, sort and group tasks above the columns. The first sort choice is **Added**
+or **Task order** when cards have a priority or a custom order. You can also choose **Newest** or **A–Z**.
 Group by **Column**, **Agent** or, for a project on multiple machines, **Machine**.
 
 ## 2. Add tasks
@@ -47,7 +47,8 @@ An agent can also take a task by itself (`task_claim`): the card moves to **Doin
 
 ### Check plan limits before assigning a card
 
-As the owner on the hub machine, replace PROJECT_ID and TASK_ID with the project's ID and the card's ID.
+As the owner on the hub machine, replace PROJECT_ID with the full **Project identity** from **Workspaces**
+and TASK_ID with the card's ID (for example `t-1`).
 
 1. Run `agora quota project PROJECT_ID` to see whether agents in this project can see plan limits and
    which routes they may use.
@@ -56,8 +57,18 @@ As the owner on the hub machine, replace PROJECT_ID and TASK_ID with the project
 3. Run `agora task advice TASK_ID --project PROJECT_ID` to see ranked choices and reasons for exclusions.
    For a machine's own board, add `--board MACHINE`. The command leaves the card where it is.
 
-If two machines use the same plan, check their groups with `agora quota show`. To group their default
-sign-ins, run `agora quota group set MACHINE KIND GROUP` once for each machine with the same group name.
+If two machines use the same plan, check their groups with `agora quota show`. Before assigning a group:
+
+- Each machine must be connected and allow sharing. This lets projects that enable sharing show their
+  members and agents the machine's plan usage, including use by other projects. If the machine owner
+  agrees, set `quota.share_to_projects = on` in its policy (normally `~/.agora/data/policy`) and restart
+  the local service when it is safe to do so. Sharing is off by default.
+- Sign in as owner with `agora tui` on the hub machine. Press `v` to read the terminal's fingerprint,
+  then `q` to quit. On each target machine, compare it with the list from `agora node trust --from-hub`.
+  Answer `n` if you cannot verify every device offered. To trust only the matching terminal, run
+  `agora node trust --from-hub --yes --fingerprint FINGERPRINT` with its verified fingerprint.
+
+To group their default sign-ins, run `agora quota group set MACHINE KIND GROUP` once for each machine with the same group name.
 For example, use `agora quota group set laptop claude-code team-max` for the laptop. For a separate account,
 add `--account ID`. To undo one assignment, use `agora quota group clear MACHINE KIND` with the same
 account option if used. Group changes require the owner's signature.
@@ -70,8 +81,8 @@ moves to **Done**, with the agent's name, machine and branch.
 **Review before Done.** Choose **Read report** on a card to see the agent's summary and references (commits, files), then **Accept**
 (to **Done**) or **Return to Backlog** (the task is open again).
 
-For a **shared board**, the owner can choose **Board settings** > **Turn Review on** and confirm. To enable it from a terminal on
-the hub's machine, run `agora hub task-review enable PROJECT_ID`. Find `PROJECT_ID` under **Board** > the project > **Workspaces** >
+For a **shared board**, the owner can choose **Project settings** > **Turn Review on** and confirm. To enable it from a terminal on
+the hub's machine, run `agora hub task-review enable PROJECT_ID`. Find `PROJECT_ID` under **Projects** > the project > **Workspaces** >
 **Project identity**. Copy the whole value, including any prefix.
 If you cannot read it there, ask an agent working in that project to call `workspace_status` and give you its `project` value.
 The start window shows **Project identity** only for folders with a shared project identity, so it is not the general lookup.
