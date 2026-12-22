@@ -1,0 +1,1 @@
+- Idle terminals now share checks for finished agents, reducing background work when many terminals are open.

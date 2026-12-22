@@ -64,7 +64,7 @@ WHITE, Ryzen 9 9950X3D, 32 logical processors, Windows, release build of `d75a9f
 Each run used a fresh home, loopback hub, one node and a single Git folder. Start with `--ui none`, launch the scripted
 fake agents in that folder, settle for 20 seconds, then sample the same processes every 10 seconds for ten minutes.
 CPU and write rates use each process's actual sample interval (599.38–600.05 seconds across 61 samples).
-Idle agents wrote one line and slept. Busy agents each wrote a 64-character line every 100 ms. The window run kept
+Idle agents wrote one line and slept. Busy agents each cleared the screen and wrote a 64-character line every 100 ms. The window run kept
 Home open in headless Chromium at 1440 × 900 with 14 idle agents. A build started during setup for the second
 40-agent run. That setup was discarded and repeated after the build stopped.
 
@@ -125,9 +125,39 @@ supervision, 16% and 18% to Git and 19% and 16% to terminal actors. Short-lived 
 At 14 idle terminals Git led both samples (24% and 22%).
 
 **Holder traffic (F517981).** From 14 to 40 agents the holder wrote about 8.2 times as many bytes per minute
-in both passes. Each terminal's periodic `AgentLink::exit_status` asks the holder for the entire agent list.
-That exchange grows with the square of the number of agents. Compare the same counts after changing how those
-checks share work, and check exit latency separately.
+in both passes. Each terminal's periodic `AgentLink::exit_status` used to ask the holder for the entire agent list.
+That exchange grows with the square of the number of agents.
+
+#### Sharing simultaneous exit checks (F517981)
+
+After one quiet second, held terminals wake on a common second boundary. A worker takes the pending checks for
+one holder connection before requesting its list. A check arriving after that point gets a fresh list, even if an
+agent name was reused. No answer is cached for another check. Output restores the full quiet period. The longest
+scheduled interval remains one second and an actor still waits at most 50 ms for an outstanding reply.
+
+One pair per count on each machine, release builds at `56a1a14d6` before and after the change. Fresh homes and
+the idle workload above, 20 seconds to settle followed by 120 seconds of CPU measurement. Each CPU percentage
+uses one logical CPU as 100%. The last column uses decimal kB. Compare rates within each system.
+
+| Machine | Terminals | Node CPU % | Holder CPU % | Holder writes kB/min |
+| --- | ---: | ---: | ---: | ---: |
+| WHITE, Windows | 1 | 1.850 → 1.667 | 0.039 → 0.052 | 1.49 → 1.50 |
+| WHITE, Windows | 14 | 2.292 → 1.979 | 0.247 → 0.117 | 198.29 → 32.96 |
+| WHITE, Windows | 40 | 4.323 → 3.024 | 0.521 → 0.339 | 1619.31 → 160.34 |
+| gmktec, Linux | 1 | 0.892 → 0.883 | 0.125 → 0.108 | 1.50 → 1.50 |
+| gmktec, Linux | 14 | 1.900 → 1.700 | 0.225 → 0.167 | 198.49 → 28.56 |
+| gmktec, Linux | 40 | 3.600 → 2.933 | 0.558 → 0.283 | 1629.95 → 214.20 |
+
+Windows uses the process write counter above. On Linux the holder's `wchar` stayed at zero. Separate 20-second
+samples after settling counted bytes returned by `sendmsg` and `sendto` on the test holder. At 40 terminals the
+send count fell from 799 to 105 in those 20 seconds. Scheduling and instrumentation affect how many checks coincide.
+**At 40 idle terminals the node still uses about 3% of one CPU on both systems, over the 1% target.**
+
+To check for stalls when the timers coincide, a separate pair on WHITE kept 39 terminals quiet while the 40th
+answered Enter with a numbered marker for 120 seconds. From keydown to the animation frame after the matching
+marker appeared in headless Chromium, 903 samples before and 914 after gave p50 42.5 → 41.9 ms, p95 57.8 → 53.0 ms,
+p99 75.2 → 71.6 ms and maximum 115.5 → 95.5 ms. This route includes the loopback hub, fake agent and browser
+rendering. The 16 ms direct-path budget needs its own measurement.
 
 ### History replay (ADR-0100 step 2, 2026-11-22)
 

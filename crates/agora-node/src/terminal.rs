@@ -980,7 +980,7 @@ impl TerminalHandle {
         earlier: &[u8],
     ) -> io::Result<Self> {
         let term = AlacrittyTerminal::with_scrollback(options.size, options.scrollback);
-        Self::start_term(pty, term, earlier)
+        Self::start_term(pty, term, earlier, false)
     }
 
     pub(crate) fn start_held(
@@ -1006,13 +1006,14 @@ impl TerminalHandle {
                     AlacrittyTerminal::with_scrollback(options.size, options.scrollback)
                 }
             });
-        Self::start_term(pty, term, &earlier).map(Self::into_held)
+        Self::start_term(pty, term, &earlier, true).map(Self::into_held)
     }
 
     fn start_term(
         pty: Box<dyn Pty>,
         mut term: AlacrittyTerminal,
         earlier: &[u8],
+        held: bool,
     ) -> io::Result<Self> {
         let pid = pty.pid();
         let control = pty.control()?;
@@ -1035,7 +1036,7 @@ impl TerminalHandle {
         let actor_inner = Arc::clone(&inner);
         let thread = std::thread::Builder::new()
             .name("agora-terminal".into())
-            .spawn(move || run(pty, &actor_inner))?;
+            .spawn(move || run(pty, &actor_inner, held))?;
         Ok(Self {
             inner,
             control: Some(control),
@@ -1627,15 +1628,24 @@ fn settle_quiet(inner: &Inner) {
 /// loop at once; this only matters when a descendant that escaped the process group keeps the PTY open.
 const IDLE_CHECK: Duration = Duration::from_secs(1);
 
-fn run(mut pty: Box<dyn Pty>, inner: &Inner) {
+// After a full quiet second, wake held terminals on a common second boundary
+// so concurrent exit checks can share one holder List. Only shorten a wait.
+// Output resets the quiet period.
+fn next_idle_check(elapsed: Duration) -> Duration {
+    IDLE_CHECK - Duration::from_nanos((elapsed.as_nanos() % IDLE_CHECK.as_nanos()) as u64)
+}
+
+fn run(mut pty: Box<dyn Pty>, inner: &Inner, held: bool) {
     // F1480: a descendant outside the process group that keeps the terminal open and writes more often than `IDLE_CHECK` never lets
     // the channel go quiet, so the child is also looked for at that pace while output flows (one clock read per chunk). Once it is
     // gone, what it printed last still has one more `IDLE_CHECK` to reach the screen before the loop ends.
     let mut next_check = Instant::now() + IDLE_CHECK;
     let mut ended = false;
+    let mut wait = IDLE_CHECK;
     loop {
-        match pty.output().recv_timeout(IDLE_CHECK) {
+        match pty.output().recv_timeout(wait) {
             Ok(chunk) => {
+                wait = IDLE_CHECK;
                 bump(inner, |s| {
                     s.term.feed(&chunk);
                     if !s.subscribers.is_empty() {
@@ -1660,6 +1670,10 @@ fn run(mut pty: Box<dyn Pty>, inner: &Inner) {
                 if matches!(pty.try_wait(), Ok(Some(_))) && !inner.draining.load(Ordering::Acquire)
                 {
                     break;
+                }
+                if held {
+                    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+                    wait = next_idle_check(EPOCH.get_or_init(Instant::now).elapsed());
                 }
             }
         }
@@ -1755,6 +1769,15 @@ fn exit_reset(m: &Modes, frame: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_idle_checks_meet_at_the_next_boundary_without_extending_the_wait() {
+        assert_eq!(next_idle_check(Duration::ZERO), IDLE_CHECK);
+        for ms in [1, 237, 490, 999] {
+            let elapsed = Duration::from_millis(12_000 + ms);
+            assert_eq!(elapsed + next_idle_check(elapsed), Duration::from_secs(13));
+        }
+    }
 
     #[test]
     #[allow(clippy::unwrap_used)]

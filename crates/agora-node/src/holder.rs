@@ -49,6 +49,7 @@ pub struct HolderSetup {
 /// One connection to the holder. Every call goes through one lock, and a failed link marks it broken for good: [`Self::gone`].
 pub struct HolderSession {
     client: Mutex<Client>,
+    checks: Arc<EndQueue>,
     watch: ProcessWatch,
     broken: AtomicBool,
     /// Test hook ([`HolderHub::lose_next_start_reply`]): the next start is made but its answer is lost.
@@ -661,36 +662,103 @@ enum EndState {
     Unknown(io::ErrorKind),
 }
 
+/// A List describes every agent. Detach the waiters before asking, so nobody can
+/// receive an answer from before they asked, even if a name is used again.
+#[derive(Default)]
+struct EndQueue(Mutex<Vec<(String, Arc<EndCheck>)>>);
+
+impl EndQueue {
+    fn enqueue(
+        self: &Arc<Self>,
+        agent: &str,
+        check: &Arc<EndCheck>,
+        list: impl FnOnce() -> io::Result<Vec<AgentInfo>> + Send + 'static,
+    ) -> bool {
+        let mut pending = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.is_empty() {
+            let queue = Arc::clone(self);
+            // Until the first waiter is in the queue, the worker cannot detach it.
+            if std::thread::Builder::new()
+                .name("held-end".into())
+                .spawn(move || {
+                    let batch =
+                        std::mem::take(&mut *queue.0.lock().unwrap_or_else(|e| e.into_inner()));
+                    Self::answer(batch, list);
+                })
+                .is_err()
+            {
+                return false;
+            }
+        }
+        pending.push((agent.to_owned(), Arc::clone(check)));
+        true
+    }
+
+    fn answer(
+        batch: Vec<(String, Arc<EndCheck>)>,
+        list: impl FnOnce() -> io::Result<Vec<AgentInfo>>,
+    ) {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(list))
+            .unwrap_or_else(|_| Err(io::Error::other("the end check panicked")))
+            .map(|rows| {
+                // The holder refuses a second start under an existing id (AgentExists).
+                // Its List therefore has one state per agent, including those awaiting release.
+                rows.into_iter()
+                    .map(|r| (r.agent, r.state))
+                    .collect::<std::collections::HashMap<_, _>>()
+            });
+        for (agent, check) in batch {
+            *check.lock() = match &result {
+                Err(e) => EndState::Unknown(e.kind()),
+                Ok(states) => match states.get(&agent) {
+                    Some(AgentState::Running) => EndState::Idle,
+                    Some(AgentState::Exited { code, signal }) => EndState::Ended(ExitStatus {
+                        code: *code,
+                        signal: *signal,
+                    }),
+                    None => EndState::Unknown(io::ErrorKind::NotFound),
+                },
+            };
+            check.answered.notify_all();
+        }
+    }
+}
+
 impl EndCheck {
     fn lock(&self) -> MutexGuard<'_, EndState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `ask` puts the question to the holder. Returns what is known after at most
-    /// [`END_CHECK_WAIT`]: `Ok(None)` while it runs or the answer is still out, the status or the error once one came.
+    #[cfg(test)]
     fn check(
         self: &Arc<Self>,
         ask: impl FnOnce() -> io::Result<Option<ExitStatus>> + Send + 'static,
     ) -> io::Result<Option<ExitStatus>> {
+        self.check_list(&Arc::default(), "test", move || {
+            let state = match ask()? {
+                Some(ExitStatus { code, signal }) => AgentState::Exited { code, signal },
+                None => AgentState::Running,
+            };
+            Ok(vec![AgentInfo {
+                agent: "test".into(),
+                pid: 1,
+                state,
+            }])
+        })
+    }
+
+    /// Returns what is known after at most
+    /// [`END_CHECK_WAIT`]: `Ok(None)` while it runs or the answer is still out, the status or the error once one came.
+    fn check_list(
+        self: &Arc<Self>,
+        queue: &Arc<EndQueue>,
+        agent: &str,
+        list: impl FnOnce() -> io::Result<Vec<AgentInfo>> + Send + 'static,
+    ) -> io::Result<Option<ExitStatus>> {
         let mut st = self.lock();
         if matches!(*st, EndState::Idle) {
             *st = EndState::Asking;
-            let me = Arc::clone(self);
-            let spawned = std::thread::Builder::new()
-                .name("held-end".into())
-                .spawn(move || {
-                    // A panic in the question must not leave it out for good (the terminal would wait for an end forever).
-                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask))
-                        .unwrap_or_else(|_| Err(io::Error::other("the end check panicked")));
-                    let mut st = me.lock();
-                    *st = match answer {
-                        Ok(None) => EndState::Idle,
-                        Ok(Some(s)) => EndState::Ended(s),
-                        Err(e) => EndState::Unknown(e.kind()),
-                    };
-                    me.answered.notify_all();
-                });
-            if spawned.is_err() {
+            if !queue.enqueue(agent, self, list) {
                 // No thread now: asked again at the next check.
                 *st = EndState::Idle;
                 return Ok(None);
@@ -723,19 +791,12 @@ impl HeldControl for AgentLink {
     }
 
     fn exit_status(&self) -> io::Result<Option<ExitStatus>> {
-        let (session, agent) = (Arc::clone(&self.session), self.agent.clone());
-        let status = self.end.check(move || {
-            let list = session.call(|c| c.list()).map_err(to_io)?;
-            match list.into_iter().find(|a| a.agent == agent) {
-                Some(AgentInfo {
-                    state: AgentState::Exited { code, signal },
-                    ..
-                }) => Ok(Some(ExitStatus { code, signal })),
-                Some(_) => Ok(None),
-                // The holder does not know it any more: its end cannot be known.
-                None => Err(io::Error::from(io::ErrorKind::NotFound)),
-            }
-        })?;
+        let session = Arc::clone(&self.session);
+        let status = self
+            .end
+            .check_list(&self.session.checks, &self.agent, move || {
+                session.call(|c| c.list()).map_err(to_io)
+            })?;
         // Taken only once the end is handed to the terminal (which keeps it at once): the holder then forgets it, and ends when that
         // was its last agent. A node that detaches or ends between the answer and this point leaves the end with the holder for the
         // next node to read. Sent here, before the terminal reports the end, so a restart under the same id finds the holder free of
@@ -819,6 +880,7 @@ fn open(
     };
     let session = Arc::new(HolderSession {
         client: Mutex::new(client),
+        checks: Arc::default(),
         watch,
         broken: AtomicBool::new(false),
         lose_reply: Arc::clone(lose_reply),
@@ -1276,6 +1338,104 @@ mod tests {
             assert!(Instant::now() < deadline, "the answer never came");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn a_list_answers_every_waiter_and_a_failed_list_knows_no_ends() {
+        let a = Arc::new(EndCheck::default());
+        let b = Arc::new(EndCheck::default());
+        let c = Arc::new(EndCheck::default());
+        let batch = || {
+            vec![
+                ("a".into(), a.clone()),
+                ("b".into(), b.clone()),
+                ("c".into(), c.clone()),
+            ]
+        };
+        EndQueue::answer(batch(), || {
+            Ok(vec![
+                AgentInfo {
+                    agent: "a".into(),
+                    pid: 1,
+                    state: AgentState::Running,
+                },
+                AgentInfo {
+                    agent: "b".into(),
+                    pid: 2,
+                    state: AgentState::Exited {
+                        code: Some(7),
+                        signal: None,
+                    },
+                },
+            ])
+        });
+        assert!(matches!(*a.lock(), EndState::Idle));
+        assert!(matches!(
+            *b.lock(),
+            EndState::Ended(ExitStatus { code: Some(7), .. })
+        ));
+        assert!(matches!(
+            *c.lock(),
+            EndState::Unknown(io::ErrorKind::NotFound)
+        ));
+        let d = Arc::new(EndCheck::default());
+        EndQueue::answer(
+            vec![("a".into(), a.clone()), ("d".into(), d.clone())],
+            || Err(io::ErrorKind::TimedOut.into()),
+        );
+        for check in [a, d] {
+            assert!(matches!(
+                *check.lock(),
+                EndState::Unknown(io::ErrorKind::TimedOut)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_check_at_detach_gets_its_own_list_even_for_the_same_name() {
+        let queue = Arc::new(EndQueue::default());
+        let old = Arc::new(EndCheck::default());
+        let new = Arc::new(EndCheck::default());
+        let (taken, detached) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel();
+        let (sent, asked) = std::sync::mpsc::channel();
+        // The first worker is between detaching the queue and reading the holder.
+        let ask = move || {
+            taken.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(10)).unwrap();
+            Ok(vec![AgentInfo {
+                agent: "a".into(),
+                pid: 1,
+                state: AgentState::Exited {
+                    code: Some(9),
+                    signal: None,
+                },
+            }])
+        };
+        assert!(old.check_list(&queue, "a", ask).unwrap().is_none());
+        detached.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(new
+            .check_list(&queue, "a", move || {
+                sent.send(()).unwrap();
+                Ok(vec![AgentInfo {
+                    agent: "a".into(),
+                    pid: 2,
+                    state: AgentState::Running,
+                }])
+            })
+            .unwrap()
+            .is_none());
+        asked.recv_timeout(Duration::from_secs(10)).unwrap();
+        go.send(()).unwrap();
+        let got = settled(&old, || unreachable!(), |r| matches!(r, Ok(Some(_))));
+        assert_eq!(got.unwrap().unwrap().code, Some(9));
+        let (state, _) = new
+            .answered
+            .wait_timeout_while(new.lock(), Duration::from_secs(10), |s| {
+                matches!(s, EndState::Asking)
+            })
+            .unwrap();
+        assert!(matches!(*state, EndState::Idle));
     }
 
     /// The follow-up "held terminal end check": a holder that hangs on the question does not hold the terminal's actor (it goes on
