@@ -427,6 +427,28 @@ describe('a prompt whose answer was lost on the way (F518530)', () => {
     expect(new Set(c.keys()).size).toBe(1);
   });
 
+  it('comes back under its key when the phone threw the page away before the answer, and says that it may have arrived (F518531)', async () => {
+    const source = { connect(on: (l: never[], reset: boolean) => void) { on([], true); return { close() {} }; } };
+    const send = vi.fn((..._: unknown[]) => new Promise<PromptResult>(() => {}));
+    const draw = () => act(() => root.render(<PromptBox agent={agent({ state: 'idle' })} source={source as never} send={send as never} />));
+    const submit = () => act(async () => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); });
+    draw();
+    const box = host.querySelector('textarea') as HTMLTextAreaElement;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'go'); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    await submit();
+    window.dispatchEvent(new Event('pagehide'));
+    act(() => root.render(<p />));
+    draw();
+    expect((host.querySelector('textarea') as HTMLTextAreaElement).value).toBe('go');
+    expect(host.textContent).toContain(t('prompt-unanswered'));
+    await submit();
+    const keys = (send.mock.calls as unknown as Call[]).map((c) => c[3]);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+    window.dispatchEvent(new Event('pageshow'));
+    sessionStorage.clear();
+  });
+
   it('keeps its key with the draft when the person leaves the chat and comes back', async () => {
     const source = { connect(on: (l: never[], reset: boolean) => void) { on([], true); return { close() {} }; } };
     const send = vi.fn(async (..._: unknown[]): Promise<PromptResult> => gone);

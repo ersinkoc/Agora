@@ -45,7 +45,8 @@ pinch zoom stays on.
    When the agent offers an answer it remembers (ADR-0101), **Allow always** sits between them, with the note and the agent's own words;
    a request that offers only that shows it in Allow's place. The arrow at the end of the title, or an agent row, opens the agent. An
    agent that waits with no request open is its row on the needs tint.
-2. **An agent** (`#/agent/<id>`): **Back** (to the list), its name, state, machine and cost in the top bar (a chat agent's too: the
+2. **An agent** (`#/agent/<id>`; the phone's own Back closes its Files or Changes first, `net/backCloses.ts`): **Back** (to the list),
+   its name, state, machine and cost in the top bar (a chat agent's too: the
    phone draws no chat bar above a conversation, t-11614 M6; a context at 80% or more is said after the state, "85% context", in the
    risk tone; the usage button, whose dialog starts with the conversation's context, tokens and running time; the ⋯ menu, which holds
    **History** for a conversation; and, while it works without a claimed task, what it is doing now, ADR-0161. If the subtitle does not fit beside the buttons,

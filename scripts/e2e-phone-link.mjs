@@ -90,6 +90,42 @@ try {
   await send.tap();
   await desk.waitForFunction(told, ['water the plants', 2], { timeout: 20000 }).then(
     () => check(true, 'the same words written anew are a new message'), () => check(false, 'the same words written anew are a new message'));
+  await phone.waitForFunction(() => document.querySelector('form textarea')?.value === '', null, { timeout: 20000 });
+
+  // F518531: the phone drops the page while the person is elsewhere, and loads it again when they come back.
+  await box.fill('half a thought');
+  await phone.reload();
+  await box.waitFor();
+  await wait(1000);
+  check((await box.inputValue()) === 'half a thought', `the page was loaded again: the typed words are still there ("${await box.inputValue()}")`);
+  await box.fill('feed the cat');
+  link.keepBack = true;
+  await send.tap();
+  await desk.waitForFunction(told, ['feed the cat', 1], { timeout: 20000 });
+  // The page goes with the answer still on its way; the link is whole again when the phone loads it.
+  const again = phone.reload({ waitUntil: 'commit' }).catch(() => {});
+  await wait(300);
+  link.cut();
+  link.mend();
+  await again;
+  await phone.goto(phone.url()).catch(() => {});
+  await box.waitFor();
+  await phone.waitForFunction(() => /No answer came back/.test(document.body.innerText), null, { timeout: 20000 }).catch(() => {});
+  check((await box.inputValue()) === 'feed the cat' && /No answer came back/.test(await phone.evaluate(() => document.body.innerText)), 'loaded again before the answer: the message is there with a line that it may have arrived');
+  await send.tap();
+  await phone.waitForFunction(() => document.querySelector('form textarea')?.value === '', null, { timeout: 20000 }).catch(() => {});
+  await wait(1500);
+  check((await given('feed the cat')) === 1, `sent again after the reload, the agent got it once (${await given('feed the cat')})`);
+
+  // F518532: Files fill the screen, so the phone's Back closes them and stays with the agent.
+  await phone.evaluate(() => { window.location.hash = '#/agents'; });
+  await wait(300);
+  await phone.evaluate((h) => { window.location.hash = h; }, chat);
+  await phone.locator('.phone-tools').getByRole('button', { name: 'Files' }).tap();
+  await phone.waitForSelector('[role=dialog]');
+  await phone.goBack();
+  await phone.waitForSelector('[role=dialog]', { state: 'detached', timeout: 5000 }).catch(() => {});
+  check((await phone.locator('[role=dialog]').count()) === 0 && (await phone.evaluate(() => window.location.hash)) === chat, "the phone's Back closes Files and stays with the agent");
   check(errors.length === 0, `no page errors (${errors.join(' | ')})`);
 } catch (e) {
   console.error('FAIL', e);

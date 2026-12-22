@@ -1,9 +1,13 @@
-// A deliberate Reload from the update notice keeps only the open composers' drafts, in this tab.
+// The open composers' drafts outlive the page, in this tab only: over a deliberate Reload from the update notice, and (F518531) over a page
+// that goes away by itself. A phone throws the page away once the person is in another app, and the words they had typed with it.
 const KEY = 'agora.reloadDrafts.v1';
 export const draftBusy = Symbol('draftBusy');
-const open = new Map<string, () => object | typeof draftBusy | undefined>();
+/** `leaving`: the page may be gone the next moment, so nobody waits for a send in flight: what it carries, or `draftBusy` to be left out. */
+type Read = (leaving?: boolean) => object | typeof draftBusy | undefined;
+const open = new Map<string, Read>();
 
-export function registerReloadDraft(key: string, read: () => object | typeof draftBusy | undefined): () => void {
+export function registerReloadDraft(key: string, read: Read): () => void {
+  watch();
   open.set(key, read);
   return () => { if (open.get(key) === read) open.delete(key); };
 }
@@ -36,6 +40,46 @@ export function takeReloadDraft(key: string): unknown {
   } catch { return; }
 }
 
+// What was stored when the window was hidden, while it is: put back once the window is seen again, since the composers still have their
+// words and a copy would come back later as an old draft.
+let before: { was: string | null } | undefined;
+let watching = false;
+
+function leave(): void {
+  try {
+    before ??= { was: sessionStorage.getItem(KEY) };
+    const next = Object.assign(Object.create(null), JSON.parse(before.was ?? '{}')) as Record<string, unknown>;
+    for (const [key, read] of open) {
+      const value = read(true);
+      if (value !== undefined && value !== draftBusy) next[key] = value;
+    }
+    if (Object.keys(next).length === 0) sessionStorage.removeItem(KEY);
+    else sessionStorage.setItem(KEY, JSON.stringify(next));
+  } catch { /* Storage is unavailable: the words live as long as the page. */ }
+}
+
+function stay(): void {
+  if (!before) return;
+  const { was } = before;
+  before = undefined;
+  try { if (was === null) sessionStorage.removeItem(KEY); else sessionStorage.setItem(KEY, was); } catch { /* As above. */ }
+}
+
+function watch(): void {
+  if (watching) return;
+  watching = true;
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leave(); else stay(); });
+  window.addEventListener('pagehide', leave);
+  window.addEventListener('pageshow', stay);
+}
+
+/** A composer's words or its send changed: said again to the copy when the window is hidden, so a message that was answered meanwhile does
+ *  not come back as unsent. */
+export function draftMoved(): void {
+  if (before) leave();
+}
+
 export function clearReloadDrafts(): void {
+  if (before) before = { was: null };
   try { sessionStorage.removeItem(KEY); } catch { /* Storage is unavailable. */ }
 }

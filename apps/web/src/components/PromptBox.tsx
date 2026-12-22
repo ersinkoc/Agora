@@ -27,7 +27,7 @@ import { shownState } from './StateBadge';
 import { actsFreely, type OptionKind } from './sessionChoice';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { drafts } from '../plugins/drafts';
-import { draftBusy, registerReloadDraft, takeReloadDraft } from '../net/reloadDrafts';
+import { draftBusy, draftMoved, registerReloadDraft, takeReloadDraft } from '../net/reloadDrafts';
 import { newRequestKey } from '../net/requestKey';
 import { PluginMark } from '../plugins/PluginMark';
 import { EarlierChat } from './EarlierChat';
@@ -202,6 +202,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   textNow.current = text;
   const sendGen = useRef(0);
   const asked = useRef<Asked | undefined>(undefined);
+  // The message on its way now, for a page that goes away before its answer (F518531).
+  const flying = useRef<Asked | undefined>(undefined);
   useEffect(() => { if (asked.current && asked.current.body !== textNow.current.trim()) asked.current = undefined; }, [text]);
   const busyRef = useRef(false);
   // ADR-0199 step 2b (docs/ux/image-paste.md section 5): a chat agent whose machine and kind take images gets an image button; picked,
@@ -277,10 +279,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const reloadKey = `prompt:${agent.id}`;
   useEffect(() => {
     if (!send || agent.closed) return;
-    const saved = takeReloadDraft(reloadKey) as { text?: unknown; plugin?: { name?: unknown; dev?: unknown } } | undefined;
+    const saved = takeReloadDraft(reloadKey) as { text?: unknown; key?: unknown; plugin?: { name?: unknown; dev?: unknown } } | undefined;
     if (saved && typeof saved.text === 'string' && !textNow.current) {
       textNow.current = saved.text;
       setText(saved.text);
+      if (typeof saved.key === 'string') {
+        asked.current = { body: saved.text.trim(), images: [], key: saved.key };
+        setSent('unanswered');
+      }
       if (saved.plugin) {
         const { name, dev } = saved.plugin;
         if (typeof name === 'string' && typeof dev === 'boolean') {
@@ -291,11 +297,16 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         }
       }
     }
-    return registerReloadDraft(reloadKey, () => {
-      if (busyRef.current) return draftBusy;
-      if (textNow.current) return { text: textNow.current, plugin: pluginNow.current };
+    return registerReloadDraft(reloadKey, (leaving) => {
+      if (busyRef.current && !leaving) return draftBusy;
+      // Never answered, or not yet: with its key, so that sending it again after the reload does it once. Images do not outlive the page,
+      // so a message that had some is a new one.
+      const mine = busyRef.current ? flying.current : asked.current;
+      const key = mine && mine.images.length === 0 && mine.body === textNow.current.trim() ? mine.key : undefined;
+      if (textNow.current) return { text: textNow.current, plugin: pluginNow.current, key };
     });
   }, [reloadKey, agent.closed, send]);
+  useEffect(draftMoved, [text, busy]);
   useEffect(() => drafts.register(agent.id, () => textNow.current), [agent.id]);
   // Inside the desktop app, a file dropped on the chat of an agent on this machine goes into the message box at the caret, quoted as in
   // a terminal; nothing is sent until the person sends it (net/desktopDrop.ts). On the chat of another machine's agent whose composer
@@ -517,6 +528,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const before = asked.current;
     const again = before && before.body === body && before.images.length === carried.length && before.images.every((im, i) => im === carried[i]);
     const key = again ? before.key : newRequestKey();
+    flying.current = { body, images: carried, key };
     // Unanswered now, or not even sent now (no link) after an earlier try that was: nobody has said yet what became of it.
     const stillAsked = (r: boolean | PromptResult): Asked | undefined =>
       typeof r !== 'boolean' && !r.ok && (r.unanswered || (again && r.code === 'node.offline')) ? { body, images: carried, key } : undefined;

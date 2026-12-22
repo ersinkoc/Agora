@@ -175,7 +175,9 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
 - **Agora was updated** (t-5444, t-5959): after the window reconnects it checks whether the hub still has the web bundle it loaded.
   A missing bundle shows one quiet notice below the top bar with **Reload**. The notice stays until closed or reloaded, and is hidden
   while disconnected. A part that cannot load still offers Reload in place. Reload keeps unsent Agent Chat and Team chat drafts in the
-  same tab, and waits for an in-flight send to settle. When only a part's stylesheet is gone, the part draws without its styles.
+  same tab, and waits for an in-flight send to settle. A page that goes away by itself (a phone drops it while the person is in another
+  app, or the browser's own reload) keeps the same drafts of the open composers, and an agent's message still on its way with them; its
+  waiting images are not kept (t-13424, `net/reloadDrafts.ts`). Lock and signing in again forget them. When only a part's stylesheet is gone, the part draws without its styles.
   The notice never takes the keyboard (an update is not the person's act). From a terminal, which keeps Tab, the command palette's
   **Go to the notice** (Ctrl+Shift+K reaches past a terminal) moves the keyboard to its Reload (t-6414).
 - **Copy refused** (t-6414, t-6417): a copy chosen from a menu (a pane's ⋯ Copy agent address and Copy agent name, a card's Copy task
