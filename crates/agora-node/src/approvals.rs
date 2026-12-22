@@ -1749,7 +1749,7 @@ impl NodeApprovals {
                 _ => crate::device_trust::read_entries(path),
             };
             *seen = Some(now);
-            self.set_verifier(Box::new(P256Verifier::of(entries).0));
+            self.q().set_verifier(Box::new(P256Verifier::of(entries).0));
         }
     }
 
@@ -1835,8 +1835,14 @@ impl NodeApprovals {
         self.q().verify_term(device_id, message, signature)
     }
 
-    /// Replaces the verifier; requests already waiting are judged by the new one.
+    /// Replaces the verifier; requests already waiting are judged by the new one. With a trusted-devices file followed, it stands until
+    /// that file changes from what it is now. For tests: the node itself only ever takes its verifier from the file, or a
+    /// revocation it says now would not be read.
     pub fn set_verifier(&self, verifier: Box<dyn Verifier + Send>) {
+        let mut guard = self.trust_file.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((path, seen)) = guard.as_mut() {
+            *seen = Some(crate::device_trust::read_bytes(path).ok());
+        }
         self.q().set_verifier(verifier);
     }
 
