@@ -8,7 +8,7 @@
 //! graphical session, the line sends the person to the window and Shift+O takes nothing, so the full address never reaches that shell
 //! ([`opens_here`]).
 //!
-//! An offer that arrives while a long notice is open above the footer is not said later; the window's pane still has it.
+//! While the footer is busy, the newest offer waits. An expired offer is never announced.
 //!
 //! Pure: the offer as the session kept it ([`Offered`]), the line ([`line`]), whether this terminal opens addresses ([`opens_here`]),
 //! and the check of a take's answer ([`taken`]). The caller owns the clock, the footer, the environment and the opener.
@@ -39,6 +39,21 @@ pub struct Offered {
 
 /// At most this many offers wait for the console (a machine keeps 5 waiting per agent; this bounds the client's memory).
 pub const MAX_WAITING: usize = 16;
+
+/// Keep the queue intact until the footer can actually show the newest offer (ADR-0196).
+/// An older address must not reappear after its replacement expires.
+pub(crate) fn for_footer(
+    waiting: &mut std::collections::VecDeque<Offered>,
+    free: bool,
+    now_ms: u64,
+) -> Option<Offered> {
+    if !free {
+        return None;
+    }
+    let newest = waiting.pop_back()?;
+    waiting.clear();
+    (newest.expires_at_ms > now_ms).then_some(newest)
+}
 
 /// The longest host and path the line names (the machine sends at most 255 and 120).
 const MAX_HOST: usize = 255;
@@ -188,6 +203,24 @@ mod tests {
         };
         extra(&mut e);
         e
+    }
+
+    #[test]
+    fn a_notice_keeps_the_footer_then_only_the_newest_live_offer_is_said() {
+        let first = Offered::from_event("n1", &event(|_| {})).unwrap();
+        let mut next = first.clone();
+        next.offer_id = "o-2".into();
+        let mut waiting = std::collections::VecDeque::from([first.clone()]);
+        assert_eq!(for_footer(&mut waiting, false, 10), None);
+        assert_eq!(waiting.len(), 1);
+        waiting.push_back(next.clone());
+        assert_eq!(for_footer(&mut waiting, true, 11), Some(next.clone()));
+        assert!(waiting.is_empty());
+        next.expires_at_ms = 20;
+        waiting.extend([first, next]);
+        assert_eq!(for_footer(&mut waiting, false, 19), None);
+        assert_eq!(for_footer(&mut waiting, true, 20), None);
+        assert!(waiting.is_empty());
     }
 
     fn snapshot() -> Snapshot {

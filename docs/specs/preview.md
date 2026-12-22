@@ -162,6 +162,7 @@ note and opens nothing. A machine and port said within the minute are not said a
 is put over a long notice open above the footer. Suggestions wait for a free footer and appear one at a time, oldest
 first. At most 16 wait. A new arrival at that limit displaces the oldest waiting suggestion.
 
+An address offer waits behind the current notice. When the footer is free, the newest offer is shown unless it expired.
 An agent's open (ADR-0196, `crates/agora-tui/src/offered.rs`; t-11453) is a footer line too: "<agent> wants to open <host/path>.
 Shift+O opens it here." Shift+O (`open-url.open`) asks the machine for the full address (`OpenUrlTake`) and opens it on the computer the
 client runs on, only on the offer's own scheme, host and port; the address is never written down. In an SSH session (`SSH_CONNECTION`

@@ -1271,6 +1271,11 @@ impl Session {
         self.seen.offers.drain(..).collect()
     }
 
+    /// The newest offer, when the footer can show it and it has not expired.
+    pub fn footer_offer(&mut self, free: bool, now_ms: u64) -> Option<crate::offered::Offered> {
+        crate::offered::for_footer(&mut self.seen.offers, free, now_ms)
+    }
+
     /// ADR-0130 Amendment B: this person's own notices (tasks they gave that were accepted), and (ADR-0169 Amendment B) the flows'
     /// messages to them, from the start, following `more` for at most four pages of 50 (the web window's bound). The cursor runs over
     /// both lists in one order (created, then id): the next page starts after the later of each list's last row.
