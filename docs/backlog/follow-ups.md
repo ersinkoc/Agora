@@ -812,6 +812,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Why Chromium's network process dies on CI's runner is not known** (t-12441, t-12803, t-12840). The browser checks name it now, and the
   ones that load most do the cut step again (`docs/design/testing.md`). Four CI scripts start Chromium themselves and print no note:
   `e2e-connect-src`, `e2e-plugin-presentation`, `e2e-preview-inspection-gestures`, `e2e-window-clipboard`.
+- A person who clicked through a certificate warning may have to reload the window after Chromium's network process died: with such an
+  exception its WebSocket did not come back in Chrome 159 on macOS (t-12839, `docs/design/testing.md`). Rare; nothing is built for it.
 - `scripts/e2e-card-fit.mjs` once lost its page on CI with the network process alive (web job of run 50942254515, 2026-12-22): 0.24 s after
   a reload 190 requests ended in `net::ERR_ABORTED` within 20 ms, and the page then answered nothing for 30 s. So it is not the case above,
   and the step rightly was not done again. Cause unknown. The script now also prints whether the page asked for another page, crashed or

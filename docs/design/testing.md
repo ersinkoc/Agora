@@ -40,6 +40,11 @@ again only when the process died in that step or the one before it, at most five
 goes, so only a load of the window is done again. Every other failure stands the first time, and WebKit, which tells no such id, never
 repeats anything. Any script whose browser `browser-harness.mjs` or `e2e-engine.mjs` starts prints a `note:` at the end when the process
 died during its run: look there before looking for a fault in the page.
+After such a death an open window does not reconnect in every setup (t-12839; macOS, Chrome 159.0.8154, headless, 2026-12-22). With the
+certificate exception these scripts use, each new WebSocket ended in "opening handshake was canceled" for the 25 s watched, while `fetch`
+worked; loading any page heals it. Over plain `http://localhost` the same signed-in window was back by itself within 0.5 s, 6 of 6, so
+the exception belongs to it. On Linux with Chromium 156 it came back with the exception too. Not tried: a certificate the browser
+trusts, a hidden window, a headed one.
 
 Accessibility (t-10983): scripts that show a view call `checkA11y` (browser-harness.mjs), which runs axe-core over that view in the dark
 and the light theme and fails on any WCAG 2.2 A or AA violation; what axe cannot decide (a colour behind an overlay, say) is printed as
