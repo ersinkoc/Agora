@@ -12,8 +12,8 @@
 //! - `ask-exited`: like `ask`, but answers the decision with an error whose `data` is `adapter.agent_exited` (stage `turn`, exit code
 //!   `3`, a 2000-byte stderr tail and a parameter the code does not have), as an adapter whose agent ended does (ADR-0110).
 //! - `ask-late`: like `ask`, but answers the decision 12 s late, after the node's wait for it ran out (ADR-0110 decision 6).
-//! - `ask-deaf`: like `ask`, but then reads nothing for 60 s (an adapter that stopped reading its input, so the node's writes to it
-//!   fill up; security review of PR #1190, B1).
+//! - `ask-deaf`: like `ask`, but then stops reading for 60 s. With `--input-started=PATH`, signal when the next
+//!   request has reached the pipe first, leaving the rest of the large request unwritten.
 //!
 //! A decision for a request it already took an answer to is refused (`-32602`, `unknown approval`) and changes nothing, as
 //! `docs/specs/adapter-protocol.md` requires (ADR-0110 decision 6 can send a second answer for one request).
@@ -138,7 +138,7 @@ fn cut_middle(text: &str, n: usize) -> (String, usize) {
 }
 
 /// Runs until `shutdown` or end of input.
-pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
+pub fn run<R: BufRead, W: Write>(mut input: R, out: &mut W) -> io::Result<()> {
     let modes = std::env::args().any(|a| a == "--modes");
     let mode_config = modes && std::env::args().any(|a| a == "--mode-config");
     // t-6088 B2: `--pid-file=PATH`, so a test knows this process before the node does.
@@ -153,10 +153,9 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
     let mut session = String::new();
     let mut selected_cwd = Value::Null;
     let mut servers = Value::Array(Vec::new());
-    let mut lines = input.lines();
     // Requests it took an answer to (ADR-0110 decision 6: a second answer for one is refused).
     let mut answered: std::collections::HashSet<String> = std::collections::HashSet::new();
-    while let Some(line) = lines.next() {
+    while let Some(line) = (&mut input).lines().next() {
         let line = line?;
         let Ok(msg) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -478,13 +477,21 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                         // A new request under the same id.
                         answered.remove("ap-1");
                         if text == "ask-deaf" {
+                            if let Some(path) = std::env::args().find_map(|arg| {
+                                arg.strip_prefix("--input-started=").map(str::to_owned)
+                            }) {
+                                if input.fill_buf()?.is_empty() {
+                                    return Ok(());
+                                }
+                                std::fs::write(path, b"ready")?;
+                            }
                             std::thread::sleep(std::time::Duration::from_secs(60));
                         }
                         if text == "later-ask" {
                             std::fs::write("later.txt", "asked")?;
                         }
                         // Wait for the decision; everything else is answered normally meanwhile.
-                        for next in lines.by_ref() {
+                        for next in (&mut input).lines() {
                             let next = next?;
                             let Ok(m) = serde_json::from_str::<Value>(&next) else {
                                 continue;

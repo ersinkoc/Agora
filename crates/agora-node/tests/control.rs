@@ -2567,6 +2567,10 @@ fn asked_over_control(
     use v1::event::Body;
     let e = env(name);
     let mut command = format!("{:?}, \"--adapter\"", fake_adapter_path());
+    if prompt == "ask-deaf" {
+        let marker = format!("--input-started={}", e.dir.join("input-started").display());
+        command.push_str(&format!(", {marker:?}"));
+    }
     for a in args {
         command.push_str(&format!(", {a:?}"));
     }
@@ -2870,15 +2874,32 @@ fn a_kept_card_whose_agent_stops_is_cancelled_once() {
     );
 }
 
-/// Fills the input of `agent`'s adapter (one that stopped reading): a large prompt the writer blocks on, then small ones until a call
-/// finds the queue full (`given` false), each on a thread of its own. Small prompts keep coming until then, so a slow machine that
-/// starts the large prompt's thread late (its writes may then only block once small ones filled the pipe) still fills the queue
-/// (failed on Windows CI run 46287668971 with a fixed count of 80).
-fn fill_adapter_input(n: &Node, agent: &agora_core::AgentId) {
+/// Wait for the fake adapter to see the start of the large prompt before filling the queue.
+/// Otherwise the queue can fill before the writer even starts. Its first dequeue then frees a
+/// slot just in time for the request that the test expects to be refused.
+/// Keep sending small prompts until one is refused. A fixed count of 80 failed on Windows CI run 46287668971.
+fn fill_adapter_input(e: &Env, n: &Node, agent: &agora_core::AgentId) {
     let (tx, rx) = std::sync::mpsc::channel();
-    // Generous: a passing run returns as soon as one call finds the queue full.
     let end = Instant::now() + Duration::from_secs(30);
-    for i in 0..1000 {
+    let first = n
+        .supervisor
+        .lock()
+        .unwrap()
+        .prepare_prompt(agent, &"x".repeat(1 << 20), false)
+        .unwrap();
+    std::thread::spawn(move || {
+        // This call has its own timeout. Only the arrival of its first bytes matters here.
+        let _ = first.run();
+    });
+    let marker = e.dir.join("input-started");
+    while !marker.exists() {
+        assert!(
+            Instant::now() < end,
+            "the large prompt never reached the pipe"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..1000 {
         match rx.try_recv() {
             Ok(true) => return,
             _ if Instant::now() >= end => panic!("the adapter's input never filled"),
@@ -2888,21 +2909,17 @@ fn fill_adapter_input(n: &Node, agent: &agora_core::AgentId) {
             .supervisor
             .lock()
             .unwrap()
-            .prepare_prompt(
-                agent,
-                &if i == 0 {
-                    "x".repeat(1 << 20)
-                } else {
-                    "y".into()
-                },
-                false,
-            )
+            .prepare_prompt(agent, "y", false)
             .unwrap();
         let tx = tx.clone();
         std::thread::spawn(move || {
             let full = matches!(
                 call.run(),
-                Err(agora_node::supervisor::SupervisorError::NoAnswer { given: false, .. })
+                Err(agora_node::supervisor::SupervisorError::NoAnswer {
+                    given: false,
+                    waited_ms: 0,
+                    ..
+                })
             );
             let _ = tx.send(full);
         });
@@ -2925,9 +2942,9 @@ fn an_answer_never_given_to_a_full_adapter_input_keeps_its_card() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let (_e, n, mut c, agent, asked) = asked_over_control("decision-full", "ask-deaf", &[]);
+    let (e, n, mut c, agent, asked) = asked_over_control("decision-full", "ask-deaf", &[]);
     let id = asked.approval_id;
-    fill_adapter_input(&n, &agent);
+    fill_adapter_input(&e, &n, &agent);
     let begun = Instant::now();
     let info = answer(&mut c, &id, true, 1).expect_err("never given");
     assert!(
@@ -2952,8 +2969,8 @@ fn a_prompt_never_given_to_a_full_adapter_input_is_taken_back() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let (_e, n, mut c, agent, _asked) = asked_over_control("prompt-full", "ask-deaf", &[]);
-    fill_adapter_input(&n, &agent);
+    let (e, n, mut c, agent, _asked) = asked_over_control("prompt-full", "ask-deaf", &[]);
+    fill_adapter_input(&e, &n, &agent);
     let info = c
         .call(Cmd::AgentPrompt(v1::AgentPrompt {
             attachment_ids: Vec::new(),
