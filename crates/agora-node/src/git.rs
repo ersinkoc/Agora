@@ -2028,6 +2028,16 @@ fn status_unchecked(
         return Ok(None);
     };
     let (files_changed, head_commit) = parse_status_v2(&listed);
+    // With a real HEAD and no entries the tracked diff for this same pathspec and submodule
+    // policy is empty. Keep the fresh, verified status above on every pass.
+    if files_changed == 0 && !head_commit.is_empty() {
+        return Ok(Some(GitStatus {
+            files_changed,
+            insertions: 0,
+            deletions: 0,
+            head_commit,
+        }));
+    }
     // #941: on a branch with no commit yet there is no HEAD to count against; every tracked file is new (git's empty tree).
     let base = if head_commit.is_empty() {
         empty_tree(worktree)
@@ -4232,6 +4242,59 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         remove_worktree(&r.dir, &w, false).expect("removable after merge");
     }
 
+    // Compare with the command that a clean status skips, including when a Git setting hides an edit.
+    fn check_shortstat(r: &Repo) -> GitStatus {
+        let st = status(&r.dir).expect("status");
+        let counted = r.git(&[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            SUBMODULE_COMMITS_ONLY,
+            "--shortstat",
+            "HEAD",
+            "--",
+            ".",
+        ]);
+        if st.files_changed == 0 {
+            assert!(counted.trim().is_empty(), "{counted}");
+        }
+        assert_eq!((st.insertions, st.deletions), parse_shortstat(&counted));
+        st
+    }
+
+    #[test]
+    fn clean_status_needs_no_second_count_even_with_index_and_line_ending_rules() {
+        let r = Repo::new(None);
+        assert_eq!(check_shortstat(&r).files_changed, 0);
+        r.git(&["update-index", "--assume-unchanged", "a.txt"]);
+        fs::write(r.dir.join("a.txt"), "hidden change\n").expect("write");
+        assert_eq!(check_shortstat(&r).files_changed, 0);
+        r.git(&["update-index", "--no-assume-unchanged", "a.txt"]);
+        assert_eq!(check_shortstat(&r).files_changed, 1);
+        fs::write(r.dir.join("a.txt"), "one\n").expect("restore");
+        fs::write(r.dir.join(".gitattributes"), "*.txt text eol=lf\n").expect("attributes");
+        r.commit("normalize text");
+        fs::write(r.dir.join("a.txt"), "one\r\n").expect("CRLF only");
+        check_shortstat(&r);
+        fs::write(r.dir.join("a.txt"), "one\n").expect("LF");
+        r.git(&["update-index", "--chmod=+x", "a.txt"]);
+        assert_eq!(check_shortstat(&r).files_changed, 1);
+        r.git(&["update-index", "--chmod=-x", "a.txt"]);
+        fs::write(r.dir.join("new.txt"), "new\n").expect("untracked");
+        assert_eq!(check_shortstat(&r).files_changed, 1);
+        r.git(&["add", "--intent-to-add", "new.txt"]);
+        assert_eq!(check_shortstat(&r).files_changed, 1);
+        r.git(&["add", "new.txt"]);
+        assert_eq!(check_shortstat(&r).insertions, 1);
+        r.git(&["commit", "-q", "-m", "add file"]);
+        assert_eq!(check_shortstat(&r).files_changed, 0);
+        r.git(&["mv", "new.txt", "moved.txt"]);
+        check_shortstat(&r);
+        r.commit("move");
+        fs::remove_file(r.dir.join("moved.txt")).expect("remove");
+        assert_eq!(check_shortstat(&r).deletions, 1);
+    }
+
     #[test]
     fn status_and_diff_report_changes() {
         let r = Repo::new(None);
@@ -4974,13 +5037,14 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let submodule = checkout.dir.join("sub");
         let previous = agent_git(&submodule, &["rev-parse", "HEAD"]);
         fs::write(submodule.join("a.txt"), "new fixture content\n").expect("change");
+        assert_eq!(check_shortstat(&checkout).files_changed, 0);
         agent_git(&submodule, &["add", "a.txt"]);
         agent_git(
             &submodule,
             &["commit", "-q", "-m", "update submodule fixture"],
         );
         let next = agent_git(&submodule, &["rev-parse", "HEAD"]);
-        let st = status(&checkout.dir).expect("status");
+        let st = check_shortstat(&checkout);
         assert_eq!((st.files_changed, st.insertions, st.deletions), (1, 1, 1));
 
         for format in ["log", "diff"] {
