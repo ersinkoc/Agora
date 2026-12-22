@@ -1,0 +1,1 @@
+- After a manual takeover, the terminal shows how to start the hub with the right address and folder. It tells you when to keep the terminal open and how to restart the hub (ADR-0086, t-13359).

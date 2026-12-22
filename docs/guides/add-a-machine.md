@@ -211,10 +211,14 @@ An unattended takeover (`--yes --old-hub NAME`) requires `--accept-unknown-lag`.
 known to lack more than N positions. If the command has no measurement of how far behind the copy was, it refuses an unattended
 takeover and asks you to run it in a terminal. If the command could not measure how far behind the copy was, the activity record says so.
 
-Answer yes only if you have lost the machine that ran your Agora. The command warns if that machine still answers. The new
-machine then runs your Agora and keeps its last standby copy in `standby/`. The other machines follow it. The command lists any
-machines that have to join again. If the previous machine comes back, its Agora service stops serving requests once it learns
-of the takeover.
+Confirm only if you have lost the machine that ran your Agora. The command warns if that machine still answers.
+It prepares the replacement and keeps its last standby copy in `standby/`. Start the hub with the command it prints.
+On a joined machine, use `agora hub run --listen ADDRESS:PORT` with the printed address. Keep the terminal open
+and run the same command again after a restart. Follow the signed record on the replacement too, as in
+[recovery steps 2 and 3](hub-operations.md#recover-from-an-export-after-losing-the-hub).
+
+Other machines that discover the replacement follow it. The command lists any machines that have to join again.
+If the previous machine comes back, its Agora service stops serving requests once it learns of the takeover.
 
 ### Let machines take over by themselves
 

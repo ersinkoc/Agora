@@ -49,9 +49,16 @@ while the original hub was running.
    `agora hub takeover --from FILE --listen ADDRESS:PORT` using the export and an address the other machines
    can reach. Check the old hub's name, the export date, the new addresses and the list of machines
    that would have to join again before confirming.
-2. Follow the printed startup instructions. Keep the signed record file the takeover produces.
-3. On a machine that cannot discover the replacement, run `agora node follow FILE` with that **record file**.
-   Check the fingerprint against the replacement hub before confirming. Check the connection with `agora status`.
+2. Keep the signed record file the takeover produces. On a replacement that joined as a machine, start
+   the hub with `agora hub run --listen ADDRESS:PORT` using the address from step 1. Keep that terminal
+   open. Closing it stops the hub. After a restart, run the same command again. If you used a custom
+   folder, include the same `--hub-dir DIR` each time. Use `agora` alone only if the machine is already
+   configured to run the hub from that folder on that address. Neither `--listen` alone nor
+   `agora service install` adds a hub role to a joined machine.
+3. In another terminal on the replacement machine, run `agora hub fingerprint`. Run `agora node follow FILE`
+   with the **record file** on the replacement itself and on any machine that cannot discover it.
+   Compare the fingerprint with the one from the replacement hub before confirming. If the local service
+   is stopped, start it with `agora --ui none`. Check the connection with `agora status`.
 
 ### If only an export from before the last takeover is left
 
@@ -63,7 +70,8 @@ refuses. Use an export of the newer hub if there is one. If that hub is lost for
 2. Run `agora hub export NEWFILE --hub-dir FIRST`.
 3. Run `agora hub takeover --from NEWFILE --listen ADDRESS:PORT --hub-dir SECOND` with another empty folder. Type the name it asks for,
    which is now this machine's own.
-4. Start the hub from the SECOND folder, and follow its record file on each machine as in step 3 above.
+4. Start the hub with `agora hub run --listen ADDRESS:PORT --hub-dir SECOND`. Check its fingerprint with
+   `agora hub fingerprint --hub-dir SECOND` and follow its record file on each machine as in step 3 above.
 5. Every machine then has to [join again](add-a-machine.md) with a new code. Changes after the old export are lost.
 
 ## Check hub settings from a terminal

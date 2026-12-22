@@ -128,6 +128,53 @@ fn record_in(db: &Path) -> Option<HubRecord> {
     view.hub_record
 }
 
+fn check_startup_hint(name: &str, role: &str, folder: &str, addr: &str, plain: bool) {
+    let s = setup(name, true, true);
+    let dir = serde_json::to_string(&s.root.join(folder)).unwrap();
+    let settings =
+        format!("roles = [\"{role}\"]\nui = \"none\"\nhub_listen = \"{addr}\"\nhub_dir = {dir}\n");
+    let path = s.home.join("machine.toml");
+    std::fs::write(&path, &settings).unwrap();
+    let (code, out) = takeover(&s, &["--yes", "--old-hub", "blackview"]);
+    assert_eq!(code, 0, "{name}: {out}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), settings);
+    assert!(out.contains("agora hub fingerprint"), "{out}");
+    assert_eq!(out.contains("\"agora\""), plain, "{name}: {out}");
+    assert_eq!(out.contains("agora hub run"), !plain, "{name}: {out}");
+    if !plain {
+        assert!(
+            out.contains("--listen 192.0.2.10:7443 --hub-dir DIR"),
+            "{out}"
+        );
+        assert!(
+            out.contains(&s.root.join("hub").display().to_string()),
+            "{out}"
+        );
+        assert!(out.contains("terminal open"), "{out}");
+    }
+    std::fs::remove_dir_all(s.root).unwrap();
+}
+
+#[test]
+fn startup_hint_for_a_joined_machine() {
+    check_startup_hint("joined", "node", "hub", "192.0.2.10:7443", false);
+}
+
+#[test]
+fn startup_hint_for_a_different_folder() {
+    check_startup_hint("other-folder", "hub", "other", "192.0.2.10:7443", false);
+}
+
+#[test]
+fn startup_hint_for_a_different_listener() {
+    check_startup_hint("other-port", "hub", "hub", "192.0.2.10:8443", false);
+}
+
+#[test]
+fn startup_hint_for_a_matching_hub() {
+    check_startup_hint("matching", "hub", "hub", "192.0.2.10:7443", true);
+}
+
 #[test]
 fn the_owners_terminal_takes_over_from_the_export_with_a_new_ca() {
     let s = setup("ok", true, true);

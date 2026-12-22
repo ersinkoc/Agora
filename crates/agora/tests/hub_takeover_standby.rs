@@ -760,7 +760,10 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     // ADR-0086 Amendment D: the head came on the stream and the run heard it all along, so the lag is known (none here, the copy had
     // caught up): no `--accept-unknown-lag`, and no audit row for an unknown lag.
     assert!(
-        out.contains("lacked 0 positions behind your Agora") && out.contains("now runs your Agora"),
+        out.contains("lacked 0 positions behind your Agora")
+            && out.contains("ready to start here")
+            && out.contains(&format!("agora hub run --listen 127.0.0.1:{new_port}\""))
+            && !out.contains("now runs your Agora"),
         "{out}"
     );
     let new_dir = laptop.join("hub");

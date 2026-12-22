@@ -764,14 +764,43 @@ pub(crate) fn take_over_from(
     if let Some(name) = kept {
         say.out(key!("cli-hub-import-kept"), &[("name", name.into())]);
     }
-    say.out(
-        key!("cli-takeover-done"),
-        &[
-            ("epoch", (record.epoch as i64).into()),
-            ("file", file.display().to_string().into()),
-            ("listen", listen.into()),
-        ],
-    );
+    // Only an automatic win goes on to configure and start the hub (standbyrun::serve_after_auto).
+    if won.is_some() {
+        say.out(
+            key!("cli-takeover-auto-record"),
+            &[
+                ("epoch", (record.epoch as i64).into()),
+                ("file", file.display().to_string().into()),
+            ],
+        );
+    } else {
+        let h = home();
+        // Compare paths as written. An alias can safely fall back to the explicit command.
+        let start = if crate::frontdoor::load(&h)
+            .is_some_and(|m| m.has("hub") && m.hub_dir == dir && m.hub_listen == listen)
+        {
+            key!("cli-takeover-start-configured")
+        } else if dir == h.join("hub") {
+            key!("cli-takeover-start-here")
+        } else {
+            key!("cli-takeover-start-folder")
+        };
+        let startup = say.text(
+            start,
+            &[
+                ("listen", listen.into()),
+                ("dir", dir.display().to_string().into()),
+            ],
+        );
+        say.out(
+            key!("cli-takeover-done"),
+            &[
+                ("epoch", (record.epoch as i64).into()),
+                ("file", file.display().to_string().into()),
+                ("startup", startup.into()),
+            ],
+        );
+    }
     Ok(())
 }
 
