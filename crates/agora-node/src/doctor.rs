@@ -952,6 +952,15 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
     {
         if code == crate::link_state::EVENT_REFUSED {
             out.push(check("hub-event-refused", Status::Warn, param));
+        } else if code == crate::link_state::RECORD_UNREADABLE {
+            // This machine's own file, not the network or the hub's address.
+            let mut c = check(
+                "hub-record-unreadable",
+                Status::Warn,
+                data_dir.join(crate::hub_record::FILE).display().to_string(),
+            );
+            c.args = vec![("reason", param)];
+            out.push(c);
         }
     }
     // t-10727: buffers the owner set aside with `agora node reset-buffer`, kept for a support look; Agora never removes them.
@@ -3132,7 +3141,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&d);
             out
         };
-        use crate::link_state::{LinkState, CLOSED, EVENT_REFUSED};
+        use crate::link_state::{LinkState, CLOSED, EVENT_REFUSED, RECORD_UNREADABLE};
         let c = checks(Some(LinkState::down(EVENT_REFUSED, "57")));
         let w = find(&c, "hub-event-refused");
         assert_eq!(w.len(), 1);
@@ -3140,6 +3149,13 @@ mod tests {
         for state in [None, Some(LinkState::Up), Some(LinkState::down(CLOSED, ""))] {
             assert!(find(&checks(state), "hub-event-refused").is_empty());
         }
+        // F517906: a hub record this machine cannot read is a warning naming the file, and why.
+        let c = checks(Some(LinkState::down(RECORD_UNREADABLE, "denied")));
+        let w = find(&c, "hub-record-unreadable");
+        assert_eq!(w.len(), 1);
+        assert!(w[0].detail.ends_with(crate::hub_record::FILE));
+        assert_eq!(w[0].args, [("reason", "denied".to_string())]);
+        assert!(find(&c, "hub-event-refused").is_empty());
     }
 
     /// white/agent-73 (0.3.52): a hub record refused for an untrusted signer is a warning naming the device; none without one.

@@ -1154,6 +1154,8 @@ pub enum LinkError {
     EventRefused {
         seq: u64,
     },
+    /// The kept hub record cannot be read and none was read before ([`crate::hub_record::follows`]): the hub is not dialled.
+    RecordUnreadable(String),
 }
 
 impl LinkError {
@@ -1165,6 +1167,9 @@ impl LinkError {
             Self::Refused(c) => LinkState::down_hub_refused(c),
             Self::EventRefused { seq } => {
                 LinkState::down(crate::link_state::EVENT_REFUSED, &seq.to_string())
+            }
+            Self::RecordUnreadable(why) => {
+                LinkState::down(crate::link_state::RECORD_UNREADABLE, why)
             }
             Self::Closed | Self::Silent | Self::Suspended | Self::OffersChanged => {
                 LinkState::down(CLOSED, "")
@@ -1315,6 +1320,9 @@ async fn run_once_noting(
 ) -> Result<(), LinkError> {
     // ADR-0086 step 2: the link's own address first, then the addresses of the hub record this node keeps; the first that answers
     // with the pinned CA's certificate for its name is used. A node without a record dials as before.
+    if let Some(dir) = link.state_dir.as_deref().filter(|_| link.devices.is_some()) {
+        crate::hub_record::follows(dir).map_err(|e| LinkError::RecordUnreadable(e.to_string()))?;
+    }
     let urls = crate::hub_record::dial_urls(&link.url, link.state_dir.as_deref());
     // ADR-0197 (agent-249's M1, agent-258): the job runner turns on only after its machine check, at most its probe's limit after the
     // node's start (a node with jobs off has said so before its first dial: no wait). A `turn_on` later than the wait is offered from
@@ -2099,9 +2107,11 @@ where
     if record.is_some() {
         capabilities.push(crate::hub_record::CAPABILITY);
     }
-    let kept = record
-        .as_ref()
-        .and_then(|p| crate::hub_record::read(&p.dir));
+    let kept = match &record {
+        Some(p) => crate::hub_record::follows(&p.dir)
+            .map_err(|e| LinkError::RecordUnreadable(e.to_string()))?,
+        None => None,
+    };
     let known_hub_epoch = kept.as_ref().map_or(0, |r| r.epoch);
     // ADR-0086 step 3: the record itself goes with the epoch, so a hub behind can check it and step down (proof, not a claim).
     let mut up = Uplink::new(Arc::clone(sink), env!("CARGO_PKG_VERSION"), &capabilities)
@@ -5568,6 +5578,51 @@ mod tests {
         }
         assert_eq!(round([&closed, &away]).await, away().link_state());
         assert_eq!(round([&away, &closed]).await, closed().link_state());
+    }
+
+    /// F517906: with a kept hub record that cannot be read, a hub behind the one this node follows could not be told: none is dialled, and
+    /// `agora status` gets its own code.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_hub_is_dialled_while_the_kept_record_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("agora-link-sealed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(crate::hub_record::FILE);
+        agora_platform::write_private_durable(&file, b"").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let hub = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let link = HubLink {
+            shared: None,
+            mesh_out: None,
+            url: format!("ws://{}", hub.local_addr().unwrap()),
+            ca_pem: String::new(),
+            cert_pem: String::new(),
+            key_pem: String::new(),
+            commands: None,
+            grants: None,
+            mesh: None,
+            devices: Some(Arc::new(crate::device_trust::DeviceTrust::new(
+                "n1",
+                &dir.join(crate::approvals::TRUSTED_DEVICES_FILE),
+            ))),
+            state_dir: Some(dir.clone()),
+            certs: None,
+            spawner: None,
+            holder_confined: None,
+        };
+        let sink = Arc::new(EventSink::open(&dir.join("events"), "n1").unwrap());
+        let stop = AtomicBool::new(false);
+        let r = tokio::select! {
+            r = run_once(&link, &sink, &stop) => r,
+            _ = hub.accept() => panic!("dialled"),
+        };
+        let crate::link_state::LinkState::Down { code, .. } = r.unwrap_err().link_state() else {
+            panic!("down expected")
+        };
+        assert_eq!(code, "link.record_unreadable");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// t-12911: two addresses, one where the hub refuses this machine's certificate and one where nothing listens: the state says the

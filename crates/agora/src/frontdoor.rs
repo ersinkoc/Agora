@@ -1579,6 +1579,7 @@ pub(crate) fn link_line(
                 }
                 (link_state::CLOSED, _) => key!("status-node-link-closed"),
                 (link_state::EVENT_REFUSED, _) => key!("status-node-link-event-refused"),
+                (link_state::RECORD_UNREADABLE, _) => key!("status-node-link-record-unreadable"),
                 _ => key!("status-node-link-other"),
             };
             say.text(key, &args(&param))

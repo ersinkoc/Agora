@@ -115,6 +115,28 @@ fn read_kept(dir: &Path) -> std::io::Result<Option<HubRecord>> {
     Ok(bytes.and_then(|b| HubRecord::decode(b.as_slice()).ok()))
 }
 
+/// The last record [`follows`] read from each data folder.
+static FOLLOWED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, HubRecord>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The record this node follows, for its link: the kept one, or while its file cannot be read the last one this process read from it. An
+/// error with neither: a hub behind the one this node follows could not be told, so no link is opened until the file can be read. A
+/// missing file is no record.
+pub(crate) fn follows(dir: &Path) -> std::io::Result<Option<HubRecord>> {
+    let mut last = FOLLOWED.lock().unwrap_or_else(|e| e.into_inner());
+    match read_kept(dir) {
+        Ok(Some(r)) => {
+            last.insert(dir.to_path_buf(), r.clone());
+            Ok(Some(r))
+        }
+        Ok(None) => {
+            last.remove(dir);
+            Ok(None)
+        }
+        Err(e) => last.get(dir).cloned().map(Some).ok_or(e),
+    }
+}
+
 /// ADR-0086 step 3: a record file handed to this machine (`agora node follow FILE`): `None` when it is not one (too large, a link,
 /// not a record).
 pub fn read_file(path: &Path) -> Option<HubRecord> {
@@ -588,7 +610,7 @@ pub fn dial_urls(link_url: &str, dir: Option<&Path>) -> Vec<String> {
     if !link_url.starts_with("wss://") {
         return vec![link_url.to_string()];
     }
-    let record = dir.and_then(read);
+    let record = dir.and_then(|d| follows(d).ok().flatten());
     let mut out = Vec::new();
     let takeover = record.as_ref().is_some_and(|r| r.epoch >= 2);
     if !takeover {
@@ -772,6 +794,36 @@ pub(crate) mod tests {
     fn seal(path: &Path, mode: u32) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// F517906 (the link's side of F517890): the record last read stands while its file cannot be read; with none read before it is an
+    /// error, never "no record"; a missing file is none.
+    #[cfg(unix)]
+    #[test]
+    fn the_record_followed_stands_while_its_file_cannot_be_read() {
+        let base = std::env::temp_dir().join(format!("agora-follows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let r = HubRecord {
+            epoch: 2,
+            serial: 1,
+            ..Default::default()
+        };
+        let kept = |name: &str| {
+            let d = base.join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            keep(&d, &r).unwrap();
+            d
+        };
+        let d = kept("seen");
+        assert_eq!(follows(&d).unwrap(), Some(r.clone()));
+        seal(&d.join(FILE), 0o000);
+        assert_eq!(follows(&d).unwrap(), Some(r.clone()), "the last one read");
+        std::fs::remove_file(d.join(FILE)).unwrap();
+        assert_eq!(follows(&d).unwrap(), None, "gone is none");
+        let d = kept("never-seen");
+        seal(&d.join(FILE), 0o000);
+        assert!(follows(&d).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// F517890: while the kept record cannot be read, an older one the owner signed is not taken in its place.

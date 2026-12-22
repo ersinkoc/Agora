@@ -26,9 +26,12 @@ pub const CLOSED: &str = "link.closed";
 /// t-6238: the hub refused one of this node's events (it holds another at that number); the parameter is the number. The node holds
 /// off before sending it again.
 pub const EVENT_REFUSED: &str = "link.event_refused";
+/// The hub record this machine keeps cannot be read (the parameter is the system's text), so it cannot tell whether a hub is the one it
+/// follows: no link is opened until it can.
+pub const RECORD_UNREADABLE: &str = "link.record_unreadable";
 pub const OTHER: &str = "link.other";
 
-const KNOWN: [&str; 9] = [
+const KNOWN: [&str; 10] = [
     UNREACHABLE,
     NOT_PERMITTED,
     REFUSED,
@@ -37,6 +40,7 @@ const KNOWN: [&str; 9] = [
     MACHINE_CERTIFICATE,
     CLOSED,
     EVENT_REFUSED,
+    RECORD_UNREADABLE,
     OTHER,
 ];
 
