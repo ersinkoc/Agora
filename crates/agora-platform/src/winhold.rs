@@ -850,13 +850,19 @@ mod held_process_tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!kids.is_empty(), "ping was never seen");
+        // By its start time too: the pid alone may be another process's by the time it is looked at again.
+        let kids: Vec<_> = kids
+            .into_iter()
+            .filter_map(|k| Some((k, crate::process_start_time(k)?)))
+            .collect();
         assert!(ended(&mut p).is_some());
-        std::thread::sleep(Duration::from_millis(300));
-        for k in kids {
-            assert!(
-                crate::process_start_time(k).is_none(),
-                "{k} outlived its agent"
-            );
+        // ping runs for a minute, so one gone within 10 s was ended with its agent; a busy machine takes more than an instant.
+        let end = Instant::now() + Duration::from_secs(10);
+        for (k, started) in kids {
+            while crate::process_start_time(k) == Some(started) {
+                assert!(Instant::now() < end, "{k} outlived its agent");
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
     }
 }
