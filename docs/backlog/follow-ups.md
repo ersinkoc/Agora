@@ -858,7 +858,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   at the first measurement before changing the test.
 - `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
   (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
-  reproduced yet: next time keep the client's log and loop D1 alone under load (`docs/design/testing.md`, the CI flake recipe).
+  reproduced in three isolated mouse runs on two CPUs either (t-13417, Linux, CLI `1d09e0314`): each probe recorded
+  the press, release and wheel at column 31, row 19. Keep the client's log on a miss (`docs/design/testing.md`).
 - **Why Chromium's network process dies on CI's runner is not known** (t-12441, t-12803, t-12840). The browser checks name it now, and the
   ones that load most do the cut step again (`docs/design/testing.md`). Four CI scripts start Chromium themselves and print no note:
   `e2e-connect-src`, `e2e-plugin-presentation`, `e2e-preview-inspection-gestures`, `e2e-window-clipboard`.
@@ -869,7 +870,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `TimeoutError`, so the step is unknown. A node log kept since showed no back-off: the wait stays 5 s, a quiet round takes 0.4 ms,
   and the card comes from the first round after the agent is registered. The form that goes through More ⋯ passed 23 of 23 at a 45 s
   wait. One real miss was found and fixed on the way: a socket seen before the supervisor put its agent in place (t-6088) was cached
-  as no-one's for its whole life (`ListenerScan::forget_unowned`). If the script fails again, keep the node log (`AGORA_E2E_LOGS`)
+  as no-one's for its whole life (`ListenerScan::forget_unowned`). The current script passed all 18 checks in one Linux
+  Chromium run on two CPUs with node logging (t-13417, 74 s). If it fails again, keep the node log (`AGORA_E2E_LOGS`)
   before widening the wait.
 - The shared 20 s wait in `crates/agora/tests/hub_dial.rs` failed once on gmktec under heavy load (`e4ce46439`).
   The caller was not recorded. On blackview (t-13417), four concurrent copies of the whole file on three CPUs
@@ -905,7 +907,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `scripts/e2e-team-chat-reload.mjs` failed once in agent-113's local-ci at dcf76d723 (blackview, 2026-12-07). The run used a
   clean clone with its own target, with other cargo runs going beside it. The error was "no relay socket for agent-1" after
   `relaySocket`'s 15 s wait: the fake agent's relay never listened. A fresh rerun on dcc3e76a2 passed 8/8, and CI's web job
-  passed it on 34827b88c. Not reproduced. If it shows again, print the fake agent's stderr and the node log for agent-1 before
+  passed it on 34827b88c. Four more Linux Chromium runs on two CPUs passed 8/8 each with node logging (t-13417).
+  If it shows again, print the fake agent's stderr and the node log for agent-1 before
   widening the wait.
 - WebKit sign-in in `scripts/e2e-pane-move.mjs` (t-3078). The harness now retries a lost code (`7be6b55c3`).
   Two local Linux WebKit runs on two CPUs passed without a lost-code retry (t-13417, web build `4d8706f62`).
