@@ -33,10 +33,11 @@ impl Drop for Dir {
     }
 }
 
-/// A TCP relay that, while down, ends what it carries and lets nobody through.
+/// A TCP relay that, while down, ends the old connection and holds the next one before forwarding it.
 struct Link {
     addr: SocketAddr,
     down: Arc<AtomicBool>,
+    waiting: Arc<AtomicBool>,
     /// Bytes to the client since the start: whether a link carries something.
     carried: Arc<AtomicU64>,
 }
@@ -45,12 +46,16 @@ fn link(to: SocketAddr) -> Link {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
     let down = Arc::new(AtomicBool::new(false));
+    let waiting = Arc::new(AtomicBool::new(false));
+    let pending = Arc::clone(&waiting);
     let carried = Arc::new(AtomicU64::new(0));
     let (d, n) = (Arc::clone(&down), Arc::clone(&carried));
     std::thread::spawn(move || {
         for inbound in l.incoming().flatten() {
             if d.load(SeqCst) {
-                continue;
+                pending.store(true, SeqCst);
+                wait("permission to forward the reconnect", || !d.load(SeqCst));
+                pending.store(false, SeqCst);
             }
             let Ok(outbound) = TcpStream::connect(to) else {
                 continue;
@@ -65,6 +70,7 @@ fn link(to: SocketAddr) -> Link {
     Link {
         addr,
         down,
+        waiting,
         carried,
     }
 }
@@ -168,7 +174,16 @@ fn what_is_typed_while_the_link_is_away_never_reaches_the_agent_and_the_client_s
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
-    let root = Dir(std::env::temp_dir().join(format!("agora-lost-{}", std::process::id())));
+    assert!(
+        paste_across_reconnect(1) || paste_across_reconnect(2),
+        "test missed the paste window twice"
+    );
+}
+
+// Only a missed deadline gets a fresh client and paste. A failed assertion is never retried.
+fn paste_across_reconnect(attempt: u8) -> bool {
+    let root =
+        Dir(std::env::temp_dir().join(format!("agora-lost-{}-{attempt}", std::process::id())));
     let _ = std::fs::remove_dir_all(&root.0);
     let (home, hub_dir, repo) = (root.0.join("h"), root.0.join("hub"), root.0.join("demo"));
     let got = root.0.join("got");
@@ -284,12 +299,19 @@ fn what_is_typed_while_the_link_is_away_never_reaches_the_agent_and_the_client_s
     // The link goes. An answer typed blind, and a paste whose end comes only once the link is back.
     link.down.store(true, SeqCst);
     c.until_shows("Trying again");
-    c.types(b"y\r\x1b[200~pasted\r");
-    std::thread::sleep(Duration::from_millis(2500));
+    c.types(b"y\r");
+    // The retry delay alone can exhaust the two seconds allowed for a quiet paste.
+    // Hold the reconnect at the relay until the first half has been sent.
+    wait("the retry", || link.waiting.load(SeqCst));
+    let started_paste = Instant::now();
+    c.types(b"\x1b[200~pasted\r");
     let before = link.carried.load(SeqCst);
     link.down.store(false, SeqCst);
     wait("the link back", || link.carried.load(SeqCst) > before);
     c.types(b"tail\r\x1b[201~");
+    if started_paste.elapsed() >= Duration::from_secs(2) {
+        return false;
+    }
     // 120 columns leave no room for the long sentence: the short one, whole.
     c.until_shows("Typing may be lost. Look before you type it again.");
     // The line stays in the footer: a box would cover the screen it asks to look at, and take the next key.
@@ -315,4 +337,5 @@ fn what_is_typed_while_the_link_is_away_never_reaches_the_agent_and_the_client_s
         c.shows("");
         c.pty.try_wait().unwrap().is_some()
     });
+    true
 }

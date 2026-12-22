@@ -198,17 +198,29 @@ mod tests {
         assert!(!b.take(b"\x1b[200~one\rq\x03", now, &mut plain_quit));
         assert_eq!(b.end(), None, "half a paste");
         // A pause inside it is no end.
-        let later = now + Duration::from_millis(500);
+        let later = now + PASTE_QUIET - Duration::from_millis(1);
         assert!(!b.take(b"", later, &mut plain_quit));
         assert_eq!(b.end(), None);
         assert!(!b.take(b"two\r\x1b[20", later, &mut plain_quit));
         assert_eq!(b.end(), None, "half its end marker");
         assert!(!b.take(b"1~", later, &mut plain_quit));
         assert_eq!(b.end(), Some(true));
-        // One that never ends gives the keyboard back.
+    }
+
+    #[test]
+    fn an_abandoned_paste_gives_the_keyboard_back_only_after_a_full_quiet_interval() {
+        let now = Instant::now();
         let mut b = lost();
         b.take(b"\x1b[200~one", now, &mut plain_quit);
-        b.take(b"", now + PASTE_QUIET, &mut plain_quit);
+        let last = now + PASTE_QUIET - Duration::from_millis(1);
+        b.take(b"more", last, &mut plain_quit);
+        b.take(
+            b"",
+            last + PASTE_QUIET - Duration::from_millis(1),
+            &mut plain_quit,
+        );
+        assert_eq!(b.end(), None);
+        b.take(b"", last + PASTE_QUIET, &mut plain_quit);
         assert_eq!(b.end(), Some(true));
     }
 
