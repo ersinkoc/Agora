@@ -466,11 +466,12 @@ mod tests {
         let question: Value = serde_json::from_str(&question).unwrap();
         assert_eq!(question["params"]["hook"], "b1");
         assert_eq!(question["params"]["session_id"], "s1");
-        let _ = std::fs::remove_file(&socket);
+        // A child starting in another test can hold a.sock's lock between fork and exec.
+        // Give the deny stub its own name, like each non-decision below.
+        let socket = dir.join("d.sock");
         let node = stub(&socket, b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"decision\":\"deny\",\"message\":\"x\"}}\n");
         assert_eq!(ask_on(&socket, "tok", &flags, input, wait), output(false));
         node.join().unwrap();
-        let _ = std::fs::remove_file(&socket);
         for (n, answer) in NOT_A_DECISION.iter().enumerate() {
             let socket = dir.join(format!("g{n}.sock"));
             let node = stub(&socket, answer);
