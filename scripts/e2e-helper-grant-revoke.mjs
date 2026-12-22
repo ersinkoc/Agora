@@ -96,6 +96,13 @@ try {
   const line = (await grants.textContent().catch(() => '')) ?? '';
   check(/Can still start 2 Fake ACP agent without asking in/.test(line), `the agent's view, opened from its address, shows what it may still start, named as its machine names it (${line})`);
   await shoot('view');
+  // t-12691: the figure's breakdown says how many helpers run, which its figures leave out.
+  await page.locator('[data-agent-use-figure]').locator('visible=true').first().click({ timeout: 60000 });
+  const helpersLine = page.locator('[data-agent-use-breakdown] [data-agent-use-helpers]');
+  const counted = await helpersLine.textContent({ timeout: 10000 }).catch(() => '');
+  check(counted === '1 running, not counted above', `the agent's figures say one helper runs beside them (${counted})`);
+  await shoot('use');
+  await page.keyboard.press('Escape');
   await page.goto(`${origin}/#/`);
   await sleep(800);
   // The agent's own row in the Agents place's side list (keyed by its address), not its helper's: a press shows it in the layout's pane

@@ -65,6 +65,7 @@ small popover, the same one from the Agents list figure:
  │ Memory      1.2 GB   (most so far 1.9 GB)    │
  │ Processes   14                               │
  │ Left running   2                             │   "outliving": only when above 0; its title: "Still running after the agent"; no amber
+ │ Helpers        2 running, not counted above  │   the agents it started that run now, on any machine; only when above 0 (t-12691)
  │                                              │
  │ Running longest                              │   up to 3 children: program name as text, age, CPU share
  │   cargo        3 min   9%                    │

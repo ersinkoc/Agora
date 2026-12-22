@@ -19,7 +19,7 @@ const reading = (over: Partial<AgentResourcesV> = {}): AgentResourcesV => ({
   cpuPermille: 120, memoryBytes: 1.2 * 2 ** 30, memoryPeakBytes: 1.9 * 2 ** 30, processes: 14, outliving: 2, atMs: NOW - 4_000,
   children: [{ name: 'cargo', ageS: 180, cpuPermille: 90 }, { name: 'a-very-long-program-name-that-goes-on-and-on-forever', ageS: 0, cpuPermille: 0 }], ...over,
 });
-const show = (r?: AgentResourcesV, now = NOW) => act(() => root.render(<><AgentUseFigure name="fake · mint" resources={r} cpuCount={16} now={now} /><button type="button" data-next="">next</button></>));
+const show = (r?: AgentResourcesV, now = NOW, helpers?: number) => act(() => root.render(<><AgentUseFigure name="fake · mint" resources={r} cpuCount={16} now={now} helpers={helpers} /><button type="button" data-next="">next</button></>));
 const figure = () => host.querySelector<HTMLButtonElement>('[data-agent-use-figure]');
 const panel = () => document.querySelector<HTMLElement>('[data-agent-use-breakdown]');
 
@@ -76,6 +76,17 @@ describe("the pane head's figure (t-11669 step 3)", () => {
     expect([...(panel()?.querySelectorAll('dt') ?? [])].map((d) => d.textContent)).toEqual(['Processor', 'Memory', 'Processes']);
     expect(panel()?.querySelector('dd:nth-of-type(2)')?.textContent).toBe('1.2 GB');
     expect(panel()?.querySelector('[data-agent-use-children]')).toBeNull();
+  });
+
+  it('says how many of its helpers run, that the figures leave them out, and nothing for none (t-12691)', () => {
+    show(reading(), NOW, 2);
+    act(() => figure()?.click());
+    const line = () => panel()?.querySelector<HTMLElement>('[data-agent-use-helpers]');
+    expect(line()?.previousElementSibling?.textContent).toBe('Helpers');
+    expect(line()?.textContent).toBe('2 running, not counted above');
+    expect(line()?.title).toMatch(/Each has its own figures/);
+    show(reading(), NOW, 0);
+    expect(line()).toBeNull();
   });
 
   it('closes when Tab leaves its last item, and Shift+Tab from it goes back to the figure', () => {

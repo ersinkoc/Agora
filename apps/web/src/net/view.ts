@@ -1793,6 +1793,10 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
   });
   const names = new Map(list.map((t) => [t.id, t.name]));
   for (const t of list) if (t.parentId) t.parentName = names.get(t.parentId) ?? t.parentId.slice(t.parentId.indexOf('/') + 1);
+  // ADR-0197 section 3 (t-12691): how many of an agent's own helpers run now, those on other machines included.
+  const helpers = new Map<string, number>();
+  for (const t of list) if (t.parentId && !t.closed) helpers.set(t.parentId, (helpers.get(t.parentId) ?? 0) + 1);
+  for (const t of list) if (!t.closed && helpers.has(t.id)) t.helpers = helpers.get(t.id);
   return list;
 }
 

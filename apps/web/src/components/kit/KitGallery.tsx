@@ -69,7 +69,7 @@ function Popovers() {
   // window's width minus its margins is wider than the column, and the page would scroll sideways (e2e-chat-touch).
   return <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
     <AgentUseFigure name={name} resources={POPOVER_USE} cpuCount={8} now={POPOVER_NOW} className="info-cell flex cursor-pointer items-center tabular-nums hover:text-ink pointer-coarse:min-h-11" />
-    <div className="kit-popover max-w-full" data-kit-popover=""><AgentUseBreakdown name={name} resources={POPOVER_USE} cpuCount={8} now={POPOVER_NOW} /></div>
+    <div className="kit-popover max-w-full" data-kit-popover=""><AgentUseBreakdown name={name} resources={POPOVER_USE} cpuCount={8} now={POPOVER_NOW} helpers={2} /></div>
   </div>;
 }
 

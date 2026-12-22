@@ -2739,6 +2739,10 @@ agent-use-longest = Running longest
 agent-use-jobs-apart = { $list }, not counted above
 agent-use-jobs-apart-title = Agora runs its jobs apart from the agent, so the figures above leave them out.
 agent-use-jobs-machine = On { $machine } →
+# ADR-0197 section 3 (t-12691): the agents this one started that run now, in the breakdown.
+agent-use-helpers = Helpers
+agent-use-helpers-count = { $count } running, not counted above
+agent-use-helpers-title = Agents this one started. Each has its own figures, so the figures above leave them out.
 machine-jobs-title = Jobs
 machine-jobs-count-running = { $count } running
 machine-jobs-count-waiting = { $count } waiting

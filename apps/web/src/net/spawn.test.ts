@@ -25,6 +25,19 @@ describe('agents that start agents', () => {
     expect(tiles(s).find((x) => x.id === 'n/b')?.parentId).toBe('n/a');
   });
 
+  it('counts the helpers of an agent that run now, on any machine, and none that ended (t-12691)', () => {
+    const v = emptyView();
+    const start = (seq: number, node: string, id: string, parent?: object) => applyEvent(v, seq, { producerId: node, body: 'agentStarted', agentStarted: { agentId: id, nodeId: node, kind: 'codex', ...parent } });
+    start(1, 'n', 'a');
+    start(2, 'n', 'b', { parentAgentId: 'a' });
+    start(3, 'm', 'c', { parentNodeId: 'n', parentNodeAgentId: 'a' });
+    start(4, 'n', 'd', { parentAgentId: 'b' });
+    const count = (id: string) => tiles(v).find((x) => x.id === id)?.helpers;
+    expect([count('n/a'), count('n/b'), count('n/d')]).toEqual([2, 1, undefined]);
+    applyEvent(v, 5, { producerId: 'n', body: 'agentExited', agentExited: { agentId: 'b', exitCode: 0 } });
+    expect([count('n/a'), count('n/b')]).toEqual([1, undefined]);
+  });
+
   it('shows hidden and control characters as visible escapes, the same set the node refuses', () => {
     expect(visible('a\u200bb\u202ec\u{e0041}d\ufe0fe\u3164f\u2800g\u00adh\u001bi\nj\tk')).toBe('a\\u{200b}b\\u{202e}c\\u{e0041}d\\u{fe0f}e\\u{3164}f\\u{2800}g\\u{ad}h\\u{1b}i\nj\tk');
     expect(visible('Grüße 🚀 çalış')).toBe('Grüße 🚀 çalış');

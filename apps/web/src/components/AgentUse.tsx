@@ -34,7 +34,7 @@ function useClock(given: number | undefined, on: boolean): number {
 /** ADR-0197 (t-12005): an agent's jobs running and waiting on its machine, and that machine, for the breakdown's jobs line. */
 export interface AgentJobs { running: number; waiting: number; machineId?: string; machine?: string }
 
-export function AgentUseFigure({ name, resources: r, cpuCount, now: given, className = '', jobs }: { name: string; resources?: AgentResourcesV; cpuCount: number; now?: number; className?: string; jobs?: AgentJobs }) {
+export function AgentUseFigure({ name, resources: r, cpuCount, now: given, className = '', jobs, helpers }: { name: string; resources?: AgentResourcesV; cpuCount: number; now?: number; className?: string; jobs?: AgentJobs; helpers?: number }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const now = useClock(given, !!r);
@@ -48,12 +48,14 @@ export function AgentUseFigure({ name, resources: r, cpuCount, now: given, class
     </button>
     {open && <Popover anchor={button} label={t('agent-use-breakdown-title', { name })} data-agent-use-breakdown=""
       onClose={(refocus) => { setOpen(false); if (refocus) button.current?.focus(); }}>
-      <AgentUseBreakdown name={name} resources={r} cpuCount={cpuCount} now={now} jobs={jobs} onLeave={() => setOpen(false)} />
+      <AgentUseBreakdown name={name} resources={r} cpuCount={cpuCount} now={now} jobs={jobs} helpers={helpers} onLeave={() => setOpen(false)} />
     </Popover>}
   </>;
 }
 
-export function AgentUseBreakdown({ name, resources: r, cpuCount, now, jobs, onLeave }: { name: string; resources: AgentResourcesV; cpuCount: number; now: number; jobs?: AgentJobs;
+export function AgentUseBreakdown({ name, resources: r, cpuCount, now, jobs, helpers = 0, onLeave }: { name: string; resources: AgentResourcesV; cpuCount: number; now: number; jobs?: AgentJobs;
+  /** The agents it started that run now (t-12691). */
+  helpers?: number;
   /** The jobs line's link was followed: the popover closes before the window moves. */
   onLeave?: () => void }) {
   const cpus = cpusWords(r.cpuPermille, cpuCount);
@@ -80,6 +82,11 @@ export function AgentUseBreakdown({ name, resources: r, cpuCount, now, jobs, onL
           {jobs.machineId && <a className="block w-fit text-xs" data-agent-use-jobs-machine="" href={machinePartHash(jobs.machineId, 'overview')} onClick={onLeave}>
             {aroundName(t('agent-use-jobs-machine', { machine: NAME_MARK }), visible(jobs.machine || jobs.machineId))}</a>}
         </dd>
+      </>}
+      {/* ADR-0197 section 3 (t-12691): a helper is an agent of its own with its own figure, so the figures above leave it out. */}
+      {helpers > 0 && <>
+        <dt className={label}>{t('agent-use-helpers')}</dt>
+        <dd className={`${value} m-0`} data-agent-use-helpers="" title={t('agent-use-helpers-title')}>{t('agent-use-helpers-count', { count: helpers })}</dd>
       </>}
     </dl>
     <CpuStrip history={r.history} />
