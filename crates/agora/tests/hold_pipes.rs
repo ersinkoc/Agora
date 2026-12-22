@@ -15,7 +15,7 @@ use agora_node::holder_link::{
     read_frame, socket_path, write_frame, AgentState, Client, LinkError, PipeData, Refusal, Reply,
     Request, StartPipeRequest, LINK_VERSION, LINK_VERSION_CONFINED, LINK_VERSION_KEPT,
     LINK_VERSION_PASS, LINK_VERSION_PIPES, LINK_VERSION_PROOF, LINK_VERSION_TERMINAL_AGENT,
-    LINK_VERSION_VT, MAX_AGENT_ID, MAX_FRAME,
+    LINK_VERSION_TOKEN, LINK_VERSION_VT, MAX_AGENT_ID, MAX_FRAME,
 };
 
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
@@ -839,23 +839,28 @@ fn doctor_names_a_refused_version_two_holder() {
     );
     // ADR-0162 (b): a version 3 holder is legacy only once some kind may get its login by descriptor (`descriptor_logins_in_use`);
     // version 4 never is.
+    // t-12464: one below version 9 that is not legacy takes no report token, which has its own line; version 9 has none.
+    let ids = |descriptor_logins| {
+        agora_node::doctor::holder_checks_with(&home, descriptor_logins)
+            .iter()
+            .map(|c| c.id)
+            .collect::<Vec<_>>()
+    };
     agora_node::holder_note::write(&home, LINK_VERSION_PROOF, pid, start);
-    assert!(
-        agora_node::doctor::holder_checks_with(&home, false).is_empty(),
-        "v3 holder, no kind passes"
-    );
-    let v3 = agora_node::doctor::holder_checks_with(&home, true);
-    assert_eq!(
-        v3.iter().map(|c| c.id).collect::<Vec<_>>(),
-        ["holder-link-legacy"],
-        "v3 holder, a kind passes"
-    );
-    agora_node::holder_note::write(&home, LINK_VERSION_PASS, pid, start);
+    assert_eq!(ids(false), ["holder-no-tokens"], "v3, no kind passes");
+    assert_eq!(ids(true), ["holder-link-legacy"], "v3, a kind passes");
+    for version in [LINK_VERSION_PASS, LINK_VERSION_TOKEN - 1] {
+        agora_node::holder_note::write(&home, version, pid, start);
+        for descriptor_logins in [false, true] {
+            assert_eq!(ids(descriptor_logins), ["holder-no-tokens"], "v{version}");
+        }
+    }
+    let old = &agora_node::doctor::holder_checks_with(&home, true)[0];
+    assert_eq!(old.detail, (LINK_VERSION_TOKEN - 1).to_string());
+    assert_eq!(old.args, [("pid", pid.to_string())]);
+    agora_node::holder_note::write(&home, LINK_VERSION_TOKEN, pid, start);
     for descriptor_logins in [false, true] {
-        assert!(
-            agora_node::doctor::holder_checks_with(&home, descriptor_logins).is_empty(),
-            "v4 holder"
-        );
+        assert!(ids(descriptor_logins).is_empty(), "v9 holder");
     }
     let _ = std::fs::remove_dir_all(home);
 }

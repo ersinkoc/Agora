@@ -833,7 +833,8 @@ fn now_ms() -> u64 {
 ///   resumed for mail; `mesh-resume-last` (detail: the agent; arg `minutes`): the latest such resume within a day; `mesh-resume-held`
 ///   (a warning; detail: the agents): those a bound held back within the hour.
 /// - `mesh-host-restarted` (t-12464; a warning; detail: the agents): host kinds' runs started before this node was, which no wake
-///   reaches until they are started again.
+///   reaches until they are started again; `mesh-host-restarted-keeper` ([`say_keeper_first`]) when the machine's keeper is too old for a
+///   new start to last.
 /// - `mesh-stand` (t-6331; detail: the agents standing by in their `Stop` hook now), only when there are some.
 /// - `signed-commands-misspelled` (a warning; detail: the key as written): a line the node did not understand whose key reads as `signed_commands`
 ///   misspelled (`signed_command`, `Signed_Commands`, `signed-commands`); as written it gates nothing.
@@ -1651,9 +1652,10 @@ pub fn holder_checks(home: &Path, manifests_dir: &Path) -> Vec<Check> {
 }
 
 /// [`holder_checks`] with the ADR-0162 (b) switch given: with `descriptor_logins` a holder below link version 4 is legacy too (the
-/// agents it keeps get their login in their environment until it restarts).
+/// agents it keeps get their login in their environment until it restarts). One newer than that but below link version 9 takes no report
+/// token: `holder-no-tokens` (t-12464), which says what the agents it keeps lose at the node's next restart.
 pub fn holder_checks_with(home: &Path, descriptor_logins: bool) -> Vec<Check> {
-    use crate::holder_link::{LINK_VERSION_PASS, LINK_VERSION_PROOF};
+    use crate::holder_link::{LINK_VERSION_PASS, LINK_VERSION_PROOF, LINK_VERSION_TOKEN};
 
     let legacy_below = if descriptor_logins {
         LINK_VERSION_PASS
@@ -1683,8 +1685,28 @@ pub fn holder_checks_with(home: &Path, descriptor_logins: bool) -> Vec<Check> {
         );
         legacy.args.push(("pid", holder.pid.to_string()));
         checks.push(legacy);
+    } else if holder.version < LINK_VERSION_TOKEN {
+        let mut old = check("holder-no-tokens", Status::Warn, holder.version.to_string());
+        old.args.push(("pid", holder.pid.to_string()));
+        checks.push(old);
     }
     checks
+}
+
+/// t-12464: under a keeper that is too old ([`holder_checks`] named it), starting an agent again helps only until the node's next restart,
+/// so `mesh-host-restarted` becomes `mesh-host-restarted-keeper`, whose sentence says so.
+pub fn say_keeper_first(checks: &mut [Check]) {
+    if !checks
+        .iter()
+        .any(|c| matches!(c.id, "holder-no-tokens" | "holder-link-legacy"))
+    {
+        return;
+    }
+    for c in checks {
+        if c.id == "mesh-host-restarted" {
+            c.id = "mesh-host-restarted-keeper";
+        }
+    }
 }
 
 /// t-3228 follow-up: `node-project-missing` (detail: the folder) for each of the node's own projects that is not a git checkout it can
@@ -3569,6 +3591,25 @@ mod tests {
         // An unreadable line forbids skipping permissions; the doctor says what the node does.
         assert_eq!(find(&c, "skip-permissions")[0].detail, "forbid");
     }
+
+    /// t-12464: "start it again" alone would send the person in a circle while the keeper is too old.
+    #[test]
+    fn a_host_run_lost_under_an_old_keeper_is_said_with_the_keeper() {
+        let ids = |keeper: Option<&'static str>| {
+            let mut checks = vec![check("mesh-host-restarted", Status::Warn, "agent-7")];
+            checks.extend(keeper.map(|id| check(id, Status::Warn, "8")));
+            say_keeper_first(&mut checks);
+            (checks[0].id, checks[0].detail.clone())
+        };
+        assert_eq!(ids(None), ("mesh-host-restarted", "agent-7".into()));
+        for keeper in ["holder-no-tokens", "holder-link-legacy"] {
+            assert_eq!(
+                ids(Some(keeper)),
+                ("mesh-host-restarted-keeper", "agent-7".into())
+            );
+        }
+    }
+
     #[test]
     fn a_v3_holder_is_legacy_once_a_loaded_kind_takes_its_login_by_descriptor() {
         let d = tmp("descriptor-logins");

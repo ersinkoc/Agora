@@ -1250,6 +1250,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("mesh-standby-budget", _) => key!("doctor-mesh-standby-budget"),
         ("mesh-host-unreached", _) => key!("doctor-mesh-host-unreached"),
         ("mesh-host-restarted", _) => key!("doctor-mesh-host-restarted"),
+        ("mesh-host-restarted-keeper", _) => key!("doctor-mesh-host-restarted-keeper"),
         ("mesh-stand", _) => key!("doctor-mesh-stand"),
         ("mesh-wake-terminal-off", _) => key!("doctor-mesh-wake-terminal-off"),
         ("mesh-wake-terminal-leader", _) => key!("doctor-mesh-wake-terminal-leader"),
@@ -1282,6 +1283,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("firewall-blocked", _) => key!("doctor-firewall-blocked"),
         ("holder-refused", _) => key!("doctor-holder-refused"),
         ("holder-link-legacy", _) => key!("doctor-holder-link-legacy"),
+        ("holder-no-tokens", _) => key!("doctor-holder-no-tokens"),
         ("agent-list", _) => key!("doctor-agent-list"),
         ("agent-list-expiring", _) => key!("doctor-agent-list-expiring"),
         ("agent-list-expired", _) => key!("doctor-agent-list-expired"),
@@ -1347,6 +1349,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
         &h,
         &o.manifests.clone().unwrap_or_else(|| h.join("manifests")),
     ));
+    agora_node::doctor::say_keeper_first(&mut checks);
     // t-3228 follow-up: a project of this machine's node that it cannot open any more, so the node runs without it.
     if let Some(m) = frontdoor::load(&h) {
         checks.extend(agora_node::doctor::project_checks(&m.node_projects));
