@@ -47,6 +47,29 @@ try {
     }
   }
   assert.deepEqual(failures, []);
+  // t-12960: a transparent hit area can be cut off by a parent even when its computed size is right.
+  if (browser === 'chromium') {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await page.setViewportSize({ width: 768, height: 900 });
+    const shell = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
+    assert.ok(shell);
+    const row = page.locator(`button[data-agent-row="laptop/${shell}"]`);
+    await row.waitFor();
+    if (await row.getAttribute('aria-current') !== 'true') await row.click();
+    await page.locator('[data-chip-slot="prompt"] button:visible').first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const targets = await page.locator('[data-pane-head] .pane-head__btn:visible, [data-chip-slot="prompt"] button:visible').evaluateAll(buttons =>
+      buttons.map(button => {
+        const rect = button.getBoundingClientRect();
+        const x = Math.round(rect.x + rect.width / 2);
+        const y = Math.round(rect.y + rect.height / 2);
+        const hit = (dx, dy) => document.elementFromPoint(x + dx, y + dy)?.closest('button') === button;
+        return { label: button.title || button.innerText, fits: hit(0, -22) && hit(0, 21) && hit(-12, 0) && hit(11, 0) };
+      }));
+    assert.ok(targets.length > 1);
+    assert.deepEqual(targets.filter(t => !t.fits), [], 'each touch target covers at least 24 by 44 CSS pixels');
+  }
 } finally {
   await stack.close();
 }

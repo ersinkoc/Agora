@@ -1081,6 +1081,24 @@
      the same invisible target, centred on it, grown to --tap in each direction it falls short. It never moves the text around it. */
   .tap-target { position: relative; }
   .tap-target::before { content: ''; position: absolute; inset-block: min(0px, calc((100% - var(--tap)) / 2)); inset-inline: min(0px, calc((100% - var(--tap)) / 2)); }
+  /* Keep the two-pixel gap between view buttons split evenly between them. The painted buttons stay put. */
+  :is(.pane-head, [data-terminal-chat-switch]) .pane-head__btn { position: relative; }
+  :is(.pane-head, [data-terminal-chat-switch]) .pane-head__btn::before {
+    content: ''; position: absolute;
+    inset-block: min(0px, calc((100% - var(--tap)) / 2));
+    inset-inline: -1px;
+  }
+  /* The prompt sits inside three horizontal clips. Leave the sides clipped for the chip strip
+     but let the transparent target reach the empty space on either side of the info line. */
+  .info-cells:has([data-chip-slot="prompt"] .tap-target),
+  .info-cells :is([data-chip-strip], :has(> [data-chip-strip])) {
+    overflow: clip visible;
+  }
+  .agent-body:has(> .info-cells .tap-target) {
+    --reach: calc((var(--tap) - 1.5rem) / 2);
+    padding-block-start: var(--reach); margin-block-start: calc(-1 * var(--reach));
+  }
+  .info-cells .tap-target { z-index: 1; }
   /* A link in a sentence may wrap onto two lines, where one box around it would be wrong: each of its pieces grows by padding above and
      below instead (padding on an inline never changes the height of a line), drawn above the text around it. */
   .tap-inline { position: relative; padding-block: calc(var(--tap) / 2 - 0.5em); }
