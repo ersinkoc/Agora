@@ -217,7 +217,7 @@ cli-team-refused-moving = { $project } projesinin görevleri ortak görev listes
 cli-team-refused-project = O makine artık { $project } projesinin ekibini tutmuyor ya da görevler ortak görev listesine taşındı. `agora team show { $project }` ile yeniden kontrol edip seçiminizi yapın. Hiçbir şey değiştirilmedi.
 cli-error = Hata { $code }: { $message }
 cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
-cli-worktree-git-missing = Bu makinede Git bulunamadı. Git’i kurup `git --version` ile kontrol edin.
+cli-worktree-git-missing = Bu makinede Git bulunamadı veya çalıştırılamadı. `git --version` ile kontrol edip Git’i kurun veya onarın.
 cli-worktree-no-checkout = Bu klasörde kullanılabilir bir Git deposu bulunamadı. Size ait bir depo seçin. Yeni bir proje için `git init` çalıştırıp ilk commit’i oluşturun.
 cli-worktree-no-commit = Bu Git deposunda henüz commit yok. Hazırladığınız dosyaları gözden geçirip `git commit` çalıştırın.
 
@@ -237,7 +237,7 @@ doctor-offline-full = Klasörüyle sınırlı ve ağı kapalı ajanlar burada ba
 doctor-offline-tcp = Klasörüyle sınırlı ve ağı kapalı ajanlar burada hiçbir TCP bağlantısı kuramaz; bu makine (localhost) de buna dahil, bu yüzden yerel bir modele unix soketi üzerinden ulaşılmalıdır. Başka bir ağ soketi de açamazlar (UDP, ping, raw), bu yüzden kendi DNS sorguları reddedilir; 32 bitlik bir program da çalışamaz. Açık kalanlar: unix soketleri, yani buldukları yerel bir ad çözümleme hizmeti (systemd-resolved, avahi), bir docker soketi ya da bir SSH ajanı ağa yine ulaşabilir; ve port seçmeden dinleyen bir TCP soketi, başkalarının bağlanabileceği bir port alır.
 doctor-offline-unsupported = Klasörüyle sınırlı ve ağı kapalı ajanlar bu makinede başlatılamaz ({ $detail }): makine onları ağdan uzak tutamaz. Linux'ta bunun için çekirdek 6.7 veya daha yenisi (Landlock ağ kuralları), seccomp filtreleri ve x86_64 ya da aarch64 bir işlemci gerekir.
 doctor-git = Git kullanılabilir ({ $detail }).
-doctor-git-missing = Git bulunamadı. Agora, her ajana ayrı bir çalışma alanı vermek için buna ihtiyaç duyar.
+doctor-git-missing = Git bulunamadı veya çalıştırılamadı. `git --version` ile kontrol edin. Agora, her ajana ayrı bir çalışma alanı vermek için Git’e ihtiyaç duyar.
 doctor-desktop-app = Agora uygulaması kurulu ({ $detail }); `agora desktop` onu açar.
 doctor-desktop-app-none = Agora uygulaması kurulu değil; `agora web` Agora'yı tarayıcıda açar. Uygulamanın kurulum dosyaları { $detail } adresinde.
 doctor-desktop-app-missing = Bu makine Agora uygulamasını açıyor (ui = "desktop"), ama uygulama kurulu değil, bu yüzden tarayıcı açılıyor. { $detail } adresinden alın.

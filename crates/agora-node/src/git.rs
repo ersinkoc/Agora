@@ -1245,10 +1245,10 @@ pub(crate) fn worktree_failure(dir: &Path) -> &'static str {
 }
 
 fn worktree_failure_with(dir: &Path, mut git: Command) -> &'static str {
-    if agora_platform::no_console_window(&mut git)
+    if !agora_platform::no_console_window(&mut git)
         .arg("--version")
         .output()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        .is_ok_and(|out| out.status.success())
     {
         return "git_missing";
     }
@@ -3853,6 +3853,17 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let r = Repo::new(None);
         let missing = Command::new(r.dir.join("no-such-git"));
         assert_eq!(worktree_failure_with(&r.dir, missing), "git_missing");
+    }
+
+    #[test]
+    fn separate_worktree_needs_a_working_git_launcher() {
+        let r = Repo::new(None);
+        // A launcher can exist but fail before Git runs. Use Git's own shell on every platform.
+        let mut launcher = raw_git();
+        launcher
+            .current_dir(&r.dir)
+            .args(["-c", "alias.fail-probe=!false", "fail-probe"]);
+        assert_eq!(worktree_failure_with(&r.dir, launcher), "git_missing");
     }
 
     #[test]

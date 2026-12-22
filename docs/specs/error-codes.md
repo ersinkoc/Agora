@@ -278,7 +278,7 @@ under ADR-0142 Amendment C, or `rules_list` (the detection-rule list: missing si
 | `browser.gone` | none | ADR-0196 (D2): the browser a `BrowserClose` names is no longer there: it ended, or its process is not the one `BrowserSeen` named (another program has its process id now), or it is no longer in that agent's process tree. Nothing was ended. |
 | `internal` | `incident_id` | Unexpected failure; details only in logs |
 
-For `protocol.invalid_message` with `field = directory.git_root`, a refused separate worktree on a local agent launch can also include `reason` (`git_missing`, `no_checkout` or `no_commit`). Older nodes omit it.
+For `protocol.invalid_message` with `field = directory.git_root`, a refused separate worktree on a local agent launch can also include `reason` (`git_missing`, `no_checkout` or `no_commit`). The node reports `git_missing` if it cannot start `git --version` or the command exits unsuccessfully. Older nodes may omit the reason.
 
 ### Command-line codes (ADR-0067 rung 3)
 

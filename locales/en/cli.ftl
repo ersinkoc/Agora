@@ -221,7 +221,7 @@ cli-team-refused-moving = The board of { $project } is moving to be shared. Try 
 cli-team-refused-project = That machine does not keep the team of { $project } now, or its board has moved to be shared. Read it again with `agora team show { $project }`, then choose again. Nothing was changed.
 cli-error = Error { $code }: { $message }
 cli-invalid-directory-identity_changed = This folder's project identity changed since an agent last started here. Add --accept-project-id-change to start one anyway.
-cli-worktree-git-missing = Git was not found on this machine. Install Git and check it with `git --version`.
+cli-worktree-git-missing = Git is missing or could not run on this machine. Check with `git --version` and install or repair Git.
 cli-worktree-no-checkout = No usable Git checkout was found here. Choose a repository you own. For a new project, run `git init` and make a first commit.
 cli-worktree-no-commit = This Git repository has no commit yet. Review your staged files and run `git commit`.
 
@@ -241,7 +241,7 @@ doctor-offline-full = Agents confined with no network reach no other machine her
 doctor-offline-tcp = Agents confined with no network can make no TCP connection here, to this machine (localhost) included, so a local model must be reached through a unix socket. They can make no other network socket either (UDP, ping, raw), so their own DNS queries are refused, and a 32-bit program cannot run. What stays open: unix sockets, so a local name service (systemd-resolved, avahi), a docker socket or an SSH agent they find can still reach the network; and a TCP socket that listens without choosing a port gets one that others can connect to.
 doctor-offline-unsupported = Agents confined with no network cannot start on this machine ({ $detail }): it cannot keep them off the network. On Linux this needs kernel 6.7 or newer (Landlock network rules), seccomp filters and an x86_64 or aarch64 processor.
 doctor-git = Git is available ({ $detail }).
-doctor-git-missing = Git was not found. Agora needs it to give each agent its own workspace.
+doctor-git-missing = Git is missing or could not run. Check with `git --version`. Agora needs Git to give each agent its own workspace.
 doctor-desktop-app = The Agora app is installed ({ $detail }); `agora desktop` opens it.
 doctor-desktop-app-none = The Agora app is not installed; `agora web` opens Agora in the browser. The app's installers are at { $detail }.
 doctor-desktop-app-missing = This machine opens the Agora app (ui = "desktop"), but it is not installed, so the browser opens instead. Get it from { $detail }.

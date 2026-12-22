@@ -81,6 +81,11 @@ certificate path. In PowerShell, write `$env:LOCALAPPDATA` for the folder File E
 
 ## 2. Set up this machine
 
+For a separate worktree, check that `git --version` prints a version on the machine that runs the agent.
+On macOS this check can offer to install Apple's command-line tools. If you need them, run `xcode-select --install`
+and follow [Apple's instructions](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools).
+You can also start an agent in a plain folder without a separate worktree.
+
 If you already have a project in Git with at least one commit, open its checkout in your terminal so it appears under **Known
 folders** when you start an agent. You can also run this from any folder and choose a working folder later. Type:
 ```

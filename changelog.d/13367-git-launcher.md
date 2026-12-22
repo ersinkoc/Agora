@@ -1,0 +1,1 @@
+- If Git is installed but fails to start, `agora doctor` and `agora agent start --worktree` now suggest checking `git --version` (t-13367).
