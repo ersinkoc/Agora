@@ -342,10 +342,14 @@ impl InboxStore {
     pub(crate) fn write_marks(&mut self, marks: Vec<(AgentId, u64)>) -> Vec<(AgentId, u64)> {
         let mut back = Vec::new();
         for (agent, n) in marks {
-            let Some(run) = self.bound.get(&agent).map(|b| b.run) else {
+            let Some(bound) = self.bound.get(&agent) else {
                 continue;
             };
-            let path = self.mark_path(&run);
+            // Most passes have no new mark. Recover an unread mark even when the number looks current.
+            if !bound.unread_mark && bound.mark.is_some_and(|written| n <= written) {
+                continue;
+            }
+            let path = self.mark_path(&bound.run);
             let Some(b) = self.bound.get_mut(&agent) else {
                 continue;
             };
@@ -385,10 +389,15 @@ impl InboxStore {
     pub(crate) fn write(&mut self, got: Vec<(Want, Vec<Message>)>) -> Vec<(AgentId, Vec<Message>)> {
         let mut back = Vec::new();
         for (want, messages) in got {
-            let Some(path) = self.bound.get(&want.agent).map(|b| self.path(&b.run)) else {
+            let Some(b) = self.bound.get(&want.agent) else {
                 continue;
             };
-            if let Some(b) = self.bound.get_mut(&want.agent).filter(|b| b.unread) {
+            // Delay formatting the run id and joining the path until there is file work.
+            if b.unread {
+                let path = self.path(&b.run);
+                let Some(b) = self.bound.get_mut(&want.agent) else {
+                    continue;
+                };
                 if let Ok(bytes) = crate::if_there::bytes(&path) {
                     let bytes = bytes.unwrap_or_default();
                     let records = b.take(&bytes);
@@ -401,9 +410,6 @@ impl InboxStore {
                 }
                 continue;
             }
-            let Some(b) = self.bound.get(&want.agent) else {
-                continue;
-            };
             let records: Vec<(u64, Vec<u8>)> = messages
                 .iter()
                 .filter_map(|m| Some((number(&m.id)?, encode(m))))
@@ -413,14 +419,14 @@ impl InboxStore {
             let over = b.count + records.len() > 2 * self.capacity
                 || b.bytes + records.iter().map(|(_, r)| r.len()).sum::<usize>() > MAX_BYTES;
             if want.whole {
-                self.rewrite(&want.agent, &path, records);
+                self.rewrite(&want.agent, &self.path(&b.run), records);
             } else if over {
                 // Appending would pass a bound: the next pass asks for the whole ring and writes the file again.
                 if let Some(b) = self.bound.get_mut(&want.agent) {
                     b.rewrite = true;
                 }
             } else if !records.is_empty() {
-                self.append(&want.agent, &path, records);
+                self.append(&want.agent, &self.path(&b.run), records);
             }
         }
         back
@@ -562,6 +568,40 @@ mod tests {
                 (w, items)
             })
             .collect()
+    }
+
+    #[test]
+    fn a_quiet_writer_retries_failed_writes_and_keeps_new_mail_on_the_next_pass() {
+        let d = dir("quiet-retry");
+        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+        let agent = AgentId::new("agent-1");
+        let run = [7u8; 16];
+        store.bind(&agent, run).unwrap();
+        let mark = store.mark_path(&run);
+        let ring = store.path(&run);
+        // Both destinations are temporarily unavailable, even though no message arrived.
+        for path in [&mark, &ring] {
+            std::fs::create_dir(path).unwrap();
+        }
+        store.write_marks(vec![(agent.clone(), 0)]);
+        store.write(got(&store, &[]));
+        for path in [&mark, &ring] {
+            std::fs::remove_dir(path).unwrap();
+        }
+        store.write_marks(vec![(agent.clone(), 0)]);
+        store.write(got(&store, &[]));
+        assert_eq!(std::fs::read_to_string(mark).unwrap(), "0");
+        assert_eq!(std::fs::read(&ring).unwrap(), MAGIC);
+        assert!(!store.wants()[0].whole);
+        // The writer sleeps after a quiet pass. Mail arriving then must reach disk in one pass.
+        store.write_marks(vec![(agent, 0)]);
+        store.write(got(&store, &[]));
+        store.write(got(&store, &[message(1, "next")]));
+        assert_eq!(
+            read_records(&std::fs::read(ring).unwrap()).0,
+            vec![message(1, "next")]
+        );
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
