@@ -188,6 +188,86 @@ The open-connection tail rose in this sample. Stop time fell from 90.880 to 0.55
 1.012 ms at p95 and 97.418 to 1.958 ms at maximum. Process handle counts before and after 200 start/stop
 cycles were 123 → 123 in the original build and 119 → 119 with the change.
 
+#### How much of the idle node goes to the inbox writer? (t-13360)
+
+On WHITE at `8f4eb36c2` two instrumented release runs with 40 quiet terminals attributed 78.8% and 81.1%
+of node cycles. Each used the last two minutes of a 150-second sample after settling. The first overlapped
+brief status checks on the host. The shares include work called from the named scope.
+
+| Work | First | Second |
+| --- | ---: | ---: |
+| Git watcher | 25.00% | 24.12% |
+| Supervision loop | 23.51% | 21.23% |
+| Inbox writer | 15.12% | 12.71% |
+| Mesh accept loops | 0.43% | 0.37% |
+
+Every 50 ms the inbox writer asks for messages after each cursor and compares the read marks. Even when
+there was nothing to read or write, it built both paths for every run. Each conversion of a 16-byte run ID
+formatted 16 strings. Delaying path construction keeps the same polling interval, recovery of unreadable files,
+mark-before-inbox order and retries, including a failed write of an empty inbox.
+
+**Comparisons.** A was `8616870a3` on WHITE and gmktec. B deferred the paths and also tried omitting
+`git diff --shortstat` when the same round's verified status had a commit and no changed entries.
+The comparison kept the existing checks on each Git invocation. Both versions ran one node and a loopback
+hub with no window. Fake agents shared one clean repository. Each run settled for 20 seconds, then measured
+process CPU for 120 seconds. Values are percentages of one core in run order.
+
+| System | Agents | A | B | B | A | Mean A → B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Windows | 1 | 1.237 | 0.938 | 1.172 | 1.224 | 1.231 → 1.055 |
+| Windows | 14 | 1.563 | 1.224 | 1.068 | 1.719 | 1.641 → 1.146 |
+| Windows | 40 | 1.953 | 1.472 | 2.032 | 1.862 | 1.908 → 1.752 |
+| Linux | 1 | 0.708 | 0.700 | 0.692 | 0.717 | 0.713 → 0.696 |
+| Linux | 14 | 1.500 | 1.383 | 1.408 | 1.525 | 1.513 → 1.396 |
+| Linux | 40 | 2.850 | 2.608 | 2.600 | 2.891 | 2.871 → 2.604 |
+
+The two Windows pairs at 40 went in opposite directions. To isolate the costs, compare individual threads.
+On macOS the pair used `45f215162`, a node alone, 40 quiet shell processes, 20 seconds to settle and one
+120-second sample per build in A then B order. An earlier A measured 2.076% on the same Mac.
+
+The table below gives the percentage of one core at 40 agents. Windows used one additional 120-second
+pair with thread CPU time and cycle counters. Linux uses the means of the two runs per build above,
+from the node's task counters. macOS used thread CPU time from `proc_pidinfo`.
+
+| System | Node A → B | Inbox writer | Git watcher | Supervisor |
+| --- | ---: | ---: | ---: | ---: |
+| Windows | 2.162 → 1.824 | 0.326 → 0.091 | 0.521 → 0.365 | 0.482 → 0.495 |
+| Linux | 2.871 → 2.604 | 0.359 → 0.138 | 0.058 → 0.042 | 0.638 → 0.629 |
+| macOS | 2.244 → 1.882 | 0.538 → 0.177 | 0.152 → 0.137 | 0.483 → 0.502 |
+
+The inbox writer used 62–72% less CPU across the three systems. On Windows its cycles per second fell from
+14.86 to 5.67 million. The Git watcher fell from 20.77 to 15.64 million cycles per second there.
+The Git differences on Linux and macOS are too small to draw a conclusion. The 40-agent Mesh listeners
+on Linux still used 1.033 and 1.092 points of a core in A, and on macOS 0.687. **All three nodes remain
+over the 1% target.** The systems ran different workloads, so compare builds on each machine separately.
+
+**Response times on WHITE.** In separate runs 39 terminals stayed idle and the 40th was a test process
+that recorded a timestamp just before exiting and on starting. `agora events --json` polls every 200 ms.
+Stop command time includes launching the CLI. A headless Chromium session with 40 quiet terminals measured
+a tracked edit and its reversal to the first animation frame after the changed-file indicator appeared or
+disappeared. Each row has 20 observations per build. Times in milliseconds are p50 / p95 / maximum.
+
+| Action | A | B |
+| --- | ---: | ---: |
+| Successful exit to CLI event | 233 / 359 / 362 | 225 / 336 / 359 |
+| Failed exit to next process, including the one-second delay | 1235 / 1278 / 1319 | 1214 / 1247 / 1274 |
+| Failed exit to restart event | 1269 / 1400 / 1421 | 1258 / 1389 / 1397 |
+| Stop to CLI event | 187 / 239 / 490 | 160 / 216 / 228 |
+| Stop command returns | 206 / 269 / 622 | 203 / 289 / 367 |
+| Edit appears | 2870 / 4905 / 5437 | 2878 / 4950 / 5424 |
+| Restore appears | 2879 / 4954 / 5474 | 2872 / 4913 / 4953 |
+
+The stop command and edit p95 rose by 21 and 46 ms respectively. The watcher still waits five seconds
+between rounds. These small samples cannot establish a change of that size reliably.
+
+**Why the supervisor still checks every 100 ms.** Each pass checks exits, scheduled restarts, adapters
+and terminal state. It takes a snapshot of agents, processes, usage and session targets under the lock,
+then records changes, launches planned restarts outside the lock and handles pending messages, approvals,
+jobs and writes. Notices and resource readings have separate deadlines. A future design could wake on
+process exit, adapter output or a new request and wait at most until the next deadline. That requires
+signals from the holder as well as local processes, and must preserve shutdown, retry and restart timing.
+The supervision cadence did not change.
+
 ### History replay (ADR-0100 step 2, 2026-11-22)
 
 `cargo run --release -p agora-bench -- history` (Linux, development machine, 30 runs). The lock figures are the capture that runs under

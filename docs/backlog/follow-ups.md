@@ -11,14 +11,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The hub is not told that events were dropped on a full disk** (t-13332). A node keeps up to 4 MiB of events in memory while its
   disk refuses them. Past that it drops the oldest and says its agents' state afresh, but nothing tells the hub or the person that
   something is missing in between. See the [full disk report](../reviews/2026-12-22-full-disk.md).
-- **Measure how to reduce idle node supervision work** (t-13076, Windows). With 40 idle agents the loop in
-  `daemon/node.rs` ran 9.9 times a second and used 19.48% and 18.99% of node cycles in two 120-second samples
-  on WHITE at `ccdb9f8dc`. Those shares include listing (3.63% and 3.51%) and the supervisor tick (1.98% and
-  1.91%). Check exit and restart latency before changing the cadence.
-- **Measure the cost of checking an unchanged Git workspace** (t-13076, Windows). In the same two 40-agent
-  runs on WHITE at `ccdb9f8dc`, `watch_git` in `daemon/workers.rs` ran 0.18 and 0.19 times a second and used
-  17.37% and 16.57% of node cycles, including `spawn_piped` (7.32% and 7.33%) and `verify_pin` (4.46% and
-  4.32%). Check how soon real edits appear and preserve executable checks in any comparison.
+- **Wake the supervisor on events where possible** (t-13360). At 40 idle agents the loop used 21–24%
+  of node cycles on WHITE. Before changing its 100 ms cadence, provide wakeups for held and local process
+  exits and preserve the deadlines for retries, approvals and restarts. Compare the
+  [measured response times](../design/performance.md#how-much-of-the-idle-node-goes-to-the-inbox-writer-t-13360).
 - **Measure idle Mesh listeners on Linux and macOS** (t-13314). Both still poll once per 100 ms per agent,
   about 400 attempts a second at 40 idle agents. Measure their share of node CPU separately on each machine
   before considering the [Windows result](../design/performance.md#waiting-for-a-mesh-connection-on-windows-t-13314)
