@@ -940,13 +940,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
   in 17.01 s. The source of the interruption is unknown.
 
-- `crates/agora-node/tests/agent_spawn.rs:639` `a_decision_as_the_request_is_made_finds_it_and_frees_the_caller`: "the start did not
-  reach the approval queue: Timeout" (its 30 s wait on `pause_next_filing`) once on Ubuntu CI (run on 0fbbe5ab, a test-only change in
-  the agora crate). Not the decision's slot release (the test reads the reply only after the decision returned; a 3 s pause after
-  the outcome in `Spawner::decided` still passes). The test now says which start, whether the parent still runs and what the call
-  answered; read that on the next red run.
-
-
 - `crates/agora/tests/hold_node.rs` `a_reattached_idle_agent_is_idle_not_unknown_even_when_its_screen_says_nothing`: "timed out waiting
   for the idle state" (the 20 s `wait_for`) once on Windows CI (run on 1aa60f2e, a test-only change to another test), after passing on
   the four Windows runs before it. Its agent is a PowerShell one-liner; a slow PowerShell start on a loaded runner is the likely cause.
