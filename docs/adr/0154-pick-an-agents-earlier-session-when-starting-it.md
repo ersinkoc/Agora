@@ -157,3 +157,49 @@ Where the build differs from the text above, by choice:
 Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-12-12-adr-sweep-0100-0176.md`); no decision is changed.
 
 - The open questions at the end were settled when the ADR was accepted: the Status text says their proposed answers stand (option (a), an 80-character title, owner-only, 50 rows).
+
+## Amendment A. Pick an earlier ACP session (t-12404, 2026-12-21)
+
+**Status: Proposed.** The accepted behaviour stays in force pending a decision.
+
+### A. Read files on the node (recommended)
+
+WrongStack's ACP server writes `<projectDir>/acp-sessions/<id>.json` and an index. The terminal kind's
+`sessions/<day>/sess_*.jsonl` cannot find them. A session is one compact JSON object without a final newline.
+It includes replay history and can exceed the reader's 64 KiB head. The writer sets no byte ceiling
+(WrongStack b57f690c5d, `packages/acp/src/agent/session-store.ts`, `save`). Today's reader discards an
+unterminated line even in a small file.
+
+1. Allow an engine-gated `[sessions]` file source on a `[structured] acp` kind using the built-in bridge,
+   without a terminal `[resume] argv`. Keep other adapters out. Start with `wrongstack-acp` and
+   `{config_dir}/projects/*/acp-sessions/sess_*.json`. Use the same resolved root as the launch (normally
+   `~/.wrongstack`), including the account override. If the root cannot be matched, omit the list. Exclude
+   the index and temporary files. Require a safe id matching the filename and an exact folder match on
+   `cwd` using the existing canonical path checks. Reject ambiguous ids.
+2. Add a single-document JSON mode. Parse only complete objects, extracting top-level `id`, `cwd`,
+   `createdAt` and the optional first-prompt title. Keep file mtime for ordering. Strip controls, cap
+   titles at 80 characters and show them only as untrusted plain text. Never send history or configuration.
+   Try a 1 MiB per-file limit with a 64 MiB total read budget, retaining the two-second, 1000-file and
+   50-row limits. Skip oversized or malformed files. This deliberately misses some long conversations.
+   Measure with synthetic files before settling the limit. No process or login is needed to list.
+   Always explain beside ACP history, even when empty, that large sessions can be missing and that an
+   unmatched storage folder leaves the list empty. This needs no new result field.
+3. No wire schema change. Reuse `AgentKind.sessions`, signed owner-only `AgentSessions`, `NativeSession`
+   and signed `AgentLaunch.resume_session_id`. Recheck the file, account and folder at start. Refuse a
+   separate worktree. Check and reserve the id under the start lock, with file and process I/O outside it.
+   Change `keeps_sessions` and the structured start path, which currently rejects every pick.
+4. Start the bundled bridge in a local strict mode for picks and their restarts. Pass the id through
+   the existing `resumeSessionId`. Require `loadSession` at initialization and call `session/load` with that
+   exact id. Missing capability, missing file or failed load must never open `session/new`. Record the
+   picked id and mark in the ledger before reporting success. Cover these failures, held ids, changed
+   accounts and folders, and size boundaries with fixtures and a fake ACP server.
+
+### B. Ask a running program (deferred)
+
+For a kind without readable files, such as a future OpenCode or Antigravity integration if its store requires
+this, an explicit action would start a confined bridge and server solely to list, with startup, login and
+network costs. Require advertised list and load support, bound pages and lifetime, then stop the process.
+This needs a separate signed operation, new request and result messages and bridge support. Defer until a
+kind demonstrates the need.
+
+**Maintainer decision.** Approve option A for WrongStack ACP with bounded file listing and strict loading?
