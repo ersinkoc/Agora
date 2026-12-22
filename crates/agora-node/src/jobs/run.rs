@@ -423,8 +423,9 @@ pub fn run(
     let mut left_ended = 0usize;
     let mut end_all = |child: &mut std::process::Child, scope: &Scope| {
         // A signal to the job's process group does not reach what it started in a group of its own; where no scope or job object holds
-        // those either (macOS), they are named before the tree falls apart and ended one by one.
-        let mut apart = if agora_platform::TREE_MEMORY_WATCHED {
+        // those either (macOS; on Linux a confined agent's job, t-12743, or one with no user manager), they are named before the tree
+        // falls apart and ended one by one. What left the tree by a double fork is not among them.
+        let mut apart = if scope.found.is_none() && !agora_platform::TREE_CAPS_MEMORY {
             in_groups_of_their_own(pid, pid)
         } else {
             Vec::new()
@@ -1256,6 +1257,66 @@ mod tests {
             assert_eq!(out.ended, expected, "{out:?}");
             gone(&root.join("apart"));
             assert!(out.left_ended >= 1, "{out:?}");
+        }
+    }
+
+    /// t-12743: a confined agent's job has no scope on Linux: a time limit and a cancel end its children in groups of their own there too.
+    /// `setsid` and bash's `set -m`: this system's `sh` may turn job control off without a terminal.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_confined_job_ended_early_leaves_no_child_in_a_group_of_its_own() {
+        if !agora_platform::sandbox_supported() {
+            return;
+        }
+        let (_d, root) = checkout();
+        let system = ["/usr", "/bin", "/lib", "/lib64", "/etc", "/proc", "/dev"];
+        let sandbox = agora_platform::Sandbox::new(
+            system.iter().map(PathBuf::from).collect(),
+            vec![root.clone(), "/dev/null".into()],
+        );
+        for (n, words) in [
+            (
+                0x41,
+                [
+                    "/bin/sh",
+                    "setsid /bin/sh -c 'echo $$ > apart; sleep 20; :' & wait",
+                ],
+            ),
+            (
+                0x43,
+                [
+                    "bash",
+                    "set -m; /bin/sh -c 'echo $$ > apart; sleep 20; :' & wait",
+                ],
+            ),
+        ] {
+            for cancelled in [false, true] {
+                let _ = std::fs::remove_file(root.join("apart"));
+                let (_l, file) = log_n(&root, n + u8::from(cancelled));
+                let mut j = job(words[1]);
+                j.argv[0] = words[0].into();
+                j.timeout = Duration::from_secs(if cancelled { 30 } else { 1 });
+                let mut p = place(&root, "confined-apart");
+                p.sandbox = Some(&sandbox);
+                let stop = AtomicBool::new(false);
+                let out = std::thread::scope(|s| {
+                    if cancelled {
+                        s.spawn(|| {
+                            std::thread::sleep(Duration::from_secs(1));
+                            stop.store(true, Ordering::SeqCst);
+                        });
+                    }
+                    run(&j, &p, file, &no_secrets, &stop)
+                });
+                let expected = if cancelled {
+                    Ended::Cancelled
+                } else {
+                    Ended::Timeout { limit_s: 1 }
+                };
+                assert_eq!(out.ended, expected, "{out:?}");
+                gone(&root.join("apart"));
+                assert!(out.left_ended >= 1, "{out:?}");
+            }
         }
     }
 

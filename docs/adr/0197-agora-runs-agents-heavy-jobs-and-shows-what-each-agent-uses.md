@@ -435,6 +435,10 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   (its limit, a timeout, a cancel) also ends the members of its tree that are in a process group of their own, by pid and start time:
   a signal to the job's group alone left them running. What survives on macOS: a process that left the tree by a double fork, which is
   neither counted nor ended, and what a job that ended by itself left in another group.
+- **A job with no scope on Linux** (t-12743; a confined agent's, or any where there is no user manager). Its confinement has no pid namespace,
+  so a signal to the job's group left a `setsid` child or one of bash's job control running after a time limit and a cancel (seen on
+  gmktec). Both now end such members as on macOS above. What survives there: a process that left the tree (`setsid -f`), and after the
+  job's own end every child in another group (t-12772).
 - **Section 5 step 3, the runner, slice (b3a): the runner in memory** (t-11275; `agora_node::jobs::runner`). `Runner::start` runs jobs;
   `Runner::new` stays the runner that is off, and no node starts one yet (b3c wires it, off by default until the maintainer says). `submit`
   is the one boundary every caller passes: the published limits from the tool's own constants (`agora_mesh::mcp::jobs`), the variables a job
