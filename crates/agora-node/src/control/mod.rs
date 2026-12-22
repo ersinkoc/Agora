@@ -162,6 +162,8 @@ pub struct ControlContext {
     spawn: Option<Arc<crate::spawn::Spawner>>,
     /// Set after an agent starts: the node's Git watcher then checks its folder at once instead of on its next round.
     git_wake: Option<Arc<AtomicBool>>,
+    /// An explicit status request can notice that Git works again before the watcher's next retry.
+    pub(crate) git_paused: Arc<AtomicBool>,
     /// ADR-0060: the session ledger, which holds the agents `agent.resume` can bring back. `None`: nothing can be resumed.
     ledger: Option<Arc<crate::ledger::Ledger>>,
     /// ADR-0080: the owner's policy `files.show_secret`; off unless the policy file says `true`.
@@ -276,6 +278,7 @@ impl ControlContext {
             manifests_seen: Mutex::new(None),
             spawn: None,
             git_wake: None,
+            git_paused: Arc::default(),
             ledger: None,
             show_secret: false,
             control_token: None,

@@ -86,6 +86,9 @@ On macOS this check can offer to install Apple's command-line tools. If you need
 and follow [Apple's instructions](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools).
 You can also start an agent in a plain folder without a separate worktree.
 
+If Git stops working, the local service waits five minutes before checking for changes in the background
+again. Starting an agent prompts an earlier check. You can still ask for changes during the wait.
+
 If you already have a project in Git with at least one commit, open its checkout in your terminal so it appears under **Known
 folders** when you start an agent. You can also run this from any folder and choose a working folder later. Type:
 ```

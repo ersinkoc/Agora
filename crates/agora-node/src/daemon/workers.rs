@@ -232,12 +232,56 @@ pub(super) const SLOW_REST_ROUNDS: u32 = 12;
 pub(super) struct StatusRefresh {
     known: std::collections::HashMap<PathBuf, git::GitStatus>,
     resting: std::collections::HashMap<PathBuf, u32>,
+    // The launcher is shared by all workspaces. A failed checkout alone never pauses the others.
+    next_probe: Option<Instant>,
+    paused: Arc<AtomicBool>,
 }
 
 impl StatusRefresh {
+    fn retry_now(&mut self) {
+        if self.paused.load(Ordering::Acquire) {
+            self.next_probe = None;
+        }
+    }
+
+    fn working(&mut self) {
+        self.next_probe = Some(Instant::now() + Duration::from_secs(60));
+        if self.paused.load(Ordering::Acquire) {
+            self.paused.store(false, Ordering::Release);
+            crate::log_line!("git watch: Git works again");
+        }
+    }
+
+    fn check_launcher(&mut self) {
+        use crate::doctor::Missed;
+        if self.next_probe.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+        // Give the probe its own time even if status took almost its entire budget.
+        match crate::doctor::version_said("git", Duration::from_secs(2)) {
+            Ok(_) => self.working(),
+            Err(Missed::Spawn(_) | Missed::Failed(_)) => {
+                if !self.paused.swap(true, Ordering::AcqRel) {
+                    crate::log_line!("git watch: git --version failed, retrying in five minutes");
+                }
+                self.next_probe = Some(Instant::now() + Duration::from_secs(300));
+            }
+            Err(Missed::OutputOpen | Missed::NoExit) => {
+                // Keep checking repositories but avoid another slow probe for each one this round.
+                self.paused.store(false, Ordering::Release);
+                self.next_probe = Some(Instant::now() + GIT_POLL);
+            }
+        }
+    }
+
     /// This round's counts for `path`, git stopped after `bound`. When git runs out of time, or the workspace rests after that,
     /// its last counts stand (none before its first); a git that fails gives none, as before.
     pub(super) fn check(&mut self, path: &Path, bound: Duration) -> Option<git::GitStatus> {
+        if self.paused.load(Ordering::Acquire)
+            && self.next_probe.is_some_and(|t| Instant::now() < t)
+        {
+            return None;
+        }
         if let Some(left) = self.resting.get_mut(path) {
             if *left > 0 {
                 *left -= 1;
@@ -247,12 +291,18 @@ impl StatusRefresh {
         }
         match git::status_until(path, Instant::now() + bound) {
             Ok(Some(st)) => {
+                self.working();
                 self.known.insert(path.to_path_buf(), st.clone());
                 Some(st)
             }
             Ok(None) => {
                 self.resting.insert(path.to_path_buf(), SLOW_REST_ROUNDS);
                 self.known.get(path).cloned()
+            }
+            Err(git::GitError::Command { .. } | git::GitError::Io(_)) => {
+                // A plain directory is rejected before Git runs. Only probe after a command or I/O error.
+                self.check_launcher();
+                None
             }
             Err(_) => None,
         }
@@ -376,11 +426,15 @@ pub(super) fn watch_git(
     mesh: &crate::mesh_server::MeshServer,
     stop: &AtomicBool,
     wake: &AtomicBool,
+    paused: Arc<AtomicBool>,
     mut post_commit: Option<crate::github::post_commit::Wake>,
 ) {
     let mut last: std::collections::HashMap<(PathBuf, bool), (u32, u32, u32, String)> =
         std::collections::HashMap::new();
-    let mut refresh = StatusRefresh::default();
+    let mut refresh = StatusRefresh {
+        paused,
+        ..Default::default()
+    };
     while !stop.load(Ordering::Acquire) {
         let views = sup.lock().unwrap_or_else(|e| e.into_inner()).list();
         last.retain(|(path, _), _| views.iter().any(|v| &v.worktree == path));
@@ -435,6 +489,7 @@ pub(super) fn watch_git(
         let until = Instant::now() + GIT_POLL;
         while Instant::now() < until && !stop.load(Ordering::Acquire) {
             if wake.swap(false, Ordering::AcqRel) {
+                refresh.retry_now();
                 // A start registers its folder again with no count (#1017), also a folder another agent shares, whose changes are
                 // the same: every folder's count is said again, so it follows that registration for the hub and every window.
                 last.clear();
@@ -2687,6 +2742,113 @@ mod tests {
         git(&["add", "a.txt"]);
         git(&["commit", "-q", "-m", "first"]);
         dir
+    }
+
+    #[test]
+    fn git_watcher_rests_only_when_git_itself_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        const CHILD: &str = "AGORA_TEST_GIT_WATCH";
+        let Some(dir) = std::env::var_os(CHILD) else {
+            // Keep the failing launcher off the other tests' PATH.
+            let r = repo("launcher");
+            let bin = r.0.join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            let launcher = bin.join("git");
+            std::fs::write(
+                &launcher,
+                r#"#!/bin/sh
+echo "$1" >> "$AGORA_TEST_GIT_WATCH/calls"
+if test "$1" = --version && test -f "$AGORA_TEST_GIT_WATCH/slow"; then
+    exec sleep 4
+fi
+if test -f "$AGORA_TEST_GIT_WATCH/working"; then
+    PATH=${PATH#*:}
+    exec git "$@"
+fi
+test "$1" = --version && test -f "$AGORA_TEST_GIT_WATCH/version"
+"#,
+            )
+            .unwrap();
+            std::fs::set_permissions(launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let paths = std::env::var_os("PATH").unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "daemon::workers::tests::git_watcher_rests_only_when_git_itself_fails",
+                    "--nocapture",
+                ])
+                .env(CHILD, &r.0)
+                .env(
+                    "PATH",
+                    std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&paths)))
+                        .unwrap(),
+                )
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert!(r.0.join("calls").exists());
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let calls = || {
+            std::fs::read_to_string(dir.join("calls"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        let mut refresh = StatusRefresh::default();
+        let bound = REFRESH_GIT_TIME;
+        assert!(refresh.check(&dir, bound).is_none());
+        let failed = calls();
+        assert!(failed > 0);
+        for _ in 0..3 {
+            assert!(refresh.check(&dir, bound).is_none());
+        }
+        assert_eq!(calls(), failed, "a broken launcher was retried");
+        assert!(refresh.paused.load(Ordering::Acquire));
+        let delay = refresh
+            .next_probe
+            .unwrap()
+            .saturating_duration_since(Instant::now());
+        assert!(delay > Duration::from_secs(290) && delay <= Duration::from_secs(300));
+
+        // A start interrupts the wait. A second failure renews it, without probing on intervening polls.
+        refresh.retry_now();
+        assert!(refresh.check(&dir, bound).is_none());
+        let again = calls();
+        assert!(again > failed);
+        assert!(refresh.check(&dir, bound).is_none());
+        assert_eq!(calls(), again);
+
+        // A working launcher with a failing repository must leave the next poll free.
+        std::fs::write(dir.join("version"), "").unwrap();
+        refresh.next_probe = Some(Instant::now());
+        assert!(refresh.check(&dir, bound).is_none());
+        assert!(!refresh.paused.load(Ordering::Acquire));
+        let repo_error = calls();
+        assert!(refresh.check(&dir, bound).is_none());
+        assert_eq!(
+            calls(),
+            repo_error + 1,
+            "only the checkout needs another call"
+        );
+
+        // A slow launcher gives no evidence that Git is missing. Keep polling the checkout.
+        let mut refresh = StatusRefresh::default();
+        std::fs::write(dir.join("slow"), "").unwrap();
+        assert!(refresh.check(&dir, bound).is_none());
+        assert!(!refresh.paused.load(Ordering::Acquire));
+        let slow = calls();
+        assert!(refresh.check(&dir, bound).is_none());
+        assert_eq!(calls(), slow + 1);
+        std::fs::remove_file(dir.join("slow")).unwrap();
+        std::fs::write(dir.join("working"), "").unwrap();
+        assert!(refresh.check(&dir, bound).is_some());
     }
 
     /// t-5165: a workspace whose counts run out of time keeps its last counts, rests [`SLOW_REST_ROUNDS`] rounds without git, and

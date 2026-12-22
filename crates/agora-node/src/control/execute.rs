@@ -1496,6 +1496,9 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 .ok_or_else(|| {
                     Error::new(ErrorCode::NodeTimeout).with("node_id", ctx.node_id.as_str())
                 })?;
+            if ctx.git_paused.load(std::sync::atomic::Ordering::Acquire) {
+                ctx.wake_git();
+            }
             Ok(v1::CommandOk {
                 result: Some(Ok_::GitStatus(v1::GitStatusResult {
                     files_changed: st.files_changed,

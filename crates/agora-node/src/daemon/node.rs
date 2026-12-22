@@ -1431,6 +1431,7 @@ impl Node {
             events.set_held_notice(Arc::clone(&held_hub));
         }
         let ctx = ctx.shared();
+        let git_paused = Arc::clone(&ctx.git_paused);
         // ADR-0155 slice 2 (t-2128): a leader's `task_give` is carried out through this control context, under `team.leader_give`.
         // ADR-0169 (t-6003 S3b-3b): a flow's give on this node's own board goes through it too, under `flow` and the same rates.
         let gives = Arc::new(super::leader_give::ControlGives {
@@ -2469,7 +2470,9 @@ impl Node {
             let post_commit = crate::github::post_commit::Wake::enabled(&cfg.data_dir);
             std::thread::Builder::new()
                 .name("agora-git".into())
-                .spawn(move || watch_git(&sup, &ev, &mesh, &stop, &git_wake, post_commit))?
+                .spawn(move || {
+                    watch_git(&sup, &ev, &mesh, &stop, &git_wake, git_paused, post_commit)
+                })?
         };
         let held_watch = if policy.held_notice {
             let (sup, ev, stop, mesh, hub) = (

@@ -1,0 +1,1 @@
+- If Git cannot run, background checks for changes pause for five minutes. Starting an agent prompts an earlier check (t-13367).

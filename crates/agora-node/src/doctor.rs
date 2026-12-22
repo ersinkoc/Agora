@@ -572,8 +572,8 @@ fn version_of(program: &str, timeout: std::time::Duration) -> Option<String> {
     version_said(program, timeout).ok()
 }
 
-/// [`version_of`], or why there is none (for a test that must say which step missed).
-fn version_said(program: &str, timeout: std::time::Duration) -> Result<String, Missed> {
+/// [`version_of`], distinguishing a failed command from an inconclusive timeout.
+pub(crate) fn version_said(program: &str, timeout: std::time::Duration) -> Result<String, Missed> {
     let mut cmd = Command::new(program);
     agora_platform::no_console_window(&mut cmd);
     cmd.arg("--version");
