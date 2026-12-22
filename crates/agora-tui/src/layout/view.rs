@@ -577,15 +577,17 @@ pub fn draw(
                     .iter()
                     .take(usize::from(body.height))
                     .map(|r| {
+                        // Reserve space for the name even when the translated state fills the pane.
+                        let room = usize::from(body.width).saturating_sub(4);
+                        let full_state = Span::raw(r.state.as_str()).width();
+                        let name_room = room.saturating_sub(full_state).max((room / 2).min(6));
+                        let name = Span::raw(cut(r.label.trim(), name_room));
+                        let state = cut(&r.state, room.saturating_sub(name.width()));
                         Line::from(vec![
                             Span::styled("! ", st.attention),
-                            Span::raw(cut(
-                                r.label.trim(),
-                                usize::from(body.width)
-                                    .saturating_sub(Span::raw(r.state.as_str()).width() + 4),
-                            )),
+                            name,
                             Span::raw("  "),
-                            Span::styled(r.state.clone(), st.attention),
+                            Span::styled(state, st.attention),
                         ])
                     })
                     .collect();
@@ -1561,6 +1563,110 @@ mod tests {
         assert!(lines[1].contains("Look at[2J it · p"), "{all}");
         assert!(!all.contains('\x1b'), "{all}");
         assert!(!all.contains("tui-notice-accepted"), "{all}");
+    }
+
+    fn waiting_rows(cols: u16, locale: &str) -> Vec<String> {
+        let catalog = agora_i18n::Catalog::for_locale(locale);
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let rows = ["Ada", "Bob", "gmktec-ubuntu Ada"].map(|name| crate::app::Row {
+            id: format!("m/{name}"),
+            label: name.to_string(),
+            state: text(key!("tui-state-needs-you"), &[]),
+            needs_you: true,
+            terminal: true,
+            header: false,
+            group: false,
+            request: false,
+            request_always: false,
+            approval: String::new(),
+            running: true,
+        });
+        let mut ws = grid(Preset::TwoByOne, 0);
+        let pane = super::super::tree::panes_of(&ws.layout.root)[0].id.clone();
+        ws = reduce(
+            &ws,
+            &Action::Bind {
+                pane,
+                bind: None,
+                panel: Some("approvals".into()),
+            },
+        );
+        let area = Rect::new(0, 0, 2 * cols + 1, 8);
+        let placement = place(&ws, area);
+        let panes = super::super::tree::panes_of(&ws.layout.root);
+        let tiles = Tiles {
+            rows: &rows,
+            terminals: &[],
+            bindings: &Bindings::default(),
+            focus: None,
+            keyboard: false,
+            zoomed: false,
+            panels: None,
+            t: &text,
+        };
+        let st = PaneStyles {
+            strong: Style::default(),
+            dim: Style::default(),
+            chosen: Style::default(),
+            attention: Style::default(),
+            line: Style::default(),
+            divider: "│",
+            themed: false,
+        };
+        let mut buf = Buffer::empty(area);
+        draw(
+            &mut buf,
+            &placement,
+            &panes,
+            &tiles,
+            st,
+            &mut |_, _, _| {},
+            &mut |_, _, _| {},
+        );
+        let body = placement.panes[0].body;
+        assert_eq!(body.width, cols);
+        (body.y..body.y + 3)
+            .map(|y| {
+                (body.x..body.right())
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn narrow_approval_panes_keep_the_waiting_agents_names() {
+        for locale in ["en", "tr"] {
+            for width in [12, 16, 17, 19, 48] {
+                let rows = waiting_rows(width, locale);
+                assert!(
+                    rows[0].starts_with("! Ada ") && rows[1].starts_with("! Bob "),
+                    "{rows:?}"
+                );
+                if width == 16 {
+                    let state = if locale == "tr" {
+                        "Sizi …"
+                    } else {
+                        "Needs…"
+                    };
+                    assert_eq!(rows[2], format!("! gmkte…  {state}"));
+                }
+                assert!(rows[..2].iter().all(|l| l.contains(if locale == "tr" {
+                    "Sizi"
+                } else {
+                    "Need"
+                })));
+                if width == 48 {
+                    assert!(rows[0].ends_with(if locale == "tr" {
+                        "Sizi bekliyor"
+                    } else {
+                        "Needs you"
+                    }));
+                }
+            }
+        }
     }
 
     fn grid(preset: Preset, n: usize) -> Workspace {

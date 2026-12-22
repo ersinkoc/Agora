@@ -1,0 +1,1 @@
+- Narrow Needs you panels in the terminal client keep the waiting agents’ names visible, even with long translated states (t-12532).
