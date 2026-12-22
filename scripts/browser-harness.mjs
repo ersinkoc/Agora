@@ -125,7 +125,7 @@ export function collectPageErrors(page, errors, webkit = process.env.E2E_ENGINE 
   });
 }
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], shellManifest = '', manifests = {}, nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn, localAlias = false } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], shellManifest = '', manifests = {}, nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn, localAlias = false, nodeRelay } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -230,7 +230,9 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       run(['node', 'enroll', '--hub', remote.origin.replace(/^https:/, 'wss:'), '--ca', remote.ca, '--code', remote.enroll, '--id', process.env.AGORA_REMOTE_NODE_ID ?? 'laptop']);
     } else {
       const code = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
-      run(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', 'laptop']);
+      // Performance fixtures can put a loopback link on the node side alone. The browser still uses the hub's port.
+      const nodePort = nodeRelay ? await nodeRelay(port) : port;
+      run(['node', 'enroll', '--hub', `wss://localhost:${nodePort}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', 'laptop']);
     }
     // `nodeEnv`: variables for the node alone, such as a HOME of the script's own whose files the node's readers find (e2e-terminal-chat).
     // A HOME of the script's own takes its Windows twins (USERPROFILE, HOMEDRIVE, HOMEPATH) with it, unless the script names them.

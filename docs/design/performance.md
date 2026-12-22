@@ -2573,3 +2573,59 @@ A follow-up window prototype (`/tmp/t5963-win-fg/`: `TerminalWriteScheduler` in 
    - `apps/web/src/layout/Workspace.tsx` (`if (!f || !visible.has(p.id)) return null;`) already unmounts inactive tabs, so hidden tabs do not mount `TerminalView` or `xterm.js`.
 
 
+### Terminal echo during a preview load (t-12641, 2026-12-22)
+
+On gmktec-ubuntu (Ryzen 7 PRO 6850H), headless Chromium (Playwright build 1255) and a scratch node used the same local hub.
+The browser connected directly to the hub. Only the node’s link to the hub went through a loopback relay. Terminal
+and preview traffic shared that link. Each direction had one 256 KiB FIFO per TCP connection on the relay, with up to 4 KiB per chunk.
+Each chunk took its size divided by the link rate to send, with half the stated RTT added in each direction.
+A full queue stopped reads. TCP and Node.js buffers were additional, so the queue size alone does not bound
+the delay. The model adds no packet loss or jitter. The queue alone takes about 419 ms to drain at 5 Mbit/s. The direct run used no relay.
+
+Reproduce with Node.js 24, Python 3, a built web client and the binaries described in
+[`browser-harness.mjs`](../../scripts/browser-harness.mjs). The measurements used the existing debug build
+of 0.3.92 (a Linux test build on `d07fb02c6` with the t-12694 checkpoint patch, binary SHA-256 prefix `797a5bd91cc598af`, web entry `index-B-WxR7x3.js`).
+
+```sh
+export PW_DIR="$PWD/apps/web"
+export CHROME="$HOME/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome"
+export AGORA_TEST_BINARY="$PWD/target/debug/agora"  # or the equivalent binary in a separate target directory
+for rate in 0 100 20 5; do node scripts/perf-preview-echo.mjs "$rate"; done
+```
+
+Each profile started with five warm-up keys. Each of three rounds then started with 30 HEAD requests through the same link model, timed from TLS readiness
+to response headers. This estimates the idle round trip including hub processing. The terminal received 40 keys with the preview idle, then keys during one page load, 40 more
+while idle and finally keys during a single 32 MiB download. The page fetched 240 uncached 64 KiB files,
+six at a time. Load time includes navigation and ends after reading the last body. The driver waited 15 ms after each displayed echo
+before sending the next key. A key counted in a load if it was pressed during the load, even if its echo came later.
+
+A Python stand-in on a raw PTY printed a unique marker for each key. **Frame** measures keydown to the WebSocket message
+containing that marker. **Display** runs to the next animation frame after the marker appeared in the terminal
+rows, including headless frame scheduling. Values pool the three rounds and are in milliseconds.
+
+| Mbit/s, RTT | Phase | Keys | Frame p50 / p95 / p99 / max | Display p50 / p95 / p99 / max | Load p50 / max |
+| --- | --- | ---: | --- | --- | --- |
+| Direct | before | 120 | 2.6 / 3.2 / 12.5 / 12.7 | 16.8 / 17.7 / 18.8 / 20.8 | — |
+| Direct | page | 57 | 4.3 / 6.6 / 8.9 / 8.9 | 16.9 / 18.1 / 33.6 / 33.6 | 672.7 / 679.5 |
+| Direct | after | 120 | 2.5 / 3.2 / 3.7 / 5.3 | 16.8 / 17.6 / 32.6 / 33.4 | — |
+| Direct | download | 41 | 3.8 / 6.6 / 9.9 / 9.9 | 17.2 / 18.1 / 33.7 / 33.7 | 485.5 / 504.5 |
+| 100, 2 ms | before | 120 | 5.1 / 6.6 / 20.1 / 27.3 | 16.9 / 18.1 / 49.5 / 50.5 | — |
+| 100, 2 ms | page | 95 | 14.0 / 22.9 / 35.6 / 35.6 | 17.6 / 51.1 / 51.4 / 51.4 | 1381.6 / 1387.8 |
+| 100, 2 ms | after | 120 | 5.1 / 5.9 / 6.2 / 6.7 | 16.9 / 17.7 / 31.4 / 33.1 | — |
+| 100, 2 ms | download | 179 | 14.3 / 21.8 / 22.4 / 23.7 | 17.7 / 51.0 / 51.2 / 53.4 | 2750.7 / 2756.7 |
+| 20, 20 ms | before | 120 | 23.5 / 25.0 / 41.6 / 41.9 | 50.2 / 51.1 / 51.3 / 51.3 | — |
+| 20, 20 ms | page | 163 | 100.8 / 136.5 / 157.1 / 158.5 | 116.6 / 150.7 / 168.1 / 168.5 | 6765.1 / 6815.1 |
+| 20, 20 ms | after | 120 | 23.3 / 23.8 / 23.9 / 24.0 | 50.2 / 51.0 / 51.3 / 51.3 | — |
+| 20, 20 ms | download | 387 | 79.1 / 87.2 / 88.4 / 96.1 | 84.1 / 101.2 / 102.5 / 118.2 | 13606.6 / 13612.0 |
+| 5, 40 ms | before | 120 | 43.6 / 44.6 / 53.0 / 53.4 | 50.4 / 67.3 / 67.4 / 67.5 | — |
+| 5, 40 ms | page | 215 | 299.3 / 539.1 / 616.4 / 634.6 | 317.0 / 549.5 / 618.3 / 649.8 | 25709.6 / 25841.4 |
+| 5, 40 ms | after | 120 | 43.4 / 44.3 / 44.5 / 61.7 | 50.4 / 67.1 / 67.3 / 67.5 | — |
+| 5, 40 ms | download | 393 | 394.5 / 403.2 / 404.4 / 415.6 | 400.5 / 417.4 / 418.0 / 418.2 | 54118.2 / 54121.3 |
+
+The median of the three per-round HEAD medians was 0.58 / 3.28 / 21.70 / 43.85 ms in table order. All 2490 measured keys had both a matching frame and a displayed echo.
+
+**Typing slowed by more than 50 ms** at 20 and 5 Mbit/s during page loads. Median display time rose by
+66.4 and 266.6 ms respectively and returned to baseline when the page finished. At 5 Mbit/s the single
+download added 350.1 ms. The frame timings show most of the delay was present before rendering.
+These are simulated links on one machine. The next comparison (t-12953) is aggregate preview pacing
+versus the current relay, measuring the cost to page and download times too. No product pacing changed.

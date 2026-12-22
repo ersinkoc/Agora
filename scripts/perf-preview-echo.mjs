@@ -1,10 +1,13 @@
 // t-12641. Run with the prerequisites of browser-harness.mjs, locally first.
-// For a remote run use only a disposable hub, with the harness's AGORA_REMOTE_* variables.
+// node scripts/perf-preview-echo.mjs [100|20|5] for a direct run or a simulated uplink in Mbit/s.
 // Chromium and the scratch node run together. Two pages share a device and the node's uplink.
 // The Python stand-in echoes a numbered marker so unrelated redraws cannot finish a sample.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { connect } from 'node:net';
+import { Worker } from 'node:worker_threads';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { request } from 'node:https';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startStack } from './browser-harness.mjs';
@@ -45,17 +48,23 @@ function stats(values) {
   return { n: xs.length, p50: median, p95: at(.95), p99: at(.99), worst: xs.at(-1) };
 }
 
-async function baseline(origin) {
-  const { hostname, port } = new URL(origin);
+// RTT proxy through the same link model, without preview traffic. Time the HEAD request
+// from TLS readiness to response headers, excluding TCP and TLS connection establishment.
+async function baseline(port, hubDir) {
+  const ca = readFileSync(join(hubDir, 'ca.pem'));
   const times = [];
   for (let i = 0; i < 30; i++) {
-    const start = performance.now();
-    const socket = connect(Number(port || 443), hostname === 'localhost' ? '127.0.0.1' : hostname);
-    socket.setTimeout(5000, () => socket.destroy(new Error('TCP connect timed out')));
-    try {
-      await once(socket, 'connect');
-      times.push(performance.now() - start);
-    } finally { socket.destroy(); }
+    const req = request({ host: 'localhost', family: 4, port, agent: false, ca, method: 'HEAD', path: '/' });
+    req.setTimeout(5000, () => req.destroy(new Error('baseline timed out')));
+    let start;
+    req.once('socket', socket => socket.once('secureConnect', () => {
+      start = performance.now();
+      req.end();
+    }));
+    const [res] = await once(req, 'response');
+    times.push(performance.now() - start);
+    res.resume();
+    await once(res, 'end');
   }
   return stats(times);
 }
@@ -162,11 +171,27 @@ async function terminal(page) {
   };
 }
 
+assert(!process.env.AGORA_REMOTE_ORIGIN, 'use only a local scratch hub');
+const mbps = Number(process.argv[2] ?? 0);
+const rtt = new Map([[0, 0], [100, 2], [20, 20], [5, 40]]).get(mbps);
+assert(rtt !== undefined, 'expected 100, 20 or 5 Mbit/s, or omit for direct');
+const capacity = 256 * 1024;
+let worker;
+let nodePort;
+async function nodeRelay(port) {
+  worker = new Worker(new URL('./perf-preview-link.mjs', import.meta.url), {
+    workerData: { port, mbps, rtt, capacity },
+  });
+  [nodePort] = await once(worker, 'message');
+  return nodePort;
+}
+
 let stack;
 try {
+  console.log(JSON.stringify({ mbps: mbps || 'direct', rtt, queueBytes: mbps ? capacity : 0 }));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  stack = await startStack({ shellLaunch: ['python3', '-c', program] });
+  stack = await startStack({ shellLaunch: ['python3', '-c', program], nodeRelay: mbps ? nodeRelay : undefined });
   const { page, origin } = stack;
   const frame = await openPreview(page, origin, server.address().port);
   await stack.start('Shell');
@@ -174,7 +199,7 @@ try {
   for (let i = 0; i < 5; i++) await key();
   const summary = new Map();
   for (let round = 1; round <= 3; round++) {
-    console.log(JSON.stringify({ round, tcpConnectMs: await baseline(origin) }));
+    console.log(JSON.stringify({ round, headMs: await baseline(nodePort ?? stack.port, stack.hubDir) }));
     for (const phase of ['before', 'page', 'after', 'download']) {
       const samples = [];
       let traffic;
@@ -204,5 +229,6 @@ try {
   assert.deepEqual(stack.errors, []);
 } finally {
   await stack?.close();
+  await worker?.terminate();
   server.close();
 }
