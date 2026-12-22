@@ -46,6 +46,11 @@ export interface DiffFile {
   numstat?: boolean;
   /** ADR-0071: the diff text did not reach this file. */
   unread?: boolean;
+  /** Not a plain text file on both sides (a link, a submodule, or a file that became one): its lines are the link's target or the
+   *  submodule's commit, so there is no rest of the file to show around them. */
+  special?: boolean;
+  /** A copy of another file (its status is `added`): with no lines it is the same text, not an empty file. */
+  copy?: boolean;
 }
 
 /** A changed secret file as `git.diff` reports it (`GitDiffResult.secret_files`): counts only, no value. */
@@ -257,6 +262,9 @@ export function parseHunks(text: string): Pick<DiffFile, 'added' | 'removed' | '
   return out;
 }
 
+// A link (120000) or a submodule (160000) in a record's headers.
+const SPECIAL_MODE = /^(?:index [0-9a-f]+\.\.[0-9a-f]+|(?:new|deleted) file mode|(?:old|new) mode) 1[26]0000$/;
+
 export function parseDiff(text: string, cut = isTruncated(text)): DiffFile[] {
   const files: DiffFile[] = [];
   let cur: DiffFile | undefined;
@@ -320,11 +328,12 @@ export function parseDiff(text: string, cut = isTruncated(text)): DiffFile[] {
       }
     } else if (hunk === undefined) {
       // File headers, before the first hunk.
+      if (SPECIAL_MODE.test(raw)) cur.special = true;
       if (raw.startsWith('new file mode')) cur.status = 'added';
       else if (raw.startsWith('deleted file mode')) cur.status = 'deleted';
       else if (raw.startsWith('rename from ')) { cur.oldPath = unquote(raw.slice('rename from '.length)); cur.status = 'renamed'; }
       else if (raw.startsWith('rename to ')) { cur.path = unquote(raw.slice('rename to '.length)); cur.status = 'renamed'; }
-      else if (raw.startsWith('copy to ')) { cur.path = unquote(raw.slice('copy to '.length)); cur.status = 'added'; }
+      else if (raw.startsWith('copy to ')) { cur.path = unquote(raw.slice('copy to '.length)); cur.status = 'added'; cur.copy = true; }
       // The name comes from the header, not from this line: `Binary files a/x and b/y differ` cannot be split where a name itself
       // holds " and " (`b/Terms and Conditions.pdf`).
       else if (raw.startsWith('Binary files ') || raw === 'GIT binary patch') cur.binary = true;
@@ -342,7 +351,26 @@ export function parseDiff(text: string, cut = isTruncated(text)): DiffFile[] {
     }
   }
   if (cut && !cutAtNextFile && cur) cur.partial = true;
-  return files;
+  return joinTypeChanges(files);
+}
+
+// Git writes a file that became a link (or the other way round) as two records of one name: the old one deleted, the new one added.
+// It is one changed file: the old lines, then the new ones.
+function joinTypeChanges(files: DiffFile[]): DiffFile[] {
+  const out: DiffFile[] = [];
+  for (const f of files) {
+    const was = out.at(-1);
+    if (!was || was.path !== f.path || was.status !== 'deleted' || f.status !== 'added') { out.push(f); continue; }
+    const shift = was.lines.length;
+    out[out.length - 1] = {
+      path: f.path, status: 'modified', binary: was.binary || f.binary, special: true,
+      added: was.added + f.added, removed: was.removed + f.removed,
+      lines: was.lines.concat(f.lines),
+      hunks: [...was.hunks, ...f.hunks.map((h) => ({ ...h, at: h.at + shift }))],
+      ...(was.partial || f.partial ? { partial: true } : {}),
+    };
+  }
+  return out;
 }
 
 /** One row of the side-by-side view: the old line on the left, the new one on the right, or a hunk heading across both. */
@@ -450,7 +478,7 @@ const endOf = (start: number, count: number) => (count === 0 ? start : start + c
 const startOf = (start: number, count: number) => (count === 0 ? start + 1 : start);
 
 export function gapsOf(file: DiffFile): Gap[] {
-  if (file.binary || file.status === 'added' || file.status === 'deleted' || file.hunks.length === 0) return [];
+  if (file.binary || file.special || file.status === 'added' || file.status === 'deleted' || file.hunks.length === 0) return [];
   const gaps: Gap[] = [];
   let newEnd = 0;
   let oldEnd = 0;

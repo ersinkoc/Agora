@@ -128,4 +128,37 @@ describe('a diff that names every changed file', () => {
     expect(host.textContent).not.toContain('not read');
     act(() => root.unmount()); host.remove();
   });
+
+  const shown = async (load: (path?: string) => Promise<DiffSource>) => {
+    const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
+    await act(async () => { root.render(<ChangesView load={load} />); await Promise.resolve(); });
+    return { host, done: () => { act(() => root.unmount()); host.remove(); } };
+  };
+
+  it('says it failed when the file alone comes back with a name and no text (F518754)', async () => {
+    const only = { ...CUT, diff: '', paths: [{ path: bytes('src/b.ts'), status: 2 }] };
+    const { host, done } = await shown(() => Promise.resolve(diffSource(only)));
+    const readIt = [...host.querySelectorAll('button')].find((x) => x.textContent === 'Read only this file') as HTMLButtonElement;
+    await act(async () => { readIt.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('This file alone is still too large to read.');
+    done();
+  });
+
+  it.each([
+    ['a new empty file', 'diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29\n', 'This new file is empty.'],
+    ['a deleted empty file', 'diff --git a/e b/e\ndeleted file mode 100644\nindex e69de29..0000000\n', 'This file was empty when it was deleted.'],
+    ['a change of permissions', 'diff --git a/e b/e\nold mode 100644\nnew mode 100755\n', 'Only the name or the permissions of this file changed.'],
+    ['an exact copy', 'diff --git a/e b/c\nsimilarity index 100%\ncopy from e\ncopy to c\n', 'Only the name or the permissions of this file changed.'],
+  ])('%s says what happened (F518755)', async (_, text, words) => {
+    const { host, done } = await shown(() => Promise.resolve(text));
+    expect(host.textContent).toContain(words);
+    done();
+  });
+
+  it('a new file cut off before its first line is not called empty', async () => {
+    const { host, done } = await shown(() => Promise.resolve({ diff: 'diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69', cut: true }));
+    expect(host.textContent).toContain('This file is cut off');
+    expect(host.textContent).not.toContain('is empty');
+    done();
+  });
 });

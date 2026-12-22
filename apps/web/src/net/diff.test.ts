@@ -467,3 +467,28 @@ describe('copies in a workspace diff', () => {
     expect(files.find(({ path }) => path === 'renamed.txt')).toMatchObject({ status: 'renamed', oldPath: 'old.txt' });
   });
 });
+
+// F518753: git's own text for a file that became a link, a link with another target, and a submodule at another commit.
+describe('links, submodules and a file that became a link', () => {
+  const BECAME_LINK = 'diff --git a/e b/e\ndeleted file mode 100644\nindex e69de29..0000000\ndiff --git a/f b/f\ndeleted file mode 100644\nindex 422c2b7..0000000\n--- a/f\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\ndiff --git a/f b/f\nnew file mode 120000\nindex 0000000..c1b0730\n--- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+x\n\\ No newline at end of file\n';
+  const LINK = 'diff --git a/l b/l\nindex 4d1ae35..e25f181 120000\n--- a/l\n+++ b/l\n@@ -1 +1 @@\n-f\n\\ No newline at end of file\n+y\n\\ No newline at end of file\n';
+
+  it('a file that became a link is one changed file with both halves', () => {
+    const files = parseDiff(BECAME_LINK);
+    expect(files.map((f) => [f.path, f.status, f.added, f.removed])).toEqual([['e', 'deleted', 0, 0], ['f', 'modified', 1, 2]]);
+    const f = files[1]!;
+    expect(f.lines.map((l) => [l.kind, l.text])).toEqual([['hunk', '@@ -1,2 +0,0 @@'], ['del', 'a'], ['del', 'b'], ['hunk', '@@ -0,0 +1 @@'], ['add', 'x']]);
+    expect(f.hunks.map((h) => f.lines[h.at]?.kind)).toEqual(['hunk', 'hunk']);
+    expect(gapsOf(f)).toEqual([]);
+  });
+
+  it('two files deleted and added under different names stay two', () => {
+    expect(parseDiff(BECAME_LINK.replaceAll('b/f\nnew', 'b/g\nnew').replace('+++ b/f', '+++ b/g')).map((f) => f.path)).toEqual(['e', 'f', 'g']);
+  });
+
+  it('a link and a submodule have no rest of the file; a plain file has', () => {
+    expect(gapsOf(parseDiff(LINK)[0]!)).toEqual([]);
+    expect(gapsOf(parseDiff(LINK.replace(' 120000', ' 160000'))[0]!)).toEqual([]);
+    expect(gapsOf(parseDiff(LINK.replace(' 120000', ' 100644'))[0]!)).toHaveLength(1);
+  });
+});

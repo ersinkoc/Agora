@@ -31,7 +31,8 @@ The review screen opens from an agent's "files changed" chip, from Changes in De
   opening a folded folder they reach.
 - Right: one file at a time, unified or side by side (remembered per browser), line numbers on both sides, the changed part
   of a changed line marked, long lines wrapped on request. A new or deleted file is one column. A rename shows the old name;
-  a binary file, or one whose name or permissions alone changed, says so.
+  a binary file, an empty one, or one whose name or permissions alone changed, says so. A file that became a link (or the
+  other way round) is one changed file with its old and new lines; a link or a submodule has no "rest of the file" to show.
 - Unchanged lines between hunks are folded. "Show N unchanged lines" or "Whole file" reads the file as it is now
   (`files.read`) and shows them only while it still holds the diff's new side; otherwise it asks to read the changes again.
   The file's own diff is read again to catch a change inside a folded region, except for a renamed file: a diff of the new
@@ -40,7 +41,8 @@ The review screen opens from an agent's "files changed" chip, from Changes in De
 - A diff the node cuts at 512 KiB says so. A machine that names every changed file (ADR-0071) gets each one in the list: the
   files the text does not reach (or new files past the 50 the text shows) are marked "not read" in place of their counts, the
   notice says how many of how many have no lines here, and the screen opens on a file it could read. Picking one says why it has
-  no lines and offers "Read only this file" (`git.diff` with its path); once read, the list counts it. A binary one says it is
+  no lines and offers "Read only this file" (`git.diff` with its path); once read, the list counts it; when the file
+  alone is too large too, it says so. A binary one says it is
   binary. A copy shows as added and a change of type as changed. The cut-off last file can be read on its own the same way. From an older machine, with no names, the notice says how
   many files were read and at least how many of the files the machine counts are not listed (the node counts an untracked folder
   as one path, so the number is a floor). Screens: `changes-unread-*.png`, `changes-unread-read-*.png`

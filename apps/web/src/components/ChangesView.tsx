@@ -183,7 +183,11 @@ export function ChangesView({ load, read, changed }: {
     const put = rounds.bind((v: DiffFile | 'failed') => setSingle((s) => new Map(s).set(path, v)));
     setSingle((s) => new Map(s).set(path, 'loading'));
     load(path).then(
-      (text) => { const f = readDiff(text).find((x) => x.path === path); put(f && !f.partial ? f : 'failed'); },
+      (text) => {
+        const f = readDiff(text).find((x) => x.path === path);
+        // An answer that only names the file again brought nothing to show: say so, never the same button once more.
+        put(f && !f.partial && (!f.unread || f.binary) ? f : 'failed');
+      },
       () => put('failed'),
     );
   };
@@ -400,8 +404,8 @@ export function FileBody({ file, layout, wrap, text, opened, canExpand, onOpenGa
 
   if (file.secret) return <div role="note" className="flex items-start gap-2 p-4 text-muted"><Icon name="lock" className="mt-0.5 size-4" /><div><p className="m-0 font-semibold text-ink">{t('changes-secret')}</p><p className="m-0 text-xs">{t('files-secret')}</p></div></div>;
   if (file.binary) return <>{notices}<p className="muted p-4">{t('changes-binary')}</p></>;
-  if (file.unread) return <>{notices}</>;
-  if (file.hunks.length === 0) return <>{notices}<p className="muted p-4">{t('changes-no-lines')}</p></>;
+  if (file.unread || (file.partial && file.hunks.length === 0)) return <>{notices}</>;
+  if (file.hunks.length === 0) return <>{notices}<p className="muted p-4">{t(file.status === 'added' && !file.copy ? 'changes-empty-added' : file.status === 'deleted' ? 'changes-empty-deleted' : 'changes-no-lines')}</p></>;
 
   let budget = showAll ? Infinity : ROW_LIMIT;
   let total = 0;
