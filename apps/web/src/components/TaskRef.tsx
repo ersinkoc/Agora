@@ -1,9 +1,10 @@
 // t-10886: a task's number written in text (a Team chat message, an agent's reply, a task's details) opens that task on the Board. The
-// text is escaped first (`visible`, or the caller's), then read for numbers, so a hidden character never hides inside a link; a number
+// text is escaped first (`visibleText`, or the caller's), then read for numbers, so a hidden character never hides inside a link; a number
 // opens only when the window knows exactly one task by it (in the text's own project when one is named), and stays plain text otherwise.
 import { createContext, useContext, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 
 export interface TaskRefTarget { title: string; open: () => void }
 /** The task a number names, for the window's Board; `project` narrows it to that project's board. */
@@ -43,9 +44,9 @@ export function taskRefPieces(text: string): { text: string; ref?: string }[] {
   return out;
 }
 
-/** Text with the task numbers in it as links. `shown` escapes the text as the place shows it (`visible` unless given); `onFollow` runs
+/** Text with the task numbers in it as links. `shown` escapes the text as the place shows it (`visibleText` unless given); `onFollow` runs
  *  before the task opens (a reader dialog closes itself). Without the window's Board (`TaskRefContext`), it is the text alone. */
-export function TaskRefText({ text, project, shown = visible, onFollow }: {
+export function TaskRefText({ text, project, shown = visibleText, onFollow }: {
   text: string;
   project?: string;
   shown?: (raw: string) => string;
@@ -59,7 +60,7 @@ export function TaskRefText({ text, project, shown = visible, onFollow }: {
   return pieces.map((p, i) => {
     const target = p.ref ? lookup(p.ref, project) : undefined;
     if (!target) return p.text;
-    const label = t('palette-open-task', { id: p.text, title: visible(target.title) });
+    const label = t('palette-open-task', { id: p.text, title: visibleText(target.title) });
     return <button key={i} type="button" dir="ltr" data-task-ref={p.ref} title={label} aria-label={label}
       className="tap-inline cursor-pointer font-mono text-[0.92em] text-accent underline underline-offset-2 hover:brightness-110"
       onClick={(event) => { event.stopPropagation(); onFollow?.(); target.open(); }}><span>{p.text}</span></button>;

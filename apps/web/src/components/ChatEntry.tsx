@@ -20,6 +20,7 @@ import type { CommandModel } from '../model';
 import { StateMark } from './StateBadge';
 import { alwaysText } from '../net/always';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 
 // How one conversation entry looks. Everything here was written by an agent or a person: it is drawn as React text, never as HTML
 // (the one exception is the syntax highlighter's own output, which is escaped text inside <span class> tags).
@@ -35,7 +36,7 @@ function Inlines({ parts }: { parts: Inline[] }) {
       // `href` passed `safeLink` when it was read: http or https only. It opens without access to this window. On a touch screen it reaches
       // into the lines above and below (#1073); its text, in the inner span, stays above a neighbouring link's reach (`.tap-inline`).
       // Its tooltip, and the conversation's hint (LinkHint.tsx), say where it goes (F2540).
-      : p.kind === 'link' && p.href ? <a key={i} href={p.href} target="_blank" rel="noopener noreferrer" title={p.href} data-chat-link className="tap-inline text-accent underline underline-offset-2 hover:brightness-110"><span>{visible(p.text)}</span></a>
+      : p.kind === 'link' && p.href ? <a key={i} href={p.href} target="_blank" rel="noopener noreferrer" title={p.href} data-chat-link className="tap-inline text-accent underline underline-offset-2 hover:brightness-110"><span>{visibleText(p.text)}</span></a>
         : <span key={i}><TaskRefText text={p.text} /></span>)}</>;
 }
 
@@ -187,7 +188,7 @@ export const UserText = memo(function UserText({ line, state }: { line: ChatLine
       <div className={`max-w-full rounded-l rounded-ee-xs border bg-personentry text-personentry-ink px-3.5 py-2.5 ${state ? 'border-dashed border-[var(--person-entries-line,var(--line-accent))] opacity-80' : 'border-personentry-line'}`} title={fullStamp(line.atMs)} data-role="user" data-queued={state}>
         {!words && <span className="sr-only">{t('chat-you')}: </span>}
         {line.images && <SentImages images={line.images} />}
-        {words && <div className="break-words whitespace-pre-wrap"><span className="sr-only">{t('chat-you')}: </span>{visible(line.text)}</div>}
+        {words && <div className="break-words whitespace-pre-wrap"><span className="sr-only">{t('chat-you')}: </span>{visibleText(line.text)}</div>}
       </div>
       {/* Copy leads, so the time ends where the bubble ends while Copy is hidden (with a mouse, until hover). */}
       <div className="flex items-center justify-end gap-2 text-xs text-muted" data-user-foot>
@@ -249,7 +250,7 @@ export function Thought({ text, seconds, live = false }: { text: string; seconds
         <span>{live ? t('chat-thinking') : seconds && seconds > 0 ? t('chat-thought-for', { time: preciseDuration(seconds * 1000) }) : t('chat-act-think')}</span>
         <Icon name="chevron" className="ms-auto size-3 transition-transform motion-reduce:transition-none rtl:rotate-180 group-open:rotate-90!" />
       </summary>
-      <div className="px-3.5 pt-0.5 pb-3 ps-9 text-[0.8125rem] break-words whitespace-pre-wrap text-muted italic">{visible(text)}</div>
+      <div className="px-3.5 pt-0.5 pb-3 ps-9 text-[0.8125rem] break-words whitespace-pre-wrap text-muted italic">{visibleText(text)}</div>
     </details>
   );
 }

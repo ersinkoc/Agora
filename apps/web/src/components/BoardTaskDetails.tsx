@@ -206,7 +206,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
         <select multiple size={4} value={draft.dependsOn} className={inputStyle}
           onChange={event => setDraft({ ...draft, dependsOn: Array.from(event.target.selectedOptions, option => option.value) })}>
           {board.tasks.filter(item => item.taskId && item.status !== 'done').map(item =>
-            <option key={item.id} value={item.taskId}>{visible(item.title)} · {visible(item.taskId ?? '')}</option>)}
+            <option key={item.id} value={item.taskId}>{visibleText(item.title)} · {visible(item.taskId ?? '')}</option>)}
         </select>
       </label>}
     </fieldset>
@@ -294,7 +294,7 @@ export type TaskIntent = 'take-back' | 'take-back-todo' | 'mark-done' | 'send-to
 /** t-10932: a task this one waits for, by title and number: a chip that opens its details where the board shows it, else a plain tag. */
 function Dependency({ id, task, onOpen }: { id: string; task?: BoardTaskModel; onOpen?: (id: string) => void }) {
   const number = taskNumberOf(id);
-  const title = task ? visible(task.title).trim() || t('board-task-untitled') : undefined;
+  const title = task ? visibleText(task.title).trim() || t('board-task-untitled') : undefined;
   // ADR-0195: where it stands when that matters for this task: in Review (this one can start, not be accepted) or Done.
   const stands = task?.status === 'review' || task?.status === 'done' ? task.status : undefined;
   const words = <>
@@ -559,7 +559,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   const opened = () => { navigated.current = true; onClose(); onNavigate?.(); };
   const [found, setFound] = useState<string>();
   const picked = task ?? (found ? { id: found, taskId: found, title: t('board-task-by-id', { id: found }), status: 'open' as const, owner: '' } : undefined);
-  const title = picked ? visible(picked.title).trim() || t('board-task-untitled') : (lookup ? t('board-task-find') : todo ? t('board-task-add-to', { column: t('board-col-todo') }) : t('board-task-add'));
+  const title = picked ? visibleText(picked.title).trim() || t('board-task-untitled') : (lookup ? t('board-task-find') : todo ? t('board-task-add-to', { column: t('board-col-todo') }) : t('board-task-add'));
   const [saving, setSaving] = useState(false);
   let body: ReactNode;
   if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} {...(gone ? { gone } : {})} />;

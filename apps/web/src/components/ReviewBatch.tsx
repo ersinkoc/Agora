@@ -7,9 +7,10 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, type Key
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 import type { BoardModel } from '../net/view';
 import { BoardReview, BoardReviewContext, reviewMayDecide } from './BoardReview';
-import { TITLE_MAX, plain } from './boardColumns';
+import { TITLE_MAX, plain, plainProse } from './boardColumns';
 import { acceptInTurn, choiceOf, type AcceptOutcome, type ReviewChoice } from './reviewAccept';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -192,7 +193,7 @@ export function useReviewBatch(board: BoardModel, shown: readonly string[]): {
   }, [phase, hidden]);
   const why = (outcome: AcceptOutcome | undefined) => t(`board-batch-why-${outcome ?? 'unsent'}`);
   const failed = list.filter(choice => outcomes.get(choice.id) !== 'accepted');
-  const rowTitle = (choice: ReviewChoice) => <span className="min-w-0 font-semibold wrap-anywhere" dir="auto" title={visible(choice.title)}>{plain(visible(choice.title).trim() || t('board-task-untitled'), TITLE_MAX)}</span>;
+  const rowTitle = (choice: ReviewChoice) => <span className="min-w-0 font-semibold wrap-anywhere" dir="auto" title={visibleText(choice.title)}>{plainProse(visibleText(choice.title).trim() || t('board-task-untitled'), TITLE_MAX)}</span>;
   const dialog = phase && !(phase === 'run' && hidden) && <Dialog.Root open onOpenChange={open => {
     if (open) return;
     if (phase === 'confirm') { setPhase(undefined); setList([]); }

@@ -6,7 +6,7 @@ import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import type { MenuItem } from '../layout/Menu';
 import { Icon } from './Icon';
-import { plain } from './boardColumns';
+import { plainProse } from './boardColumns';
 import type { GiveTask } from '../net/give';
 import { contextLabel, shortCount } from './sessionChoice';
 
@@ -42,8 +42,8 @@ export const spans = (items: readonly Pick<MenuItem, 'label'>[]): boolean[] => {
 /** The "Give a task" menu's rows: a task's title is cut in the row, and a cut one is whole in its tooltip and accessible description. */
 export function giveMenu(tasks: readonly GiveTask[], pick: (task: GiveTask) => void): MenuItem[] {
   return tasks.map(task => {
-    const whole = plain(task.title, 256) || t('board-task-untitled');
-    const label = plain(task.title, 60) || t('board-task-untitled');
+    const whole = plainProse(task.title, 256) || t('board-task-untitled');
+    const label = plainProse(task.title, 60) || t('board-task-untitled');
     return { label, ...(label !== whole ? { title: whole } : {}), run: () => pick(task) };
   });
 }

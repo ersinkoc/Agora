@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState 
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 import { isOwnPost, useMineVersion } from '../net/teamChatPost';
 import { messageRoom, projectNames, roomKey } from '../net/chatRooms';
 import type { NoticeRowModel } from '../net/notices';
@@ -112,7 +113,7 @@ export function messageKeys(messages: readonly MessageModel[], keyOf = msgKey): 
  *  project when the mailbox is a room's), as a number in any other reader of the window opens (`TaskRef.tsx`); else the Board. */
 function TaskChip({ id, text, project, onChip }: { id: string; text: string; project?: string; onChip?: (kind: string, value: string) => void }) {
   const target = useContext(TaskRefContext)?.(id, project);
-  const label = target && t('palette-open-task', { id: text, title: visible(target.title) });
+  const label = target && t('palette-open-task', { id: text, title: visibleText(target.title) });
   return (
     <button type="button" className="chat-mailbox__chip chat-mailbox__chip--task"
       {...(target ? { 'data-task-ref': id.toLowerCase(), 'aria-label': label, title: label } : {})}

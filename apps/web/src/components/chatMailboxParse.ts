@@ -3,6 +3,7 @@
 // Agent text is untrusted data: never parsed as HTML, control/bidi chars stripped via visible().
 import { searchFold } from '../searchFold';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 import { standsAsWord } from './TaskRef';
 import type { MessageModel } from '../net/view';
 
@@ -213,7 +214,7 @@ export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
   const cached = CACHE.get(m);
   if (cached) return cached;
 
-  const cleanBody = visible(m.body).replace(/\r\n/g, '\n');
+  const cleanBody = visibleText(m.body);
   const chMatch = CHANNEL_PREFIX.exec(cleanBody);
   const channel = chMatch?.[1] ?? (m.to.startsWith('#') ? visible(m.to) : undefined);
   const bodyNoChan = chMatch ? cleanBody.slice(chMatch[0].length) : cleanBody;

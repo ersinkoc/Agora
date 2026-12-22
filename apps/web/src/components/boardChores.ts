@@ -2,7 +2,7 @@ import { searchFold } from '../searchFold';
 import { replaceHidden } from '../net/hidden';
 import { TEAM_ROLES, type TeamRoleName } from '../net/team';
 import type { BoardTaskModel } from '../net/view';
-import { OWNER_MAX, TITLE_MAX, columnsOf, pageOf, plain, type ColumnId } from './boardColumns';
+import { OWNER_MAX, TITLE_MAX, columnsOf, pageOf, type ColumnId, plainProse } from './boardColumns';
 
 // ADR-0096 decision 6 (step 3): the board chores the window does itself, with no agent and no model: filter, sort and group the tasks it
 // already has. Plain code over the board's data, in this window only: nothing is sent, nothing is stored on the board, and no task changes.
@@ -73,7 +73,7 @@ export function choreTasks(tasks: readonly BoardCard[], q: BoardQuery): BoardCar
     && (!q.machine || identity(task, 'machine').id === q.machine));
   if (q.sort === 'newest') return kept.reverse();
   if (q.sort === 'title') {
-    const title = (task: BoardTaskModel) => plain(task.title, TITLE_MAX);
+    const title = (task: BoardTaskModel) => plainProse(task.title, TITLE_MAX);
     return kept.map((task, i) => ({ task, i, key: title(task) }))
       .sort((a, b) => a.key.localeCompare(b.key, undefined, { sensitivity: 'base', numeric: true }) || a.i - b.i).map((x) => x.task);
   }

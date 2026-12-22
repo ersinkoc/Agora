@@ -7,11 +7,12 @@ import { AgentMenuContext } from './agentMenu';
 import { getLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 import { agoWords } from '../net/time';
 import type { NoticeRowModel } from '../net/notices';
 import { messageFor, TEAM_CHANNEL, type MessageModel } from '../net/view';
 import { setChatFocus, useChatFocus } from './chatFocus';
-import { OWNER_MAX, plain, TITLE_MAX } from './boardColumns';
+import { OWNER_MAX, plain, TITLE_MAX, plainProse } from './boardColumns';
 import { Icon } from './Icon';
 import { kindOf } from './AgentTile';
 import { AgentAvatar, RoleBadge, Tag } from './kit';
@@ -90,10 +91,10 @@ function FlowRow({ n, flow, now }: { n: NoticeRowModel; flow: NonNullable<Notice
       <span className="team-msg__to">{t('team-chat-flow-to')}</span>
       <When atMs={n.atMs} now={now} />
     </span>
-    <span dir="auto" className="team-msg__body" title={visible(flow.text)}>{plain(flow.text, FLOW_TEXT_MAX)}</span>
+    <span dir="auto" className="team-msg__body" title={visibleText(flow.text)}>{plainProse(flow.text, FLOW_TEXT_MAX)}</span>
     <span className="team-msg__foot">
       <span className="team-msg__tag" title={visible(n.project)}><Tag>{plain(n.project, OWNER_MAX)}</Tag></span>
-      {n.title !== undefined && <span dir="auto" className="min-w-0 truncate text-muted">{plain(n.title, TITLE_MAX) || t('board-task-untitled')}</span>}
+      {n.title !== undefined && <span dir="auto" className="min-w-0 truncate text-muted">{plainProse(n.title, TITLE_MAX) || t('board-task-untitled')}</span>}
     </span>
   </div>;
 }
@@ -109,7 +110,7 @@ export function NoticeRow({ n, now }: { n: NoticeRowModel; now: number }) {
       <span className="team-msg__to">{t('team-chat-notice-accepted')}</span>
       <When atMs={n.atMs} now={now} />
     </span>
-    <span dir="auto" className="team-msg__body">{n.title !== undefined ? plain(n.title, TITLE_MAX) || t('board-task-untitled') : t('team-chat-notice-unseen')}</span>
+    <span dir="auto" className="team-msg__body">{n.title !== undefined ? plainProse(n.title, TITLE_MAX) || t('board-task-untitled') : t('team-chat-notice-unseen')}</span>
     <span className="team-msg__foot"><span className="team-msg__tag" title={visible(n.project)}><Tag>{plain(n.project, OWNER_MAX)}</Tag></span></span>
   </div>;
 }

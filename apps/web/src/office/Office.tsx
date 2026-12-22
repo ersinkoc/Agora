@@ -12,6 +12,7 @@ import { Mark, StateBadge } from '../components/StateBadge';
 import { t } from '../i18n';
 import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 import { sameProject } from '../terminal/typingGrant';
 import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
@@ -956,7 +957,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                     <ul>{assigned.map((task) => {
                       // Office round 5: where the holder says it got to, its checkpoint's own words (ADR-0156), with when it wrote them.
                       const note = checkpointNote(task);
-                      return <li key={task.id} dir="auto">{visible(task.title || t('board-task-untitled'))}
+                      return <li key={task.id} dir="auto">{visibleText(task.title || t('board-task-untitled'))}
                         {note && <small className="office-checkpoint"><span>{note.atMs ? t('office-agent-checkpoint-at', { time: changeAgo(note.atMs, now) })
                           : t('office-agent-checkpoint')}</span> <span dir="auto">{visible(note.text)}</span></small>}</li>;
                     })}</ul>
@@ -1020,7 +1021,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   const tasks = floor.tasks.filter((task) => task.status === status);
                   return <div key={status} className="office-column" data-status={status}>
                     <h4>{t(`office-task-${status}`)} <span className="office-numeric">{tasks.length}</span></h4>
-                    {tasks.slice(0, 4).map((task) => <p key={task.id} title={visible(task.title)}>{visible(task.title)}</p>)}
+                    {tasks.slice(0, 4).map((task) => <p key={task.id} title={visibleText(task.title)}>{visibleText(task.title)}</p>)}
                   </div>;
                 })}
               </div>}

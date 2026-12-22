@@ -6,6 +6,7 @@ import { agora } from '../gen/agora.js';
 import type { PanelSources } from '../layout/panels';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 import { sameProject } from '../terminal/typingGrant';
 import type { CommitItem } from '../net/history';
 import type { BoardModel } from '../net/view';
@@ -125,7 +126,7 @@ function RepositoryProject({ project, fleet, live, loadHistory, board, onReport,
     {investigation && <div ref={receipt} tabIndex={-1} className="office-repository-entry office-investigation">
       <div role="status">
         <small>{t(investigation.pull ? 'github-pull-requests' : 'github-issues')} · #{investigation.number}</small>
-        <strong dir="auto">{task ? visible(task.title) : t('office-board')}</strong>
+        <strong dir="auto">{task ? visibleText(task.title) : t('office-board')}</strong>
         {task && <small>{t(`office-task-${task.status}`)}</small>}
       </div>
       {board && <button type="button" className="kit-btn kit-btn--sm"

@@ -4,7 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { COLUMN_PAGE, OWNER_MAX, STAGE_TODO, TITLE_MAX, columnOf, plain, type ColumnId } from './boardColumns';
+import { COLUMN_PAGE, OWNER_MAX, STAGE_TODO, TITLE_MAX, columnOf, plain, type ColumnId, plainProse } from './boardColumns';
 import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, backlog, boardLabels, choreTasks, filterChoices, filtering, lanesOf, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
 import { dropFor, type BoardMove, type BoardMoveRights } from './boardMoves';
 import { useBoardDrag, type BoardDrop } from './boardDrag';
@@ -28,6 +28,7 @@ import { ProjectTeam, TeamContext, useTeamTab } from './ProjectTeam';
 import { rolesByAgent, teamBoard, teamKey, type AgentRoleV, type TeamRoleName } from '../net/team';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 import { BoardFlowLine, FlowNoteFold, FlowRunLine } from '../flows/FlowBoard';
 import { blockedByFlow } from '../flows/flow';
 import { FlowPage } from '../flows/FlowPage';
@@ -209,7 +210,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
     : undefined;
   const card = useRef<HTMLLIElement>(null);
   const actionsId = useId();
-  const title = visible(task.title).trim() || t('board-task-untitled');
+  const title = visibleText(task.title).trim() || t('board-task-untitled');
   // t-6005: a card the flow set aside on a machine's own board, which has no Blocked column for it: the chip says it, not "Returned".
   const flowBlocked = blockedByFlow(task);
   // t-3729: the card's right-click menu: what its buttons do, its agent's view, and its id to copy. Each is also on the card or in the
@@ -240,7 +241,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
   // t-4142: the holder opens in one click, and the board makes way for it.
   const holder = agentMenu.open && openableHolder(task);
   const number = taskNumberOf(task.taskId);
-  const parentTitle = task.parent && (visible(task.parent.title).trim() || t('board-task-untitled'));
+  const parentTitle = task.parent && (visibleText(task.parent.title).trim() || t('board-task-untitled'));
   const parentId = task.parent?.id;
   return (
     <li ref={card} className={`kit-card kit-card--dense relative min-w-0 gap-2 ${task.fields?.priority === 4 ? 'border-risk/60' : ''} ${selected || choose?.on ? 'ring-2 ring-accent' : ''} ${dragging ? 'border-dashed opacity-40' : ''} ${dropEdge === 'before' ? 'before:absolute before:inset-x-0 before:top-0 before:border-t-2 before:border-accent' : dropEdge === 'after' ? 'after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined} data-review-chosen={choose ? choose.on : undefined}
@@ -257,7 +258,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
           dir="auto" title={title} aria-pressed={selected} aria-controls={actionsId} data-task-select={task.id} onClick={event => {
             onSelect();
             if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
-          }}>{plain(title, TITLE_MAX)}</button>
+          }}>{plainProse(title, TITLE_MAX)}</button>
         {/* t-10886: the task's number, as agents and messages name it; a click copies it. t-10943: beside Details when the card has it,
             so it never takes width from the title; here only on a board without Details. */}
         {number && !onDetails && <TaskNumber id={number} className="mt-px" />}
@@ -277,7 +278,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
       {task.status === 'done' && !task.owner && !task.ownerId && !task.ownerHidden && !!task.taskId && !task.taskId.startsWith('local:') && task.review?.state !== 'accepted'
         && <span className="text-caption text-muted">{t('board-card-marked-done-by-person')}</span>}
       {task.fields?.releaseReason && !flowBlocked && <p dir="auto" className="m-0 line-clamp-2 border-s-2 border-line ps-2 text-caption text-muted wrap-anywhere"
-        title={visible(task.fields.releaseReason)}>{t('board-task-release-reason', { text: visible(task.fields.releaseReason) })}</p>}
+        title={visibleText(task.fields.releaseReason)}>{t('board-task-release-reason', { text: visibleText(task.fields.releaseReason) })}</p>}
       {task.waitsOnArchived ? <span className="text-caption text-muted">{t('board-card-waits-on-archived')}</span>
         : task.status === 'open' && task.fields?.waits ? <span className="text-caption text-muted">{t('board-card-waits')}</span>
         : (task.status === 'open' || task.status === 'claimed') && task.fields?.waitsOnReview
@@ -740,7 +741,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
         if (columns === 0 || !(event.target instanceof Element)) return;
         const card = event.target.closest<HTMLElement>('[data-task-id]');
         const task = card && tasks.find(item => item.id === card.dataset.taskId);
-        if (card && task && !event.target.closest('[data-review-choose]')) { setMoveStatus(''); drag.start(event, task, card, plain(visible(task.title), TITLE_MAX)); }
+        if (card && task && !event.target.closest('[data-review-choose]')) { setMoveStatus(''); drag.start(event, task, card, plainProse(task.title, TITLE_MAX)); }
       }}
       onClickCapture={event => { if (drag.ignoreClick.current) { event.preventDefault(); event.stopPropagation(); } }}>
       <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />

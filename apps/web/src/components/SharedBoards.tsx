@@ -4,7 +4,7 @@ import { boardKey, type BoardModel, type BoardTaskModel } from '../net/view';
 import { BoardView } from './BoardView';
 import { Icon } from './Icon';
 import { ProjectBoard } from './ProjectBoard';
-import { OWNER_MAX, plain, TITLE_MAX } from './boardColumns';
+import { OWNER_MAX, plain, TITLE_MAX, plainProse } from './boardColumns';
 import { ProjectMenu, projectRowActions, useProjectRemoval } from './SidebarProjects';
 import { runningInProject, useProjectList } from '../net/projectList';
 import type { AgentTileModel } from '../model';
@@ -60,7 +60,7 @@ export function SharedBoards({ boards, menus }: { boards: readonly BoardModel[];
       <ul className="m-0 max-h-64 list-none overflow-auto px-1 pb-1">
         {notices.map(({ board, task, revision, decidedAtMs }) => {
           const date = new Date(decidedAtMs);
-          const title = plain(task.title, TITLE_MAX) || t('board-task-untitled');
+          const title = plainProse(task.title, TITLE_MAX) || t('board-task-untitled');
           return <li key={`${task.id}/${revision}`}>
             <button type="button" aria-haspopup="dialog" title={t('board-accepted-open')}
               className="ide-row min-h-11 w-full items-center justify-between gap-2 px-2 py-1.5 text-start"

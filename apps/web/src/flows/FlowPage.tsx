@@ -9,6 +9,7 @@ import { t } from '../i18n';
 import { resetShortText } from '../net/quota';
 import { hubNow } from '../net/hubClock';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 import { machinesHash } from '../net/paletteExtras';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { slotWord, type FlowBinding } from './flow';
@@ -135,7 +136,7 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
           <Panel title={t('flow-tasks-title')}>
             {tasks.length === 0 ? <p className="m-0 text-caption text-muted">{t('flow-tasks-none')}</p> : <ul className="m-0 grid list-none p-0">
               {tasks.map((task) => <li key={task.id} className="flow-task">
-                <b className="truncate" dir="auto" title={visible(task.title)}>{visible(task.title)}</b>
+                <b className="truncate" dir="auto" title={visibleText(task.title)}>{visibleText(task.title)}</b>
                 <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{task.owner && <span className="truncate">{visible(task.owner)}</span>}</span>
                 {task.flowRun && <FlowRunLine flowKey={key} run={task.flowRun} />}
               </li>)}

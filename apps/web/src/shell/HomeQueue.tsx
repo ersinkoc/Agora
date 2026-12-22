@@ -24,6 +24,7 @@ import { teamUnread } from '../components/UnreadChip';
 import { agentKindOf } from '../net/fleet';
 import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeDefault, homeNeedsItem, homeReviewItem, needsCount, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents, type ReviewEntry, UNREAD_SHOWN } from '../net/homeQueue';
 import { visible } from '../net/view';
+import { visibleText } from '../net/untrustedText';
 import { chatLabel } from './ChatPlace';
 import { MainHead } from './mainHead';
 import { NeedsRequest } from './NeedsRequest';
@@ -41,7 +42,7 @@ export function homeItemLabel(s: PanelState, item: string): string | undefined {
   if (!at) return undefined;
   if (at.kind === 'overview') return t('home-overview');
   if (at.kind === 'needs-all') return t('attention-title');
-  if (at.kind === 'review') { const r = reviewQueue(s.boards).find((x) => x.task.id === at.id); return r ? visible(r.task.title) : undefined; }
+  if (at.kind === 'review') { const r = reviewQueue(s.boards).find((x) => x.task.id === at.id); return r ? visibleText(r.task.title) : undefined; }
   const x = s.approvals.find((y) => y.id === at.key);
   return x ? askTitle(x) : undefined;
 }
@@ -107,7 +108,7 @@ export function HomeSecond(p: PlaceProps) {
       })}
       {reviews.length > 0 && <ListGroup label={t('board-review-label')} count={reviews.length} />}
       {reviews.map((r) => <ListRow key={r.task.id} current={nav.item === homeReviewItem(r.task.id)} onClick={() => choose(homeReviewItem(r.task.id))}
-        leading={<Icon name="check" className="size-4 text-muted" />} label={visible(r.task.title)}
+        leading={<Icon name="check" className="size-4 text-muted" />} label={visibleText(r.task.title)}
         sub={[r.board.project, r.task.owner].filter(Boolean).map((s) => visible(s)).join(' · ')} />)}
       {/* Team chat's count, as its icon and the status bar say it; the rows are its rooms and conversations, the latest five. */}
       {unread.length > 0 && <ListGroup label={t('home-group-unread')} count={teamUnread(state.fleet)} />}
@@ -149,7 +150,7 @@ function ReviewDetail({ entry: { board, task } }: { entry: ReviewEntry }) {
   const statusOf = (id: string) => board.tasks.find((x) => x.taskId === id)?.status;
   const blockedBy = waits && read ? async () => (await read(board.projectId, task.taskId)).dependsOn?.find((id) => { const s = statusOf(id); return !!s && s !== 'done'; }) : undefined;
   return <>
-    <MainHead lead={<Icon name="check" className="size-5 text-muted" />} title={visible(task.title)} facts={[board.project, task.owner].filter(Boolean).map((s) => visible(s)).join(' · ')}
+    <MainHead lead={<Icon name="check" className="size-5 text-muted" />} title={visibleText(task.title)} facts={[board.project, task.owner].filter(Boolean).map((s) => visible(s)).join(' · ')}
       state={<span className="kit-tag">{t('board-review-label')}</span>} />
     <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={board.projectId} taskId={task.taskId} review={task.review}
       writer={writer} frozen={board.frozen} waits={waits} blockedBy={blockedBy} />

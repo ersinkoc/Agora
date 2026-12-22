@@ -124,7 +124,7 @@ import { lastReplyAsk, offersLastReply } from './net/lastReply';
 import { offersTranscript, TranscriptContext } from './net/transcriptView';
 import { canStartFor, forgetGiveSupport, forgetOffline, givableTasks, giveAsk, giveTask, noteCapabilities, tasksForAgent, useGiveAsk, useGiveSupport } from './net/give';
 import { GiveContext, GiveDialog, type GiveApi } from './components/GiveTask';
-import { plain } from './components/boardColumns';
+import { plainProse } from './components/boardColumns';
 import { failure, type ActionResult } from './net/refusal';
 import { refusalCode, startRefusalKey } from './net/startRefusal';
 import { accountRefusal, accountsOf, rememberAccounts, setAccountResolver, type AccountRow } from './net/accounts';
@@ -1916,7 +1916,7 @@ export function App() {
       // ADR-0150: Copy last reply: opens that agent and shows its last reply there; nothing is copied before Copy.
       ...(lastReplyAccess ? agents.filter((a) => lastReplyAccess.offered(a)).map((a) => ({ id: `reply-${a.id}`, label: t('palette-last-reply', { name: a.name }), run: () => { open(a.id); lastReplyAsk.ask(a.id); }, group: 'agents' as const, agent: paletteAgent(a) })) : []),
       // A Backlog task is a searchable object: choosing it opens "Give to an agent" for it (the dialog asks before anything is sent).
-      ...(giveApi ? givableTasks(boardList, giveApi.agents, giveApi.online, undefined, (id, writer) => !!giveApi.start && canStartFor(giveApi.start.projects, giveApi.start.machines, id, writer)).map((task) => ({ id: `give-${task.key}`, label: t('palette-give-task', { title: plain(task.title, 80) || t('board-task-untitled') }), run: () => giveAsk.ask(task), group: 'tasks' as const, icon: 'board' as const })) : []),
+      ...(giveApi ? givableTasks(boardList, giveApi.agents, giveApi.online, undefined, (id, writer) => !!giveApi.start && canStartFor(giveApi.start.projects, giveApi.start.machines, id, writer)).map((task) => ({ id: `give-${task.key}`, label: t('palette-give-task', { title: plainProse(task.title, 80) || t('board-task-untitled') }), run: () => giveAsk.ask(task), group: 'tasks' as const, icon: 'board' as const })) : []),
       ...allCommands().filter((c) => !placed.has(c.id)).flatMap((c) => cmd(c.id)),
     ];
   }, [api, agents, hub, link, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone, presets, lastReplyAccess, projectStarting, projectStarter, projectList]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1925,7 +1925,7 @@ export function App() {
   // task's details open over its columns. Only the window's shell has the Board place to open.
   const paletteTasks = useMemo(() => shellDrawn ? (query: string): PaletteItem[] => tasksByNumber(boardList, query).map(({ board, task, number, project }) => ({
     id: `task-number-${boardKey(board)}-${task.id}`,
-    label: t(project === undefined ? 'palette-open-task' : 'palette-open-task-in', { id: number, title: plain(task.title, 80) || t('board-task-untitled'), project: visible(project ?? '') }),
+    label: t(project === undefined ? 'palette-open-task' : 'palette-open-task-in', { id: number, title: plainProse(task.title, 80) || t('board-task-untitled'), project: visible(project ?? '') }),
     run: () => openFoundTask({ board, task }), group: 'tasks' as const, icon: 'board' as const, movesFocus: true,
   })) : undefined, [shellDrawn, boardList]);
   // The same tasks for a number written in text: Team chat, an agent's reply, a task's details (TaskRef.tsx).

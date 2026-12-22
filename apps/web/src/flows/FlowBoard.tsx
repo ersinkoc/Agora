@@ -73,7 +73,7 @@ export function StopFlowDialog({ open, flow, task, onCancel, onStop, returnFocus
 } & DialogReturnFocus) {
   return <ConfirmDialog open={open} icon="stopCircle" returnFocus={returnFocus} fallbackFocus={fallbackFocus}
     title={task ? t('flow-stop-task-title') : t('flow-stop-title', { name: flow.name })}
-    body={task ? (task.holder ? t('flow-stop-task-body-held', { title: visible(task.title), agent: visible(task.holder) }) : t('flow-stop-task-body', { title: visible(task.title) })) : t('flow-stop-body')}
+    body={task ? (task.holder ? t('flow-stop-task-body-held', { title: visibleText(task.title), agent: visible(task.holder) }) : t('flow-stop-task-body', { title: visibleText(task.title) })) : t('flow-stop-body')}
     cancel={t('give-cancel')} confirm={t(task ? 'flow-stop-task' : 'flow-stop')} onCancel={onCancel} onConfirm={onStop} />;
 }
 
