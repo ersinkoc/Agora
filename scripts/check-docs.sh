@@ -56,6 +56,8 @@ key=$(cat docs/security/release-key.pub)
 for f in install.sh install.ps1; do
   grep -qF "'$key'" "$f" || { echo "$f: its release key is not docs/security/release-key.pub"; fail=1; }
 done
+# Check examples against the usage text without building the program or executing a guide.
+awk -f scripts/check-guide-commands.awk locales/en/cli.ftl README.md docs/guides/*.md || fail=1
 # docs/manual is printed on a terminal by `agora manual`: a Markdown link or image there points nowhere (0.3.80's blocker, 3aa62b0ce,
 # which only `cargo test -p agora` caught). Each one is named by its file and line here, at the gate every docs change runs.
 for f in docs/manual/*.md; do
