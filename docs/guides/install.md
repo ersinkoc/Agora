@@ -353,6 +353,9 @@ transaction once the installed release is newer than the pending version.
 - Run `agora service status` to check whether Agora starts at login and whether the service is running.
   To switch to starting it yourself, run `agora service remove`. This stops the service and removes its login entry.
   Run `agora` to open the window again.
+  There is one login service per user, and it starts one Agora folder. If that is another folder than the one you use now (a second
+  `AGORA_HOME`, for example), `agora service status` names it. To start this one instead, run `agora service remove`, then
+  `agora service install`.
 - On the hub machine, `agora password status` tells you whether a screen password is set.
 - **New releases.** Every 6 hours your Agora reads the newest stable release's signed list of files from GitHub and checks its signature
   (it downloads no program on its own). GitHub sees your Agora's address when it does. To turn this off, put the line

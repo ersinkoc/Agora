@@ -6379,13 +6379,17 @@ pub fn service_program(name: &str) -> Option<std::path::PathBuf> {
 }
 
 /// t-10452: the Agora folder the registered login service `name` runs, as its registration says. Linux reads it back from the unit Agora
-/// wrote; elsewhere it is not read yet (`None`).
+/// wrote, macOS from the job file Agora wrote (t-13285); on Windows it is not read yet (`None`).
 pub fn service_home(name: &str) -> Option<std::path::PathBuf> {
     #[cfg(target_os = "linux")]
     {
         linux::service_home(name)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        macservice::service_home(name)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = name;
         None

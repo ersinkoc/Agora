@@ -474,8 +474,13 @@ pub fn disable(say: &Say, o: &Opts, delete_copy: bool) -> ExitCode {
     };
     let mut code = ExitCode::SUCCESS;
     if let Some(mut m) = crate::frontdoor::load(&h).filter(|m| m.has("standby")) {
-        let removed =
-            crate::servicecmd::remove_role(say, &h, &m, crate::frontdoor::Role::Standby, &mut code);
+        let removed = crate::servicecmd::remove_own_role(
+            say,
+            &h,
+            &m,
+            crate::frontdoor::Role::Standby,
+            &mut code,
+        );
         let mut stopped = ExitCode::SUCCESS;
         crate::frontdoor::stop_role(
             say,
@@ -926,7 +931,7 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
             let mut left = false;
             if let Some(mut m) = machine.filter(|m| m.has("standby")) {
                 let mut code = ExitCode::SUCCESS;
-                let removed = crate::servicecmd::remove_role(say, &h, &m, role, &mut code);
+                let removed = crate::servicecmd::remove_own_role(say, &h, &m, role, &mut code);
                 m.roles.retain(|r| r != "standby");
                 let saved = crate::frontdoor::save(&h, &m);
                 left = removed == crate::servicecmd::Removed::Failed || saved.is_err();
@@ -1555,12 +1560,12 @@ fn serve_after_auto(say: &Say, o: &Opts, hub_dir: &Path, epoch: u64) -> bool {
     if crate::frontdoor::save(&h, &m).is_err() {
         failed.push("roles");
     } else {
-        let started = if crate::servicecmd::any_registered() {
-            crate::servicecmd::install_role(say, &h, crate::frontdoor::Role::Hub)
-                == ExitCode::SUCCESS
-        } else {
-            crate::frontdoor::ensure(say, &h, &m, crate::frontdoor::Role::Hub, None).is_ok()
-        };
+        // A login service that cannot be set up (one that starts another folder's hub, t-13285) must not leave the network without a
+        // hub: it starts under its own supervisor then.
+        let started = (crate::servicecmd::any_registered()
+            && crate::servicecmd::install_role(say, &h, crate::frontdoor::Role::Hub)
+                == ExitCode::SUCCESS)
+            || crate::frontdoor::ensure(say, &h, &m, crate::frontdoor::Role::Hub, None).is_ok();
         if !started {
             failed.push("hub_start");
         }

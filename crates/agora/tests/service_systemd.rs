@@ -236,6 +236,48 @@ fn a_linked_agora_folder_is_named_by_its_real_path_in_both_places() {
     assert_eq!(code, 0, "{out}");
 }
 
+/// t-13285: one login service per role, and it may start another Agora folder than the one a command is run for: each command names
+/// that folder, `install` leaves it as it is, and `remove` takes it away.
+#[test]
+fn a_login_service_of_another_folder_is_named_and_not_taken_over() {
+    if std::env::consts::OS != "linux" {
+        return;
+    }
+    let s = Scratch::named("agsvc-other");
+    let two = s.base.join("two");
+    std::fs::create_dir_all(&two).unwrap();
+    std::fs::copy(s.home().join("machine.toml"), two.join("machine.toml")).unwrap();
+    let (code, out) = s.run(&["service", "install"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = s.run(&["service", "status"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("not the one in"), "{out}");
+
+    let named = format!(
+        "starts the Agora in {}, not the one in {}",
+        s.home().canonicalize().unwrap().display(),
+        two.display()
+    );
+    let before = std::fs::read(s.unit()).unwrap();
+    let (code, out) = s.run_in(&two, &["service", "status"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&named), "{out}");
+    let (code, out) = s.run_in(&two, &["service", "install"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains(&named) && out.contains("Nothing was changed"),
+        "{out}"
+    );
+    assert_eq!(std::fs::read(s.unit()).unwrap(), before);
+    let (code, out) = s.run_in(&two, &["service", "remove"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&named) && out.contains("is removed"), "{out}");
+    assert!(!s.unit().exists());
+    let (code, out) = s.run_in(&two, &["service", "install"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(s.unit().exists());
+}
+
 #[test]
 fn service_install_status_remove_drive_a_user_unit_through_systemctl() {
     if std::env::consts::OS != "linux" {

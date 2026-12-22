@@ -10,6 +10,10 @@
 //! now only when nothing holds it already. `remove` acts only on a registered service: it stops the role through its lock whoever
 //! started it (the service, `agora`, or a supervisor started by hand), exactly as `agora down` does, and then unregisters the service.
 //! Without a registered service it changes nothing (a role started by hand is stopped with `agora down`).
+//!
+//! One user has one login service per role, whatever Agora folder it starts. When that is another folder than this command's
+//! (`AGORA_HOME`), `status` names it, `install` changes nothing and says how to replace it, and `remove` names it and leaves the role
+//! that runs in this folder alone (Linux and macOS; a Windows task's folder is not read yet).
 
 use std::ffi::OsString;
 use std::io::IsTerminal;
@@ -208,6 +212,25 @@ fn mine(say: &Say, name: &str) -> bool {
     }
 }
 
+/// t-13285: the Agora folder the registered login service `name` starts, when that is not `h`. `None` when it is `h`, or when this
+/// system does not say.
+fn other_folder(h: &Path, name: &str) -> Option<std::path::PathBuf> {
+    match crate::update::service_folder(&[name.to_string()], h, agora_platform::service_home) {
+        crate::update::ServiceFolder::Other(folder) => Some(folder),
+        crate::update::ServiceFolder::This | crate::update::ServiceFolder::Unknown => None,
+    }
+}
+
+/// What a message about such a service names: the role, the service, the `folder` it starts and this command's own.
+fn folders(label: Arg, name: &str, folder: &Path, h: &Path) -> [(&'static str, Arg); 4] {
+    [
+        ("role", label),
+        ("name", name.to_string().into()),
+        ("folder", folder.display().to_string().into()),
+        ("home", h.display().to_string().into()),
+    ]
+}
+
 /// `agora service install|remove|status`.
 pub fn service(say: &Say, op: &str) -> ExitCode {
     if !agora_platform::SERVICES_SUPPORTED {
@@ -279,6 +302,17 @@ fn install_roles(say: &Say, h: &Path, roles: &[Role]) -> ExitCode {
         match agora_platform::service_status(&spec.name) {
             // A unit of the same name made by hand: left as it is, and this install did not do what was asked.
             Ok(ServiceState::Installed { .. }) if !mine(say, &spec.name) => {
+                code = ExitCode::from(1);
+                continue;
+            }
+            // Agora's own, for another Agora folder: which of the two starts at login is the person's choice, never changed here.
+            Ok(ServiceState::Installed { .. }) if other_folder(h, &spec.name).is_some() => {
+                if let Some(folder) = other_folder(h, &spec.name) {
+                    say.err(
+                        key!("service-already-other-folder"),
+                        &folders(label, &spec.name, &folder, h),
+                    );
+                }
                 code = ExitCode::from(1);
                 continue;
             }
@@ -442,21 +476,30 @@ fn remove(say: &Say, h: &Path, m: &Machine) -> ExitCode {
 pub(crate) enum Removed {
     /// None was registered (nothing to do), or Agora's was removed.
     Gone,
-    /// One of that name that Agora did not write: left as it is.
+    /// One of that name that Agora did not write, or ([`remove_own_role`]) that starts another Agora folder: left as it is.
     NotMine,
     /// It could not be asked about or removed: it may still be registered.
     Failed,
 }
 
-/// Removes `role`'s login service, stopping the role first, when it is registered and Agora's (`agora hub standby disable` removes
-/// the standby's alone).
-pub(crate) fn remove_role(
+/// [`remove_role`] for a command that is not the person's own `agora service remove` (`agora hub standby disable`, the end of a
+/// takeover): an entry that starts another Agora folder is left exactly as it is, without a word.
+pub(crate) fn remove_own_role(
     say: &Say,
     h: &Path,
     m: &Machine,
     role: Role,
     code: &mut ExitCode,
 ) -> Removed {
+    if other_folder(h, &service_name(role)).is_some() {
+        return Removed::NotMine;
+    }
+    remove_role(say, h, m, role, code)
+}
+
+/// Removes `role`'s login service, stopping the role first, when it is registered and Agora's; one that starts another Agora folder is
+/// named and removed too, and this folder's role goes on.
+fn remove_role(say: &Say, h: &Path, m: &Machine, role: Role, code: &mut ExitCode) -> Removed {
     let name = service_name(role);
     let label: Arg = role.label(say).into();
     // Only a registered service is removed, and only then is its role stopped: `remove` on a machine without one leaves a role
@@ -480,7 +523,18 @@ pub(crate) fn remove_role(
     }
     // Drop-ins Agora did not write stay; they are named after the removal.
     let drop_ins = agora_platform::service_drop_ins(&name).unwrap_or_default();
-    frontdoor::stop_role(say, h, Some(m), role, code);
+    match other_folder(h, &name) {
+        // It starts another folder's Agora: named before it goes, and the role that runs in this folder is not its to stop.
+        Some(folder) => {
+            say.out(
+                key!("service-removing-other-folder"),
+                &folders(label.clone(), &name, &folder, h),
+            );
+        }
+        None => {
+            frontdoor::stop_role(say, h, Some(m), role, code);
+        }
+    }
     match agora_platform::service_remove(&name) {
         Ok(true) => {
             say.out(
@@ -527,8 +581,18 @@ fn status(say: &Say, h: &Path, m: &Machine) -> ExitCode {
                     } else {
                         key!("service-status-disabled")
                     },
-                    &[("role", label), ("name", name.clone().into())],
+                    &[("role", label.clone()), ("name", name.clone().into())],
                 );
+                if let Some(folder) = other_folder(h, &name) {
+                    let text = say.text(
+                        key!("service-status-other-folder"),
+                        &folders(label, &name, &folder, h),
+                    );
+                    let _ = std::io::Write::write_fmt(
+                        &mut std::io::stdout(),
+                        format_args!("  {text}\n"),
+                    );
+                }
                 // What else systemd reads for it (a drop-in, a unit file not written by Agora) can change what it runs.
                 match agora_platform::service_drop_ins(&name) {
                     Ok(others) if others.is_empty() => {}

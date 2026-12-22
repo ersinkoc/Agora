@@ -363,6 +363,33 @@ fn read_file_command(body: &str) -> Vec<&str> {
         .collect()
 }
 
+/// See [`crate::service_home`]: the `WorkingDirectory` of the job file Agora wrote, which [`plist`] sets to the folder it passes as
+/// `--home`. `None` for a file that is missing or not Agora's.
+pub(crate) fn service_home(name: &str) -> Option<PathBuf> {
+    match at_place(&plist_path(name).ok()?).ok()? {
+        AtPlace::Ours(body) => working_directory(std::str::from_utf8(&body).ok()?),
+        _ => None,
+    }
+}
+
+/// The folder in a job file [`plist`] wrote; only an absolute one.
+fn working_directory(body: &str) -> Option<PathBuf> {
+    let raw = body
+        .lines()
+        .skip_while(|l| *l != "\t<key>WorkingDirectory</key>")
+        .nth(1)?
+        .strip_prefix("\t<string>")?
+        .strip_suffix("</string>")?;
+    // `&amp;` last, so an escaped `&lt;` in the name itself is not read as `<`.
+    let folder = raw
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    Some(PathBuf::from(folder)).filter(|p| p.is_absolute())
+}
+
 /// Whether `listing` is the job macOS itself loaded at login from the file `body`. ServiceManagement hands launchd the user's
 /// LaunchAgents then, and `print` names no file for them, only `path = (submitted by smd.<pid>)` (seen on macOS 27.2.1). An app can
 /// register an agent of its own the same way, so the command has to be the one in Agora's file as well; the program and the folder
@@ -889,6 +916,19 @@ mod tests {
             read_print_path("gui/501/x = {\n\tstate = running\n}\n"),
             None
         );
+    }
+
+    #[test]
+    fn the_folder_is_read_back_from_agoras_own_file() {
+        for folder in ["/Users/a&b <c>/.agora", "/Users/a &lt; \"b\" 'c'/.agora"] {
+            let mut s = spec();
+            s.work_dir = folder.into();
+            assert_eq!(
+                working_directory(&plist(&s).unwrap()),
+                Some(PathBuf::from(folder))
+            );
+        }
+        assert_eq!(working_directory(MARKER), None);
     }
 
     /// As macOS 27.2.1 lists a LaunchAgent it loaded itself at login.
