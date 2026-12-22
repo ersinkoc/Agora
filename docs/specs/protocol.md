@@ -4825,8 +4825,11 @@ which is small against a threshold of 30 minutes or more.
   `schema/fixtures/flow-use/agora.v1.Snapshot.workspace_held.json`.
 - **The notice** (the node and hub steps): an ordinary hub `MeshPost` (origin `hub`, from `workspace`), or the node's own broker's post for
   a one-machine project, to the project's running leader, else to every agent running in that folder: one when a folder starts holding,
-  then at most one every threshold while it holds, and one sooner only when the held path count grows by 10 or more or the ahead count
-  grows. No new command, error code or `MeshPost` field.
+  then every four thresholds for unchanged work (eight hours by default, ADR-0173 Amendment A). Any observed change in the counts,
+  path sample or start times restores the one-threshold interval from the last notice, even if the change is later undone.
+  Ten more held paths or any increase in commits ahead since the last notice triggers an earlier notice. A newly running leader
+  hears on the next tick without resetting the folder's reminder clock. Clearing the folder resets the clock silently.
+  Event refreshes and the two-threshold freshness check stay the same. No new command, error code or `MeshPost` field.
 
 ### A task handed on at a checkpoint (ADR-0156 slice 3, t-3205)
 

@@ -12,7 +12,7 @@
 //!   looked at says once that it holds nothing ([`FolderClocks::end`]), so the hub can drop what was not said again in two thresholds.
 //! - **Shared folders** ([`SharedFolders`]): a folder two or more agents run in now, or ran in at some time in the last 2 hours.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Paths kept per folder; more are counted, not listed.
 pub const MAX_PATHS: usize = 2000;
@@ -323,13 +323,18 @@ impl SharedFolders {
     }
 }
 
-/// ADR-0173 decision 5: when the project's leader (or the folder's agents) is told what a folder holds. One notice when it starts
-/// holding, then at most one every threshold while it still holds, and one sooner only when the held path count grew by
-/// [`NOTICE_SOONER_PATHS`] or more, or the ahead count grew, since the last notice. Nothing when it stops holding.
+/// ADR-0173 Amendment A. Events still refresh each threshold. Only reminders slow down.
 #[derive(Debug, Clone, Default)]
 pub struct NoticeTracker {
-    /// Per folder: when it was last told, and the counts it was told.
-    told: BTreeMap<String, (u64, u32, u32)>,
+    told: BTreeMap<String, LastNotice>,
+}
+
+#[derive(Debug, Clone)]
+struct LastNotice {
+    at: u64,
+    held: Held,
+    changed: bool,
+    leaders: BTreeSet<String>,
 }
 
 impl NoticeTracker {
@@ -337,27 +342,59 @@ impl NoticeTracker {
         Self::default()
     }
 
-    /// The folder's latest `held` at `now_ms`: whether to send a notice now.
+    /// The folder's latest report. Remember even a change that is undone before the next notice.
     pub fn notice(&mut self, now_ms: u64, folder: &str, held: &Held, threshold_ms: u64) -> bool {
         if held.is_empty() {
             self.told.remove(folder);
             return false;
         }
-        let send = match self.told.get(folder) {
-            None => true,
-            Some((at, paths, ahead)) => {
-                now_ms.saturating_sub(*at) >= threshold_ms
-                    || held.held_paths >= paths.saturating_add(NOTICE_SOONER_PATHS)
-                    || held.ahead_commits > *ahead
+        if let Some(last) = self.told.get_mut(folder) {
+            last.changed |= last.held != *held;
+            let interval = if last.changed {
+                threshold_ms
+            } else {
+                threshold_ms.saturating_mul(4)
+            };
+            let grew = held.held_paths.saturating_sub(last.held.held_paths) >= NOTICE_SOONER_PATHS
+                || held.ahead_commits > last.held.ahead_commits;
+            if !grew && now_ms.saturating_sub(last.at) < interval {
+                return false;
             }
-        };
-        if send {
-            self.told.insert(
-                folder.to_string(),
-                (now_ms, held.held_paths, held.ahead_commits),
-            );
         }
-        send
+        self.told.insert(
+            folder.to_owned(),
+            LastNotice {
+                at: now_ms,
+                held: held.clone(),
+                changed: false,
+                leaders: BTreeSet::new(),
+            },
+        );
+        true
+    }
+
+    /// Tell newly running leaders on this tick without moving the folder's reminder clock.
+    /// Fall back to the folder's agents only on a regular notice with no running leader.
+    pub fn recipients(
+        &mut self,
+        now_ms: u64,
+        folder: &str,
+        held: &Held,
+        threshold_ms: u64,
+        leaders: BTreeSet<String>,
+        fallback: impl FnOnce() -> BTreeSet<String>,
+    ) -> BTreeSet<String> {
+        let due = self.notice(now_ms, folder, held, threshold_ms);
+        let Some(last) = self.told.get_mut(folder) else {
+            return BTreeSet::new();
+        };
+        let newly_running = leaders.difference(&last.leaders).cloned().collect();
+        last.leaders = leaders;
+        if due && last.leaders.is_empty() {
+            fallback()
+        } else {
+            newly_running
+        }
     }
 
     /// Forgets folders not in `kept` (gone, or no longer shared).
@@ -517,8 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn the_leader_is_told_once_then_every_threshold_and_sooner_only_on_ten_more_paths_or_more_commits(
-    ) {
+    fn changes_keep_the_threshold_and_growth_can_notify_sooner() {
         let mut n = NoticeTracker::new();
         let held = |paths: u32, ahead: u32| Held {
             held_paths: paths,
@@ -530,7 +566,7 @@ mod tests {
         assert!(n.notice(2 * MIN, "/w", &held(13, 0), T));
         assert!(!n.notice(3 * MIN, "/w", &held(13, 0), T));
         assert!(n.notice(4 * MIN, "/w", &held(13, 1), T));
-        assert!(n.notice(4 * MIN + T, "/w", &held(13, 1), T));
+        assert!(n.notice(4 * MIN + T, "/w", &held(12, 1), T));
         // Stops holding: nothing said, and the next hold is told again at once.
         assert!(!n.notice(5 * MIN + T, "/w", &held(0, 0), T));
         assert!(n.notice(6 * MIN + T, "/w", &held(1, 0), T));
@@ -577,7 +613,45 @@ mod tests {
         assert!(n.notice(H, "a", &held, threshold));
         assert!(!n.notice(H - 1, "a", &held, threshold));
         assert!(!n.notice(H + threshold - 1, "a", &held, threshold));
-        assert!(n.notice(H + threshold, "a", &held, threshold));
+        assert!(!n.notice(H + threshold, "a", &held, threshold));
+        assert!(!n.notice(H + 4 * threshold - 1, "a", &held, threshold));
+        assert!(n.notice(H + 4 * threshold, "a", &held, threshold));
+    }
+
+    #[test]
+    fn a_new_leader_is_told_without_repeating_or_delaying_the_other_leaders_notice() {
+        let mut tracker = NoticeTracker::new();
+        let held = Held {
+            held_paths: 1,
+            ..Held::default()
+        };
+        let ids = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        let mut tick = |now, names: &[&str]| {
+            tracker.recipients(now, "/w", &held, T, ids(names), || ids(&["fallback"]))
+        };
+        assert_eq!(tick(0, &["a"]), ids(&["a"]));
+        assert_eq!(tick(T, &["a", "b"]), ids(&["b"]));
+        assert!(tick(2 * T, &["a"]).is_empty());
+        assert_eq!(tick(3 * T, &["a", "b"]), ids(&["b"]));
+        assert_eq!(tick(4 * T, &["a", "b"]), ids(&["a", "b"]));
+        assert!(tick(5 * T, &[]).is_empty());
+        assert_eq!(tick(6 * T, &["a"]), ids(&["a"]));
+    }
+
+    #[test]
+    fn a_replaced_path_counts_even_if_it_returns_before_the_next_reminder() {
+        let mut n = NoticeTracker::new();
+        let path = |name: &str| Held {
+            held_paths: 1,
+            first_paths: vec![name.into()],
+            ..Held::default()
+        };
+        assert!(n.notice(0, "a", &path("one"), T));
+        assert!(!n.notice(MIN, "a", &path("two"), T));
+        assert!(n.notice(T, "a", &path("one"), T));
+        assert!(!n.notice(2 * T, "a", &path("one"), T));
+        assert!(n.notice(2 * T + MIN, "a", &path("two"), T));
+        assert!(!n.notice(u64::MAX - 1, "a", &path("two"), u64::MAX));
     }
 
     #[test]

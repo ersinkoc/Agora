@@ -1,0 +1,1 @@
+- Reminders about unchanged work now repeat every eight hours by default. A new leader hears about it on the next check, and changes restore the usual reminder interval (ADR-0173 Amendment A).

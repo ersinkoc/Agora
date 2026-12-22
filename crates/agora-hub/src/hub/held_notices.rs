@@ -76,11 +76,8 @@ impl Hub {
                 ahead_commits: e.ahead_commits,
                 ahead_since_ms: e.ahead_since_ms,
             };
-            if !tracker.notice(now_ms, key, &held, e.threshold_ms) {
-                continue;
-            }
             let running = |id: &String| view.agents.get(id).is_some_and(|a| a.running);
-            let mut to: BTreeSet<String> = view
+            let leaders = view
                 .teams
                 .iter()
                 .filter(|((_, p), _)| *p == project)
@@ -95,13 +92,15 @@ impl Hub {
                 })
                 .filter(running)
                 .collect();
-            if to.is_empty() {
-                to = e
-                    .agent_ids
+            let to = tracker.recipients(now_ms, key, &held, e.threshold_ms, leaders, || {
+                e.agent_ids
                     .iter()
                     .map(|a| crate::projection::qualified(node, a))
                     .filter(running)
-                    .collect();
+                    .collect()
+            });
+            if to.is_empty() {
+                continue;
             }
             let folder = workspace_id
                 .strip_prefix("directory:")
@@ -254,6 +253,10 @@ mod tests {
         }
 
         fn held(&mut self, node: &str, at_ms: u64, paths: u32) {
+            self.held_since(node, at_ms, paths, at_ms.saturating_sub(T));
+        }
+
+        fn held_since(&mut self, node: &str, at_ms: u64, paths: u32, oldest_held_ms: u64) {
             self.say(
                 node,
                 at_ms,
@@ -261,7 +264,7 @@ mod tests {
                     workspace_id: "directory:/w".into(),
                     held_paths: paths,
                     first_paths: (0..paths.min(10)).map(|i| format!("f{i}")).collect(),
-                    oldest_held_ms: at_ms.saturating_sub(T),
+                    oldest_held_ms,
                     threshold_ms: T,
                     agent_ids: vec!["agent-1".into(), "agent-2".into()],
                     ..Default::default()
@@ -284,8 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_projects_folder_that_holds_is_told_to_its_agents_once_and_again_after_a_threshold()
-    {
+    fn fresh_reports_keep_a_quiet_shared_folder_alive_until_its_fourth_threshold() {
         let mut bed = Bed::new();
         let now = now_ms();
         bed.machine("n1", P, &["agent-1", "agent-2"], now);
@@ -317,9 +319,14 @@ mod tests {
         assert_eq!(body["agents_working_here"][1], "agent-2");
         // The same a minute later: nothing.
         assert_eq!(bed.hub.held_notice_tick(&mut tracker, now + 2 * MIN), 0);
-        // Said again by its node a threshold on: told again.
-        bed.held("n1", now + T, 3);
-        assert_eq!(bed.hub.held_notice_tick(&mut tracker, now + T + MIN), 2);
+        // The node refreshes the same work every threshold. Its clock does not change.
+        for n in 1..=4 {
+            bed.held_since("n1", now + n * T, 3, now - T);
+            let count = bed.hub.held_notice_tick(&mut tracker, now + n * T + MIN);
+            assert_eq!(count, if n == 4 { 2 } else { 0 });
+        }
+        bed.held("n1", now + 5 * T, 4);
+        assert_eq!(bed.hub.held_notice_tick(&mut tracker, now + 5 * T + MIN), 2);
     }
 
     #[test]

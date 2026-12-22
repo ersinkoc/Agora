@@ -103,3 +103,42 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 
 - Decision 8 (the window shows how many changes are held) is built (`0c18bbb3f`); the text has no "Built" section for it.
 - The shared project's lease read (Context above) no longer stops at 20 leases (t-6692): the look reads git first, then asks the hub which leases cover the changed paths (`BoardCall.tool` `leases_covering`, a node-internal tool: `docs/specs/mesh-tools.md`). An older hub refuses it and the node keeps the old rule. Residual: the hub cannot tell the node's own call of that tool from a call an agent's socket might make (`BoardCall` carries only `from_agent`), so the gate is the node's, as for `workspace_status`: the name is in no tool list and the node's agent socket refuses it (tested).
+
+## Amendment A. Repeat a quiet folder's notice less often (t-12407, 2026-12-21)
+
+**Status: Accepted (2026-12-22).** The maintainer confirmed the interval, reset and leader handover
+in a direct message to WHITE ("Evet, kabul edildi olarak kaydet ve uygula").
+
+Decision 5 used to repeat a notice about one unchanged file every two hours. Keep the first notice. For as long as
+the reported work stays the same, repeat every four thresholds from the last notice (eight hours by default).
+Use the same `NoticeTracker` on the node and hub. Leave the node's reports, the hub's freshness check,
+the window, recipients and the off switch alone. No schema change.
+
+- Compare the held count, bounded path sample, oldest held timestamp, ahead count and ahead-since timestamp.
+  Compare timestamps as reported, never elapsed ages. Changes outside this sample can go unseen. Do no extra
+  filesystem work.
+- Remember any observed change until the next notice, even if the counts later return to their old values.
+  For changed work keep today's interval from the last notice. Send sooner as today when the count grows by
+  at least ten paths or the ahead count grows, relative to the last notice. After sending, start the comparison
+  again. Clearing or forgetting a folder resets it silently.
+- Resolve running leaders before the interval check. On the first
+  tick after a change, tell each newly active leader about each still-held folder immediately. Do not repeat
+  to existing recipients or postpone their reminders. Test a handover inside the quiet interval.
+- Use saturating time arithmetic. Test both sides of the four-threshold boundary, a replaced path at the same
+  count, an ahead-only folder, growth, clearing and reappearance with a fake clock. Exercise both local and
+  shared delivery, including fresh reports arriving during the longer interval.
+
+### Other inbox observations (no change proposed)
+
+**Presence.** Keep both tools unfiltered. A page acknowledges through its last item (`agora-mesh/src/mcp.rs`,
+`mark_read_upto`). Filtering out a join before a direct message would advance both the read mark and the caller's
+`since` cursor past the unseen item. Marking visible items individually solves only the first problem. A future
+filter needs a separate way to retrieve skipped items, tests for mixed pages and a wait that sleeps through
+presence-only traffic. A join or departure already counts toward neither unread mail nor a wake.
+
+**Waiting notices.** There is a path for an old notice to remain. A sends to B, B leaves the message unread for
+ten minutes, and `Mesh::delivery_waiting` appends a notice to A's inbox. `Mesh::unregister(B)` removes B's
+inbox and leaves A's history intact (`agora-mesh/src/broker.rs`). A can read that dated notice after B leaves.
+It describes the earlier delivery attempt and does not count as unread mail. Keep it. This sequence does not
+establish that a new overdue notice was generated after departure. Require a trace of that ordering before
+changing delivery.

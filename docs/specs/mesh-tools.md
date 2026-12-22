@@ -479,6 +479,10 @@ JSON-RPC `-32602` (`agent_start`, `agent_wait` and `agent_output` answer `mesh.b
 the broker and calls `finish_ask`. If the originating transport ends first, its runtime calls the caller-bound
 `Mesh::cancel_ask` for the asks it owns; another agent cannot cancel them.
 
+Held-work messages from `workspace` (ADR-0173 Amendment A) repeat every eight hours by default when nothing changes.
+Changed work uses the normal threshold again. Newly active leaders hear about held folders on the next check.
+See [the notice rules](protocol.md) for early reminders and folder clearing.
+
 ## Node-local server (`agora-node::mesh_server`)
 
 Each agent the node starts gets its own owner-only local socket (`<node dir>/m/<agent id>.sock`) serving the MCP

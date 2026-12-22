@@ -237,28 +237,23 @@ impl HeldWatch {
                 continue;
             }
             let held = f.clocks.held(now_ms, self.threshold_ms);
-            if !self
-                .tracker
-                .notice(now_ms, folder, &held, self.threshold_ms)
-            {
-                continue;
-            }
-            let mut to: BTreeSet<AgentId> = f
+            let leaders = f
                 .projects
                 .iter()
                 .filter_map(|p| world.leader(p, running))
+                .map(|id| id.as_str().to_owned())
                 .collect();
+            let to =
+                self.tracker
+                    .recipients(now_ms, folder, &held, self.threshold_ms, leaders, || {
+                        agents_in(folder).into_iter().collect()
+                    });
             if to.is_empty() {
-                to = here
-                    .get(folder)
-                    .into_iter()
-                    .flatten()
-                    .map(|r| r.id.clone())
-                    .collect();
+                continue;
             }
             let body = notice_body(folder, &held, self.threshold_ms, &agents_in(folder));
             out.extend(to.into_iter().map(|to| Out::Notice {
-                to,
+                to: AgentId::new(to),
                 body: body.clone(),
             }));
         }
@@ -512,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn the_running_leader_is_told_instead_of_the_folders_agents_and_once_per_threshold() {
+    fn a_local_folder_notifies_a_replacement_leader_during_the_quiet_interval() {
         let mut w = HeldWatch::new(T);
         let mut fake = Fake {
             paths: vec!["a".into()],
@@ -525,7 +520,11 @@ mod tests {
         w.tick(0, &all, 0, &mut fake);
         assert_eq!(notices(&w.tick(T, &all, 0, &mut fake)), ["lead"]);
         assert!(notices(&w.tick(T + 10 * MIN, &all, 0, &mut fake)).is_empty());
-        assert_eq!(notices(&w.tick(2 * T, &all, 0, &mut fake)), ["lead"]);
+        assert!(notices(&w.tick(2 * T, &all, 0, &mut fake)).is_empty());
+        fake.leader = Some("a2".into());
+        assert_eq!(notices(&w.tick(2 * T + MIN, &all, 0, &mut fake)), ["a2"]);
+        assert!(notices(&w.tick(4 * T, &all, 0, &mut fake)).is_empty());
+        assert_eq!(notices(&w.tick(5 * T, &all, 0, &mut fake)), ["a2"]);
     }
 
     #[test]
