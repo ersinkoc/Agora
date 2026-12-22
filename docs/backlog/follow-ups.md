@@ -670,6 +670,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **A kept agent's take-back looks its folders up under the ledger lock** (F517903, 866c01f8a; agent-305). Recovery at a node start
+  looks a ledger's folders up before it takes `LedgerLock` (`ledger_places`), but `take_back_kept_ledger` is called with the lock
+  held: a kept agent whose folder sits on a share that does not answer holds the lock for about 21 s (measured on WHITE), and a
+  starting confined agent waits on it. Rare; look the folders up before the caller takes the lock if it is ever seen.
 - **`scripts/e2e-hub-restart.mjs` is close to its 3 s limit on WHITE (t-3387, t-4638, t-4652).** On an idle WHITE (release build,
   2026-12-09) its rounds take 1.3-2.9 s. An agent start takes 0.3 s alone (median of 20, worst 0.5 s) and 0.7 s when both
   machines start one at once (median of 40, worst 1.2 s); the 2-5 s starts seen on 2026-12-08 were the machine's load at the time,
