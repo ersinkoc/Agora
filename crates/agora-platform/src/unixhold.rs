@@ -1277,6 +1277,132 @@ mod tests {
         }
     }
 
+    /// F517801: members that keep starting children leave none behind. A session was looked through once, and a child started
+    /// between that look and its parent's signal ran on (35 of 60 ends on Linux, with a member that starts one each millisecond).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn members_that_keep_starting_children_leave_none_behind() {
+        use std::os::unix::process::CommandExt;
+        use std::time::{Duration, Instant};
+        let running = |sid: libc::pid_t| -> usize {
+            std::fs::read_dir("/proc")
+                .unwrap()
+                .flatten()
+                .filter_map(|e| e.file_name().to_str()?.parse().ok())
+                // SAFETY: a plain system call with an integer argument.
+                .filter(|&p| p != sid && unsafe { libc::getsid(p) } == sid && !ended(p))
+                .count()
+        };
+        let mut left = Vec::new();
+        for end in 0..16 {
+            // Alternately through pidfds and through the path they fall back to.
+            let pidfds = end % 2 == 0;
+            let mut leader = std::process::Command::new("bash");
+            leader
+                .args([
+                    "-c",
+                    "set -m; for i in 1 2 3; do (while :; do sleep 60 & sleep 0.001; done) & done; wait",
+                ])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            // SAFETY: only setsid, async-signal-safe, between fork and exec.
+            unsafe { leader.pre_exec(start_new_session) };
+            let mut leader = leader.spawn().unwrap();
+            let sid = leader.id() as libc::pid_t;
+            let began = Instant::now();
+            let mut started = running(sid);
+            while started < 30 && began.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+                started = running(sid);
+            }
+
+            kill_rest_of_session_with(sid, pidfds);
+
+            // Time to end for those signalled; a child that was missed sleeps for a minute.
+            let began = Instant::now();
+            while running(sid) > 0 && began.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            left.push(running(sid));
+            // Nothing of the test's own stays, whatever the result.
+            for _ in 0..50 {
+                kill_rest_of_session_with(sid, pidfds);
+            }
+            let _ = leader.wait();
+            assert!(started >= 30, "the members started only {started} children");
+        }
+        assert_eq!(left, [0; 16], "members left running, by end");
+    }
+
+    /// F517801: a running member that refuses the signal costs one look, not all of them; one that lets it through beside it costs one
+    /// more. The refusal is played by the test: a real one needs a process of another user.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_member_that_refuses_the_signal_does_not_cost_every_look() {
+        use std::os::unix::process::CommandExt;
+        use std::time::{Duration, Instant};
+        let mut refuses = std::process::Command::new("sleep");
+        refuses.arg("60");
+        // SAFETY: only setsid, async-signal-safe, between fork and exec.
+        unsafe { refuses.pre_exec(start_new_session) };
+        let mut refuses = refuses.spawn().unwrap();
+        let sid = refuses.id() as libc::pid_t;
+        let mut looks = 0;
+        end_session_members(sid, |pid| {
+            looks += usize::from(pid == sid);
+            pid != sid
+        });
+        assert_eq!(looks, 1, "only a member that refuses");
+        // A member beside it that is ended by the first look; the shell is in the session from its start.
+        let _ = refuses.kill();
+        let _ = refuses.wait();
+        let mut shell = std::process::Command::new("sh");
+        shell
+            .args(["-c", "sleep 60 & wait"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        // SAFETY: only setsid, async-signal-safe, between fork and exec.
+        unsafe { shell.pre_exec(start_new_session) };
+        let mut shell = shell.spawn().unwrap();
+        let sid = shell.id() as libc::pid_t;
+        let others = || -> Vec<libc::pid_t> {
+            std::fs::read_dir("/proc")
+                .unwrap()
+                .flatten()
+                .filter_map(|e| e.file_name().to_str()?.parse().ok())
+                // SAFETY: a plain system call with an integer argument.
+                .filter(|&p| p != sid && unsafe { libc::getsid(p) } == sid && !ended(p))
+                .collect()
+        };
+        let began = Instant::now();
+        while others().is_empty() {
+            assert!(began.elapsed() < Duration::from_secs(20), "no member");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut looks = 0;
+        end_session_members(sid, |pid| {
+            if pid == sid {
+                looks += 1;
+                return false;
+            }
+            let let_through = kill_if_in_session(pid, sid);
+            let began = Instant::now();
+            // SAFETY: a plain system call with an integer argument.
+            while unsafe { libc::getsid(pid) } == sid && !ended(pid) {
+                assert!(began.elapsed() < Duration::from_secs(20), "{pid} runs on");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let_through
+        });
+        let left = others();
+        let _ = shell.kill();
+        let _ = shell.wait();
+        assert_eq!(looks, 2, "one that was ended stood beside it");
+        assert_eq!(left, Vec::<libc::pid_t>::new());
+    }
+
     /// A bounded wait longer than one poll may last keeps polling until its own deadline (F78 review): with `poll(2)` capped
     /// at 20 ms, a 200 ms wait on a full socket still takes the whole 200 ms.
     #[test]
@@ -2175,6 +2301,9 @@ pub(crate) fn collected(pid: libc::pid_t) -> bool {
 /// mistaken for that process (the signal finds the pidfd's process gone, `ESRCH`, and the pid is read again, as it may now hold another
 /// member). Where a pidfd cannot be had (`ENOSYS` before Linux 5.3, `EPERM`, or any other error) the pid is read and signalled as before,
 /// with that microsecond window: the kill is never skipped.
+///
+/// The list of processes is read before the first signal goes out, so a child that a member starts in between is not in it. Linux
+/// therefore looks again until a look finds no running member that it can end ([`SESSION_LOOKS`]).
 fn kill_rest_of_session(sid: libc::pid_t) {
     #[cfg(target_os = "linux")]
     kill_rest_of_session_with(sid, true);
@@ -2184,25 +2313,68 @@ fn kill_rest_of_session(sid: libc::pid_t) {
     let _ = sid;
 }
 
+/// How often a session is looked through for members still running, [`SESSION_LOOK_PAUSE`] apart. A member that was signalled starts
+/// nothing more, so each look leaves only what was started during it; one or two are the rule.
+#[cfg(target_os = "linux")]
+const SESSION_LOOKS: usize = 8;
+#[cfg(target_os = "linux")]
+const SESSION_LOOK_PAUSE: Duration = Duration::from_millis(1);
+
 /// [`kill_rest_of_session`] on Linux; `pidfds` false takes the old path for every process (the fallback, also what a test runs).
 #[cfg(target_os = "linux")]
 fn kill_rest_of_session_with(sid: libc::pid_t, pidfds: bool) {
-    let Ok(dir) = std::fs::read_dir("/proc") else {
-        return;
-    };
-    for entry in dir.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.parse::<libc::pid_t>().ok())
-        else {
-            continue;
-        };
+    end_session_members(sid, |pid| {
         if pidfds {
-            kill_if_in_session(pid, sid);
+            kill_if_in_session(pid, sid)
         } else {
-            kill_by_number_if_in_session(pid, sid);
+            kill_by_number_if_in_session(pid, sid)
         }
+    });
+}
+
+/// Looks through session `sid` and hands each listed pid to `kill`, which says whether the signal was let through; again while a look
+/// met a running member that let it through. One that refuses it (what `sudo` started) stays whatever is done, so it alone is no reason
+/// for another look.
+#[cfg(target_os = "linux")]
+fn end_session_members(sid: libc::pid_t, mut kill: impl FnMut(libc::pid_t) -> bool) {
+    for look in 0..SESSION_LOOKS {
+        if look > 0 {
+            std::thread::sleep(SESSION_LOOK_PAUSE);
+        }
+        let Ok(dir) = std::fs::read_dir("/proc") else {
+            return;
+        };
+        let mut again = false;
+        for entry in dir.flatten() {
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|n| n.parse::<libc::pid_t>().ok())
+            else {
+                continue;
+            };
+            // SAFETY: a plain system call with an integer argument; a process that is gone is `ESRCH` (-1, never `sid`).
+            let running = unsafe { libc::getsid(pid) } == sid && !ended_uncollected(pid);
+            let let_through = kill(pid);
+            again |= running && let_through;
+        }
+        if !again {
+            return;
+        }
+    }
+}
+
+/// Whether `pid` has ended: gone, or waiting only to be collected (as the session's leader is during [`kill_rest_of_session`]).
+#[cfg(target_os = "linux")]
+fn ended_uncollected(pid: libc::pid_t) -> bool {
+    match std::fs::read(format!("/proc/{pid}/stat")) {
+        // The state follows the command's closing parenthesis; the command itself may hold any byte.
+        Ok(stat) => stat
+            .iter()
+            .rposition(|&b| b == b')')
+            .and_then(|at| stat.get(at + 2))
+            .is_some_and(|state| matches!(state, b'Z' | b'X')),
+        Err(_) => true,
     }
 }
 
@@ -2212,15 +2384,16 @@ fn kill_rest_of_session_with(sid: libc::pid_t, pidfds: bool) {
 const SESSION_KILL_TRIES: usize = 4;
 
 /// `SIGKILL` to the process `pid` names, through a pidfd, when it is in session `sid` (see [`kill_rest_of_session`]).
+/// False only when the signal was refused.
 #[cfg(target_os = "linux")]
-fn kill_if_in_session(pid: libc::pid_t, sid: libc::pid_t) {
+fn kill_if_in_session(pid: libc::pid_t, sid: libc::pid_t) -> bool {
     for _ in 0..SESSION_KILL_TRIES {
         // SAFETY: pidfd_open takes a pid and flags and returns a new descriptor or -1.
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) };
         if fd < 0 {
             match io::Error::last_os_error().raw_os_error() {
                 // No process has this pid any more.
-                Some(libc::ESRCH) => return,
+                Some(libc::ESRCH) => return true,
                 // No pidfd for it (an older kernel, a refusal, no descriptor left): as before, never skipped.
                 _ => return kill_by_number_if_in_session(pid, sid),
             }
@@ -2231,7 +2404,7 @@ fn kill_if_in_session(pid: libc::pid_t, sid: libc::pid_t) {
         // owner's: then the signal below finds the pidfd's process gone and the pid is read again.
         // SAFETY: a plain system call with an integer argument; a process that is gone is `ESRCH` (-1, never `sid`).
         if unsafe { libc::getsid(pid) } != sid {
-            return;
+            return true;
         }
         // SAFETY: a live pidfd, a signal number, no siginfo, no flags.
         let r = unsafe {
@@ -2244,7 +2417,7 @@ fn kill_if_in_session(pid: libc::pid_t, sid: libc::pid_t) {
             )
         };
         if r == 0 {
-            return;
+            return true;
         }
         match io::Error::last_os_error().raw_os_error() {
             // The pidfd's process ended after the read: the pid may already be another member's, so it is read again.
@@ -2253,16 +2426,18 @@ fn kill_if_in_session(pid: libc::pid_t, sid: libc::pid_t) {
             _ => return kill_by_number_if_in_session(pid, sid),
         }
     }
+    true
 }
 
 /// The old path: `getsid(pid)`, then `kill(pid, SIGKILL)`. A member that ends between the two calls, its pid given at once to another
-/// process, would have that process signalled; used only where a pidfd cannot be had.
+/// process, would have that process signalled; used only where a pidfd cannot be had. False only when the signal was refused.
 #[cfg(target_os = "linux")]
-fn kill_by_number_if_in_session(pid: libc::pid_t, sid: libc::pid_t) {
-    // SAFETY: plain system calls with integer arguments; a process that is gone is `ESRCH`, which is ignored.
-    if unsafe { libc::getsid(pid) } == sid {
-        let _ = unsafe { libc::kill(pid, libc::SIGKILL) };
+fn kill_by_number_if_in_session(pid: libc::pid_t, sid: libc::pid_t) -> bool {
+    // SAFETY: plain system calls with integer arguments; a process that is gone is `ESRCH`, which is no refusal.
+    if unsafe { libc::getsid(pid) } != sid || unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
+        return true;
     }
+    io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 impl Drop for HeldProcess {
