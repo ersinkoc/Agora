@@ -93,6 +93,9 @@ pane on another machine, or a name that cannot be pasted safely (a line break, o
 backtick or a double quote, which some shell would still read inside the quotes; on macOS and Linux also `\`, on Windows also `%` and the
 typographic quotes), says so and nothing is sent. A browser window gets no paths, so nothing changes there.
 
+The page does not move past its edges in the app (`installDesktopStillPage`): macOS would bounce it even with nothing to scroll and show the
+window's own ground behind it. In a browser it bounces as the browser does.
+
 **View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,
 <kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, <kbd>Ctrl</kbd><kbd>=</kbd>, <kbd>Ctrl</kbd><kbd>-</kbd> and
 <kbd>Ctrl</kbd><kbd>0</kbd> while no terminal has the keyboard (the page's keys, ADR-0048 Amendment C); inside a terminal those keys stay the

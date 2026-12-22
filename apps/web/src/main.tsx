@@ -8,6 +8,7 @@ import './design/app.css';
 import { initTheme } from './themes/store';
 import { initKeptPacks } from './themes/kept';
 import { installSafeKey } from './plugins/safe';
+import { installDesktopStillPage } from './net/desktopShell';
 import { installDesktopZoom } from './net/desktopZoom';
 import { IS_MAC } from './keys/strokes';
 import { installPreloadErrorHandler } from './net/preloadError';
@@ -23,6 +24,7 @@ initTheme();
 initKeptPacks();
 // Inside the desktop app: the zoom keys a native accelerator cannot carry (ADR-0048 Amendment C), on the sign-in screen too.
 installDesktopZoom(IS_MAC);
+installDesktopStillPage();
 
 // The window's chunk, fetched once; a fetch that failed (the network, or a hub updated meanwhile) is tried again at the next call.
 let windowChunk: Promise<typeof import('./windowMain')> | undefined;

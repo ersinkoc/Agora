@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { installDesktopStillPage } from './desktopShell';
 
 // The module's URL as a string (jsdom's own URL object is not one node:url takes); on Windows its pathname would be "/D:/…".
 const ui = join(dirname(fileURLToPath(import.meta.url)), '../../../desktop/ui');
@@ -294,5 +295,22 @@ describe('the way back and the busy port (t-11056)', () => {
     await flush();
     expect(($('discover') as unknown as HTMLButtonElement).disabled).toBe(false);
     expect(shown('cancel')).toBe(true);
+  });
+});
+
+describe('the page keeps still inside the desktop app (t-12496)', () => {
+  const root = document.documentElement;
+  afterEach(() => { root.style.removeProperty('overscroll-behavior'); });
+
+  it('forbids the bounce there, and leaves a browser its own', () => {
+    installDesktopStillPage(window);
+    expect(root.style.getPropertyValue('overscroll-behavior')).toBe('');
+    const app = Object.assign(Object.create(null) as object, { document, isTauri: true, __TAURI_INTERNALS__: { invoke: () => Promise.resolve(null) } });
+    installDesktopStillPage(app as unknown as Window);
+    expect(root.style.getPropertyValue('overscroll-behavior')).toBe('none');
+  });
+
+  it('is asked for by the entry, so the sign-in screen has it too', () => {
+    expect(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../main.tsx'), 'utf8')).toMatch(/^installDesktopStillPage\(\);$/m);
   });
 });

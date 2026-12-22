@@ -12,3 +12,10 @@ export const shellInvoke = (w: unknown): Invoke | undefined => {
 
 /** This page runs inside the desktop app (any version). */
 export const inDesktopApp = (w: unknown = typeof window !== 'undefined' ? window : undefined): boolean => shellInvoke(w) !== undefined;
+
+/** Inside the desktop app the page does not move past its edges: macOS bounces it even when it has nothing to scroll, and shows the app's
+ *  own ground behind it, which follows the system and not a saved theme (t-12496). In a browser the bounce is the browser's, with the
+ *  pull that reloads the page on a phone, and stays. Lists inside the page are not touched. */
+export function installDesktopStillPage(w: Window | undefined = typeof window !== 'undefined' ? window : undefined): void {
+  if (w && inDesktopApp(w)) w.document.documentElement.style.setProperty('overscroll-behavior', 'none');
+}
