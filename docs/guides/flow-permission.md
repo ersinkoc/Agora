@@ -21,7 +21,8 @@ reviewer's machine needs **Receive tasks** if its agent receives the task and ru
 
 ## 1. See what a machine allows
 
-Open **Machines**, choose the machine, then **Manage** (the section **Flow permission**; only the owner sees how to change it).
+Open **Machines**, choose the machine, then open **Permissions** and find **Flow permission**.
+Only the owner sees how to change it.
 Beside the title a small tag says which of the three choices is in force. **Status unavailable** means the machine is not connected
 right now, so Agora does not know.
 
@@ -62,7 +63,7 @@ Agora goes by, and it stays when the machine is renamed:
   flow work is off" is about the very machine whose agent holds that part, found by its id, not about another machine with the same
   name. If one "Server" allows flow work and the other does not, you see the warning only when the agent of that part runs on the one
   that does not.
-- To tell them apart yourself, choose **Rename…** in a machine's **More** menu to give it a name of your own (its id, agents, roles,
+- To tell them apart yourself, open the machine's **Settings** tab and choose **Rename…** to give it a name of your own (its id, agents, roles,
   history and permissions stay with it), or **Copy machine ID** to compare the id with the one on the machine. Do that before you set
   up a flow, so the lines you read name one machine each.
 

@@ -12,8 +12,8 @@ With two machines or more, a colour on each machine helps you not to type into t
 
 ## Choose another
 
-- **Machine:** open **Machines**, choose **Manage** on the machine and pick a swatch under **Frame colour**. The machine must be
-  online.
+- **Machine:** open **Machines**, choose the machine and open **Settings**. Pick a swatch under **Frame colour**
+  while the machine is online.
 - **Project:** open the colour menu on the project's heading and pick one.
 
 Your choice is kept. It does not change when another machine joins.

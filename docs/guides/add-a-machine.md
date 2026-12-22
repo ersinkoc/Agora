@@ -118,7 +118,7 @@ Security > Local Network), or the machine cannot reach your Agora: `agora status
 `agora join`, `agora node enroll`, `agora tui --hub`, `agora panel` and the desktop app name this permission too when macOS stops them. The desktop
 app has a line of its own in that list.
 
-If agents on the new machine will take tasks from a flow, open **Machines**, choose the machine, then open **Manage** and
+If agents on the new machine will take tasks from a flow, open **Machines**, choose the machine, then open **Permissions** and
 **Flow permission**. See [Let a machine take part in a flow](flow-permission.md) to choose which permission it needs and set it locally.
 
 ## Check the connection from a terminal
@@ -139,7 +139,7 @@ local control protocol over standard input and output. It gives the caller local
 
 ## Check an agent's installed version
 
-As the owner, open **Machines**, choose an **Online** machine and scroll to **Agent updates**.
+As the owner, open **Machines**, choose an **Online** machine, open **Updates** and find **Agent updates**.
 Find the agent by name. **Installed version** is the version on that machine. **Installed version unknown**
 means the machine could not report a version. The agent may still be installed.
 
