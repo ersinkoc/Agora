@@ -480,6 +480,7 @@ tui-link-confirm = Link: { $url } (Ctrl+click it again to open)
 tui-link-opened = Opened { $url }
 tui-link-failed = Could not open { $url }. Copy it from the terminal instead.
 tui-typing-needs-ok = Ctrl-] then g: allow typing into { $agent } for one hour. It needs your OK first.
+tui-typing-lost = What you typed last may not have reached this machine. Look at the screen before you type it again.
 # ADR-0095: a project's board and "Give to an agent" in the terminal client.
 tui-app-cmd-board = Open the board of the selected agent's project (b)
 tui-board-no-project = The selected agent has no project, so there is no board to show.

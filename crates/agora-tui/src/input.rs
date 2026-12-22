@@ -41,6 +41,16 @@ impl Parser {
         }
     }
 
+    /// Nothing is half read: no paste is open and no sequence or character waits for its next byte.
+    pub fn is_idle(&self) -> bool {
+        self.paste.is_none() && self.buf.is_empty()
+    }
+
+    /// Inside a bracketed paste.
+    pub fn in_paste(&self) -> bool {
+        self.paste.is_some()
+    }
+
     /// Adds bytes and returns the events they complete.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Event> {
         self.buf.extend_from_slice(bytes);

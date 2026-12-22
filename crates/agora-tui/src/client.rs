@@ -881,6 +881,8 @@ struct Typing {
     refused: Vec<Refused>,
     /// The newest typing of each terminal a machine took, not read yet: (node, terminal, request).
     taken: Vec<(String, String, u64)>,
+    /// F518222: something the user typed ended without its machine's answer: it may or may not have been typed there.
+    unsure: bool,
 }
 
 impl Typing {
@@ -915,6 +917,11 @@ impl Typing {
         true
     }
 
+    /// Whether something the user typed still waits for its answer.
+    fn waits(&self) -> bool {
+        self.sent.iter().any(|(.., typed)| *typed)
+    }
+
     fn reply(&mut self, r: &CommandResponse) {
         let Some(n) = r
             .request_id
@@ -945,6 +952,12 @@ impl Typing {
                 self.taken.push((node, terminal_id, request));
             }
             return;
+        }
+        // The same codes as the window's `nobodyKnows`; any other error is an answer.
+        if typed
+            && matches!(&r.result, Some(command_response::Result::Err(e)) if matches!(e.code.as_str(), "node.offline" | "node.timeout"))
+        {
+            self.unsure = true;
         }
         if typed && refused_for_grant(r) {
             // Answers may come out of order: a terminal keeps its newest typing's refusal, by request number.
@@ -2530,6 +2543,17 @@ impl Session {
         std::mem::take(&mut self.typing.refused)
     }
 
+    /// F518222: whether something the user typed since the last call ended without its machine's answer. Nobody knows whether it was
+    /// typed there. Reading it clears it.
+    pub fn take_typing_unsure(&mut self) -> bool {
+        std::mem::take(&mut self.typing.unsure)
+    }
+
+    /// [`Session::take_typing_unsure`] for a session that ends: what still waits for its answer never gets one.
+    pub fn typing_left_unsure(&mut self) -> bool {
+        self.take_typing_unsure() || self.typing.waits()
+    }
+
     /// The typing machines took since the last call, the newest per terminal: (node, terminal, request). Reading it clears it.
     pub fn take_typing_taken(&mut self) -> Vec<(String, String, u64)> {
         std::mem::take(&mut self.typing.taken)
@@ -3403,6 +3427,27 @@ mod typing_tests {
         t.reply(&answer(5, GRANT));
         assert_eq!(t.refused.len(), 1);
         assert_eq!(t.refused[0].request, 6);
+    }
+
+    /// F518222: typing whose machine did not answer is unsure, a refusal or a report of the console's own is not; and what still waits
+    /// when the session ends is.
+    #[test]
+    fn typing_without_its_machines_answer_is_unsure() {
+        for (code, typed, unsure) in [
+            (Some("node.offline"), true, true),
+            (Some("node.timeout"), true, true),
+            (Some("node.offline"), false, false),
+            (Some("terminal.not_found"), true, false),
+            (GRANT, true, false),
+            (None, true, false),
+        ] {
+            let mut t = Typing::default();
+            t.track(1, "laptop", "t-a", typed);
+            assert_eq!(t.waits(), typed, "{code:?}");
+            t.reply(&answer(1, code));
+            assert_eq!(t.unsure, unsure, "{code:?} {typed}");
+            assert!(!t.waits());
+        }
     }
 
     /// Codex review of #796: a long paste without markers is one request per key; the first key's refusal still names its terminal,

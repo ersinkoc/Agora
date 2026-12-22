@@ -7,6 +7,12 @@ pub(super) struct Console {
     pub(super) window: agora_tui::backend::Window,
     pub(super) app: App,
     pub(super) parser: Parser,
+    /// F518222: the link was lost and no live screen was drawn since: what is typed is thrown away.
+    pub(super) blind: Blind,
+    /// The quit key's own state while blind: the shell's does not change.
+    pub(super) quit_keys: Option<QuitKeys>,
+    /// Something typed may not have reached its machine, or was thrown away, and the footer has not said so yet.
+    pub(super) typing_lost: bool,
     pub(super) snapshot: Option<Snapshot>,
     pub(super) signs: agora_tui::client::SessionSigns,
     /// The selected agent, by hub-wide id (the tree's rows move as agents come and go).
@@ -366,6 +372,9 @@ impl Console {
             window,
             app: App::default(),
             parser: Parser::default(),
+            blind: Blind::default(),
+            quit_keys: None,
+            typing_lost: false,
             snapshot: None,
             signs: Default::default(),
             selected: String::new(),

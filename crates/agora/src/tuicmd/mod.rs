@@ -13,8 +13,8 @@ use agora_protocol::v1::{
     command_request::Command as WireCommand, param_value::Value, ChatEntry, ErrorInfo, Snapshot,
 };
 use agora_tui::app::{
-    Action, App, Area, Ctx, Event as AppEvent, Row, Screen as AppScreen, ALLOW_ALWAYS, LAST_REPLY,
-    OPEN_OFFERED, START_HELPER,
+    Action, App, Area, Ctx, Event as AppEvent, Key, Row, Screen as AppScreen, ALLOW_ALWAYS,
+    LAST_REPLY, OPEN_OFFERED, START_HELPER,
 };
 use agora_tui::client::{
     password_required, sign_in_with, Answer, ChatEvent, ClientError, Hub, Session, SignInError,
@@ -35,6 +35,7 @@ use crate::{home, Opts, Say};
 
 mod approvals;
 mod ask;
+mod blind;
 mod board_actions;
 mod commands;
 mod console;
@@ -47,6 +48,7 @@ mod start;
 
 use approvals::*;
 use ask::*;
+use blind::*;
 use commands::*;
 use console::*;
 use console_loop::*;
@@ -485,6 +487,9 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
     // ADR-0060: the first press of u / U, waiting for the same key again (see `resume_key`).
     let mut armed: Option<Armed> = None;
     let mut was_connected = false;
+    // F518222: the plain list's, as the console has its own ([`Console::blind`]).
+    let mut blind = Blind::default();
+    let mut typing_lost = false;
     loop {
         // No terminal left to show anything in: stop trying to connect.
         if terminal_gone() {
@@ -554,7 +559,9 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     crate::err_text(&format!("{message}{eol}"));
                     return ExitCode::from(1);
                 }
-                std::thread::sleep(Duration::from_secs(2));
+                if away(console_state.as_mut(), &mut blind, &rx) {
+                    return ExitCode::SUCCESS;
+                }
                 continue;
             }
             Err(e @ (ClientError::Unreachable | ClientError::NoRoute)) => {
@@ -571,7 +578,9 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     None => say.err(key, &hub_arg),
                 }
                 first = false;
-                std::thread::sleep(Duration::from_secs(2));
+                if away(console_state.as_mut(), &mut blind, &rx) {
+                    return ExitCode::SUCCESS;
+                }
                 continue;
             }
         };
@@ -586,9 +595,13 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                 &mut c.pair,
                 &mut c.role,
             );
-            match console(say, &mut session, &rx, &hub_arg, color, c) {
+            let next = console(say, &mut session, &rx, &hub_arg, color, c);
+            c.typing_lost |= session.typing_left_unsure();
+            match next {
                 Next::Quit => return ExitCode::SUCCESS,
                 Next::Reconnect => continue,
+                Next::Lost if away(Some(c), &mut blind, &rx) => return ExitCode::SUCCESS,
+                Next::Lost => continue,
             }
         }
         let mut dirty_since: Option<Instant> = None;
@@ -653,6 +666,8 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
         // A change that came too soon after the last frame is drawn on a later turn, never dropped.
         let mut pending = false;
         let mut window = agora_platform::terminal_size();
+        let connected = Instant::now();
+        let (mut listed, mut live) = (false, false);
         loop {
             // Watching a terminal: wake often enough that its output looks live.
             let wait = if preview.is_some() { 30 } else { 250 };
@@ -660,6 +675,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                 Update::Snapshot(s) => {
                     signs = agora_tui::client::SessionSigns::from_reports(&s, session.configs());
                     snapshot = Some(*s);
+                    listed = true;
                     cost = session.usage_total().unwrap_or(cost);
                     paint(
                         &snapshot,
@@ -677,7 +693,10 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                 Update::Quiet => {}
                 Update::Closed => {
                     say.err(key!("tui-lost"), &hub_arg);
-                    std::thread::sleep(Duration::from_secs(2));
+                    typing_lost |= session.typing_left_unsure();
+                    if away(None, &mut blind, &rx) {
+                        return ExitCode::SUCCESS;
+                    }
                     break;
                 }
             }
@@ -742,12 +761,31 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     draw(&snapshot, &selected, &notice, cost, preview.as_ref());
                     last_draw = Instant::now();
                 }
+                // F518222: a live screen is on: the list, and the selected agent's terminal when it has one to show.
+                live = live
+                    || connected.elapsed() >= PANE_PATIENCE
+                    || listed && !pending && preview.as_ref().is_none_or(Preview::painted);
             }
             // The terminal is gone: end, as the console does.
             if terminal_gone() {
                 return ExitCode::SUCCESS;
             }
-            while let Ok(k) = rx.try_recv() {
+            if blind.on() {
+                if blind.read(&rx, Instant::now(), &mut plain_quit) {
+                    return ExitCode::SUCCESS;
+                }
+                if live {
+                    typing_lost |= blind.end().unwrap_or(false);
+                }
+            }
+            if !blind.on() && keys && std::mem::take(&mut typing_lost) {
+                notice = say.text(key!("tui-typing-lost"), &[]);
+                draw(&snapshot, &selected, &notice, cost, preview.as_ref());
+            }
+            while !blind.on() {
+                let Ok(k) = rx.try_recv() else {
+                    break;
+                };
                 // Arrow keys and Shift-Tab arrive as `ESC [ x`.
                 let k = if k == 0x1b {
                     match (
@@ -1070,8 +1108,12 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     PlainKey::Nothing => {}
                 }
             }
+            typing_lost |= session.take_typing_unsure();
             if link_lost {
-                std::thread::sleep(Duration::from_secs(2));
+                typing_lost |= session.typing_left_unsure();
+                if away(None, &mut blind, &rx) {
+                    return ExitCode::SUCCESS;
+                }
                 break;
             }
             // t-6444: a held-back certificate end passed: one fresh snapshot, as the console asks.
@@ -1087,6 +1129,25 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
             if dirty_since.is_none() {
                 last_refresh = Instant::now();
             }
+        }
+    }
+}
+
+/// The link is lost: waits 2 s before the next try. From here on what is typed is thrown away ([`Blind`]), in the console `c` or the
+/// plain list. True for the quit key, or a terminal that is gone.
+fn away(c: Option<&mut Console>, plain: &mut Blind, rx: &mpsc::Receiver<u8>) -> bool {
+    let wait = Duration::from_secs(2);
+    match c {
+        Some(c) => {
+            c.blind.start(std::mem::take(&mut c.parser));
+            let (app, keys) = (&c.app, &mut c.quit_keys);
+            c.blind.wait(rx, wait, &mut |k| {
+                keys.get_or_insert_with(|| QuitKeys::new(app)).is(app, k)
+            })
+        }
+        None => {
+            plain.start(Parser::default());
+            plain.wait(rx, wait, &mut plain_quit)
         }
     }
 }
@@ -1464,8 +1525,10 @@ fn watching_notice(say: &Say, viewer: bool, k: char) -> Option<String> {
 /// What the console does after its loop ends.
 enum Next {
     Quit,
-    /// The link was lost or a fresh snapshot is due: connect again and come back.
+    /// A fresh snapshot is due: connect again and come back.
     Reconnect,
+    /// The link was lost: the same after a while, and what is typed until a live screen is drawn is thrown away.
+    Lost,
 }
 
 /// Set when the keyboard's terminal is gone for good (its stdin ended or failed): every loop ends then. A client whose terminal

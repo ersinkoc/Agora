@@ -364,6 +364,11 @@ impl Preview {
         self.feed.screen_term()
     }
 
+    /// Whether the machine's screen has been shown here, not only an empty pane.
+    pub fn painted(&self) -> bool {
+        self.feed.painted
+    }
+
     /// Stops watching.
     pub fn close(self, session: &mut Session) {
         if self.stream != 0 {

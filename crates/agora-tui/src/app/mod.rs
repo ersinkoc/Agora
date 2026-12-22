@@ -37,9 +37,9 @@ mod mouse;
 mod palette;
 
 /// Ctrl-]: leaves an agent's terminal for the tree, as in `agora terminal attach` and the earlier client.
-const DETACH: char = ']';
+pub const DETACH: char = ']';
 /// F12 leaves it too: on layouts where `]` needs AltGr (Turkish Q, German) Ctrl-] cannot be typed.
-const BACK: u8 = 12;
+pub const BACK: u8 = 12;
 /// Narrowest columns for the tree, the terminal and the inspector; below the sum the inspector goes first, then the tree narrows.
 const MIN_TREE: u16 = 12;
 const MIN_MIDDLE: u16 = 20;

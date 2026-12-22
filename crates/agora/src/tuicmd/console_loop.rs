@@ -45,6 +45,9 @@ pub(super) fn console(
     // The console can ask at any time, so pastes are framed for as long as it runs (never tied to the mouse).
     bracketed_paste(true);
     let mut fresh = true;
+    // F518222: when this link's first snapshot came, and whether the person has seen a live screen since.
+    let mut first_snapshot: Option<Instant> = None;
+    let mut live = false;
     let mut typed_at: Option<Instant> = None;
     // A refusal is matched by its session's request numbers, which a new session (a reconnect, also a routine refresh) starts over:
     // a pending refusal stays (typing is still refused there), and any typing the new session gets taken ends it.
@@ -85,6 +88,7 @@ pub(super) fn console(
         }
         match session.next(wait) {
             Update::Snapshot(s) => {
+                first_snapshot.get_or_insert_with(Instant::now);
                 // A machine that is not connected now, or came back with another build, is offered tasks again.
                 c.give_lacking.settle(&s);
                 // ADR-0068: a pane of an agent that is gone closes (a tab) or shows nothing (a pane of its own).
@@ -134,8 +138,7 @@ pub(super) fn console(
             Update::Quiet => {}
             Update::Closed => {
                 show_notice(say, c, say.text(key!("tui-lost"), hub_arg));
-                std::thread::sleep(Duration::from_secs(2));
-                return Next::Reconnect;
+                return Next::Lost;
             }
         }
         // ADR-0161: the agents' activity lines since the snapshot, into it (the inspector and the tab bar's title read them there).
@@ -166,8 +169,7 @@ pub(super) fn console(
             Ok(changed) => redraw |= changed,
             Err(()) => {
                 show_notice(say, c, say.text(key!("tui-lost"), hub_arg));
-                std::thread::sleep(Duration::from_secs(2));
-                return Next::Reconnect;
+                return Next::Lost;
             }
         }
         // ADR-0113: an edited theme file shows at once.
@@ -269,18 +271,35 @@ pub(super) fn console(
                 rows: area.height,
             });
         }
-        let typed = read_keys(
-            rx,
-            &mut c.parser,
-            &mut typed_at,
-            Instant::now(),
-            &mut events,
-        );
-        if !typed && terminal_gone() {
+        let (typed, quit) = if c.blind.on() {
+            let (app, keys) = (&c.app, &mut c.quit_keys);
+            let quit = c.blind.read(rx, Instant::now(), &mut |k| {
+                keys.get_or_insert_with(|| QuitKeys::new(app)).is(app, k)
+            });
+            if live || first_snapshot.is_some_and(|at| at.elapsed() >= PANE_PATIENCE) {
+                if let Some(typed) = c.blind.end() {
+                    c.typing_lost |= typed;
+                    c.quit_keys = None;
+                }
+            }
+            (false, quit)
+        } else {
+            let typed = read_keys(
+                rx,
+                &mut c.parser,
+                &mut typed_at,
+                Instant::now(),
+                &mut events,
+            );
+            (typed, false)
+        };
+        if quit || !typed && terminal_gone() {
             if let Some(p) = preview.take() {
                 p.close(session);
             }
             tiles.close_all(|p| p.close(session));
+            mouse_mode(false);
+            bracketed_paste(false);
             return Next::Quit;
         }
         // The footer's question about an address goes when the footer says something else or runs out.
@@ -686,7 +705,9 @@ pub(super) fn console(
         if c.notice != c.note.seen {
             c.notice_at = Instant::now();
             c.note.seen = c.notice.clone();
-            c.note.open = !c.notice.is_empty();
+            // Never in a box: it would cover the terminal this line asks the person to look at, and take their next key.
+            c.note.open =
+                !c.notice.is_empty() && c.notice != say.text(key!("tui-typing-lost"), &[]);
             c.note.drawn = false;
             c.note.copy = trust_command().filter(|cmd| c.notice.contains(cmd.as_str()));
             redraw = true;
@@ -782,8 +803,7 @@ pub(super) fn console(
                 }
                 ChatEvent::Lost => {
                     show_notice(say, c, say.text(key!("tui-lost"), hub_arg));
-                    std::thread::sleep(Duration::from_secs(2));
-                    return Next::Reconnect;
+                    return Next::Lost;
                 }
                 ChatEvent::Quiet => {}
             }
@@ -822,8 +842,7 @@ pub(super) fn console(
                 }
                 Pumped::Lost => {
                     show_notice(say, c, say.text(key!("tui-lost"), hub_arg));
-                    std::thread::sleep(Duration::from_secs(2));
-                    return Next::Reconnect;
+                    return Next::Lost;
                 }
             }
         }
@@ -841,8 +860,7 @@ pub(super) fn console(
         }
         if tiles_lost {
             show_notice(say, c, say.text(key!("tui-lost"), hub_arg));
-            std::thread::sleep(Duration::from_secs(2));
-            return Next::Reconnect;
+            return Next::Lost;
         }
         for agent in tiles_ended {
             tiles.forget(&agent);
@@ -889,6 +907,19 @@ pub(super) fn console(
             }
             Notice::Same => {}
         }
+        // F518222: said once a live screen is there to look at, never typed again.
+        c.typing_lost |= session.take_typing_unsure();
+        if c.typing_lost && !c.blind.on() {
+            c.typing_lost = false;
+            let text = say.text(key!("tui-typing-lost"), &[]);
+            if c.notice == text {
+                c.notice_at = Instant::now();
+            } else {
+                c.notice = text;
+                c.note.seen.clear();
+                redraw = true;
+            }
+        }
         // M6.7: an agent on screen is seen (its finished mark goes), and an alert that waited for the end of the gap is given if it
         // still holds. What is on screen changes only with something to draw, so it is looked at only then.
         if redraw && !c.app.finished_unseen.is_empty() {
@@ -924,6 +955,10 @@ pub(super) fn console(
             );
             last_draw = Instant::now();
             redraw = false;
+            live |= first_snapshot.is_some()
+                && c.app
+                    .active_agent()
+                    .is_none_or(|a| shows_agent(c, a, preview.as_ref(), chat.as_ref()));
         }
         // t-6183, t-6444: an offline machine's certificate end, held back from the snapshot because it was still to come, has passed:
         // the machine may have renewed since, which only a snapshot says. One fresh snapshot, as for a change; then the machine needs
@@ -1087,6 +1122,21 @@ pub(super) fn read_keys(
     *typed_at = Some(now);
     events.extend(parser.push(&bytes));
     true
+}
+
+/// Whether the frame just drawn shows `agent` as it is now: its screen or conversation, or that there is none to wait for.
+fn shows_agent(
+    c: &Console,
+    agent: &str,
+    preview: Option<&Preview>,
+    chat: Option<&ChatPane>,
+) -> bool {
+    preview.is_some_and(|p| p.agent == agent && p.painted())
+        || chat.is_some_and(|p| p.agent == agent && p.stream != 0)
+        || c.snapshot.as_ref().is_some_and(|s| {
+            agora_tui::split::machine_away(s, agent).is_some()
+                || !s.agents.iter().any(|a| a.agent_id == agent && a.running)
+        })
 }
 
 fn archive_node_available(c: &Console, agent: &str) -> bool {
