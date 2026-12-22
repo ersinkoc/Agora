@@ -1619,12 +1619,10 @@ impl Supervisor {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .any(|a| a == &account.id);
-        live || self.account_ledger.as_deref().is_some_and(|data| {
-            crate::accounts::ledger_uses(
-                &crate::ledger::read_entries(data).unwrap_or_default(),
-                account,
-            )
-        })
+        live || self
+            .account_ledger
+            .as_deref()
+            .is_some_and(|data| crate::accounts::kept_run_uses(data, account))
     }
 
     /// ADR-0134: the account decision of one launch, made once, noted for the session ledger with the launch's confinement level.

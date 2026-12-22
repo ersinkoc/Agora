@@ -1,0 +1,1 @@
+- An account's sign-in files can no longer be lost when Agora moves them to another disk and the move is interrupted.

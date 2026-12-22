@@ -76,8 +76,13 @@ fn strict_ok(level: &str) -> bool {
     matches!(level, "worktree" | "worktree-offline")
 }
 
-/// The name of the file that says a move is under way (`<data>/accounts/moving`, the account's id).
+/// The journal of an account's move to its new place, one file per account (`moving-<id>`): what stands there of the two folders after a
+/// stop midway. It goes only when one folder is left.
 const MOVING: &str = "moving";
+/// In the journal: the old folder is whole and the account's; what is at the new place is not.
+const COPYING: &str = "copying";
+/// In the journal: the copy at the new place is whole and the account's; the old folder is being removed.
+const COPIED: &str = "copied";
 /// The name of the mark that says the folders live beside the data folder (`<data>/accounts/beside`, empty).
 const BESIDE: &str = "beside";
 
@@ -246,7 +251,9 @@ impl AccountStore {
     /// account still has its folder at the old place (not moved yet, because a run used it).
     pub fn root(&self, id: &str) -> PathBuf {
         match self.new_dir(id) {
-            Some(new) if new.exists() || !self.old_dir(id).exists() => new.join("home"),
+            Some(new) if !self.old_dir(id).exists() || (new.exists() && !self.half_copied(id)) => {
+                new.join("home")
+            }
             _ => self.old_dir(id).join("home"),
         }
     }
@@ -361,6 +368,7 @@ impl AccountStore {
                 Err(e) => return Err(e.into()),
             }
         }
+        let _ = std::fs::remove_file(self.journal(&account.id));
         Ok(account)
     }
 
@@ -417,24 +425,23 @@ impl AccountStore {
         let Ok(ix) = self.read() else {
             return out;
         };
-        // A move a crash cut short: the old folder is still whole (it is removed last), so start that one again.
-        if let Ok(text) = std::fs::read_to_string(self.dir.join(MOVING)) {
-            let id = text.trim();
-            if id_ok(id) && self.old_dir(id).exists() {
-                if let Some(new) = self.new_dir(id) {
-                    let _ = std::fs::remove_dir_all(&new);
-                }
-            }
-            let _ = std::fs::remove_file(self.dir.join(MOVING));
+        if let Err(e) = self.take_older_journal(&ix) {
+            // Which folder is the whole one is not known: nothing is moved or removed.
+            crate::log_line!("accounts: a move cannot be read ({e}); no account is moved");
+            return out;
         }
         for account in &ix.accounts {
             let (old, Some(new)) = (self.old_dir(&account.id), self.new_dir(&account.id)) else {
                 continue;
             };
+            let settled = self.settle(&account.id, &old, &new);
             let Ok(meta) = std::fs::symlink_metadata(&old) else {
                 continue;
             };
-            let outcome = if !meta.is_dir() || meta.file_type().is_symlink() {
+            let outcome = if let Err(e) = settled {
+                crate::log_line!("accounts: the move of {} cannot go on: {e}", account.id);
+                "failed"
+            } else if !meta.is_dir() || meta.file_type().is_symlink() {
                 "failed"
             } else if in_use(account) {
                 "in_use"
@@ -466,25 +473,100 @@ impl AccountStore {
             .collect()
     }
 
+    fn journal(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{MOVING}-{id}"))
+    }
+
+    /// Whether the folder at `id`'s new place is a copy not known to be whole.
+    fn half_copied(&self, id: &str) -> bool {
+        !matches!(crate::if_there::text(&self.journal(id)), Ok(t) if t.as_deref().is_none_or(|t| t.trim() == COPIED))
+    }
+
+    /// The one journal of nodes before this one (the account's id alone, written before the copy and there until the old folder was gone):
+    /// written again as the account's own. A copy cut short holds no name the old folder lacks; a removal cut short does.
+    fn take_older_journal(&self, ix: &Index) -> io::Result<()> {
+        let file = self.dir.join(MOVING);
+        let Some(text) = crate::if_there::text(&file)? else {
+            return Ok(());
+        };
+        let id = text.trim();
+        if ix.accounts.iter().any(|a| a.id == id) {
+            if let Some(new) = self.new_dir(id) {
+                let old = self.old_dir(id);
+                if is_there(&old)? && is_there(&new)? {
+                    let whole = holds_more(&new, &old)?;
+                    let state = if whole { COPIED } else { COPYING };
+                    agora_platform::write_private_durable(&self.journal(id), state.as_bytes())?;
+                }
+            }
+        }
+        std::fs::remove_file(&file)
+    }
+
+    /// Ends what a move of `id` left when it was stopped: the folder that is not the account's goes, and then the journal. An error
+    /// leaves the journal, and the account is not moved.
+    fn settle(&self, id: &str, old: &Path, new: &Path) -> io::Result<()> {
+        let journal = self.journal(id);
+        let Some(state) = crate::if_there::text(&journal)? else {
+            return Ok(());
+        };
+        if is_there(old)? && is_there(new)? {
+            std::fs::remove_dir_all(if state.trim() == COPIED { old } else { new })?;
+        }
+        std::fs::remove_file(&journal)
+    }
+
     fn move_one(&self, id: &str, old: &Path, new: &Path, homes: &Path) -> io::Result<()> {
         agora_platform::ensure_private_dir(homes)?;
-        agora_platform::write_private(&self.dir.join(MOVING), id.as_bytes())?;
-        let moved = match std::fs::rename(old, new) {
-            Ok(()) => Ok(()),
+        let journal = self.journal(id);
+        agora_platform::write_private_durable(&journal, COPYING.as_bytes())?;
+        let copied = match std::fs::rename(old, new) {
+            Ok(()) => return std::fs::remove_file(&journal),
             Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-                copy_tree(old, new).and_then(|()| std::fs::remove_dir_all(old))
+                copy_tree(old, new).and_then(|()| {
+                    agora_platform::sync_parent_dir(new);
+                    // From here on the new folder is the account's, whatever becomes of the old one.
+                    agora_platform::write_private_durable(&journal, COPIED.as_bytes())
+                })
             }
             Err(e) => Err(e),
         };
-        if moved.is_err() {
-            // Nothing half-made stays at the new place: the old folder is still the account's.
-            if old.exists() {
-                let _ = std::fs::remove_dir_all(new);
-            }
+        if let Err(e) = copied {
+            // Nothing half-made stays at the new place: the old folder is whole. The journal says so first (it may say `copied` by now),
+            // so a stop in the middle of this never takes the old one.
+            agora_platform::write_private_durable(&journal, COPYING.as_bytes())?;
+            self.settle(id, old, new)?;
+            return Err(e);
         }
-        let _ = std::fs::remove_file(self.dir.join(MOVING));
-        moved
+        if let Err(e) = self.settle(id, old, new) {
+            // The journal stays: the next look removes the rest.
+            crate::log_line!("accounts: the old folder of {id} could not be removed whole: {e}");
+        }
+        Ok(())
     }
+}
+
+/// Whether something is at `path`; an error when that cannot be told.
+fn is_there(path: &Path) -> io::Result<bool> {
+    crate::if_there::none_if_missing(std::fs::symlink_metadata(path)).map(|m| m.is_some())
+}
+
+/// Whether the folder `new` has a name anywhere in it that `old` has not. Links are never followed; a folder of either that cannot be
+/// listed is an error.
+fn holds_more(new: &Path, old: &Path) -> io::Result<bool> {
+    std::fs::read_dir(old)?;
+    for entry in std::fs::read_dir(new)? {
+        let entry = entry?;
+        let there = old.join(entry.file_name());
+        let Some(meta) = crate::if_there::none_if_missing(std::fs::symlink_metadata(&there))?
+        else {
+            return Ok(true);
+        };
+        if entry.file_type()?.is_dir() && meta.is_dir() && holds_more(&entry.path(), &there)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Amendment A, point 4: whether a run the node's session ledger keeps (running with the holder, or interrupted) may use `account`:
@@ -494,6 +576,12 @@ pub fn ledger_uses(entries: &[crate::ledger::Entry], account: &Account) -> bool 
         Some(a) => a == account.id,
         None => e.kind == account.kind,
     })
+}
+
+/// [`ledger_uses`] for the ledger in `data_dir`. One that cannot be read may name any account: then `account` is in use, and stays where
+/// it is.
+pub fn kept_run_uses(data_dir: &Path, account: &Account) -> bool {
+    crate::ledger::read_entries(data_dir).map_or(true, |entries| ledger_uses(&entries, account))
 }
 
 /// Copies the folder `from` to `to` (which must not exist): folders owner-only, files with their permissions, links as links (never
@@ -510,9 +598,21 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
             copy_tree(&src, &dst)?;
         } else if kind.is_file() {
             std::fs::copy(&src, &dst)?;
+            // On the disk before the original goes.
+            sync_file(&dst)?;
         }
     }
+    // The names in it too (a file's own sync does not cover them).
+    agora_platform::sync_parent_dir(&to.join("."));
     Ok(())
+}
+
+fn sync_file(path: &Path) -> io::Result<()> {
+    match std::fs::File::open(path)?.sync_all() {
+        // Windows syncs only a handle that may write, which a read-only file does not give.
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(()),
+        r => r,
+    }
 }
 
 /// ADR-0134 decision 4 (M3.10): which account a launch uses.
@@ -1336,10 +1436,10 @@ mod tests {
         let old = AccountStore::in_data(&data);
         let a = old.add("k", "A").unwrap();
         std::fs::write(old.root(&a.id).join("login"), "token-file").unwrap();
-        // The state a crash in the middle of a copy leaves.
+        // The state a crash in the middle of an older node's copy leaves: nothing the old folder has not, a file half written.
         std::fs::write(data.join("accounts").join(MOVING), &a.id).unwrap();
         std::fs::create_dir_all(h.join("accounts").join(&a.id).join("home")).unwrap();
-        std::fs::write(h.join("accounts").join(&a.id).join("home/half"), "x").unwrap();
+        std::fs::write(h.join("accounts").join(&a.id).join("home/login"), "tok").unwrap();
         let s = AccountStore::in_node(&data, Some(&h));
         assert_eq!(s.migrate(&|_| false), vec![(a.id.clone(), "moved")]);
         let root = s.grantable_root(&a.id).unwrap();
@@ -1347,8 +1447,183 @@ mod tests {
             std::fs::read_to_string(root.join("login")).unwrap(),
             "token-file"
         );
-        assert!(!root.join("half").exists(), "the half-made copy was left");
         assert!(!data.join("accounts").join(MOVING).exists());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// F517904: a copy to another file system whose old folder cannot be removed whole keeps the copy: the old one has lost files by then.
+    /// The rest of the old folder goes at a later look.
+    #[cfg(unix)]
+    #[test]
+    fn an_account_moved_to_another_file_system_never_loses_its_copy() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let (h, data) = node("devices");
+        // A folder on another file system, where this machine has one.
+        let far = PathBuf::from(format!("/dev/shm/agora-accounts-{}", std::process::id()));
+        if std::fs::create_dir(&far).is_err() {
+            return;
+        }
+        let device = |p: &Path| std::fs::metadata(p).unwrap().dev();
+        if device(&far) == device(&h) {
+            let _ = std::fs::remove_dir_all(&far);
+            return;
+        }
+        let a = AccountStore::in_data(&data).add("k", "A").unwrap();
+        // What a data folder on a mount of its own gives.
+        let s = AccountStore {
+            dir: data.join("accounts"),
+            homes: Some(far.join("accounts")),
+        };
+        let old = data.join("accounts").join(&a.id).join("home");
+        std::fs::create_dir_all(old.join("kept")).unwrap();
+        // Enough files that some are removed before the folder that cannot be emptied, whatever the order.
+        let mut files: Vec<String> = (0..40).map(|n| format!("login-{n}")).collect();
+        files.push("kept/file".into());
+        for f in &files {
+            std::fs::write(old.join(f), f).unwrap();
+        }
+        let mode = |m| {
+            let kept = old.join("kept");
+            std::fs::set_permissions(kept, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        mode(0o500);
+        // Which of the files the account has now.
+        let lost = || -> Vec<&String> {
+            let root = s.root(&a.id);
+            files
+                .iter()
+                .filter(|f| std::fs::read_to_string(root.join(f)).ok().as_ref() != Some(*f))
+                .collect()
+        };
+        s.migrate(&|_| false);
+        let first = lost();
+        mode(0o700);
+        s.migrate(&|_| false);
+        let (then, left) = (lost(), old.exists());
+        let _ = std::fs::remove_dir_all(&far);
+        let _ = std::fs::remove_dir_all(&h);
+        assert!(first.is_empty(), "lost: {first:?}");
+        assert!(then.is_empty(), "lost later: {then:?}");
+        assert!(!left, "the rest of the old folder stayed");
+    }
+
+    /// F517904: a crash while the old folder was being removed: the whole copy stays, the rest of the old one goes.
+    #[test]
+    fn a_move_cut_short_after_its_copy_keeps_the_copy() {
+        let (h, data) = node("copied");
+        let a = AccountStore::in_data(&data).add("k", "A").unwrap();
+        let new = h.join("accounts").join(&a.id).join("home");
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("login"), "whole").unwrap();
+        std::fs::write(
+            data.join("accounts").join(format!("{MOVING}-{}", a.id)),
+            COPIED,
+        )
+        .unwrap();
+        let s = AccountStore::in_node(&data, Some(&h));
+        assert!(s.migrate(&|_| false).is_empty());
+        let root = s.grantable_root(&a.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("login")).unwrap(),
+            "whole"
+        );
+        assert!(!data.join("accounts").join(&a.id).exists());
+        assert!(!s.journal(&a.id).exists());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// F517904: an older node was stopped while it removed the old folder: its journal is the id alone, and the new folder has what the
+    /// old one lost. The copy stays.
+    #[test]
+    fn a_removal_an_older_node_left_halfway_keeps_the_copy() {
+        let (h, data) = node("older");
+        let a = AccountStore::in_data(&data).add("k", "A").unwrap();
+        let old = data.join("accounts").join(&a.id).join("home");
+        let new = h.join("accounts").join(&a.id).join("home");
+        for d in [&old, &new] {
+            std::fs::create_dir_all(d.join("sub")).unwrap();
+            std::fs::write(d.join("settings"), "s").unwrap();
+        }
+        // Only the copy has the login: the old one is already gone.
+        std::fs::write(new.join("sub/login"), "whole").unwrap();
+        std::fs::write(data.join("accounts").join(MOVING), &a.id).unwrap();
+        let s = AccountStore::in_node(&data, Some(&h));
+        assert!(s.migrate(&|_| false).is_empty());
+        let root = s.grantable_root(&a.id).unwrap();
+        let login = std::fs::read_to_string(root.join("sub/login"));
+        assert_eq!(login.unwrap(), "whole");
+        assert!(!old.exists() && !data.join("accounts").join(MOVING).exists());
+        assert!(!s.journal(&a.id).exists());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// F517904: a rest of the old folder that cannot be removed keeps its account's journal, however often it is tried, and does not hold
+    /// up another account's move; once it can go, the account is as any other.
+    #[cfg(unix)]
+    #[test]
+    fn a_rest_that_does_not_go_is_tried_again_and_holds_up_no_other_account() {
+        use std::os::unix::fs::PermissionsExt;
+        let (h, data) = node("rest");
+        let store = AccountStore::in_data(&data);
+        let (a, b) = (store.add("k", "A").unwrap(), store.add("k", "B").unwrap());
+        let s = AccountStore::in_node(&data, Some(&h));
+        // As a whole copy leaves it, the old folder refusing to go.
+        let old = data.join("accounts").join(&a.id).join("home");
+        let new = h.join("accounts").join(&a.id).join("home");
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("login"), "whole").unwrap();
+        std::fs::write(old.join("stuck"), "x").unwrap();
+        std::fs::write(s.journal(&a.id), COPIED).unwrap();
+        let mode = |m| {
+            std::fs::set_permissions(&old, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        mode(0o500);
+        let first = s.migrate(&|_| false);
+        let second = s.migrate(&|_| false);
+        let (root, grantable) = (s.root(&a.id), s.grantable_root(&a.id));
+        mode(0o700);
+        assert_eq!(
+            first,
+            vec![(a.id.clone(), "failed"), (b.id.clone(), "moved")]
+        );
+        assert_eq!(second, vec![(a.id.clone(), "failed")]);
+        assert_eq!((root, grantable), (new.clone(), None));
+        assert!(s.migrate(&|_| false).is_empty());
+        assert!(s.grantable_root(&a.id).is_some() && !s.journal(&a.id).exists());
+        assert_eq!(std::fs::read_to_string(new.join("login")).unwrap(), "whole");
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// F517904: while a copy is not known to be whole, the old folder is the account's, also for a launch.
+    #[test]
+    fn a_half_made_copy_is_not_the_accounts_folder() {
+        let (h, data) = node("half");
+        let a = AccountStore::in_data(&data).add("k", "A").unwrap();
+        let s = AccountStore::in_node(&data, Some(&h));
+        std::fs::create_dir_all(h.join("accounts").join(&a.id).join("home")).unwrap();
+        std::fs::write(s.journal(&a.id), COPYING).unwrap();
+        let old = data.join("accounts").join(&a.id).join("home");
+        assert_eq!(s.root(&a.id), old);
+        assert_eq!(s.migrate(&|_| false), vec![(a.id.clone(), "moved")]);
+        assert!(s.grantable_root(&a.id).is_some());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// F517907: with a session ledger that cannot be read, a kept run may use any account: none is moved from under it.
+    #[test]
+    fn a_ledger_that_cannot_be_read_leaves_every_account_in_its_place() {
+        let (h, data) = node("ledger");
+        let a = AccountStore::in_data(&data).add("k", "A").unwrap();
+        let s = AccountStore::in_node(&data, Some(&h));
+        let ledger = data
+            .join(crate::ledger::LEDGER_DIR)
+            .join(crate::ledger::LEDGER_FILE);
+        std::fs::create_dir_all(&ledger).unwrap();
+        let out = s.migrate(&|a| kept_run_uses(&data, a));
+        assert_eq!(out, vec![(a.id.clone(), "in_use")]);
+        std::fs::remove_dir(&ledger).unwrap();
+        let out = s.migrate(&|a| kept_run_uses(&data, a));
+        assert_eq!(out, vec![(a.id.clone(), "moved")]);
         let _ = std::fs::remove_dir_all(&h);
     }
 
