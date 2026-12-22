@@ -209,6 +209,11 @@ pub fn read_entries(path: &Path) -> (Vec<Entry>, usize) {
 /// The longest trusted-devices or owners file read (far more than any number of devices a person has).
 const MAX_TRUST_FILE: u64 = 4 * 1024 * 1024;
 
+/// The bytes of a file of this machine's trust, read as [`read_entries`] reads it.
+pub(crate) fn read_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    agora_platform::read_small_regular_file_no_follow(path, MAX_TRUST_FILE)
+}
+
 /// The text of a file of this machine's trust: a regular file read without following a link and no longer than [`MAX_TRUST_FILE`].
 /// Missing: `None`. A link, anything that is not a regular file, one too long or not text: `None` too, and the node's log says why
 /// (defence in depth: the data folder is the owner's alone). Never the file a link points at.

@@ -52,7 +52,8 @@ impl DeviceLimits {
     /// What `device` may act in: its policy line, what it inherited through an endorsement, and what its endorser may act in now, up
     /// the chain ([`crate::device_trust::effective_limit`]); `None`: not limited. The trusted-devices file is read again whenever its
     /// text changed; one that cannot be read leaves the last list read in place: an empty one would be the same as nobody being
-    /// endorsed, and every device limited only through an endorsement would be unlimited for as long as the file cannot be read.
+    /// endorsed, and every device limited only through an endorsement would be unlimited for as long as the file cannot be read. With no
+    /// list read yet, a file that is there and cannot be read limits every device to nothing.
     fn limit(&self, device: &str) -> Option<BTreeSet<String>> {
         let mut guard = self.inherited.lock().unwrap_or_else(|e| e.into_inner());
         match guard.as_mut() {
@@ -63,6 +64,10 @@ impl DeviceLimits {
                     Ok(text) => {
                         *entries = crate::device_trust::parse_entries(&text).0;
                         *seen = Some(text);
+                    }
+                    // Never read yet: who is limited through an endorsement is not known, so nobody acts until it is.
+                    Err(e) if seen.is_none() && e.kind() != std::io::ErrorKind::NotFound => {
+                        return Some(BTreeSet::new());
                     }
                     Err(_) => {}
                 }
@@ -265,6 +270,25 @@ mod tests {
             && !l.allows_project("phone", "api")
             && !l.allows_scope("phone", "project:api")
             && !l.allows_agent("phone", "an-agent")
+    }
+
+    /// F517905: the first look at the trusted devices fails: a device limited only through its endorsement is not unlimited meanwhile.
+    #[test]
+    fn a_trust_file_that_cannot_be_read_at_the_first_look_limits_everyone() {
+        let dir = std::env::temp_dir().join(format!("agora-limits-first-{}", std::process::id()));
+        let file = trust_file(&dir, Some("web"));
+        std::fs::write(&file, [0xff, 0xfe, 0x00, b'\n']).unwrap();
+        let l = DeviceLimits::new(BTreeMap::new());
+        l.follow_trust_file(&file);
+        assert!(l.is_limited("phone") && !l.allows_project("phone", "api"));
+        std::fs::write(&file, trust_text(Some("web"))).unwrap();
+        assert!(still_limited_to_web(&l), "read again");
+        // No file is no trusted device, and no limit of this kind.
+        std::fs::remove_file(&file).unwrap();
+        let l = DeviceLimits::new(BTreeMap::new());
+        l.follow_trust_file(&file);
+        assert!(!l.is_limited("phone"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0061: a device limited only through its endorsement (the `projects=` it inherited) keeps that limit while the

@@ -1174,8 +1174,11 @@ impl P256Verifier {
     /// file trusts nothing. Lines that do not parse are skipped (the count of those is returned) rather than trusted: a typo must
     /// never widen trust.
     pub fn load(path: &std::path::Path) -> (Self, usize) {
+        Self::of(crate::device_trust::read_entries(path))
+    }
+
+    fn of((entries, skipped): (Vec<crate::device_trust::Entry>, usize)) -> (Self, usize) {
         let mut v = Self::new();
-        let (entries, skipped) = crate::device_trust::read_entries(path);
         for e in &entries {
             // An endorsed device lasts no longer than its endorsers up the chain; a broken chain trusts nothing.
             let Some(end) = crate::device_trust::effective_expiry(&entries, e) else {
@@ -1251,6 +1254,9 @@ impl Verifier for DenyAll {
     }
 }
 
+/// What a look at the trusted-devices file gave: `None` before the first look, `Some(None)` when it was missing or could not be read.
+type Seen = Option<Option<Vec<u8>>>;
+
 /// The node's approvals queue plus the routes back to the adapters that asked. The adapter picked its own approval
 /// id; the node mints a random one (the one users and devices see and sign) and remembers the pairing.
 pub struct NodeApprovals {
@@ -1259,7 +1265,7 @@ pub struct NodeApprovals {
     /// The trusted-devices file and its modification time when it was last read.
     /// The file and what was last read from it. The content is compared, not only the modification time: an edit within the
     /// filesystem's timestamp granularity (or one that restores the time) must still take a revoked device out at once.
-    trust_file: std::sync::Mutex<Option<(std::path::PathBuf, Option<Vec<u8>>)>>,
+    trust_file: std::sync::Mutex<Option<(std::path::PathBuf, Seen)>>,
     /// What each trusted device may answer (ADR-0049).
     limits: std::sync::Mutex<Option<std::sync::Arc<crate::limits::DeviceLimits>>>,
     /// Requests a late decision took out of the queue (refused as expired before the sweep saw them): the next
@@ -1723,9 +1729,10 @@ impl NodeApprovals {
     /// Follows the trusted-devices file: when the owner changes it (`agora node trust`), the next decision is judged by
     /// the new list, so trusting a browser does not mean restarting the node (which would stop its agents).
     pub fn follow_trust_file(&self, path: &std::path::Path) {
-        let seen = std::fs::read(path).ok();
+        // Not looked at yet, which is not "looked, and there was none": the list the node started with may be from a read that failed,
+        // or the file may go before the first decision, so that decision reads it whatever it finds.
         *self.trust_file.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((path.to_path_buf(), seen));
+            Some((path.to_path_buf(), None));
     }
 
     fn reload_trust_if_changed(&self) {
@@ -1733,11 +1740,16 @@ impl NodeApprovals {
         let Some((path, seen)) = guard.as_mut() else {
             return;
         };
-        let now = std::fs::read(&*path).ok();
-        if now != *seen {
-            *seen = now;
-            let (verifier, _skipped) = P256Verifier::load(path);
-            self.set_verifier(Box::new(verifier));
+        let now = crate::device_trust::read_bytes(path).ok();
+        if seen.as_ref() != Some(&now) {
+            // From the bytes compared, never from a second read: one that failed would leave nobody trusted until the next change.
+            let entries = match now.as_deref().map(std::str::from_utf8) {
+                Some(Ok(text)) => crate::device_trust::parse_entries(text),
+                // Missing, or not to be read: this says why in the node's log.
+                _ => crate::device_trust::read_entries(path),
+            };
+            *seen = Some(now);
+            self.set_verifier(Box::new(P256Verifier::of(entries).0));
         }
     }
 
@@ -4501,6 +4513,68 @@ mod tests {
         assert!(v.verify("phone", &msg, sig.as_ref()));
         assert!(!v.verify("laptop", &msg, sig.as_ref()));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// F517901: the node's first read of the trusted devices failed (too many open files); the file did not change since. The devices in
+    /// it were not trusted until the owner touched the file.
+    #[test]
+    fn devices_missed_by_a_failed_first_read_are_trusted_at_the_next_decision() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
+        let hex: String = pair
+            .public_key()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let dir = std::env::temp_dir().join(format!("agora-trust-missed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(TRUSTED_DEVICES_FILE);
+        trust_device(&file, "web-1", &hex).unwrap();
+        let agent = agora_core::AgentId::new("agent-1");
+        let answer = |n: &NodeApprovals| {
+            let p = n.request(&agent, "ap-1", "run_command", "ls", 0).unwrap();
+            let sig = pair
+                .sign(&rng, &signed_message("node-1", &p.id, true))
+                .unwrap();
+            let said = ApprovalResolve {
+                approval_id: p.id.clone(),
+                approved: true,
+                signer_device_id: "web-1".into(),
+                signature: sig.as_ref().to_vec(),
+                helper_grant: 0,
+                helpers_may_start: false,
+                ..Default::default()
+            };
+            n.resolve(&said, 1).map(|_| ())
+        };
+        // What a failed read gives: nobody.
+        let n = NodeApprovals::new("node-1", Box::new(P256Verifier::new()));
+        n.follow_trust_file(&file);
+        assert_eq!(answer(&n), Ok(()));
+        // The other way round: the devices were read, and the file cannot be read (or is gone) at the first decision. They are out.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |m| {
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
+            };
+            let n = NodeApprovals::new("node-1", Box::new(P256Verifier::load(&file).0));
+            n.follow_trust_file(&file);
+            mode(0o000);
+            let sealed = answer(&n);
+            mode(0o600);
+            assert_eq!(sealed, Err(ApprovalError::BadSignature), "sealed");
+        }
+        let n = NodeApprovals::new("node-1", Box::new(P256Verifier::load(&file).0));
+        n.follow_trust_file(&file);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(answer(&n), Err(ApprovalError::BadSignature), "removed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
