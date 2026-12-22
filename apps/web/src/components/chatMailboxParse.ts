@@ -1,6 +1,7 @@
 // Pure, memoized parser for Team chat (mesh) messages: extracts subject/preview, Activity slot posts,
 // collapsed base64/patch attachment cards, markdown blocks, and clickable commit/task/path/agent chips.
 // Agent text is untrusted data: never parsed as HTML, control/bidi chars stripped via visible().
+import { searchFold } from '../searchFold';
 import { visible } from '../net/hidden';
 import { standsAsWord } from './TaskRef';
 import type { MessageModel } from '../net/view';
@@ -59,6 +60,8 @@ const ACTIVITY_DONE_RE = /(?:^(?:\[[^\]]+\]\s*)?(?:(?:blackview|gmktec-ubuntu|ma
 /** Activity is hidden until it is asked for, so only a short announcement is one: a longer text, or a "done" with a result after it ("DONE
  *  t-12: 3 of 9 tests are red"), says more than that a run began or ended (F518764). */
 const ACTIVITY_MAX = 160;
+/** What an announcement never holds: a question, or a word for something red other than "0 failed". */
+const NOT_ACTIVITY = /\?|(?<!\b(?:0|no|without) )\b(?:fail(?:s|ed|ure|ures|ing)?|red|errors?|broken|blocked|crash(?:es|ed)?|must)\b/i;
 const HOST_RE = /\b(blackview|gmktec-ubuntu|mac|white)\b/i;
 const PART_HEADER_RE = /^---\s*PIECE\s+(.+?)\s+BEGIN(?:\s+\(([^)]+)\))?\s*---$/i;
 const PART_END_RE = /^---\s*PIECE\s+.+?\s+END\s*---$/i;
@@ -246,7 +249,7 @@ export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
   const willPostDone = /I'll post ["']done["']/i.test(trimmed);
   const isStart = willPostDone || (!explicitDone && ACTIVITY_START_RE.test(trimmed));
   const isDone = !isStart && explicitDone;
-  const isActivity = (isStart || isDone) && trimmed.length <= ACTIVITY_MAX && !trimmed.includes('?');
+  const isActivity = (isStart || isDone) && trimmed.length <= ACTIVITY_MAX && !NOT_ACTIVITY.test(trimmed);
   const activityKind = isStart ? 'start' : isDone ? 'done' : undefined;
   const hostMatch = HOST_RE.exec(trimmed);
   const activityHost = hostMatch?.[1]?.toLowerCase();
@@ -284,7 +287,7 @@ export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
     hashes: [...hashes],
     tasks: [...tasks],
     paths: [...paths],
-    searchText: `${visible(m.from)} ${visible(m.to)} ${visible(m.toMachine ?? '')} ${[...tasks, ...hashes, ...paths].join(' ')} ${cleanBody}`.toLowerCase(),
+    searchText: searchFold(`${visible(m.from)} ${visible(m.to)} ${visible(m.toMachine ?? '')} ${[...tasks, ...hashes, ...paths].join(' ')} ${cleanBody}`),
   };
   CACHE.set(m, parsed);
   return parsed;
@@ -300,7 +303,7 @@ function standsIn(text: string, term: string, start = false): boolean {
 
 /** Matches space-separated search terms; task ids (`t-5967`) and commit hashes match extracted tokens cleanly. */
 export function matchesMailboxSearch(p: ParsedMailboxMessage, query: string): boolean {
-  const trimmed = query.trim().toLowerCase();
+  const trimmed = searchFold(query.trim());
   if (!trimmed) return true;
   for (const term of trimmed.split(/\s+/)) {
     if (EXACT_TASK_RE.test(term)) {

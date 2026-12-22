@@ -1,6 +1,7 @@
 // Settings > Keyboard (ADR-0068 rung 4, docs/ux/keybindings.md): every command with its keys, a change by pressing the new keys (a chord
 // is two presses in a row), the keys a command shares with another, and the keys that stay as they are. The person's changes are one
 // keybindings file in this browser, which can be exported and imported; a file from elsewhere goes through the same checks as a stored one.
+import { searchFold } from '../searchFold';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { t } from '../i18n';
@@ -64,11 +65,11 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
   const own = useMemo(() => new Set(state.file.entries.map((e) => e.command)), [state.file]);
   const label = (id: string) => { const d = commandById(id); return d ? commandLabel(d) : id; };
   const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchFold(query.trim());
     return allCommands().filter((d) => {
       if (!q) return true;
       const keys = keysOf(state.map, d.id).map((b) => bindingLabel(b, mac)).join(' ');
-      return `${commandLabel(d)} ${d.id} ${keys}`.toLowerCase().includes(q);
+      return searchFold(`${commandLabel(d)} ${d.id} ${keys}`).includes(q);
     });
   }, [query, state.map, mac]); // eslint-disable-line react-hooks/exhaustive-deps
   // A filter that hides the command being recorded ends the recording, so its chord timer cannot finish into a row no longer shown.

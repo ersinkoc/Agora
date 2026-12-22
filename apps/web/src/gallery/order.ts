@@ -1,6 +1,7 @@
 // The gallery's order and search (ADR-0120), plain functions over what both catalogs list. Popularity is the number the catalog
 // publishes and `added` the day it first listed an entry; Agora counts nothing itself.
 
+import { searchFold } from '../searchFold';
 export type SortKey = 'popular' | 'new' | 'name' | 'author';
 export const SORT_KEYS: readonly SortKey[] = ['popular', 'new', 'name', 'author'];
 
@@ -42,9 +43,9 @@ export function sorted<T extends Listed>(items: readonly T[], key: SortKey): T[]
 
 /** Whether an entry matches what the person typed: every word appears in its name, author or description, ignoring case. */
 export function matches(item: Listed, query: string): boolean {
-  const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchFold(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const hay = `${item.name} ${item.author} ${item.description ?? ''}`.toLocaleLowerCase();
+  const hay = searchFold(`${item.name} ${item.author} ${item.description ?? ''}`);
   return words.every((w) => hay.includes(w));
 }
 

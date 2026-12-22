@@ -4,6 +4,7 @@
 // first (an agent's start or end, never a state change, moves a row, so rows do not jump under the pointer). A project the person took out of their list
 // shows no row: its agents are listed under Other agents until they end. An agent that needs you is shown above all this anyway.
 // Pure over the fleet and the list.
+import { searchFold } from '../searchFold';
 import type { AgentTileModel } from '../model';
 import { folderNameOf, projectKeyOf } from './fleet';
 import { matchesAgentNumber } from './agentNumber';
@@ -36,7 +37,7 @@ function nameOf(entry: ProjectEntry | undefined, agents: readonly AgentTileModel
   return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || key;
 }
 
-const fold = (s: string) => s.toLocaleLowerCase();
+const fold = searchFold;
 const agentMatches = (a: AgentTileModel, q: string) =>
   [a.name, a.id, a.machine, a.project ?? '', a.workspace, a.branch ?? ''].some((x) => fold(x).includes(q)) || matchesAgentNumber(a.id, q);
 

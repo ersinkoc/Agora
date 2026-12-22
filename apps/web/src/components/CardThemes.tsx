@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useRef, useState } from 'react';
 import { restoreDialogFocus } from './kit/dialogFocus';
@@ -702,13 +703,13 @@ function FieldPicker({ layout, facts, row, col, close, choose }: {
   const [filter, setFilter] = useState('');
   const [available, setAvailable] = useState(false);
   const current = layout.lines[row]?.[col];
-  const query = filter.trim().toLocaleLowerCase(getLanguage());
+  const query = searchFold(filter.trim());
   const choices = fields.flatMap(field => {
     const label = t(`cards-${field}`);
     const value = visible(plain(cardValue(field, facts) ?? '', 160));
     const used = layout.lines.findIndex(line => line.includes(field));
     if (available && !value || current === 'name' && used < 0) return [];
-    if (query && !`${label} ${value}`.toLocaleLowerCase(getLanguage()).includes(query)) return [];
+    if (query && !searchFold(`${label} ${value}`).includes(query)) return [];
     return [{ field, label, value, used }];
   });
   return <Dialog.Root open onOpenChange={open => { if (!open) close(); }}>

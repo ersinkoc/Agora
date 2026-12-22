@@ -1,12 +1,13 @@
 // Fuzzy matching for the command palette: every query character must appear in order. Matches that start a word,
 // follow the previous match directly, or sit early score higher. Case-insensitive; empty query matches everything.
 
+import { searchFold } from './searchFold';
 export function fuzzyScore(query: string, text: string): number | null {
-  const q = query.trim().toLowerCase();
+  const q = searchFold(query.trim());
   if (q === '') return 0;
   // Index by code point, as the query is iterated above: a string indexOf counts UTF-16 code units and would let a
   // lone-surrogate query character match half of a valid surrogate pair in the text (breaking the subsequence contract).
-  const t = Array.from(text.toLowerCase());
+  const t = Array.from(searchFold(text));
   let score = 0;
   let from = 0;
   let prev = -2;
@@ -26,13 +27,13 @@ export function fuzzyScore(query: string, text: string): number | null {
 export function rank<T>(
   items: readonly T[], query: string, textOf: (item: T) => string, requireTerms?: (item: T) => boolean,
 ): T[] {
-  const terms = requireTerms ? query.trim().toLowerCase().split(/\s+/) : [];
+  const terms = requireTerms ? searchFold(query.trim()).split(/\s+/) : [];
   return items
     .map((item, i) => {
       const text = textOf(item);
       const score = fuzzyScore(query, text);
       if (!requireTerms?.(item)) return { item, i, s: score };
-      const words = text.toLowerCase();
+      const words = searchFold(text);
       return { item, i, s: terms.every((term) => words.includes(term)) ? score ?? 0 : null };
     })
     .filter((x): x is { item: T; i: number; s: number } => x.s !== null)

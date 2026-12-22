@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { getLanguage, t } from '../i18n';
@@ -20,8 +21,8 @@ export function ConversationHistory({ items, name, older, agentId, trigger = tru
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
   const hits = useMemo(() => {
-    const term = query.trim().toLocaleLowerCase();
-    return snapshot?.filter(item => !term || body(item).toLocaleLowerCase().includes(term)) ?? [];
+    const term = searchFold(query.trim());
+    return snapshot?.filter(item => !term || searchFold(body(item)).includes(term)) ?? [];
   }, [snapshot, query]);
   const pos = hits.length - 1 - offset;
   const item = hits[pos];

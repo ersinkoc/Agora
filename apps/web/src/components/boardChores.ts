@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import { replaceHidden } from '../net/hidden';
 import { TEAM_ROLES, type TeamRoleName } from '../net/team';
 import type { BoardTaskModel } from '../net/view';
@@ -29,23 +30,22 @@ export const ALL_TASKS: BoardQuery = { text: '', sort: 'added', group: 'column' 
 // A filter longer than this is cut: it is matched against short, cut task text anyway.
 export const FILTER_MAX = 120;
 
-const fold = (s: string) => s.toLocaleLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
 // The text a filter looks in: hidden characters taken out (a card shows them as marks; one put inside a word must not hide it from the
 // filter), cut to a bound as the card cuts it.
 const bare = (s: string, max: number) => replaceHidden(s.slice(0, max * 4), '');
 
 /** Whether a task matches the filter: every word of it, in the task's number ("t-6641", t-10886), title, its parent task's title, or the agent or machine name, in any case and with or without accents. */
 export function matches(task: BoardTaskModel, text: string): boolean {
-  const words = fold(text.slice(0, FILTER_MAX)).split(/\s+/).filter(Boolean);
+  const words = searchFold(text.slice(0, FILTER_MAX)).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const hay = fold(`${bare(task.taskId?.startsWith('local:') ? '' : task.taskId ?? '', 32)} ${(task.fields?.labels ?? []).map(label => bare(label, 32)).join(' ')} ${bare(task.title, TITLE_MAX * 2)} ${bare(task.parent?.title ?? '', TITLE_MAX)} ${bare(task.owner, OWNER_MAX)} ${bare(task.machine?.name ?? '', OWNER_MAX)}`);
+  const hay = searchFold(`${bare(task.taskId?.startsWith('local:') ? '' : task.taskId ?? '', 32)} ${(task.fields?.labels ?? []).map(label => bare(label, 32)).join(' ')} ${bare(task.title, TITLE_MAX * 2)} ${bare(task.parent?.title ?? '', TITLE_MAX)} ${bare(task.owner, OWNER_MAX)} ${bare(task.machine?.name ?? '', OWNER_MAX)}`);
   return words.every((w) => hay.includes(w));
 }
 
 function matchesMetadata(task: BoardCard, q: BoardQuery): boolean {
   return (q.priority === undefined || (task.fields?.priority ?? 0) === q.priority)
     && (!q.role || task.ownerRole === q.role)
-    && (!q.label || (task.fields?.labels ?? []).some(label => fold(label) === q.label));
+    && (!q.label || (task.fields?.labels ?? []).some(label => searchFold(label) === q.label));
 }
 
 /** Explicit rank first, then descending priority. Stable sorting preserves the board's age order on ties. */
@@ -60,7 +60,7 @@ export function backlog(tasks: readonly BoardTaskModel[]): BoardTaskModel[] {
 export function boardLabels(tasks: readonly BoardTaskModel[]): BoardIdentity[] {
   const values = new Map<string, string>();
   for (const task of tasks) for (const label of task.fields?.labels ?? []) {
-    const id = fold(label);
+    const id = searchFold(label);
     if (!values.has(id)) values.set(id, label);
   }
   return [...values].map(([id, name]) => ({ id, name })).sort(compareNames);

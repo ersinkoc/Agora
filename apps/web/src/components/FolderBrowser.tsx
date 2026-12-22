@@ -2,6 +2,7 @@
 // each part of the path a way back; a folder opens with a click, Enter or the right arrow, and the left arrow or Backspace goes up and
 // lands on the folder just left. Typing a letter goes to the next folder that starts with it. The folder shown is the one the field
 // above names, so there is nothing to choose twice. Only reads (`directory.list`, ADR-0053).
+import { searchFold } from '../searchFold';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { childPath, pathCrumbs, type DirectoryListing } from '../net/directory';
@@ -60,8 +61,8 @@ export function FolderBrowser({ listing, busy, disabled, failed, nearest, onOpen
     else if (e.key === open) { const row = entries[at]; if (row) go(childPath(path, row.name)); }
     else if (e.key === back || e.key === 'Backspace') up();
     else if (e.key.length === 1 && e.key !== ' ') {
-      const key = e.key.toLocaleLowerCase();
-      const next = [...entries.keys()].map((i) => (at + 1 + i) % entries.length).find((i) => entries[i]?.name.toLocaleLowerCase().startsWith(key));
+      const key = searchFold(e.key);
+      const next = [...entries.keys()].map((i) => (at + 1 + i) % entries.length).find((i) => searchFold(entries[i]?.name ?? '').startsWith(key));
       if (next === undefined) return;
       focusRow(next);
     } else return;

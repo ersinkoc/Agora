@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { codeLines, hasHidden, visible as visibleText } from '../net/hidden';
@@ -133,8 +134,8 @@ export function ChangesView({ load, read, changed, since }: {
   const files = diff === 'loading' || diff === 'failed' ? [] : diff.files;
   const counts = useMemo(() => countByStatus(files), [files]);
   const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return files.filter((f) => (filter === 'all' || f.status === filter) && (!q || f.path.toLowerCase().includes(q) || (f.oldPath ?? '').toLowerCase().includes(q)));
+    const q = searchFold(query.trim());
+    return files.filter((f) => (filter === 'all' || f.status === filter) && (!q || searchFold(f.path).includes(q) || searchFold(f.oldPath ?? '').includes(q)));
   }, [files, filter, query]);
   const groups = useMemo(() => byFolder(visible), [visible]);
   const order = useMemo(() => groups.flatMap((g) => g.files.map((f) => f.path)), [groups]);

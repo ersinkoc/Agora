@@ -1,3 +1,4 @@
+import { searchFold } from '../../../searchFold';
 import type { UsageAgent, UsageView } from '../../../net/usageView';
 
 export { plansOf, planName, planWarns, planOffline, warningPlans, type Plan } from '../../../net/quotaPlans';
@@ -24,6 +25,6 @@ export function fullestContext(v: UsageView, n = 4): UsageAgent[] {
 
 /** A filter typed in the second area: case-insensitive, on what the row shows. */
 export const matches = (filter: string, ...texts: readonly string[]): boolean => {
-  const f = filter.trim().toLocaleLowerCase();
-  return !f || texts.some((x) => x.toLocaleLowerCase().includes(f));
+  const f = searchFold(filter.trim());
+  return !f || texts.some((x) => searchFold(x).includes(f));
 };

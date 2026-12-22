@@ -69,8 +69,8 @@ export function CommandPalette({ items, more, onClose }: {
     const empty = query.trim() === '';
     const offered = empty ? items.filter((item) => !item.queryOnly) : items;
     const made = empty || !more ? [] : more(query);
-    return groupPalette([...made, ...rank(offered, query.toLocaleLowerCase(language), (item) =>
-      visible(item.searchText ? `${item.label} ${item.searchText}` : item.label).toLocaleLowerCase(language), (item) => !!item.searchText)], empty);
+    return groupPalette([...made, ...rank(offered, query, (item) =>
+      visible(item.searchText ? `${item.label} ${item.searchText}` : item.label), (item) => !!item.searchText)], empty);
   }, [items, more, language, query]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   const last = Math.max(flat.length - 1, 0);

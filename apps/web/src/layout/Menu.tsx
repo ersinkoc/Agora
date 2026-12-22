@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { DismissableLayer, DismissableLayerBranch } from '@radix-ui/react-dismissable-layer';
@@ -32,10 +33,10 @@ export interface MenuItem {
 
 // The next enabled row, after `from` and round again, whose label starts with `letter` (typed in a menu, as in a native one).
 export function nextByLetter(labels: readonly string[], from: number, letter: string): number {
-  const want = letter.toLocaleLowerCase();
+  const want = searchFold(letter);
   for (let step = 1; step <= labels.length; step++) {
     const i = (from + step) % labels.length;
-    if ((labels[i] ?? '').trimStart().toLocaleLowerCase().startsWith(want)) return i;
+    if (searchFold((labels[i] ?? '').trimStart()).startsWith(want)) return i;
   }
   return -1;
 }

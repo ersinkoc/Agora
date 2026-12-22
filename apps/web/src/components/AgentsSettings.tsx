@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { MachineModel } from '../net/view';
@@ -73,8 +74,8 @@ function MachineAgents({ machine, known, failed, now, installs, installsFinished
   const rank = (k: KindInfo) => { const i = suggested.indexOf(k.kind); return i < 0 ? suggested.length : i; };
   // Audit §F: a field finds an agent by its name or kind among both groups; while it holds text the folded group shows its matches.
   const [query, setQuery] = useState('');
-  const q = query.trim().toLocaleLowerCase();
-  const matches = (k: KindInfo) => !q || `${plainText(k.name || k.kind)} ${k.kind}`.toLocaleLowerCase().includes(q);
+  const q = searchFold(query.trim());
+  const matches = (k: KindInfo) => !q || searchFold(`${plainText(k.name || k.kind)} ${k.kind}`).includes(q);
   // Audit §F: the public list's agents a machine can start, but nobody tried in Agora, wait in their own folded group.
   const installed = groups.installed.filter((k) => !isRegistryKind(k.kind) && matches(k));
   const untried = groups.installed.filter((k) => isRegistryKind(k.kind) && matches(k));

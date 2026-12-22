@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import { useEffect, useMemo, useState } from 'react';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
@@ -28,8 +29,8 @@ export function TerminalHistory({ source, away }: { source: TerminalSource; away
   }, [source, refresh, away]);
   const hits = useMemo(() => {
     if (!Array.isArray(lines)) return [];
-    const term = query.toLowerCase();
-    return term ? lines.filter(line => line.toLowerCase().includes(term)) : lines;
+    const term = searchFold(query);
+    return term ? lines.filter(line => searchFold(line).includes(term)) : lines;
   }, [lines, query]);
   const pages = useMemo(() => {
     const result: string[] = [];

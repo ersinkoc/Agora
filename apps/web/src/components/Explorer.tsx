@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import { RestartClosed } from './RestartClosed';
 import { foldProjectId } from '../terminal/typingGrant';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
@@ -223,13 +224,13 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       .find((el) => el.dataset.agentRow === a.id && !!el.closest('[data-needs-you]') === (place === 'waiting'))?.focus());
   };
   const tree = useMemo(() => {
-    const q = filter.trim().toLowerCase();
+    const q = searchFold(filter.trim());
     const groups = new Map<string, Map<string, AgentTileModel[]>>();
     for (const m of machines) if (!q) groups.set(m.id, new Map());
     for (const a of fleet) {
       if (a.closed && a.interrupted && !groups.has(machineKey(a))) groups.set(machineKey(a), new Map());
       if (a.closed) continue;
-      if (q && ![a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some(x => x.toLowerCase().includes(q)) && !matchesAgentNumber(a.id, q)) continue;
+      if (q && ![a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some(x => searchFold(x).includes(q)) && !matchesAgentNumber(a.id, q)) continue;
       const folders = groups.get(machineKey(a)) ?? new Map<string, AgentTileModel[]>();
       const key = a.projectId ?? a.project ?? a.workspace;
       folders.set(key, [...(folders.get(key) ?? []), a]);
@@ -239,17 +240,17 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   }, [fleet, machines, filter]);
   // Closed agents wait in their own section until the owner clears them.
   const closed = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return fleet.filter((a) => a.closed && !a.interrupted && (!q || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(q)) || matchesAgentNumber(a.id, q)))
+    const q = searchFold(filter.trim());
+    return fleet.filter((a) => a.closed && !a.interrupted && (!q || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(q)) || matchesAgentNumber(a.id, q)))
       .sort((a, b) => (b.endedMs ?? 0) - (a.endedMs ?? 0));
   }, [fleet, filter]);
   // ADR-0060: per machine, the agents its restart interrupted (shown under it, not with the closed ones).
   const interrupted = useMemo(() => {
-    const q = filter.trim().toLowerCase();
+    const q = searchFold(filter.trim());
     const by = new Map<string, AgentTileModel[]>();
     for (const a of fleet) {
       if (!a.closed || !a.interrupted) continue;
-      if (q && ![a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(q)) && !matchesAgentNumber(a.id, q)) continue;
+      if (q && ![a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(q)) && !matchesAgentNumber(a.id, q)) continue;
       by.set(machineKey(a), [...(by.get(machineKey(a)) ?? []), a]);
     }
     return by;
@@ -257,8 +258,8 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   // Grouped by project, agent or state: flat groups of live agents, most urgent first; the machine moves into each row.
   const flat = useMemo(() => {
     if (by === 'machine' || by === 'project') return [];
-    const q = filter.trim().toLowerCase();
-    const live = fleet.filter((a) => (!a.closed || !!a.interrupted) && (!q || [a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some((x) => x.toLowerCase().includes(q)) || matchesAgentNumber(a.id, q)));
+    const q = searchFold(filter.trim());
+    const live = fleet.filter((a) => (!a.closed || !!a.interrupted) && (!q || [a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some((x) => searchFold(x).includes(q)) || matchesAgentNumber(a.id, q)));
     return groupFleet(sortByUrgency(live), [], by);
   }, [fleet, filter, by]);
   // docs/ux/sidebar-projects.md (ADR-0157): grouped by project, the list is the person's projects (added, pinned) and every project an
@@ -415,7 +416,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   // In the window shell it is not repeated (t-4238): the rail's Needs you place and the status bar say it, and each such agent is first in
   // its group with its ask on its card; a folded group's head still counts it.
   const waiting = by === 'state' || embedded ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'
-    && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(filter.trim().toLowerCase())) || matchesAgentNumber(a.id, filter.trim().toLowerCase()))));
+    && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(searchFold(filter.trim()))) || matchesAgentNumber(a.id, searchFold(filter.trim())))));
   const groupCounts = (list: readonly AgentTileModel[], sp?: ProjectSpread) => <GroupCounts list={list} spread={sp} />;
   // A group's name keeps 12 characters (its own length when shorter) before its counts fold (t-4238).
   const groupName = (title: string) => <span className="min-w-0 flex-1 truncate" style={{ minWidth: `${Math.min(12, [...title].length)}ch` }} data-group-name>{title}</span>;

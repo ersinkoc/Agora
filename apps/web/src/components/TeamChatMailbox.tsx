@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -18,7 +19,7 @@ import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxM
 
 /** A notice's words as its row shows them, for the search (t-6613). */
 function noticeWords(n: NoticeRowModel): string {
-  return [n.channel, n.title ?? '', n.project, n.flow?.name ?? '', n.flow?.text ?? ''].join('\n').toLowerCase();
+  return searchFold([n.channel, n.title ?? '', n.project, n.flow?.name ?? '', n.flow?.text ?? ''].join('\n'));
 }
 
 /** The chips above the messages (ADR-0024 Amendment C rule 2, t-11057): they filter whatever is open, All messages, a room or a talk. */
@@ -260,7 +261,7 @@ export function TeamChatMailbox({
   const activityCount = useMemo(() => messages.filter((m) => parseMailboxMessage(m).isActivity).length, [messages]);
   const keys = useMemo(() => messageKeys(messages), [messages]);
   const parsed = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchFold(query.trim());
     const keyOf = (m: MessageModel) => keys.get(m) ?? msgKey(m);
     const filtered = messages.filter((m) => {
       const k = keyOf(m);
@@ -281,7 +282,7 @@ export function TeamChatMailbox({
   // time among the messages, newest first, a notice before a message of the same time. They are read where they stand: not opened, marked
   // or archived, and the search finds them by their words.
   const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchFold(query.trim());
     const found = q ? chipNotices.filter((n) => noticeWords(n).includes(q)) : chipNotices;
     const out: ({ notice: NoticeRowModel; item?: undefined } | { notice?: undefined; item: (typeof parsed)[number] })[] = [];
     let i = 0;

@@ -172,8 +172,8 @@ describe('the reader keeps the words of a message', () => {
   });
   it('hides an announcement as activity, never a result (F518764)', () => {
     const activity = (body: string) => read(body).p.isActivity;
-    for (const body of ['done', '[#project] agent-3: done.', 'laptop agent-3 cargo DONE. Yours now.', 'agent-3: starting a cargo run on laptop']) expect(activity(body)).toBe(true);
-    for (const body of ['DONE t-12: 3 of 9 tests are red, do not release', 'Done, but the migration failed', 'cargo done. May I push?',
+    for (const body of ['done', '[#project] agent-3: done.', 'laptop agent-3 cargo DONE. Yours now.', 'cargo DONE, 57 passed, 0 failed', 'agent-3: starting a cargo run on laptop']) expect(activity(body)).toBe(true);
+    for (const body of ['DONE t-12: 3 of 9 tests are red, do not release', 'Done, but the migration failed', 'cargo done. May I push?', 'cargo DONE, 3 failed', 'cargo DONE: front_door is red',
       `cargo done. ${'node 3199/0, platform 323/0, '.repeat(6)}`]) expect(activity(body)).toBe(false);
   });
   it('cuts a long first line between two words (F518765)', () => {

@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import { writeClipboardText } from '../net/clipboard';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
@@ -266,10 +267,10 @@ export function FilesView({ files, load, changed, since, compact = false, held }
     return out;
   }, [listings, changes]);
   const flat = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchFold(query.trim());
     if (!q && !onlyChanged) return undefined;
     const all = [...known.entries()]
-      .filter(([p]) => (!onlyChanged || status.has(p)) && (!q || p.toLowerCase().includes(q)))
+      .filter(([p]) => (!onlyChanged || status.has(p)) && (!q || searchFold(p).includes(q)))
       .sort(([a], [b]) => a.localeCompare(b));
     return { rows: all.slice(0, MAX_FOUND), total: all.length };
   }, [known, query, onlyChanged, status]);

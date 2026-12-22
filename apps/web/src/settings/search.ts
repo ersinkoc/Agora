@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import type { PaletteItem } from '../components/CommandPalette';
 import { rank } from '../fuzzy';
 import { getLanguage, t } from '../i18n';
@@ -65,7 +66,7 @@ export function settingsSearchEntries({ reach, phone = false }: SearchScope): Se
   return entries;
 }
 
-export const settingsSearchText = (text: string): string => text.toLocaleLowerCase(getLanguage());
+export const settingsSearchText = (text: string): string => searchFold(text);
 export const findSettings = (entries: readonly SettingsSearchEntry[], query: string): SettingsSearchEntry[] =>
   query.trim() ? rank(entries, settingsSearchText(query), (entry) => settingsSearchText(entry.words), () => true) : [];
 

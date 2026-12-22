@@ -1,5 +1,6 @@
 // The tool panes of the workspace (ADR-0068): Terminal, Changes, Files and File manager, each shown for one agent's folder. Pure helpers
 // only: what a pane may show, which folder a pane offers, how the file manager sorts and names what it lists.
+import { searchFold } from '../searchFold';
 import type { AgentTileModel } from '../model';
 import type { FileItem } from './files';
 import type { ToolPanel } from '../layout/panels';
@@ -99,8 +100,8 @@ export function sortEntries(items: readonly FileItem[], sort: Sort): FileItem[] 
 export const nextSort = (cur: Sort, key: SortKey): Sort => (cur.key === key ? { key, descending: !cur.descending } : { key, descending: false });
 
 export function filterEntries(items: readonly FileItem[], query: string): FileItem[] {
-  const q = query.trim().toLowerCase();
-  return q ? items.filter((i) => i.name.toLowerCase().includes(q)) : [...items];
+  const q = searchFold(query.trim());
+  return q ? items.filter((i) => searchFold(i.name).includes(q)) : [...items];
 }
 
 export function parentOf(path: string): string {

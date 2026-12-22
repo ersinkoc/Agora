@@ -1,3 +1,4 @@
+import { searchFold } from '../searchFold';
 import { useState } from 'react';
 
 // The agents a person keeps at the top of the start window's list, in the order they were pinned. By kind, so they are at the top on
@@ -26,4 +27,4 @@ export function useStartPins(): { pins: readonly string[]; toggle: (kind: string
 }
 
 /** A name as it is searched: without case or accents, and the Turkish dotless ı read as i, so "cli" finds "CLI" in any language. */
-export const foldName = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ı/g, 'i');
+export const foldName = searchFold;
