@@ -1234,7 +1234,15 @@ impl Ledger {
                     }
                 }
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // Stopped after an unreadable one was set aside and before the new one was written: the ids it gave are not known here.
+                let aside = format!("{LEDGER_FILE}.unreadable-");
+                for f in std::fs::read_dir(&dir)? {
+                    if f?.file_name().to_string_lossy().starts_with(&aside) {
+                        state.next_id = now_ms / 1000;
+                    }
+                }
+            }
             Err(e) => return Err(e),
         }
         for e in state.entries.values_mut() {
@@ -5111,6 +5119,20 @@ mod tests {
         let e = Ledger::open(&dir, 10).unwrap().get("agent-2").unwrap();
         assert!(e.interrupted());
         assert_eq!((e.folder.as_str(), e.directory), ("/work/two", true));
+    }
+
+    /// F518043: a node stopped after it set an unreadable ledger aside and before it wrote the new one gives no agent id twice.
+    #[test]
+    fn a_stop_after_an_unreadable_ledger_was_set_aside_gives_no_id_twice() {
+        let d = std::env::temp_dir().join(format!("agora-f518043-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(LEDGER_DIR)).unwrap();
+        let file = d.join(LEDGER_DIR).join(LEDGER_FILE);
+        std::fs::write(&file, "not a ledger").unwrap();
+        agora_platform::set_aside(&file, "unreadable-1700000000000").unwrap();
+        let now = 1_700_000_005_000;
+        assert_eq!(Ledger::open(&d, now).unwrap().next_id(), now / 1000);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
