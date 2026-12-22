@@ -142,6 +142,7 @@ describe('thinking, the plan, permission records and waiting prompts', () => {
     for (const [outcome, word] of [['pending', 'Asked for permission'], ['approved', 'Permission given'], ['denied', 'Permission refused'], ['cancelled', 'Not answered']] as const) {
       const html = renderToStaticMarkup(<Item item={rec(outcome)} notice={() => null} onShowRequest={() => {}} />);
       expect(html, outcome).toContain(word);
+      expect(html.includes('aria-live="off"')).toBe(outcome === 'pending');
       expect(html).toContain('run_command');
       expect(html).not.toMatch(/Allow|Deny|Approve/);
       expect(html.includes('Show the request'), outcome).toBe(outcome === 'pending');

@@ -132,17 +132,44 @@ describe('under the shell a request opens no card and no banner', () => {
     expect(card()).toBeNull();
     expect(notice()).toBe(mounted);
     const message = notice()?.firstElementChild;
-    expect(message?.textContent).toBe('1 thing needs you');
+    expect(message?.textContent).toBe('claude · amber wants to change a file');
     m.rerender(list(ask('r1', { detail: 'updated' })));
     expect(notice()?.firstElementChild).toBe(message);
     m.rerender(list(ask('r2')));
     expect(notice()?.firstElementChild).not.toBe(message);
-    expect(notice()?.textContent).toBe('1 thing needs you');
+    expect(notice()?.textContent).toBe('claude · amber wants to change a file');
     m.rerender([]);
     expect(notice()?.textContent).toBe('');
     m.rerender(list(ask('r2')), { stale: true });
     expect(notice()?.textContent).toBe('');
     expect(document.activeElement).toBe(typing);
+  });
+
+  it('lets the specific request replace an arriving agent state before speaking', async () => {
+    const m = mount([], { quiet: true });
+    const text = () => document.querySelector('[data-attention-notice]')?.textContent;
+    m.rerender(list());
+    await wait(100);
+    expect(text()).toBe('');
+    m.rerender(list(ask('r1')));
+    expect(text()).toBe('claude · amber wants to change a file');
+    await wait(1000);
+    expect(text()).toBe('claude · amber wants to change a file');
+    m.rerender([]);
+    m.rerender(list());
+    await wait(1000);
+    expect(text()).toBe('claude · amber needs you');
+  });
+
+  it('does not repeat the same agent after reconnecting', async () => {
+    const m = mount(list(), { quiet: true });
+    const text = () => document.querySelector('[data-attention-notice]')?.textContent;
+    await wait(1000);
+    expect(text()).toBe('claude · amber needs you');
+    m.rerender(list(), { stale: true });
+    m.rerender(list());
+    await wait(1000);
+    expect(text()).toBe('');
   });
 
   it('stays quiet with requests waiting, as a card would open or as a banner', async () => {

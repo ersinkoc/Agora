@@ -721,11 +721,12 @@ const PlanEntry = memo(function PlanEntry({ line, latest }: { line: ChatLine; la
 // stands and never answers it; Allow and Deny stay in the pinned bar. While it waits, "Show the request" takes the reader there.
 const OUTCOME_ICON: Record<NonNullable<ChatLine['outcome']>, IconName> = { pending: 'lock', approved: 'check', denied: 'close', cancelled: 'step' };
 const OUTCOME_TONE: Record<NonNullable<ChatLine['outcome']>, string> = { pending: 'text-needs-you', approved: 'text-finished', denied: 'text-removed', cancelled: 'text-muted' };
+// The pinned card or the shell announces the pending request. Keep its record browsable and still announce the outcome.
 const PermissionRecord = memo(function PermissionRecord({ line, onShow }: { line: ChatLine; onShow?: () => void }) {
   useLanguage();
   const outcome = line.outcome ?? 'pending';
   return (
-    <div role="note" className={`flex max-w-3xl flex-wrap items-center gap-x-2.5 gap-y-1 rounded-m border px-3 py-1.5 text-[0.8125rem] ${outcome === 'pending' ? 'border-(--line-needs) bg-tint-needs' : 'border-(--chat-edge) bg-surface-1'}`} data-permission={outcome} title={fullStamp(line.atMs)}>
+    <div role="note" aria-live={outcome === 'pending' && onShow ? 'off' : undefined} className={`flex max-w-3xl flex-wrap items-center gap-x-2.5 gap-y-1 rounded-m border px-3 py-1.5 text-[0.8125rem] ${outcome === 'pending' ? 'border-(--line-needs) bg-tint-needs' : 'border-(--chat-edge) bg-surface-1'}`} data-permission={outcome} title={fullStamp(line.atMs)}>
       <span aria-hidden className={`grid size-5 flex-none place-items-center ${OUTCOME_TONE[outcome]}`}><Icon name={OUTCOME_ICON[outcome]} className="size-3.5" /></span>
       <span className="min-w-0 flex-1 break-words">
         {/* ADR-0101: an approval answered "always" says so (the agent remembers it). */}

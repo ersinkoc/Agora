@@ -15,7 +15,7 @@ import { markSkipCapable } from '../net/skipApproval';
 import type { ApprovalModel } from '../net/view';
 import { ApprovalBanner } from './ApprovalBanner';
 import { ApprovalCard, FullRequest } from './ApprovalCard';
-import { askKind, askTitle, NARROW_PX } from './ApprovalRequest';
+import { ShellAnnouncesRequests, askKind, askTitle, NARROW_PX } from './ApprovalRequest';
 import { AttentionLayer } from './AttentionLayer';
 import { AttentionQueue } from './FleetConsole';
 import { Details } from './Inspector';
@@ -130,6 +130,26 @@ describe('card: the side panel, above a terminal, above a composer', () => {
     expect(host.querySelector('pre')?.textContent).toContain('ño\\u{e000}');
     expect(detail).toContain('\u2066');
     expect(detail).toContain('\ue000');
+  });
+
+  it('announces the request title while the changing clock remains readable outside the alert', () => {
+    const x = ask({ requestedAtMs: Date.now() - 15000, expiresAtMs: Date.now() + 600000 });
+    act(() => root.render(<ApprovalBanner approval={x} agent={agent} pinned />));
+    const clock = host.querySelector('[data-ask-times]');
+    expect(clock?.textContent).toContain('left');
+    expect(clock?.closest('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(askTitle(x));
+  });
+
+  it('leaves the live announcement to the shell when the request is also visible', () => {
+    const x = ask({ requestedAtMs: Date.now() - 15000 });
+    act(() => root.render(<ShellAnnouncesRequests.Provider value>
+      <ApprovalBanner approval={x} agent={agent} pinned />
+      <AttentionLayer quiet items={attentionList([x], [agent])} onReview={vi.fn()} />
+    </ShellAnnouncesRequests.Provider>));
+    expect(host.querySelector('[data-attention-notice]')?.textContent).toBe(askTitle(x));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-ask-times]')?.textContent).toContain('ago');
   });
 
   it('a narrow pane draws it in the row density with the buttons under the text, the ask still whole', () => {

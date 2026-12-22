@@ -282,18 +282,30 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
 // through a mounted region. Insert a child even when one request replaces another at the same count.
 function ShellNotice({ items, stale }: { items: readonly AttentionItem[]; stale: boolean }) {
   const prior = useRef<readonly AttentionItem[]>([]);
-  const [notice, setNotice] = useState<{ key: string; count: number }>();
+  const [notice, setNotice] = useState<AttentionItem>();
   useEffect(() => {
-    if (stale) return;
+    if (stale) { setNotice(undefined); return; }
     const seen = new Set(prior.current.map((item) => item.key));
     const incoming = items.find((item) => item.kind !== 'pair' && !seen.has(item.key));
     prior.current = items;
-    if (incoming) setNotice({ key: incoming.key, count: items.length });
+    if (incoming) setNotice(incoming);
     else if (items.length < seen.size) setNotice(undefined);
   }, [items, stale]);
   return <div className="sr-only" aria-live="polite" aria-atomic="true" data-attention-notice="">
-    {notice && <span key={notice.key}>{t('attention-banner', { count: notice.count })}</span>}
+    {notice?.kind === 'approval' && <span key={notice.key}>{askTitle(notice.approval, shorten(whoOf(notice).name || approvalName(notice.approval), WHO_MAX))}</span>}
+    {notice?.kind === 'agent' && <AgentNotice key={notice.key} name={notice.agent.name} />}
   </div>;
+}
+
+// The agent's state can arrive just before the request it refers to. Give the specific title
+// a chance to replace this fallback. Only speech waits, never the card or its controls.
+function AgentNotice({ name }: { name: string }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setReady(true), 500);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return ready ? <span>{t('notify-body-named', { name: shorten(name, WHO_MAX) })}</span> : null;
 }
 
 // Not inside a desktop app with notifications of its own (net/desktopNotify.ts): the page has no permission for the browser's there.

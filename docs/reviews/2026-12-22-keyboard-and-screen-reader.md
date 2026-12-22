@@ -2,7 +2,7 @@
 
 ## Summary
 
-Two changes let a person keep working in Agents and hear when a request arrives or the window loses its connection. Neither change opens a dialog or moves focus. This review covers the daily paths in t-13079.
+The first two changes let a person keep working in Agents and hear when a request arrives or the window loses its connection. Neither change opens a dialog or moves focus. Two further changes keep the request clock quiet and restore keyboard focus after editing a card design. This review covers the daily paths in t-13079.
 
 ## Toolchain
 
@@ -22,11 +22,11 @@ With a terminal in front, have the fake chat request a decision. Home and the fo
 
 The regression in `apps/web/src/components/AttentionLayer.test.tsx` failed before the quiet path changed (one failure, 80 passes). In `085fbbd85` the quiet path adds a polite notice for a new arrival. Three runs passed (81 tests each). On the merged build Orca said “1 thing needs you” or “1 öğe sizi bekliyor” once in 21.5 seconds. The request remained open and the two sample notices were still audible.
 
-### F518012 · Accessibility · Medium · A foreground request reads its clock aloud (open)
+### F518012 · Accessibility · Medium · A foreground request reads its clock aloud
 
 Keep the fake chat in front and request a command. ApprovalBanner marks the entire ApprovalRequest as an alert, including AskTimes. Orca read the card and the shell count on arrival. It then read “asked 15 sec ago · 10 min left” and “asked 30 sec ago · 10 min left” on their own. Turkish repeated at 15 and 30 seconds too. The first update preceded the simulated disconnection. Both sampler notices and the Deny button were present. The background case above has no visible alert card.
 
-### F518013 · Accessibility · Medium · Escape loses the Settings opener (open)
+### F518013 · Accessibility · Medium · Escape loses the Settings opener
 
 Tab to Choose a design in Settings, open it with Enter and press Escape. Focus entered the editor and then fell to the document body in each language. The same editor opened from Agents returned to its button in both runs. CardThemes uses a dialog trigger there. The standalone CardDesignDialog in Settings has no trigger.
 
@@ -53,14 +53,16 @@ Checks on the merged build used `npm run gen`, `npm run build` and `npm test -- 
 
 The agent actions menu, card editor from Agents, project filter, pane menu, chat history and plan limits all returned to their openers. In 60 snapshots across both languages the accessibility tree had no unnamed buttons, menu items, links, tabs or dialogs. Focus checks sampled computed styles and screenshots, including the composer, submenu, start dialog and Deny button.
 
+## Follow-up validation
+
+The next regression tests failed on the original alert, the generic request count and the missing focus return. Three runs of the focused tests passed after the changes (174 request and chat tests plus 24 editor tests per run).
+
+For F518012 the shell announces the name and action once. An agent state arriving just before a request waits up to half a second for the more specific announcement. The card and its controls appear immediately. Outside the shell only the stable request title is an alert. The clock stays readable on demand.
+
+In the second Orca walk the foreground chat and the background chat with a terminal in front each produced one request announcement in each language. Orca said “fake-adapter · mint wants to run a command” or “fake-adapter · mint bir komut çalıştırmak istiyor”. Neither the 15 nor the 30 second update interrupted the person. The connection loss still sounded once through retries.
+
+For F518013 the standalone Settings editor remembers its opener when focus enters. Escape returned focus to Choose a design in both languages. The editor opened from Agents still returned to its original button.
+
 ## Boundaries
 
-These are sampled paths with fake agents and a local test binary. The open findings above are outside the two shipped fixes. Other screen readers, native desktop clients, every possible dialog, real accounts and operating system accessibility settings were **not run**. The language and theme were paired, so this is not a four-way matrix.
-
-## Working tree
-
-The two fixes include regression tests and changelog fragments. This report and the touch-target commit reference in the [window review](2026-12-22-window-layout.md) are documentation only.
-
-## Next scope
-
-Keep the request's name and action audible once, with its times available on demand. Restore the Settings opener on close. Repeat both foreground walks and the background controls after the fixes.
+These are sampled paths with fake agents and a local test binary. Other screen readers, native desktop clients, every possible dialog, real accounts and operating system accessibility settings were **not run**. The language and theme were paired, so this is not a four-way matrix.

@@ -161,6 +161,7 @@ import { rememberStarted } from './components/launchMemory';
 import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, usePhone } from './phone/Phone';
 import { PageBarContext } from './pages/PageFrame';
 import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, followHash, needsYou, phoneScreen, type Trail } from './phone/nav';
+import { ShellAnnouncesRequests } from './components/ApprovalRequest';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
 import { CopyRefusedNotice } from './components/CopyRefusedNotice';
@@ -2086,6 +2087,7 @@ export function App() {
     <ProjectGitHubContext.Provider value={projectGitHub}>
     <PublicNames.Provider value={publicNames}>
     <MemberStartTrust.Provider value={role === 'member'}>
+    <ShellAnnouncesRequests.Provider value={shellDrawn && showsHome}>
     <ApprovalTrustProvider value={approvalTrustMap}>
     <Everyone.Provider value={everyone}>
     <ChannelNotices.Provider value={noticeRowList}>
@@ -2195,6 +2197,7 @@ export function App() {
     </ChannelNotices.Provider>
     </Everyone.Provider>
     </ApprovalTrustProvider>
+    </ShellAnnouncesRequests.Provider>
     </MemberStartTrust.Provider>
     </PublicNames.Provider>
     </ProjectGitHubContext.Provider>

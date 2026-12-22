@@ -1,0 +1,1 @@
+- Screen readers announce who is asking and what they want. The time remaining is available when you read the request, without interrupting you on each update (t-13079).

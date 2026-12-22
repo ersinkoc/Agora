@@ -1,5 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useRef, useState } from 'react';
+import { restoreDialogFocus } from './kit/dialogFocus';
 import { getLanguage, t } from '../i18n';
 import { visible } from '../net/hidden';
 import { plain } from './boardColumns';
@@ -77,7 +78,7 @@ export function CardDesignDialog({ fleet, machines, approvals, close }: {
   const numbers = agentNumberLabels(fleet);
   const [width] = useState(() => document.querySelector<HTMLElement>('[data-agent-row]')?.clientWidth || 280);
   return <Dialog.Root open onOpenChange={open => { if (!open) close(); }}>
-    <Editor fleet={fleet} width={width} close={close} factsOf={agent => {
+    <Editor standalone fleet={fleet} width={width} close={close} factsOf={agent => {
       const ask = agent.state === 'needs-you' && approvals.find(a => a.agentId === agent.id);
       const tasks = agent.projectId ? projectBoard(boards, agent.projectId)?.tasks : undefined;
       return { agent, now: Date.now(), machine: machines.find(m => m.id === machineKey(agent)),
@@ -130,7 +131,9 @@ function AgentChoices({ agents }: { agents: PreviewSource['fleet'] }) {
   </option>);
 }
 
-function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { width: number; close: () => void }) {
+function Editor({ close, width, fleet, current, factsOf, standalone }: PreviewSource & { width: number; close: () => void; standalone?: boolean }) {
+  // The standalone editor has no Dialog.Trigger for Radix to return to.
+  const opener = useRef<HTMLElement | null>(null);
   const prefs = useCards();
   const [base] = useState(prefs);
   const [targets, setTargets] = useState<TargetDesigns>(base.targets ?? {});
@@ -290,7 +293,9 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   }
   return <Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-50 bg-surface-0/70 backdrop-blur-sm" />
-    <Dialog.Content className="kit-dialog card-editor" aria-describedby={undefined}>
+    <Dialog.Content className="kit-dialog card-editor" aria-describedby={undefined}
+      onOpenAutoFocus={() => { if (standalone && document.activeElement instanceof HTMLElement) opener.current = document.activeElement; }}
+      onCloseAutoFocus={event => restoreDialogFocus(event, () => opener.current)}>
       <div className="card-editor-head">
         <Dialog.Title className="kit-dialog__title me-auto">{t('cards-heading')}</Dialog.Title>
         <CardFiles key={id} saved={base.custom} remaining={cardLimit - custom.length} onImport={addDesigns}

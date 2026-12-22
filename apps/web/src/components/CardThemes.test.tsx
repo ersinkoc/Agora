@@ -7,7 +7,7 @@ import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { sessionsOf } from '../net/sessions';
 import type { BoardModel } from '../net/view';
-import { CardThemes, designMatches, recordDraft } from './CardThemes';
+import { CardDesignDialog, CardThemes, designMatches, recordDraft } from './CardThemes';
 import { CardFace, cardValue } from './CardFace';
 import { cardFileBytes, cardViews, designFile, fields, layoutOf, parseDesignFile, placeField, presets, readCards, saveCards, type Layout } from './cardLayouts';
 import { CardSessionSource, heldTitle, useCardSessions } from './CardSession';
@@ -27,6 +27,25 @@ const agent: AgentTileModel = {
 };
 
 describe('agent card designs', () => {
+  it('returns to the Settings button after Escape in the standalone editor', async () => {
+    const trigger = document.body.appendChild(document.createElement('button'));
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    try {
+      trigger.focus();
+      act(() => root.render(<CardDesignDialog fleet={[agent]} machines={[]} approvals={[]} close={() => root.render(null)} />));
+      expect(document.querySelector('[role="dialog"]')?.contains(document.activeElement)).toBe(true);
+      act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      trigger.remove();
+    }
+  });
+
   it('bounds each design history, coalesces typing and clears redo after a new edit', () => {
     const draft = { name: 'New', layout: presets.dossier! };
     let history = recordDraft({ past: [], future: [draft] }, undefined);
