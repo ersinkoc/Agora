@@ -1,6 +1,6 @@
 //! ADR-0062 rung 1: plain `agora` starts this machine's hub and node detached, enrolls the node with its own hub, and opens the
 //! interface; killing the interface changes nothing for the hub, the node or the agents. The agent is `agora-fake-agent`, the home
-//! a temporary folder, the hub port one found free from 17900 on (never the real `~/.agora` or a running hub).
+//! a temporary folder, the hub port chosen by the OS (never the real `~/.agora` or a running hub).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
@@ -97,14 +97,13 @@ fn fake_agent() -> PathBuf {
     fake_agent_bin::path_buf()
 }
 
-/// A free port from `from` on; each test has its own range, as the tests run at the same time.
-fn free_port(from: u16) -> u16 {
-    (from..from + 500)
-        .find(|p| {
-            std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()
-                && std::net::TcpStream::connect(("127.0.0.1", *p)).is_err()
-        })
-        .expect("a free port")
+/// Parallel copies scanning from the same port can both choose it before either hub starts.
+fn loopback_listener() -> std::net::TcpListener {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap()
+}
+
+fn free_port() -> u16 {
+    loopback_listener().local_addr().unwrap().port()
 }
 
 fn toml_string(s: &str) -> String {
@@ -269,7 +268,7 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
         ),
     )
     .unwrap();
-    let port = free_port(17900);
+    let port = free_port();
     std::fs::write(
         home.join("machine.toml"),
         format!(
@@ -532,7 +531,7 @@ fn a_hub_started_by_hand_in_this_home_can_still_take_its_node() {
         return;
     }
     let home = tmp("hand");
-    let addr = format!("127.0.0.1:{}", free_port(23800));
+    let addr = format!("127.0.0.1:{}", free_port());
     machine_at(&home, &addr);
     let hub = home.join("hub");
     let _hub = Client(
@@ -638,7 +637,7 @@ fn a_stale_listener_with_an_unreadable_ca_is_unverified() {
 fn a_stale_listener_used_by_another_hub_is_busy() {
     let home = tmp("ours");
     let other = tmp("theirs");
-    let addr = format!("127.0.0.1:{}", free_port(23900));
+    let addr = format!("127.0.0.1:{}", free_port());
     previous_hub(&home, &addr);
     let hub = other.join("hub");
     let _hub = Client(
@@ -689,15 +688,18 @@ fn the_local_node_follows_the_hubs_listener_after_a_restart() {
         return;
     }
     let home = tmp("relisten");
-    let port = free_port(19900);
+    // Keep the first port bound until the fallback has a different one.
+    let first = loopback_listener();
+    let port = first.local_addr().unwrap().port();
     let original = format!("127.0.0.1:{port}");
     let other_loopback = format!("127.0.0.2:{port}");
     // Linux supports the whole 127/8 block by default. Where the second address is unavailable, exercise a port change.
     let next = if std::net::TcpListener::bind(&other_loopback).is_ok() {
         other_loopback
     } else {
-        format!("127.0.0.1:{}", free_port(port + 1))
+        format!("127.0.0.1:{}", free_port())
     };
+    drop(first);
     std::fs::write(
         home.join("machine.toml"),
         format!(
@@ -788,7 +790,7 @@ fn status_says_not_connected_while_the_hub_refuses_the_node() {
         return;
     }
     let home = tmp("closed-hub");
-    let port = free_port(18900);
+    let port = free_port();
     std::fs::write(
         home.join("machine.toml"),
         "roles = [\"node\"]\nui = \"none\"\nnode_projects = []\n",
@@ -843,7 +845,7 @@ fn a_caller_capturing_the_output_is_not_kept_waiting_by_the_daemons() {
         return;
     }
     let home = tmp("pipe");
-    let port = free_port(18400);
+    let port = free_port();
     std::fs::write(
         home.join("machine.toml"),
         format!(
@@ -2059,7 +2061,7 @@ fn a_power_loss_takes_hub_node_and_agents_at_once_and_all_come_back_by_themselve
     )
     .unwrap();
     // This machine is the hub and a node, and resumes what it ran (as blackview is set up).
-    let port = free_port(18300);
+    let port = free_port();
     std::fs::write(
         home.join("machine.toml"),
         format!(
