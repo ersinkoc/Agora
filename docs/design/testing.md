@@ -33,11 +33,13 @@ with why (a helper module, a drill that needs a second build, or a failure on ma
 nodes itself gives its own process a scratch home first, so the copies of its environment never carry the person's. "WebKit" in the CI column: ci.yml runs it again
 in WebKit (`E2E_ENGINE=webkit`, the desktop app's engine on macOS) (t-4513): 2.9 minutes of the job for these steps, 5.2 for all of its WebKit steps (run 48171450921).
 
-A dead network process (t-12441, t-12803): Chromium does its networking in a process of its own, and when that dies every request ends in
-`net::ERR_ABORTED` as if the page were broken. `scripts/e2e-network.mjs` compares its id. `e2e-card-fit` and `e2e-card-editor` do a failed
-step again only when the process died in that step or the one before it, at most five times in a run. `e2e-plugin-hub` changes its hub as it
-goes, so only a load of the window is done again; after any other failure it prints that the process died. Every other failure stands the
-first time, and WebKit, which tells no such id, never repeats anything.
+A dead network process (t-12441, t-12803, t-12840): Chromium does its networking in a process of its own, and when that dies every
+request ends in `net::ERR_ABORTED` as if the page were broken. `scripts/e2e-network.mjs` compares its id. The scripts that load most
+(`e2e-card-fit`, `e2e-card-editor`, `e2e-board-fit`, `e2e-office-fit`, `e2e-phone-frame`, `screenshots-sidebar-groups`) do a failed step
+again only when the process died in that step or the one before it, at most five times in a run. `e2e-plugin-hub` changes its hub as it
+goes, so only a load of the window is done again. Every other failure stands the first time, and WebKit, which tells no such id, never
+repeats anything. Any script whose browser `browser-harness.mjs` or `e2e-engine.mjs` starts prints a `note:` at the end when the process
+died during its run: look there before looking for a fault in the page.
 
 Accessibility (t-10983): scripts that show a view call `checkA11y` (browser-harness.mjs), which runs axe-core over that view in the dark
 and the light theme and fails on any WCAG 2.2 A or AA violation; what axe cannot decide (a colour behind an overlay, say) is printed as

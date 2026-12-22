@@ -22,6 +22,7 @@ import { join, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launch } from './e2e-engine.mjs';
+import { watchNetwork } from './e2e-network.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -39,6 +40,8 @@ const { port } = server.httpServer.address();
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 const failures = [];
 const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };
+const net = watchNetwork(browser);
+const tally = { count: () => failures.length, reset: (n) => { failures.length = n; } };
 // The Projects place opens a project on its Overview: the columns are its Tasks tab.
 const toTasks = async (page) => {
   await page.locator('main [data-project-view="columns"]').first().click({ timeout: 30000 });
@@ -98,7 +101,7 @@ const MEASURE = () => {
 try {
   for (const scheme of ['dark', 'light']) {
     for (const width of [1000, 1280, 1440, 1920]) {
-      for (const sidebar of [true, false]) {
+      for (const sidebar of [true, false]) await net.part(`${scheme} ${width} sidebar ${sidebar ? 'open' : 'closed'}`, async () => {
         const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
         const page = await ctx.newPage();
         await page.goto(`http://127.0.0.1:${port}/#/demo`);
@@ -127,10 +130,10 @@ try {
         for (const p of m.problems) fail(`${where}: ${p}`);
         if (shots && (width === 1280 || width === 1440)) await page.screenshot({ path: join(shots, `board-fit-${width}-${sidebar ? 'open' : 'closed'}-${scheme}.png`) });
         await ctx.close();
-      }
+      }, tally);
     }
   }
-  {
+  await net.part('reach', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
     const page = await ctx.newPage();
     await page.goto(`http://127.0.0.1:${port}/#/demo`);
@@ -163,7 +166,7 @@ try {
     if (usual !== '1 0 20rem') fail(`reach: Enter on Backlog's edge leaves it at "${usual}", not the usual width`);
     console.log('reach: fold, keep, unfold and widen a column');
     await ctx.close();
-  }
+  }, tally);
 } finally {
   await browser.close();
   await server.close();

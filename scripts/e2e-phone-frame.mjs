@@ -30,6 +30,7 @@ import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launch } from './e2e-engine.mjs';
+import { watchNetwork } from './e2e-network.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -45,6 +46,8 @@ const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+const net = watchNetwork(browser);
+const tally = { count: () => failed, reset: (n) => { failed = n; } };
 const open = async (ctx, hash) => {
   const page = await ctx.newPage();
   await page.goto(`${base}${hash}`);
@@ -56,7 +59,7 @@ const open = async (ctx, hash) => {
 };
 try {
   // t-12411: the last tool must be reachable without scrolling the whole page.
-  for (const width of [320, 360, 390]) {
+  for (const width of [320, 360, 390]) await net.part(`${width}: the tools`, async () => {
     const ctx = await browser.newContext({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
     const page = await ctx.newPage();
     for (const id of ['a1', 'a8']) {
@@ -95,11 +98,12 @@ try {
         `${width} ${id}: last tool in view ${JSON.stringify(after)}`);
     }
     await ctx.close();
-  }
+  }, tally);
   for (const [w, h] of [[360, 740], [390, 844], [844, 390]]) {
     for (const [lang, choice] of [['en', ''], ['tr', ''], ['en', 'large-text']]) {
       for (const scheme of choice ? ['dark'] : ['dark', 'light']) {
         const tag = `${w}×${h} ${lang}${choice ? ` ${choice}` : ''} ${scheme}`;
+        await net.part(tag, async () => {
         const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
         // Both tabs can pass their layout checks while a background task throws, even as the tab closes.
         ctx.on('weberror', (event) => check(false, `${tag}: uncaught page error: ${event.error()}`));
@@ -238,6 +242,7 @@ try {
     `${tag}: All messages lists the flow's message and the accepted task among the messages, newest first, none wider than the screen (${nr.order.join(' ')})`);
   await mail.close();
         await ctx.close();
+        }, tally);
       }
     }
   }
@@ -245,6 +250,7 @@ try {
   for (const [w, h] of [[320, 640], [360, 740]]) {
     for (const lang of ['en', 'tr']) {
       const tag = `${w}×${h} ${lang}`;
+      await net.part(tag, async () => {
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: 'dark', isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
       ctx.on('weberror', (event) => check(false, `${tag}: uncaught page error: ${event.error()}`));
       await ctx.addInitScript(([l, origin]) => { if (location.origin !== origin) return; localStorage.setItem('ui.language', l); localStorage.setItem('agora.attention.mode', 'off'); }, [lang, new URL(base).origin]);
@@ -268,6 +274,7 @@ try {
       const hints = await page.evaluate(() => [...document.querySelectorAll('.ide-kbd')].filter((k) => k.getClientRects().length > 0).map((k) => k.textContent));
       check(hints.length === 0, `${tag}: the file browser shows no key hints on a touch screen${hints.length ? ` (${hints.join(', ')})` : ''}`);
       await ctx.close();
+      }, tally);
     }
   }
   // t-12184: at 320 and 340 px, in both themes, every demo agent's screen keeps the agent's name readable in its top bar (the whole
@@ -276,6 +283,7 @@ try {
   for (const [w, h] of [[320, 640], [340, 740]]) {
     for (const scheme of ['dark', 'light']) {
       const tag = `${w}×${h} ${scheme}`;
+      await net.part(tag, async () => {
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
       ctx.on('weberror', (event) => check(false, `${tag}: uncaught page error: ${event.error()}`));
       await ctx.addInitScript((origin) => { if (location.origin !== origin) return; localStorage.setItem('ui.language', 'en'); localStorage.setItem('agora.attention.mode', 'off'); }, new URL(base).origin);
@@ -308,6 +316,7 @@ try {
           `${tag} ${id}: the name "${m.text}" is readable in the top bar (${m.shown} of ${m.whole} px; 12 characters take ${Math.round(m.need)}), nothing past the screen (${Math.round(m.right)} of ${m.screen}), every button a finger${m.small ? ` (${m.small} small)` : ''}`);
       }
       await ctx.close();
+      }, tally);
     }
   }
   // S7b (t-11055): a project's tabs are the window's one row. Opened by the window's address, the tab it names is current and in
@@ -316,6 +325,7 @@ try {
   for (const [w, h] of [[390, 844], [320, 640]]) {
     for (const scheme of ['light', 'dark']) {
       const tag = `${w}×${h} tr ${scheme}`;
+      await net.part(tag, async () => {
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
       ctx.on('weberror', (event) => check(false, `${tag}: uncaught page error: ${event.error()}`));
       await ctx.addInitScript((origin) => { if (location.origin !== origin) return; localStorage.setItem('ui.language', 'tr'); localStorage.setItem('agora.attention.mode', 'off'); }, new URL(base).origin);
@@ -373,9 +383,10 @@ try {
         await page.close();
       }
       await ctx.close();
+      }, tally);
     }
   }
-  {
+  await net.part('390×844', async () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     ctx.on('weberror', (event) => check(false, `390×844: uncaught page error: ${event.error()}`));
     await ctx.addInitScript((origin) => { if (location.origin !== origin) return; localStorage.setItem('ui.language', 'en'); localStorage.setItem('agora.attention.mode', 'off'); }, new URL(base).origin);
@@ -393,7 +404,7 @@ try {
     check(intro.w >= 250 && intro.lines <= 4, `390×844: the Machines intro keeps its width beside Update machines… (${Math.round(intro.w)} px, ${intro.lines} lines)`);
     if (shots) await machines.screenshot({ path: join(shots, 'phone-machines-update-dark.png') });
     await ctx.close();
-  }
+  }, tally);
 } finally {
   await browser.close();
   await server.close();

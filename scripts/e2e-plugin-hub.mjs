@@ -29,15 +29,13 @@ const check = (ok, what) => { total++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${wh
 
 const layout = JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'pane', id: 'p1', panel: 'plugin.sample-agents.list' } }, focus: 'p1', touched: true });
 let stack;
-let net;
 try {
-  // The network process is watched from the sign-in page on.
-  const atSignIn = (page) => { net = watchNetwork(page.context().browser()); return net.mark(); };
-  stack = await startStack({ atSignIn, ...(process.env.AGORA_BIN ? { binary: process.env.AGORA_BIN } : {}) });
+  stack = await startStack({ ...(process.env.AGORA_BIN ? { binary: process.env.AGORA_BIN } : {}) });
   const { page, run, hubDir, work, proj, errors } = stack;
   page.setDefaultTimeout(15000);
   // A load cut short by a dead network process is done again on the same page, whose storage the run builds on; the page errors of the
-  // load that was cut go with it. Everything between two loads changes the hub, so it runs once: a failure there only says the process died.
+  // load that was cut go with it. Everything between two loads changes the hub, so it runs once: the harness only says the process died.
+  const net = watchNetwork(page.context().browser());
   const load = () => {
     const before = errors.length;
     return net.step('a load of the window', async () => {
@@ -265,8 +263,6 @@ try {
 } catch (e) {
   check(false, `the run went through: ${e.message.split('\n')[0]}`);
 } finally {
-  const died = failed ? await net?.said() : '';
-  if (died) console.log(`note: ${died}; the failure above may be its doing, not the window's`);
   await stack?.close();
 }
 console.log(`\n${total - failed}/${total} passed`);

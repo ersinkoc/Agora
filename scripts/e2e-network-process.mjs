@@ -1,6 +1,7 @@
 // t-12803: the check of e2e-network.mjs itself, with its own small server and browser. A load whose network process is killed is named
 // and done again; a broken page fails at once, also after such a death; a process that keeps dying ends the run. In WebKit, which says no
-// such process, only the broken page is checked.
+// such process, only the broken page is checked. A part that counts its failures and goes on follows the same rule, and the browser says
+// at its close that its process died.
 //   PW_DIR=<dir with node_modules/playwright-core> [E2E_ENGINE=webkit] node scripts/e2e-network-process.mjs
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -35,7 +36,7 @@ const kill = async () => {
   await cdp.detach();
 };
 try {
-  const page = await browser.newPage();
+  let page = await (await browser.newContext()).newPage();
   // One step that loads `path`: how often it ran, and whether it failed in the end.
   const load = async (net, path) => {
     let runs = 0;
@@ -49,6 +50,21 @@ try {
   const net = watchNetwork(browser);
   await page.goto(`${base}/`);
   await net.mark();
+  // A part that counts a failure (no `[data-ready]`) instead of throwing.
+  let counted = 0;
+  const part = async (path) => {
+    let runs = 0;
+    counted = 1; // one failure of an earlier part, which always stands
+    await net.part(path, async () => {
+      runs++;
+      const own = await (await browser.newContext()).newPage();
+      await own.goto(base + path).catch(() => {});
+      if (!(await own.locator('body[data-ready]').waitFor({ state: 'attached', timeout: 3000 }).then(() => true, () => false))) counted++;
+    }, { count: () => counted, reset: (n) => { counted = n; } });
+    return { runs, counted };
+  };
+  assert.deepEqual(await part('/broken'), { runs: 1, counted: 2 });
+  console.log('ok  a failure a part counts stands when no process died');
   assert.deepEqual(await load(net, '/'), { runs: 1, failed: false });
   assert.deepEqual(await load(net, '/broken'), { runs: 1, failed: true });
   assert.equal(await net.said(), '');
@@ -70,13 +86,25 @@ try {
     hold = async () => { if (left-- > 0) await kill(); };
     assert.deepEqual(await load(net, '/broken'), { runs: 2, failed: true });
     console.log('ok  a broken page still fails when the process died too');
+    left = 1;
+    assert.deepEqual(await part('/'), { runs: 2, counted: 1 });
+    left = 1;
+    assert.deepEqual(await part('/broken'), { runs: 2, counted: 2 });
+    console.log('ok  a part cut by a death is done again and drops only what the cut run counted; a broken page is still counted');
     hold = kill;
     const few = watchNetwork(browser, { max: 2 });
     await few.mark();
+    page = await browser.newPage();
     assert.deepEqual(await load(few, '/'), { runs: 3, failed: true });
     assert.match(await few.said(), /^Chromium's network process died \(\d+, now (\d+|none)\)$/);
     console.log('ok  a process that keeps dying ends the run, and is named');
   }
+  const said = [];
+  const log = console.log;
+  console.log = (line) => { said.push(line); log(line); };
+  await browser.close();
+  console.log = log;
+  assert.equal(said.length, engine === 'chromium' ? 1 : 0);
 } finally {
   await browser.close();
   server.close();

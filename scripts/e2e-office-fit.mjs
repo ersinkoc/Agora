@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launch } from './e2e-engine.mjs';
+import { watchNetwork } from './e2e-network.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -35,6 +36,8 @@ const { port } = server.httpServer.address();
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 const failures = [];
 const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };
+const net = watchNetwork(browser);
+const tally = { count: () => failures.length, reset: (n) => { failures.length = n; } };
 
 // Rectangles in CSS pixels; "inside" allows half a pixel for rounding.
 const MEASURE = () => {
@@ -85,7 +88,7 @@ const MEASURE = () => {
 
 try {
   for (const scheme of ['dark', 'light']) {
-    for (const width of [1000, 1200, 1280, 1440, 1920]) {
+    for (const width of [1000, 1200, 1280, 1440, 1920]) await net.part(`${scheme} ${width}`, async () => {
       const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
       const page = await ctx.newPage();
       await page.goto(`http://127.0.0.1:${port}/#/demo`);
@@ -108,7 +111,7 @@ try {
       for (const p of m.problems) fail(`${scheme} ${width}: ${p}`);
       if (shots && (width === 1200 || width === 1280 || width === 1440)) await page.screenshot({ path: join(shots, `office-fit-${width}-${scheme}.png`) });
       await ctx.close();
-    }
+    }, tally);
   }
 } finally {
   await browser.close();

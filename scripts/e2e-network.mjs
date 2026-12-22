@@ -32,8 +32,8 @@ export function watchNetwork(browser, { max = 5 } = {}) {
   // Chromium starts a new one when it is next needed, so having had none and now having one is no death.
   const other = (then, now) => ![now, then].includes('unknown') && then !== undefined && now !== then;
   const died = (then, now) => `Chromium's network process died (${then}, now ${now ?? 'none'})`;
-  return {
-    // For a failure's message only: `said` answers that the process died since `mark`, or nothing.
+  const net = {
+    // For a message only: `said` answers that the process died since `mark`, or nothing.
     mark: async () => { marked = await id(); },
     said: async () => { const now = await id(); return other(marked, now) ? died(marked, now) : ''; },
     // Runs `run`. When it fails and the network process died in it or in the step before, `again` gets the page ready (it may open a
@@ -59,5 +59,33 @@ export function watchNetwork(browser, { max = 5 } = {}) {
         }
       }
     },
+    // A step that opens its own contexts and leaves nothing for the next one: done again, what it left open is closed first. A script that
+    // counts failures and goes on gives `count` and `reset`: a part that counted some while the process died is done again too, and what
+    // the cut run counted goes with it. Without a death they stand.
+    part: (what, run, { count = () => 0, reset = () => {} } = {}) => {
+      const before = count();
+      return net.step(what, async () => {
+        await run();
+        if (count() > before && other(known, await id())) throw new Error(`${count() - before} failed`);
+      }, { again: async () => {
+        await Promise.all(browser.contexts().map((c) => c.close().catch(() => {})));
+        reset(before);
+      } });
+    },
   };
+  return net;
+}
+
+// Says at the browser's close that its network process died since now, whatever became of the run: it repeats nothing and changes no
+// result. For the helpers that start a browser (e2e-engine.mjs, browser-harness.mjs), so every script of theirs names it.
+export async function nameNetworkDeath(browser) {
+  const net = watchNetwork(browser);
+  await net.mark();
+  const close = browser.close.bind(browser);
+  browser.close = async (...args) => {
+    const died = await net.said();
+    if (died) console.log(`note: ${died} during this run; a failure after it may be its doing, not the page's`);
+    return close(...args);
+  };
+  return browser;
 }

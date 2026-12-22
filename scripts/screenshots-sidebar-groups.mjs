@@ -28,6 +28,7 @@ import { join, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
+import { watchNetwork } from './e2e-network.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -105,12 +106,15 @@ const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] }
 let failed = 0;
 const check = (ok, what) => { if (!ok) { console.log(`FAIL ${what}`); failed++; } };
 let checks = 0;
+const net = watchNetwork(browser);
+const tally = { count: () => failed, reset: (n) => { failed = n; } };
 
 try {
   for (const frame of ['shell', 'old']) for (const scheme of ['dark', 'light']) {
     for (const by of ['machine', 'project', 'kind', 'state']) {
       for (const [width, more, flat] of [[220, false, false], [288, false, false], [390, false, false], [288, true, false], [288, false, true]]) {
         const label = `${engine} ${frame} ${scheme} by ${by} ${width} px${more ? ' more contrast' : ''}${flat ? ' flat' : ''}`;
+        await net.part(label, async () => {
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: scheme, contrast: more ? 'more' : 'no-preference' });
         const page = await ctx.newPage();
         await page.addInitScript((s) => {
@@ -202,6 +206,7 @@ try {
           await page.locator('#list').screenshot({ path: join(shots, name) });
         }
         await ctx.close();
+        }, tally);
       }
     }
   }
