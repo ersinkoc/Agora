@@ -135,6 +135,7 @@
     {"id": "phone.map", "steps": [{"hash": "#/office"}], "expect": ".phone, canvas"},
     {"id": "phone.more", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more]"},
     {"id": "phone.machines", "steps": [{"hash": "#/machines"}], "expect": ".page-frame main"},
+    {"id": "phone.settings.off", "steps": [{"hash": "#/gallery/settings"}], "expect": ".kit-seg__item:has-text(\"Off\")"},
     {"id": "phone.settings", "steps": [{"hash": "#/settings"}], "expect": ".page-frame main"},
     {"id": "phone.bar.chat", "steps": [{"hash": "#/messages"}], "expect": "a[data-phone-tab=\"chat\"][aria-current=\"page\"]"},
     {"id": "phone.machines.agents-use", "steps": [{"hash": "#/machines"}, {"click": "a[aria-label^=\"Manage\"]"}], "expect": "[data-agent-use] tbody tr", "wait": 60000},

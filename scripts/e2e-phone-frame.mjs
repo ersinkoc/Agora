@@ -58,6 +58,27 @@ const open = async (ctx, hash) => {
   return page;
 };
 try {
+  // t-12457: the visible dot and the text stay small. Measure the button that takes the touch.
+  for (const width of [320, 390]) for (const scheme of ['dark', 'light']) {
+    const ctx = await browser.newContext({ viewport: { width, height: 844 }, colorScheme: scheme, hasTouch: true, isMobile: true, locale: 'en-US' });
+    const page = await ctx.newPage();
+    for (const [name, path, selector] of [
+      ['safe', '?safe#/demo', '[data-safe-mode="bar"] button'],
+      ['machines', '#/machines', '.machine-colour__swatch'],
+      ['settings', '#/gallery/settings', '.kit-seg__item:has-text("Off")'],
+    ]) {
+      await page.goto(base + path);
+      const buttons = page.locator(selector);
+      await buttons.first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await buttons.first().scrollIntoViewIfNeeded();
+      const small = await buttons.evaluateAll((items) => items.map(el => el.getBoundingClientRect())
+        .filter(r => r.width && (r.width < 43.5 || r.height < 43.5)).map(r => [r.width, r.height]));
+      check(!small.length, `${name} ${width} ${scheme} touch targets at least 44 px: ${JSON.stringify(small)}`);
+      if (shots) await page.screenshot({ path: join(shots, `targets-${name}-${width}-${scheme}.png`), animations: 'disabled' });
+    }
+    await ctx.close();
+  }
   // t-12411: the last tool must be reachable without scrolling the whole page.
   for (const width of [320, 360, 390]) await net.part(`${width}: the tools`, async () => {
     const ctx = await browser.newContext({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });

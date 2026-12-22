@@ -509,7 +509,9 @@ function FrameColour({ machine, colour }: { machine: MachineModel; colour: Machi
       <span className="text-xs text-muted">{t('machine-frame-colour-label')}</span>
       {MACHINE_COLOURS.map((c) => (
         <button key={c} type="button" role="radio" aria-checked={c === colour} title={t(`theme-agent-colour-${c}`)} aria-label={t(`theme-agent-colour-${c}`)}
-          className="machine-colour__swatch" data-colour={c} style={{ background: machineColourVar(c) }} onClick={() => chooseMachineColour(machine.id, c)} />
+          className="machine-colour__swatch" data-colour={c} onClick={() => chooseMachineColour(machine.id, c)}>
+          <span aria-hidden style={{ background: machineColourVar(c) }} />
+        </button>
       ))}
     </div>
   );

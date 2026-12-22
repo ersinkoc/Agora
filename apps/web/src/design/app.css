@@ -1063,10 +1063,11 @@
   .ide-iconbtn, .menu-tile { min-width: var(--tap); }
   /* A colour swatch beside its hex field (the theme editor) is as wide as it is tall. */
   input[type='color'] { min-width: var(--tap); }
-  /* A machine's frame colours: larger dots, spaced so each one's invisible --tap target meets the next one's without covering it. */
-  .machine-colour { column-gap: calc(var(--tap) - 1.75rem); }
-  .machine-colour__swatch { position: relative; width: 1.75rem; height: 1.75rem; }
-  .machine-colour__swatch::before { content: ''; position: absolute; inset: calc((var(--tap) - 1.75rem) / -2); }
+  /* The visible dot stays smaller than its button. Adjacent touch targets meet without overlapping. */
+  .machine-colour { gap: 0; }
+  .machine-colour__swatch { width: var(--tap); height: var(--tap); border-radius: 0; }
+  .machine-colour__swatch > span { width: 1.75rem; height: 1.75rem; }
+  .phone [data-safe-mode='bar'] button { min-block-size: var(--tap); min-inline-size: var(--tap); }
   /* The widget kit's controls; the switch keeps its look and grows an invisible target around it. */
   .kit-btn, .kit-row, .kit-seg__item, button.kit-stat, a.kit-stat { min-height: var(--tap); }
   .kit-seg { --seg-row: var(--tap); }
@@ -1877,8 +1878,9 @@
   .forget-row { @apply flex min-w-0 items-center gap-3 rounded-s border border-line px-3 py-2.5; }
   /* ADR-0113 amendment: a machine's frame colour, a row of swatches; the chosen one is ringed in the ink colour. */
   .machine-colour { @apply flex flex-wrap items-center gap-1.5; }
-  .machine-colour__swatch { @apply size-4 rounded-full border border-line; }
-  .machine-colour__swatch[aria-checked='true'] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--text); }
+  .machine-colour__swatch { @apply grid place-items-center rounded-full; }
+  .machine-colour__swatch > span { @apply size-4 rounded-full border border-line; }
+  .machine-colour__swatch[aria-checked='true'] > span { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--text); }
   /* t-571: a project's colour menu leads each choice with its swatch (the menu's own check marks the chosen one). */
   .project-colour__swatch { @apply inline-block size-3 flex-none rounded-full border border-line; }
   .forget-row--check { @apply cursor-pointer items-start; }
