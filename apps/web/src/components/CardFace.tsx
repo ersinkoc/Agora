@@ -25,6 +25,7 @@ import { ContextBar, hasContextBar } from './SessionBar';
 import { contextLabel } from './sessionChoice';
 import { LimitChip } from './Quota';
 import { FinishedMark } from './FinishedMark';
+import { shownState } from './StateBadge';
 import './cardThemes.css';
 
 // The window's own way to write a token count (42,000 in English, 42.000 in Turkish), as the remaining count beside it is written.
@@ -74,8 +75,8 @@ const glyphs: Partial<Record<Field, IconName>> = {
 export function cardValue(field: Field, f: Facts): string | undefined {
   const { agent: a, machine: m, now, stale } = f;
   const s = a.session;
-  const activity = a.state === 'working' && !stale ? a.activity : undefined;
-  const since = (ms?: number) => ms && !stale ? agoShort(ms, now) : undefined;
+  const activity = a.state === 'working' && !stale && !a.away ? a.activity : undefined;
+  const since = (ms?: number) => ms && !stale && !a.away ? agoShort(ms, now) : undefined;
   const options = (n?: number) => n ? t(`cards-count-${field}`, { count: n }) : undefined;
   const count = (n: number | undefined) => n === undefined ? undefined : `${t(`cards-${field}`)} · ${n}`;
   switch (field) {
@@ -94,7 +95,7 @@ export function cardValue(field: Field, f: Facts): string | undefined {
       const label = contextLabel(s);
       return label && t(label.key, { percent: label.percent });
     }
-    case 'state': return endedWithError(a) ? t('closed-failed-signal') : t(`state-${a.state}`);
+    case 'state': return endedWithError(a) ? t('closed-failed-signal') : shownState(a).word ?? t(`state-${a.state}`);
     case 'time': return since(a.since);
     case 'age':
       if (!a.closed) return since(a.startedMs);
@@ -200,7 +201,7 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
     <span className="card-copy" data-spacing={layout.spacing} data-density={layout.density}>
       {lines.map((line, i) => <span key={i} className="card-line">{line.map(render)}</span>)}
       {layout.density === 'rich' && <span className="card-line card-strips">
-        <ActivityStrip id={a.id} working={a.state === 'working'} inline />
+        <ActivityStrip id={a.id} working={a.state === 'working' && !a.away} inline />
         {!a.closed && !facts.stale && a.resources && !staleResources(a.resources, facts.now) && <CpuStrip history={a.resources.history} inline />}
       </span>}
       {needs && !lines.some(line => line.includes('doing') && facts.doing) &&
@@ -209,6 +210,6 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
     </span>
     <CardNoAsk agent={a} />
     {!preview && !a.closed && <FinishedMark agentId={a.id} compact />}
-    <StatusMark state={a.state} failed={endedWithError(a)} />
+    <StatusMark state={shownState(a).state} label={shownState(a).word} failed={endedWithError(a)} />
   </>;
 }

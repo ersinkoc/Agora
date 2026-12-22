@@ -16,6 +16,7 @@ import { NoAskBadge } from './NoAskBadge';
 import { sameProject } from '../terminal/typingGrant';
 import { StartAgent, readyName, type KindChoice } from './StartAgent';
 import { Callout, StatusPill, Tag } from './kit';
+import { shownState } from './StateBadge';
 import { anyAgent, defaultPreset, presetStore, startedAsReady, type ReadyPreset } from '../readyAgent/presets';
 import { instructionWaiting, readyStarted, useInstructionVersion } from '../readyAgent/instruction';
 
@@ -90,7 +91,7 @@ export function GiveRow({ agent, depth, machines, onPick }: { agent: AgentTileMo
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <strong className="min-w-0 break-words text-sm">{plain(agent.name, OWNER_MAX)}</strong>
           {startedAsReady(agent.id) && <Tag>{t('ready-helper')}</Tag>}
-          <StatusPill state={agent.state} />
+          <StatusPill state={shownState(agent).state} label={shownState(agent).short} />
           <FreeBadge agent={agent} />
         </span>
         <span className="min-w-0 break-words text-xs text-muted">

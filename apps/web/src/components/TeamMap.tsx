@@ -11,6 +11,7 @@ import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { Icon } from './Icon';
 import { AgentAvatar, StatusPill, Pill, Toggle } from './kit';
 import { TeamContext } from './ProjectTeam';
+import { shownState } from './StateBadge';
 
 // t-5807: the Map's Team tab. A project's hierarchy, top-down: the owner (a person), the leader, then one column per role with its
 // members, and the project's agents with no role in their own column. The cards are real text (HTML); the lines between them are one SVG
@@ -187,7 +188,7 @@ function TeamCard({ node, role, first, machineName, onOpen, onTask, onKey, badge
       {/* A column's heading names its role; only the leader's card, above the columns, says its own. */}
       {role === 'leader' && (badge?.(role) ?? <Pill>{t('team-role-leader')}</Pill>)}
       {/* The agent's own state while it runs (amber and blue stay with their states, ADR-0102); otherwise a neutral fact. */}
-      {agent && node.running ? <StatusPill state={agent.state} />
+      {agent && node.running ? <StatusPill state={shownState(agent).state} label={shownState(agent).short} />
         : <Pill>{t(!agent ? `team-state-${node.state === 'offline' ? 'offline' : 'unseen'}` : 'team-map-stopped')}</Pill>}
       {node.bound && <span className="team-card__bound" title={t('team-map-bound-hint')}><Icon name="check" className="size-3.5" />{t('team-map-bound')}</span>}
     </div>

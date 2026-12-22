@@ -46,6 +46,7 @@ import { CardFace, CardNoAsk, cardEdge, useCardWork } from './CardFace';
 import { cardLineCount, cardViews, layoutOf, showsEnd, useCardLook, useCards } from './cardLayouts';
 import { useCardSessions } from './CardSession';
 import { GroupTabs, ProjectPicker } from './AgentListHead';
+import { shownState } from './StateBadge';
 import { onFontsLoaded } from '../design/fontsLoaded';
 import { figureShortWords, figureTitle, staleResources } from '../net/agentResources';
 
@@ -58,7 +59,7 @@ const LARGE_FLEET = 120;
 function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; spread?: ProjectSpread }) {
   const live = list.filter((a) => !a.closed);
   const needs = live.filter((a) => a.state === 'needs-you').length;
-  const working = live.filter((a) => a.state === 'working').length;
+  const working = live.filter((a) => a.state === 'working' && !a.away).length;
   const shared = sharedAcross(sp) ? sp : undefined;
   // Agents on more than one machine have changes in it: a neutral mark, its words in the head's tooltip (round 3 close audit, gap 9).
   const changing = sp && sp.changing >= 2 ? t('fleet-project-changing', { count: sp.changing }) : '';
@@ -361,7 +362,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         </span>
         {/* Line two (t-5849): model · effort (or kind when unknown) and compact context bar; Needs-you keeps its request words so it is never hidden. */}
         <span className="flex h-4 min-w-0 items-center gap-2 overflow-hidden text-xs leading-4 font-normal text-muted" data-agent-facts>
-          <span className="sr-only" data-agent-state-words>{t(`state-${a.state}`)}{a.since && !stale ? ` · ${agoShort(a.since, now)}` : ''}</span>
+          <span className="sr-only" data-agent-state-words>{shownState(a).word ?? t(`state-${a.state}`)}{a.since && !stale && !a.away ? ` · ${agoShort(a.since, now)}` : ''}</span>
           {doing && a.state === 'needs-you' ? (
             <span className="min-w-0 shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>
           ) : (
@@ -387,7 +388,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       </span>
       <CardNoAsk agent={a} />
       <FinishedMark agentId={a.id} compact />
-      <StatusMark state={a.state} />
+      <StatusMark state={shownState(a).state} label={shownState(a).word} />
       </>}
     </button>}
     {/* Rename and Close agent: the target is this card's agent. Shown on hover, while the card or they have keyboard focus (t-4157: Tab goes

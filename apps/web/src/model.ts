@@ -42,6 +42,8 @@ export interface AgentTileModel {
   machineId?: string; // Enrollment identity; host names are display labels and need not be unique.
   workspace: string;
   state: UiState;
+  /** F518535: it runs on a machine that is not connected now, so `state` is only the last one heard (`shownState` says so). */
+  away?: boolean;
   preview: string; // last lines of the terminal, from a cell snapshot
   since?: number; // when the current state began (ms since epoch); orders the attention flow
   tokens?: number; // tokens used so far (input + output); the estimated cost comes separately from the hub (`usage.report`, ADR-0033)

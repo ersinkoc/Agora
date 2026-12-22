@@ -29,14 +29,15 @@ export function Mark({ state, failed }: { state: UiState; failed?: boolean }) {
 /** How an agent's state is drawn: an agent stopped with its machine did not finish, so it is the neutral idle shape with its own words
  *  ("Stopped with its machine"; `short`, "Stopped", for a pill on a narrow tile), never the Finished check (real-machine run 2026-12-03,
  *  RM-20). `word` and `short` are undefined otherwise. */
-export function shownState(a: { state: UiState; closed?: boolean; interrupted?: unknown; exitCode?: number }, machine?: AwayMachine, now = Date.now()): { state: UiState; word?: string; short?: string } {
+export function shownState(a: { state: UiState; closed?: boolean; interrupted?: unknown; exitCode?: number; away?: boolean }, machine?: AwayMachine, now = Date.now()): { state: UiState; word?: string; short?: string } {
   if (a.closed && a.interrupted && !endedWithError(a)) return { state: 'idle', word: t('interrupted-state'), short: t('interrupted-section-short') };
   // t-10753: the agent view of a running agent whose machine is not connected says so ("Machine away", and when it last reported in the
   // longer word), the unknown shape, never its last known state as if it were now ("Idle"). Callers pass `machine` only while the window
   // itself is connected (an offline window dims everything as last known instead).
-  if (!a.closed && machine && !machine.online) {
+  // F518535: an agent of a list knows it by itself (`away`), so a row, a card and a tile say it too; there without when.
+  if (!a.closed && (machine ? !machine.online : a.away)) {
     const away = t('agent-machine-away');
-    return { state: 'unknown', word: machine.lastSeenMs ? t('agent-machine-away-seen', { when: ago(machine.lastSeenMs, now) }) : away, short: away };
+    return { state: 'unknown', word: machine?.lastSeenMs ? t('agent-machine-away-seen', { when: ago(machine.lastSeenMs, now) }) : away, short: away };
   }
   return { state: a.state };
 }

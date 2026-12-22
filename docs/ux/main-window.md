@@ -432,6 +432,8 @@ says it waits for the machine, keeps what is typed, and sends nothing until the 
 (the head adds when it was last seen) instead of the last state the agent reported, the box leaves out its "Nothing said yet" invitation
 above that line, and a terminal agent's Conversation says its lines are "Shown when <machine> is back" and reads them then (`t-10753`). Its Terminal
 tab says the same until the screen arrives once the machine is back; a terminal that already shows a screen keeps it (`t-10820`).
+The agents lists, cards, tiles, a machine's agents and Give task say "Machine away" of it too, without an age or what it was doing, and
+a group's count leaves it out of those that work (`t-13424`).
 The terminal client does the same (`t-10876`): it asks an away machine nothing, its chat tab's hint says the line waits for the
 machine and Enter keeps the line, a conversation not read yet and a terminal tab with no screen yet say "Shown when <machine> is back",
 lines and a screen already shown stay, and both are read again by themselves once the machine is back.

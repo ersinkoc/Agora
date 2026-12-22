@@ -11,7 +11,7 @@ import { MachineTypingLine } from '../components/MachineTyping';
 import { MachineKeptTeams } from '../components/KeptTeam';
 import { projectNames } from '../net/chatRooms';
 import { MachineFacts, MachineName, OsTile } from '../components/machineFacts';
-import { StateMark } from '../components/StateBadge';
+import { shownState, StateMark } from '../components/StateBadge';
 import { Button, DetailTabs, EmptyState, ListRow, Pill, RoleBadge } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { JoinSteps } from '../components/FleetConsole';
@@ -72,7 +72,7 @@ function MachineRow({ m, agents, now, open, current, names, owner, hub }: { m: M
         <div className="shell-machine__col">
           <h3>{t('shell-machine-agents')}</h3>
           {agents.length === 0 ? <p className="text-muted">{t('shell-machine-none')}</p> : <ul>{agents.map((a) => <li key={a.id}>
-            <button type="button" className="shell-machine__agent" onClick={() => open(a.id)}><StateMark state={a.state} /><span className="truncate">{a.name}</span><RoleBadge {...roles.get(a.id)} />{a.project && <span className="truncate text-muted">{visible(a.project)}</span>}</button>
+            <button type="button" className="shell-machine__agent" onClick={() => open(a.id)}><StateMark state={shownState(a).state} /><span className="truncate">{a.name}</span><RoleBadge {...roles.get(a.id)} />{a.project && <span className="truncate text-muted">{visible(a.project)}</span>}</button>
           </li>)}</ul>}
           {(m.terminalsOpen ?? 0) > 0 && <p className="text-xs text-muted">{t('shell-machine-terminals', { count: m.terminalsOpen ?? 0 })}</p>}
         </div>

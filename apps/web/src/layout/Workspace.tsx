@@ -627,7 +627,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
         <div className="grid w-full max-w-xs gap-3">
           <h2 className="m-0">{t('layout-empty-title')}</h2>
           {running.length > 0 && <ul className="m-0 grid list-none gap-0.5 p-0">
-            {running.map((a) => <li key={a.id}><button type="button" className="ide-row py-1.5" onClick={() => pick({ type: 'bind', pane: pane.id, bind: { agent: a.id }, panel: 'agent' })}><StateMark state={a.state} /><span className="min-w-0 flex-1 truncate">{visibleText(a.name)}</span><span className="truncate text-xs text-muted">{visibleText(a.machine)}</span></button></li>)}
+            {running.map((a) => <li key={a.id}><button type="button" className="ide-row py-1.5" onClick={() => pick({ type: 'bind', pane: pane.id, bind: { agent: a.id }, panel: 'agent' })}><StateMark state={shownState(a).state} /><span className="min-w-0 flex-1 truncate">{visibleText(a.name)}</span><span className="truncate text-xs text-muted">{visibleText(a.machine)}</span></button></li>)}
           </ul>}
           <div className="flex flex-wrap gap-1.5">
             <button type="button" className="ide-chip hover:text-ink" onClick={() => pick({ type: 'bind', pane: pane.id, bind: { follow: 'attention' }, panel: 'agent' })}>{t('layout-follow-attention')}</button>

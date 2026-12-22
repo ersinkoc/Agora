@@ -29,6 +29,7 @@ import { Icon } from './Icon';
 import { RoleStart, roleStartChoices } from './roleStart';
 import { PermissionDialog, type PermissionChoice } from './TeamPermission';
 import { AgentAvatar, Button, Callout, EmptyState, Pill, StatusPill, Tag } from './kit';
+import { shownState } from './StateBadge';
 const Specialists = lazyPart(() => import('./Specialists'));
 
 // ADR-0155 slice 1: the project's team, next to its board. What the window holds of each board's team, the agents it shows, and which
@@ -95,7 +96,7 @@ function Member({ row, machines, act }: { row: TeamRow<AgentTileModel>; machines
     <span className="flex flex-wrap items-center gap-1">
       {member.role !== 'leader' && <Tag>{t(`team-role-${member.role}`)}</Tag>}
       {/* A live run shows the agent's own state; the rest is a neutral fact (amber and blue stay with their states, ADR-0102). */}
-      {row.state === 'live' && agent ? <StatusPill state={agent.state} /> : <Pill>{stateWords(row)}</Pill>}
+      {row.state === 'live' && agent ? <StatusPill state={shownState(agent).state} label={shownState(agent).short} /> : <Pill>{stateWords(row)}</Pill>}
       {/* ADR-0175 decision 6: how mail reaches its live run, as its machine says it; why, when it cannot. */}
       {row.state === 'live' && reachWords(agent) &&
         <span data-team-reach={agent?.meshReach?.reach} title={showsNoMail(agent ?? {}) ? noMailWhy(agent ?? {}) : undefined}><Tag>{reachWords(agent)}</Tag></span>}

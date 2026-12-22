@@ -76,6 +76,9 @@ try {
   await page.goto(`${origin}/#/`);
   const off = await page.waitForSelector(`${machine}[data-online="false"]`, { timeout: NOTICE_MS }).then(() => true, () => false);
   check(off, 'the window shows the frozen laptop offline');
+  // F518535: the list beside it says so too, never the last state as if it were now ("Idle · 24 sec").
+  const rows = (await page.locator('[data-agent-row]').allInnerTexts()).map((x) => x.replace(/\s+/g, ' '));
+  check(rows.length === 2 && rows.every((x) => /Machine away/.test(x) && !/\b(Idle|Working)\b/.test(x)), `each agent's row in the list says it (${rows.join(' | ')})`);
   await page.goto(urlOf(chat));
   await away.waitFor();
   const chatHead = await main.innerText();
@@ -109,6 +112,7 @@ try {
   const lineGone = await away.waitFor({ state: 'detached', timeout: 30_000 }).then(() => true, () => false);
   check(lineGone, 'the chat agent\'s waiting line is gone');
   check(!(await main.innerText()).includes('Machine away'), 'and it no longer says its machine is away');
+  check((await page.locator('[data-agent-row]').allInnerTexts()).every((x) => !/Machine away/.test(x)), 'nor does the list');
   if (shots) await page.screenshot({ path: join(shots, 'machine-away-e2e-back.png') });
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {

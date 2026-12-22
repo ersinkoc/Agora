@@ -1751,6 +1751,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       workspace: visible(workspace),
       shared: sharing, git: selected ? !!selected.gitRoot : true, projectId: selected?.projectId ?? (wt ? v.checkouts.get(wt.checkoutId)?.projectId : undefined),
       state,
+      ...(a.running && node && !node.online ? { away: true } : {}),
       preview: '',
       ...(activity && saysWhat(activity) ? { activity } : {}),
       ...(activity?.plan ? { plan: activity.plan } : {}),
