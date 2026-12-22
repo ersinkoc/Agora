@@ -87,11 +87,9 @@ impl Grants {
         nonce: &str,
         now: u64,
     ) -> Result<bool, Error> {
-        let used = self
-            .directory_nonces
-            .live(now)
-            .map_err(|_| nonce_unavailable())?;
-        Ok(used.contains_key(&format!("{device}:{}", submit_nonce(nonce))))
+        self.directory_nonces
+            .used(device, &submit_nonce(nonce), now)
+            .map_err(|_| nonce_unavailable())
     }
 }
 
