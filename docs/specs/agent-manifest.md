@@ -483,8 +483,9 @@ declare `model` and `effort`, checked against those tools' own `--help`; WrongSt
 its own `--version --json` lists them (t-10413).
 
 The session ledger records launch settings. On a terminal conversation resume after a node restart, a kind with
-`[sessions] launch_args = true` gets its saved model and effort if each still passes the current manifest's checks
-(ADR-0179). The node logs omissions. A new conversation uses the defaults. Permission options need fresh confirmation.
+`[sessions] launch_args = true` gets its saved provider, model and effort if each still passes the current manifest's checks
+(ADR-0179). When the saved provider does not pass, its model is left out too. The node logs omissions. A new conversation uses the
+defaults. Permission options need fresh confirmation.
 
 
 ## Manifests converted from the ACP registry (ADR-0092)

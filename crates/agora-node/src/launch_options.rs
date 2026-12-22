@@ -222,21 +222,34 @@ pub(crate) fn unchosen_off_args(manifest: &Manifest, given: &[String]) -> Vec<St
         .collect()
 }
 
-/// ADR-0179: only the two non-permission settings are eligible. Resolve values afresh, never replay saved argv.
-/// A setting removed by a manifest update must not discard the other one.
+/// ADR-0179: only the non-permission settings named here are eligible. Resolve values afresh, never replay saved argv.
+/// A setting removed by a manifest update must not discard the others, except that a model is a name its provider gives: when the
+/// saved provider cannot be given back, the model is not given alone to another one (t-13273).
 pub(crate) fn resume_settings(manifest: &Manifest, saved: &[(String, String)]) -> LaunchChoice {
+    let given = |setting: &agora_adapters::manifest::LaunchSetting| {
+        let mut matches = saved.iter().filter(|(id, _)| id == &setting.id);
+        let pair = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some((pair.clone(), setting.args_for(&pair.1)?))
+    };
+    let provider_lost = saved.iter().any(|(id, _)| id == "provider")
+        && !manifest
+            .launch
+            .setting
+            .iter()
+            .any(|s| s.id == "provider" && given(s).is_some());
     let mut choice = LaunchChoice::default();
     for setting in &manifest.launch.setting {
-        if !matches!(setting.id.as_str(), "model" | "effort") {
+        if !matches!(setting.id.as_str(), "provider" | "model" | "effort")
+            || (setting.id == "model" && provider_lost)
+        {
             continue;
         }
-        let mut matches = saved.iter().filter(|(id, _)| id == &setting.id);
-        let Some(pair) = matches.next() else { continue };
-        if matches.next().is_none() {
-            if let Some(args) = setting.args_for(&pair.1) {
-                choice.settings.push(pair.clone());
-                choice.args.extend(args);
-            }
+        if let Some((pair, args)) = given(setting) {
+            choice.settings.push(pair);
+            choice.args.extend(args);
         }
     }
     choice
@@ -749,5 +762,39 @@ mod tests {
             settings(&[("model", "m"), ("effort", "high")]).settings
         );
         assert_eq!(resume_settings(&m, &first.settings), first);
+    }
+
+    /// t-13273: a WrongStack started with a provider that is not its default came back asking for one.
+    #[test]
+    fn a_resume_gives_back_the_provider_and_never_its_model_alone() {
+        let m = Manifest::parse(include_str!("../../../manifests/agents/wrongstack.toml")).unwrap();
+        let saved = settings(&[("effort", "high"), ("model", "m"), ("provider", "vllm")]);
+        let first = resume_settings(&m, &saved.settings);
+        assert_eq!(
+            first.args,
+            ["--provider", "vllm", "--model", "m", "--effort", "high"]
+        );
+        assert_eq!(resume_settings(&m, &first.settings), first);
+        // The provider can no longer be given: refused value, named twice, or gone from the manifest.
+        for lost in [
+            settings(&[("provider", "--x"), ("model", "m"), ("effort", "high")]),
+            settings(&[
+                ("provider", "a"),
+                ("provider", "b"),
+                ("model", "m"),
+                ("effort", "high"),
+            ]),
+        ] {
+            let choice = resume_settings(&m, &lost.settings);
+            assert_eq!(choice.args, ["--effort", "high"]);
+        }
+        let choice = resume_settings(&with_settings(), &saved.settings);
+        assert_eq!(choice.args, ["--effort", "high"]);
+        // A run whose record has no provider (not chosen, or lost by an earlier resume): nothing is guessed.
+        let without = settings(&[("model", "m")]);
+        assert_eq!(
+            resume_settings(&m, &without.settings).args,
+            ["--model", "m"]
+        );
     }
 }
