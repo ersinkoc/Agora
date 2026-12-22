@@ -1132,6 +1132,7 @@ status-node-link-not-permitted-macos = { $hub } adresine bağlı değil: macOS b
 status-node-link-refused = { $hub } adresine bağlı değil: o adreste dinleyen yok ({ $reason })
 status-node-link-certificate = { $hub } adresine bağlı değil: Agora'nın sertifikasına bu makine güvenmiyor ({ $reason })
 status-node-link-hub-refused = { $hub } adresine bağlı değil: Agora bu makineyi reddetti (kod { $reason })
+status-node-link-machine-certificate = { $hub } adresine bağlı değil: Agora yanıt verdi ama bu makinenin sertifikasını kabul etmiyor ({ $reason }). Bu makineyi yeniden katın: Agora'nızın çalıştığı makinede "agora hub code" komutunu çalıştırın, sonra burada yeni kodla "agora node enroll" komutunu çalıştırın.
 status-node-link-closed = { $hub } adresine bağlı değil: Agora bağlantıyı kapattı; yerel hizmet yeniden deniyor
 status-node-link-event-refused = { $hub } adresine bağlı değil: Agora'nız bu makineden gelen { $reason } numaralı güncellemeyi saklayamadı, çünkü o numarayla farklı bir güncelleme zaten var. Yerel hizmet yeniden denemeden önce en çok bir saat bekler; ajanları çalışmaya devam eder.
 status-node-link-other = { $hub } adresine bağlı değil: { $reason }

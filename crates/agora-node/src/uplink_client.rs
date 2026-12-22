@@ -1402,18 +1402,38 @@ async fn dial_round<D>(
         let stream = match dial(url).await {
             Ok(stream) => stream,
             Err(e) => {
-                last = Some(e);
+                last = Some(more_telling(last, e));
                 continue;
             }
         };
         // ADR-0086 step 3: a hub behind the epoch this node follows (refused at its Welcome, before anything was resumed) is not the
         // end of this round: the next address may be the hub it follows.
         match talk(url, stream).await {
-            Err(e) if !accepted.load(Ordering::Acquire) && goes_on(&e) => last = Some(e),
+            Err(e) if !accepted.load(Ordering::Acquire) && goes_on(&e) => {
+                last = Some(more_telling(last, e));
+            }
             other => return other,
         }
     }
     Err(last.unwrap_or(LinkError::Closed))
+}
+
+/// t-12911: of two addresses' errors in one round, the one that tells the person more; of two alike, the later. Only what is said:
+/// which address is dialled, and when, does not depend on it.
+fn more_telling(last: Option<LinkError>, e: LinkError) -> LinkError {
+    use crate::link_state::{LinkState, CERTIFICATE, HUB_REFUSED, MACHINE_CERTIFICATE};
+    let telling = |e: &LinkError| match e.link_state() {
+        // A hub behind the one this node follows: it answered, but it is not the hub that counts.
+        _ if goes_on(e) => 1,
+        LinkState::Down { code, .. } if code == CERTIFICATE => 2,
+        // The hub answered and refused this machine.
+        LinkState::Down { code, .. } if code == HUB_REFUSED || code == MACHINE_CERTIFICATE => 3,
+        _ => 0,
+    };
+    match last {
+        Some(last) if telling(&last) > telling(&e) => last,
+        _ => e,
+    }
 }
 
 /// Whether a round goes on to the next address after `e`, met before the hub accepted this node: a hub behind the epoch it follows.
@@ -1503,23 +1523,23 @@ async fn all_on_this_machine(urls: &[String]) -> bool {
 
 /// t-4638: every URL dialled at once ([`dial_hub`] each: TCP, then TLS against the pinned CA and the URL's name); the first to answer
 /// is kept with its index in `urls`, and the others are cancelled (a connection one of them already made is dropped). The error is
-/// the last dial's to fail.
+/// the [`more_telling`] one of the dials.
 async fn dial_first(link: &HubLink, urls: &[String]) -> Result<(usize, Dialled), LinkError> {
     let mut dials = tokio::task::JoinSet::new();
     for (at, url) in urls.iter().enumerate() {
         let (link, url) = (link.clone(), url.clone());
         dials.spawn(async move { (at, dial_hub(&link, &url).await) });
     }
-    let mut last = LinkError::Closed;
+    let mut last = None;
     while let Some(done) = dials.join_next().await {
         match done {
             // Returning drops `dials`: the other dials are cancelled.
             Ok((at, Ok(stream))) => return Ok((at, stream)),
-            Ok((_, Err(e))) => last = e,
-            Err(e) => last = LinkError::Transport(e.to_string()),
+            Ok((_, Err(e))) => last = Some(more_telling(last, e)),
+            Err(e) => last = Some(more_telling(last, LinkError::Transport(e.to_string()))),
         }
     }
-    Err(last)
+    Err(last.unwrap_or(LinkError::Closed))
 }
 
 /// One dial of the hub at `url`: TCP, then TLS against the pinned CA and the name in `url`.
@@ -5270,6 +5290,115 @@ mod tests {
         let (r, dialled, _) = round(1, &[("ws://standby", Err("node.gone"), true)]).await;
         assert!(r.is_err());
         assert!(dialled.is_empty());
+    }
+
+    /// t-12911: one address after the other, the round's error is the most telling one in either order; alike, the later.
+    #[tokio::test]
+    async fn a_round_ends_with_its_most_telling_error_in_either_order() {
+        let closed = || LinkError::Transport("Connection refused (os error 111)".into());
+        let away = || LinkError::Transport("No route to host (os error 113)".into());
+        let untrusted = || LinkError::Transport("invalid peer certificate: UnknownIssuer".into());
+        let machine = || LinkError::Transport("received fatal alert: UnknownCA".into());
+        let old = || LinkError::Refused(ErrorCode::HubSuperseded.as_str().into());
+        type Make<'a> = &'a dyn Fn() -> LinkError;
+        let round = async |errors: [Make; 2]| {
+            let urls = ["0".to_string(), "1".to_string()];
+            let r = dial_round(
+                &urls,
+                false,
+                &AtomicBool::new(false),
+                async |_: &[String]| Err::<(usize, ()), _>(LinkError::Closed),
+                async |url: &str| Err::<(), _>(errors[url.parse::<usize>().unwrap()]()),
+                async |_: &str, ()| Ok(()),
+            )
+            .await;
+            r.unwrap_err().link_state()
+        };
+        let pairs: [(Make, Make); 5] = [
+            (&untrusted, &closed),
+            (&machine, &closed),
+            (&machine, &untrusted),
+            (&old, &closed),
+            (&machine, &old),
+        ];
+        for (more, less) in pairs {
+            let want = more().link_state();
+            assert_eq!(round([more, less]).await, want);
+            assert_eq!(round([less, more]).await, want);
+        }
+        assert_eq!(round([&closed, &away]).await, away().link_state());
+        assert_eq!(round([&away, &closed]).await, closed().link_state());
+    }
+
+    /// t-12911: two addresses, one where the hub refuses this machine's certificate and one where nothing listens: the state says the
+    /// refusal, whichever address is dialled first.
+    #[tokio::test]
+    async fn a_refused_certificate_is_said_and_not_the_closed_address_beside_it() {
+        use crate::hub_notify::tests::{leaf, old_hub, test_ca};
+        let base = std::env::temp_dir().join(format!("agora-link-reason-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for hub_first in [false, true] {
+            let dir = base.join(hub_first.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let (ca, other) = (test_ca("hub"), test_ca("other"));
+            let (cert_pem, key_pem) = leaf(&other, false);
+            let (hub, _task) = old_hub(&ca, None, None);
+            // Held without listening, so nothing else takes the port meanwhile.
+            let held = tokio::net::TcpSocket::new_v4().unwrap();
+            held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+            let closed = format!("wss://localhost:{}", held.local_addr().unwrap().port());
+            let (first, second) = if hub_first {
+                (&hub, &closed)
+            } else {
+                (&closed, &hub)
+            };
+            // After a takeover the kept record's address goes before the link's own.
+            let record = agora_protocol::v1::HubRecord {
+                group_id: "0123456789abcdef0123456789abcdef".into(),
+                epoch: 2,
+                serial: 1,
+                hub_name: "mac".into(),
+                addresses: vec![first.trim_start_matches("wss://").into()],
+                ..Default::default()
+            };
+            agora_platform::write_private_durable(
+                &dir.join(crate::hub_record::FILE),
+                &record.encode_to_vec(),
+            )
+            .unwrap();
+            assert_eq!(
+                crate::hub_record::dial_urls(second, Some(&dir)),
+                [first.clone(), second.clone()]
+            );
+            let link = HubLink {
+                shared: None,
+                mesh_out: None,
+                url: second.clone(),
+                ca_pem: ca.pem.clone(),
+                cert_pem,
+                key_pem,
+                commands: None,
+                grants: None,
+                mesh: None,
+                devices: None,
+                state_dir: Some(dir.clone()),
+                certs: None,
+                spawner: None,
+                holder_confined: None,
+            };
+            let sink = Arc::new(EventSink::open(&dir.join("events"), "n1").unwrap());
+            let e = run_once(&link, &sink, &AtomicBool::new(false))
+                .await
+                .unwrap_err();
+            let crate::link_state::LinkState::Down { code, param } = e.link_state() else {
+                panic!("down expected")
+            };
+            assert_eq!(
+                code, "link.machine_certificate",
+                "hub first {hub_first}: {param}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// ADR-0039 Amendment D: a legacy `BoardJoin` is answered only once the hub acknowledged this run's latest `NodeOnline`, and not

@@ -19,18 +19,22 @@ pub const NOT_PERMITTED: &str = "link.not_permitted";
 pub const REFUSED: &str = "link.refused";
 pub const CERTIFICATE: &str = "link.certificate";
 pub const HUB_REFUSED: &str = "link.hub_refused";
+/// t-12911: the hub answered and refused this machine's own certificate in the TLS handshake ([`CERTIFICATE`] is this machine not
+/// trusting the hub's); the machine has to join again.
+pub const MACHINE_CERTIFICATE: &str = "link.machine_certificate";
 pub const CLOSED: &str = "link.closed";
 /// t-6238: the hub refused one of this node's events (it holds another at that number); the parameter is the number. The node holds
 /// off before sending it again.
 pub const EVENT_REFUSED: &str = "link.event_refused";
 pub const OTHER: &str = "link.other";
 
-const KNOWN: [&str; 8] = [
+const KNOWN: [&str; 9] = [
     UNREACHABLE,
     NOT_PERMITTED,
     REFUSED,
     CERTIFICATE,
     HUB_REFUSED,
+    MACHINE_CERTIFICATE,
     CLOSED,
     EVENT_REFUSED,
     OTHER,
@@ -50,6 +54,14 @@ pub enum LinkState {
 pub fn code_for_transport(text: &str) -> &'static str {
     let t = text.to_lowercase();
     let has = |s: &str| t.contains(s);
+    // An alert is the other side's word, so one about a certificate is about this machine's.
+    if t.split_once("received fatal alert: ")
+        .is_some_and(|(_, a)| {
+            a.contains("certificate") || a.starts_with("unknownca") || a.starts_with("accessdenied")
+        })
+    {
+        return MACHINE_CERTIFICATE;
+    }
     if has("certificate") || has("unknownissuer") || has("invalid peer") || has("badsignature") {
         CERTIFICATE
     } else if has("no route to host")
@@ -212,6 +224,17 @@ mod tests {
             ("Connection refused (os error 111)", REFUSED),
             ("Connection refused (os error 61)", REFUSED),
             ("invalid peer certificate: UnknownIssuer", CERTIFICATE),
+            (
+                "websocket: IO error: received fatal alert: UnknownCA",
+                MACHINE_CERTIFICATE,
+            ),
+            (
+                "received fatal alert: CertificateExpired",
+                MACHINE_CERTIFICATE,
+            ),
+            ("received fatal alert: BadCertificate", MACHINE_CERTIFICATE),
+            ("received fatal alert: AccessDenied", MACHINE_CERTIFICATE),
+            ("received fatal alert: HandshakeFailure", OTHER),
             ("something nobody has seen (os error 999)", OTHER),
             ("a different error (os error 1111)", OTHER),
             ("", OTHER),
@@ -230,6 +253,7 @@ mod tests {
             LinkState::Up,
             LinkState::down_transport("No route to host (os error 65)"),
             LinkState::down_hub_refused("protocol.producer_mismatch"),
+            LinkState::down_transport("received fatal alert: UnknownCA"),
         ] {
             s.write(&d);
             assert_eq!(LinkState::read(&d), Some(s));

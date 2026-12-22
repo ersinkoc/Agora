@@ -1190,6 +1190,7 @@ status-node-link-not-permitted-macos = not connected to { $hub }: macOS did not 
 status-node-link-refused = not connected to { $hub }: nothing is listening at that address ({ $reason })
 status-node-link-certificate = not connected to { $hub }: the certificate for your Agora is not trusted by this machine ({ $reason })
 status-node-link-hub-refused = not connected to { $hub }: your Agora refused this machine (code { $reason })
+status-node-link-machine-certificate = not connected to { $hub }: your Agora answered but does not accept this machine's certificate ({ $reason }). Join this machine again: on the machine running your Agora, run "agora hub code", then here run "agora node enroll" with the new code.
 status-node-link-closed = not connected to { $hub }: your Agora ended the connection; the local service is trying again
 status-node-link-event-refused = not connected to { $hub }: your Agora could not keep update { $reason } from this machine, because it already holds a different one with that number. The local service waits up to an hour before it tries again; its agents keep running.
 status-node-link-other = not connected to { $hub }: { $reason }
