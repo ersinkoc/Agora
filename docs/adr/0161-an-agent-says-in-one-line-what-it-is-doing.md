@@ -154,3 +154,54 @@ to decide anything (no approval, detection, routing or ordering). A viewer's win
 - The follow-ups row leaves in the window step's commit, with a vitest, an e2e on the fake agent's plan, both themes, Classic and high
   contrast, the Docker visual, a `scripts/reachable.json` row and agent-272's design read. agent-249 reviews the schema, node and hub
   steps.
+
+## Amendment B: a terminal agent says which tool runs
+
+Status: Proposed (2026-12-22, agent-36, asked for by agent-305; the maintainer decides)
+Task: t-13513
+
+### Context
+
+The ring round an agent's logo turns while it works and gives signs of it, and stands still after two minutes without one (t-13513). An
+agent whose tool only waits (a mesh `inbox_wait` of up to 30 minutes, a remote job) gives none. For a chat agent the window can say
+"Waiting for inbox_wait, 6 min", because this ADR's line lasts as long as its call. For a terminal agent it can only say "Quiet 6 min",
+and most agents are terminal ones. The node hears of every tool call there already: Claude Code and Codex run a hook before and after it
+(`PreToolUse`, `PostToolUse`, ADR-0118), and the report is read for its state only.
+
+### Options
+
+- **(a) The hook's report also names the tool, and the node sends the line it already has a message for.** `AgentActivity.tool` with
+  `since_ms`. No schema change.
+- **(b) Read the tool from the screen.** Turned down by this ADR: never from a screen.
+- **(c) Leave it:** "Quiet N min" for every waiting terminal agent.
+
+### Decisions, if (a) is accepted
+
+1. **The name only.** Two manifest keys under `[hooks]` say where the event's input holds the tool's name and the call's id
+   (`tool = "tool_name"`, `call = "tool_use_id"`), so a new kind needs no code. `agora agent report` sends these two words and nothing else
+   of the input: never the arguments, the output or a path. The node keeps a name of at most 64 bytes on one line, hidden characters
+   escaped; anything else is no tool. The hook's command line stays as it is, because Codex asks the person to trust a changed one again:
+   the two keys reach the command through the run's environment.
+2. **When it starts and ends.** The event before a call adds it, the event after it removes it by its id (calls run side by side; the line
+   is the newest that still runs). All are dropped at the turn's end, at a new prompt, when the agent asks for permission, when its state
+   stops being working for any other reason (its screen corrects a lost hook, ADR-0118 decision 4) and at its exit or restart.
+3. **A lost "after".** The next call's start drops a call without an id. One with an id stays until one of the ends above, so a lost event
+   can name a finished tool until the turn ends. The words are shown only beside an agent that has given no sign for two minutes, and an
+   agent that goes on gives signs, so a stale name is seen only where nothing newer is known. At most 16 calls are kept per agent.
+4. **No traffic per call.** The existing pacing holds: at most one frame per agent every 2 s, the newest line, none for an equal one.
+   Besides, a terminal agent's call is sent only once it has run for 10 s, so short calls send nothing. (One agent here made 2,424 calls,
+   at most 23 in a minute; half of its tool waits ended within a second and nine of ten within 18 s.) It stays memory only, behind `agent.activity.v1`.
+5. **Where it shows.** Where a chat agent's line shows today, and in the ring's words. An older node sends none: "Quiet N min" stays.
+
+### Security
+
+The name is the agent's own word: untrusted, shown as text, never used to decide anything (no approval, state, routing or wake). It can
+tell a viewer which tool or MCP server an agent uses, as a chat agent's line does today; it goes only to windows that get that line, so a viewer
+also reads the private name a person gave an MCP server. No setting hides activity lines today; one that comes later hides these too. The
+report keeps its token and session check (ADR-0118), so another program cannot name a tool for the agent.
+
+### Consequences
+
+Node: the report's two words, the open calls per agent, one more source for `Activity::lines`. CLI: `agora agent report`. Manifests:
+Claude Code and Codex, each checked against a captured hook input. No hub, schema or window change. The report path is a hook on every
+call, so its cost is measured before and after (ADR-0022). Not measured: how often either program loses an "after" event.
