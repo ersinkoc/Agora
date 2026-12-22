@@ -52,7 +52,7 @@ mod winkeep;
 mod winmenu;
 #[cfg(windows)]
 mod winproc;
-pub use listeners::{Listener, ListenerScan};
+pub use listeners::{Listener, ListenerScan, Reach};
 pub use quiet_pipe::{PipeEnd, PipeWatch, QuietPipe, Taken};
 #[cfg(windows)]
 mod winservice;

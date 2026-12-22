@@ -112,7 +112,7 @@ impl PortPolicy {
     }
 }
 /// How long the open waits for the port to answer on each loopback address.
-const PROBE: Duration = Duration::from_millis(500);
+pub(crate) const PROBE: Duration = Duration::from_millis(500);
 /// How many ended forwards are remembered, so a late connect hears `preview.expired` rather than `preview.unknown`.
 const REMEMBERED: usize = 32;
 

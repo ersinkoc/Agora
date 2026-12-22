@@ -79,10 +79,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A window opened after a browser started learns of it only on the node's next renewal** (ADR-0196 D2, t-11594). The hub keeps no
   view of browsers, so the node says each running browser again every 5 minutes, a stored event each time. A field on the agent's
   snapshot (hub view) would show it at once and drop the renewals; it is a schema change and needs the maintainer's OK.
-- **A browser's explicit DevTools port is said without a check that it listens there** (ADR-0196 D2, t-12128 review, 2026-12-21).
-  `--remote-debugging-port=<N>` with N a port is reported as given; only `=0` is checked against the browser's own listener. That is
-  the decision for now, since the port is a hint and View reads `/json/version` and shows nothing on any other answer. A listener check
-  for explicit ports too would keep a wrong port (or a forged flag in a joined command line) out of the window altogether.
 - **WrongStack's desktop session hosts outlive their agents** (t-11462's second finding, agent-62 from blackview's lines, 2026-12-19).
   On blackview six `wrongstack-desktop-native --session-host` processes ran, one per past session, after their agents were stopped or
   forgotten. agent-289 (WrongStack) left the mesh on `agora agent stop` at 13:41 and joined again 21 s later with no Agora wake or

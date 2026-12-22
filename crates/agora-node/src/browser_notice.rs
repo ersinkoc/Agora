@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use agora_core::AgentId;
 use agora_platform::browsers::{classify, kind_of_name, BrowserRoot};
-use agora_platform::ProcessInfo;
+use agora_platform::{Listener, ProcessInfo, Reach};
 
 /// How often a round runs while agents run.
 pub const EVERY: Duration = crate::preview_notice::EVERY;
@@ -33,44 +33,143 @@ pub struct Found {
     pub root: BrowserRoot,
 }
 
-/// ADR-0196 D3: gives a browser that chose its own DevTools port (`--remote-debugging-port=0`) the one port its own process listens on,
-/// from `listening`; a process that listens on none or on several gets none (never a guess).
-pub fn fill_chosen_ports(found: &mut [Found], listening: &[agora_platform::Listener]) {
-    for f in found
-        .iter_mut()
-        .filter(|f| f.root.auto_port && f.root.devtools_port == 0)
-    {
-        let mut mine = listening.iter().filter(|l| l.pid == f.pid).map(|l| l.port);
-        if let (Some(port), None) = (mine.next(), mine.next()) {
-            f.root.devtools_port = port;
-        }
-    }
-}
-
-/// Rounds the node asks for one browser's chosen port before it stops: a process that listens on several ports, or none, never
-/// resolves, and the scan reads its descriptors each time (about a minute at [`EVERY`]).
+/// Rounds the node looks for one browser's DevTools port before it stops: one that never listens where its arguments say, or a process
+/// that listens on several ports or none, never resolves, and each look costs a read of listeners (about a minute at [`EVERY`]).
 pub const PORT_ASKS: u32 = 12;
 
-/// How many rounds each browser process has been asked about for its chosen port.
+/// ADR-0196 D3: the DevTools port of each browser, said only while it is seen to listen there (t-12639). A port the browser chose
+/// (`--remote-debugging-port=0`) is the one port its own process listens on; a port its arguments name (`=<N>`) is taken when the
+/// browser, or a process it started (a `google-chrome` script starts the program), listens on it. Either way a preview must reach that
+/// listener and not another program on the same port ([`reached`]). What is known belongs to one process (its pid and start time), and
+/// goes as soon as that listener does.
 #[derive(Debug, Default)]
-pub struct PortAsks {
-    tries: HashMap<u32, u32>,
+pub struct Ports {
+    known: HashMap<(u32, u64), Port>,
+    listeners: agora_platform::ListenerScan,
+    /// The processes the last look asked about.
+    asked: Vec<u32>,
 }
 
-impl PortAsks {
-    /// The processes of `wanted` still worth asking about this round (each [`PORT_ASKS`] times at most), counting the ask; a process no
-    /// longer wanted (it has its port, or ended) is forgotten, so a pid the system reuses starts again.
-    pub fn pids(&mut self, wanted: &[u32]) -> Vec<u32> {
-        self.tries.retain(|pid, _| wanted.contains(pid));
-        wanted
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Port {
+    /// Not seen, after this many looks.
+    Asked(u32),
+    /// Process `by`, the browser's or one it started, listens on `port`.
+    Seen { port: u16, by: u32 },
+}
+
+/// Whether a preview of `port` reaches the listener on `mine`: it takes the first loopback address that answers
+/// ([`crate::preview::loopback_order`]). Chrome goes to `::1` when another program holds the port on `127.0.0.1`, so an address before
+/// the browser's own is tried here, and one that answers is another program's.
+fn reached(port: u16, mine: Reach) -> bool {
+    for addr in crate::preview::loopback_order(port) {
+        if (addr.is_ipv4() && mine.v4) || (addr.is_ipv6() && mine.v6) {
+            return true;
+        }
+        if std::net::TcpStream::connect_timeout(&addr, crate::preview::PROBE).is_ok() {
+            return false;
+        }
+    }
+    false
+}
+
+impl Ports {
+    /// One round: sets the port of every browser in `found`, asking the system what listens only when there is a browser with a port to
+    /// find or to check again. `below(pid)` is a browser's process and every one under it.
+    pub fn look(&mut self, found: &mut [Found], below: impl Fn(u32) -> Vec<u32>) {
+        let mut pids = self.wanted(found, &below);
+        pids.sort_unstable();
+        pids.dedup();
+        if pids != self.asked {
+            // A process that started after its socket was first seen would otherwise stay without it.
+            self.listeners.forget_unowned();
+            self.asked.clone_from(&pids);
+        }
+        let listening = if pids.is_empty() {
+            Ok(Vec::new())
+        } else {
+            self.listeners.round(|| pids)
+        };
+        self.settle(found, listening.ok().as_deref(), below, reached);
+    }
+
+    /// The processes whose listeners this round needs: for a browser whose port is not known, itself and all it started, [`PORT_ASKS`]
+    /// times at most (this counts the look); for one that is, the process that listens. What is known of a browser no longer found is
+    /// forgotten.
+    fn wanted(&mut self, found: &[Found], below: impl Fn(u32) -> Vec<u32>) -> Vec<u32> {
+        let now: HashSet<(u32, u64)> = found.iter().map(|f| (f.pid, f.started)).collect();
+        self.known.retain(|k, _| now.contains(k));
+        let mut pids = Vec::new();
+        for f in found
             .iter()
-            .copied()
-            .filter(|pid| {
-                let n = self.tries.entry(*pid).or_default();
-                *n += 1;
-                *n <= PORT_ASKS
-            })
-            .collect()
+            .filter(|f| f.root.auto_port || f.root.devtools_port != 0)
+        {
+            match self
+                .known
+                .entry((f.pid, f.started))
+                .or_insert(Port::Asked(0))
+            {
+                Port::Asked(n) if *n < PORT_ASKS => {
+                    *n += 1;
+                    pids.push(f.pid);
+                    pids.extend(below(f.pid));
+                }
+                Port::Asked(_) => {}
+                Port::Seen { by, .. } => pids.push(*by),
+            }
+        }
+        pids
+    }
+
+    /// Sets every browser's port to the one seen, or none, with what the asked processes listen on now (`None` when the system did not
+    /// say: what is known stays). `reached` as [`reached`].
+    fn settle(
+        &mut self,
+        found: &mut [Found],
+        listening: Option<&[Listener]>,
+        below: impl Fn(u32) -> Vec<u32>,
+        reached: impl Fn(u16, Reach) -> bool,
+    ) {
+        for f in found {
+            let said = std::mem::take(&mut f.root.devtools_port);
+            let Some(state) = self.known.get_mut(&(f.pid, f.started)) else {
+                continue;
+            };
+            if let Some(listening) = listening {
+                match *state {
+                    // Closed, or the process is no longer one of the browser's: looked for anew from the next round.
+                    Port::Seen { port, by } => {
+                        let still = listening.iter().any(|l| l.pid == by && l.port == port)
+                            && (by == f.pid || below(f.pid).contains(&by));
+                        if !still {
+                            *state = Port::Asked(0);
+                        }
+                    }
+                    Port::Asked(_) if listening.is_empty() => {}
+                    Port::Asked(_) => {
+                        let mine = if f.root.auto_port {
+                            // Several ports: which one is not said, so none (never a guess).
+                            let mut own = listening.iter().filter(|l| l.pid == f.pid);
+                            own.next().filter(|_| own.next().is_none())
+                        } else {
+                            let own = below(f.pid);
+                            listening.iter().find(|l| {
+                                l.port == said && (l.pid == f.pid || own.contains(&l.pid))
+                            })
+                        };
+                        if let Some(l) = mine.filter(|l| reached(l.port, l.reach)) {
+                            *state = Port::Seen {
+                                port: l.port,
+                                by: l.pid,
+                            };
+                        }
+                    }
+                }
+            }
+            if let Port::Seen { port, .. } = *state {
+                f.root.devtools_port = port;
+            }
+        }
     }
 }
 
@@ -330,53 +429,214 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_browser_that_never_resolves_is_asked_a_bounded_number_of_times() {
-        let mut asks = PortAsks::default();
-        for _ in 0..PORT_ASKS {
-            assert_eq!(asks.pids(&[10, 11]), [10, 11]);
+    fn on(pid: u32, port: u16) -> Listener {
+        Listener {
+            pid,
+            port,
+            socket: 0,
+            reach: Reach {
+                v4: true,
+                v6: false,
+            },
         }
-        assert_eq!(asks.pids(&[10, 11]), [] as [u32; 0], "stopped asking");
-        // One that resolved (no longer wanted) is forgotten, so a reused pid is asked again; another is not cut short.
-        assert_eq!(asks.pids(&[]), [] as [u32; 0]);
-        assert_eq!(asks.pids(&[11, 12]), [11, 12]);
+    }
+
+    /// Browser `pid` that chose its port (`said` 0) or was told `said`.
+    fn asked(pid: u32, said: u16) -> Found {
+        let mut f = found(1, pid, 1);
+        f.root = root(said);
+        f.root.auto_port = said == 0;
+        f
+    }
+
+    /// One round as [`Ports::look`] runs it, with `listening` as what the system says: the ports said, and the processes asked about.
+    fn look(
+        ports: &mut Ports,
+        browsers: &[Found],
+        listening: &[Listener],
+        below: impl Fn(u32) -> Vec<u32>,
+    ) -> (Vec<u16>, Vec<u32>) {
+        let mut found = browsers.to_vec();
+        let mut want = ports.wanted(&found, &below);
+        want.dedup();
+        let of: Vec<Listener> = listening
+            .iter()
+            .filter(|l| want.contains(&l.pid))
+            .copied()
+            .collect();
+        ports.settle(&mut found, Some(&of), below, |_, _| true);
+        (found.iter().map(|f| f.root.devtools_port).collect(), want)
+    }
+
+    fn alone(pid: u32) -> Vec<u32> {
+        vec![pid]
     }
 
     #[test]
     fn a_chosen_port_is_the_one_port_the_browser_listens_on() {
-        use agora_platform::Listener;
-        let chosen = |pid| {
-            let mut f = found(1, pid, 1);
-            f.root.auto_port = true;
-            f
-        };
-        let mut all = vec![chosen(10), chosen(11), chosen(12), found(1, 13, 1)];
-        let listening = [
-            Listener {
-                pid: 10,
-                port: 41000,
-                socket: 0,
-            },
-            Listener {
-                pid: 11,
-                port: 41001,
-                socket: 0,
-            },
-            Listener {
-                pid: 11,
-                port: 41002,
-                socket: 0,
-            },
-            Listener {
-                pid: 13,
-                port: 41003,
-                socket: 0,
-            },
+        let all = [asked(10, 0), asked(11, 0), asked(12, 0), found(1, 13, 1)];
+        let listening = [on(10, 41000), on(11, 41001), on(11, 41002), on(13, 41003)];
+        let (said, want) = look(&mut Ports::default(), &all, &listening, alone);
+        // 10: its one port; 11: two ports, none; 12: none; 13 has no DevTools flag and is never looked for.
+        assert_eq!(said, [41000, 0, 0, 0]);
+        assert_eq!(want, [10, 11, 12]);
+    }
+
+    #[test]
+    fn a_named_port_is_said_only_when_the_browser_or_what_it_started_listens_there() {
+        let all = [
+            asked(10, 9222),
+            asked(11, 9223),
+            asked(12, 9224),
+            asked(14, 9225),
         ];
-        fill_chosen_ports(&mut all, &listening);
-        let ports: Vec<u16> = all.iter().map(|f| f.root.devtools_port).collect();
-        // 10: its one port; 11: two ports, none; 12: none; 13: asked no port (it did not choose one).
-        assert_eq!(ports, [41000, 0, 0, 0]);
+        // 10 listens where it says; 11 on another port; 12's port is another program's (99); 14 is a script whose program (15) listens.
+        let listening = [on(10, 9222), on(11, 9333), on(99, 9224), on(15, 9225)];
+        let below = |p| if p == 14 { vec![14, 15] } else { vec![p] };
+        let (said, _) = look(&mut Ports::default(), &all, &listening, below);
+        assert_eq!(said, [9222, 0, 0, 9225]);
+    }
+
+    #[test]
+    fn a_named_port_that_listens_later_is_said_then_under_the_same_browser() {
+        let (mut ports, mut b) = (Ports::default(), Browsers::default());
+        let mut said = Vec::new();
+        for i in 0..4 {
+            let listening = if i < 2 { vec![] } else { vec![on(10, 9222)] };
+            let (port, _) = look(&mut ports, &[asked(10, 9222)], &listening, alone);
+            for s in b.round(vec![asked(10, port[0])], t0() + EVERY * i).seen {
+                said.push((i, s.browser_id, s.root.devtools_port));
+            }
+        }
+        // `asked(10, 0)` reads as a browser that chose its port, which changes nothing of what is said here.
+        assert_eq!(said, [(0, "b-1".to_string(), 0), (2, "b-1".into(), 9222)]);
+    }
+
+    /// Red before t-12639: a chosen port was said, then dropped once the rounds to look for it were used up (about a minute).
+    #[test]
+    fn a_port_is_kept_while_its_browser_listens_there() {
+        for said in [0, 9222] {
+            let mut ports = Ports::default();
+            for i in 0..PORT_ASKS * 2 {
+                let got = look(&mut ports, &[asked(10, said)], &[on(10, 9222)], alone);
+                assert_eq!(got, (vec![9222], vec![10]), "round {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_port_is_dropped_when_its_listener_closes_or_is_another_processs() {
+        for said in [0, 9222] {
+            let mut ports = Ports::default();
+            let b = [asked(10, said)];
+            assert_eq!(look(&mut ports, &b, &[on(10, 9222)], alone).0, [9222]);
+            // The browser closed it, and another program has the port now.
+            assert_eq!(look(&mut ports, &b, &[on(99, 9222)], alone).0, [0]);
+            assert_eq!(look(&mut ports, &b, &[on(99, 9222)], alone).0, [0]);
+            // Its own again: found again.
+            assert_eq!(look(&mut ports, &b, &[on(10, 9222)], alone).0, [9222]);
+            // The same pid, another process (another start time): nothing is carried over.
+            let mut later = asked(10, said);
+            later.started = 7;
+            assert_eq!(look(&mut ports, &[later], &[], alone).0, [0]);
+        }
+        // The program a script started listened, ended, and its pid is a program elsewhere now.
+        let mut ports = Ports::default();
+        let b = [asked(14, 9225)];
+        let on15 = [on(15, 9225)];
+        assert_eq!(look(&mut ports, &b, &on15, |_| vec![14, 15]).0, [9225]);
+        assert_eq!(look(&mut ports, &b, &on15, |_| vec![14]).0, [0]);
+    }
+
+    #[test]
+    fn a_round_the_system_did_not_answer_changes_nothing_known() {
+        let mut ports = Ports::default();
+        let b = [asked(10, 9222)];
+        assert_eq!(look(&mut ports, &b, &[on(10, 9222)], alone).0, [9222]);
+        let mut found = b.to_vec();
+        ports.settle(&mut found, None, alone, |_, _| true);
+        assert_eq!(found[0].root.devtools_port, 9222);
+    }
+
+    #[test]
+    fn a_browser_that_never_resolves_is_looked_for_a_bounded_number_of_times() {
+        let mut ports = Ports::default();
+        let both = [asked(10, 9222), asked(11, 0)];
+        for _ in 0..PORT_ASKS {
+            assert_eq!(
+                look(&mut ports, &both, &[], alone),
+                (vec![0, 0], vec![10, 11])
+            );
+        }
+        assert_eq!(look(&mut ports, &both, &[], alone), (vec![0, 0], vec![]));
+        // The pid given to a later browser is another browser: it is looked for, and has its own answer.
+        let mut later = asked(10, 9222);
+        later.started = 7;
+        let got = look(&mut ports, &[later], &[on(10, 9222)], alone);
+        assert_eq!(got, (vec![9222], vec![10]));
+    }
+
+    /// Through the system's own lookup, on every system: this process listens, as a browser would.
+    #[test]
+    fn a_named_port_is_checked_with_what_the_system_says_listens() {
+        let me = std::process::id();
+        let mut ports = Ports::default();
+        let mut round = |all: &[Found]| {
+            let mut found = all.to_vec();
+            ports.look(&mut found, alone);
+            found
+                .iter()
+                .map(|f| f.root.devtools_port)
+                .collect::<Vec<_>>()
+        };
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        // This process has it, and another one that names the same port does not.
+        assert_eq!(round(&[asked(me, port), asked(1, port)]), [port, 0]);
+        assert_eq!(round(&[asked(me, port), asked(1, port)]), [port, 0]);
+        // Closed: gone within a moment (another test of this process may be given the port in between).
+        drop(held);
+        let gone = (0..40).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            round(&[asked(me, port)]) == [0]
+        });
+        assert!(gone, "{port} is still said");
+    }
+
+    /// Two programs on one port, each on its own loopback address, as two Chromes told the same port are: a preview reaches one of them.
+    #[test]
+    fn a_port_shared_with_another_program_is_said_only_for_the_one_a_preview_reaches() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let Ok(_l6) = std::net::TcpListener::bind(("::1", port)) else {
+            eprintln!("no IPv6 loopback here, or {port} is taken on it");
+            return;
+        };
+        let v6_first = crate::preview::loopback_order(port)[0].is_ipv6();
+        let on_v4 = Reach {
+            v4: true,
+            v6: false,
+        };
+        let on_v6 = Reach {
+            v4: false,
+            v6: true,
+        };
+        assert_eq!(reached(port, on_v4), !v6_first);
+        assert_eq!(reached(port, on_v6), v6_first);
+        // Alone on the port, its address does not matter.
+        drop(l);
+        // Not at once: a child that another test of this process starts right then holds the closed socket too, until its exec (seen on
+        // Linux: the `sleep`s of the two Close tests, for a fraction of a millisecond).
+        let at = Instant::now();
+        let alone = (0..100).any(|_| {
+            let alone = reached(port, on_v6);
+            if !alone {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            alone
+        });
+        eprintln!("{port} was free on 127.0.0.1 after {:?}", at.elapsed());
+        assert!(alone, "{port} still answers on 127.0.0.1");
     }
 
     fn found(agent: u32, pid: u32, started: u64) -> Found {

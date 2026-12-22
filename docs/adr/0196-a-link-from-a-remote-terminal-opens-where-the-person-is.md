@@ -416,12 +416,20 @@ From the D2 node step (t-11594, the window's pane is the next step):
 - **Close** ends the browser's own process first (a browser then closes its helpers), then the helpers still running, each only when its
   start time is the one read before. On macOS a live headless Chrome and its helpers ended this way, and the agent's shell stayed.
   A browser that is not the one named, or is no longer in the agent's tree, is `browser.gone`.
-- **`devtools_port`** is the port of `--remote-debugging-port=<N>` when N is a port. Puppeteer's default `=0` asks the system to
-  choose: the node then takes the one port the browser's own process listens on (a process that listens on none or on several gets
-  0, never a guess, and is asked about for 12 rounds only). Measured on macOS (Chrome 159 listens on exactly its DevTools port) and
-  on Linux (t-12128, below); Windows is not, and a single other listener would be taken for it, so the port is a hint: View connects to it, reads
-  `/json/version`, and shows nothing on any other answer. A browser whose port shows later is sent again with the
-  same `browser_id`.
+- **`devtools_port`** is said only while the browser is seen to listen there (t-12639). For `--remote-debugging-port=<N>` it is N when the
+  browser's own process, or one it started (a `google-chrome` script starts the program), listens on N, so a wrong port, a flag forged
+  in a joined command line or a port another process holds is not said. Puppeteer's default `=0` asks the system to choose: the node
+  then takes the one port the browser's own process listens on (a process that listens on none or on several gets 0, never a guess).
+  - A preview must reach that listener: Chrome told a port that another program holds on `127.0.0.1` listens on `::1` instead (seen on
+    macOS, Chrome 159), so two agents' browsers can share 9222, and only the one a preview's own address order reaches is said. The other
+    address is tried only until the port is said, with one loopback connection a look, so a shadowed browser costs the program on that
+    address at most 12.
+  - The port belongs to the process and its start time. It is checked every round (macOS, Chrome with 240 open files, release
+    build: 8 µs at the median, 11 µs at p99) and dropped when that listener closes; a browser is
+    looked for in 12 rounds only (about a minute), and anew after its port was dropped.
+  - Measured on macOS (Chrome 159 listens on exactly its DevTools port) and on Linux (t-12128, below); Windows is not. With `=0` a
+    single other listener would be taken for it, and a port can change hands between two rounds, so it stays a hint: View connects to
+    it, reads `/json/version`, and shows nothing on any other answer. A browser whose port changes is sent again with the same `browser_id`.
 - **`allow_origins`** (D3) is the value of `--remote-allow-origins=<list>` as given, from the arguments only; the last flag wins; 1 to
   256 visible ASCII characters, else empty (never cut). A window offers View only when the list holds `*`, comparing whole
   comma-separated tokens: the `Origin` a forward carries is the preview's, not the window's, so an exact origin waits until it is measured. `*` lets any web page the person visits drive that browser's DevTools port: a window may offer View

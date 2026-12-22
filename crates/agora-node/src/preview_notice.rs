@@ -187,6 +187,7 @@ mod tests {
             pid,
             port,
             socket: 1,
+            reach: Default::default(),
         }
     }
 
@@ -408,6 +409,7 @@ mod tests {
             pid: 11,
             port: 3000,
             socket,
+            reach: Default::default(),
         };
         assert_eq!(n.round(roots(), ok(vec![at(7)]), trees).unwrap(), []);
         // A test's short-lived servers on one fixed port: a new socket at every round, never handed out.

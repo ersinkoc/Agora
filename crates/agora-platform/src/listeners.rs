@@ -35,6 +35,41 @@ pub struct Listener {
     /// Which sockets hold the port (see the module's notes): a server that closes the port and opens it again gets another number,
     /// one that keeps listening keeps it. 0 when the system did not say.
     pub socket: u64,
+    /// Which loopback addresses the port is held on.
+    pub reach: Reach,
+}
+
+/// Which loopback addresses a listening socket answers on (t-12639): a connection to `localhost` tries both, and two programs can hold
+/// one port, each on its own address.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Reach {
+    /// `127.0.0.1` (or every IPv4 address).
+    pub v4: bool,
+    /// `::1` (or every IPv6 address).
+    pub v6: bool,
+}
+
+impl Reach {
+    /// Of a socket on `ip`, one of the addresses this module keeps. `::` is taken for both: whether it leaves IPv4 out is not read.
+    fn of(ip: std::net::IpAddr) -> Self {
+        match ip {
+            std::net::IpAddr::V4(_) => Self {
+                v4: true,
+                v6: false,
+            },
+            std::net::IpAddr::V6(v6) => Self {
+                v4: v6.is_unspecified() || v6.to_ipv4_mapped().is_some(),
+                v6: v6.to_ipv4_mapped().is_none(),
+            },
+        }
+    }
+
+    fn and(self, other: Self) -> Self {
+        Self {
+            v4: self.v4 || other.v4,
+            v6: self.v6 || other.v6,
+        }
+    }
 }
 
 /// One number for the sockets that hold one (pid, port): the socket's own when there is one, else a mix of them all in order, so a
@@ -53,18 +88,21 @@ fn sockets_id(mut ids: Vec<u64>) -> u64 {
     }
 }
 
-/// The listeners of (pid, port, socket) rows: one per (pid, port), sorted, with [`sockets_id`] of its sockets.
-fn by_port(rows: impl IntoIterator<Item = (u32, u16, u64)>) -> Vec<Listener> {
-    let mut by: std::collections::BTreeMap<(u32, u16), Vec<u64>> =
+/// The listeners of (pid, port, socket, reach) rows: one per (pid, port), sorted, with [`sockets_id`] of its sockets.
+fn by_port(rows: impl IntoIterator<Item = (u32, u16, u64, Reach)>) -> Vec<Listener> {
+    let mut by: std::collections::BTreeMap<(u32, u16), (Vec<u64>, Reach)> =
         std::collections::BTreeMap::new();
-    for (pid, port, socket) in rows {
-        by.entry((pid, port)).or_default().push(socket);
+    for (pid, port, socket, reach) in rows {
+        let e = by.entry((pid, port)).or_default();
+        e.0.push(socket);
+        e.1 = e.1.and(reach);
     }
     by.into_iter()
-        .map(|((pid, port), sockets)| Listener {
+        .map(|((pid, port), (sockets, reach))| Listener {
             pid,
             port,
             socket: sockets_id(sockets),
+            reach,
         })
         .collect()
 }
@@ -120,7 +158,7 @@ impl ListenerScan {
                 crate::macos::listening(&pids())
                     .into_iter()
                     .filter(|(_, addr, _)| reachable_ip(addr.ip()))
-                    .map(|(pid, addr, so)| (pid, addr.port(), so)),
+                    .map(|(pid, addr, so)| (pid, addr.port(), so, Reach::of(addr.ip()))),
             ))
         }
         #[cfg(windows)]
@@ -135,7 +173,7 @@ impl ListenerScan {
                 // A pair's latest socket (an IPv4 and an IPv6 one): its owner started before every one of them.
                 let latest = made.entry(key).or_insert(0);
                 *latest = (*latest).max(at);
-                table.push((key, addr.port()));
+                table.push((key, addr.port(), Reach::of(addr.ip())));
             }
             let socket_of = |key: u64| made.get(&key).copied().unwrap_or(0);
             Ok(self.settle(table, socket_of, pids, |pids, new| {
@@ -161,18 +199,23 @@ impl ListenerScan {
         }
     }
 
-    /// One round over a socket table (`(inode, port)` of every reachable listening socket): what is no longer listening is
+    /// One round over a socket table (`(inode, port, reach)` of every reachable listening socket): what is no longer listening is
     /// forgotten; what is new is given an owner by `owners(pids, new inodes)`; the answer is every known socket with an owner, with
     /// `socket_of(inode)` as its socket.
     #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))] // macOS walks every round
     fn settle(
         &mut self,
-        table: Vec<(u64, u16)>,
+        table: Vec<(u64, u16, Reach)>,
         socket_of: impl Fn(u64) -> u64,
         pids: impl FnOnce() -> Vec<u32>,
         owners: impl FnOnce(&[u32], &[u64]) -> HashMap<u64, u32>,
     ) -> Vec<Listener> {
-        let now: HashMap<u64, u16> = table.into_iter().collect();
+        let mut now: HashMap<u64, (u16, Reach)> = HashMap::with_capacity(table.len());
+        for (inode, port, reach) in table {
+            // Windows: one key for a pair's IPv4 and IPv6 sockets.
+            let e = now.entry(inode).or_insert((port, reach));
+            e.1 = e.1.and(reach);
+        }
         self.known.retain(|inode, _| now.contains_key(inode));
         let new: Vec<u64> = now
             .keys()
@@ -184,14 +227,12 @@ impl ListenerScan {
             let found = owners(&pids(), &new);
             for inode in new {
                 self.known
-                    .insert(inode, (now[&inode], found.get(&inode).copied()));
+                    .insert(inode, (now[&inode].0, found.get(&inode).copied()));
             }
         }
-        by_port(
-            self.known
-                .iter()
-                .filter_map(|(inode, (port, pid))| pid.map(|pid| (pid, *port, socket_of(*inode)))),
-        )
+        by_port(self.known.iter().filter_map(|(inode, (port, pid))| {
+            pid.map(|pid| (pid, *port, socket_of(*inode), now[inode].1))
+        }))
     }
 }
 
@@ -211,7 +252,7 @@ fn born_before(started: Option<u64>, made: u64) -> bool {
 
 /// Every reachable listening socket as `/proc/net/tcp{,6}` lists it (the fallback when the socket diagnostics cannot be asked).
 #[cfg(target_os = "linux")]
-fn proc_listening() -> io::Result<Vec<(u64, u16)>> {
+fn proc_listening() -> io::Result<Vec<(u64, u16, Reach)>> {
     let mut table = Vec::new();
     for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
         match std::fs::read_to_string(file) {
@@ -229,6 +270,9 @@ fn proc_listening() -> io::Result<Vec<(u64, u16)>> {
 #[cfg(target_os = "linux")]
 mod diag {
     use std::io;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use super::{reachable_ip, Reach};
 
     const NETLINK_SOCK_DIAG: libc::c_int = 4;
     const SOCK_DIAG_BY_FAMILY: u16 = 20;
@@ -281,8 +325,8 @@ mod diag {
         }
     }
 
-    /// `(inode, port)` of every TCP socket listening on a reachable address, IPv4 and IPv6.
-    pub(super) fn listening() -> io::Result<Vec<(u64, u16)>> {
+    /// `(inode, port, reach)` of every TCP socket listening on a reachable address, IPv4 and IPv6.
+    pub(super) fn listening() -> io::Result<Vec<(u64, u16, Reach)>> {
         // SAFETY: plain socket creation; the descriptor is checked and owned by `Socket`.
         let fd = unsafe {
             libc::socket(
@@ -303,7 +347,12 @@ mod diag {
         Ok(out)
     }
 
-    fn dump(sock: &Socket, family: u8, seq: u32, out: &mut Vec<(u64, u16)>) -> io::Result<()> {
+    fn dump(
+        sock: &Socket,
+        family: u8,
+        seq: u32,
+        out: &mut Vec<(u64, u16, Reach)>,
+    ) -> io::Result<()> {
         let len = std::mem::size_of::<Request>();
         let req = Request {
             header: libc::nlmsghdr {
@@ -361,7 +410,7 @@ mod diag {
     }
 
     /// Reads the messages of one `recv`; true once the dump is done.
-    fn parse(mut bytes: &[u8], seq: u32, out: &mut Vec<(u64, u16)>) -> io::Result<bool> {
+    fn parse(mut bytes: &[u8], seq: u32, out: &mut Vec<(u64, u16, Reach)>) -> io::Result<bool> {
         let head = std::mem::size_of::<libc::nlmsghdr>();
         while bytes.len() >= head {
             // SAFETY: at least a header's bytes are there; read unaligned.
@@ -396,25 +445,23 @@ mod diag {
         Ok(false)
     }
 
-    /// A listening socket's `(inode, port)` when its address is one a forward reaches.
-    fn entry(m: &Message) -> Option<(u64, u16)> {
+    /// A listening socket's `(inode, port, reach)` when its address is one a forward reaches.
+    fn entry(m: &Message) -> Option<(u64, u16, Reach)> {
         let port = u16::from_be_bytes(m.id.sport);
-        let reachable = match i32::from(m.family) {
-            libc::AF_INET => {
-                let a = &m.id.src[..4];
-                a == [127, 0, 0, 1] || a == [0, 0, 0, 0]
-            }
-            libc::AF_INET6 => super::reachable_v6(m.id.src),
-            _ => false,
+        let a = m.id.src;
+        let ip = match i32::from(m.family) {
+            libc::AF_INET => IpAddr::V4(Ipv4Addr::new(a[0], a[1], a[2], a[3])),
+            libc::AF_INET6 => IpAddr::V6(Ipv6Addr::from(a)),
+            _ => return None,
         };
-        (reachable && m.inode != 0).then_some((u64::from(m.inode), port))
+        (reachable_ip(ip) && m.inode != 0).then(|| (u64::from(m.inode), port, Reach::of(ip)))
     }
 }
 
-/// The rows of `/proc/net/tcp` or `/proc/net/tcp6` in the listening state (`0A`) on a reachable address: `(inode, port)`.
+/// The rows of `/proc/net/tcp` or `/proc/net/tcp6` in the listening state (`0A`) on a reachable address: `(inode, port, reach)`.
 /// A row that does not parse is skipped.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Windows and macOS follow (ADR-0088 Amendment B)
-fn listening_rows(text: &str) -> Vec<(u64, u16)> {
+fn listening_rows(text: &str) -> Vec<(u64, u16, Reach)> {
     text.lines()
         .skip(1)
         .filter_map(|line| {
@@ -428,24 +475,23 @@ fn listening_rows(text: &str) -> Vec<(u64, u16)> {
             let inode: u64 = cols.nth(5)?.parse().ok()?;
             let (addr, port) = local.split_once(':')?;
             let port = u16::from_str_radix(port, 16).ok()?;
-            (reachable(addr) && inode != 0).then_some((inode, port))
+            let ip = reachable(addr)?;
+            (inode != 0).then(|| (inode, port, Reach::of(ip)))
         })
         .collect()
 }
 
-/// Whether a local address of `/proc/net/tcp{,6}` (hex, each 32-bit word in the machine's byte order as the kernel prints it) is
+/// A local address of `/proc/net/tcp{,6}` (hex, each 32-bit word in the machine's byte order as the kernel prints it), when it is
 /// one a forward reaches: `127.0.0.1`, `0.0.0.0`, `::1`, `::`, or IPv4 `127.0.0.1` or `0.0.0.0` mapped into IPv6.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Windows and macOS follow (ADR-0088 Amendment B)
-fn reachable(hex: &str) -> bool {
+fn reachable(hex: &str) -> Option<std::net::IpAddr> {
     let words: Option<Vec<u32>> = (0..hex.len() / 8)
         .map(|i| {
             hex.get(i * 8..i * 8 + 8)
                 .and_then(|w| u32::from_str_radix(w, 16).ok())
         })
         .collect();
-    let Some(words) = words.filter(|_| hex.len().is_multiple_of(8)) else {
-        return false;
-    };
+    let words = words.filter(|_| hex.len().is_multiple_of(8))?;
     // Each word as the kernel holds it: the first address byte is the word's lowest on a little-endian machine.
     let bytes: Vec<u8> = words
         .iter()
@@ -457,16 +503,19 @@ fn reachable(hex: &str) -> bool {
             }
         })
         .collect();
-    match bytes.len() {
-        4 => bytes == [127, 0, 0, 1] || bytes == [0, 0, 0, 0],
-        16 => reachable_v6(<[u8; 16]>::try_from(bytes.as_slice()).unwrap_or([0xff; 16])),
-        _ => false,
-    }
+    let ip = if let Ok(v4) = <[u8; 4]>::try_from(bytes.as_slice()) {
+        std::net::IpAddr::from(v4)
+    } else {
+        std::net::IpAddr::from(<[u8; 16]>::try_from(bytes.as_slice()).ok()?)
+    };
+    reachable_ip(ip).then_some(ip)
 }
 
-/// Whether an IPv6 address (network order) is one a forward reaches: `::1`, `::`, or `127.0.0.1` or `0.0.0.0` mapped.
 /// An address a preview forward reaches: `127.0.0.1`, `0.0.0.0`, and what [`reachable_v6`] accepts.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", windows)),
+    allow(dead_code)
+)]
 fn reachable_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => v4.octets() == [127, 0, 0, 1] || v4.is_unspecified(),
@@ -474,6 +523,7 @@ fn reachable_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// Whether an IPv6 address (network order) is one a forward reaches: `::1`, `::`, or `127.0.0.1` or `0.0.0.0` mapped.
 fn reachable_v6(octets: [u8; 16]) -> bool {
     let v6 = std::net::Ipv6Addr::from(octets);
     v6.is_loopback()
@@ -520,6 +570,16 @@ fn linux_owners(pids: &[u32], wanted: &[u64]) -> HashMap<u64, u32> {
 mod tests {
     use super::*;
 
+    const V4: Reach = Reach {
+        v4: true,
+        v6: false,
+    };
+    const V6: Reach = Reach {
+        v4: false,
+        v6: true,
+    };
+    const BOTH: Reach = Reach { v4: true, v6: true };
+
     /// A row of `/proc/net/tcp` as the kernel prints it on a little-endian machine.
     fn row(local: &str, state: &str, inode: u64) -> String {
         format!(
@@ -543,7 +603,7 @@ mod tests {
             "garbage".to_string(),
         ]
         .join("\n");
-        assert_eq!(listening_rows(&text), [(11, 3000), (12, 8080)]);
+        assert_eq!(listening_rows(&text), [(11, 3000, V4), (12, 8080, V4)]);
         let six = [
             HEAD.to_string(),
             row("00000000000000000000000001000000:0BB8", "0A", 21), // ::1
@@ -553,7 +613,10 @@ mod tests {
             row("B80D0120000000000000000001000000:0BBC", "0A", 25), // 2001:db8::1
         ]
         .join("\n");
-        assert_eq!(listening_rows(&six), [(21, 3000), (22, 3001), (23, 3002)]);
+        assert_eq!(
+            listening_rows(&six),
+            [(21, 3000, V6), (22, 3001, BOTH), (23, 3002, V4)]
+        );
     }
 
     /// A round asks for the processes and their sockets only when a listening socket is new; one no asked process held is not
@@ -564,7 +627,7 @@ mod tests {
         let asked = std::cell::Cell::new(0);
         let mut round = |table: Vec<(u64, u16)>, owners: HashMap<u64, u32>| {
             scan.settle(
-                table,
+                table.into_iter().map(|(i, p)| (i, p, V4)).collect(),
                 |inode| inode,
                 || {
                     asked.set(asked.get() + 1);
@@ -579,7 +642,12 @@ mod tests {
                 },
             )
         };
-        let l = |pid, port, socket| Listener { pid, port, socket };
+        let l = |pid, port, socket| Listener {
+            pid,
+            port,
+            socket,
+            reach: V4,
+        };
         assert_eq!(
             round(vec![(1, 3000), (2, 22)], HashMap::from([(1, 7)])),
             [l(7, 3000, 1)]
@@ -655,7 +723,7 @@ mod tests {
     #[test]
     fn an_unowned_socket_is_looked_at_again_once_forgotten() {
         let mut scan = ListenerScan::new();
-        let table = || vec![(7u64, 5173u16)];
+        let table = || vec![(7u64, 5173u16, V4)];
         let asked = std::cell::Cell::new(0);
         let owners = |pids: &[u32], wanted: &[u64]| {
             asked.set(asked.get() + 1);
@@ -676,7 +744,8 @@ mod tests {
             [Listener {
                 pid: 42,
                 port: 5173,
-                socket: 7
+                socket: 7,
+                reach: V4,
             }]
         );
         assert!(scan.looked());
@@ -698,8 +767,11 @@ mod tests {
             .chain(v6.as_ref())
             .map(|l| l.local_addr().unwrap().port())
             .collect();
-        let pick = |t: Vec<(u64, u16)>| {
-            let mut t: Vec<(u64, u16)> = t.into_iter().filter(|(_, p)| ports.contains(p)).collect();
+        let pick = |t: Vec<(u64, u16, Reach)>| {
+            let mut t: Vec<_> = t
+                .into_iter()
+                .filter(|(_, p, _)| ports.contains(p))
+                .collect();
             t.sort();
             t
         };
@@ -708,7 +780,7 @@ mod tests {
         assert_eq!(from_diag, pick(proc_listening().unwrap()));
         if let Some(l) = elsewhere {
             let p = l.local_addr().unwrap().port();
-            assert!(!diag::listening().unwrap().iter().any(|(_, q)| *q == p));
+            assert!(!diag::listening().unwrap().iter().any(|(_, q, _)| *q == p));
         }
     }
 
@@ -793,6 +865,34 @@ mod tests {
             gone,
             "port {port} still listened on by this process 2 s after its listener was dropped"
         );
+    }
+
+    /// On this machine (t-12639): a listener is said with the loopback address it is on, and one port held on both is one listener on both.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_listener_says_which_loopback_address_it_is_on() {
+        let me = std::process::id();
+        let reach = |port: u16| {
+            let found = ListenerScan::new().round(|| vec![me]).unwrap();
+            let mine: Vec<Reach> = found
+                .iter()
+                .filter(|l| l.port == port)
+                .map(|l| l.reach)
+                .collect();
+            assert_eq!(mine.len(), 1, "{port}: {found:?}");
+            mine[0]
+        };
+        let v4 = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = v4.local_addr().unwrap().port();
+        assert_eq!(reach(port), V4);
+        let Ok(v6) = std::net::TcpListener::bind(("::1", port)) else {
+            eprintln!("no IPv6 loopback here, or {port} is taken on it");
+            return;
+        };
+        assert_eq!(reach(port), BOTH);
+        drop(v4);
+        assert_eq!(reach(port), V6);
+        drop(v6);
     }
 
     /// Measurement for ADR-0088 Amendment B on Windows (run by hand: `--ignored --nocapture`): the two table reads, a round with

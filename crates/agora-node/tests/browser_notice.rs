@@ -441,6 +441,59 @@ fn a_browser_in_an_agents_tree_is_seen_closed_by_the_person_and_gone_and_the_age
     drop(outside);
 }
 
+/// t-12639: a port the arguments name (`--remote-debugging-port=<N>`) is said only when the browser listens there: one that does, one
+/// that starts a little later, one that never does, and one whose port another process holds.
+#[test]
+fn a_devtools_port_the_arguments_name_is_said_only_when_the_browser_listens_there() {
+    let Some(py) = python() else { return };
+    let bin = std::env::temp_dir().join(format!("agora-bnotice-named-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&bin);
+    std::fs::create_dir_all(&bin).unwrap();
+    let _tidy = Tidy(vec![bin.clone()]);
+    let chromium = bin.join("chromium");
+    std::os::unix::fs::symlink(&py, &chromium).unwrap();
+    let (now, late, never) = (quiet_port(), quiet_port(), quiet_port());
+    let others = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let foreign = others.local_addr().unwrap().port();
+    let e = env("named", &|_| {
+        let browser = |code: String, port: u16, origin: &str| {
+            format!(
+                "{} -c {} --headless=new --remote-debugging-port={port} --remote-allow-origins={origin} &\n",
+                sq(&chromium.to_string_lossy()),
+                sq(&code),
+            )
+        };
+        let idle = || "import time\ntime.sleep(300)".to_string();
+        [
+            browser(listener(now), now, "http://now"),
+            // Later than the first round that sees it.
+            browser(
+                format!("import time\ntime.sleep(8)\n{}", listener(late)),
+                late,
+                "http://late",
+            ),
+            browser(idle(), never, "http://never"),
+            browser(idle(), foreign, "http://foreign"),
+        ]
+        .concat()
+    });
+    e.launch();
+    let s = e.wait_seen(ROUNDS, |s| s.devtools_port == u32::from(late));
+    let said = |origin: &str| {
+        let mut ports: Vec<u32> = s
+            .iter()
+            .filter(|x| x.allow_origins == origin)
+            .map(|x| x.devtools_port)
+            .collect();
+        ports.dedup();
+        ports
+    };
+    assert_eq!(said("http://late"), [0, u32::from(late)], "{s:?}");
+    assert_eq!(said("http://now").last(), Some(&u32::from(now)), "{s:?}");
+    assert_eq!(said("http://never"), [0], "{s:?}");
+    assert_eq!(said("http://foreign"), [0], "{s:?}");
+}
+
 #[test]
 fn a_browser_the_node_never_said_is_gone_and_close_leaves_the_agent() {
     if python().is_none() {

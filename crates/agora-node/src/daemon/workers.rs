@@ -1015,10 +1015,8 @@ pub(super) fn notice_browsers(
 ) {
     use crate::browser_notice::{Scanner, EVERY};
     let mut scanner = Scanner::default();
-    // ADR-0196 D3: the port a browser chose for itself (`--remote-debugging-port=0`) is the one port its own process listens on.
-    let mut ports = agora_platform::ListenerScan::new();
-    let mut asked: Vec<u32> = Vec::new();
-    let mut asks = crate::browser_notice::PortAsks::default();
+    // ADR-0196 D3: a browser's DevTools port is said once it is seen to listen there ([`crate::browser_notice::Ports`]).
+    let mut ports = crate::browser_notice::Ports::default();
     let mut wait = EVERY;
     loop {
         let waited = Instant::now();
@@ -1033,9 +1031,7 @@ pub(super) fn notice_browsers(
         };
         if roots.is_empty() {
             scanner = Scanner::default();
-            ports = agora_platform::ListenerScan::new();
-            asked.clear();
-            asks = crate::browser_notice::PortAsks::default();
+            ports = crate::browser_notice::Ports::default();
             let ended = browsers.lock().unwrap_or_else(|e| e.into_inner()).clear();
             for (agent, id) in ended {
                 events.browser_gone(&agent, &id);
@@ -1059,22 +1055,17 @@ pub(super) fn notice_browsers(
         wait = crate::preview_notice::next_wait(wait, began.elapsed());
         match found {
             Ok(mut found) => {
-                let wanted: Vec<u32> = found
-                    .iter()
-                    .filter(|f| f.root.auto_port && f.root.devtools_port == 0)
-                    .map(|f| f.pid)
-                    .collect();
-                let want = asks.pids(&wanted);
-                if want != asked {
-                    // A browser that started after its socket was first seen would otherwise stay no-one's.
-                    ports.forget_unowned();
-                    asked.clone_from(&want);
-                }
-                if !want.is_empty() {
-                    if let Ok(listening) = ports.round(|| want.clone()) {
-                        crate::browser_notice::fill_chosen_ports(&mut found, &listening);
-                    }
-                }
+                // A browser's own process and every one it started.
+                let below = |pid: u32| -> Vec<u32> {
+                    table
+                        .as_ref()
+                        .and_then(|t| t.tree(pid).ok())
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|p| p.pid)
+                        .collect()
+                };
+                ports.look(&mut found, below);
                 let changes = browsers
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
