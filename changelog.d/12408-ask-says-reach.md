@@ -1,1 +1,0 @@
-- When a question times out, Agora tells the sender whether the other agent was likely to be woken, when that information is available (t-12408).

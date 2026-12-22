@@ -1,1 +1,0 @@
-- Long terminal notices use the space above the footer and keep the copy or close hint visible on narrow screens (t-12969).

@@ -1,1 +1,0 @@
-- If the tab row cannot settle on whether to show the More button, you can still scroll through the tabs and use the window (t-12305).

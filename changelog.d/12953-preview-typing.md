@@ -1,1 +1,0 @@
-- Typing in a terminal stays responsive while a preview page loads over a slow connection between the machine and the hub (t-12953).

@@ -1,1 +1,0 @@
-- Narrow task filters now show a short hint that fits. The full list of ways to filter remains available on hover and to screen readers (t-12960).

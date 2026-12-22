@@ -1,1 +1,0 @@
-- In Machines, the Map now fills the space below the tabs even when an update notice or the steps to add a machine are visible.

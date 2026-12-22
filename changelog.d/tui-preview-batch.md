@@ -1,1 +1,0 @@
-- When several servers start together, the terminal client shows their preview suggestions one at a time (t-12965).

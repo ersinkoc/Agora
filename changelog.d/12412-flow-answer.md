@@ -1,1 +1,0 @@
-- Local flows now retry saving a check result after a temporary board write failure, so the run can continue or pause without repeating the check (t-12412).

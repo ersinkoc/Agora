@@ -1,1 +1,0 @@
-- On a phone, the Map's two views are named 3D and Map, as in the window, and a link to the flat map opens it (t-12473).

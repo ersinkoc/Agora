@@ -1,1 +1,0 @@
-- After an update, agents that kept running can again save a checkpoint of their task (t-12694).

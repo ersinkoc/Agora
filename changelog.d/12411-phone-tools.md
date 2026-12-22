@@ -1,1 +1,0 @@
-- On narrow phones, swipe the agent’s tools sideways to reach every button. A fade shows when more tools or Preview setup steps are out of view (t-12411).

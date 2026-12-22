@@ -1,1 +1,0 @@
-- A shared item you removed does not come back when a machine cannot read its files for a moment.

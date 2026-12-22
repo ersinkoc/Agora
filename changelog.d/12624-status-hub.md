@@ -1,1 +1,0 @@
-- After an update, `agora status` shows the version of the running hub even when its supervisor still runs the previous release.

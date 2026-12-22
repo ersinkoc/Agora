@@ -1,1 +1,0 @@
-- In the terminal client, a new link waits for the current notice to finish instead of replacing it before you can read it (t-12969).

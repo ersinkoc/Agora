@@ -1,1 +1,0 @@
-- The terminal client's command menu shows more of each command and marks shortened labels with an ellipsis (t-12466).

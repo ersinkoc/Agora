@@ -6,6 +6,172 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.93
+
+### Before you update
+- Once per machine, after the update and at a moment when every agent on it may end, run `agora down --agents`, then `agora`. It replaces the program that holds the machine's agents. Until then, agents that run on through a restart of Agora no longer report their own state, and WrongStack agents are not woken for messages; `agora doctor` says so. From then on they stay connected through every restart and update.
+- A WrongStack agent that was already running when you update asks before it acts only after its next start.
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store). After going back to 0.3.92, WrongStack agents running then need a new start to be woken again.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- Open windows need a reload after the hub is updated.
+
+### Agents and their models
+- A WrongStack agent stays reachable when Agora restarts or updates: messages wake it as before, and its state, model and effort go on
+  being shown. This holds for agents started by this version or later and held by a keeper of this version or later (the small program
+  that keeps agents running through a restart). The keeper is replaced only once no agent runs on the machine, so after the update,
+  when you can stop the machine's agents, run `agora down --agents` and then `agora` once.
+- An agent that keeps running through a restart or update of Agora on its machine keeps reporting its own state (Claude Code's
+  hooks, for example), instead of falling back to its screen until it is started again. This holds for agents held by a keeper of
+  this version or later: the keeper is replaced once no agent runs on the machine.
+- **WrongStack asks before it acts unless you chose "Runs without asking".** WrongStack's own default is to act without asking, and a
+  start that left the option off did not turn that off, so the agent acted unasked while the window said it asks. It now asks. To keep
+  it from asking, choose "Runs without asking" when you start it. A WrongStack that was already running when you updated keeps acting
+  without asking until you start it again.
+- A WrongStack agent whose prompt is being rewritten before the turn shows as working, and one whose rewrite failed shows that it needs
+  you: before, it stayed idle although the prompt had not been sent.
+- `agora doctor` names the WrongStack agents that cannot be woken for messages because an older Agora started them before it
+  restarted, and an agent that writes to one is told why no wake follows.
+- `agora doctor` says when the program that keeps this machine's agents running through a restart is too old for that, what the agents
+  lose at the next restart, and how to replace it.
+- **WrongStack keeps its own way of working with Agora after it updates itself.** The first WrongStack started after an update, or
+  after one slow answer, ran as an ordinary terminal program for its whole life: `agora_work` refused, and mail was typed into it. A
+  start now asks the new program first and waits up to 5 seconds for its answer, and a failed answer is asked for again.
+- WrongStack's todo list shows as its plan in the Chat view of its terminal, with each step's status, as Claude Code's does.
+- **WrongStack in chat leaves nothing running for long.** The background helpers its chat agents start now end about a second after the
+  last agent that uses them, not five minutes later.
+- **Agents whose program renames Agora's tools find them.** Some coding agents list `inbox` as `mcp__agora-mesh__inbox`, or only after a
+  search, and gave up when the short name was "not found". Agora's instructions and its skill now say so.
+- When a question times out, Agora tells the sender whether the other agent was likely to be woken, when that information is available.
+- The warning that an agent acts without asking now follows session changes on Home, in panes and tabs, on phones, in machine views and in the terminal client. A warning from launch stays in place.
+- The Classic agent list now shows the red bolt when a session switches to a mode that acts without asking. The warning stays visible under the pointer and clears when the session switches back, unless the agent started with that permission.
+- The session bar now shows launch settings even when you started the agent on another device. Settings with a live picker still show the current choice.
+- When an ACP turn fails or returns an empty response, the app reads the last lines of the agent’s error output for that turn
+  without waiting 100 ms, even on a busy machine.
+- A Claude Code agent's Chat view no longer shows its earlier turns twice after Claude Code moved the conversation into a new file at a sign-in change.
+- After an update, agents that kept running can again save a checkpoint of their task.
+- **See how many helpers an agent has running.** Select the agent’s processor and memory figures to see the count when it has
+  active helpers. Each helper has its own figures and is excluded from the parent’s totals.
+- **An agent is told when it loses its claim on files.** If its machine slept or was cut off and the claim ended, or another agent took the
+  files meanwhile, it finds a notice in its inbox with the paths.
+- Reminders about unchanged work now repeat every eight hours by default. A new leader hears about it on the next check, and changes restore the usual reminder interval.
+- Local flows now retry saving a check result after a temporary board write failure, so the run can continue or pause without repeating the check.
+- When several flows are active, agents now receive the note from the flow that gave them their card. They also receive requested check output even when there is no note.
+- Local boards now keep the most recently completed cards when trimming history, even after a restart.
+- If you switch flows while deciding whether to stop one, the question now closes so you can’t accidentally
+  stop the other flow. The previous flow’s stop request and any error stay with it.
+
+### Nothing is lost, nothing stays behind
+- An account's sign-in files can no longer be lost when Agora moves them to another disk and the move is interrupted.
+- A machine that cannot read its record of which Agora it follows no longer connects to an older one meanwhile. `agora status` says so, its
+  agents keep running, and it connects again by itself once the file can be read.
+- An agent's inbox that cannot be read when its machine's Agora restarts is no longer emptied: its messages come back once the file
+  can be read.
+- A shared item you removed does not come back when a machine cannot read its files for a moment.
+- An agent you took out of standby is not woken because a machine could not read its list for a moment.
+- A device you limited to some projects can no longer act in the others for a moment after a machine starts while its list of trusted
+  devices cannot be read; until the machine has read it once, no device acts there.
+- **A folder of stored secrets that cannot be read is no longer taken as an empty one.** An agent that could reach it is refused, an
+  agent's updater does not run meanwhile, the values already known stay out of the chat history, and `agora node secret list` says so.
+- **A wrong clock no longer deletes chat history.** If a machine's clock read weeks ahead for a moment, its Agora removed the chat history and
+  the list of ended agents as too old, for good. It now waits until the clock has run evenly for 15 minutes.
+- **On macOS, ending an agent or a job no longer leaves some of its programs running.** A program that macOS runs with special rights, such as
+  `top`, was not seen as the agent's and stayed behind; so could a program started in the very moment the agent ended.
+- **On macOS, an agent that runs as another user is still shown as running after Agora on that machine was killed and started again.**
+  Before, Agora forgot it though it still ran. Agora may not end such an agent: **Stop** says at once that it did not work, and you end it
+  yourself.
+- On Linux, ending an agent also ends a child that one of its background processes starts at that very moment. Such a child could run on
+  before.
+- **On macOS, `agora down --agents` ends its agents even when Agora on that machine hangs.** Before, an agent with output that nobody had read
+  could stay, and the command said it was stopped.
+- **Nothing of a job runs on after Agora is gone.** Stopping or updating Agora ends its running jobs with everything they started; if
+  Agora was killed, its next start ends what is left. On Linux and macOS, a process that a job had put in a group of its own, or that
+  ignored the request to end, kept running.
+- **Stopping a confined agent's job on Linux also stops what it moved to a process group of its own.** Before, such a process kept running
+  after the job's time limit or a cancel.
+- **On a Mac, a heavy job that passes its memory limit is ended.** Agora now reads the job's memory twice a second and ends it, with all it
+  started, over its class's limit (`jobs.memory.*`); before, such a job ran with no limit at all.
+
+### The window and the desktop app
+- **Home's Working cards show how far an agent's plan is.** While an agent works on a plan it reported, its card has a thin line with
+  the steps done of all beside it ("2 of 5"). An agent that reports no plan has no line.
+- Home keeps agent names and numbers inside their cards, even when two machines with long names
+  use the same agent number. Hover over a shortened agent name to read it in full.
+- In Home’s Needs you list, the agent name now has its own line. The time stays visible beside the machine name even in a narrow sidebar.
+- Counts in the navigation bar now sit above the icons so even 99+ leaves each icon easy to recognize.
+- When the agent list is empty, the Agents page now offers to start an agent if you can start one.
+- Narrow task filters now show a short hint that fits. The full list of ways to filter remains available on hover and to screen readers.
+- Hovering over an agent now covers its state mark completely while the row controls are visible.
+- In Machines, the Map now fills the space below the tabs even when an update notice or the steps to add a machine are visible.
+- **The current section tab is no longer cut.** On a narrow screen the end of the current tab (a project's Changes, a machine's Settings)
+  could stay cut at the edge when the window's font arrived late. The row now follows, unless you scrolled it yourself.
+- If the tab row cannot settle on whether to show the More button, you can still scroll through the tabs and use the window.
+- **A message you sent no longer comes back in the box.** Leaving an agent's chat in the moment a message went could leave its words and
+  images in the box as a draft, and a press on Send would have sent them again. A message that did not go is now kept as a draft even
+  when you had already left the chat.
+- **View stays on an agent's browser that chose its own DevTools port.** It used to disappear after about a minute.
+- **View is offered only for a DevTools port that the agent's browser really listens on.** A port named on the browser's command line is
+  now checked first, so a wrong one, or one another program holds (two browsers told the same port), is no longer offered.
+- Forgetting a machine now hides its own task boards in open windows. Boards on other machines stay visible, even
+  when their tasks have the same numbers.
+- Team chat now uses the shared task’s title in acceptance notices, even when a machine’s own board has a task
+  with the same number.
+- The window shows one tooltip at a time, and Escape closes it before the dialog, menu or sheet under it. Escape typed in a terminal
+  still reaches the agent while the mouse rests on a label.
+- Screen readers announce new requests while you work elsewhere in the window, without moving the keyboard focus.
+- Screen readers announce a lost connection once, without repeating the message at each retry.
+- **Notifications go on after the clock is set back.** The window kept silent until the clock had caught up, for hours if it was set back by hours,
+  also when an agent needed you.
+- Typing in a terminal stays responsive while a preview page loads over a slow connection between the machine and the hub.
+- The desktop app's window opens in its own dark or light colour at once; on a dark system it no longer flashes white first.
+- Opening or reloading the window with Light or Dark chosen in Settings no longer flashes the system's colours first when the system is set to the other one.
+- **The desktop app keeps you signed in when the saved hub’s old local address is free.** If the hub was offline at startup,
+  press **Connect** once it responds to reopen it at that address. The connect screen also makes one connection at a time,
+  connects with a certificate you have just fetched, and drops the “agora desktop” note after **Cancel**.
+- **The desktop app's page keeps still.** On a Mac, scrolling past its top or bottom no longer pulls the whole page away and shows another
+  colour behind it. In a browser nothing changes.
+- Turkish menus and messages now use “görev listesi” for task lists and reserve “pano” for the clipboard.
+
+### The phone and touch screens
+- On narrow phones, swipe the agent’s tools sideways to reach every button. A fade shows when more tools or Preview setup steps are out of view.
+- On a phone, the Map's two views are named 3D and Map, as in the window, and a link to the flat map opens it.
+- On narrow phones, an agent’s activity moves below its state and machine when the words need more room.
+- On a phone or tablet, tapping Esc in the terminal now discards keys waiting for typing permission, just like
+  pressing Escape on a keyboard.
+- On touch screens, the System prompt link and pane header buttons are easier to tap without changing the layout.
+
+### The terminal client
+- Narrow Needs you panels in the terminal client keep the waiting agents’ names visible, even with long translated states.
+- The terminal client’s narrow sidebar now keeps space for the names of agents waiting for you.
+- The terminal client's command menu shows more of each command and marks shortened labels with an ellipsis.
+- Long terminal notices use the space above the footer and keep the copy or close hint visible on narrow screens.
+- In the terminal client, a new link waits for the current notice to finish instead of replacing it before you can read it.
+- When several servers start together, the terminal client shows their preview suggestions one at a time.
+- In the terminal client, Escape pressed just before a reconnect no longer turns the next letter into an Alt shortcut.
+- The terminal client shows the full layout replacement warning at 80 columns in English and Turkish. Turkish shortcuts now name project tasks separately from the clipboard.
+
+### Machines and the command line
+- **A laptop that wakes is back online at once.** If its Agora had been out of reach for more than five minutes before it slept, the machine
+  could stay Offline for up to about a minute after it woke.
+- After an update, `agora status` shows the version of the running hub even when its supervisor still runs the previous release.
+- `agora status` says when your Agora answered but does not accept this machine's certificate, and how to join the machine again. With
+  several addresses it no longer shows "nothing is listening" from another address instead.
+- `agora doctor` says when agents held by an older agent keeper stop reporting their own state (once they run through a restart of Agora), and `agora update` says what to type to use the new version.
+- A takeover or `agora node follow` that waits for your answer checks again before it changes anything: when this machine learned of a
+  newer hub meanwhile, it says so and leaves it in place, instead of going back to the older one or making a second hub. Of two
+  changes to the hub's saved address confirmed at the same moment, only one is taken; the other window is told.
+- `agora hub takeover --from` with an export older than the Agora this machine already follows says so before it asks, and refuses with
+  `--yes`: other machines would not follow the result. The guide says what to do when only that old export is left.
+- **Agora says plainly what confinement does not hold on Linux.** `agora doctor` and the guide now say that it guards against mistakes, not
+  against a program that wants out: such a program can ask a service that runs as you to start something outside.
+- **On macOS, a disk larger than 16 TB is shown at its real size.** Agora said about 4.4 TB for one of 20 TB, and its free space could be too
+  small in the same way.
+- On Windows, Changes now shows edits to files with long paths correctly, even when Git's long path support is off.
+- The command line names an unknown command and suggests a close match when there is just one.
+- Command help lists the leader's optional task handoff on a plan limit, the data folder for agent listings and the hub folder and release URL for diagnostics.
+- Command help wraps at spaces in the terminal and keeps its original lines in files and pipes.
+- First-run instructions now reflect that setup can ask several questions.
+
 ## 0.3.92
 
 ### Before you update

@@ -1,1 +1,0 @@
-- When the agent list is empty, the Agents page now offers to start an agent if you can start one (t-12960).

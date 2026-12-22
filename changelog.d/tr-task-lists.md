@@ -1,1 +1,0 @@
-- Turkish menus and messages now use “görev listesi” for task lists and reserve “pano” for the clipboard (t-12491).

@@ -1,1 +1,0 @@
-- WrongStack's todo list shows as its plan in the Chat view of its terminal, with each step's status, as Claude Code's does.

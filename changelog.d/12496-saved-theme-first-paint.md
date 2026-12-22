@@ -1,1 +1,0 @@
-- Opening or reloading the window with Light or Dark chosen in Settings no longer flashes the system's colours first when the system is set to the other one (t-12496).
