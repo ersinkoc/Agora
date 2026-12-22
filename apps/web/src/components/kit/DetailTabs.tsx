@@ -5,7 +5,7 @@ import { useSelectionSlide } from './useSelectionSlide';
 // last, pushed to the row's end. Each section has its own address (rule 5), so a tab is a link to it (`href`) and the current one is
 // `aria-current="page"`: Back and a new tab work as for any link, and a screen reader hears a navigation, not a tab panel. Without `href`
 // a tab is a button (`onSelect`), for a detail whose sections have no address yet. The row never folds a tab into a More menu: it scrolls
-// sideways, with a fade at the edge that has more, and the current tab is scrolled into view. The accent underline slides from the old
+// sideways, with a fade at the edge that has more, and the current tab is scrolled into view and kept there until the person scrolls the row. The accent underline slides from the old
 // tab to the new one (the selection slide). `attrs` gives each tab the data attributes a place's tests already find it by.
 export interface DetailTab<T extends string = string> {
   id: T;
@@ -26,6 +26,7 @@ export function DetailTabs<T extends string>({ tabs, current, label, onSelect, a
   const [edges, setEdges] = useState({ start: false, end: false });
   // Settings last, whatever order the place lists them in (rule 2); the others keep theirs.
   const shown = [...tabs.filter((tab) => !tab.settings), ...tabs.filter((tab) => tab.settings)];
+  const ids = shown.map((tab) => tab.id).join(' ');
   useSelectionSlide(row, '[aria-current="page"]', current, 'kit-tabs__ghost');
   const measure = () => {
     const el = row.current;
@@ -37,18 +38,39 @@ export function DetailTabs<T extends string>({ tabs, current, label, onSelect, a
     const end = from < more - 1;
     setEdges((was) => (was.start === start && was.end === end ? was : { start, end }));
   };
+  // Where the row stood after it was last scrolled to the current tab: a row found elsewhere was scrolled by the person.
+  const placed = useRef(0);
   useLayoutEffect(() => {
     const el = row.current;
     el?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    placed.current = el?.scrollLeft ?? 0;
     measure();
   }, [current, tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps -- measured again on scroll and resize
   useLayoutEffect(() => {
     const el = row.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(measure);
+    // A tab grows after the scroll above when the window's font arrives late or its count does, and the row can get narrower: the current
+    // tab was then cut at the edge (t-12865). It is brought back into sight, unless the person scrolled the row meanwhile. Only the row
+    // moves, never the page around it, so not with scrollIntoView.
+    const watch = new ResizeObserver(() => {
+      const left = el.scrollLeft;
+      // Tabs that shrink make the browser move the row back to its new end: that was not the person.
+      const end = Math.abs(Math.abs(left) - (el.scrollWidth - el.clientWidth)) <= 1;
+      const pushed = end && Math.abs(left) < Math.abs(placed.current);
+      if (Math.abs(left - placed.current) <= 1 || pushed) {
+        const tab = el.querySelector('[aria-current="page"]')?.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        // Whole pixels, away from the edge: WebKit drops the fraction of a scroll position, and the tab stayed cut by it.
+        if (tab && tab.right > box.right) el.scrollLeft += Math.ceil(tab.right - box.right);
+        else if (tab && tab.left < box.left) el.scrollLeft += Math.floor(tab.left - box.left);
+        placed.current = el.scrollLeft;
+      }
+      measure();
+    });
     watch.observe(el);
+    for (const tab of el.querySelectorAll('.kit-tabs__tab')) watch.observe(tab);
     return () => watch.disconnect();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- one observer for the row's life
+  }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps -- one observer for a set of tabs
   return (
     <nav ref={row} className="kit-tabs" aria-label={label} onScroll={measure} data-fade-start={edges.start || undefined} data-fade-end={edges.end || undefined}>
       {shown.map((tab) => {

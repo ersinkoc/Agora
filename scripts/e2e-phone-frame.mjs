@@ -386,6 +386,40 @@ try {
       }, tally);
     }
   }
+  // t-12865: the window's font may arrive after the row was scrolled to its current tab (`swap`); the tabs then grow, and the current one
+  // stayed cut at the edge. The font is held back until the tab is drawn, so no engine's timing decides. A row the person scrolled
+  // meanwhile stays where they left it.
+  for (const [w, hash] of [[390, '#/projects/demo-login/changes'], [320, '#/projects/demo-login/changes'], [320, '#/machines/laptop/settings']]) {
+    const tag = `${w} tr ${hash}, the font late`;
+    await net.part(tag, async () => {
+      for (const scrolled of [false, true]) {
+        const ctx = await browser.newContext({ viewport: { width: w, height: 740 }, colorScheme: 'dark', isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+        ctx.on('weberror', (event) => check(false, `${tag}: uncaught page error: ${event.error()}`));
+        await ctx.addInitScript((origin) => { if (location.origin !== origin) return; localStorage.setItem('ui.language', 'tr'); localStorage.setItem('agora.attention.mode', 'off'); }, new URL(base).origin);
+        const page = await ctx.newPage();
+        let release;
+        const held = new Promise((done) => { release = done; });
+        await page.route(/\.woff2/, async (route) => { await held; await route.continue().catch(() => {}); });
+        await page.goto(`${base}${hash}`, { waitUntil: 'commit' });
+        await page.waitForSelector('nav.kit-tabs [aria-current="page"]', { timeout: 60000 });
+        const read = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+          const row = document.querySelector('nav.kit-tabs');
+          const box = row.getBoundingClientRect(), tab = row.querySelector('[aria-current="page"]').getBoundingClientRect();
+          done({ seen: tab.left >= box.left - 0.5 && tab.right <= box.right + 0.5, at: Math.round(row.scrollLeft), wide: row.scrollWidth });
+        }))));
+        if (scrolled) await page.evaluate(() => { document.querySelector('nav.kit-tabs').scrollLeft = 0; });
+        const before = await read();
+        release();
+        await page.waitForFunction((was) => document.fonts.status === 'loaded' && document.querySelector('nav.kit-tabs').scrollWidth !== was, before.wide, { timeout: 10000 }).catch(() => {});
+        const after = await read();
+        const said = `${JSON.stringify(before)} → ${JSON.stringify(after)}`;
+        check(after.wide > before.wide, `${tag}: the tabs grow with it, so the next check says something (${said})`);
+        if (scrolled) check(before.at === 0 && after.at === 0, `${tag}: a row the person scrolled stays where they left it (${said})`);
+        else check(before.seen && after.seen, `${tag}: the current tab stays in sight (${said})`);
+        await ctx.close();
+      }
+    }, tally);
+  }
   await net.part('390×844', async () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     ctx.on('weberror', (event) => check(false, `390×844: uncaught page error: ${event.error()}`));

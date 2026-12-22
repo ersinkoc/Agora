@@ -2,7 +2,7 @@
 // ADR-0024 Amendment C (t-11049, S2): the kit's list and detail parts every place draws with.
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../../i18n';
 import { MainHead } from '../../shell/mainHead';
 import { AppliesTo, BulkBar, DetailTabs, ListGroup, ListRow, SegmentedControl, useRowChoice } from '.';
@@ -53,6 +53,61 @@ describe('detail tabs', () => {
     expect(b?.getAttribute('aria-current')).toBeNull();
     click(b);
     expect(all('nav > button').map((x) => x.getAttribute('aria-current'))).toEqual([null, 'page']);
+  });
+
+  // t-12865: a tab that grows after the first draw (a font or a count that arrives late). jsdom has no layout, so the row is 100 px wide,
+  // the current tab ends at `edge`, and the observer is fired by hand; e2e-phone-frame.mjs holds the real font back.
+  describe('when a tab changes its size after the row was scrolled', () => {
+    let grow: () => void;
+    let watched: Element[];
+    let edge: number;
+    let wide: number;
+    beforeEach(() => {
+      watched = [];
+      vi.stubGlobal('ResizeObserver', class {
+        constructor(fire: () => void) { grow = fire; }
+        observe(el: Element) { watched.push(el); }
+        disconnect() { watched = []; }
+      });
+      vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(100);
+      vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(() => wide);
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        const row = this.closest('nav');
+        return (this === row ? new DOMRect(0, 0, 100, 40) : new DOMRect(edge - 60 - (row?.scrollLeft ?? 0), 0, 60, 40));
+      });
+      wide = 160; edge = 160;
+      render(<DetailTabs label="Sections" tabs={TABS} current="changes" />);
+      act(() => grow());
+    });
+    afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+    const row = () => host.querySelector('nav')!;
+
+    it('watches the row and every tab, and brings the current tab back into sight', () => {
+      expect(watched).toEqual([row(), ...all('nav > a')]);
+      expect(row().scrollLeft).toBe(60);
+      wide = edge = 163.4;
+      act(() => grow());
+      expect(row().scrollLeft).toBe(64);
+    });
+
+    it('leaves a row the person scrolled where it is, until another tab is chosen', () => {
+      row().scrollLeft = 10;
+      wide = edge = 164;
+      act(() => grow());
+      expect(row().scrollLeft).toBe(10);
+      render(<DetailTabs label="Sections" tabs={TABS} current="tasks" />);
+      act(() => grow());
+      expect(row().scrollLeft).toBe(64);
+    });
+
+    it('goes on after tabs that shrank made the browser move the row back', () => {
+      wide = edge = 150;
+      row().scrollLeft = 50;
+      act(() => grow());
+      wide = edge = 170;
+      act(() => grow());
+      expect(row().scrollLeft).toBe(70);
+    });
   });
 });
 
