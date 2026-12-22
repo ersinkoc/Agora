@@ -67,7 +67,7 @@ import { signUpdate, type UpdateActions } from './net/nodeUpdate';
 import { HUB_RESTART_PLAIN_CAPABILITY, signRestart } from './net/nodeRestart';
 import { signRemoteAccess } from './net/remoteAccess';
 import { demoEverything, demoEverythingActions, demoHubRelease, demoRelease, demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
-import { approvalNotice, indexedDbStore, isUntrustedRefusal, noticeWords, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type Notice, type RemoteGrantChoice } from './net/approval';
+import { approvalNotice, indexedDbStore, isUntrustedRefusal, noticeOver, noticeWords, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type Notice, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
 import type { StartChoice } from './components/StartApproval';
 import { forgetSkipAnswer, forgetSkipCapable, isSkipCapable, recordSkipAnswer, signSkip, SKIP_ACTION } from './net/skipApproval';
@@ -829,7 +829,7 @@ export function App() {
       forgetSkipAnswer(a.id);
       const code = refusalCode(e, 'ApprovalResolve');
       if (isUntrustedRefusal(code, timed)) setUntrustedApprovals((m) => new Map(m).set(a.id, a.node));
-      else setNotice(approvalNotice(e, timed));
+      else setNotice(approvalNotice(e, timed, a.id));
       return false;
     }
   }, [api, device]);
@@ -1501,6 +1501,8 @@ export function App() {
   const giveSupport = useGiveSupport(); // machines heard not to take tasks drop out of the palette too
   const current = hash.startsWith('#/agent/') ? decodeHash(hash.slice('#/agent/'.length)) : undefined;
   const approvalsNow = live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? [];
+  // F518533: once the request is closed on its machine, by this answer or another way, an answer nobody confirmed needs no more words.
+  useEffect(() => { if (link === 'live' && live && noticeOver(notice, approvalList(live))) setNotice(undefined); }, [link, live, notice]);
   // On a phone a notice's link to an approval opens the agent that asks (ADR-0046, ADR-0067); answered already, the list.
   const redirect = phone ? approvalRedirect(phoneScreen(hash), approvalsNow, !hub || live !== undefined) : undefined;
   useEffect(() => { if (redirect) window.location.replace(redirect); }, [redirect]);

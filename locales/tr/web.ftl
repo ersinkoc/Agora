@@ -88,6 +88,7 @@ approval-open-agent = { $name } ajanını aç
 approval-not-trusted = Bu cihaza o makine henüz güvenmiyor. Ayarlar > Cihazlar ve güven bölümünü açın ve gösterdiği komutu makinede çalıştırın.
 approval-clock-off = O makine isteğin süresinin dolduğunu söyledi: bu cihazın ya da o makinenin saati yanlış. İkisinin de saatini düzeltip yeniden deneyin.
 approval-failed = Yanıt iletilemedi. Yeniden deneyin.
+approval-unanswered = Karşılık gelmedi; yanıtınız ulaşmış olabilir. İstek hâlâ buradaysa yeniden yanıtlayın.
 approval-no-answer = Ajan yanıtınızı zamanında almadı. İstek hâlâ açık: biraz bekleyip yeniden yanıtlayın.
 approval-agent-exited = Ajan durdu, bu yüzden yanıtınız ona ulaşmadı. Ajanı yeniden başlatın.
 approval-forbidden = Bu cihazdan bu proje için yanıt veremezsiniz: orada başka projelerle sınırlı. Bu projede çalışan birine sorun.

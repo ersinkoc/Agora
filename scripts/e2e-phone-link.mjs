@@ -59,6 +59,10 @@ try {
   for (let i = 0; i < 20 && (await phone.inputValue('input')) !== code; i++) { await phone.fill('input', code); await wait(150); }
   await phone.tap('button[type=submit]');
   await phone.waitForSelector('.phone__bottom');
+  // Trusted on the machine by the command the phone shows, so that its answers to requests count.
+  await phone.evaluate(() => { window.location.hash = '#/device/devices'; });
+  const trust = (await phone.locator('.codebox').first().innerText()).trim().split(/\s+/);
+  run(['node', 'trust', trust[3], trust[4]]);
   await phone.evaluate((h) => { window.location.hash = h; }, chat);
 
   const box = phone.locator('form textarea');
@@ -116,6 +120,23 @@ try {
   await phone.waitForFunction(() => document.querySelector('form textarea')?.value === '', null, { timeout: 20000 }).catch(() => {});
   await wait(1500);
   check((await given('feed the cat')) === 1, `sent again after the reload, the agent got it once (${await given('feed the cat')})`);
+
+  // F518533: an answer to a request, given just as the link breaks. The machine's list of open requests says what became of it.
+  await box.fill('ask');
+  await send.tap();
+  const allow = phone.getByRole('button', { name: 'Allow', exact: true }).last();
+  await allow.waitFor();
+  await wait(1500);
+  link.keepBack = true;
+  await allow.tap();
+  await desk.waitForFunction(() => ![...document.querySelectorAll('button')].some((b) => b.textContent === 'Allow'), null, { timeout: 20000 });
+  link.cut();
+  const words = () => phone.evaluate(() => document.body.innerText);
+  await phone.waitForFunction(() => /your answer may have arrived/.test(document.body.innerText), null, { timeout: 20000 }).catch(() => {});
+  check(/your answer may have arrived/.test(await words()) && !/did not go through/.test(await words()), 'the link breaks under an answer: the phone says it may have arrived');
+  link.mend();
+  await phone.waitForFunction(() => !/your answer may have arrived|did not go through/.test(document.body.innerText) && ![...document.querySelectorAll('button')].some((b) => b.textContent === 'Allow'), null, { timeout: 30000 }).then(
+    () => check(true, 'the link is back: the request is gone, and so is that line'), async () => check(false, `the link is back: the request is gone, and so is that line (${(await words()).slice(0, 300)})`));
 
   // F518532: Files fill the screen, so the phone's Back closes them and stays with the agent.
   await phone.evaluate(() => { window.location.hash = '#/agents'; });

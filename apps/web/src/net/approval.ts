@@ -1,6 +1,7 @@
 // Approvals are answered with a signature from this device's own key (ADR-0020, ADR-0028): ECDSA P-256 over the exact
 // message the node rebuilds (crates/agora-node/src/approvals.rs `signed_message`). The private key never leaves the
 // browser (non-extractable); the node only accepts it after its owner ran `agora node trust` with the public key.
+import { answerLost } from './requestKey';
 import { refusalWords } from './errorText';
 import { refusalCode, ROLE_REFUSAL } from './startRefusal';
 
@@ -179,11 +180,19 @@ export function approvalFailureKey(code: string | undefined): string {
 }
 
 /** The window's notice about an answer: its key, and for a refused answer what the machine answered (t-11979). */
-export interface Notice { key: string; refusal?: unknown }
+export interface Notice { key: string; refusal?: unknown;
+  /** F518533: the request whose answer was lost on the way. The list of open requests is the truth about it, so once the request is gone
+   *  from there the notice is over (`noticeOver`). */
+  request?: string }
 
 /** The notice for a refused answer (`ApprovalResolve`): `timed` as for `remoteStartFailureKey`. */
-export const approvalNotice = (error: unknown, timed: boolean): Notice =>
-  ({ key: remoteStartFailureKey(refusalCode(error, 'ApprovalResolve'), timed), refusal: error });
+export const approvalNotice = (error: unknown, timed: boolean, request?: string): Notice => request !== undefined && answerLost(error as { code?: string; unanswered?: boolean })
+  ? { key: 'approval-unanswered', request }
+  : ({ key: remoteStartFailureKey(refusalCode(error, 'ApprovalResolve'), timed), refusal: error });
+
+/** Whether what `notice` says is over: nobody could say whether the answer arrived, and the request is no longer open. */
+export const noticeOver = (notice: Notice | undefined, open: readonly { id: string }[]): boolean =>
+  notice?.request !== undefined && !open.some((a) => a.id === notice.request);
 
 /** A notice in words: its key's, or for a refusal with no words of its own here the shared error words with its parameters (a machine
  *  that cannot read a trust file names itself and the file). */
