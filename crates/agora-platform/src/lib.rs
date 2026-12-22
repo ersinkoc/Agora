@@ -5745,6 +5745,40 @@ pub fn catch_stop_requests_once() -> io::Result<()> {
     }
 }
 
+/// t-13371: asks to hear the end of the session before the agents do, for `agora node run` only (never another `agora` command,
+/// never an agent or the holder; its supervisor asks for the opposite, [`end_with_session_last`]). Windows tells a session's
+/// processes of a log off, a shutdown or a restart in the order of their shutdown level, highest first, console control events
+/// included (`SetProcessShutdownParameters`, documented); every process starts at the default level, so the node and the agents it
+/// runs had no fixed order, and an agent that Windows ended before the node heard of it could be recorded as ended (not offered to
+/// Resume). The level is the process's own: a child started afterwards starts at the default again (shown by the test). What
+/// Windows does at a real log off was not seen: it rests on that documentation. Elsewhere nothing to do: `Ok`. An error is the
+/// caller's to log; the start goes on.
+pub fn hear_session_end_first() -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        windows::hear_session_end_first()
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
+}
+
+/// t-13371: the node's supervisor asks to be ended last at a log off, a shutdown or a restart (Windows): it hears no session end
+/// of its own and holds the node in a job that ends with it, so ended before the node it would end the node before the node had
+/// heard. The order is Windows' documented one (see [`hear_session_end_first`]); not seen at a real log off. Elsewhere nothing to
+/// do: `Ok`.
+pub fn end_with_session_last() -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        windows::end_with_session_last()
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
+}
+
 /// The process a stop request caught by [`catch_stop_requests`] is passed on to (`None`: no one, between children).
 pub fn forward_stop_to(pid: Option<u32>) {
     #[cfg(unix)]

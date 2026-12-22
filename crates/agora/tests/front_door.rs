@@ -1792,7 +1792,6 @@ fn a_stop_that_reaches_the_node_twice_at_once_still_stops_it_cleanly() {
 }
 
 /// The agent's entry in the node's session ledger, read from its file.
-#[cfg(unix)]
 fn ledger_entry(home: &Path, id: &str) -> Option<serde_json::Value> {
     let v: serde_json::Value =
         serde_json::from_slice(&std::fs::read(home.join("data/sessions/ledger.json")).ok()?)
@@ -1805,7 +1804,6 @@ fn ledger_entry(home: &Path, id: &str) -> Option<serde_json::Value> {
 }
 
 /// The first number of a `pid start ...` file under `run/` (a role's lock, the holder's note).
-#[cfg(unix)]
 fn pid_in(home: &Path, file: &str) -> u32 {
     std::fs::read_to_string(home.join("run").join(file))
         .unwrap()
@@ -2195,4 +2193,291 @@ fn a_power_loss_takes_hub_node_and_agents_at_once_and_all_come_back_by_themselve
     drop(_down);
     let _ = agora(&home, &["down"]).output();
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// t-13371: the Windows half of the test above. The end of a session reaches each process in the order of its shutdown level, the
+/// node's hidden window as WM_ENDSESSION and an agent's console as its end. Here the order is chosen: `agents_first` ends two agents
+/// 20 ms before the node's and its supervisor's windows hear the end, otherwise 20 ms after; a third agent is slow and is ended only
+/// once the node has gone, then the holder. Returns the ledger's `ended` for each agent and whether each was offered to Resume after.
+#[cfg(windows)]
+fn windows_session_end(
+    tag: &str,
+    lead_ms: Option<u32>,
+    clean: bool,
+    cut: bool,
+) -> Vec<(String, bool, bool)> {
+    let (home, repo) = node_home_with_an_adapter_kind(tag);
+    let probe = |file: &str| {
+        vec![
+            fake_agent().to_string_lossy().into_owned(),
+            "--probe-directory".into(),
+            home.join(file).to_string_lossy().into_owned(),
+        ]
+    };
+    let mut resume = probe("resume-{pid}.json");
+    resume.extend(["--resume".to_string(), "{session_id}".to_string()]);
+    let q = |v: Vec<String>| serde_json::to_string(&v).unwrap();
+    std::fs::write(
+        home.join("manifests/probe.toml"),
+        format!(
+            "kind = \"probe\"\ndisplay_name = \"probe\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = {}\n[resume]\nargv = {}\n[session]\nid_args = [\"--session-id\", \"{{session_id}}\"]\n",
+            q(probe("start-{pid}.json")),
+            q(resume)
+        ),
+    )
+    .unwrap();
+    // An agent that ends cleanly (code 0) once told, as one that handles the console's closing by exiting: the trigger file.
+    let trigger = home.join("clean-exit");
+    std::fs::write(
+        home.join("clean.ps1"),
+        format!(
+            "while (-not (Test-Path '{}')) {{ Start-Sleep -Milliseconds 50 }}\nexit 0\n",
+            trigger.display()
+        ),
+    )
+    .unwrap();
+    let clean_launch = vec![
+        "powershell.exe".to_string(),
+        "-NoProfile".into(),
+        "-ExecutionPolicy".into(),
+        "Bypass".into(),
+        "-File".into(),
+        home.join("clean.ps1").to_string_lossy().into_owned(),
+    ];
+    std::fs::write(
+        home.join("manifests/clean.toml"),
+        format!(
+            "kind = \"clean\"\ndisplay_name = \"clean\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = {}\n[resume]\nargv = {}\n[session]\nid_args = [\"--session-id\", \"{{session_id}}\"]\n",
+            q(clean_launch.clone()),
+            q([clean_launch, vec!["--resume".into(), "{session_id}".into()]].concat())
+        ),
+    )
+    .unwrap();
+    // Posts WM_ENDSESSION (wParam 1, the session ends) to the AgoraSessionEnd windows of the processes named, as Windows does.
+    let helper = home.join("end.ps1");
+    std::fs::write(
+        &helper,
+        r#"param([string]$Order, [int]$Sup, [string]$Agents, [int]$LeadMs = 20, [string]$Trigger = "")
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class SE {
+  public delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32")] public static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static int PostEnd(uint want) {
+    int n = 0;
+    EnumWindows((h, l) => {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p == want) {
+        var sb = new StringBuilder(64); GetClassName(h, sb, 64);
+        if (sb.ToString() == "AgoraSessionEnd") { PostMessage(h, 0x16, (IntPtr)1, IntPtr.Zero); n++; }
+      }
+      return true;
+    }, IntPtr.Zero);
+    return n;
+  }
+}
+"@
+$node = (Get-CimInstance Win32_Process -Filter "ParentProcessId=$Sup" | Where-Object { $_.Name -eq 'agora.exe' } | Select-Object -First 1).ProcessId
+$ids = $Agents.Split(',') | ForEach-Object { [int]$_ }
+function Kill-Agents { if ($Trigger) { New-Item -ItemType File -Path $Trigger -Force | Out-Null; "trigger $Trigger" }; foreach ($a in $ids) { $pr = Get-Process -Id $a -ErrorAction SilentlyContinue; "kill $a $($pr.ProcessName) alive=$([bool]$pr)"; Stop-Process -Id $a -Force -ErrorAction Continue; "after $a alive=$([bool](Get-Process -Id $a -ErrorAction SilentlyContinue))" } }
+if ($Order -eq 'cut') { Stop-Process -Id $Sup -Force; Stop-Process -Id $node -Force; Kill-Agents; "supervisor-windows 0 node-windows 0 node $node cut"; exit }
+if ($Order -eq 'agents') { Kill-Agents; Start-Sleep -Milliseconds $LeadMs }
+$nSup = [SE]::PostEnd([uint32]$Sup)
+$nNode = [SE]::PostEnd([uint32]$node)
+if ($Order -ne 'agents') { Start-Sleep -Milliseconds 20; Kill-Agents }
+"supervisor-windows $nSup node-windows $nNode node $node"
+"#,
+    )
+    .unwrap();
+    let _down = DownAgents(home.clone());
+    let up = || {
+        let (code, out, err) = run(&home, &[]);
+        assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+        wait_for("the node", Duration::from_secs(30), || {
+            run(&home, &["agent", "list"]).0 == 0
+        });
+    };
+    let start = |kind: &str| {
+        let (code, out, err) = run(
+            &home,
+            &["agent", "start", kind, "--cwd", &repo.to_string_lossy()],
+        );
+        assert_eq!(code, 0, "{out}{err}");
+        agent_id_in(&out)
+    };
+    let pid_of = |id: &str| {
+        let mut pid = 0;
+        wait_for(
+            "the agent's process in the ledger",
+            Duration::from_secs(20),
+            || {
+                pid = ledger_entry(&home, id)
+                    .and_then(|e| e["pid"].as_u64())
+                    .unwrap_or(0);
+                pid > 0 && ledger_entry(&home, id).is_some_and(|e| e["session_id"] != "")
+            },
+        );
+        pid
+    };
+    up();
+    let structured = start("k");
+    let terminal = start(if clean { "clean" } else { "probe" });
+    let slow = start("probe");
+    let (code, out, err) = run(&home, &["agent", "prompt", &structured, "first"]);
+    assert_eq!(code, 0, "{out}{err}");
+    wait_for("the answer on disk", Duration::from_secs(20), || {
+        written_answer(&home, &structured, "first")
+    });
+    let quick = [pid_of(&structured), pid_of(&terminal)];
+    let late = pid_of(&slow);
+    let supervisor = pid_in(&home, "node.lock");
+    let holder = pid_in(&home, "hold.pid");
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&helper)
+        .args([
+            "-Order",
+            if cut {
+                "cut"
+            } else if lead_ms.is_some() {
+                "agents"
+            } else {
+                "node"
+            },
+            "-Sup",
+            &supervisor.to_string(),
+            "-Agents",
+            // The clean agent is not killed: told by the trigger, it ends by itself with code 0.
+            &if clean {
+                quick[0].to_string()
+            } else {
+                format!("{},{}", quick[0], quick[1])
+            },
+            "-LeadMs",
+            &lead_ms.unwrap_or(20).to_string(),
+            "-Trigger",
+            &if clean {
+                trigger.to_string_lossy().into_owned()
+            } else {
+                String::new()
+            },
+        ])
+        .output()
+        .unwrap();
+    eprintln!(
+        "{tag}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The supervisor hears nothing of the session's end (no window of its own); only the node does.
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        said.contains(if cut {
+            "supervisor-windows 0 node-windows 0"
+        } else {
+            "supervisor-windows 0 node-windows 1"
+        }),
+        "{said}"
+    );
+    wait_for("the node's end", Duration::from_secs(20), || {
+        agora_platform::process_start_time(supervisor).is_none()
+    });
+    // The slow agent outlives the node, as one Windows ends later; then the holder.
+    let _ = agora_platform::terminate_process(late as u32);
+    std::thread::sleep(Duration::from_millis(300));
+    let _ = agora_platform::terminate_process(holder);
+    wait_for("the holder's end", Duration::from_secs(20), || {
+        agora_platform::process_start_time(holder).is_none()
+    });
+    // The supervisor did not start a second node after the session's end: the node said it was listening once.
+    let log = logs(&home);
+    assert_eq!(
+        log.matches("Control socket:").count(),
+        1,
+        "a node started again after the session's end:{log}"
+    );
+    assert!(
+        !log.contains("starting it again"),
+        "the supervisor started the node again after the session's end:{log}"
+    );
+    for id in [&structured, &terminal, &slow] {
+        let e = ledger_entry(&home, id).unwrap();
+        eprintln!(
+            "{tag}: {id} pid {} ended {} end {}",
+            e["pid"], e["ended"], e["end"]
+        );
+    }
+    let ended: Vec<bool> = [&structured, &terminal, &slow]
+        .iter()
+        .map(|id| ledger_entry(&home, id).unwrap()["ended"] == true)
+        .collect();
+    up();
+    let (_, list, _) = run(&home, &["agent", "list"]);
+    eprintln!("{tag}: after the restart:\n{list}");
+    let result = [&structured, &terminal, &slow]
+        .iter()
+        .zip(ended)
+        .map(|(id, ended)| {
+            let offered = list
+                .lines()
+                .any(|l| l.starts_with(&format!("{id}\t")) && l.ends_with("\tinterrupted\tresume"));
+            (id.to_string(), ended, offered)
+        })
+        .collect();
+    drop(_down);
+    let _ = std::fs::remove_dir_all(&*home);
+    result
+}
+
+/// t-13371: the node hears the session's end before the agents end: none is recorded ended, all three are offered to Resume.
+#[cfg(windows)]
+#[test]
+fn a_windows_session_end_heard_first_leaves_every_agent_to_resume() {
+    for (id, ended, offered) in windows_session_end("se-node-first", None, false, false) {
+        assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
+    }
+}
+
+/// t-13371: two agents end 20 ms before the node hears the session's end. They are not ended by a person: they must be offered too.
+#[cfg(windows)]
+#[test]
+fn a_windows_session_end_that_reaches_agents_first_leaves_them_to_resume() {
+    for (id, ended, offered) in windows_session_end("se-agents-first", Some(20), false, false) {
+        assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
+    }
+}
+
+/// t-13371: as above, with the agents ended 3 s before the node hears the end: a node that hears late (the order Windows does not fix
+/// between processes of one shutdown level). Shows what the ledger then says.
+#[cfg(windows)]
+#[test]
+fn a_windows_session_end_heard_3_s_after_the_agents_ended() {
+    for (id, ended, offered) in windows_session_end("se-agents-3s", Some(3000), false, false) {
+        assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
+    }
+}
+
+/// t-13371: an agent that ends cleanly (code 0) by itself 3 s before the node hears the session end, as one that exits when Windows
+/// closes its console and the node hears late. Red today: a clean end is a finished agent, recorded ended and not offered to Resume
+/// (follow-ups). The node now asks to be told first, so this order should not come at a real log off; the test sets it by hand.
+#[cfg(windows)]
+#[test]
+#[ignore = "known: an agent that exits 0 by itself before the node hears the session end is recorded as finished (follow-ups, t-13371)"]
+fn a_windows_session_end_heard_after_an_agent_ended_cleanly() {
+    for (id, ended, offered) in windows_session_end("se-clean-3s", Some(3000), true, false) {
+        assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
+    }
+}
+
+/// t-13371: a power cut. The supervisor, the node and two agents end at once with no notice, then the slow one and the holder: the
+/// ledger keeps no end for any, so after the start all three are interrupted and offered to Resume (or brought back by themselves).
+#[cfg(windows)]
+#[test]
+fn after_a_power_cut_every_agent_is_offered_to_resume() {
+    for (id, ended, offered) in windows_session_end("se-cut", None, false, true) {
+        assert!(!ended && offered, "{id}: ended {ended}, offered {offered}");
+    }
 }

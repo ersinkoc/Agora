@@ -719,6 +719,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **An agent that exits 0 by itself just before a session end is recorded as finished and not offered** (t-13371). A clean exit
+  (code 0) is a finished agent; one the node sees before it hears of the log off or shutdown is recorded ended (`end "self"`) and
+  is neither offered to Resume nor brought back by `resume = "auto"`. Shown on Windows with the order set by the test
+  (`a_windows_session_end_heard_after_an_agent_ended_cleanly`, ignored); since t-13371 the node asks Windows to be told first
+  (shutdown level 0x3FF), which the documented order should make rare, but that order was not seen at a real log off, and what
+  Claude Code and Codex exit with when Windows closes their console is not measured (the default handler's 0xC000013A is a crash,
+  restarted and not ended).
 - **A kept agent's take-back looks its folders up under the ledger lock** (F517903, 866c01f8a; agent-305). Recovery at a node start
   looks a ledger's folders up before it takes `LedgerLock` (`ledger_places`), but `take_back_kept_ledger` is called with the lock
   held: a kept agent whose folder sits on a share that does not answer holds the lock for about 21 s (measured on WHITE), and a

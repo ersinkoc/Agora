@@ -360,6 +360,12 @@ transaction once the installed release is newer than the pending version.
   runs on that machine, so after an update this holds for agents started after all agents had stopped once. Any other agent shows
   the state read from its screen until it is started again.
   If you use `agora down` and `agora` with the login service installed, Agora runs outside that service until the next login.
+- **When the computer restarts, shuts down or you log off**, Agora writes what it knows about each agent first, and the agents
+  stop with the computer. Nothing of Agora runs again until you log in (or run `agora`). Then the agents that can continue their own
+  conversation come back by themselves if you answered yes to `Bring agents back by themselves after a restart?`; the rest wait in
+  the window for Resume. Plain terminals do not come back: start new ones. Finish or commit what an agent is in the middle of first,
+  and send what you typed: a command that was running and text not sent are lost. On Windows, Agora asks to be told of the end
+  before the agents are, so that an agent the computer stops is not taken for one that finished.
 - `agora doctor` checks everything Agora needs and says what is missing. Start here when something is wrong.
 - Run `agora service status` to check whether Agora starts at login and whether the service is running.
   To switch to starting it yourself, run `agora service remove`. This stops the service and removes its login entry.

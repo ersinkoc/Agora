@@ -2902,6 +2902,43 @@ pub(crate) fn catch_session_end() -> io::Result<()> {
         .map(|_| ())
 }
 
+/// The shutdown level [`hear_session_end_first`] asks for: the top of the range Windows leaves to applications that are to be told
+/// first (0x300 to 0x3FF; the default is 0x280, and 0x400 and up is the system's own).
+const SESSION_END_FIRST_LEVEL: u32 = 0x3FF;
+
+/// The shutdown level [`end_with_session_last`] asks for: the bottom of the range Windows leaves to applications that are to be ended
+/// last (0x100 to 0x1FF; below is the system's own).
+const SESSION_END_LAST_LEVEL: u32 = 0x100;
+
+/// See [`crate::hear_session_end_first`].
+pub(crate) fn hear_session_end_first() -> io::Result<()> {
+    shutdown_level_to(SESSION_END_FIRST_LEVEL)
+}
+
+/// See [`crate::end_with_session_last`].
+pub(crate) fn end_with_session_last() -> io::Result<()> {
+    shutdown_level_to(SESSION_END_LAST_LEVEL)
+}
+
+fn shutdown_level_to(level: u32) -> io::Result<()> {
+    use windows_sys::Win32::System::Threading::SetProcessShutdownParameters;
+    // SAFETY: a plain call on this process's own shutdown parameters, no pointers.
+    if unsafe { SetProcessShutdownParameters(level, 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// This process's own shutdown level (tests).
+#[cfg(test)]
+fn shutdown_level() -> u32 {
+    use windows_sys::Win32::System::Threading::GetProcessShutdownParameters;
+    let (mut level, mut flags) = (0u32, 0u32);
+    // SAFETY: two out-parameters this frame owns.
+    assert!(unsafe { GetProcessShutdownParameters(&mut level, &mut flags) } != 0);
+    level
+}
+
 /// [`crate::rename_no_replace`] on Windows: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` (nor `MOVEFILE_COPY_ALLOWED`), which
 /// fails when anything has the new name.
 pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
@@ -4616,6 +4653,34 @@ mod stop_request_tests {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
+
+    /// t-13371: the node asks to hear the end of the session first, and a child it starts afterwards (an agent, the holder) does not
+    /// inherit that: it starts at the default level. The child is this test binary again, which only prints its own level.
+    #[test]
+    fn a_process_that_hears_the_session_end_first_does_not_pass_it_to_its_children() {
+        if std::env::var_os("AGORA_TEST_PRINT_SHUTDOWN_LEVEL").is_some() {
+            println!("level={:#x}", super::shutdown_level());
+            return;
+        }
+        assert_eq!(super::shutdown_level(), 0x280, "the default before");
+        super::hear_session_end_first().unwrap();
+        assert_eq!(super::shutdown_level(), super::SESSION_END_FIRST_LEVEL);
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "windows::stop_request_tests::a_process_that_hears_the_session_end_first_does_not_pass_it_to_its_children",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("AGORA_TEST_PRINT_SHUTDOWN_LEVEL", "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("level=0x280"), "{text}");
+        // The supervisor's: ended last, after the node it holds in its job.
+        super::end_with_session_last().unwrap();
+        assert_eq!(super::shutdown_level(), super::SESSION_END_LAST_LEVEL);
+    }
 
     const ROLE: &str = "AGORA_STOP_REQUEST_TEST_ROLE";
 

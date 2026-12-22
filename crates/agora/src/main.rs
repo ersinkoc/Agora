@@ -1614,6 +1614,15 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     let up = Arc::new(AtomicBool::new(false));
     let (stop_tx, stop_rx) = std::sync::mpsc::channel();
     let watching = node_stop_watch(Arc::clone(&up), stop_tx.clone()).is_some();
+    // t-13371: told of a log off, a shutdown or a restart before the agents are (Windows), so an agent Windows ends is not taken for
+    // one that ended by itself.
+    if let Err(e) = agora_platform::hear_session_end_first() {
+        // Operational log, not UI text; the start goes on.
+        let _ = writeln!(
+            std::io::stderr(),
+            "node: not told of the session's end first: {e}"
+        );
+    }
     // A machine enrolled with a hub reports under the id the hub's certificate names. A link folder another command held past every
     // working hold is not read (it may be half saved) and the node does not start with no link or half of one: it ends, and its
     // supervisor starts it again later (Codex review of F1031). A folder that cannot be read yet (a volume still being mounted) is tried

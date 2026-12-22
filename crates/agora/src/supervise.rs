@@ -947,6 +947,17 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     } else {
         Box::new(std::io::stderr())
     };
+    // t-13371: at a log off or shutdown (Windows) the node's supervisor is ended last: it hears nothing itself, and the node it holds in
+    // its job would end with it before the node heard of the session's end.
+    if role == Role::Node {
+        if let Err(e) = agora_platform::end_with_session_last() {
+            // Operational log, not UI text; the start goes on.
+            let _ = writeln!(
+                out,
+                "supervisor: not set to end last at the session's end: {e}"
+            );
+        }
+    }
     let record = record_path(&h, role);
     // A new supervisor starts a new history.
     let _ = std::fs::remove_file(&record);
