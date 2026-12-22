@@ -217,6 +217,8 @@ jobs:
           node -e "import('./src/gen/agora.js').then(m=>{const P=m.agora.v1.Ping;const b=Array.from(P.encode(P.create({nonce:42})).finish());if(b.join()!=='8,42')process.exit(1)})"
 
   web:
+    # A whole green run takes about 70 minutes; the limit ends one in which every check waits out its own.
+    timeout-minutes: 150
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -243,7 +245,10 @@ jobs:
         env:
           AGORA_NO_EMBED_WEB: "1"
         run: cargo build --locked -p agora -p agora-fake-agent
+      # From here on every check runs even after another one failed, so a run shows each failure, not only the first (run 50968134351:
+      # one red check hid the 16 after it). A check that needs the browsers is skipped when their installation, or the build before it, failed.
       - name: Install Chromium
+        id: browser
         env:
           PW_DIR: ${{ runner.temp }}/agora-playwright
         run: |
@@ -256,9 +261,11 @@ jobs:
           echo "AGORA_E2E_AXE=1" >> "$GITHUB_ENV"
           echo "CHROME=$chrome" >> "$GITHUB_ENV"
       - name: Browser sign-in, terminal and signed approval
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-browser.mjs
         timeout-minutes: 5
       - name: Browser and nodes reconnect after a hub restart
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         env:
           ROUNDS: "2"
           HUB_DOWN_MS: "0,15000"
@@ -268,142 +275,188 @@ jobs:
         timeout-minutes: 5
       # t-10920: 0.3.86/0.3.87's machine-away views (t-10753) had vitest coverage only.
       - name: An agent whose machine is away says so in every view, and each comes back by itself (t-10920)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-machine-away.mjs
         timeout-minutes: 5
       # t-10959: ADR-0070's acceptance script was in no CI step (the t-10920 audit).
       - name: A machine or hub that goes silent without ending is noticed, and all come back by themselves (ADR-0070)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-link-silent.mjs
         timeout-minutes: 6
       - name: A host-mode agent's provider, model and effort reach its row, and follow its own change (ADR-0190 Amendment A, t-10960)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-host-values.mjs
         timeout-minutes: 5
       - name: About and updates' Manual row and the palette's Open the manual open this version's release page (t-10920)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-manual.mjs
         timeout-minutes: 5
       - name: Every place, tab, section, sidebar subject, menu and phone screen in scripts/reachable.json still opens (t-11613)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-reachable.mjs
         timeout-minutes: 8
       - name: An agent's plan shows as a line with its steps done on Home's Working card (t-12306)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-home-plan.mjs
         timeout-minutes: 4
       - name: Team chat lists more than five messages beside its box, and the Projects place follows the list (t-10920)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-side-tabs.mjs
         timeout-minutes: 5
       - name: A task's number on its card, in the Board filter, the palette and Team chat opens that task (t-10920)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-task-numbers.mjs
         timeout-minutes: 5
       - name: A late or returning window gets the program's terminal modes (ADR-0100)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-terminal-repaint.mjs
         timeout-minutes: 5
       - name: The terminal's own replies never ask for a typing grant (t-679)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-terminal-typing-grant.mjs
         timeout-minutes: 5
       - name: Settings knows a screen password set while the window was open (#909)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-screen-password.mjs
         timeout-minutes: 5
       - name: A chat log keeps following its newest entry through a window or pane resize (#1060)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-chat-follow-resize.mjs
         timeout-minutes: 5
       - name: A chat's controls keep a finger-sized hit area no other control covers, and no sideways scroll at 300 px (t-11614)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-chat-touch.mjs
         timeout-minutes: 5
       - name: The Needs you banner keeps clear of a request pinned above an open chat's composer, at 1440 and 1280 (t-11614)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-banner-clear.mjs
         timeout-minutes: 5
       - name: Settings scopes, search and bookmarks on a desktop and a phone
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-settings-scope.mjs
         timeout-minutes: 5
       - name: Team chat still shows a message after a reload (ADR-0103)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-team-chat-reload.mjs
         timeout-minutes: 5
       - name: A pane's head card Restart and Stop, Board's Add task on a shared board, and Lock (t-4441)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-live-controls.mjs
         timeout-minutes: 10
       # The script reads the shell's Agents count, so it runs under the shell only (t-4448).
       - name: A pane's ⋯ Restart… asks, stops the agent and opens the Start window with its place chosen (t-4126)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-restart-agent.mjs
         timeout-minutes: 5
       # Every other script starts the shell on Agents (chooseFrame); this one opens the window a new person gets.
       - name: A new person's first window opens the shell on Home, with nothing stored but the sign-in (t-4097's leftovers)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-first-load.mjs
         timeout-minutes: 5
       - name: From a terminal, the keyboard reaches the "Agora was updated" notice through the palette (t-6414)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-update-notice-keys.mjs
         timeout-minutes: 10
       - name: The owner hands a task on at its holder's checkpoint on a machine's own board (ADR-0156 slice 3, t-3205 S10a)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-task-handon.mjs
         timeout-minutes: 5
       - name: The owner hands a task on at its holder's checkpoint on the shared board, across two machines (ADR-0156 slice 3, t-3205 S8b)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-task-handon-shared.mjs
         timeout-minutes: 5
       - name: A project's team on one machine and on two, its roles, leader, give and review, and the window's Team tab (ADR-0155, t-6839)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-team.mjs
         timeout-minutes: 10
       - name: A flow on a machine's own board, set up and stopped from the window, one task's Stop included (ADR-0169, t-6003 S3b-3c-3, t-6653)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-flow.mjs
         timeout-minutes: 10
       - name: A shared project's flow, which the hub runs across two machines, set up and stopped from the window (ADR-0169 Amendment A, t-6476)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-flow-shared.mjs
         timeout-minutes: 10
       - name: Two flows in force on one shared board, each taking its own label's cards; one stopped alone (ADR-0169 Amendment D, t-11088)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-flow-many.mjs
         timeout-minutes: 10
       - name: A machine's Clean up workspaces cleans a chosen folder's build output, never the folder or its files (ADR-0064 Amendment B, t-10726)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-workspace-folders.mjs
         timeout-minutes: 10
       - name: The owner accepts several reports in Review together, one of them made stale on the way, and returns one (t-10701, t-11729)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-review-accept-several.mjs
         timeout-minutes: 10
       - name: The Tasks board's columns fit, scroll sideways, fold and widen (t-4304, t-11729)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-board-fit.mjs
         timeout-minutes: 10
       # t-12166: these three went red unseen with t-11729 (tabs below one column, an empty column folded) while no CI step ran them.
       - name: The Tasks board never scrolls as a page; its columns scroll their own cards, page by 50 and are tabs only below one column (t-5499, t-12166)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-board-scroll.mjs
         timeout-minutes: 15
       - name: The Tasks board view over real mesh tasks, its columns' widths and tabs by the board's own width (ADR-0095, t-12166)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-board-view.mjs
         timeout-minutes: 10
       - name: Board cards move by real pointer drags, refused moves say so, and a narrow board drags onto its tabs (t-5512, t-12166)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-board-drag.mjs
         timeout-minutes: 10
       - name: A chip's whole meaning shows as its tooltip on hover, keyboard focus and a tap, inside the window, in every look (t-12188)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-chip-tip.mjs
         timeout-minutes: 10
       - name: An image pasted or dropped on an agent's terminal goes to its machine and its path is typed; a Shell takes none (ADR-0199, t-11708)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-image-paste.mjs
         timeout-minutes: 10
       - name: A terminal agent's permission prompt is answered from Needs you through its waiting hook, on Home and the phone (ADR-0200, t-12368)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-permission-ask.mjs
         timeout-minutes: 10
       - name: A chat agent's unsent words and images stay when the window crosses the phone width, per agent (t-11898)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-chat-draft-width.mjs
         timeout-minutes: 10
       - name: On a narrow phone a working agent's top bar says its activity, not two truncated letters (t-11904)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-phone-doing-narrow.mjs
         timeout-minutes: 10
       - name: The owner moves and adds cards on a machine's own board from the window (ADR-0163, t-6186)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-machine-board-edit.mjs
         timeout-minutes: 10
       - name: Panes move by pointer events, so the desktop app's native file drop can stay on (t-3078)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-pane-move.mjs
         timeout-minutes: 5
       - name: Map, the theme editor and every place's subject open as panes in a tab and in a split, and come back after a reload (t-11609)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-place-panes.mjs
         timeout-minutes: 5
       - name: Start an agent makes a folder and clones a repository on the machine, with a token refused and written nowhere (ADR-0171)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-start-clone.mjs
         timeout-minutes: 5
       - name: A plugin's sandboxed frame reaches nothing and cannot stall or cover the window (ADR-0114)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-plugin-sandbox.mjs --engine chromium
         timeout-minutes: 10
       # WebKit is the desktop app's webview on macOS and Linux (T63); --with-deps installs its system libraries on this throwaway runner.
       - name: Install WebKit
+        id: webkit
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: '"$PW_DIR/node_modules/.bin/playwright-core" install --with-deps webkit'
       - name: The same plugin sandbox checks under WebKit
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: node scripts/e2e-plugin-sandbox.mjs --engine webkit
         timeout-minutes: 10
       - name: The same pane moves under WebKit (t-3078)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: node scripts/e2e-pane-move.mjs
         env:
           E2E_ENGINE: webkit
@@ -413,11 +466,13 @@ jobs:
       # binaries and WebKit are the ones above; these steps add 2.9 minutes to this job (run 48171450921;
       # all WebKit steps 5.2), which still ends well before the rust jobs.
       - name: A pane's head card, Board's Add task and Lock under WebKit (t-4513)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: node scripts/e2e-live-controls.mjs
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 10
       - name: Writing in Team chat reaches each agent as a person's message, under WebKit (t-4513)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-team-chat-post.mjs
           node scripts/e2e-everyone.mjs
@@ -425,11 +480,13 @@ jobs:
           E2E_ENGINE: webkit
         timeout-minutes: 10
       - name: With six panes a chat's message box stays inside its pane, under WebKit (t-4513)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: node scripts/e2e-pane-composer.mjs
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 5
       - name: The Agents list, tabs and file rows have no bar, under WebKit (t-4513)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-explorer-no-bars.mjs
         env:
@@ -437,122 +494,151 @@ jobs:
         timeout-minutes: 10
       # t-4664: the engines once disagreed here (Chromium cut names to "teal" where WebKit put a tab behind "+1"), so both run it.
       - name: A pane's tabs keep whole names or go behind "+N", in Chromium and WebKit (t-4664)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-tab-names.mjs
           E2E_ENGINE=webkit node scripts/e2e-tab-names.mjs
         timeout-minutes: 10
       - name: Nothing crosses a tab's frame, whatever marks it carries, in Chromium and WebKit (t-5159)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-tab-frame.mjs
           E2E_ENGINE=webkit node scripts/e2e-tab-frame.mjs
         timeout-minutes: 10
       # The shipped UI font (ADR-0024 Amendment B): S7 found Inter's tabular forms widening every hyphen ("login - fix") in both engines.
       - name: The UI font draws hyphens tight, digits tabular, and fetches Turkish letters early, in Chromium and WebKit
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-ui-font.mjs
           E2E_ENGINE=webkit node scripts/e2e-ui-font.mjs
         timeout-minutes: 10
       - name: A plan's limit never covers its window's name, down to 195 CSS px, in Chromium and WebKit (t-10295)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-quota-narrow.mjs
           E2E_ENGINE=webkit node scripts/e2e-quota-narrow.mjs
         timeout-minutes: 10
       - name: Every agent card design fits 320 px, in English, Turkish and forced colours (t-10761)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-card-fit.mjs
         timeout-minutes: 10
       - name: The demo's machines are one list on the desktop's Machines place and the phone's Machines page (t-12064)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-demo-machines.mjs
         timeout-minutes: 5
       # t-10920: the card editor had an end-to-end script (0.3.86/0.3.87's card designs and fields) that no CI step ran.
       - name: The agent card editor and design gallery work end to end (t-10920)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-card-editor.mjs
         timeout-minutes: 10
       - name: An agent card turns to its back (More) by keyboard, one at a time (t-11470)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-card-more.mjs
         timeout-minutes: 10
       # t-6626: it went red unseen for two days (t-5849's empty context box) while no CI step ran it.
       - name: The Agents list fits its width, each agent once and line two one fact (t-4238)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-agents-list-fit.mjs
         timeout-minutes: 10
       - name: The left list's groups are cards with a title band, in Chromium and WebKit (t-5122)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/screenshots-sidebar-groups.mjs
           E2E_ENGINE=webkit node scripts/screenshots-sidebar-groups.mjs
         timeout-minutes: 10
       - name: Device storage releases its database after each save and load (t-12413)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-device-store.mjs
           E2E_ENGINE=webkit node scripts/e2e-device-store.mjs
         timeout-minutes: 5
       - name: Escape reaches the terminal while a chip is hovered and closes only the tooltip when focused (t-12311)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-tip-escape.mjs
           E2E_ENGINE=webkit node scripts/e2e-tip-escape.mjs
         timeout-minutes: 10
       - name: The phone's bottom bar, Home's first request and its places, under WebKit (t-4513)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: node scripts/e2e-phone-frame.mjs
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 5
       - name: A chip's tooltip on hover, keyboard focus and a tap, inside the window, under WebKit (t-12188)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: node scripts/e2e-chip-tip.mjs
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 10
       - name: A window narrowed to a phone's width with an agent's chat open draws the phone, with no update loop (t-12201)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-phone-switch.mjs
         timeout-minutes: 5
       - name: The same switch to the phone layout, under WebKit (t-12201)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: node scripts/e2e-phone-switch.mjs
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 5
       - name: The phone's controls fit and are easy to tap at 360 and 390 px (t-9692; fixed for the settings shell in 088497705)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-phone-controls.mjs
         timeout-minutes: 5
       - name: A click or key in a plugin's frame gives the window activation and a timer gives none (ADR-0114 Amendment B, B3)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-plugin-gesture.mjs --engine chromium
           node scripts/e2e-plugin-gesture.mjs --engine webkit
         timeout-minutes: 5
       - name: A plugin's layout actions are taken only in the person's turn, and land beside it with the keyboard on the pane (ADR-0114 Amendment B)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-plugin-actions.mjs --engine chromium
           node scripts/e2e-plugin-actions.mjs --engine webkit
         timeout-minutes: 5
       - name: A plugin installed on the hub is offered, shown with the grant the hub keeps, and gone once removed (ADR-0114)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-plugin-hub.mjs
         timeout-minutes: 5
       - name: A plugin's prepared prompt waits in a real agent's box for the person's Send and is delivered once (ADR-0114 Amendment B, B5, t-5268)
+        if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
           node scripts/e2e-plugin-prepare.mjs
           E2E_ENGINE=webkit node scripts/e2e-plugin-prepare.mjs
         timeout-minutes: 8
       - name: Where you're signed in, Sign out, and the public address in every window (ADR-0067 rungs 4 and 5)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-sessions.mjs
         timeout-minutes: 5
       - name: A web server on the node previews in the window through the hub's own port (ADR-0088)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-preview.mjs
         timeout-minutes: 5
       - name: The node suggests an agent's web server by itself; More carries a dot until the card is seen (ADR-0088 Amendment B)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-preview-notice.mjs
         timeout-minutes: 5
       - name: Under a name the hub is reached by, the window connects only to its own WebSocket origin (t-583 W002)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-connect-src.mjs
         timeout-minutes: 5
       - name: Two browsers of the same person see the same themes and theme choice through the hub (ADR-0113 step 4)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-theme-sync.mjs
         timeout-minutes: 5
       - name: A chat agent the node stopped restarting says it ended with an error in its own header (RM-13, RM-65)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-failed-header.mjs
         timeout-minutes: 6
       - name: With six panes in a 1200 x 800 window a chat's message box stays inside its pane
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-pane-composer.mjs
         timeout-minutes: 5
       # The screens are compared in the pinned container the baselines are made in (scripts/visual/Dockerfile: its fonts, fontconfig and
       # Chromium), so a difference here is a difference: this runner's own fonts made every screen differ by 0.5-10.6 %. A gate since run
       # 47638268517 matched all 26 screens here at 0 pixels (t-3145); docs/screenshots/README.md says how baselines are made.
       - name: Screens against their baselines in the pinned container (scripts/visual-regression-docker.mjs)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         id: visual
         run: node scripts/visual-regression-docker.mjs
         timeout-minutes: 20
