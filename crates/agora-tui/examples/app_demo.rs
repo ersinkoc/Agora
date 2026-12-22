@@ -9,6 +9,7 @@ use agora_i18n::Arg;
 use agora_tui::app::{event_from, Action, App, Ctx, Row, Screen};
 use agora_tui::backend::Screen as Window;
 use agora_tui::pane::ColorMode;
+use agora_tui::render::Text;
 use agora_vt::{AlacrittyTerminal, Size, Terminal};
 use crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -23,12 +24,12 @@ fn text(id: &str, args: &[(&str, Arg)]) -> String {
     CATALOG.with(|c| c.render(id, args).unwrap_or_else(|| id.to_string()))
 }
 
-fn main() -> std::io::Result<()> {
-    let rows = vec![
+fn demo_rows(t: Text<'_>) -> Vec<Row> {
+    vec![
         Row {
             id: "mac/agent-1".into(),
             label: "claude-code · mint".into(),
-            state: "working".into(),
+            state: t("tui-state-working", &[]),
             needs_you: false,
             terminal: true,
             header: false,
@@ -41,7 +42,7 @@ fn main() -> std::io::Result<()> {
         Row {
             id: "mac/agent-2".into(),
             label: "codex · rose".into(),
-            state: "idle".into(),
+            state: t("tui-state-idle", &[]),
             needs_you: false,
             terminal: true,
             header: false,
@@ -54,7 +55,7 @@ fn main() -> std::io::Result<()> {
         Row {
             id: "win/agent-7".into(),
             label: "wrongstack · amber".into(),
-            state: "needs you".into(),
+            state: t("tui-state-needs-you", &[]),
             needs_you: true,
             terminal: true,
             header: false,
@@ -64,7 +65,22 @@ fn main() -> std::io::Result<()> {
             approval: String::new(),
             running: true,
         },
-    ];
+    ]
+}
+
+fn demo_details(id: &str, t: Text<'_>) -> Vec<String> {
+    let (machine, _) = id.split_once('/').unwrap_or_default();
+    vec![
+        t("tui-give-field-agent", &[("value", Arg::Str(id.into()))]),
+        t(
+            "tui-give-field-machine",
+            &[("value", Arg::Str(machine.into()))],
+        ),
+    ]
+}
+
+fn main() -> std::io::Result<()> {
+    let rows = demo_rows(&text);
     let mut screens: HashMap<String, AlacrittyTerminal> = HashMap::new();
     let colors = ColorMode::from_env(
         std::env::var("NO_COLOR").ok().as_deref(),
@@ -96,9 +112,9 @@ fn run(
         let mut last_key = Instant::now();
         loop {
             let active = app.active_agent().map(str::to_string);
-            let details = active.as_deref().map_or_else(Vec::new, |id| {
-                vec![format!("Agent {id}"), "Machine: mac".into()]
-            });
+            let details = active
+                .as_deref()
+                .map_or_else(Vec::new, |id| demo_details(id, &text));
             let term = active
                 .as_deref()
                 .and_then(|id| screens.get(id))
@@ -161,10 +177,7 @@ fn run(
                     Action::OpenLink { .. } | Action::InputFor { .. } | Action::Answer { .. } => {}
                     Action::Open(id) => {
                         let mut t = AlacrittyTerminal::new(Size { cols: 80, rows: 24 });
-                        t.feed(
-                            format!("\x1b[1m{id}\x1b[0m: a made-up screen; type here.\r\n$ ")
-                                .as_bytes(),
-                        );
+                        t.feed(format!("\x1b[1m{id}\x1b[0m\r\n$ ").as_bytes());
                         screens.insert(id, t);
                     }
                     Action::Close(id) => {
@@ -224,5 +237,20 @@ fn finish(raw: bool) {
     );
     if raw {
         let _ = crossterm::terminal::disable_raw_mode();
+    }
+}
+
+#[test]
+fn the_demo_uses_the_selected_language_and_the_agents_own_machine() {
+    for (locale, waiting, machine) in [
+        ("en", "Needs you", "Machine: win"),
+        ("tr", "Sizi bekliyor", "Makine: win"),
+    ] {
+        let catalog = agora_i18n::Catalog::for_locale(locale);
+        let t = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let rows = demo_rows(&t);
+        let row = &rows[2];
+        assert_eq!(row.state, waiting);
+        assert_eq!(demo_details(&row.id, &t)[1], machine);
     }
 }

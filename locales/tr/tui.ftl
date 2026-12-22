@@ -318,8 +318,8 @@ tui-activity-tool = { $tool } kullanıyor
 tui-activity-step = { $step }
 
 ## The app shell (ADR-0063 stage 2)
-tui-app-keys-tree = Ctrl K komutlar · Enter aç · q çık · N sizi bekleyen sıradaki ajan · y / n cevapla · s başlat · f klasör · x durdur · u devam · r değişiklikler · o dosyalar · b pano · d kaldır · a onay iste · v cihazlar · Tab sonraki bölüm · i ayrıntılar
-tui-app-keys-tree-viewer = Ctrl K komutlar · Enter aç · q çık · N sizi bekleyen sıradaki ajan · r değişiklikler · o dosyalar · b pano · a onay iste · Tab sonraki bölüm · i ayrıntılar
+tui-app-keys-tree = Ctrl K komutlar · Enter aç · q çık · N sizi bekleyen sıradaki ajan · y / n cevapla · s başlat · f klasör · x durdur · u devam · r değişiklikler · o dosyalar · b görevler · d kaldır · a onay iste · v cihazlar · Tab sonraki bölüm · i ayrıntılar
+tui-app-keys-tree-viewer = Ctrl K komutlar · Enter aç · q çık · N sizi bekleyen sıradaki ajan · r değişiklikler · o dosyalar · b görevler · a onay iste · Tab sonraki bölüm · i ayrıntılar
 tui-app-keys-terminal = Ctrl-] ya da F12 listeye dön · Tuşlarınız ajana gider · Alt+K komutlar · Alt+1…9 sekmeler · Alt+M fare
 tui-app-keys-terminal-viewer = Ctrl-] ya da F12 listeye dön · İzliyorsunuz: tuşlarınız gitmez · Alt+K komutlar · Alt+1…9 sekmeler · Alt+M fare
 tui-app-keys-terminal-waiting = Sizi bekliyor: Alt+Y izin verin · Alt+N reddedin · Ctrl-] ya da F12 listeye dön · Alt+K komutlar
@@ -447,8 +447,8 @@ tui-link-opened = { $url } açıldı
 tui-link-failed = { $url } açılamadı. Bunun yerine terminalden kopyalayın.
 tui-typing-needs-ok = Ctrl-] ardından g: { $agent } için bir saatliğine yazmaya izin verin. Önce onayınız gerekiyor.
 # ADR-0095: terminal istemcisinde bir projenin panosu ve "Bir ajana ver".
-tui-app-cmd-board = Seçili ajanın projesinin panosunu aç (b)
-tui-board-no-project = Seçili ajanın bir projesi yok, bu yüzden gösterilecek pano yok.
+tui-app-cmd-board = Seçili ajanın proje görevlerini aç (b)
+tui-board-no-project = Seçili ajanın projesi olmadığı için görev listesi gösterilemiyor.
 tui-board-title = Proje: { $project }
 tui-board-project-machine = { $project } · { $machine }
 tui-board-empty = Henüz görev yok. Ajanların bu proje için eklediği görevler burada görünür.
@@ -503,8 +503,8 @@ tui-board-keys = ↑↓ seç · q geri · Enter/g ver · m sun · r rapor · c k
 tui-board-keys-viewer = ↑↓ seç · c konuşma · f dosyalar · h geçmiş · q veya Esc geri
 tui-board-local-keys = ↑↓ seç · r rapor · c konuşma · f dosyalar · h geçmiş · q geri
 tui-board-local-give-keys = ↑↓ seç · Enter/g ver · r rapor · c konuşma · f dosyalar · h geçmiş · q geri
-tui-board-partial = Panonun yalnızca bir bölümü gösteriliyor.
-tui-board-local-give-unavailable = Bu panoyu tutan makine görevlerini henüz bir ajana veremiyor.
+tui-board-partial = Görevlerin yalnızca bir bölümü gösteriliyor.
+tui-board-local-give-unavailable = Bu görevleri saklayan makine henüz bir ajana görev veremiyor.
 tui-board-frozen = Bu pano ortak panoya taşınırken yalnızca okunabilir.
 tui-board-backlog-only = Yalnızca Bekleyen sütunundaki bir görev bir ajana verilebilir.
 tui-machine-name-id = { $name } · { $id }
@@ -697,8 +697,8 @@ tui-theme-error-more = …ve { $count } sorun daha.
 tui-theme-issue-in-scheme = { $scheme } renklerde: { $text }
 # ADR-0068 rung 5: layouts in the terminal client (docs/ux/layout.md, "The terminal client"). The panel names and the presets use the
 # web window's words (web.ftl layout-*), so both clients name the same thing the same way.
-tui-app-keys-tree-tiled = Ctrl K komutlar · Enter burada göster · q çık · h / l bölme · z büyüt · 1…6 yerleşim · w bölmeyi kapat · N sizi bekleyen sonraki · y / n cevapla · s başlat · f klasör · x durdur · u devam · r değişiklikler · o dosyalar · b pano · d kaldır · a onay iste · v cihazlar · Tab sonraki bölüm · i ayrıntılar
-tui-app-keys-tree-tiled-viewer = Ctrl K komutlar · Enter burada göster · q çık · h / l bölme · z büyüt · 1…6 yerleşim · w bölmeyi kapat · N sizi bekleyen sonraki · r değişiklikler · o dosyalar · b pano · a onay iste · Tab sonraki bölüm · i ayrıntılar
+tui-app-keys-tree-tiled = Ctrl K komutlar · Enter burada göster · q çık · h / l bölme · z büyüt · 1…6 yerleşim · w bölmeyi kapat · N sizi bekleyen sonraki · y / n cevapla · s başlat · f klasör · x durdur · u devam · r değişiklikler · o dosyalar · b görevler · d kaldır · a onay iste · v cihazlar · Tab sonraki bölüm · i ayrıntılar
+tui-app-keys-tree-tiled-viewer = Ctrl K komutlar · Enter burada göster · q çık · h / l bölme · z büyüt · 1…6 yerleşim · w bölmeyi kapat · N sizi bekleyen sonraki · r değişiklikler · o dosyalar · b görevler · a onay iste · Tab sonraki bölüm · i ayrıntılar
 tui-layout-panel-approvals = Sizi bekleyenler
 tui-layout-panel-fleet = Genel durum
 tui-layout-panel-empty = Boş bölme
@@ -752,7 +752,7 @@ tui-layout-cmd-follow-selection = Burada göster: listede seçilen ajan
 tui-layout-cmd-save = Yerleşimi “{ $name }” olarak kaydet
 tui-layout-cmd-save-as = Yerleşimi farklı kaydet…
 tui-layout-name-title = Yerleşimi kaydet
-tui-layout-name-hint = Yerleşime bir ad yazın, sonra Enter'a basın. Aynı adlı kayıtlı yerleşimin yerine geçer.
+tui-layout-name-hint = Adı yazıp Enter'a basın. Aynı adlı yerleşimin üzerine yazılır.
 tui-layout-cmd-use = “{ $name }” yerleşimini kullan
 tui-layout-cmd-delete = “{ $name }” yerleşimini sil
 tui-layout-cmd-reset = Yerleşimi sıfırla

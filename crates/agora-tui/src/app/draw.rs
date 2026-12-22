@@ -483,7 +483,8 @@ impl App {
                 t: s.t,
             };
             let items = self.commands(&cx);
-            let width = f.area().width.saturating_sub(4).min(60);
+            // Keep the query and its cursor in place as filtering changes the longest command.
+            let width = f.area().width.saturating_sub(4).min(80);
             let height = u16::try_from(items.len().max(1) + 3)
                 .unwrap_or(u16::MAX)
                 .min(f.area().height.saturating_sub(2));
@@ -518,8 +519,9 @@ impl App {
             let shown = usize::from(inner.height.saturating_sub(1)).max(1);
             let sel = p.selected.min(items.len().saturating_sub(1));
             let first = sel.saturating_sub(shown - 1);
+            let room = usize::from(inner.width.saturating_sub(2));
             for (i, (_, label)) in items.iter().enumerate().skip(first).take(shown) {
-                let line = Line::raw(format!("  {label}"));
+                let line = Line::from(vec![Span::raw("  "), Span::raw(fit_width(label, room))]);
                 lines.push(if i == sel { line.style(chosen) } else { line });
             }
             Paragraph::new(lines).render(inner, buf);

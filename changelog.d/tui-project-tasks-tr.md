@@ -1,0 +1,1 @@
+- The terminal client shows the full layout replacement warning at 80 columns in English and Turkish. Turkish shortcuts now name project tasks separately from the clipboard (t-12466).

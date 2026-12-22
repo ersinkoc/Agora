@@ -98,7 +98,19 @@ mod app_tests {
         colors: ColorMode,
         activity: Option<&str>,
     ) -> Vec<String> {
-        let mut tui = Tui::new(TestBackend::new(AREA.width, AREA.height)).unwrap();
+        draw_at(app, rows, term, colors, activity, AREA.width, &text)
+    }
+
+    fn draw_at(
+        app: &App,
+        rows: &[Row],
+        term: Option<&dyn Terminal>,
+        colors: ColorMode,
+        activity: Option<&str>,
+        width: u16,
+        t: Text<'_>,
+    ) -> Vec<String> {
+        let mut tui = Tui::new(TestBackend::new(width, AREA.height)).unwrap();
         let details = vec!["Machine: mac".to_string()];
         tui.draw(|f| {
             app.draw(
@@ -118,7 +130,7 @@ mod app_tests {
                     projects: None,
                     activity,
                     colors,
-                    t: &text,
+                    t,
                 },
             );
         })
@@ -133,6 +145,74 @@ mod app_tests {
                     .to_string()
             })
             .collect()
+    }
+
+    #[test]
+    fn the_palette_fits_the_bell_command_or_marks_the_cut_in_both_languages() {
+        let rows = rows();
+        for (locale, query) in [("en", "bell"), ("tr", "zil")] {
+            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let translate = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            let bell = translate("tui-app-cmd-bell-off", &[]);
+            let ctx = Ctx {
+                t: &translate,
+                ..cx(&rows)
+            };
+            for (width, left, room) in [(60, 2, 52), (80, 2, 72), (120, 20, 76)] {
+                let mut app = App::default();
+                let render =
+                    |app: &App| draw_at(app, &rows, None, ColorMode::Mono, None, width, &translate);
+                app.handle(Event::Key(Key::Ctrl('k')), &ctx);
+                assert_eq!(render(&app)[1].chars().nth(left), Some('┌'));
+                for c in query.chars() {
+                    app.handle(Event::Key(Key::Char(c)), &ctx);
+                }
+                let lines = render(&app);
+                assert_eq!(lines[1].chars().nth(left), Some('┌'));
+                let expected = fit_width(&bell, room);
+                assert!(
+                    lines[3].contains(&expected),
+                    "{locale} {width}: {}",
+                    lines[3]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_turkish_task_shortcut_names_tasks_in_the_menu_and_the_footer() {
+        let rows = rows();
+        let catalog = agora_i18n::Catalog::for_locale("tr");
+        let translate = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+        let mut app = App::default();
+        let render = |app: &App| draw_at(app, &rows, None, ColorMode::Mono, None, 320, &translate);
+        assert!(render(&app).last().unwrap().contains("b görevler"));
+        key(&mut app, &rows, Key::Ctrl('k'));
+        assert!(render(&app)
+            .iter()
+            .any(|line| line.contains("proje görevlerini aç (b)")));
+    }
+
+    #[test]
+    fn the_layout_replacement_warning_fits_eighty_columns_in_both_languages() {
+        let rows = rows();
+        let app = App {
+            palette: Some(Palette {
+                naming: true,
+                ..Palette::default()
+            }),
+            ..App::default()
+        };
+        for locale in ["en", "tr"] {
+            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let translate = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            let lines = draw_at(&app, &rows, None, ColorMode::Mono, None, 80, &translate);
+            assert!(
+                lines[3].contains(&translate("tui-layout-name-hint", &[])),
+                "{}",
+                lines[3]
+            );
+        }
     }
 
     #[test]
@@ -694,7 +774,7 @@ mod app_tests {
         assert!(line(2).contains("> q"));
         assert!(line(3).contains("tui-app-cmd-quit"));
         let cursor = tui.backend_mut().get_cursor_position().unwrap();
-        assert_eq!((cursor.x, cursor.y), (34, 2));
+        assert_eq!((cursor.x, cursor.y), (24, 2));
     }
 
     #[test]
@@ -736,7 +816,7 @@ mod app_tests {
             .unwrap();
             let buf = tui.backend().buffer();
             let line = (3..buf.area.height)
-                .map(|y| (11..69).map(|x| buf[(x, y)].symbol()).collect::<String>())
+                .map(|y| (3..77).map(|x| buf[(x, y)].symbol()).collect::<String>())
                 .find(|line| line.contains(marker))
                 .unwrap_or_default();
             displayed.push(line.trim().to_owned());
