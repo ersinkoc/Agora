@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
@@ -121,13 +121,18 @@ function TaskChip({ id, text, project, onChip }: { id: string; text: string; pro
   );
 }
 
+/** Whether a chip opens anything here (F518763). One that does not is text: a button that does nothing is a broken one. */
+const ChipOpens = createContext<(kind: string, value: string) => boolean>(() => true);
+
 function InlineRuns({ tokens, onChip, project }: { tokens: readonly InlineToken[]; onChip?: (kind: string, value: string) => void; project?: string }) {
+  const opens = useContext(ChipOpens);
   return <>
     {tokens.map((tok, i) => {
       if (tok.kind === 'text') return <span key={i}>{tok.text}</span>;
       if (tok.kind === 'bold') return <strong key={i}><InlineRuns tokens={tok.tokens} onChip={onChip} {...(project ? { project } : {})} /></strong>;
       if (tok.kind === 'code') return <code key={i} className="chat-mailbox__code-inline">{tok.text}</code>;
       if (tok.chip === 'task') return <TaskChip key={i} id={tok.value} text={tok.text} onChip={onChip} {...(project ? { project } : {})} />;
+      if (!opens(tok.chip, tok.value)) return <span key={i}>{tok.text}</span>;
       return (
         <button key={i} type="button" className={`chat-mailbox__chip chat-mailbox__chip--${tok.chip}`}
           onClick={() => onChip?.(tok.chip, tok.value)}>
@@ -186,6 +191,7 @@ export function TeamChatMailbox({
   filter = 'all',
   activity = false,
   scope = 'all',
+  oldest,
   onOpenAgent,
   onOpenBoard,
   onOpenFiles,
@@ -213,6 +219,9 @@ export function TeamChatMailbox({
   activity?: boolean;
   /** t-11057: which kind of list this is (`all`, `room`, `talk`, `agent`, `channel`), for its empty text. */
   scope?: string;
+  /** F518766: the window holds this many messages and no older ones (none: it holds them all). Said at the end of the list, since the
+   *  search and the chips look only at these. */
+  oldest?: number;
   onOpenAgent?: (id: string) => void;
   onOpenBoard?: (taskId: string) => void;
   onOpenFiles?: (path: string) => void;
@@ -343,15 +352,22 @@ export function TeamChatMailbox({
     else setMobileReading(false);
   };
 
+  // An agent writes `agent-35` for one on its own machine, and `<machine>/agent-35` for another's.
+  const agentNamed = (value: string) => {
+    const machine = active?.m.fromId?.split('/')[0];
+    const id = value.includes('/') || !machine ? value : `${machine}/${value}`;
+    return fleet.find((a) => a.id === id) ?? fleet.find((a) => a.name === value);
+  };
   const handleChip = (kind: string, value: string) => {
     if (kind === 'task') onOpenBoard?.(value);
     else if (kind === 'path') onOpenFiles?.(value);
     else if (kind === 'hash') onOpenChanges?.(value);
     else if (kind === 'agent') {
-      const match = fleet.find((a) => a.id === value || a.name === value);
+      const match = agentNamed(value);
       if (match) onOpenAgent?.(match.id);
     }
   };
+  const opens = (kind: string, value: string) => (kind === 'path' ? !!onOpenFiles : kind === 'hash' ? !!onOpenChanges : kind === 'agent' ? !!onOpenAgent && !!agentNamed(value) : true);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
@@ -404,6 +420,7 @@ export function TeamChatMailbox({
   }, [active, parsed]);
 
   return (
+    <ChipOpens.Provider value={opens}>
     <div ref={rootRef} className={`chat-mailbox ${reading ? 'chat-mailbox--reading' : ''}${selectedKey !== undefined ? ' chat-mailbox--picked' : ''}`} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="chat-mailbox__list-pane">
         <header className="chat-mailbox__head">
@@ -483,6 +500,7 @@ export function TeamChatMailbox({
           })}
             {virtualize && endIdx < rows.length && <div style={{ height: (rows.length - endIdx) * ROW_EST, flexShrink: 0 }} aria-hidden="true" />}
           </>}
+          {oldest !== undefined && <p data-chat-oldest="" className="m-0 px-3 py-2 text-xs text-muted">{t('team-chat-oldest', { count: oldest })}</p>}
         </div>
       </div>
 
@@ -549,5 +567,6 @@ export function TeamChatMailbox({
         )}
       </section>
     </div>
+    </ChipOpens.Provider>
   );
 }

@@ -260,7 +260,11 @@ More sizes and themes: `screens/panels-redesign-*` (desktop and narrow, dark and
   goes back to the row, and the panel stays open. Agent text is untrusted data: it is drawn as plain text only (never HTML or markdown,
   no clickable links), without control or bidirectional characters, in the rows and in the reading view. A window that opens, reloads
   or reconnects shows the recent messages from the hub (ADR-0103: up to 50); a person given a project sees its recent messages from
-  before the grant too, as they see its board and agents, and only the messages an agent of a project they were given sent.
+  before the grant too, as they see its board and agents, and only the messages an agent of a project they were given sent. The end of
+  the list says that older ones are neither shown nor searched. The open message shows every character that was sent (`src/**/a.ts`, a
+  whole commit, a UUID); a commit, a task or an agent in it is a link only where it opens something, and a bare `agent-7` is the one on
+  the writer's machine. Activity, hidden until Show activity, is a short announcement that a run began or ended, never one with a
+  result after it (t-13509).
 - **Writing in Team chat (t-3741):** the owner's and a member's window (never a viewer's) has a composer under Team chat while the hub
   offers it: **To** (everyone in a project, or one of its running agents, by project, in the window's own menu as **All projects**
   is, with each project's name heading its agents; t-4240; in a Team chat room its Everyone, and none for a room no running agent is in;

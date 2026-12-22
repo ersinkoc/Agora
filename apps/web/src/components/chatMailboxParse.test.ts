@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageModel } from '../net/view';
-import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxMessage, previewLine, tokenizeInline } from './chatMailboxParse';
+import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxMessage, previewLine, tokenizeInline, type InlineToken } from './chatMailboxParse';
 
 const msg = (body: string, overrides: Partial<MessageModel> = {}): MessageModel => ({
   from: 'agent-216',
@@ -129,5 +129,56 @@ describe('tokenizeInline task numbers', () => {
   it('chips a number standing as a word, short or long, and leaves one inside a name or a path as text', () => {
     expect(chips('Start with t-12, then t-1797656984306001.')).toEqual(['t-12', 't-1797656984306001']);
     expect(chips('see t-12.md, src/t-12, t-12-old and t-12_x')).toEqual([]);
+  });
+});
+
+// F518762: what the reader shows is what was sent. Each of these lost characters, or a part of itself.
+describe('the reader keeps the words of a message', () => {
+  const read = (body: string) => {
+    const p = parseMailboxMessage({ from: 'desk/agent-1', to: 'desk/agent-2', body, atMs: 1, crossMachine: false });
+    const text = (ts: readonly InlineToken[]): string => ts.map((x) => (x.kind === 'bold' ? text(x.tokens) : x.text)).join('');
+    return { p, all: [p.subject, ...p.blocks.map((b) => (b.kind === 'code' ? b.text : b.kind === 'list' ? b.items.map(text).join('\n') : text(b.tokens)))].join('\n') };
+  };
+  it.each([
+    ['a glob', 'Look at src/**/a.ts\nand lib/**/b.ts too'],
+    ['a power', '2 ** 3 ** 4 is large\nmore'],
+    ['a UUID', 'project id:b7cd6c7e-52a3-41e4-ae3e-273c729da528\nmore'],
+    ['a whole commit', 'pushed bf640dd7f8e23e1fb2a9236eb5a4298287403df2 now\nmore'],
+    ['a range', 'a 871bb370108bc7605e1c75899dd62558e2792ff4..caf233313239aa1b841c4e1ae381053e47c56435 b'],
+    ['a file with a checksum in its name', 'control-a65dda12f9dace91.exe'],
+    ['a checksum alone on its line', `sum\n${'0123456789abcdef'.repeat(4)}\nend`],
+    ['a rule', `head\n${'='.repeat(60)}\nend`],
+    ['code between fences on one line', 'run\n```npm test```\nthen push'],
+  ])('%s', (_, body) => {
+    const { p, all } = read(body);
+    for (const word of body.replace(/```/g, '').split(/\s+/)) expect(all).toContain(word);
+    expect(p.attachments).toHaveLength(0);
+    expect(p.blocks.every((b) => b.kind === 'paragraph')).toBe(true);
+  });
+  it('a message that begins with a code block keeps the block', () => {
+    const { p } = read('```rust\nfn main() {}\n```\nand after it');
+    expect(p.subject).toBe('fn main() {}');
+    expect(p.blocks.map((b) => b.kind)).toEqual(['code', 'paragraph']);
+    expect(p.preview).toContain('and after it');
+  });
+  it('still draws bold, and base64 as a card', () => {
+    expect(read('a **bold word** here').p.blocks[0]).toMatchObject({ tokens: [{ text: 'a ' }, { kind: 'bold' }, { text: ' here' }] });
+    expect(read(`part\n${'QUJDZGVm'.repeat(10)}`).p.attachments).toHaveLength(1);
+  });
+  it('finds a commit and a task written between backticks', () => {
+    const { p } = read('see `7979a7389` and `t-13509`');
+    for (const q of ['7979a7389', '7979a73', 't-13509']) expect(matchesMailboxSearch(p, q)).toBe(true);
+    expect(matchesMailboxSearch(p, 't-1350')).toBe(false);
+  });
+  it('hides an announcement as activity, never a result (F518764)', () => {
+    const activity = (body: string) => read(body).p.isActivity;
+    for (const body of ['done', '[#project] agent-3: done.', 'laptop agent-3 cargo DONE. Yours now.', 'agent-3: starting a cargo run on laptop']) expect(activity(body)).toBe(true);
+    for (const body of ['DONE t-12: 3 of 9 tests are red, do not release', 'Done, but the migration failed', 'cargo done. May I push?',
+      `cargo done. ${'node 3199/0, platform 323/0, '.repeat(6)}`]) expect(activity(body)).toBe(false);
+  });
+  it('cuts a long first line between two words (F518765)', () => {
+    const { p } = read(`${'abcdefghi '.repeat(12)}end`);
+    expect(p.subject.endsWith('abcdefghi…')).toBe(true);
+    expect(p.preview.startsWith('abcdefghi ')).toBe(true);
   });
 });

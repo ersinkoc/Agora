@@ -5230,6 +5230,7 @@ team-chat-empty-room-hint = Bu projedeki herkese yazılan mesajlar burada görü
 team-chat-empty-talk-title = Bu ikisi henüz birbirine yazmadı
 team-chat-empty-talk-hint = Yazdıklarında mesajları burada görünür.
 team-chat-search = Ara
+team-chat-oldest = Burada bütün odaların son { $count } mesajı tutulur. Daha eskileri gösterilmez ve aranmaz.
 team-chat-search-hint = Metin, gönderen, görev veya hash arayın
 team-chat-reply = Yanıtla
 team-chat-reply-to = Yanıtla: { $name }

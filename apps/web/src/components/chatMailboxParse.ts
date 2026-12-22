@@ -55,14 +55,26 @@ const CACHE = new WeakMap<MessageModel, ParsedMailboxMessage>();
 
 const CHANNEL_PREFIX = /^\[(#[^\]]+)\]\s*/;
 const ACTIVITY_START_RE = /(?:\b(?:starting a cargo run|one cargo run on|a cargo run on|cargo run on|perf window on|browser slot on)\b|I'll post ["']done["'])/i;
-const ACTIVITY_DONE_RE = /(?:^(?:\[[^\]]+\]\s*)?(?:(?:blackview|gmktec-ubuntu|mac|white)\/)?(?:agent-\d+[:\s]+)?done\b|\b(?:cargo (?:run )?done|gate on \w+(?: \w+)* ended|browser slot done|perf window (?:on \w+ )?(?:is clear|done))\b)/i;
+const ACTIVITY_DONE_RE = /(?:^(?:\[[^\]]+\]\s*)?(?:(?:blackview|gmktec-ubuntu|mac|white)\/)?(?:agent-\d+[:\s]+)?done(?:[.!]?\s*$|[.,]?\s+(?:a )?(?:cargo run|perf window|browser slot)\b)|\b(?:cargo (?:run )?done|gate on \w+(?: \w+)* ended|browser slot done|perf window (?:on \w+ )?(?:is clear|done))\b)/i;
+/** Activity is hidden until it is asked for, so only a short announcement is one: a longer text, or a "done" with a result after it ("DONE
+ *  t-12: 3 of 9 tests are red"), says more than that a run began or ended (F518764). */
+const ACTIVITY_MAX = 160;
 const HOST_RE = /\b(blackview|gmktec-ubuntu|mac|white)\b/i;
 const PART_HEADER_RE = /^---\s*PIECE\s+(.+?)\s+BEGIN(?:\s+\(([^)]+)\))?\s*---$/i;
 const PART_END_RE = /^---\s*PIECE\s+.+?\s+END\s*---$/i;
 const PART_LINE_RE = /^(?:part\s+\d+\/\d+|sha256[:=]\s*[0-9a-f]{8,64})\b/i;
 const BASE64_LINE_RE = /^[A-Za-z0-9+/=]{48,}$/;
+/** A line of base64 that begins a collapsed card. A checksum alone on its line or a rule of `=` is the message's own text (F518762). */
+const startsBase64 = (line: string) => BASE64_LINE_RE.test(line) && /[A-Z]/.test(line) && /[a-z]/.test(line);
+/** Bold as people write it: the stars touch the words. The stars of `src/**\/a.ts` and of `2 ** 3 ** 4` are text (F518762). */
+const BOLD = String.raw`(?<![\w/*.])\*\*(?=[^\s*])[^*\n]*?(?<=[^\s*])\*\*(?![\w/*])`;
+const BOLD_RE = new RegExp(BOLD, 'g');
+const withoutBold = (s: string) => s.replace(BOLD_RE, (x) => x.slice(2, -2));
+/** An opening fence has no backtick after it: "```npm test```" on one line is a sentence. */
+const isFence = (line: string) => /^\s*```[^`]*$/.test(line);
 
-const INLINE_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\bt-\d{1,20}\b|\b(?:blackview|gmktec-ubuntu|mac|white)\/agent-\d+\b|\bagent-\d+\b|(?:apps|crates|docs|scripts|locales|schema|manifests|bench|packages)\/[A-Za-z0-9._/-]+|\b[0-9a-f]{7,40}\b)/g;
+// A commit's number stands as a word: not a part of a UUID, a longer name or a file name (F518762).
+const INLINE_RE = new RegExp(String.raw`(\`[^\`\n]+\`|${BOLD}|\bt-\d{1,20}\b|(?<![\w./-])(?:[\w.-]+\/)?agent-\d+\b(?![\w/-])|(?<![\w./-])(?:apps|crates|docs|scripts|locales|schema|manifests|bench|packages)\/[A-Za-z0-9._/-]+|(?<![\w-])[0-9a-f]{7,40}(?![\w-]|\.\w))`, 'g');
 
 export function tokenizeInline(text: string): InlineToken[] {
   const out: InlineToken[] = [];
@@ -79,7 +91,7 @@ export function tokenizeInline(text: string): InlineToken[] {
       // t-10952: a task chip only where the number stands as a word (never `t-12.md` or `src/t-12`), as the window's other readers.
       if (!standsAsWord(text, idx, idx + tok.length)) out.push({ kind: 'text', text: tok });
       else out.push({ kind: 'chip', chip: 'task', text: tok, value: tok });
-    } else if (/^(?:(?:blackview|gmktec-ubuntu|mac|white)\/)?agent-\d+$/.test(tok)) {
+    } else if (/^(?:[\w.-]+\/)?agent-\d+$/.test(tok)) {
       out.push({ kind: 'chip', chip: 'agent', text: tok, value: tok });
     } else if (tok.includes('/')) {
       const cleanPath = tok.replace(/[.,;:!?)]+$/, '');
@@ -87,7 +99,7 @@ export function tokenizeInline(text: string): InlineToken[] {
       out.push({ kind: 'chip', chip: 'path', text: cleanPath, value: cleanPath });
       if (trail) out.push({ kind: 'text', text: trail });
     } else if (/^[0-9a-f]{7,40}$/.test(tok) && /[a-f]/.test(tok) && /\d/.test(tok)) {
-      out.push({ kind: 'chip', chip: 'hash', text: tok.slice(0, 9), value: tok });
+      out.push({ kind: 'chip', chip: 'hash', text: tok, value: tok });
     } else {
       out.push({ kind: 'text', text: tok });
     }
@@ -123,7 +135,7 @@ function extractAttachments(lines: string[]): { kept: string[]; attachments: Pat
       attachments.push({ name, part: meta, bytes, sha, raw: rawLines.join('\n') });
       continue;
     }
-    if (BASE64_LINE_RE.test(line.trim())) {
+    if (startsBase64(line.trim())) {
       const rawLines = [line];
       let bytes = line.trim().length;
       i++;
@@ -148,7 +160,7 @@ function parseBlocks(lines: string[]): BodyBlock[] {
   while (i < lines.length) {
     const line = lines[i] ?? '';
     if (!line.trim()) { i++; continue; }
-    if (line.trimStart().startsWith('```')) {
+    if (isFence(line)) {
       const lang = line.trimStart().slice(3).trim() || undefined;
       const code: string[] = [];
       i++;
@@ -172,7 +184,7 @@ function parseBlocks(lines: string[]): BodyBlock[] {
     const para: string[] = [];
     while (i < lines.length) {
       const cur = lines[i] ?? '';
-      if (!cur.trim() || cur.trimStart().startsWith('```') || /^\s*[-*•]\s+/.test(cur)) break;
+      if (!cur.trim() || isFence(cur) || /^\s*[-*•]\s+/.test(cur)) break;
       para.push(cur);
       i++;
     }
@@ -207,21 +219,26 @@ export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
   const allBlocks = parseBlocks(kept);
 
   const nonEmpty = kept.map((l) => l.trim()).filter(Boolean);
-  const firstClean = (nonEmpty[0] ?? (attachments[0] ? `[${attachments[0].name}]` : '')).replace(/\*\*/g, '');
+  // A message that begins with a code block: its first line of code names it, and the block stays whole.
+  const fenced = isFence(nonEmpty[0] ?? '');
+  const firstClean = withoutBold((fenced ? nonEmpty[1] ?? nonEmpty[0] : nonEmpty[0]) ?? (attachments[0] ? `[${attachments[0].name}]` : ''));
   let rawSubject = firstClean;
   if (rawSubject.length > 96) {
     const sent = /^.{12,96}?[.!?](?=\s|$)/.exec(rawSubject);
-    rawSubject = sent ? sent[0] : `${safeSlice(rawSubject, 95)}…`;
+    // Cut between two words, so the preview does not begin inside one (F518765); a single long word is cut where it stands.
+    const head = safeSlice(rawSubject, 95);
+    const space = head.search(/\s\S*$/);
+    rawSubject = sent ? sent[0] : `${space > 40 ? head.slice(0, space) : head}…`;
   }
   const subject = rawSubject;
   const firstIdx = kept.findIndex((l) => l.trim().length > 0);
-  const bodyLines = firstIdx >= 0 && firstClean === subject && (nonEmpty.length > 1 || attachments.length > 0)
+  const bodyLines = firstIdx >= 0 && !fenced && firstClean === subject && (nonEmpty.length > 1 || attachments.length > 0)
     ? [...kept.slice(0, firstIdx), ...kept.slice(firstIdx + 1)]
     : kept;
   const blocks = parseBlocks(bodyLines);
   // A first line cut to its first sentence keeps the rest for the preview.
   const cut = subject === firstClean ? '' : firstClean.slice(subject.endsWith('…') ? subject.length - 1 : subject.length).trim();
-  const restPreview = [cut, ...nonEmpty.slice(1)].filter(Boolean).join(' ').replace(/\*\*/g, '');
+  const restPreview = [cut, ...nonEmpty.slice(fenced ? 2 : 1)].filter(Boolean).map(withoutBold).join(' ');
   const preview = restPreview.length > 120 ? `${safeSlice(restPreview, 119)}…` : restPreview;
 
   const trimmed = bodyNoChan.trim();
@@ -229,7 +246,7 @@ export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
   const willPostDone = /I'll post ["']done["']/i.test(trimmed);
   const isStart = willPostDone || (!explicitDone && ACTIVITY_START_RE.test(trimmed));
   const isDone = !isStart && explicitDone;
-  const isActivity = (isStart || isDone) && trimmed.length < 480;
+  const isActivity = (isStart || isDone) && trimmed.length <= ACTIVITY_MAX && !trimmed.includes('?');
   const activityKind = isStart ? 'start' : isDone ? 'done' : undefined;
   const hostMatch = HOST_RE.exec(trimmed);
   const activityHost = hostMatch?.[1]?.toLowerCase();
@@ -276,15 +293,20 @@ export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
 const EXACT_TASK_RE = /^t-\d{3,6}$/;
 const EXACT_HASH_RE = /^[0-9a-f]{7,40}$/;
 
+/** Whether `term` stands in the text as a word, or with `start` as the start of one: a number in a code block or between backticks has no chip. */
+function standsIn(text: string, term: string, start = false): boolean {
+  return new RegExp(`(?<![\\w-])${term}${start ? '' : '(?![\\w-])'}`).test(text);
+}
+
 /** Matches space-separated search terms; task ids (`t-5967`) and commit hashes match extracted tokens cleanly. */
 export function matchesMailboxSearch(p: ParsedMailboxMessage, query: string): boolean {
   const trimmed = query.trim().toLowerCase();
   if (!trimmed) return true;
   for (const term of trimmed.split(/\s+/)) {
     if (EXACT_TASK_RE.test(term)) {
-      if (!p.tasks.some((id) => id.toLowerCase() === term)) return false;
+      if (!p.tasks.some((id) => id.toLowerCase() === term) && !standsIn(p.searchText, term)) return false;
     } else if (EXACT_HASH_RE.test(term) && /[a-f]/.test(term) && /\d/.test(term)) {
-      if (!p.hashes.some((h) => h.toLowerCase().startsWith(term))) return false;
+      if (!p.hashes.some((h) => h.toLowerCase().startsWith(term)) && !standsIn(p.searchText, term, true)) return false;
     } else if (!p.searchText.includes(term)) {
       return false;
     }

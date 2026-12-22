@@ -15,7 +15,7 @@ import { chatRooms, chatUnread, inChat, roomKey, talkPair, type ChatRoom, type C
 import { agentKindOf } from '../net/fleet';
 import { visible } from '../net/hidden';
 import { isOwnPost, useMineVersion } from '../net/teamChatPost';
-import { TEAM_CHANNEL, type MessageModel } from '../net/view';
+import { HELD_MESSAGES, TEAM_CHANNEL, type MessageModel } from '../net/view';
 import type { NoticeRowModel } from '../net/notices';
 import type { PanelState } from '../layout/panels';
 import { ALL_BOARDS, type Place, type PlaceProps } from './place';
@@ -235,6 +235,7 @@ function ChatMain(p: PlaceProps) {
       filter={filter}
       activity={activity}
       scope={scope}
+      {...(messages.length >= HELD_MESSAGES ? { oldest: HELD_MESSAGES } : {})}
       onOpenAgent={(id) => nav.go('agents', id)}
       onOpenBoard={() => nav.go('board')}
       onOpenChanges={() => nav.go('board', ALL_BOARDS, false, 'changes')}

@@ -350,4 +350,26 @@ describe('TeamChatMailbox', () => {
     // A channel the window cannot place keeps its name, without the hash.
     expect(to[2]).toBe('→ project');
   });
+
+  it('an agent in a message opens on the machine it was written on, and what opens nothing is text (F518763)', () => {
+    const base = demoAgents[0]!;
+    const fleet = [{ ...base, id: 'desk/agent-7', name: 'one' }, { ...base, id: 'my-laptop.local/agent-7', name: 'two' }];
+    const onOpenAgent = vi.fn();
+    const m: MessageModel = { from: 'two', fromId: 'my-laptop.local/agent-7', to: '#project', atMs: now, crossMachine: false, body: 'ask agent-7, desk/agent-7 or agent-99\nabout apps/web/a.ts' };
+    act(() => root.render(<TeamChatMailbox messages={[m]} fleet={fleet} now={now} title="All" folderKey="all" onOpenAgent={onOpenAgent} />));
+    const chips = [...host.querySelectorAll<HTMLButtonElement>('.chat-mailbox__reader-pane .chat-mailbox__chip')];
+    expect(chips.map((c) => c.textContent)).toEqual(['agent-7', 'desk/agent-7']);
+    act(() => chips.forEach((c) => c.click()));
+    expect(onOpenAgent.mock.calls).toEqual([['my-laptop.local/agent-7'], ['desk/agent-7']]);
+    expect(host.textContent).toContain('agent-99');
+    expect(host.textContent).toContain('about apps/web/a.ts');
+  });
+
+  it('says at the end of the list that older messages are not here (F518766)', () => {
+    const draw = (oldest?: number) => act(() => root.render(<TeamChatMailbox messages={messages} fleet={demoAgents} now={now} title="All" folderKey="all" {...(oldest ? { oldest } : {})} />));
+    draw();
+    expect(host.querySelector('[data-chat-oldest]')).toBeNull();
+    draw(50);
+    expect(host.querySelector('.chat-mailbox__list')?.lastElementChild?.textContent).toBe('The latest 50 messages of all rooms are kept here. Older ones are not shown or searched.');
+  });
 });

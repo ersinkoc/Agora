@@ -4,7 +4,7 @@
 // the screen and goes back, so the mailbox leaves out its own title and Back.
 import { useContext, useEffect, useMemo } from 'react';
 import type { AgentTileModel } from '../model';
-import type { MessageModel } from '../net/view';
+import { HELD_MESSAGES, type MessageModel } from '../net/view';
 import { writeAddress } from '../shell/nav';
 import { chatHash, phoneScreen } from './nav';
 import { messageKeys, TeamChatMailbox, upgradeMessageKey } from '../components/TeamChatMailbox';
@@ -66,7 +66,7 @@ export function PhoneChat({ item, message, fleet, messages, onFolder, onBack, on
   return <div className="phone-chat" data-phone-chat="folder">
     <TeamChatMailbox messages={view.shown} notices={view.shownNotices} fleet={fleet} now={now} title={view.title} facts={view.facts}
       folderKey={view.folderKey} {...(view.roomProjectId ? { roomProjectId: view.roomProjectId } : {})} machineTags={view.machineTags}
-      hideComposer={view.hideComposer} titled={false} foldComposer onOpenAgent={onOpen}
+      hideComposer={view.hideComposer} titled={false} foldComposer {...(messages.length >= HELD_MESSAGES ? { oldest: HELD_MESSAGES } : {})} onOpenAgent={onOpen}
       open={{ key: message, onOpen: (key) => (key === undefined ? onBack() : onFolder(item as string, key)) }} />
   </div>;
 }

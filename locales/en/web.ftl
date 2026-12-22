@@ -5508,6 +5508,7 @@ team-chat-empty-room-hint = Messages to everyone in this project show here.
 team-chat-empty-talk-title = These two haven't written to each other yet
 team-chat-empty-talk-hint = Their messages show here when they do.
 team-chat-search = Search
+team-chat-oldest = The latest { $count } messages of all rooms are kept here. Older ones are not shown or searched.
 team-chat-search-hint = Search text, sender, task or hash
 team-chat-reply = Reply
 # t-6063: the phone's folded composer under a message, before Reply opens it.
