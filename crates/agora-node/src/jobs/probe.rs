@@ -75,7 +75,8 @@ pub fn answer(probe: impl FnOnce() -> bool + Send + 'static, limit: Duration) ->
 const CAP_GRAIN: u64 = 1 << 20;
 
 /// The runner's settings: the owner's slots and caps where the policy gives them, else the machine's own (taken now, never from each
-/// reading); with no cap at all where the machine cannot cap a job (`capped` false: only reached with `jobs.uncapped = on`). A cap
+/// reading). Where the machine cannot cap a job (`capped` false: only reached with `jobs.uncapped = on`), there is no cap at all, but on a
+/// system whose runner can watch a job's memory (macOS, t-12690) the same numbers are the limits it ends a job over. A cap
 /// over the machine's memory is taken as the machine's memory; every cap is a whole number of [`CAP_GRAIN`].
 pub fn config(
     policy: &JobsPolicy,
@@ -101,7 +102,8 @@ pub fn config(
             .or(d)
             .map(|c| (c / CAP_GRAIN).max(1) * CAP_GRAIN)
     };
-    let caps = if capped {
+    let watched = !capped && agora_platform::TREE_MEMORY_WATCHED;
+    let caps = if capped || watched {
         Caps {
             build: cap(0, fallback.build),
             test: cap(1, fallback.test),
@@ -116,6 +118,7 @@ pub fn config(
         target_budget: policy.target_budget.unwrap_or(TARGET_BUDGET),
         slots,
         caps,
+        watched,
         node_pid: std::process::id(),
         sweep_orphans: true,
     }
@@ -165,7 +168,15 @@ mod tests {
         assert!(c.caps.build.is_some_and(|b| b >= 6 << 30));
         assert_eq!(c.target_budget, TARGET_BUDGET);
         let none = config(&policy, &machine, false, "/d".into());
-        assert_eq!(none.caps, Caps::default());
+        // Where the runner watches a job's memory itself (macOS), the same numbers are its limits, never said as caps.
+        assert_eq!(none.watched, agora_platform::TREE_MEMORY_WATCHED);
+        let limits = if none.watched {
+            c.caps
+        } else {
+            Caps::default()
+        };
+        assert_eq!(none.caps, limits);
+        assert!(!c.watched);
     }
 
     /// A cap is read back from the kernel, which keeps it in whole pages: every cap, the machine's own share or the owner's, is a whole

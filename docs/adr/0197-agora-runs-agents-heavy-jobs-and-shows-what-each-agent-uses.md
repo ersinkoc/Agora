@@ -427,6 +427,14 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   of every process ever in it, the commit now (measured to fall when the tree frees memory) and the peak, which counts a commit the cap
   refused (1.13 GB read against a 512 MiB cap), so the peak is no bound of the cap there. Tests on WHITE, each seen failing with its piece
   removed: the platform's winjob tests (red: class, cap and lowering off) and the runner's three Windows tests (red: the cap left out).
+- **Section 5 step 3 on macOS: the watched limit** (t-12690). Until now a macOS job (only with `jobs.uncapped = on`) ran with no bound:
+  `tree_memory_bytes` had no caller. The job's own thread now reads its tree's memory every 500 ms (one process table, 2 to 4.5 ms as
+  measured above) and over its class's limit ends the tree with the same end as at a cap, `memory_cap`. The limits are the numbers a cap
+  would have (the owner's or the machine's share), a confined agent's job included; a bench has none. No `memory_cap_bytes` is said, since
+  nothing is capped, and `jobs.uncapped = on` is still what turns jobs on there. The job also says its peak memory now. Ending a job there
+  (its limit, a timeout, a cancel) also ends the members of its tree that are in a process group of their own, by pid and start time:
+  a signal to the job's group alone left them running. What survives on macOS: a process that left the tree by a double fork, which is
+  neither counted nor ended, and what a job that ended by itself left in another group.
 - **Section 5 step 3, the runner, slice (b3a): the runner in memory** (t-11275; `agora_node::jobs::runner`). `Runner::start` runs jobs;
   `Runner::new` stays the runner that is off, and no node starts one yet (b3c wires it, off by default until the maintainer says). `submit`
   is the one boundary every caller passes: the published limits from the tool's own constants (`agora_mesh::mcp::jobs`), the variables a job

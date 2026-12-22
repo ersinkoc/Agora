@@ -7136,6 +7136,10 @@ pub struct PipedStart {
 /// it is false, a job's cap is a scope's ([`in_job_scope`]) or there is none.
 pub const TREE_CAPS_MEMORY: bool = cfg!(windows);
 
+/// ADR-0197 section 2 (t-12690): whether a job's runner has to watch its memory here ([`tree_memory_bytes`]) and end it over its limit,
+/// because the system offers neither a scope nor a job object to hold it (macOS).
+pub const TREE_MEMORY_WATCHED: bool = cfg!(target_os = "macos");
+
 /// Starts `s` with its standard input and output piped ([`std::process::Child::stdin`] and `stdout` are set), keeping only its
 /// standard streams (every other descriptor of this process is closed at its `exec`), with no console window on Windows. On Linux,
 /// once [`start_terminals_through_step`] was called, it goes through the start step as a terminal start does (ADR-0160 step 4): the

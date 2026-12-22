@@ -37,6 +37,9 @@ const FIGURES_EVERY: Duration = Duration::from_secs(1);
 const LEFT_GRACE: Duration = Duration::from_millis(500);
 /// How many chunks of output wait between the readers and the job's loop; a job that writes faster waits on its own pipe.
 const CHUNKS_WAITING: usize = 16;
+/// How often a job's memory is read where the runner watches it itself ([`Place::memory_watch`]): a program can pass its limit by what it
+/// takes in this time.
+const WATCH_EVERY: Duration = Duration::from_millis(500);
 /// How many chunks one turn of the job's loop takes before it looks at a cancel, the time limit and the scope again.
 const CHUNKS_PER_TURN: usize = 64;
 
@@ -61,6 +64,9 @@ pub struct Place<'a> {
     pub target_dir: Option<PathBuf>,
     /// The memory cap of its scope; `None`: no cap.
     pub memory_cap: Option<u64>,
+    /// The memory its tree may hold where the system can hold it to no cap (macOS, t-12690): read every [`WATCH_EVERY`], and the job is
+    /// ended over it. A bound by monitoring, so never said as a cap ([`Outcome::memory_cap_bytes`]); `None`: not watched.
+    pub memory_watch: Option<u64>,
     /// The scope's name (`agora-job-<agent>-<job>-<node pid>`), made into its unit by the platform.
     pub scope_name: String,
 }
@@ -230,6 +236,45 @@ impl Scope {
     }
 }
 
+/// A job's memory where the runner has to watch it itself ([`Place::memory_watch`]).
+struct Watched {
+    /// The most read so far.
+    peak: Option<u64>,
+    read_at: Option<Instant>,
+}
+
+impl Watched {
+    /// Reads what the tree of `pid` holds, at most every [`WATCH_EVERY`], on the job's own thread; whether it is over `max`. A tree that
+    /// is gone, or cannot be read this time, is not over.
+    fn over(&mut self, pid: u32, max: u64) -> bool {
+        if self.read_at.is_some_and(|t| t.elapsed() < WATCH_EVERY) {
+            return false;
+        }
+        let now = agora_platform::tree_memory_bytes(pid).ok();
+        self.read_at = Some(Instant::now());
+        self.peak = self.peak.max(now);
+        now.is_some_and(|n| n > max)
+    }
+}
+
+/// The processes at or below `root` that are not in process group `job`, which the job's first process leads (a shell's job control, a
+/// `setsid`).
+fn in_groups_of_their_own(root: u32, job: u32) -> Vec<agora_platform::ProcessIdentity> {
+    let tree = |root| agora_platform::process_tree(root).unwrap_or_default();
+    let mut members: Vec<agora_platform::ProcessIdentity> = tree(root)
+        .iter()
+        .filter_map(|p| agora_platform::process_identity(p.pid).ok())
+        .filter(|id| id.pid != job && id.group != job)
+        .collect();
+    if !members.is_empty() {
+        // A pid in the tree before and after its identity was read is that member; one that ended in between and was given to another
+        // process is under `root` no more.
+        let still = tree(root);
+        members.retain(|id| still.iter().any(|p| p.pid == id.pid));
+    }
+    members
+}
+
 /// Whether the scope at `dir` holds exactly the cap `cap` (Linux `memory.max`): never "about" it, so a cap that did not apply is caught.
 /// The kernel keeps it in whole pages, so the caps the runner asks for are whole MiB (`probe::CAP_GRAIN`).
 fn cap_in_force(dir: &Path, cap: u64) -> bool {
@@ -370,10 +415,38 @@ pub fn run(
     let limit = job.timeout;
     let mut tree_usage: Option<agora_platform::ScopeUsage> = None;
     let mut tree_read: Option<Instant> = None;
+    let mut watched = Watched {
+        peak: None,
+        read_at: None,
+    };
     // Ends the tree and then what is left in the scope (helpers that left the job's group), as a stop ends an agent's.
     let mut left_ended = 0usize;
     let mut end_all = |child: &mut std::process::Child, scope: &Scope| {
+        // A signal to the job's process group does not reach what it started in a group of its own; where no scope or job object holds
+        // those either (macOS), they are named before the tree falls apart and ended one by one.
+        let mut apart = if agora_platform::TREE_MEMORY_WATCHED {
+            in_groups_of_their_own(pid, pid)
+        } else {
+            Vec::new()
+        };
         agora_platform::kill_tree(child, &tree);
+        // And what those started in between.
+        for i in 0..apart.len() {
+            let since = in_groups_of_their_own(apart[i].pid, pid);
+            // Asked after the look: a pid given to another process since names a stranger, and so does all below it.
+            if !agora_platform::process_still_running(&apart[i]) {
+                continue;
+            }
+            for new in since {
+                if !apart.contains(&new) {
+                    apart.push(new);
+                }
+            }
+        }
+        for member in &apart {
+            left_ended +=
+                usize::from(agora_platform::kill_process_if_same(member).unwrap_or(false));
+        }
         if let Some(s) = &scope.found {
             left_ended += agora_platform::end_agent_scope(s, SCOPE_GRACE);
         }
@@ -401,6 +474,10 @@ pub fn run(
         if stop.load(Ordering::SeqCst) {
             end_all(&mut child, &scope);
             break Ended::Cancelled;
+        }
+        if place.memory_watch.is_some_and(|max| watched.over(pid, max)) {
+            end_all(&mut child, &scope);
+            break Ended::MemoryCap;
         }
         match agora_platform::try_wait_tree(&mut child, &tree) {
             Ok(Some(status)) => {
@@ -476,7 +553,8 @@ pub fn run(
         duration: started.elapsed(),
         memory_peak_bytes: found
             .then_some(scope.peak)
-            .or(tree_usage.as_ref().map(|u| u.memory_peak_bytes)),
+            .or(tree_usage.as_ref().map(|u| u.memory_peak_bytes))
+            .or(watched.peak),
         cpu_ms: found
             .then_some(scope.cpu_usec / 1000)
             .or(tree_usage.as_ref().map(|u| u.cpu_usec / 1000)),
@@ -648,6 +726,7 @@ mod tests {
             sandbox: None,
             target_dir: Some(checkout.join("target-of-worktree")),
             memory_cap: None,
+            memory_watch: None,
             scope_name: format!("agora-job-test-{tag}-{}", std::process::id()),
         }
     }
@@ -1108,6 +1187,118 @@ mod tests {
         assert_eq!(out.ended, Ended::MemoryCap);
         assert_eq!(out.memory_cap_bytes, Some(32 << 20));
         assert!(out.memory_peak_bytes.unwrap() > 0);
+    }
+
+    /// t-12690: where the system holds a job to no memory cap (macOS), one whose tree passes its limit is ended, a child that grows
+    /// included, told with the same word as at a cap; and no cap is claimed for it.
+    #[cfg(unix)]
+    #[test]
+    fn a_watched_job_whose_child_passes_its_limit_is_ended_at_its_memory() {
+        if !agora_platform::TREE_MEMORY_WATCHED {
+            return;
+        }
+        let (_d, root) = checkout();
+        let mut p = place(&root, "watch");
+        p.memory_watch = Some(64 << 20);
+        // The child holds about 200 MB (this machine has far more) and stays; it writes its pid, which must be gone afterwards.
+        let grow = "/bin/sh -c 'echo $$ > grower; x=$(head -c 200000000 /dev/zero | tr \"\\0\" a); sleep 20; echo ${#x}'";
+        // The second time in a process group of its own (`set -m`, a shell's job control), which a signal to the job's group does not
+        // reach.
+        for (n, script) in [
+            (0x21, format!("{grow}; echo after")),
+            (0x22, format!("set -m; {grow} & wait; echo after")),
+        ] {
+            let _ = std::fs::remove_file(root.join("grower"));
+            let (_l, file) = log_n(&root, n);
+            let out = run(
+                &job(&script),
+                &p,
+                file,
+                &no_secrets,
+                &AtomicBool::new(false),
+            );
+            assert_eq!(out.ended, Ended::MemoryCap, "{out:?}");
+            assert!(out.memory_peak_bytes.unwrap() > 64 << 20, "{out:?}");
+            assert_eq!(out.memory_cap_bytes, None, "watched, never capped");
+            assert!(!out.tail.contains("after"), "{out:?}");
+            gone(&root.join("grower"));
+        }
+    }
+
+    /// t-12690: a time limit and a cancel end a child in a group of its own too, where nothing but the runner holds a job's tree (macOS).
+    #[cfg(unix)]
+    #[test]
+    fn a_job_ended_early_leaves_no_child_in_a_group_of_its_own() {
+        if !agora_platform::TREE_MEMORY_WATCHED {
+            return;
+        }
+        let (_d, root) = checkout();
+        for cancelled in [false, true] {
+            let _ = std::fs::remove_file(root.join("apart"));
+            let (_l, file) = log_n(&root, 0x31 + u8::from(cancelled));
+            let mut j = job("set -m; /bin/sh -c 'echo $$ > apart; sleep 20; :' & wait");
+            j.timeout = Duration::from_secs(if cancelled { 30 } else { 1 });
+            let stop = AtomicBool::new(false);
+            let out = std::thread::scope(|s| {
+                if cancelled {
+                    s.spawn(|| {
+                        std::thread::sleep(Duration::from_secs(1));
+                        stop.store(true, Ordering::SeqCst);
+                    });
+                }
+                run(&j, &place(&root, "apart"), file, &no_secrets, &stop)
+            });
+            let expected = if cancelled {
+                Ended::Cancelled
+            } else {
+                Ended::Timeout { limit_s: 1 }
+            };
+            assert_eq!(out.ended, expected, "{out:?}");
+            gone(&root.join("apart"));
+            assert!(out.left_ended >= 1, "{out:?}");
+        }
+    }
+
+    /// The process whose pid is in `file` has ended (a killed one is there a moment longer until it is collected).
+    #[cfg(unix)]
+    fn gone(file: &Path) {
+        let pid: u32 = std::fs::read_to_string(file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let ended = (0..100).any(|_| {
+            let ended = agora_platform::process_stats(pid).is_err();
+            if !ended {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            ended
+        });
+        assert!(ended, "process {pid} of {file:?} still runs");
+    }
+
+    /// t-12690: a watched job under its limit ends as it ended, with the most it held.
+    #[cfg(unix)]
+    #[test]
+    fn a_watched_job_under_its_limit_ends_as_it_ended() {
+        if !agora_platform::TREE_MEMORY_WATCHED {
+            return;
+        }
+        let (_d, root) = checkout();
+        let mut p = place(&root, "watch-under");
+        p.memory_watch = Some(512 << 20);
+        let (_l, file) = log_in(&root);
+        let out = run(
+            &job("sleep 1; exit 3"),
+            &p,
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.ended, Ended::Exit(3), "{out:?}");
+        let peak = out.memory_peak_bytes.unwrap();
+        assert!(peak > 0 && peak < 512 << 20, "{out:?}");
+        assert_eq!(out.memory_cap_bytes, None);
     }
 
     /// t-11956: a PowerShell job, with this process's variables (PowerShell needs the system's own).

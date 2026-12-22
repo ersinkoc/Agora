@@ -53,6 +53,9 @@ pub struct Config {
     pub slots: Slots,
     /// Each class's memory cap; `None`: no cap.
     pub caps: Caps,
+    /// The system can hold no job to `caps` (macOS): the runner watches each job's memory and ends it over its class's (t-12690). A job's
+    /// view then says no cap, since none is in force.
+    pub watched: bool,
     /// This node's process id, in each job's scope name.
     pub node_pid: u32,
     /// At start, end the job scopes a node that is gone left behind (never in a test that shares the machine with a node).
@@ -624,6 +627,7 @@ impl Inner {
                     .cfg
                     .caps
                     .of(e.view.class)
+                    .filter(|_| !self.cfg.watched)
                     .filter(|_| e.place.sandbox.is_none() || agora_platform::TREE_CAPS_MEMORY);
                 let key = e.place.target_key.clone();
                 let view = e.view.clone();
@@ -708,6 +712,11 @@ impl Inner {
             sandbox: sandbox.as_ref(),
             target_dir: target_dir.ok(),
             memory_cap: entry.view.memory_cap_bytes,
+            memory_watch: self
+                .cfg
+                .watched
+                .then(|| self.cfg.caps.of(entry.view.class))
+                .flatten(),
             scope_name: format!(
                 "agora-job-{}-{hex}-{}",
                 entry.view.agent.as_str(),
@@ -1161,6 +1170,10 @@ mod tests {
     }
 
     fn rig_capped(slots: Slots, real: bool, caps: Caps) -> Rig {
+        rig_with(slots, real, caps, false)
+    }
+
+    fn rig_with(slots: Slots, real: bool, caps: Caps, watched: bool) -> Rig {
         let dir = Dir::new("rig");
         let runs: Runs = Arc::new(Mutex::new(BTreeMap::new()));
         runs.lock().unwrap().insert("agent-1".into(), [1; 16]);
@@ -1216,6 +1229,7 @@ mod tests {
                 target_budget: u64::MAX,
                 slots,
                 caps,
+                watched,
                 node_pid: std::process::id(),
                 sweep_orphans: false,
             },
@@ -1562,6 +1576,7 @@ mod tests {
                     target_budget: u64::MAX,
                     slots: slots(1, 1),
                     caps: Caps::default(),
+                    watched: false,
                     node_pid: 1,
                     sweep_orphans: false,
                 },
@@ -1657,6 +1672,7 @@ mod tests {
                 target_budget: u64::MAX,
                 slots: slots(1, 1),
                 caps: Caps::default(),
+                watched: false,
                 node_pid: 1,
                 sweep_orphans: false,
             },
@@ -1716,6 +1732,7 @@ mod tests {
                 target_budget: u64::MAX,
                 slots: slots(1, 1),
                 caps: Caps::default(),
+                watched: false,
                 node_pid: 1,
                 sweep_orphans: false,
             },
@@ -1859,6 +1876,38 @@ mod tests {
         none.release.store(true, Ordering::SeqCst);
     }
 
+    /// t-12690: where the runner watches a job's memory itself (macOS), its class's limit reaches the job, a confined agent's too, and no
+    /// view ever says a cap.
+    #[test]
+    fn a_watched_jobs_limit_ends_it_and_is_never_shown_as_a_cap() {
+        if !agora_platform::TREE_MEMORY_WATCHED {
+            return;
+        }
+        let caps = Caps {
+            test: Some(64 << 20),
+            ..Caps::default()
+        };
+        let r = rig_with(slots(1, 1), true, caps, true);
+        let mut big = req("sh");
+        big.class = Class::Test;
+        big.argv = [
+            "/bin/sh",
+            "-c",
+            "x=$(head -c 200000000 /dev/zero | tr '\\0' a); sleep 20; echo ${#x}",
+        ]
+        .map(String::from)
+        .into();
+        let j = r.runner.submit(&a(1), big).unwrap();
+        let v = ended(&r, &a(1), j.job_id);
+        assert_eq!(v.ended, Some(Ended::MemoryCap), "{v:?}");
+        assert!(v.memory_peak_bytes.is_some_and(|b| b > 64 << 20), "{v:?}");
+        let told = r.told.lock().unwrap();
+        assert!(
+            told.iter().all(|v| v.memory_cap_bytes.is_none()),
+            "{told:?}"
+        );
+    }
+
     /// An agent started again as a new run, or stopped, has its jobs end as gone at the next tick.
     #[test]
     fn a_new_run_of_an_agent_ends_its_old_runs_jobs_at_the_tick() {
@@ -1999,6 +2048,7 @@ mod tests {
                 target_budget: u64::MAX,
                 slots: slots(1, 1),
                 caps: Caps::default(),
+                watched: false,
                 node_pid: 1,
                 sweep_orphans: false,
             },

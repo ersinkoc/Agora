@@ -163,7 +163,7 @@ jobs.build = 2
 jobs.test = 2
 jobs.memory.build = 8G
 jobs.target_budget = 50G
-# Yalnızca bir işin belleğini sınırlayamayan makine için (kullanıcı servis yöneticisi yok, macOS): işler yine de sınırsız koşar.
+# Yalnızca bir işin belleğini sınırlayamayan makine için (kullanıcı servis yöneticisi yok, macOS): işler yine de koşar.
 jobs.uncapped = on
 ```
 
@@ -175,6 +175,9 @@ jobs.uncapped = on
   ajanları onayları atlanmış olarak başlatmayı da kapatır.
 - Bir işin belleğini sınırlayamayan makinede işler, `jobs.uncapped = on` olmadıkça kapalı kalır; açıksa her iş sınırı olmadığını
   söyler. Bir ölçüm koşusunun sınırı hiç olmaz: tek başına koşar.
+- Böyle bir sınır sunmayan macOS'ta Agora işi izler: belleğini saniyede iki kez okur ve sınıfının sınırını (`jobs.memory.build` ve
+  ötekiler ya da Agora'nın kendi sayıları) aşan işi, başlattığı her şeyle birlikte bitirir. Hızlı büyüyen bir iş sınırı bir an için
+  aşabilir; işten kendini ayırmış bir süreç ise ne sayılır ne bitirilir.
 - Bir işin tüm günlüğü `<data>/jobs/<ajan>/` altında bir gün (hepsi için 1 GiB) tutulur, yolu `job_status`'ta verilir. Ajanın
   çalışma kopyasına hiçbir şey yazılmaz.
 - Bir iş ajanının ortamını alır, fazlasını asla: terminal ajanı başlatılırken neyi aldıysa onu, yapılandırılmış ajan ise adaptörüyle

@@ -153,7 +153,7 @@ jobs.build = 2
 jobs.test = 2
 jobs.memory.build = 8G
 jobs.target_budget = 50G
-# Only for a machine that cannot cap a job's memory (no user service manager, macOS): run jobs anyway, with no cap.
+# Only for a machine that cannot cap a job's memory (no user service manager, macOS): run jobs anyway.
 jobs.uncapped = on
 ```
 
@@ -165,6 +165,9 @@ jobs.uncapped = on
   turns off starting agents with their prompts skipped.
 - A machine that cannot cap a job's memory keeps jobs off unless `jobs.uncapped = on`, and then each job says it has no cap. A
   benchmark never has a cap: it runs alone.
+- On macOS, which offers no such cap, Agora watches instead: it reads a job's memory twice a second and ends the job, with all it
+  started, over its class's limit (`jobs.memory.build` and the others, or Agora's own numbers). A job that grows fast can pass the limit
+  for a moment, and a process that detached itself from the job is neither counted nor ended.
 - A job's whole log stays in `<data>/jobs/<agent>/` for a day (1 GiB for all), its path given by `job_status`. Nothing is written into
   the agent's checkout.
 - A job gets its agent's environment, never more: a terminal agent's as its launch made it, a structured agent's from the same clean
