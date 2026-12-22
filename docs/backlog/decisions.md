@@ -27,6 +27,7 @@ this page's history at 3284eebb2).
 ## Waiting for an answer
 
 - [ADR-0201](../adr/0201-save-changed-terminal-modes-on-the-next-tick.md) (t-13213). To reduce lost focus and mouse reports after a crash, we recommend checking eligible terminals every 100 ms instead of every second, keeping at most one write per terminal per second.
+- [ADR-0154 Amendment A](../adr/0154-pick-an-agents-earlier-session-when-starting-it.md) (t-13187). The start window would offer a WrongStack chat agent's earlier conversations, as it does for its terminal version. We recommend yes: Agora reads only the first part of each saved conversation (its name, folder and date), and never opens a new conversation in place of a picked one. No schema change.
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 

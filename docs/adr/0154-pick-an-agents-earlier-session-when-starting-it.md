@@ -170,20 +170,28 @@ It includes replay history and can exceed the reader's 64 KiB head. The writer s
 (WrongStack b57f690c5d, `packages/acp/src/agent/session-store.ts`, `save`). Today's reader discards an
 unterminated line even in a small file.
 
+Measured on the released WrongStack 1.8.20 (t-13187, 2026-12-22; Linux, no network, a stand-in model, an empty
+`WRONGSTACK_HOME`): four turns with long answers made a file of 1.4 MB. Its keys come in the writer's order,
+`id cwd modeId configOptions createdAt updatedAt title ... history`, so everything the list needs stood in the first
+1.3 KB, and `title` is the person's first prompt. `session/load` replayed the conversation and it went on; an
+unknown id answered error -32002 and opened nothing.
+
 1. Allow an engine-gated `[sessions]` file source on a `[structured] acp` kind using the built-in bridge,
    without a terminal `[resume] argv`. Keep other adapters out. Start with `wrongstack-acp` and
    `{config_dir}/projects/*/acp-sessions/sess_*.json`. Use the same resolved root as the launch (normally
    `~/.wrongstack`), including the account override. If the root cannot be matched, omit the list. Exclude
    the index and temporary files. Require a safe id matching the filename and an exact folder match on
    `cwd` using the existing canonical path checks. Reject ambiguous ids.
-2. Add a single-document JSON mode. Parse only complete objects, extracting top-level `id`, `cwd`,
-   `createdAt` and the optional first-prompt title. Keep file mtime for ordering. Strip controls, cap
-   titles at 80 characters and show them only as untrusted plain text. Never send history or configuration.
-   Try a 1 MiB per-file limit with a 64 MiB total read budget, retaining the two-second, 1000-file and
-   50-row limits. Skip oversized or malformed files. This deliberately misses some long conversations.
-   Measure with synthetic files before settling the limit. No process or login is needed to list.
-   Always explain beside ACP history, even when empty, that large sessions can be missing and that an
-   unmatched storage folder leaves the list empty. This needs no new result field.
+2. Add a single-document JSON mode that reads only the head of each file, as the line mode does. Take the
+   top-level strings `id`, `cwd`, `createdAt` and `title` in whatever order they come, and stop at the first
+   of: all four found, the key `history`, or 256 KiB (a long model list may stand before `createdAt`). The
+   limit counts from the start of the file. Without `id` and `cwd` by then the file is left out; without a
+   whole title (a very long first prompt) it is listed with its date. Keep file mtime for ordering, and the two-second, 1000-file
+   and 50-row limits. Clean and cut the title as today, show it only as plain
+   text, and never send anything else of the file. The conversation itself is never read, so a long one is
+   listed like a short one. Beside an empty list the window still says that sessions kept in another storage
+   folder are not found. Test a changed key order, a head over the limit, a cut file, and a key named `cwd`
+   inside `configOptions`.
 3. No wire schema change. Reuse `AgentKind.sessions`, signed owner-only `AgentSessions`, `NativeSession`
    and signed `AgentLaunch.resume_session_id`. Recheck the file, account and folder at start. Refuse a
    separate worktree. Check and reserve the id under the start lock, with file and process I/O outside it.
@@ -202,4 +210,6 @@ network costs. Require advertised list and load support, bound pages and lifetim
 This needs a separate signed operation, new request and result messages and bridge support. Defer until a
 kind demonstrates the need.
 
-**Maintainer decision.** Approve option A for WrongStack ACP with bounded file listing and strict loading?
+**Maintainer decision.** Approve option A for WrongStack ACP: the list read from the head of its files, and strict loading?
+
+Changed 2026-12-22 (t-13187), still Proposed: point 2 read whole files up to 1 MiB before, which would have left out the measured one.
