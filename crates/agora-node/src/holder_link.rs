@@ -3346,7 +3346,8 @@ mod token_attach_tests {
                 token: ReportToken::from_bytes([5; PROOF_KEY_LEN]),
             };
             write_frame(&mut s, &token.encode(), None).unwrap();
-            write_frame(&mut s, &Reply::AttachDone { count: 0 }.encode(), None).unwrap();
+            // The node may have refused the token and closed the link by now.
+            let _ = write_frame(&mut s, &Reply::AttachDone { count: 0 }.encode(), None);
             let _ = read_frame(&mut s, Duration::from_secs(2));
         });
         let mut c = Client::connect_with_version(&path, LINK_VERSION).unwrap();
