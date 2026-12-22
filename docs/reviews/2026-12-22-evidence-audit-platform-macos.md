@@ -31,16 +31,27 @@ it read the code, and neither shows without asking the system.
 - **F517802 (Low): a disk over 16 TiB was read wrong.** macOS counts the blocks of a `statvfs` in 32 bits. A sparse 20 TB volume was said to be
   4.4 TB, twice; a 10 TB one beside it was right. Fix: `statfs`, which has 64 bits. After it: 22.0 TB (20 TiB), three times. The types hold it:
   the fields are taken as `u64` with no conversion, so there is no test of its own.
+- **F517804 (Medium): on macOS the keeper could wait for a killed agent for good.** A killed program stays in the exiting state while its terminal
+  holds output nobody reads; `kill_and_reap` waited without reading, on the keeper's only thread. Not collected after 12 s in 4 of 4 runs, one
+  line of output was enough; 13 ms for an agent that wrote nothing. **In use** it took a node that is alive and hangs: `agora down --agents` on a
+  scratch home left the keeper and agents in 3 of 5 cases with a frozen node, and said they were stopped; with the node running, stopped or killed it
+  ended clean, 14 of 14, because the keeper reads by itself once the node is gone. Fix: it reads while it waits, marks the agents as ending so that they
+  leave when asked, and hands one that has not ended after 5 s to a thread, with a line in its log. The command looks itself whether an agent still runs before it says so. After it: 10 of 10, five with the node frozen.
+- **F517805 (Low): the same in a node that runs a terminal itself.** Dropping one that a program fills, while someone holds its control, did not
+  return in 10 s in 6 of 6 runs; 1 ms after the fix. Shown on the platform functions only.
 
 **Regression tests**, in `macos.rs`: `a_setuid_program_of_the_person_is_not_taken_for_gone` (red with the record left out, and its session part red with
 the start time the old code gave), `the_kernels_record_agrees_with_the_longer_reading`, `a_sessions_members_are_looked_for_until_none_is_left`; in `jobs/left.rs`
-`a_round_is_the_last_when_only_refused_processes_are_left`. The rates of
+`a_round_is_the_last_when_only_refused_processes_are_left`; in `unixhold.rs`, `unix.rs` and `hold.rs`
+`a_killed_agent_with_unread_output_is_collected`, `a_child_that_does_not_end_is_collected_later`, `dropping_a_pty_whose_control_is_still_held_does_not_hang` and
+`agents_asked_to_end_leave_though_nobody_reads_their_terminals`, and in `hold_node.rs` `down_agents_does_not_call_an_agent_stopped_that_still_runs`. The rates of
 F517801 come from a test that is not in the repository.
 
 ## Looked at and dropped
 
 - **`ttyname` answers in one buffer for the whole process,** so two threads could read each other's terminal name, and a confined agent's profile
   opens the terminal by that name. Not reachable now: a start holds `SPAWN_LOCK` around it, and the holder checks starts on one thread.
+- **`HeldTerminal::drain` held up by an agent that never stops writing** (F517803): it came back within 4 ms, 18 of 18.
 - **A pid given out again between look and signal:** closed by the audit token where one can be held, else a check of the start time on both
   sides; the rows in [follow-ups](../backlog/follow-ups.md) stand. A setuid program gives no token, so it takes the second way.
 - **Descriptors a started program inherits:** the known rows stand; nothing new was found by reading.

@@ -1066,6 +1066,47 @@ fn down_keeps_the_agents_and_down_agents_stops_them() {
     assert!(!rig.hold_pid_file().exists(), "the holder left its file");
 }
 
+/// F517804: an agent that outlives its keeper (it runs as another user, so the kill was refused) is not said to be stopped. A shell
+/// stands for the keeper: it ends when asked, and its child does not.
+#[cfg(unix)]
+#[test]
+fn down_agents_does_not_call_an_agent_stopped_that_still_runs() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("left", &up_and_wait());
+    std::fs::remove_file(rig.root.join("run/node.lock")).expect("lock");
+    let mut keeper = Command::new("/bin/sh")
+        .args(["-c", "sleep 60 & echo $!; wait"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("keeper");
+    let mut line = String::new();
+    let mut out = std::io::BufReader::new(keeper.stdout.take().expect("stdout"));
+    std::io::BufRead::read_line(&mut out, &mut line).expect("the agent's pid");
+    let agent: u32 = line.trim().parse().expect("a pid");
+    let started = agora_platform::process_start_time(agent).expect("the agent");
+    let (pid, start) = (
+        keeper.id(),
+        agora_platform::process_start_time(keeper.id()).expect("start"),
+    );
+    std::fs::write(rig.hold_pid_file(), format!("{pid} {start} 1\n")).expect("hold.pid");
+    // Collected as it ends, so that it is gone for the command.
+    let reaped = std::thread::spawn(move || keeper.wait());
+    let (ok, text) = agora(&rig, &["down", "--agents"]);
+    let runs = agora_platform::process_start_time(agent) == Some(started);
+    let _ = agora_platform::terminate_if_started(agent, started);
+    let _ = reaped.join();
+    let _ = std::fs::remove_file(rig.hold_pid_file());
+    assert!(
+        runs,
+        "the test's own premise: the agent outlived its keeper"
+    );
+    assert!(!ok && !text.contains("Stopped 1 agent"), "{text}");
+    assert!(text.contains("still running"), "{text}");
+}
+
 /// A node that started, ran an agent and stopped; then `change` is done to what the next node will find; then a node starts. Returns the
 /// agent's pid.
 fn next_node_finds(tag: &str, change: impl FnOnce(&Rig)) -> (Rig, Node, u32) {

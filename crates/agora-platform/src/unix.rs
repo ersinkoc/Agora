@@ -1866,7 +1866,9 @@ impl Drop for UnixPty {
         let _ = self.kill();
         // Release our ends of the master before waiting. A child blocked writing into a full terminal
         // cannot finish dying (macOS) until the master is drained or closed, so waiting first would hang.
-        // Dropping the receiver makes the reader thread exit and close its duplicate of the master.
+        // Dropping the receiver makes the reader thread exit and close its duplicate of the master. F517805: a [`crate::PtyControl`]
+        // someone still has keeps the master open, so what comes is read away until the child is collected.
+        let _reading = crate::unixhold::ReadAway::start(&self.writer);
         self.output = sync_channel(1).1;
         if let Ok(null) = File::open(NULL_DEVICE) {
             drop(std::mem::replace(&mut self.writer, null));
@@ -3203,6 +3205,28 @@ zz10db8000000000000000000000005 02 40 00 01 eth0
             rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok(),
             "drop hung with a child blocked on write"
         );
+    }
+
+    /// F517805: the same while someone still has a control of it (input being typed into it), which keeps the terminal open. On macOS the
+    /// drop came back only once that was let go.
+    #[test]
+    fn dropping_a_pty_whose_control_is_still_held_does_not_hang() {
+        let p = spawn(&PtyConfig::new(vec![
+            "sh".into(),
+            "-c".into(),
+            "yes".into(),
+        ]))
+        .expect("spawn");
+        let control = p.control().expect("control");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(p);
+            let _ = tx.send(());
+        });
+        let back = rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok();
+        drop(control);
+        assert!(back, "drop hung while a control was held");
     }
 
     #[test]

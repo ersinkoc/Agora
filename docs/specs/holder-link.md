@@ -57,11 +57,13 @@ Holder to node: `HelloOk`(64: version, holder pid, holder start time), `Refused`
    copy non-blocking without making the node's one non-blocking too). The holder watches that process and starts reading when it
    ends; a node that comes back first (same process or another that holds the lock) simply attaches, and no byte is read twice.
    A node that drops the link and stops reading its terminals while it lives lets the agents fill them, as a node does today.
-   One exception, for an agent being **ended** (a `Stop` was sent) that is still not reaped 200 ms later: no node read its terminal
+   One exception, for an agent being **ended** (a `Stop` was sent, or the holder itself was told to end) that is still not reaped 200 ms later: no node read its terminal
    (a start whose answer was lost, or a node that stopped reading), and on macOS a process that exits with unread terminal output stays
    in the exiting state until that output is read. The holder then reads what waits in that terminal (non-blocking, into the agent's
    bounded buffer) so the agent can exit. It never does this while a node whose link dropped still runs (that node may read it), nor
    for an agent that was not asked to end, nor within the grace: a node that reads its terminal lets an ending agent go by itself.
+   A holder that has killed an agent and waits for it does read, whoever else may (F517804): what comes is thrown away, and on macOS the
+   agent could not end otherwise. It waits at most 5 s; one that has not ended by then is collected later, on a thread of its own.
    The wait was seen on a real Mac (#776). From the XNU source, and measured on a Mac (2026-11-26: kept when read 0.5 s after, gone at 0.7 s), it is bounded at the **last** close of the
    terminal's program side (no other process of the agent keeps it open): output still unread 0.6 s after that close is discarded
    (`ptsclose` drains with a 60-tick timeout, then flushes), where Linux keeps it readable on the master (tested). So on macOS, what an

@@ -380,8 +380,10 @@ impl Holder {
         }
         // Unkept starts never ran: ended with their jobs.
         self.kept.clear();
-        for a in &self.agents {
+        for a in &mut self.agents {
             let _ = a.term.signal(HeldSignal::Terminate);
+            // F517804: so that `reap` reads a terminal nobody else reads; macOS does not let the agent go before.
+            a.ending.get_or_insert_with(Instant::now);
         }
         for a in &self.pipes {
             let _ = a.proc.signal(HeldSignal::Terminate);
@@ -2066,6 +2068,31 @@ mod tests {
         }
         drop(holder);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// F517804: `agora down --agents` with output in the agents' terminals that nobody has read: they leave when asked. On macOS they stayed
+    /// in the exiting state, the holder waited out its three seconds, and then waited for good for the killed agent.
+    #[test]
+    fn agents_asked_to_end_leave_though_nobody_reads_their_terminals() {
+        let home = std::env::temp_dir().join(format!("agora-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let mut holder = Holder::open(&home, Box::new(|_| None)).unwrap();
+        holder.agents.push(agent_with_output());
+        std::thread::sleep(Duration::from_millis(500));
+        let began = Instant::now();
+        holder.end_agents();
+        let (took, exit) = (began.elapsed(), holder.agents[0].exit);
+        // Read here, so that dropping it ends the test on every version.
+        while holder.agents[0].exit.is_none() {
+            let a = &mut holder.agents[0];
+            let _ = a.term.drain(&mut a.held);
+            a.exit = a.term.try_wait().unwrap();
+        }
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(exit.is_some(), "not collected after {took:?}");
+        assert!(took < Duration::from_millis(2500), "{took:?}");
     }
 
     #[test]

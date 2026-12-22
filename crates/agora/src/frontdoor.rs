@@ -2140,6 +2140,12 @@ fn stop_holder(say: &Say, h: &Path, agents: bool, code: &mut ExitCode) -> bool {
         );
         *code = ExitCode::from(1);
     };
+    // F517804: the agents are the holder's own children. One that could not be ended outlives it, and is not said to be stopped.
+    let kept: Vec<_> = agora_platform::process_children(pid)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|c| Some((c, agora_platform::process_start_time(c)?)))
+        .collect();
     // Only the holder `hold.pid` names (its pid and start time), never a process given its pid since (t-832).
     if let Err(e) = agora_platform::terminate_if_started(pid, start) {
         failed(code, e.to_string().into());
@@ -2147,10 +2153,16 @@ fn stop_holder(say: &Say, h: &Path, agents: bool, code: &mut ExitCode) -> bool {
     }
     // The holder gives its agents a few seconds before it kills them.
     let end = Instant::now() + Duration::from_secs(10);
-    while crate::hold::read_info(h).is_some() && Instant::now() < end {
+    let left = || {
+        crate::hold::read_info(h).is_some()
+            || kept
+                .iter()
+                .any(|(c, start)| agora_platform::process_start_time(*c) == Some(*start))
+    };
+    while left() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(100));
     }
-    if crate::hold::read_info(h).is_some() {
+    if left() {
         failed(code, say.text(key!("down-still-running"), &[]).into());
         return false;
     }

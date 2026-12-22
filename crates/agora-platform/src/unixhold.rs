@@ -171,11 +171,8 @@ impl HeldTerminal {
             return;
         }
         let _ = self.signal(HeldSignal::Kill);
-        if self.end_session {
-            reap_session_leader(&mut self.child);
-        } else {
-            let _ = self.child.wait();
-        }
+        let _reading = ReadAway::start(&self.master);
+        reap_killed(&mut self.child, self.end_session);
         self.exit = Some(ExitStatus {
             code: None,
             signal: Some(libc::SIGKILL),
@@ -246,6 +243,48 @@ impl Drop for HeldTerminal {
         if self.exit.is_none() {
             self.kill_and_reap();
         }
+    }
+}
+
+/// F517804: reads a terminal and throws away what comes, on a thread of its own, until dropped. macOS keeps a killed program in the
+/// exiting state while its terminal holds output nobody reads (seen for 21 s, a line is enough), so whoever waits for it without reading
+/// waits for good. A no-op on other systems, where it ends all the same.
+pub(crate) struct ReadAway(Arc<std::sync::atomic::AtomicBool>);
+
+impl ReadAway {
+    pub(crate) fn start(master: &File) -> Self {
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if cfg!(target_os = "macos") {
+            if let Ok(mut master) = master.try_clone() {
+                let done = Arc::clone(&done);
+                // Never waited for: another reader of the same terminal may take the bytes between the look and the read, which then
+                // blocks until the terminal ends: the last program on it closes it, or this process ends. Until then this thread and
+                // its copy of the terminal stay, which is no leak that grows.
+                let _ = std::thread::Builder::new()
+                    .name("agora-held-discard".into())
+                    .spawn(move || {
+                        let mut chunk = [0u8; 4096];
+                        while !done.load(std::sync::atomic::Ordering::Acquire) {
+                            let mut fds = [pollfd(master.as_raw_fd())];
+                            match poll(&mut fds, 20) {
+                                Ok(0) => continue,
+                                Ok(_) => {}
+                                Err(_) => break,
+                            }
+                            if !matches!(read_ready(&mut master, &mut chunk), Ok(Some(_))) {
+                                break;
+                            }
+                        }
+                    });
+            }
+        }
+        Self(done)
+    }
+}
+
+impl Drop for ReadAway {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -1094,6 +1133,86 @@ mod tests {
     fn ended(pid: libc::pid_t) -> bool {
         // gone (ESRCH) or a zombie
         crate::procinfo::start_time(pid as u32).is_none()
+    }
+
+    /// F517804: a child that does not end though it was told to is let go after [`REAP_WAIT`], and still collected when it ends, with the
+    /// rest of its session. (It is not signalled here, as one that runs as another user would not be.)
+    #[test]
+    fn a_child_that_does_not_end_is_collected_later() {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = std::process::Command::new("/bin/bash");
+        cmd.args(["-c", "set -m; sleep 600 & echo $!; exec sleep 600"])
+            .stdout(std::process::Stdio::piped());
+        // SAFETY: between fork and exec; `setsid` is a plain, async-signal-safe system call.
+        unsafe { cmd.pre_exec(|| cvt(libc::setsid()).map(drop)) };
+        let mut child = cmd.spawn().unwrap();
+        let pid = child.id() as libc::pid_t;
+        let mut line = String::new();
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        std::io::BufRead::read_line(&mut out, &mut line).unwrap();
+        let member: libc::pid_t = line.trim().parse().unwrap();
+        let began = std::time::Instant::now();
+        reap_killed(&mut child, true);
+        let took = began.elapsed();
+        let (running, member_runs) = (child_state(pid).unwrap(), !ended(member));
+        // SAFETY: this test's own child, not collected yet.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !(collected(pid) && ended(member)) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (gone, member_gone) = (collected(pid), ended(member));
+        if !member_gone {
+            // SAFETY: the process this test's own child started and named.
+            unsafe { libc::kill(member, libc::SIGKILL) };
+        }
+        assert!(took >= REAP_WAIT && took < REAP_WAIT * 2, "{took:?}");
+        assert_eq!((running, member_runs), (ChildState::Running, true));
+        assert!(gone, "never collected");
+        assert!(member_gone, "the rest of its session was left");
+    }
+
+    /// F517804: an agent whose terminal holds output nobody has read is killed and collected all the same. On macOS `kill_and_reap` never
+    /// came back for one line of it.
+    #[test]
+    fn a_killed_agent_with_unread_output_is_collected() {
+        for (script, end_session) in [
+            ("echo up; sleep 600", true),
+            ("yes", true),
+            ("echo up; sleep 600", false),
+        ] {
+            let config = PtyConfig {
+                argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                cwd: None,
+                env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+                cols: 80,
+                rows: 24,
+                limits: Default::default(),
+                sandbox: None,
+                identity: None,
+                env_remove: Vec::new(),
+                pass: None,
+                spawned: None,
+            };
+            let mut term = HeldTerminal::start_with_cleanup(&config, end_session).unwrap();
+            let mut master = term.master.try_clone().unwrap();
+            // Its output is there, and nobody takes it.
+            assert_eq!(poll(&mut [pollfd(master.as_raw_fd())], 10_000).unwrap(), 1);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let killing = std::thread::spawn(move || {
+                term.kill_and_reap();
+                let _ = tx.send(());
+            });
+            let ended = rx.recv_timeout(Duration::from_secs(10)).is_ok();
+            // Read here when it did not, so the test itself ends.
+            while !ended && !killing.is_finished() {
+                if poll(&mut [pollfd(master.as_raw_fd())], 10).unwrap() > 0 {
+                    let _ = read_ready(&mut master, &mut [0u8; 4096]);
+                }
+            }
+            killing.join().unwrap();
+            assert!(ended, "{script}: the kill did not end it");
+        }
     }
 
     /// F2453: `kill_and_reap` (what dropping a held pipe agent does, `agora down --agents` once its SIGTERM went unanswered) ends the
@@ -2161,12 +2280,12 @@ impl HeldProcess {
 
     /// Signals the agent's group with `SIGKILL` and reaps its leader. While the leader is ended and still owns the
     /// session number, the holder ends the jobs it left there, including jobs in their own process groups (F2453).
-    /// If the leader has yet to exit after five seconds, this falls back to the original blocking wait. An exit
+    /// A leader that has yet to exit after five seconds is collected later ([`reap_killed`]). An exit
     /// collected before this call retains its status.
     pub fn kill_and_reap(&mut self) {
         if self.exit.is_none() {
             let _ = self.signal(HeldSignal::Kill);
-            reap_session_leader(&mut self.child);
+            reap_killed(&mut self.child, true);
             // Ended by this call's SIGKILL (or at the same moment): recorded so, as before.
             self.exit = Some(ExitStatus {
                 code: None,
@@ -2192,17 +2311,62 @@ fn try_wait_and_end_session(child: &mut Child) -> io::Result<Option<ExitStatus>>
     Ok(child.try_wait()?.map(status))
 }
 
-/// After signalling the group, gives its leader up to five seconds to end before falling back to an ordinary wait.
-fn reap_session_leader(child: &mut Child) {
-    let began = std::time::Instant::now();
-    while began.elapsed() < Duration::from_secs(5) {
-        match try_wait_and_end_session(child) {
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Ok(Some(_)) => return,
-            Err(_) => break,
+/// How long [`reap_killed`] waits itself.
+const REAP_WAIT: Duration = Duration::from_secs(5);
+
+/// Collects a child that was just sent `SIGKILL`, and with `end_session` ends the rest of its session first. F517804: one that has not
+/// ended after [`REAP_WAIT`] (it runs as another user and the signal was refused, or it sits in a system call that does not end) is
+/// collected the same way by a thread of its own, so it never holds up the holder, whose one thread serves every agent. `child` is not
+/// used again after this.
+fn reap_killed(child: &mut Child, end_session: bool) {
+    let Ok(pid) = libc::pid_t::try_from(child.id()) else {
+        return;
+    };
+    // `Some`: nothing is left to wait for; `true` when the child has ended and is still to be collected.
+    let look = move || match child_state(pid) {
+        Ok(ChildState::Running) => None,
+        Ok(ChildState::Ended) => {
+            if end_session {
+                // SAFETY: the ended leader has not been collected, so the group number is still its own.
+                let _ = unsafe { libc::killpg(pid, libc::SIGKILL) };
+                kill_rest_of_session(pid);
+            }
+            Some(true)
         }
+        // Collected already, or it cannot be asked for (an interrupted call is asked again there): nothing of it may be signalled, and a
+        // wait for it could have no end.
+        Ok(ChildState::Collected) | Err(_) => Some(false),
+    };
+    let began = std::time::Instant::now();
+    while began.elapsed() < REAP_WAIT {
+        if let Some(ended) = look() {
+            if ended {
+                let _ = child.wait();
+            }
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
-    let _ = child.wait();
+    // Operational log, not UI text: it is counted as ended from here on, so this is the one place that says it is not.
+    eprintln!(
+        "agora-platform: process {pid} has not ended {} s after SIGKILL and is left behind",
+        REAP_WAIT.as_secs()
+    );
+    // With no thread it stays a zombie until this process ends.
+    let _ = std::thread::Builder::new()
+        .name("agora-held-reap".into())
+        .spawn(move || {
+            let ended = loop {
+                match look() {
+                    Some(ended) => break ended,
+                    None => std::thread::sleep(Duration::from_millis(500)),
+                }
+            };
+            if ended {
+                // SAFETY: a child of this process that has ended and that nothing else collects; no status is wanted.
+                unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
+            }
+        });
 }
 
 /// `siginfo_t.si_code` of a child that ended: exited, killed by a signal, killed with a core dump (the same values on Linux and macOS,
