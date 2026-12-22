@@ -3951,6 +3951,9 @@ pub fn git_config_env(file: &std::path::Path) -> [(String, String); 4] {
 /// temp folder, and leaves the rest of the shared Git folder (config, hooks) read-only. Callers use this instead of a `cfg`.
 pub const NARROW_GIT_WRITES: bool = cfg!(windows);
 
+/// Git for Windows needs core.longpaths to reach the same checkout paths as the node.
+pub const GIT_NEEDS_LONG_PATHS: bool = cfg!(windows);
+
 /// True where a confined agent may write only the parts of its checkout's shared Git folder a commit needs (`objects`, `refs`,
 /// `logs/refs`, its own worktree admin folder; on macOS also `packed-refs` and its `packed-refs.*` siblings) and not `config`, `hooks`
 /// or `info`: a planted config or hook would run in the user's own git and the node's. Everywhere confinement exists since G018 (Linux

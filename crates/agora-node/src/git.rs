@@ -1099,6 +1099,9 @@ impl GitCommand {
 fn plain_hardened(dir: &Path, pinned: Pin) -> GitCommand {
     let mut c = Command::new("git");
     agora_platform::no_console_window(&mut c);
+    if agora_platform::GIT_NEEDS_LONG_PATHS {
+        c.args(["-c", "core.longpaths=true"]);
+    }
     c.args(HARDENED)
         .arg("-C")
         .arg(dir)
@@ -3376,6 +3379,45 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             Some(rest) => PathBuf::from(rest),
             None => p,
         }
+    }
+
+    #[test]
+    fn long_path_edit_is_not_a_deletion_f517860() {
+        let r = Repo::new(None);
+        let rel = format!(
+            "{}değişiklik.txt",
+            "a-long-directory-name-for-the-windows-path-test/".repeat(6)
+        );
+        let file = r.dir.join(&rel);
+        fs::create_dir_all(file.parent().expect("parent")).expect("create deep directory");
+        fs::write(&file, "first\n").expect("write long path");
+        r.git(&["-c", "core.longpaths=true", "add", "--", &rel]);
+        r.git(&[
+            "-c",
+            "core.longpaths=true",
+            "commit",
+            "-qm",
+            "add long path",
+        ]);
+        r.git(&["config", "--local", "core.longpaths", "false"]);
+        fs::write(&file, "second line\n").expect("edit long path");
+        let (files, cut) = changed_paths(&r.dir, None).expect("list edit");
+        assert!(!cut);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, rel.as_bytes());
+        assert_eq!(files[0].kind, ChangeKind::Modified);
+        assert!(diff(&r.dir, Some(&rel))
+            .expect("diff long path")
+            .contains("+second line"));
+        fs::remove_file(&file).expect("delete long path");
+        let (files, cut) = changed_paths(&r.dir, None).expect("list deletion");
+        assert!(!cut);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].kind, ChangeKind::Deleted);
+        assert_eq!(
+            r.git(&["config", "--local", "core.longpaths"]).trim(),
+            "false"
+        );
     }
 
     /// A temporary repository with one commit on `main`, removed on drop.

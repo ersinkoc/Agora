@@ -1,0 +1,1 @@
+- On Windows, Changes now shows edits to files with long paths correctly, even when Git's long path support is off.
