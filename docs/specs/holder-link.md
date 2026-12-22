@@ -888,8 +888,9 @@ The one switch, `sandbox.hold`, covers adapters too: a confined adapter asks the
   found and fixed while building.
 
 ### Tested (step 2, `crates/agora/tests/hold_step.rs`, Linux, a real holder)
-- **The step and its descriptors:** the step runs from the image as the holder's child with an empty environment, and it holds
-  nothing of the holder's beyond its socket and `/dev/null`.
+- **The step and its descriptors:** the step runs from the image as the holder's child. Its environment is empty
+  when the holder keeps its limit on open files. When the holder raises it, the step gets only `AGORA_GIVEN_FILES`
+  with the original soft limit. It holds nothing of the holder's beyond its socket and `/dev/null`.
 - **Listing:** it is listed only after `Keep`, and its id is taken meanwhile.
 - **Refusals and endings:**
   - a step that refuses runs nothing and leaves no zombie;

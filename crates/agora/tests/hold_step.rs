@@ -21,6 +21,10 @@ struct Rig {
 impl Rig {
     /// A holder started as a careless starter would, with descriptors 7, 8 and 9 left open (not close-on-exec): none may reach a step.
     fn new(tag: &str) -> Rig {
+        Self::with_limits(tag, ":")
+    }
+
+    fn with_limits(tag: &str, limits: &str) -> Rig {
         let home =
             std::env::temp_dir().join(format!("agora-hold-step-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
@@ -29,10 +33,10 @@ impl Rig {
         std::fs::write(&extra, b"x").unwrap();
         let log = std::fs::File::create(home.join("hold.stderr")).unwrap();
         let holder = Command::new("sh")
-            .args([
-                "-c",
-                "exec \"$0\" hold --home \"$1\" 7<\"$2\" 8>>\"$2\" 9<&0",
-            ])
+            .arg("-c")
+            .arg(format!(
+                r#"{limits} && exec "$0" hold --home "$1" 7<"$2" 8>>"$2" 9<&0"#
+            ))
             .arg(AGORA)
             .arg(&home)
             .arg(&extra)
@@ -150,11 +154,41 @@ fn parent_of(pid: u32) -> u32 {
         .unwrap()
 }
 
+/// Only the original file limit reaches the step when the holder raises it (t-13471).
+#[test]
+fn the_step_gets_only_the_original_limit_when_the_holder_raises_it() {
+    // A hard limit of 1024 leaves no room to raise a soft limit of 1024.
+    let hard = Command::new("sh")
+        .args(["-c", "ulimit -Hn"])
+        .output()
+        .unwrap();
+    assert!(hard.status.success());
+    let limit = match String::from_utf8(hard.stdout)
+        .unwrap()
+        .trim()
+        .parse::<u64>()
+    {
+        Ok(n) if n <= 1024 => n / 2,
+        _ => 1024,
+    };
+    let rig = Rig::with_limits("raised", &format!("ulimit -Sn {limit}"));
+    let mut c = rig.node();
+    let t = HeldStepTest::new(Path::new(AGORA), true).unwrap();
+    let pid = spawned(start_step(&mut c, "s1", &t, StepMode::Terminal), "s1");
+    let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
+    assert!(
+        env == format!("AGORA_GIVEN_FILES={limit}\0").as_bytes(),
+        "only the original limit"
+    );
+    c.stop("s1", true).unwrap();
+}
+
 /// The step runs the node's image by its descriptor, as the holder's child, with no environment and nothing of the holder's but its
 /// socket and `/dev/null`; it stays out of every list until `Keep`, its id is taken meanwhile, and `Keep` makes it a held terminal.
 #[test]
 fn the_holder_runs_the_step_from_the_image_and_keeps_the_agent_only_on_keep() {
-    let rig = Rig::new("terminal");
+    // Give the holder no room to raise its limit, independent of the test runner's soft limit.
+    let rig = Rig::with_limits("terminal", r#"ulimit -Sn "$(ulimit -Hn)""#);
     let mut c = rig.node();
     let mut t = HeldStepTest::new(Path::new(AGORA), true).unwrap();
     let pid = spawned(start_step(&mut c, "s1", &t, StepMode::Terminal), "s1");
