@@ -197,13 +197,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **macOS:** real run (t-10675, 2026-12-18, a debug build of 61ce34dd7 on macOS 27.2.1, a supervised scratch node, `kill -TERM` as the
     restart): a confined terminal agent and its keeper kept their pids, the agent stayed sandboxed with no node, the next node took it
     up (`confined_by: seatbelt` in its record), and stopping it removed its Git file. A confined adapter stays the node's own start and
-    ends with it. A macOS node does not offer `node.holder.confined.v1` yet (the leader's decision, t-6584 step 8), so the window counts
-    every confined agent as stopping, the terminal ones too: it over-warns, it never under-warns. The decision is an honest count, not
-    a holder path for adapters (a macOS `StartConfined` in pipes mode would be about 350-450 production lines and as many of tests):
-    a second word for a macOS node whose keeper took a confined start, and the window counts only confined agents with no terminal as
-    stopping. The word cannot follow the link version: a keeper from before step 7 also speaks version 7 and answers every
-    `StartConfined` `NotHere`, so only a confined start the keeper took (or a confined agent the node took up and checked) tells them
-    apart. The hub's published list has room (35 of 48).
+    ends with it. The window counts only such an agent as stopping on a Mac whose keeper has kept a confined terminal agent
+    (`node.holder.confined_terminals.v1`, ADR-0160 Amendment B, `b364d403a`); before the keeper's first one it still counts them all, so
+    it over-warns and never under-warns. A holder path for adapters was not taken (a macOS `StartConfined` in pipes mode would be about
+    350-450 production lines and as many of tests).
   - **The macOS start-step tests:** six of `node_start_step`'s tests (the adapter ones, the mesh one and the replaced-program one)
     need `START_STEP_SUPPORTED`, which only Linux has. They used to return early and report `ok` on macOS; they are `ignored` there
     now, with the reason. A runtime skip in another test file (`skipped:` on stderr) still reads as `ok`.
