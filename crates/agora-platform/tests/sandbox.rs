@@ -206,8 +206,8 @@ fn a_confined_process_cannot_truncate_outside_write_and_can_move_files_inside_it
 }
 
 /// ADR-0083 on Linux: with `confine_sockets`, a confined process cannot connect to an abstract unix socket made outside its sandbox
-/// (Landlock ABI 6, Linux 6.12), the same process without it can, and what the kernel cannot restrict (pathname sockets) is not
-/// claimed: `socket_confinement` says `AbstractOnly` and a pathname socket stays reachable.
+/// (Landlock ABI 6, Linux 6.12), the same process without it can, and what an older kernel cannot restrict (pathname sockets) is not
+/// claimed: `socket_confinement` says `AbstractOnly` and a pathname socket stays reachable; from ABI 9 it says `Full` and it is closed.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_confined_process_cannot_connect_to_an_abstract_socket_outside_its_sandbox() {
@@ -219,7 +219,7 @@ fn a_confined_process_cannot_connect_to_an_abstract_socket_outside_its_sandbox()
         eprintln!("skipped: needs Landlock and /usr/bin/python3");
         return;
     }
-    if socket_confinement() != SocketConfinement::AbstractOnly {
+    if socket_confinement() == SocketConfinement::None {
         eprintln!("skipped: this kernel has no Landlock scopes (needs ABI 6)");
         return;
     }
@@ -258,8 +258,13 @@ fn a_confined_process_cannot_connect_to_an_abstract_socket_outside_its_sandbox()
     let probe = format!("/usr/bin/python3 {}", file.display());
     let out = run(Some(sb.clone()), &probe);
     assert!(out.contains("abstract-closed"), "{out}");
-    // Honest about the limit: the pathname socket is still there for the confined process.
-    assert!(out.contains("pathname-open"), "{out}");
+    // Honest about the limit: before Landlock ABI 9 the pathname socket is still there for the confined process.
+    let path = if socket_confinement() == SocketConfinement::Full {
+        "pathname-closed"
+    } else {
+        "pathname-open"
+    };
+    assert!(out.contains(path), "{out}");
     // Negative control: without the restriction the abstract socket is reachable too.
     sb.confine_sockets = false;
     let out = run(Some(sb), &probe);

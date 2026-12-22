@@ -1155,6 +1155,7 @@ impl Supervisor {
         project: &str,
         worktree: &Path,
         identity: Option<String>,
+        taken_up: bool,
     ) -> Option<agora_adapters::inject::Endpoint> {
         let hook = self.hook.as_ref()?;
         hook(&Launching {
@@ -1164,6 +1165,8 @@ impl Supervisor {
             node: self.cfg.node.as_str().to_string(),
             worktree: worktree.to_path_buf(),
             identity,
+            starts_confined: (!taken_up)
+                .then(|| self.sandbox.level_for(project, kind) != crate::sandbox::Level::Off),
         })
     }
 
@@ -1176,7 +1179,7 @@ impl Supervisor {
         project: &str,
         worktree: &Path,
     ) -> Option<agora_adapters::inject::Endpoint> {
-        self.join_mesh(id, kind, project, worktree, None)
+        self.join_mesh(id, kind, project, worktree, None, false)
     }
 
     /// Gives the agent its mesh MCP server as its manifest says (`[mcp]`): asks the hook for an endpoint, writes
@@ -1203,7 +1206,7 @@ impl Supervisor {
         }
         // The hook registers the agent with the mesh even when its manifest has no `[mcp]` (it may reach the mesh
         // some other way); only a manifest with `[mcp]` gets anything injected.
-        let endpoint = self.join_mesh(id, kind, project, worktree, identity.clone());
+        let endpoint = self.join_mesh(id, kind, project, worktree, identity.clone(), false);
         self.extras_for(
             id,
             kind,

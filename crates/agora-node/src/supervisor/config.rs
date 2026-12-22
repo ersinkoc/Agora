@@ -454,7 +454,7 @@ impl Supervisor {
         // The agent's mesh endpoint was the old node's: made again at the same path, so its configuration keeps working.
         let run_id = process_run_id(adapter.pid(), adapter.is_held());
         self.notify_run(&id, &project, run_id);
-        let mesh = self.adapter_mesh(&id, &kind, &project, &worktree);
+        let mesh = self.join_mesh(&id, &kind, &project, &worktree, None, true);
         let skip_policy = self.skip_permissions;
         let Some(e) = self.adapters.get_mut(&id) else {
             return Err(SupervisorError::NotFound(id));
@@ -626,6 +626,7 @@ impl Supervisor {
                 node: self.cfg.node.as_str().to_string(),
                 worktree: worktree.clone(),
                 identity: identity.clone(),
+                starts_confined: None,
             });
             let socket = endpoint.as_ref().map(|e| e.socket.clone());
             self.extras_for(

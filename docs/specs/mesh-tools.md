@@ -492,7 +492,7 @@ See [the notice rules](protocol.md) for early reminders and folder clearing.
 
 ## Node-local server (`agora-node::mesh_server`)
 
-Each agent the node starts gets its own owner-only local socket (`<node dir>/m/<agent id>.sock`) serving the MCP
+Each agent the node starts gets its own owner-only local socket (`<node dir>/m/<agent id>.sock`; `<node dir>/m/<agent id>/s` for a confined agent on Linux 7.1 or newer, ADR-0083 Amendment B) serving the MCP
 conversation above, backed by a node-local broker, so agents on one machine coordinate with no hub (nodes are autonomous).
 Whatever connects to a socket is that agent as far as the broker is concerned, so the socket path is only given to that
 agent's process, and only the agent's own process, or a process below it, speaks as that agent on its socket (ADR-0158): before

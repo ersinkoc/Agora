@@ -130,6 +130,9 @@ pub struct Launching {
     /// The confined agent's own identity (ADR-0050 Amendment B on Windows), made before its endpoint: the endpoint must admit exactly
     /// this agent. `None` where agents are not confined that way.
     pub identity: Option<String>,
+    /// t-12834: it starts confined; `None` for an agent that already runs (taken up from the holder), which keeps the endpoint path it
+    /// was given.
+    pub starts_confined: Option<bool>,
 }
 
 /// Called before an agent's process starts. Returns the endpoint to inject into its MCP configuration, or `None`

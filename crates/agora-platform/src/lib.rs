@@ -3835,9 +3835,9 @@ pub struct Sandbox {
     pub sockets: Vec<PathBuf>,
     /// ADR-0083: the confined process may connect to unix sockets only below `sockets` (and the system's name resolver where the OS
     /// has one), not to an ssh-agent, a session bus, a docker daemon or a tmux server of the user. Where [`socket_confinement`] says
-    /// `Full` (macOS; Windows while its confinement is on, where the restricted token refuses every pipe and socket not granted to the
+    /// `Full` (macOS; Linux with Landlock ABI 9 or newer; Windows while its confinement is on, where the restricted token refuses every pipe and socket not granted to the
     /// agent, and an AF_UNIX socket file in `sockets` is granted for the run, ADR-0083 Amendment A) every other pathname and abstract
-    /// socket is refused; `AbstractOnly` (Linux with Landlock ABI 6 or newer) refuses abstract sockets made outside the agent's own
+    /// socket is refused; `AbstractOnly` (Linux with Landlock ABI 6 to 8) refuses abstract sockets made outside the agent's own
     /// domain and leaves pathname sockets as they are; `None` (older kernels, Windows with its confinement off) enforces nothing, and
     /// the caller must not pretend it does.
     pub confine_sockets: bool,
@@ -4305,9 +4305,10 @@ pub fn offline_supported() -> bool {
 /// What [`Sandbox::confine_sockets`] does on this machine (ADR-0083).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SocketConfinement {
-    /// Every unix socket outside the allow-list is refused (macOS, Seatbelt; Windows, the restricted token, ADR-0083 Amendment A).
+    /// Every unix socket outside the allow-list is refused (macOS, Seatbelt; Windows, the restricted token, ADR-0083 Amendment A; Linux
+    /// with Landlock ABI 9 or newer, where a socket the agent's own processes made stays reachable).
     Full,
-    /// Only abstract unix sockets made outside the agent's own sandbox are refused (Linux, Landlock ABI 6 or newer): the X11 abstract
+    /// Only abstract unix sockets made outside the agent's own sandbox are refused (Linux, Landlock ABI 6 to 8): the X11 abstract
     /// socket, `unix:abstract=` D-Bus. Pathname sockets (an ssh-agent, the session bus, docker, tmux) stay reachable.
     AbstractOnly,
     /// Nothing is refused (older kernels, Windows with its confinement off, other systems).
@@ -4325,6 +4326,10 @@ pub fn socket_confinement() -> SocketConfinement {
     }
     #[cfg(target_os = "linux")]
     {
+        // Landlock ABI 9 (Linux 7.1): sockets that are files too, with the scope for abstract ones that ABI 6 brought.
+        if linux::refuses_path_sockets() {
+            return SocketConfinement::Full;
+        }
         if linux::scopes_abstract_sockets() {
             return SocketConfinement::AbstractOnly;
         }
@@ -4339,6 +4344,19 @@ pub fn socket_confinement() -> SocketConfinement {
         }
     }
     SocketConfinement::None
+}
+
+/// Whether a confined process's rules name the file of a unix socket it may reach, and not its path (Linux, Landlock ABI 9), so a socket
+/// bound again at the same path is another one to them: the caller gives the folder it lies in where the socket may be made again.
+pub fn socket_rule_names_file() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::refuses_path_sockets()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
 /// Whether `path` names a named pipe that the owner's `sandbox.sockets` cannot grant (ADR-0083 Amendment A: Windows grants an AF_UNIX

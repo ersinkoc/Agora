@@ -1244,6 +1244,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("offline-unsupported", _) => key!("doctor-offline-unsupported"),
         ("sockets-profile", _) => key!("doctor-sockets-profile"),
         ("sockets-token", _) => key!("doctor-sockets-token"),
+        ("sockets-kernel", _) => key!("doctor-sockets-kernel"),
         ("confined-powershell", _) => key!("doctor-confined-powershell"),
         ("confined-folder-unlabelable", _) => key!("doctor-confined-folder-unlabelable"),
         ("confined-shared-shm", _) => key!("doctor-confined-shared-shm"),

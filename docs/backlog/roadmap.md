@@ -405,8 +405,8 @@ checkpoint and retention decision.
     Measure Windows confinement on real agents before changing the default. Measured 2026-12-01: it does not hold (no
     shipped real kind works confined; the Shell kind and git do), so it stays off; what is left is in follow-ups.md
   - [x] Linux `worktree-offline` uses Landlock TCP rules (decision t-6791, built in t-10728, `81f889d63`). The named-host plan is dropped and Windows remains unsupported.
-  - [ ] Linux pathname sockets (ADR-0083 Amendment B, accepted 2026-12-22): Landlock has the right from ABI 9 (Linux 7.1), to be built and
-    tested in a temporary virtual machine (t-12834). Up to ABI 8 (Linux 7.0, measured on blackview 2026-12-02; the abstract-socket and
+  - [ ] Linux pathname sockets (ADR-0083 Amendment B, accepted 2026-12-22): refused from Landlock ABI 9 (Linux 7.1) on, built and tested
+    on Linux 7.3 (t-12834). Up to ABI 8 (Linux 7.0, measured on blackview 2026-12-02; the abstract-socket and
     signal scopes are on) there is none: `agora doctor` says so (`sockets-abstract`), and the window is to say it too.
   - [x] the Windows socket rule (ADR-0083 Amendment A, accepted and built 2026-12-01): the confinement refuses pipes and sockets an agent
     was not given, and `sandbox.sockets` grants an AF_UNIX socket file

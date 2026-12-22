@@ -641,8 +641,11 @@ pub(super) fn open_session(
 
 /// The agent's own mesh socket joins the unix sockets a confined agent may reach (#475, ADR-0083): it lies in a folder of the node's,
 /// which is closed to every agent but this one's socket. Other agents' sockets and the node's are not added.
+/// t-12834: one in a folder of its own is given as that folder, so the socket a later node binds there is given too.
 pub(super) fn own_socket(profile: &mut agora_platform::Sandbox, socket: Option<&Path>) {
-    profile.sockets.extend(socket.map(Path::to_path_buf));
+    profile
+        .sockets
+        .extend(socket.map(|s| crate::agent_socket::granted(s).to_path_buf()));
 }
 
 /// After an adapter died on its own: wait out the backoff and try again, or give up for good. `last` is how its process ended, when

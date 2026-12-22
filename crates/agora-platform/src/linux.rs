@@ -257,6 +257,11 @@ const READ_FS: u64 = 1 | READ_FILE_FS | (1 << 3);
 const REFER_FS: u64 = 1 << 13;
 /// `truncate(2)` and opening with `O_TRUNC` (ABI 3). Not handled, a file anywhere can be cut to nothing.
 const TRUNCATE_FS: u64 = 1 << 14;
+/// `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` (ABI 9, Linux 7.1): connecting or sending to a unix socket by its path, when its server was made
+/// outside the process's own domain (ADR-0083). Granted only below [`crate::Sandbox::sockets`], never by a read or write grant.
+const RESOLVE_UNIX_FS: u64 = 1 << 16;
+/// The first Landlock version that has [`RESOLVE_UNIX_FS`].
+const ABI_RESOLVE_UNIX: libc::c_long = 9;
 /// What applies to a file rather than a directory: execute, write, read and truncate.
 const FILE_FS: u64 = 1 | (1 << 1) | (1 << 2) | TRUNCATE_FS;
 
@@ -307,8 +312,29 @@ pub(crate) fn sandbox_supported() -> bool {
     abi_version() >= 1
 }
 
-/// True when the kernel can refuse connecting to an abstract unix socket made outside a sandbox (Landlock ABI 6, Linux 6.12). There
-/// is no Landlock right for pathname sockets in the kernel headers this was built against, so those cannot be refused here.
+/// The rights to files a ruleset handles on a kernel with Landlock version `abi`: the ones a later version added only where the kernel
+/// knows them, and [`RESOLVE_UNIX_FS`] only for a start that confines its sockets (handled and not granted, a right is refused).
+fn handled_fs(abi: libc::c_long, confine_sockets: bool) -> u64 {
+    let mut all = ALL_FS;
+    if abi >= 2 {
+        all |= REFER_FS;
+    }
+    if abi >= 3 {
+        all |= TRUNCATE_FS;
+    }
+    if abi >= ABI_RESOLVE_UNIX && confine_sockets {
+        all |= RESOLVE_UNIX_FS;
+    }
+    all
+}
+
+/// True when the kernel can refuse connecting to a unix socket by its path (Landlock ABI 9, Linux 7.1).
+pub(crate) fn refuses_path_sockets() -> bool {
+    abi_version() >= ABI_RESOLVE_UNIX
+}
+
+/// True when the kernel can refuse connecting to an abstract unix socket made outside a sandbox (Landlock ABI 6, Linux 6.12). Sockets
+/// that are files need a newer one ([`refuses_path_sockets`]).
 pub(crate) fn scopes_abstract_sockets() -> bool {
     abi_version() >= ABI_SCOPES
 }
@@ -468,13 +494,14 @@ pub(crate) fn ruleset(
         ));
     }
     // The rights later versions added are handled where the kernel knows them, so `write` alone may truncate and move files.
-    let mut all = ALL_FS;
-    if abi >= 2 {
-        all |= REFER_FS;
-    }
-    if abi >= 3 {
-        all |= TRUNCATE_FS;
-    }
+    let all = handled_fs(abi, sb.confine_sockets);
+    // ADR-0083: a socket is reached only through `sockets`; a write grant (`/tmp`, where a tmux server listens) does not give it.
+    let write = all & !RESOLVE_UNIX_FS;
+    let sockets: &[PathBuf] = if all & RESOLVE_UNIX_FS != 0 {
+        &sb.sockets
+    } else {
+        &[]
+    };
     // t-10728 (ADR-0047 `worktree-offline`): no TCP at all, never a start that only seems offline on a kernel without the rights.
     if sb.offline && abi < ABI_NET {
         return Err(io::Error::new(
@@ -530,7 +557,8 @@ pub(crate) fn ruleset(
     let mut granted_git_config = None;
     for (paths, rights) in [
         (sb.read.as_slice(), READ_FS),
-        (sb.write.as_slice(), all),
+        (sb.write.as_slice(), write),
+        (sockets, RESOLVE_UNIX_FS),
         (git_config.as_slice(), READ_FILE_FS),
     ] {
         for p in paths {
@@ -592,7 +620,7 @@ pub(crate) fn ruleset(
             let rights = if metadata.is_dir() {
                 rights
             } else {
-                rights & FILE_FS
+                rights & (FILE_FS | RESOLVE_UNIX_FS)
             };
             let rule = PathBeneath {
                 allowed_access: rights,
@@ -878,7 +906,7 @@ pub(crate) fn open_held_dir(path: &std::path::Path) -> io::Result<std::fs::File>
 }
 
 /// t-12328: the bit of the handled rights a start step's plan carries (ADR-0160) that says the ruleset is an offline one, so the step
-/// installs [`offline_filter`] too. Landlock's file rights end far below it (bit 15 at ABI 8), and the plan is private to one binary
+/// installs [`offline_filter`] too. Landlock's file rights end far below it (bit 16 at ABI 9), and the plan is private to one binary
 /// and the step it starts, so an existing plan's bytes are unchanged.
 const OFFLINE_PART: u64 = 1 << 63;
 
@@ -951,9 +979,10 @@ impl Ruleset {
     /// instance) as a file. The machine's `/dev/pts` is never granted (F2423): such a start's rules were made without the grants that
     /// reach it, and it is hidden here. Only async-signal-safe calls, between the mounts and [`Self::enforce`].
     pub(crate) fn allow_mounted(&self, terminals: bool) -> io::Result<()> {
-        self.allow_path(c"/dev/shm", self.handled)?;
+        let write = self.handled & !RESOLVE_UNIX_FS;
+        self.allow_path(c"/dev/shm", write)?;
         if terminals {
-            self.allow_path(PRIVATE_PTS, self.handled)?;
+            self.allow_path(PRIVATE_PTS, write)?;
             self.allow_path(PTMX, (READ_FILE_FS | (1 << 1) | TRUNCATE_FS) & self.handled)?;
         }
         Ok(())
@@ -10080,8 +10109,66 @@ mod offline_tests {
         assert_eq!(status.signal(), Some(libc::SIGSYS), "{status:?}");
     }
 
-    /// t-12328: a unix socket that a process outside listens on stays reachable offline: Landlock has no right for connecting to a
-    /// pathname socket (measured up to ABI 8), and the agent's own mesh socket is one. This is the residual the threat model names.
+    /// t-12834 (ADR-0083): the right to reach a unix socket by its path is handled from Landlock ABI 9 and only for a start that
+    /// confines its sockets; before that a ruleset is what it was.
+    #[test]
+    fn path_sockets_are_confined_from_landlock_9_and_only_when_asked() {
+        let ten_abis = |confine| (1..=10).map(move |abi| super::handled_fs(abi, confine));
+        let first = super::ALL_FS;
+        let moved = first | super::REFER_FS;
+        let cut = moved | super::TRUNCATE_FS;
+        let old = [first, moved, cut, cut, cut, cut, cut, cut];
+        let with = cut | super::RESOLVE_UNIX_FS;
+        assert_eq!(
+            ten_abis(true).collect::<Vec<_>>(),
+            [old.as_slice(), &[with, with]].concat()
+        );
+        assert_eq!(
+            ten_abis(false).collect::<Vec<_>>(),
+            [old.as_slice(), &[cut, cut]].concat()
+        );
+        assert_eq!(super::RESOLVE_UNIX_FS, 0x1_0000);
+    }
+
+    /// t-12834: on such a kernel a confined process reaches a socket file below `sockets` and one it made itself, and not another one,
+    /// though it may write in that one's folder. Elsewhere it reaches all three.
+    #[test]
+    fn a_write_grant_does_not_open_the_sockets_in_it() {
+        if !super::sandbox_supported() {
+            eprintln!("skipped: no Landlock");
+            return;
+        }
+        let Some(python) = python() else {
+            eprintln!("skipped: no python3 to make sockets");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("agora-path-sockets-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("given")).unwrap();
+        let listen = |p: &str| std::os::unix::net::UnixListener::bind(dir.join(p)).unwrap();
+        let (_given, _other) = (listen("given/s"), listen("other"));
+        let mut sb = sandbox(false);
+        sb.confine_sockets = true;
+        sb.write = vec![dir.clone()];
+        sb.sockets = vec![dir.join("given")];
+        let connects = |before: &str, p: &str| {
+            let code = format!(
+                "import socket\n{before}\nsocket.socket(socket.AF_UNIX).connect({:?})",
+                dir.join(p).to_str().unwrap()
+            );
+            runs(&sb, &[python, "-c", code.as_str()])
+        };
+        let own = format!(
+            "l = socket.socket(socket.AF_UNIX); l.bind({:?}); l.listen()",
+            dir.join("own").to_str().unwrap()
+        );
+        assert!(connects("", "given/s"));
+        assert!(connects(&own, "own"));
+        assert_eq!(connects("", "other"), !super::refuses_path_sockets());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// t-12328: a unix socket that a process outside listens on stays reachable offline when the start does not confine its sockets
+    /// (and on a kernel before Landlock ABI 9 always). This is the residual the threat model names.
     #[test]
     fn an_offline_process_still_connects_to_a_unix_socket() {
         if !super::refuses_network() {

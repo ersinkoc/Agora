@@ -130,8 +130,9 @@ that line.
 ## Unix sockets, the ssh-agent and `git push` over ssh (ADR-0083)
 
 A confined agent does not get `SSH_AUTH_SOCK`, `GPG_AGENT_INFO`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST`, `TMUX` or `TMUX_PANE` from the
-node, on every system. Where the system can refuse the connection, it also refuses unix sockets the agent was not given: on Linux (Landlock ABI 6 or newer) only abstract
-sockets, so an agent that goes looking can still find an ssh-agent or docker socket in a file path there. **On macOS that second layer refuses every unix
+node, on every system. Where the system can refuse the connection, it also refuses unix sockets the agent was not given: on Linux before 7.1 (Landlock ABI 6 to 8) only abstract
+sockets, so an agent that goes looking can still find an ssh-agent or docker socket in a file path there. From Linux 7.1 (Landlock ABI 9) it refuses
+both, except the sockets given to the agent and those its own processes make. **On macOS that second layer refuses every unix
 socket outside the agent's allow-list** (its mesh socket, worktree, private temp folder, `/private/var/run/mDNSResponder` and your `sandbox.sockets`). A macOS developer measured
 on a real Mac (macOS 27.2.1, 2026-11-17) that the agent's own socket connects, another one is refused and the name resolver works; a confined `git commit` runs. **Not measured yet** with real agents:
 the other system sockets a tool may need (DNS in every tool, `git` over https, `cargo`, `npm`, Claude Code, Codex under `worktree`); a tool that needs one the list does not name fails, and you add it with `sandbox.sockets`. `agora doctor` says which of these this machine does, and which variables the node scrubs and which you
@@ -150,14 +151,19 @@ If you accept that the agent can then sign with every key in your ssh-agent, the
 
 1. In the node's policy file add `sandbox.pass_env = SSH_AUTH_SOCK` (names only; one that is not a plain name, for example `SSH_AUTH_SOCK=/x`
    or `SSH_*`, makes the whole list empty).
-2. On Linux nothing more is needed (the socket rule is not enforced for file-path sockets there). On macOS the socket itself has to be listed: `sandbox.sockets = /private/tmp/com.apple.launchd.XXXX/Listeners` (the value of `SSH_AUTH_SOCK` in your own shell). On Windows the OpenSSH agent is a named pipe, which cannot be given to a confined agent.
+2. On Linux before 7.1 nothing more is needed (the socket rule is not enforced for file-path sockets there). On Linux 7.1 or newer list the socket itself in `sandbox.sockets` (the value of `SSH_AUTH_SOCK` in your own shell). On macOS the socket itself has to be listed: `sandbox.sockets = /private/tmp/com.apple.launchd.XXXX/Listeners` (the value of `SSH_AUTH_SOCK` in your own shell). On Windows the OpenSSH agent is a named pipe, which cannot be given to a confined agent.
 3. Restart the node (`agora node run`): the policy is read only at start. `agora doctor` then lists `SSH_AUTH_SOCK` as passed.
 
 `sandbox.sockets` entries are absolute or `~/` paths (a relative path is dropped); one below the node's own folders, also through a symbolic link, is ignored. A socket
 listed there is reachable by every confined agent on that node. Agents of the ACP kinds reach their client through pipes, and the mesh
 bridge (`agora mesh stdio`) reaches the agent's own mesh socket, which is always allowed; neither needs a line here. An agent hosted by an
 adapter (the ACP kinds) never inherits these variables and `sandbox.pass_env` does not change that. A dev server or a tool of
-yours that talks to a unix socket outside its worktree or temp folder will need that socket listed in `sandbox.sockets` on macOS and Windows.
+yours that talks to a unix socket outside its worktree or temp folder will need that socket listed in `sandbox.sockets` on macOS, Windows and Linux 7.1 or newer. On Linux the socket must exist when the
+agent starts, and if its service restarts the agent reaches it again only after a restart of its own.
+
+A job a confined agent hands to the node is confined on its own. On Linux 7.1 or newer it therefore does not reach a server the agent
+itself started in `/tmp`. Let that server make its socket in the worktree, or in a folder that is there when both start and is listed in
+`sandbox.sockets`. The helpers that WrongStack's processes share through sockets in `/tmp` were not tried under this rule.
 
 ## A confined agent's login (ADR-0084)
 

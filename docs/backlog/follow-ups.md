@@ -117,8 +117,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   by Landlock, and every other IP socket plus io_uring by the seccomp filter of ADR-0047 Amendment B. Still open:
   - Pathname unix sockets stay as reachable as under `worktree`, so a docker socket, the user's D-Bus, an SSH agent or a local name
     service (systemd-resolved's varlink, avahi: a lookup through one carries a name out) can reopen the network. No kernel right
-    exists for them (measured up to Landlock ABI 8).
+    exists for them before Landlock ABI 9 (Linux 7.1; from there they are refused, t-12834).
   - So do abstract unix sockets below ABI 6.
+  - From ABI 9 a kept agent can lose its own mesh socket until it is started afresh (t-12834, by reading): one kept from before that
+    change whose process was restarted, at the next node restart; and one an older node started after a downgrade while its folder
+    from the newer node was still there. `agora doctor` speaks of the machine, not of such an agent.
   - A TCP socket that calls `listen` without `bind` is bound to a free port without Landlock's check, and a process outside connects
     to it (measured on Linux 7.0).
   A full block would be an empty network namespace in

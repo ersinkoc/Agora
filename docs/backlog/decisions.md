@@ -50,8 +50,9 @@ The maintainer answered "her şey evet" to the list of open decisions (22 Decemb
 - [ADR-0083 Amendment B](../adr/0083-a-confined-agent-reaches-only-the-unix-sockets-it-is-given.md) is Accepted as recommended: option (c), with the build of
   part 1 (the kernel's own right, Linux 7.1). Schema approved: the one new field from the node that lets the window say what a machine
   cannot hold, and nothing else.
+  Part 1 is built (t-12834).
 - A temporary virtual machine on gmktec to test part 1: 861 MB to download, at most 10 GB of disk and 4 GB of memory, deleted after the
-  test, with no change that stays on the machine.
+  test, with no change that stays on the machine. Done and deleted the same day.
 
 Built by gmktec-ubuntu/agent-69; the field goes to agent-305 as a schema diff before anything stands on it.
 

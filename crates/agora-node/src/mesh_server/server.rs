@@ -3176,8 +3176,19 @@ impl MeshServer {
             .task_release(agent, task_id)
     }
 
+    /// t-12834: before a start of `agent` (never for one taken up, which keeps the path it was given): whether its socket gets a
+    /// folder of its own. [`Self::register`] then serves it there.
+    pub fn place_socket(&self, agent: &AgentId, own_folder: bool) -> io::Result<()> {
+        crate::agent_socket::prepare(&self.dir, agent, own_folder)
+    }
+
+    /// t-12834: at the node's start: the socket folders of the agents that `ended` says ended while no node ran go.
+    pub fn sweep_socket_folders(&self, ended: impl Fn(&str) -> bool) {
+        crate::agent_socket::sweep(&self.dir, ended);
+    }
+
     pub fn socket_path(&self, agent: &AgentId) -> PathBuf {
-        self.dir.join(format!("{}.sock", agent.as_str()))
+        crate::agent_socket::path(&self.dir, agent)
     }
 
     /// Adds the agent to the mesh and starts serving its endpoint. Returns the socket path to put in its MCP
@@ -3800,6 +3811,10 @@ impl MeshServer {
                 }
             }
             let _ = std::fs::remove_file(&s.path);
+            // t-12834: the node stopping is not the agent's end: one that keeps running has rules that name this very folder.
+            if !self.stop.load(Ordering::Acquire) {
+                crate::agent_socket::forget(&s.path);
+            }
         }
         {
             let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());

@@ -30,7 +30,7 @@ mod linux {
 
     /// Landlock with scopes (ABI 6, Linux 6.12): the kernels where signals can be scoped.
     fn scopes() -> bool {
-        agora_platform::socket_confinement() == agora_platform::SocketConfinement::AbstractOnly
+        agora_platform::socket_confinement() != agora_platform::SocketConfinement::None
     }
 
     #[test]

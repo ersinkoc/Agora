@@ -22,6 +22,7 @@ pub mod activity;
 pub mod agent_installs;
 pub mod agent_namespaces;
 pub mod agent_resources;
+mod agent_socket;
 mod agent_versions;
 pub mod approvals;
 mod attachments;

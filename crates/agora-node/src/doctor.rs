@@ -1312,6 +1312,7 @@ fn socket_checks(sandbox: &crate::sandbox::SandboxPolicy) -> Vec<Check> {
     let mut out = vec![match agora_platform::socket_confinement() {
         // Measured on a real Mac (2026-11-17): own socket open, another closed, resolver open. Other system sockets are not (the text says so).
         C::Full if std::env::consts::OS == "windows" => check("sockets-token", Status::Ok, ""),
+        C::Full if std::env::consts::OS == "linux" => check("sockets-kernel", Status::Ok, ""),
         C::Full => check("sockets-profile", Status::Ok, ""),
         C::AbstractOnly => check("sockets-abstract", Status::Warn, ""),
         C::None => check("sockets-none", Status::Warn, std::env::consts::OS),
@@ -2464,6 +2465,9 @@ mod tests {
         let restriction = match agora_platform::socket_confinement() {
             agora_platform::SocketConfinement::Full if std::env::consts::OS == "windows" => {
                 "sockets-token"
+            }
+            agora_platform::SocketConfinement::Full if std::env::consts::OS == "linux" => {
+                "sockets-kernel"
             }
             agora_platform::SocketConfinement::Full => "sockets-profile",
             agora_platform::SocketConfinement::AbstractOnly => "sockets-abstract",

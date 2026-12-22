@@ -1,6 +1,6 @@
 # 0083. A confined agent reaches only the unix sockets it is given
 Status: Accepted
-Amendment B (Linux kernels before 7.1 cannot hold this rule): Accepted 2026-12-22 with option (c), at the end; not built yet.
+Amendment B (Linux kernels before 7.1 cannot hold this rule): Accepted 2026-12-22 with option (c), at the end; part 1 built (t-12834), the window's word not yet.
 Date: 2026-11-16
 Accepted: 2026-11-17 (the maintainer's own reply in the merger chat, "1 kabul et geç", to the merger's list that named ADR-0081, ADR-0082, ADR-0083 and ADR-0084 as the decisions waiting for them). The open questions' proposed answers stand.
 Origin: issue #547, from the third review of #477: under `sandbox = worktree` a confined agent can reach the user's ssh-agent socket and sign with their keys.
@@ -174,7 +174,7 @@ Only the folders the node grants the agent are labelled Low.
 
 Proposed by gmktec-ubuntu/agent-69 for the project leader (blackview/agent-305). Accepted as recommended on 2026-12-22: option (c) with the
 build of part 1, and the one new field from the node that (c) needs; no other schema change (the maintainer's "her şey evet" to the list of open decisions, about 10:49, relayed by blackview/agent-305).
-Nothing here is built yet.
+Part 1 is built and tested on Linux 7.3 (t-12834); the field and the window's word are not built yet.
 
 ### What was seen
 
@@ -199,9 +199,32 @@ get the ruleset. To measure there, with tools and no real agent:
   systemd-resolved's socket.
 - **What breaks.** Under this rule the shared helpers of WrongStack, whose sockets are in `/tmp`, are outside an agent's domain. A job is
   a domain of its own, so it would not reach a server its agent started in `/tmp`.
+- **The rule names a folder, because it names files.** Landlock ties a rule to the file that is there when the agent starts, not to its
+  path. A node that starts again makes the agent's mesh socket anew at the same path, and the rules of an agent that kept running would
+  not cover it. So where the right is used, a confined agent's socket is `<node dir>/m/<agent>/s` in a folder of its own (made before the
+  start, owner only, kept until the agent ends, no write grant on it), and the rule names that folder. That the folder is there is the
+  record of which path the run was given. Every other agent keeps `<node dir>/m/<agent>.sock`. The same holds for a socket listed in
+  `sandbox.sockets`: when its service restarts, a running agent loses it until it is started again. The node does not widen the rule to
+  that socket's folder.
 - **A machine to test on.** None of the project's Linux machines has 7.1 (gmktec and blackview have 7.0). A disposable virtual machine
-  on gmktec would do: QEMU and KVM are there; it takes a cloud image of a distribution below that has 7.1 or newer, and is deleted
-  afterwards. Nothing is downloaded before the maintainer says so.
+  on gmktec would do: QEMU is there (KVM too, but the node's user may not open it, so without KVM or after the maintainer gives
+  access). It takes a cloud image of a distribution below that has 7.1 or newer, and is deleted afterwards. Nothing is downloaded
+  before the maintainer says so.
+
+**Tested on 2026-12-22** in such a machine (Ubuntu 26.10's cloud image, Linux 7.3.0, Landlock ABI 11, without KVM; deleted since), with
+stand-ins for the agents and a scratch node:
+
+| | Terminal agent | Chat agent | Job |
+| --- | --- | --- | --- |
+| The user's service manager runs `true` | refused | refused | refused |
+| Session bus, an ssh-agent's socket | refused | refused | not tried |
+| A server in `/tmp` | refused | refused | refused, its own agent's server there too |
+| A socket listed in `sandbox.sockets` | connected | connected | not tried |
+| A socket in the worktree, one it made itself | connected | connected | connected |
+| Its mesh socket, also after two node restarts | works | works | not tried |
+
+The terminal agent's name lookup, `git ls-remote` over https and `git commit` worked with nothing added to the list. An agent that is not
+confined reached everything. No real agent was run there.
 
 Which kernel each distribution gives, from its own package pages on 2026-12-22:
 
@@ -215,7 +238,7 @@ Which kernel each distribution gives, from its own package pages on 2026-12-22:
 | Ubuntu `resolute` | 7.0.0 | no |
 | Ubuntu `noble` | 6.8.0 | no |
 
-"Yes" is by version number; no such kernel was run. When the last three get 7.1 or newer was not found.
+"Yes" is by version number; of these only Ubuntu `stonking` was run. When the last three get 7.1 or newer was not found.
 
 ### 2. Kernels before 7.1
 

@@ -334,6 +334,17 @@ impl Node {
                 }
             }));
             sup.set_launch_hook(Box::new(move |l| {
+                // t-12834: where a confined agent's rules name the socket's file, its socket gets a folder they can name instead.
+                if let Some(confined) = l.starts_confined {
+                    let own = confined && agora_platform::socket_rule_names_file();
+                    if let Err(e) = mesh.place_socket(&l.id, own) {
+                        crate::log_line!(
+                            "mesh: {} gets no folder for its endpoint and runs outside the mesh: {e}",
+                            l.id.as_str()
+                        );
+                        return None;
+                    }
+                }
                 let socket = mesh
                     .register_confined(
                         agora_mesh::broker::AgentInfo {
@@ -463,6 +474,8 @@ impl Node {
         mesh.release_unadopted_local_board_claims();
         // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go.
         mesh.sweep_inboxes();
+        // t-12834: after the take-up above, so an agent that kept running keeps the folder its rules name.
+        mesh.sweep_socket_folders(|id| ledger.get(id).is_none_or(|e| e.ended));
         let views = sup.list();
         let kept: Vec<_> = taken_up
             .iter()
