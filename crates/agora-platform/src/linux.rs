@@ -3695,8 +3695,9 @@ pub(crate) fn prepare_own_scopes() {
 
 /// The agents' own scopes the user manager still lists although nothing runs in them any more: a program that ends in the moment its
 /// scope is made can leave the cgroup empty before systemd watches it, and systemd then keeps the scope "running" for good (seen on
-/// blackview, 2026-11-28: 162 empty `agora-agent-*` scopes, the oldest a day old). Only a scope of this naming (`in_own_scope`'s
-/// `agora-agent-…`), whose cgroup says `populated 0` and is older than [`SCOPE_SETTLE`] (one being made right now is left alone).
+/// blackview, 2026-11-28: 162 empty `agora-agent-*` scopes, the oldest a day old). A job's scope can stay so too (seen on gmktec,
+/// 2026-12-22: one of the check for them, [`probe_job_scopes`]). Only a scope of this naming (`in_own_scope`'s `agora-agent-…`, a job's
+/// `agora-job-…`), whose cgroup says `populated 0` and is older than [`SCOPE_SETTLE`] (one being made right now is left alone).
 pub(crate) fn empty_agent_scopes(
     app_slice: &std::path::Path,
     now: std::time::SystemTime,
@@ -3708,7 +3709,7 @@ pub(crate) fn empty_agent_scopes(
         .filter_map(Result::ok)
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
-            if !(name.starts_with("agora-agent-") && name.ends_with(".scope")) {
+            if !(name.starts_with("agora-agent-") && name.ends_with(".scope") || job_unit(&name)) {
                 return None;
             }
             let path = e.path();
@@ -4389,9 +4390,10 @@ mod scope_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Only an empty agent scope old enough is collected: one something runs in, one just made, and another program's scope are left.
+    /// Only an empty scope of an agent or a job, old enough, is collected: one something runs in, one just made, and another program's
+    /// scope are left.
     #[test]
-    fn only_empty_settled_agent_scopes_are_collected() {
+    fn only_empty_settled_scopes_of_agents_and_jobs_are_collected() {
         let app = std::env::temp_dir().join(format!("agora-scopes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&app);
         for (name, events) in [
@@ -4399,6 +4401,8 @@ mod scope_tests {
             ("agora-agent-2-22.scope", "populated 1\nfrozen 0\n"),
             ("other-1.scope", "populated 0\n"),
             ("agora-agent-3-33.service", "populated 0\n"),
+            ("agora-job-check-0-44.scope", "populated 0\n"),
+            ("agora-job-agent-1-j-5-44.scope", "populated 1\n"),
         ] {
             std::fs::create_dir_all(app.join(name)).unwrap();
             std::fs::write(app.join(name).join("cgroup.events"), events).unwrap();
@@ -4406,7 +4410,7 @@ mod scope_tests {
         let later = std::time::SystemTime::now() + SCOPE_SETTLE + std::time::Duration::from_secs(1);
         assert_eq!(
             empty_agent_scopes(&app, later),
-            vec!["agora-agent-1-11.scope".to_string()]
+            ["agora-agent-1-11.scope", "agora-job-check-0-44.scope"]
         );
         // Just made: left alone.
         assert!(empty_agent_scopes(&app, std::time::SystemTime::now()).is_empty());

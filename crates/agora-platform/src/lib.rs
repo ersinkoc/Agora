@@ -904,8 +904,8 @@ pub fn prepare_own_scopes() {
     linux::prepare_own_scopes();
 }
 
-/// Stops the agents' own scopes ([`in_own_scope`]) that nothing runs in any more but the system still keeps (a program that ended in the
-/// moment its scope was made). Never one something runs in; off the caller's thread; nothing where there are no such scopes.
+/// Stops the agents' own scopes ([`in_own_scope`]) and jobs' ([`confined_job_scope`]) that nothing runs in any more but the system still
+/// keeps (a program that ended in the moment its scope was made). Never one something runs in; off the caller's thread; nothing where there are no such scopes.
 pub fn collect_empty_scopes() {
     #[cfg(target_os = "linux")]
     linux::collect_empty_scopes();
