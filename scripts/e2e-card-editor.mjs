@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
 import { chooseFrame } from './e2e-frame.mjs';
 import { checkA11y } from './browser-harness.mjs';
+import { watchNetwork } from './e2e-network.mjs';
 
 const web = fileURLToPath(new URL('../apps/web', import.meta.url));
 const { createServer } = await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite')).href);
@@ -17,6 +18,10 @@ await server.listen();
 const url = `http://127.0.0.1:${server.httpServer.address().port}/#/demo`;
 const shots = process.env.AGORA_SCREENSHOTS;
 const browser = await launch(pw, { executablePath, args: ['--no-sandbox'] });
+const net = watchNetwork(browser);
+// One part of the script. Each opens its own contexts and leaves nothing for the next, so a part cut short by a dead network process is
+// done again from its start; what it left open is closed first.
+const part = (what, run) => net.step(what, run, { again: () => Promise.all(browser.contexts().map(c => c.close().catch(() => {}))) });
 const open = page => page.locator('[data-card-themes]').click();
 const apply = async page => {
   await page.locator('.card-editor [data-variant=primary]').click();
@@ -24,8 +29,7 @@ const apply = async page => {
 };
 const saved = page => page.evaluate(() => JSON.parse(localStorage.getItem('fleet.cardThemes.v1')).custom);
 try {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en' });
-  await chooseFrame(ctx);
+  await part('Appearance and the command', async () => {
   const access = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'en' });
   await chooseFrame(access.context(), 'shell');
   await access.goto(url.replace('#/demo', '#/device/appearance'));
@@ -103,6 +107,8 @@ try {
   assert.equal(await pins.count(), 2);
   await access.keyboard.press('Escape');
   await access.close();
+  });
+  await part('the row menu', async () => {
   const quick = await browser.newPage({ viewport: { width: 1280, height: 840 }, locale: 'en' });
   await chooseFrame(quick.context(), 'shell');
   await quick.goto(url);
@@ -140,6 +146,10 @@ try {
   await quick.close();
   console.log('ok  row menu targets the chosen agent, cancels and applies without changing the default');
   console.log('ok  Appearance opens the editor and reflects the design, command opens the same design');
+  });
+  await part('two tabs', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en' });
+  await chooseFrame(ctx);
   const a = await ctx.newPage(), b = await ctx.newPage();
   for (const [page, name] of [[a, 'First'], [b, 'Second']]) {
     await page.goto(url);
@@ -328,8 +338,9 @@ try {
   await a.locator('.card-editor [role=alert]').waitFor();
   await ctx.close();
   console.log('ok  two tabs, cancelled deletion, reload, copy and failed write');
+  });
 
-  for (const scheme of ['light', 'dark']) {
+  for (const scheme of ['light', 'dark']) await part(`${scheme} phone`, async () => {
     const phone = await browser.newPage({ viewport: { width: 390, height: 820 }, hasTouch: true, isMobile: true, colorScheme: scheme, locale: 'tr' });
     await phone.goto(url.replace('#/demo', '#/'));
     await phone.locator('[data-phone-tab=agents]').click();
@@ -410,12 +421,12 @@ try {
     }
     await phone.close();
     console.log(`ok  ${scheme} phone gallery and selection`);
-  }
+  });
 
   // t-11470 step 5 (ADR-0113 amendment of 2026-12-20): "Follow the theme". The starters Aurora (dark) and Lagoon (light) suggest a card
   // look; a theme with none (the built-in Dark) keeps Classic's rows. The choice is applied, kept across a reload, drawn from the first
   // frame, and a design set for an agent still wins over it.
-  for (const [scheme, starter, frame, fill] of [['dark', 'aurora', 'aura', 'tinted'], ['light', 'lagoon', 'plain', 'agent-colour']]) {
+  for (const [scheme, starter, frame, fill] of [['dark', 'aurora', 'aura', 'tinted'], ['light', 'lagoon', 'plain', 'agent-colour']]) await part(`${scheme} follow the theme`, async () => {
     const follow = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en', colorScheme: scheme });
     await chooseFrame(follow, 'shell');
     const page = await follow.newPage();
@@ -465,7 +476,7 @@ try {
     if (shots) await page.screenshot({ path: join(shots, `cards-follow-${starter}-phone.png`) });
     await follow.close();
     console.log(`ok  ${scheme} follow the theme: ${starter}, first frame, reload, an agent's design first`);
-  }
+  });
 } finally {
   await browser.close();
   await server.close();

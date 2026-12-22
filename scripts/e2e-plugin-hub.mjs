@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
+import { watchNetwork } from './e2e-network.mjs';
 import { pack } from './pack-plugin.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -28,10 +29,22 @@ const check = (ok, what) => { total++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${wh
 
 const layout = JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'pane', id: 'p1', panel: 'plugin.sample-agents.list' } }, focus: 'p1', touched: true });
 let stack;
+let net;
 try {
-  stack = await startStack({ ...(process.env.AGORA_BIN ? { binary: process.env.AGORA_BIN } : {}) });
+  // The network process is watched from the sign-in page on.
+  const atSignIn = (page) => { net = watchNetwork(page.context().browser()); return net.mark(); };
+  stack = await startStack({ atSignIn, ...(process.env.AGORA_BIN ? { binary: process.env.AGORA_BIN } : {}) });
   const { page, run, hubDir, work, proj, errors } = stack;
   page.setDefaultTimeout(15000);
+  // A load cut short by a dead network process is done again on the same page, whose storage the run builds on; the page errors of the
+  // load that was cut go with it. Everything between two loads changes the hub, so it runs once: a failure there only says the process died.
+  const load = () => {
+    const before = errors.length;
+    return net.step('a load of the window', async () => {
+      await page.reload();
+      await page.waitForSelector('[data-layout-root]');
+    }, { again: () => { errors.length = before; } });
+  };
   // The window's console errors and warnings, for a failure's message (a frame's CSP notice about `webrtc` is left out: every frame says it).
   const consoleLines = [];
   page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes("directive 'webrtc'")) consoleLines.push(`${m.type()}: ${m.text().slice(0, 200)}`); });
@@ -67,8 +80,7 @@ try {
       sessionStorage.setItem('e2e.layout-seeded', '1');
     } catch { /* an opaque frame has no storage */ }
   }, layout);
-  await page.reload();
-  await page.waitForSelector('[data-layout-root]');
+  await load();
   await plugins();
   const row = page.locator('[data-plugin-row="sample-agents"]');
   await row.waitFor().catch(async (e) => { throw new Error(`${e.message.split('\n')[0]}; the dialog: ${(await page.locator('[data-plugins-dialog]').innerText()).replace(/\s+/g, ' ')}`); });
@@ -103,16 +115,14 @@ try {
   check(rows > 0 && dev === null, `once shown, its pane draws the real agents (${rows}), not marked development`);
 
   // The grant is the hub's, not this browser's: a reload draws it at once, and nothing about it is in this browser's storage.
-  await page.reload();
-  await page.waitForSelector('[data-layout-root]');
+  await load();
   await page.frameLocator('iframe[data-plugin-frame="sample-agents"]').locator('li').first().waitFor({ timeout: 15000 }).catch(() => {});
   const local = await page.evaluate(() => localStorage.getItem('agora.plugins.grants.v1'));
   check((await frames()) === 1 && !(local ?? '').includes('sample-agents'), `after a reload it is drawn with the grant the hub kept (browser grants: ${local})`);
 
   const removed = run(['hub', 'plugin', 'remove', 'sample-agents', '--hub-dir', hubDir]);
   check(removed.includes('Removed sample-agents'), `the owner removes it (${removed.trim()})`);
-  await page.reload();
-  await page.waitForSelector('[data-layout-root]');
+  await load();
   await page.waitForTimeout(2000);
   const placeholder = await page.locator('[data-layout-root]').innerText();
   await plugins();
@@ -132,7 +142,7 @@ try {
     localStorage.setItem('agora.workspace.v1', value);
     sessionStorage.setItem('e2e.ticket-layout', '1');
   }, terminalLayout);
-  await page.reload();
+  await load();
   const ticketRow = page.locator('[data-plugin-row="terminal-ticket"]');
   const ticketLink = page.locator('input[data-cap="links.handle"]');
   await plugins();
@@ -171,7 +181,7 @@ try {
   ticketManifest.links[0].label = 'Changed ticket number';
   ticketBundle.files[manifestName] = Buffer.from(JSON.stringify(ticketManifest)).toString('base64');
   installTicket();
-  await page.reload();
+  await load();
   await plugins();
   await ticketRow.locator('[data-plugin-link-review]').waitFor();
   if (process.env.SHOT_DIR) {
@@ -223,8 +233,7 @@ try {
     run(['hub', 'plugins', 'on', '--hub-dir', hubDir]);
     const updated = run(['hub', 'plugins', 'update', '--url', url, '--hub-dir', hubDir]);
     check(keyed.includes('SHA256:') && /1 plugins kept, 0 refused/.test(updated), `the owner pins the key and fetches the signed index (${updated.trim().split('\n')[0]})`);
-    await page.reload();
-    await page.waitForSelector('[data-layout-root]');
+    await load();
     await plugins();
     const offered = page.locator(`[data-catalog-row="${m.id}"]`);
     await offered.waitFor();
@@ -243,8 +252,7 @@ try {
     await done();
     const installed = run(['hub', 'plugins', 'install', m.id, '--yes', '--hub-dir', hubDir]);
     check(installed.includes(`Installed ${m.name} ${m.version} (${m.id}) from the catalog`), `the owner installs it from the catalog (${installed.trim().split('\n').pop()})`);
-    await page.reload();
-    await page.waitForSelector('[data-layout-root]');
+    await load();
     await plugins();
     await row.waitFor();
     check((await offered.count()) === 0 && (await page.locator('[data-plugin-catalog]').innerText()).includes('installed already'),
@@ -257,6 +265,8 @@ try {
 } catch (e) {
   check(false, `the run went through: ${e.message.split('\n')[0]}`);
 } finally {
+  const died = failed ? await net?.said() : '';
+  if (died) console.log(`note: ${died}; the failure above may be its doing, not the window's`);
   await stack?.close();
 }
 console.log(`\n${total - failed}/${total} passed`);

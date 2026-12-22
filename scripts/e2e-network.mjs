@@ -1,0 +1,63 @@
+// t-12441, t-12803: tells a dead Chromium network process from a broken page. Chromium does its networking in a process of its own. When
+// that dies (CI 50888369259), every request under way ends in ERR_ABORTED at once, the window's code does not load, and a wait ends as
+// if the page were broken. Its id, as Chromium says it, tells the two apart: only when it changed while a step or the one just
+// before it ran is the step done again, and only `max` times in a run; any other failure stands the first time. The step before counts
+// because it may pass on what it had loaded already, and Vite's client, its socket gone, reloads the page a moment later. WebKit says no such id, so there nothing is ever done again.
+
+// `work`, or what `late` gives (or throws) once `ms` have passed.
+export const within = async (work, ms, late) => {
+  let timer;
+  try {
+    return await Promise.race([work, new Promise((done, fail) => { timer = setTimeout(() => { try { done(late()); } catch (e) { fail(e); } }, ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+export function watchNetwork(browser, { max = 5 } = {}) {
+  const session = browser.browserType().name() === 'chromium' ? browser.newBrowserCDPSession() : undefined;
+  session?.catch(() => {});
+  let crashes = 0;
+  // The id a failure is held against (the step before's, at its start), and the one the latest step started with.
+  let known;
+  let latest;
+  let marked;
+  // The process's id, undefined while there is none, or 'unknown' when the browser itself does not answer: that is no sign of a crash,
+  // so nothing runs again for it.
+  const id = async () => {
+    if (!session) return 'unknown';
+    return within(session.then((s) => s.send('SystemInfo.getProcessInfo')).then((i) => i.processInfo.find((p) => p.type === 'network.mojom.NetworkService')?.id), 5000, () => 'unknown')
+      .catch(() => 'unknown');
+  };
+  // Chromium starts a new one when it is next needed, so having had none and now having one is no death.
+  const other = (then, now) => ![now, then].includes('unknown') && then !== undefined && now !== then;
+  const died = (then, now) => `Chromium's network process died (${then}, now ${now ?? 'none'})`;
+  return {
+    // For a failure's message only: `said` answers that the process died since `mark`, or nothing.
+    mark: async () => { marked = await id(); },
+    said: async () => { const now = await id(); return other(marked, now) ? died(marked, now) : ''; },
+    // Runs `run`. When it fails and the network process died in it or in the step before, `again` gets the page ready (it may open a
+    // new one) and it runs once more, so `run` must set the state it needs itself. Any other failure goes to `failed` with the ids, and
+    // is thrown.
+    step: async (what, run, { again, failed } = {}) => {
+      const now = await id();
+      known = latest ?? now;
+      latest = now;
+      for (;;) {
+        try {
+          return await run();
+        } catch (e) {
+          const now = await id();
+          if (other(known, now) && ++crashes <= max) {
+            console.log(`note: ${what}: ${died(known, now)}, crash ${crashes}; the step runs again (${String(e.message).split('\n')[0]})`);
+            known = latest = await id();
+            await again?.();
+            continue;
+          }
+          await failed?.(`network process ${known}, now ${now ?? 'none'}`);
+          throw e;
+        }
+      }
+    },
+  };
+}

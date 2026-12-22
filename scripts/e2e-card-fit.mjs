@@ -7,6 +7,7 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { watchNetwork, within } from './e2e-network.mjs';
 
 const web = fileURLToPath(new URL('../apps/web', import.meta.url));
 const { createServer } = await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite')).href);
@@ -20,24 +21,8 @@ const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
 const { presets } = await server.ssrLoadModule('/src/components/cardLayouts.ts');
 const designs = ['classic', ...Object.keys(presets)];
 const browser = await pw.chromium.launch({ executablePath, args: ['--no-sandbox'] });
-// t-12441: Chromium does its networking in a process of its own. When that dies (CI 50888369259), every request under way ends in
-// ERR_ABORTED at once, the window's code does not load and no agent row is ever drawn. Its id, as Chromium says it, tells that from a
-// fault of the page: only when it changed is a step done again, on a new page, at most `MAX_CRASHES` times in a run.
-const MAX_CRASHES = 5;
-let crashes = 0;
-const processes = await browser.newBrowserCDPSession();
-// `work`, or what `late` gives (or throws) once `ms` have passed.
-const within = async (work, ms, late) => {
-  let timer;
-  try {
-    return await Promise.race([work, new Promise((done, fail) => { timer = setTimeout(() => { try { done(late()); } catch (e) { fail(e); } }, ms); })]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
-// Its id, or 'unknown' when the browser itself does not answer: that is no sign of a crash, so nothing runs again for it.
-const networkProcess = () => within(processes.send('SystemInfo.getProcessInfo').then((i) => i.processInfo.find((p) => p.type === 'network.mojom.NetworkService')?.id), 5000, () => 'unknown')
-  .catch(() => 'unknown');
+// t-12441: this script loads the window more than a hundred times in one browser, so it meets a dead network process first.
+const net = watchNetwork(browser);
 
 // What is wrong with the cards under `root` (each `[data-agent-row]` or `.card-preview`), as short words; empty when they all fit.
 function problems(selector) {
@@ -84,31 +69,22 @@ try {
     };
     let page = await open();
     await page.goto(`${base}#/agents`);
-    let network = await networkProcess();
-    // Runs one step on the page. A step that fails after Chromium's network process died is done again on a new page; any other failure
+    // Runs one step on the page. A step that fails after Chromium's network process died in it or in the step before is done again on a new page; any other failure
     // says what the page did, and stands. A page that answers nothing for a minute has failed too. Every step sets the state it needs
     // (the design, the language, the dialog it opens), so a step done again starts clean.
-    const step = async (what, run) => {
-      for (;;) {
-        try {
-          return await within(run(), 60_000, () => { throw new Error(`${label} ${what}: the page did not answer in 60 s`); });
-        } catch (e) {
-          const now = await networkProcess();
-          if (![now, network].includes('unknown') && now !== network && ++crashes <= MAX_CRASHES) {
-            console.log(`note: ${label} ${what}: Chromium's network process died (${network}, now ${now ?? 'none'}), crash ${crashes}; the step runs again`);
-            network = now;
-            void page.close().catch(() => {});
-            page = await open();
-            await page.goto(`${base}#/agents`).catch((e) => note(`goto: ${e.message}`));
-            continue;
-          }
-          console.log(`FAIL ${label} ${what} (network process ${network}, now ${now ?? 'none'}): the page did this (last ${seen.length} events):\n  ${seen.join('\n  ')}`);
+    const step = (what, run) => net.step(`${label} ${what}`,
+      () => within(run(), 60_000, () => { throw new Error(`${label} ${what}: the page did not answer in 60 s`); }), {
+        again: async () => {
+          void page.close().catch(() => {});
+          page = await open();
+          await page.goto(`${base}#/agents`).catch((e) => note(`goto: ${e.message}`));
+        },
+        failed: async (ids) => {
+          console.log(`FAIL ${label} ${what} (${ids}): the page did this (last ${seen.length} events):\n  ${seen.join('\n  ')}`);
           const body = await within(page.evaluate(() => document.body?.innerText ?? '').catch(() => '?'), 5000, () => 'the page did not answer in 5 s');
           console.log(`  its body: ${JSON.stringify(body.slice(0, 600))}`);
-          throw e;
-        }
-      }
-    };
+        },
+      });
     const failures = [];
     for (const id of designs) {
       const found = await step(`design ${id}`, async () => {
