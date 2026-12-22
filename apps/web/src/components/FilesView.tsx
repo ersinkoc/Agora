@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { getLanguage, t } from '../i18n';
 import { baseName, diffCut, namesAll, readDiff, type DiffFile, type DiffSource, type DiffStatus } from '../net/diff';
 import { ancestors, changedFolders, changeMarks, crumbs, findMatches, holderOf, statusByPath, type ChangeMark, type HeldFile, type Match } from '../net/fileview';
-import { decodeText, formatSize, joinPath, readFailure, type FileItem, type WorkspaceFiles } from '../net/files';
+import { decodeText, formatSize, isReadFailure, joinPath, readFailure, readFailureKey, type FileItem, type ReadFailure, type WorkspaceFiles } from '../net/files';
 import { markRanges } from '../net/highlight';
 import { useHighlightedFile } from '../highlight/useHighlight';
 import { StatusBadge } from './ChangesView';
@@ -18,14 +18,15 @@ import { codeLines, visible } from '../net/hidden';
 // Read-only. The text is drawn a screenful at a time, so a 512 KiB file costs what its visible lines cost.
 
 type Listing = FileItem[] | 'loading' | 'failed';
-type Content = { text: string; lines: string[]; bytes: number } | 'loading' | 'binary' | 'failed' | 'secret';
+type Content = { text: string; lines: string[]; bytes: number } | 'loading' | 'binary' | ReadFailure;
 interface Tab { path: string; size: number }
 
 const LINE = 20; // px per line: text-xs with leading-5
 const OVERSCAN = 30;
 const MAX_TABS = 12;
+const MAX_FOUND = 500; // rows of the name filter's list
 
-export function FilesView({ files, load, changed, compact = false, held }: {
+export function FilesView({ files, load, changed, since, compact = false, held }: {
   files: WorkspaceFiles;
   /** t-4158: the files and folders other agents of the project hold (mesh leases), marked with a lock in the tree. */
   held?: readonly HeldFile[];
@@ -34,6 +35,9 @@ export function FilesView({ files, load, changed, compact = false, held }: {
   /** How many files the node counts as changed (it counts every few seconds): the marks are read again when it moves, so they
    *  follow an agent at work, and a first read made before the node had the workspace is not the last. */
   changed?: number;
+  /** When the agent's state last changed: an edit to a file that counts as changed already moves no count, so what is open is read again
+   *  then too (the agent ends its turn, say). 0 while its machine is away, so its coming back counts as well. */
+  since?: number;
   /** In a pane: the tree starts narrower and the hints are left out. */
   compact?: boolean;
 }) {
@@ -65,7 +69,8 @@ export function FilesView({ files, load, changed, compact = false, held }: {
   // its workspace yet); then it says so, with a way to try again.
   const list = useCallback((dir: string) => {
     const gen = generation.current;
-    const put = (v: Listing) => { if (gen === generation.current) setListings((l) => new Map(l).set(dir, v)); };
+    // A folder read again keeps the list it has when the machine gives none.
+    const put = (v: Listing) => { if (gen === generation.current) setListings((l) => (v === 'failed' && Array.isArray(l.get(dir)) ? l : new Map(l).set(dir, v))); };
     setListings((l) => { const v = l.get(dir); return v === undefined || v === 'failed' ? new Map(l).set(dir, 'loading') : l; });
     const attempt = (n: number) => files.list(dir).then(
       (items) => put([...items].sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name))),
@@ -127,7 +132,7 @@ export function FilesView({ files, load, changed, compact = false, held }: {
     };
     attempt(0);
     return () => { live = false; if (timer) clearTimeout(timer); };
-  }, [hasDiff, round, changed]);
+  }, [hasDiff, round, changed, since]);
   const status = useMemo(() => statusByPath(changes), [changes]);
   const folders = useMemo(() => changedFolders(status.keys()), [status]);
   // Files the node keeps private (ADR-0080): from the listings, and from the changes (a changed one may sit in a folder not opened).
@@ -180,7 +185,8 @@ export function FilesView({ files, load, changed, compact = false, held }: {
   const filesNow = useRef(files);
   filesNow.current = files;
   const reads = useRef(new Map<string, number>());
-  const read = useCallback((path: string) => {
+  // `quiet`: the file is open already. Its text stays until the answer, and stays where the machine gave none (it was not reached).
+  const read = useCallback((path: string, quiet = false) => {
     const seq = (reads.current.get(path) ?? 0) + 1;
     reads.current.set(path, seq);
     const stale = () => reads.current.get(path) !== seq || filesNow.current !== files;
@@ -189,13 +195,15 @@ export function FilesView({ files, load, changed, compact = false, held }: {
       if (reads.current.get(path) !== seq) return;
       setContents((c) => { if (c.get(path) !== 'loading') return c; const n = new Map(c); n.delete(path); return n; });
     };
-    setContents((c) => new Map(c).set(path, 'loading'));
+    if (!quiet) setContents((c) => new Map(c).set(path, 'loading'));
     files.read(path).then(
       (b) => {
         if (stale()) { forget(); return; }
         setContents((c) => {
           const text = decodeText(b);
+          const was = c.get(path);
           if (text === undefined) return new Map(c).set(path, 'binary');
+          if (typeof was === 'object' && was.text === text && was.bytes === b.length) return c;
           const lines = text.split(/\r?\n/);
           if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
           return new Map(c).set(path, { text, lines, bytes: b.length });
@@ -203,18 +211,36 @@ export function FilesView({ files, load, changed, compact = false, held }: {
       },
       (e) => {
         if (stale()) { forget(); return; }
-        setContents((c) => new Map(c).set(path, readFailure(e)));
+        const failure = readFailure(e);
+        setContents((c) => (failure === 'failed' && typeof c.get(path) === 'object' ? c : new Map(c).set(path, failure)));
       },
     );
   }, [files]);
+  // An agent at work writes the files that are open and adds new ones: the marks beside the text come from the changes as they are now, so
+  // the text is read again with them, and so are the folders in sight. The other tabs are read again when they are chosen.
+  const shownNow = useRef({ active, open, listings });
+  shownNow.current = { active, open, listings };
+  const told = useRef([round, changed, since]);
+  useEffect(() => {
+    const now = [round, changed, since];
+    if (now.every((v, i) => v === told.current[i])) return;
+    const refreshed = now[0] !== told.current[0]; // Refresh lists the folders itself
+    told.current = now;
+    const s = shownNow.current;
+    if (s.active !== undefined) read(s.active, true);
+    if (!refreshed) for (const [dir, l] of s.listings) if (Array.isArray(l) && (dir === '' || s.open.has(dir))) list(dir);
+  }, [round, changed, since, read, list]);
+  const choose = (path: string) => {
+    setActive(path);
+    const had = contents.get(path);
+    if (had !== 'loading') read(path, typeof had === 'object');
+  };
   const openFile = (path: string, size: number) => {
     if (secrets.has(path)) { setSecretNote(path); return; }
     setSecretNote(undefined);
     setTabs((ts) => (ts.some((x) => x.path === path) ? ts : [...ts, { path, size }].slice(-MAX_TABS)));
-    setActive(path);
+    choose(path);
     setHit(0);
-    const had = contents.get(path);
-    if (had === undefined || had === 'failed') read(path);
   };
   const closeTab = (path: string) => {
     const at = tabs.findIndex((x) => x.path === path);
@@ -242,10 +268,10 @@ export function FilesView({ files, load, changed, compact = false, held }: {
   const flat = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q && !onlyChanged) return undefined;
-    return [...known.entries()]
+    const all = [...known.entries()]
       .filter(([p]) => (!onlyChanged || status.has(p)) && (!q || p.toLowerCase().includes(q)))
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(0, 500);
+      .sort(([a], [b]) => a.localeCompare(b));
+    return { rows: all.slice(0, MAX_FOUND), total: all.length };
   }, [known, query, onlyChanged, status]);
 
   const content = active !== undefined ? contents.get(active) : undefined;
@@ -322,8 +348,8 @@ export function FilesView({ files, load, changed, compact = false, held }: {
         <div ref={treeRef} className="min-h-0 flex-1 overflow-auto py-1" role="tree" aria-label={t('files-tree')} onKeyDown={onTreeKey}
           onFocus={(e) => { const p = (e.target as HTMLElement).dataset.path; if (p !== undefined) setCursor(p); }}>
           {flat ? (
-            flat.length === 0 ? <p className="muted px-3 py-2">{t('files-no-match')}</p>
-              : flat.map(([path, size]) => {
+            flat.total === 0 ? <p className="muted px-3 py-2">{t('files-no-match')}</p>
+              : flat.rows.map(([path, size]) => {
                 const st = status.get(path);
                 const gone = st === 'deleted';
                 const secret = secrets.has(path);
@@ -343,6 +369,7 @@ export function FilesView({ files, load, changed, compact = false, held }: {
             <TreeLevel dir="" depth={0} listings={listings} open={open} list={list} toggle={toggle} pick={openFile} active={active} status={status} folders={folders} held={held} />
           )}
         </div>
+        {flat && flat.total > flat.rows.length && <p role="status" data-files-more="" className="m-0 flex-none border-t border-line px-3 py-1.5 text-xs text-muted">{t('files-first-of', { count: flat.rows.length, total: flat.total })}</p>}
         {secretNote !== undefined && <p role="status" className="m-0 flex flex-none items-start gap-1.5 border-t border-line px-3 py-1.5 text-xs text-muted"><Icon name="lock" className="mt-0.5 size-3.5" /><span className="min-w-0"><span className="font-mono text-ink" dir="ltr">{visible(baseName(secretNote))}</span>. {t('files-secret')}</span></p>}
       </div>
       <div className="hidden @2xl:block"><Resizer side="start" value={treeWidth} min={160} max={520} onChange={setTreeWidth} /></div>
@@ -361,7 +388,7 @@ export function FilesView({ files, load, changed, compact = false, held }: {
             <div role="tablist" aria-label={t('files-open-files')} className="flex flex-none overflow-x-auto border-b border-line bg-surface-1">
               {tabs.map((x) => (
                 <div key={x.path} role="tab" aria-selected={x.path === active} tabIndex={x.path === active ? 0 : -1} className="ide-tab cursor-pointer gap-1.5 pe-1"
-                  title={visible(x.path)} onClick={() => setActive(x.path)} onAuxClick={(e) => { if (e.button === 1) closeTab(x.path); }}
+                  title={visible(x.path)} onClick={() => choose(x.path)} onAuxClick={(e) => { if (e.button === 1) closeTab(x.path); }}
                   onKeyDown={(e) => { if (e.key === 'Delete') closeTab(x.path); }}>
                   {status.get(x.path) && <StatusBadge status={status.get(x.path) as DiffStatus} />}
                   <span className="truncate font-mono text-xs" dir="ltr">{visible(baseName(x.path))}</span>
@@ -412,7 +439,7 @@ export function FilesView({ files, load, changed, compact = false, held }: {
               {content === undefined || content === 'loading' ? <p className="muted p-4" aria-busy="true">{t('start-loading')}</p>
                 : content === 'binary' ? <p className="muted p-4">{t('files-binary')}</p>
                 : content === 'secret' ? <p role="note" className="flex items-center gap-2 p-4 text-muted"><Icon name="lock" className="size-4" />{t('files-secret')}</p>
-                : content === 'failed' ? <p role="alert" className="p-4">{activeStatus === 'deleted' ? t('files-deleted') : t('files-too-large')}</p>
+                : isReadFailure(content) ? <p role="alert" className="p-4">{t(content === 'gone' && activeStatus === 'deleted' ? 'files-deleted' : readFailureKey(content))}</p>
                 : <CodeView key={active} label={visible(active ?? '')} lines={code?.shown ?? content.lines} hidden={code?.hidden} html={html} marks={marks} matches={finding ? matches : []} current={current} />}
             </div>
             {active !== undefined && changeOf(active) && marks.size === 0 && activeStatus === 'renamed' && (

@@ -986,10 +986,12 @@ sign: everything it says is on screen too.
   lock icon for files under a lease.
   Built today (web, read-only; `apps/web/src/components/FilesView.tsx`), in the Files window and in the Files pane (the pane's **Files** view or its **Show…** menu, or Split right for it beside the terminal):
   - The tree marks each changed file with its status letter, and each folder that holds one with a dot. "N changed" lists only
-    the changed files, and a name filter searches every file listed so far.
+    the changed files, and a name filter searches every file listed so far; past 500 it says how many there are.
+  - A file that is not shown says why: private, not text, too large, no longer there, or a link that leads out of the folder.
   - Open files are tabs. The path bar's folders open the tree down to the file.
-  - The file shows with line numbers and marks in the gutter (added, changed, removed above), read again whenever the node's
-    count of changed files moves. The text is drawn a screenful at a time.
+  - The file shows with line numbers and marks in the gutter (added, changed, removed above). It is read again, with its marks and
+    the open folders, whenever the node's count of changed files or the agent's state moves, and when its tab is chosen; the text
+    stays until the new one is there. The text is drawn a screenful at a time.
   - Ctrl F finds in the file (a query with a capital letter matches case exactly; otherwise every case form matches, Turkish `i`/`İ`
     and `ı`/`I` included). `/` filters the tree. The whole file can be copied.
   - The tree is one Tab stop: arrows move between the items shown, Right opens a folder and goes into it, Left goes back up and

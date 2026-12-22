@@ -806,8 +806,13 @@ changes-eol = { $count ->
    *[other] { $count } changed lines differ only in their line endings (LF or CRLF); their text is the same.
 }
 changes-load-file = Read only this file
-changes-load-file-failed = This file alone is still too large to read.
+changes-load-file-failed = This file could not be read on its own: it is too large, or its machine cannot open it.
+changes-newer = The files changed after these changes were read.
 changes-unread = This file's changes were not read with the others: there were too many changes to read at once.
+changes-shut-count = { $count ->
+        [one] One changed file could not be opened on its machine (no permission, or a program holds it), so its lines are not shown.
+       *[other] { $count } changed files could not be opened on their machine (no permission, or a program holds them), so their lines are not shown.
+    }
 changes-unread-count = { $count ->
         [one] One of the { $total } changed files has
        *[other] { $count } of the { $total } changed files have
@@ -833,7 +838,10 @@ files-title = Files of { $name }
 files-tree = Folders and files
 files-pick = Pick a file to read it.
 files-binary = This file is not text, so it is not shown.
-files-too-large = This file could not be read (it may be too large).
+files-too-large = This file is too large to show here.
+files-gone = This file is no longer here.
+files-outside = This is a link that leads out of the folder or to nothing, so it is not shown.
+files-unread = This file could not be read.
 files-secret = Kept private: it may hold a secret
 files-secret-row = { $name }, kept private
 files-held = { $agent } holds it until { $when }
@@ -846,6 +854,7 @@ files-changed-count = { $count ->
 }
 files-refresh = Read the folders and changes again
 files-no-match = No file matches. Folders not opened yet are not searched.
+files-first-of = The first { $count } of { $total } files. Type more of the name to find the others.
 files-deleted = This file was deleted; its changes are in the review screen.
 files-empty = This folder is empty.
 files-folder-changed = Holds changed files

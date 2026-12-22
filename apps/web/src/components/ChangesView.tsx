@@ -46,17 +46,23 @@ export function Counts({ added, removed }: { added: number; removed: number }) {
   </span>;
 }
 
-export function ChangesView({ load, read, changed }: {
+export function ChangesView({ load, read, changed, since }: {
   /** The workspace's diff against HEAD; with a path, the diff of that one file. */
   load: (path?: string) => Promise<DiffSource>;
   /** The file as it is now, to show unchanged lines the diff leaves out. */
   read?: (path: string) => Promise<Uint8Array>;
   /** How many files the node counts as changed: says how many a diff cut at 512 KiB leaves out. */
   changed?: number;
+  /** When the agent's state last changed (it ended its turn, say; 0 while its machine is away): the changes may be others then, with the
+   *  same count. */
+  since?: number;
 }) {
   // `named`: the node named every changed file (ADR-0071), so a file the cut text does not reach is in the list, marked unread.
   const [diff, setDiff] = useState<{ files: DiffFile[]; truncated: boolean; named: boolean } | 'loading' | 'failed'>('loading');
   const [round, setRound] = useState(0);
+  // The machine has other changes now than the ones on screen (F518759). They are not swapped under the reader: a line says so.
+  const [newer, setNewer] = useState(false);
+  const shownSource = useRef<{ key: string; files: number } | undefined>(undefined);
   const [selected, setSelected] = useState<string | undefined>();
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
@@ -86,10 +92,13 @@ export function ChangesView({ load, read, changed }: {
     let live = true;
     rounds.next();
     setDiff('loading');
+    setNewer(false);
+    shownSource.current = undefined;
     load().then(
       (text) => {
         if (!live) return;
         const files = readDiff(text);
+        shownSource.current = { key: sourceKey(text), files: files.length };
         setDiff({ files, truncated: diffCut(text), named: namesAll(text) });
         setSelected((s) => (s !== undefined && files.some((f) => f.path === s) ? s : firstVisible(files)));
       },
@@ -101,6 +110,24 @@ export function ChangesView({ load, read, changed }: {
     setSingle(new Map());
     return () => { live = false; rounds.next(); };
   }, [load, round, rounds]);
+  const failed = useRef(false);
+  failed.current = diff === 'failed';
+  const told = useRef([changed, since]);
+  useEffect(() => {
+    if (told.current[0] === changed && told.current[1] === since) return;
+    told.current = [changed, since];
+    const before = shownSource.current;
+    if (failed.current) { setRound((r) => r + 1); return; } // its machine was away, say: back now
+    if (before === undefined) return; // being read now
+    let live = true;
+    load().then((now) => {
+      if (!live || shownSource.current !== before) return;
+      if (sourceKey(now) === before.key) setNewer(false);
+      else if (before.files === 0) setRound((r) => r + 1); // "No changes" has nothing to keep
+      else setNewer(true);
+    }, () => {});
+    return () => { live = false; };
+  }, [changed, since, load]);
 
   const setLayout = (l: Layout) => { setLayoutState(l); saveLayout(l); };
   const files = diff === 'loading' || diff === 'failed' ? [] : diff.files;
@@ -236,6 +263,8 @@ export function ChangesView({ load, read, changed }: {
           title={windowed ? t('changes-wrap-long') : undefined} onClick={() => setWrap((w) => !w)}>{t('changes-wrap')}</button>}
         <button type="button" className="ide-iconbtn" onClick={() => setRound((r) => r + 1)} aria-label={t('changes-refresh')} title={t('changes-refresh')}><Icon name="restore" /></button>
       </div>
+      {newer && <p role="status" data-changes-newer="" className="m-0 flex flex-none flex-wrap items-center gap-2 border-b border-line bg-tint-accent px-3 py-1.5 text-xs text-ink">
+        {t('changes-newer')}<button type="button" className="button" onClick={() => setRound((r) => r + 1)}>{t('changes-refresh')}</button></p>}
       {(diff.truncated || (diff.named && files.some((f) => f.unread))) && <p role="status" className="m-0 flex-none border-b border-line bg-tint-accent px-3 py-1.5 text-xs text-ink">{diff.named ? namedText(files, diff.truncated) : truncatedText(files.length, changed)}</p>}
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -310,6 +339,8 @@ export function ChangesView({ load, read, changed }: {
 }
 
 const NONE: Set<number> = new Set();
+/** A read of the changes as one string, to tell two reads apart. */
+const sourceKey = (d: DiffSource): string => JSON.stringify(d, (_, v: unknown) => (v instanceof Uint8Array ? [...v] : v));
 // A diff cut at 512 KiB: how many files were read, and at least how many the node counts that are not listed. The node counts an
 // untracked folder as one path where the diff lists each file in it, so for a workspace at its repository's top the difference is a
 // floor. For a workspace that is a folder inside a repository the node's count covers the whole repository while the diff covers the
@@ -324,7 +355,13 @@ export function truncatedText(listed: number, changed: number | undefined): stri
 export function namedText(files: readonly DiffFile[], cut: boolean): string {
   const unread = files.filter((f) => f.unread).length;
   if (unread === 0) return t('changes-truncated');
-  return t(cut ? 'changes-truncated-unread' : 'changes-unread-count', { count: unread, total: files.length });
+  if (cut) return t('changes-truncated-unread', { count: unread, total: files.length });
+  // Nothing was cut, so a file git tracks has no lines because its machine could not open it (F518757).
+  const shut = files.filter((f) => f.unread && f.status !== 'added').length;
+  return [
+    ...(unread > shut ? [t('changes-unread-count', { count: unread - shut, total: files.length })] : []),
+    ...(shut > 0 ? [t('changes-shut-count', { count: shut })] : []),
+  ].join(' ');
 }
 const optionId = (path: string) =>`changes-${encodeURIComponent(path).replace(/%/g, '_')}`;
 

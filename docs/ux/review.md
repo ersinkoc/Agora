@@ -38,6 +38,11 @@ The review screen opens from an agent's "files changed" chip, from Changes in De
   The file's own diff is read again to catch a change inside a folded region, except for a renamed file: a diff of the new
   name alone cannot pair it with the old one, so only the diff's own lines are checked, and a change made since inside a
   folded region of a renamed file goes unnoticed. A read that completes after the changes were read again is dropped.
+- The diff is what the machine had when it was read. It is not swapped under the reader: when the count of changed files or the
+  agent's state moves, the window reads it again in the background, and a line with "Read the changes again" says that the files
+  changed. An empty list, and one that could not be read while the machine was away, is read again by itself.
+- A changed file its machine cannot open (another user's, no read permission, held by a program) is listed without lines, and the
+  notice says why; the other files are shown as usual.
 - A diff the node cuts at 512 KiB says so. A machine that names every changed file (ADR-0071) gets each one in the list: the
   files the text does not reach (or new files past the 50 the text shows) are marked "not read" in place of their counts, the
   notice says how many of how many have no lines here, and the screen opens on a file it could read. Picking one says why it has

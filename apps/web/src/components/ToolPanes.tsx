@@ -104,7 +104,7 @@ export function ChangesPane({ agent, fleet, loadDiff, filesOf, onPick }: { agent
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <FolderBar agent={agent} fleet={fleet} panel="changes" onPick={onPick} />
-      <div className="min-h-0 flex-1 bg-surface-0"><ChangesView key={folderKey(agent)} load={load} read={files?.read} changed={agent.filesChanged} /></div>
+      <div className="min-h-0 flex-1 bg-surface-0"><ChangesView key={folderKey(agent)} load={load} read={files?.read} changed={agent.filesChanged} since={agent.away ? 0 : agent.since} /></div>
     </div>
   );
 }
@@ -120,7 +120,7 @@ export function FilesPane({ agent, fleet, loadDiff, filesOf, onPick, held }: { a
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <FolderBar agent={agent} fleet={fleet} panel="files" onPick={onPick} />
-      <div className="min-h-0 flex-1"><FilesView key={folderKey(agent)} files={files} load={loadDiff && agent.git !== false ? load : undefined} changed={agent.filesChanged} compact held={held} /></div>
+      <div className="min-h-0 flex-1"><FilesView key={folderKey(agent)} files={files} load={loadDiff && agent.git !== false ? load : undefined} changed={agent.filesChanged} since={agent.away ? 0 : agent.since} compact held={held} /></div>
     </div>
   );
 }

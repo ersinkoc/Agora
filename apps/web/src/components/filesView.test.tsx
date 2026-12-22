@@ -293,3 +293,56 @@ describe('FilesView search navigation', () => {
     expect(host.querySelector('[role="status"]')).toBeNull();
   });
 });
+
+describe('files an agent writes while they are open (F518756)', () => {
+  const click = async (el: Element | null | undefined) => { expect(el).toBeTruthy(); await act(async () => { (el as HTMLElement).click(); }); };
+  const text = () => host.querySelector('[role="region"]')?.textContent ?? '';
+  const tab = (name: string) => [...host.querySelectorAll('[role="tab"]')].find((x) => x.textContent?.includes(name));
+
+  it('shows the file, its marks and the folder as they are now, and keeps the text when the machine does not answer', async () => {
+    const disk: Record<string, string> = { 'a.txt': 'one\n', 'b.txt': 'other\n' };
+    let error: unknown;
+    const files = {
+      list: async () => Object.keys(disk).map((name) => ({ name, isDir: false, size: 1 })),
+      read: async (path: string) => { if (error) throw error; return new TextEncoder().encode(disk[path]); },
+    };
+    const load = async () => ({ diff: 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n+new\n one\n' });
+    const draw = (changed: number, since: number) => act(async () => { root.render(<FilesView files={files} load={load} changed={changed} since={since} />); });
+    await draw(1, 1);
+    await click(host.querySelector('[data-path="b.txt"]'));
+    await click(host.querySelector('[data-path="a.txt"]'));
+    expect(text()).toContain('one');
+    disk['a.txt'] = 'new\none\n'; disk['c.txt'] = 'x\n';
+    await draw(2, 1);
+    expect(text()).toContain('new');
+    expect(host.querySelector('[data-path="c.txt"]')).not.toBeNull();
+    // Another edit of a file that counts as changed already: seen when the agent's state changes.
+    disk['a.txt'] = 'newer\none\n';
+    await draw(2, 2);
+    expect(text()).toContain('newer');
+    disk['b.txt'] = 'other now\n';
+    await click(tab('b.txt'));
+    expect(text()).toContain('other now');
+    error = new Error('not reached');
+    await draw(3, 3);
+    expect(text()).toContain('other now');
+    error = Object.assign(new Error('x'), { code: 'files.not_found' });
+    await draw(4, 4);
+    expect(host.textContent).toContain(t('files-gone'));
+  });
+});
+
+it('says when the name filter lists only the first files (F518760)', async () => {
+  const files = { list: async () => Array.from({ length: 501 }, (_, i) => ({ name: `f${i}`, isDir: false, size: 1 })), read: async () => new Uint8Array() };
+  await act(async () => { root.render(<FilesView files={files} />); });
+  const type = (v: string) => act(async () => {
+    const box = host.querySelector<HTMLInputElement>(`input[aria-label="${t('files-filter')}"]`)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, v);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await type('f');
+  expect(host.querySelectorAll('[role=treeitem]')).toHaveLength(500);
+  expect(host.querySelector('[data-files-more]')?.textContent).toContain('500 of 501');
+  await type('f5');
+  expect(host.querySelector('[data-files-more]')).toBeNull();
+});

@@ -756,8 +756,12 @@ changes-partial = Bu dosya yarıda kesik: değişiklikler tek seferde okunamayac
 code-hidden-characters = Bu dosyada gizli ya da yön değiştiren karakterler var. Kod çalıştığı gibi okunsun diye kaçış kodları olarak gösteriliyorlar.
 changes-eol = { $count } değişen satır yalnızca satır sonunda (LF veya CRLF) farklı; metin aynı.
 changes-load-file = Yalnızca bu dosyayı oku
-changes-load-file-failed = Bu dosya tek başına da okunamayacak kadar büyük.
+changes-load-file-failed = Bu dosya tek başına da okunamadı: çok büyük ya da makinesi onu açamıyor.
+changes-newer = Bu değişiklikler okunduktan sonra dosyalar değişti.
 changes-unread = Bu dosyanın değişiklikleri diğerleriyle birlikte okunmadı: tek seferde okunamayacak kadar çok değişiklik vardı.
+changes-shut-count = { $count ->
+       *[other] Değişen { $count } dosya makinede açılamadı (izin yok ya da bir program kullanıyor); bu yüzden satırları gösterilmiyor.
+    }
 changes-unread-count = { $total } değişen dosyadan { $count } tanesinin burada satırı yok: tek seferde okunamayacak kadar çoktu. Listede "okunmadı" diye işaretli ve her biri tek başına okunabilir.
 changes-unread-mark = okunmadı
 changes-truncated-unread = Bu değişiklikler 512 KiB'tan büyük, bu yüzden yalnızca ilk kısmı okundu. { $total } değişen dosyadan { $count } tanesinin burada satırı yok; listede "okunmadı" diye işaretli ve her biri tek başına okunabilir.
@@ -777,7 +781,10 @@ files-title = { $name } dosyaları
 files-tree = Klasörler ve dosyalar
 files-pick = Okumak için bir dosya seçin.
 files-binary = Bu dosya metin olmadığı için gösterilmiyor.
-files-too-large = Bu dosya okunamadı (çok büyük olabilir).
+files-too-large = Bu dosya burada gösterilemeyecek kadar büyük.
+files-gone = Bu dosya artık burada değil.
+files-outside = Bu, klasörün dışına ya da olmayan bir dosyaya giden bir bağlantı; bu yüzden gösterilmiyor.
+files-unread = Bu dosya okunamadı.
 files-secret = Gizli tutuluyor: bir sır içeriyor olabilir
 files-secret-row = { $name }, gizli tutuluyor
 files-held = { $agent } bunu { $when } saatine kadar tutuyor
@@ -790,6 +797,7 @@ files-changed-count = { $count ->
 }
 files-refresh = Klasörleri ve değişiklikleri yeniden oku
 files-no-match = Uyan dosya yok. Henüz açılmamış klasörlerde aranmaz.
+files-first-of = { $total } dosyanın ilk { $count } tanesi. Ötekiler için adın daha fazlasını yaz.
 files-deleted = Bu dosya silindi; değişiklikleri inceleme ekranında.
 files-empty = Bu klasör boş.
 files-folder-changed = İçinde değişen dosyalar var

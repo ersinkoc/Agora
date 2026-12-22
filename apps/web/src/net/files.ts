@@ -6,8 +6,13 @@ export interface FileItem { name: string; isDir: boolean; size: number; /** ADR-
 
 // The node refuses to read a secret file with this code (a client that lists the folder never asks; an older one may).
 export const SECRET_CODE = 'files.secret';
-/** What a failed read is shown as: the private-file message for `files.secret`, the general one otherwise. */
-export const readFailure = (e: unknown): 'secret' | 'failed' => (isSecretError(e) ? 'secret' : 'failed');
+export type ReadFailure = 'secret' | 'large' | 'gone' | 'outside' | 'failed';
+const FAILURES = new Map<unknown, ReadFailure>([[SECRET_CODE, 'secret'], ['files.too_large', 'large'], ['files.not_found', 'gone'], ['files.outside_root', 'outside']]);
+/** What a failed read is shown as: the machine's own reason, `failed` where it gave none (it was not reached, say). */
+export const readFailure = (e: unknown): ReadFailure => (typeof e === 'object' && e !== null ? FAILURES.get((e as { code?: unknown }).code) : undefined) ?? 'failed';
+export const isReadFailure = (c: unknown): c is ReadFailure => c === 'secret' || c === 'large' || c === 'gone' || c === 'outside' || c === 'failed';
+/** The words for it (locales); a private file has its own note. */
+export const readFailureKey = (f: ReadFailure): string => ({ secret: 'files-secret', large: 'files-too-large', gone: 'files-gone', outside: 'files-outside', failed: 'files-unread' })[f];
 export const isSecretError = (e: unknown): boolean => typeof e === 'object' && e !== null && (e as { code?: unknown }).code === SECRET_CODE;
 export interface WorkspaceFiles {
   list: (path: string) => Promise<FileItem[]>;

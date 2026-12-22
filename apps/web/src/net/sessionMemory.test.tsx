@@ -177,6 +177,7 @@ const STORES: Record<string, string> = {
   'net/teamStart.ts:starts': 'forgotten',
   'net/teamStart.ts:version': 'kept: counter',
   'net/time.ts:formatters': 'constant',
+  'net/files.ts:FAILURES': 'constant',
   'net/tool.ts:BARE': 'constant',
   'net/view.ts:AUTO_OFF_WORDS': 'constant',
   'net/view.ts:AUTO_WORDS': 'constant',

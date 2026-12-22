@@ -47,7 +47,9 @@ describe('a stale client that still asks for a secret file', () => {
     const secret = Object.assign(new Error('files.secret'), { code: 'files.secret' });
     expect(isSecretError(secret)).toBe(true);
     expect(readFailure(secret)).toBe('secret');
-    expect(readFailure(Object.assign(new Error('x'), { code: 'files.too_large' }))).toBe('failed');
+    expect(readFailure(Object.assign(new Error('x'), { code: 'files.too_large' }))).toBe('large');
+    expect(readFailure(Object.assign(new Error('x'), { code: 'files.not_found' }))).toBe('gone');
+    expect(readFailure(Object.assign(new Error('x'), { code: 'files.outside_root' }))).toBe('outside');
     expect(readFailure(new Error('files.secret'))).toBe('failed');
     expect(readFailure(undefined)).toBe('failed');
   });

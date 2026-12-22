@@ -140,7 +140,7 @@ describe('a diff that names every changed file', () => {
     const { host, done } = await shown(() => Promise.resolve(diffSource(only)));
     const readIt = [...host.querySelectorAll('button')].find((x) => x.textContent === 'Read only this file') as HTMLButtonElement;
     await act(async () => { readIt.click(); await Promise.resolve(); await Promise.resolve(); });
-    expect(host.querySelector('[role=alert]')?.textContent).toBe('This file alone is still too large to read.');
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('This file could not be read on its own: it is too large, or its machine cannot open it.');
     done();
   });
 
@@ -160,5 +160,49 @@ describe('a diff that names every changed file', () => {
     expect(host.textContent).toContain('This file is cut off');
     expect(host.textContent).not.toContain('is empty');
     done();
+  });
+
+  it('a file its machine could not open is named with that reason, not as one of too many (F518757)', async () => {
+    const src = { diff: A, paths: [{ path: bytes('a.txt'), status: 2 }, { path: bytes('shut.txt'), status: 2 }] };
+    const { host, done } = await shown(() => Promise.resolve(diffSource(src)));
+    expect(host.querySelector('[role=status]')?.textContent).toBe('One changed file could not be opened on its machine (no permission, or a program holds it), so its lines are not shown.');
+    done();
+  });
+
+  it('says that the files changed after they were read, and reads an empty list again by itself (F518759)', async () => {
+    let now = A;
+    const load = async () => now;
+    const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
+    const draw = (changed: number, since: number) => act(async () => { root.render(<ChangesView load={load} changed={changed} since={since} />); });
+    const line = () => host.querySelector('[data-changes-newer]');
+    await draw(1, 1);
+    await draw(1, 2); // the agent ended its turn and changed nothing
+    expect(line()).toBeNull();
+    now = A.replace('+new', '+newer');
+    await draw(1, 3);
+    expect(line()?.textContent).toContain('The files changed after these changes were read.');
+    expect(host.textContent).not.toContain('newer'); // what the person reads stays until they ask
+    await act(async () => { line()!.querySelector('button')!.click(); });
+    expect(line()).toBeNull();
+    expect(host.textContent).toContain('newer');
+    now = '';
+    await act(async () => { (host.querySelector('button[title="Read the changes again"]') as HTMLButtonElement).click(); });
+    now = A;
+    await draw(2, 4);
+    expect(host.querySelectorAll('[role=option]')).toHaveLength(1);
+    act(() => root.unmount()); host.remove();
+  });
+
+  it('reads by itself once the machine it could not reach is back (F518761)', async () => {
+    let there = false;
+    const load = async () => { if (!there) throw new Error('away'); return A; };
+    const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
+    const draw = (since: number) => act(async () => { root.render(<ChangesView load={load} changed={1} since={since} />); });
+    await draw(0);
+    expect(host.querySelector('[role=alert]')).not.toBeNull();
+    there = true;
+    await draw(7);
+    expect(host.querySelectorAll('[role=option]')).toHaveLength(1);
+    act(() => root.unmount()); host.remove();
   });
 });

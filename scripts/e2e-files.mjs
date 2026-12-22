@@ -3,7 +3,7 @@
 // a 20 000-line file drawn a screenful at a time, and letters typed in the view staying there (the window's `n` must not act).
 // Uses only a throw-away project and a shell. See browser-harness.mjs for prerequisites. AGORA_SCREENSHOTS=<dir> saves both themes.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 import { openLayout } from './e2e-frame.mjs';
@@ -130,6 +130,32 @@ try {
   const paneTree = page.getByRole('tree', { name: 'Folders and files' });
   await paneTree.waitFor();
   check(await paneTree.getByRole('treeitem', { name: /^src/ }).waitFor().then(() => true, () => false), `a pane shows ${agentKey}'s files beside its terminal`);
+
+  // F518756: an agent writes the file that is open and adds one. The text, its marks and the folder follow by themselves.
+  await paneTree.getByRole('treeitem', { name: /^notes\.md/ }).click();
+  const notes = page.getByRole('region', { name: 'notes.md' });
+  await notes.getByText('new notes', { exact: true }).waitFor();
+  writeFileSync(join(proj, 'notes.md'), 'written on top\nnew notes\n');
+  writeFileSync(join(proj, 'later.md'), 'x\n');
+  check(await notes.getByText('written on top', { exact: true }).waitFor({ timeout: 30_000 }).then(() => true, () => false), 'an open file follows what is written to it');
+  check(await paneTree.getByRole('treeitem', { name: /^later\.md/ }).waitFor().then(() => true, () => false), 'and the folder shows the new file');
+  // F518759: Changes keeps what the person reads and says that there is newer. F518757: a file the machine cannot open (its lines are
+  // git's to read, so a wrong mode is enough) leaves the others in sight.
+  await page.locator('[data-pane]').last().locator('[data-pane-view="changes"]').click();
+  const list = page.getByRole('listbox', { name: 'Changed files' });
+  await list.getByRole('option').filter({ hasText: 'later.md' }).waitFor();
+  const shut = process.platform !== 'win32' && process.getuid?.() !== 0;
+  writeFileSync(join(proj, 'src', 'keep.txt'), 'changed and shut\n');
+  if (shut) chmodSync(join(proj, 'src', 'keep.txt'), 0);
+  const newer = page.locator('[data-changes-newer]');
+  check(await newer.waitFor({ timeout: 30_000 }).then(() => true, () => false), 'Changes says that the files changed after they were read');
+  check(await list.getByRole('option').filter({ hasText: 'keep.txt' }).count() === 0, 'and leaves the list as it was until asked');
+  await newer.getByRole('button').click();
+  await list.getByRole('option').filter({ hasText: 'keep.txt' }).waitFor();
+  check(await list.getByRole('option').count() === 4 && await newer.count() === 0, 'read again, it lists all four');
+  if (shut) check(await page.getByText('could not be opened on its machine').count() === 1, 'and says why one of them has no lines');
+  await page.locator('[data-pane]').last().locator('[data-pane-view="files"]').click();
+  await paneTree.waitFor();
 
   if (shotDir) {
     mkdirSync(shotDir, { recursive: true });

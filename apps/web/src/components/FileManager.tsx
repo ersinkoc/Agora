@@ -2,7 +2,7 @@ import { writeClipboardText } from '../net/clipboard';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { t } from '../i18n';
 import { crumbs } from '../net/fileview';
-import { decodeText, formatSize, joinPath, readFailure, type FileItem, type WorkspaceFiles } from '../net/files';
+import { decodeText, formatSize, isReadFailure, joinPath, readFailure, readFailureKey, type FileItem, type ReadFailure, type WorkspaceFiles } from '../net/files';
 import { baseName } from '../net/diff';
 import { compareNames, filterEntries, kindOf, nextSort, parentOf, sortEntries, type FileKind, type Sort, type SortKey } from '../net/paneTools';
 import { useHighlightedFile } from '../highlight/useHighlight';
@@ -18,7 +18,7 @@ import { codeLines, visible } from '../net/hidden';
 // it is a folder, a size and whether it is private; it reports no modified time, so there is no such column.
 
 type Listing = FileItem[] | 'loading' | 'failed';
-type Content = { lines: string[]; bytes: number } | 'loading' | 'binary' | 'failed' | 'secret';
+type Content = { lines: string[]; bytes: number } | 'loading' | 'binary' | ReadFailure;
 
 const KIND_ICON: Record<FileKind, IconName> = { folder: 'folder', code: 'code', text: 'files', image: 'image', archive: 'files', config: 'files', file: 'files', private: 'lock' };
 const ROW = 28; // px: one row of the list
@@ -357,7 +357,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
               {content === 'loading' ? <p className="muted p-4" aria-busy="true">{t('start-loading')}</p>
                 : content === 'binary' ? <p className="muted p-4">{t('fm-binary')}</p>
                 : content === 'secret' ? <p role="note" className="flex items-center gap-2 p-4 text-muted"><Icon name="lock" className="size-4" />{t('files-secret')}</p>
-                : content === 'failed' ? <p role="alert" className="p-4">{t('files-too-large')}</p>
+                : isReadFailure(content) ? <p role="alert" className="p-4">{t(readFailureKey(content))}</p>
                 : <CodeView key={preview.path} label={visible(preview.path)} lines={code?.shown ?? content.lines} hidden={code?.hidden} html={html} marks={EMPTY_MARKS} matches={[]} />}
             </div>
           </section>

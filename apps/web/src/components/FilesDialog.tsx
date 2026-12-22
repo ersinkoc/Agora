@@ -44,7 +44,7 @@ export function FilesDialog({ agent, files, load, onClose, returnFocus, held }: 
             <Dialog.Close className="button">{t('diff-close')}</Dialog.Close>
           </header>
           <div className="min-h-0 flex-1">
-            <FilesView files={files} load={load && agent.git !== false ? loadFor : undefined} changed={agent.filesChanged} held={held} />
+            <FilesView files={files} load={load && agent.git !== false ? loadFor : undefined} changed={agent.filesChanged} since={agent.away ? 0 : agent.since} held={held} />
           </div>
         </Dialog.Content>
       </Dialog.Portal>
