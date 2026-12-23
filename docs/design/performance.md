@@ -311,6 +311,43 @@ wake-ups a second. Today they use 0.58 % and 172.
 Not tried: the lid closed, sleep and wake, a window in a real background tab, battery power, the hub gone for longer than five minutes (the
 node then dials every 30 seconds instead of every 1.5), and the waiting agents after t-13368.
 
+#### Which threads wake an idle Agora? (t-13895, 2026-12-23)
+
+macOS 27.2.1, debug builds, an own home with hub, node, keeper and 8 quiet agents that each hold a Mesh connection, 20 seconds after 15 of
+rest, before and after side by side, one run each. "Looks" counts per thread how often its CPU time moved between two readings 6 ms apart: a
+lower bound, as two wake-ups between readings count once. The system's own count for the whole process is higher. Threads under one look a second
+are left out: together 2 in the hub and 2 in the node.
+
+| Thread | Looks a second | Why it wakes | Could it sleep on an event? | Risk |
+| --- | ---: | --- | --- | --- |
+| node `agora-uplink` | 42 | 50 ms: a new event to send, activity and clone lines, link silence, stop | Yes: a wake from the event log and from each of the other sources, a timer for the nearest deadline | High: every event passes here |
+| hub `tokio-rt-worker` | 40 to 47 | 50 ms for each machine's link: acknowledges what is stored, paced lines, silence | Yes: only when an acknowledgement or a line is due | High: the same path, and it grows with machines |
+| keeper `main` | 21 | 50 ms: a stop, an ended agent, a new node | Partly: ended agents and connections can end one wait | Medium: it holds everybody's agents |
+| node `agora-mesh-inboxes` | 18 | 50 ms: new inbox items to keep on disk | Yes: a signal from the broker when an ordinary item or a read mark changes | Medium: a missed signal loses mail at a crash |
+| node `agora-supervise` | 11 | 100 ms: ended processes, deadlines, detection | Partly, see [what wakes supervision](#what-wakes-supervision-on-linux-t-13360) | High: detection |
+| node `agora-git` | 10 | 100 ms: a flag that an agent started, a commit hook's mark; Git itself every 5 s | Yes: the flag can unpark it; the mark is already read only once a second | Low |
+| node `agora-control` | 10 | 100 ms: the stop, beside the connection it waits for | Yes: the listener's stop pipe, as the Mesh listeners have | Low |
+| node `agora-terminal`, 8 of them | 9 | 1 s each: whether the screen has gone quiet | Not looked into | High: terminal path |
+| node `agora-stop-watch` | 9 → 0.2 | 100 ms: the flag the signal handler sets | **Done**: the handler writes to a pipe | |
+| hub `main` | 11 → 1 | the same | **Done** | |
+| node `agora-workspaces` | 9 → under 0.1 | 100 ms: a flag that a start had no room | **Done**: whoever sets it wakes the thread | |
+| hub `agora-checkpoint` | 4 | 250 ms: whether the write-ahead log grew | Yes: a signal after a commit | Medium: write path |
+| node `agora-terminal-chat` | 4 | 250 ms, also when nobody follows a chat | Yes: sleep while there is no follower | Low |
+| node `tokio-rt-worker` | 3 | 500 ms: the agents' activity lines | Not looked into | |
+
+The whole process, wake-ups a second by the system's count, before → after:
+
+| | Node | Hub | Keeper |
+| --- | ---: | ---: | ---: |
+| 8 quiet agents | 185 → 162 | 69 → 56 | 53 → 53 |
+
+Without an agent the node had 157, the hub 69, before the change. Supervisors: 0.0. On Windows the stop watches still look every 100 ms.
+
+**On Linux** (agent-69 on gmktec, the voluntary context switches of every task, 30 s, a debug build of `488ff6992` without this change and
+without t-13731's): the node 200 a second with no agent, 226 with 8 quiet ones, 227 when each holds a Mesh connection; the hub 71 to 92; the
+keeper 21; the supervisor 0. The threads are the same with the same figures: uplink 48, inbox writer 20, keeper 21, the hub's links 52, stop
+watch, workspaces, Git and control 10 each. The other seven at 10 each are those t-13731 put to sleep. The 8 terminals took 22 there.
+
 #### How much of the idle node goes to the inbox writer? (t-13360)
 
 On WHITE at `8f4eb36c2` two instrumented release runs with 40 quiet terminals attributed 78.8% and 81.1%

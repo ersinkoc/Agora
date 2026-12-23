@@ -1584,8 +1584,8 @@ const LINK_UNREADABLE_RETRY: std::time::Duration = std::time::Duration::from_sec
 /// `TimeoutStopSec` is 25 s. Windows ends the node with `TerminateProcess`, which cannot be caught.
 const NODE_STOP_DEADLINE: Duration = Duration::from_secs(5);
 
-/// How often the stop watch looks for a caught stop request (the handler itself may only set a flag).
-const STOP_POLL: Duration = Duration::from_millis(100);
+/// The longest a stop watch sleeps before it looks for a caught stop request again; the request itself wakes it.
+pub(crate) const STOP_LOOK: Duration = Duration::from_secs(5);
 
 /// ADR-0104 O2: from now on a stop request does not end `agora node` at once once its node is up (`up` set): what this returns says
 /// it arrived, so the node stops cleanly, and the process ends anyway [`NODE_STOP_DEADLINE`] after it. Before the node is up there is
@@ -1599,7 +1599,7 @@ fn node_stop_watch(up: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<()>) -> Opti
     std::thread::Builder::new()
         .name("agora-stop-watch".into())
         .spawn(move || loop {
-            if agora_platform::stop_requested() {
+            if agora_platform::wait_stop_request(STOP_LOOK) {
                 if !up.load(Ordering::Acquire) {
                     agora_platform::end_as_stopped();
                 }
@@ -1613,7 +1613,6 @@ fn node_stop_watch(up: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<()>) -> Opti
                 );
                 agora_platform::end_as_stopped();
             }
-            std::thread::sleep(STOP_POLL);
         })
         .ok()?;
     agora_platform::catch_stop_requests_once().ok()?;

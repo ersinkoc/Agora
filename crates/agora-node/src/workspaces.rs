@@ -588,6 +588,8 @@ pub struct Workspaces {
     settings: Mutex<Settings>,
     /// Set when a start was refused for the cap: the node's pass runs at once.
     wake: AtomicBool,
+    /// The thread of that pass, which sleeps until its next one or a wake.
+    sleeper: Mutex<Option<std::thread::Thread>>,
     /// Claims this process found with no stamp on its last pass ([`Self::release_stale_claims`]).
     unstamped: Mutex<std::collections::HashSet<PathBuf>>,
     /// t-6763: how many passes of the node's clean-up have finished, and a signal for each: a start refused for the cap waits for the
@@ -617,6 +619,7 @@ impl Workspaces {
             root: std::path::absolute(worktree_root).unwrap_or_else(|_| worktree_root.into()),
             settings: Mutex::new(Settings::default()),
             wake: AtomicBool::new(false),
+            sleeper: Mutex::new(None),
             unstamped: Mutex::new(std::collections::HashSet::new()),
             passes: (Mutex::new(0), std::sync::Condvar::new()),
         }
@@ -636,6 +639,15 @@ impl Workspaces {
     /// Asks the node's pass to run now; whether it was asked since the last call.
     pub fn wake(&self) {
         self.wake.store(true, Ordering::Release);
+        let sleeper = self.sleeper.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(thread) = sleeper.as_ref() {
+            thread.unpark();
+        }
+    }
+
+    /// The calling thread runs the node's passes and parks in between: [`Self::wake`] unparks it from now on.
+    pub fn sleeps_here(&self) {
+        *self.sleeper.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current());
     }
 
     pub fn take_wake(&self) -> bool {
@@ -1504,6 +1516,30 @@ mod tests {
     use super::*;
 
     const H: u64 = HOUR_MS;
+
+    /// t-13895: the pass sleeps for as long as an hour, and a start refused for the cap wakes it at once, also when it was asked first.
+    #[test]
+    fn a_wake_ends_the_passes_sleep() {
+        let dir = std::env::temp_dir().join(format!("agora-ws-wake-{}", std::process::id()));
+        let w = Workspaces::at(&dir, &dir);
+        std::thread::scope(|s| {
+            let (ready, here) = std::sync::mpsc::channel();
+            let w = &w;
+            let pass = s.spawn(move || {
+                w.sleeps_here();
+                ready.send(()).unwrap();
+                let from = std::time::Instant::now();
+                while !w.take_wake() {
+                    std::thread::park_timeout(std::time::Duration::from_secs(30));
+                }
+                from.elapsed()
+            });
+            here.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            w.wake();
+            assert!(pass.join().unwrap() < std::time::Duration::from_secs(10));
+        });
+    }
 
     #[test]
     fn only_build_output_and_caches_count_as_disposable() {

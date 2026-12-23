@@ -882,6 +882,7 @@ impl Node {
             &self.browser_notice,
             &self.devices_watch,
             &self.preview_watch,
+            &self.workspace_clean,
         ]
         .into_iter()
         .flatten()
@@ -890,8 +891,10 @@ impl Node {
         }
     }
 
-    /// Joins the node's threads (each ends on the stop flag); the transcript writer is woken first.
+    /// Joins the node's threads (each ends on the stop flag, set and told here, whoever calls); the transcript writer is woken first.
     pub(super) fn join_threads(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.wake_resting();
         for t in [
             self.ticker.take(),
             self.resume_wait.take(),
@@ -991,6 +994,7 @@ pub(super) fn clean_workspaces(
         }
         u
     };
+    workspaces.sleeps_here();
     let mut next = Instant::now() + WORKSPACE_FIRST;
     // Agents' own scopes the system keeps although nothing runs in them (`agora_platform::collect_empty_scopes`), on the same thread.
     let mut scopes_next = Instant::now() + SCOPES_FIRST;
@@ -1000,7 +1004,11 @@ pub(super) fn clean_workspaces(
             scopes_next = Instant::now() + SCOPES_EVERY;
         }
         if Instant::now() < next && !workspaces.take_wake() {
-            std::thread::sleep(TICK);
+            // A wake or the stop (`Node::wake_resting`) that came since the looks above ends this at once.
+            std::thread::park_timeout(
+                next.min(scopes_next)
+                    .saturating_duration_since(Instant::now()),
+            );
             continue;
         }
         let how = crate::workspaces::Clean {

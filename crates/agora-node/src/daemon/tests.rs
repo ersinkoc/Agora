@@ -4132,10 +4132,18 @@ mod rest_tests {
         assert!(working.join().unwrap());
     }
 
-    /// t-13731: a node that is dropped wakes every thread that rests; none is waited for until its next look (five seconds and more).
+    /// t-13731: a node that is dropped wakes every thread that rests; none is waited for until its next look (five seconds and more;
+    /// a minute for the workspace clean-up, t-13895).
     #[test]
     fn a_node_that_stops_wakes_its_resting_threads() {
-        let root = std::env::temp_dir().join(format!("agora-rest-{}", std::process::id()));
+        // Every thread is in its first rest by then.
+        a_dropped_node_is_gone_soon("rest", Duration::from_millis(500));
+        // Right after its start: some threads are not at their first rest yet.
+        a_dropped_node_is_gone_soon("rest0", Duration::ZERO);
+    }
+
+    fn a_dropped_node_is_gone_soon(tag: &str, after: Duration) {
+        let root = std::env::temp_dir().join(format!("agora-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("data")).unwrap();
         let node = Node::start(&NodeConfig {
@@ -4149,8 +4157,7 @@ mod rest_tests {
             limits: Default::default(),
         })
         .unwrap();
-        // Every thread is in its first rest by now.
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(after);
         let from = Instant::now();
         drop(node);
         let took = from.elapsed();

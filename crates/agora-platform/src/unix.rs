@@ -2216,6 +2216,9 @@ static STOP_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// When the first stop request came (the monotonic clock, in ms), for [`STOP_ECHO_MS`].
 static STOP_AT_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
+/// The end of [`stop_pipe`] the handler writes to, once somebody waits (-1: nobody yet).
+static STOP_WAKE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
 /// #1119 item 4: with [`catch_stop_requests_once`], a request less than this long after the first is the same stop reaching the process
 /// again, not a second one: Ctrl-C on a foreground `agora supervise node` signals the node and its supervisor (one process group), and
 /// the supervisor passes its own on; a service manager may signal the whole group as well as the supervisor. A deliberate second request
@@ -2235,9 +2238,31 @@ fn monotonic_ms() -> i64 {
         .saturating_add(i64::from(ts.tv_nsec) / 1_000_000)
 }
 
+/// This thread's errno, for a signal handler, which must leave it as it found it; `None` where it is not known how.
+fn errno_slot() -> Option<*mut libc::c_int> {
+    #[cfg(target_os = "linux")]
+    // SAFETY: only gives the address of the calling thread's own errno; async-signal-safe.
+    return Some(unsafe { libc::__errno_location() });
+    #[cfg(target_os = "macos")]
+    // SAFETY: as above.
+    return Some(unsafe { libc::__error() });
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    None
+}
+
 extern "C" fn on_stop_request(sig: libc::c_int) {
+    // SAFETY: the calling thread's own errno slot, always valid.
+    let errno = errno_slot().map(|slot| (slot, unsafe { *slot }));
+    stop_requested_by(sig);
+    if let Some((slot, was)) = errno {
+        // SAFETY: as above, the same thread.
+        unsafe { *slot = was };
+    }
+}
+
+fn stop_requested_by(sig: libc::c_int) {
     use std::sync::atomic::Ordering::SeqCst;
-    // Only lock-free atomics, `clock_gettime`, `kill`, `signal` and `raise`, all async-signal-safe.
+    // Only lock-free atomics, `clock_gettime`, `kill`, `signal`, `raise` and `write`, all async-signal-safe.
     if STOP_ONCE.load(SeqCst) && STOP_CAUGHT.load(SeqCst) {
         if monotonic_ms().saturating_sub(STOP_AT_MS.load(SeqCst)) < STOP_ECHO_MS {
             // The first request again (see STOP_ECHO_MS): the clean stop goes on.
@@ -2254,6 +2279,12 @@ extern "C" fn on_stop_request(sig: libc::c_int) {
     // Before the request is said caught, so a handler that sees it caught also sees when.
     let _ = STOP_AT_MS.compare_exchange(0, monotonic_ms(), SeqCst, SeqCst);
     STOP_CAUGHT.store(true, SeqCst);
+    // After the store: who is woken by this sees it. Never blocks (the pipe is non-blocking; a full one has woken already).
+    let wake = STOP_WAKE.load(SeqCst);
+    if wake >= 0 {
+        // SAFETY: one byte from a valid buffer to a descriptor this process never closes.
+        unsafe { libc::write(wake, b"s".as_ptr().cast(), 1) };
+    }
     let pid = STOP_TARGET.load(SeqCst);
     if pid > 0 {
         // SAFETY: plain system call on a pid number.
@@ -2532,6 +2563,65 @@ pub(crate) fn forward_stop_to(pid: Option<u32>) {
 
 pub(crate) fn stop_requested() -> bool {
     STOP_CAUGHT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// The pipe [`on_stop_request`] writes to, made at the first wait and never closed; its reading end. `None` when it could not be made.
+fn stop_pipe() -> Option<std::os::fd::RawFd> {
+    use std::os::fd::{AsRawFd, IntoRawFd};
+    static READ: std::sync::OnceLock<Option<std::os::fd::RawFd>> = std::sync::OnceLock::new();
+    *READ.get_or_init(|| {
+        let (read, write) = crate::unixhold::wake_pipe().ok()?;
+        for fd in [&read, &write] {
+            // SAFETY: plain fcntl on a descriptor we own, whose only other flag is none.
+            cvt(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) }).ok()?;
+        }
+        STOP_WAKE.store(write.into_raw_fd(), std::sync::atomic::Ordering::SeqCst);
+        Some(read.into_raw_fd())
+    })
+}
+
+/// See [`crate::wait_stop_request`].
+pub(crate) fn wait_stop_request(limit: std::time::Duration) -> bool {
+    let Some(read) = stop_pipe() else {
+        return crate::poll_stop_request(limit);
+    };
+    let until = std::time::Instant::now() + limit;
+    loop {
+        // Looked at after the pipe is known to the handler, so a request before that is seen here and a later one ends the wait below.
+        if stop_requested() {
+            return true;
+        }
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        let mut fd = libc::pollfd {
+            fd: read,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ms =
+            libc::c_int::try_from(left.as_millis().saturating_add(1)).unwrap_or(libc::c_int::MAX);
+        // SAFETY: one valid pollfd; an interrupted or failed wait only looks again.
+        let ready = unsafe { libc::poll(&mut fd, 1, ms) };
+        if ready > 0 && !stop_requested() {
+            // Not this process's request: a child it forked had one before its `exec`, with the parent's handler and pipe. The bytes are
+            // taken out, or every later wait would end at once. When it was this process's, they stay and wake every waiter.
+            let mut bytes = [0u8; 16];
+            // SAFETY: a valid buffer and a non-blocking descriptor this process never closes.
+            if unsafe { libc::read(read, bytes.as_mut_ptr().cast(), bytes.len()) } <= 0 {
+                std::thread::sleep(crate::STOP_LOOK);
+            }
+            // This process's own byte may have come since that look and gone with the others: put back for the other waiters.
+            let wake = STOP_WAKE.load(std::sync::atomic::Ordering::SeqCst);
+            if stop_requested() && wake >= 0 {
+                // SAFETY: one byte from a valid buffer to a non-blocking descriptor this process never closes.
+                unsafe { libc::write(wake, b"s".as_ptr().cast(), 1) };
+            }
+        } else if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            std::thread::sleep(crate::STOP_LOOK);
+        }
+    }
 }
 
 /// See [`crate::end_as_stopped`]: the caught signal (or `SIGTERM`) with its default action again, raised at this process.

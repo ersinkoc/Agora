@@ -998,6 +998,21 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
 
 /// K14: resolves once a stop request was caught (`agora_platform::catch_stop_requests_once`, set when `agora hub run` starts).
 async fn stop_request() {
+    // A thread of its own sleeps until the signal (t-13895); without one, a look every 100 ms.
+    let (tx, asked) = tokio::sync::oneshot::channel::<()>();
+    let watch = std::thread::Builder::new()
+        .name("agora-stop-watch".into())
+        .spawn(move || {
+            while !tx.is_closed() {
+                if agora_platform::wait_stop_request(crate::STOP_LOOK) {
+                    let _ = tx.send(());
+                    return;
+                }
+            }
+        });
+    if watch.is_ok() && asked.await.is_ok() {
+        return;
+    }
     while !agora_platform::stop_requested() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }

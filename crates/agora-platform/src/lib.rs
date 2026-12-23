@@ -5947,6 +5947,34 @@ pub fn end_as_stopped() -> ! {
     }
 }
 
+/// How often [`wait_stop_request`] looks where nothing can wake it.
+const STOP_LOOK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Waits until a stop request was caught ([`stop_requested`]), `limit` at most; whether one was. Unix: asleep until the signal, however
+/// many threads wait. Elsewhere it looks every 100 ms.
+pub fn wait_stop_request(limit: std::time::Duration) -> bool {
+    #[cfg(unix)]
+    {
+        unix::wait_stop_request(limit)
+    }
+    #[cfg(not(unix))]
+    {
+        poll_stop_request(limit)
+    }
+}
+
+fn poll_stop_request(limit: std::time::Duration) -> bool {
+    let from = std::time::Instant::now();
+    while !stop_requested() {
+        let left = limit.saturating_sub(from.elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        std::thread::sleep(left.min(STOP_LOOK));
+    }
+    true
+}
+
 /// Whether a stop request was caught since [`catch_stop_requests`] or [`catch_stop_requests_once`] (Windows: the session's end).
 pub fn stop_requested() -> bool {
     #[cfg(unix)]

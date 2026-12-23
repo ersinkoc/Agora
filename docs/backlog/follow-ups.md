@@ -53,13 +53,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   restart (F518958) stays "Doing" there with no way to remove it. It belongs after [ADR-0125 Amendment
   D](../adr/0125-review-a-task-before-accepting-it.md): editing cards that the machine forgets would be worse. The edits would go to
   `crates/agora-node/src/mesh_server/server.rs` `edit_own_board`, which serves only a board on the board store today.
-- **An idle Agora still wakes a laptop about 170 times a second** (t-13731, measured in
-  [performance.md](../design/performance.md)). Left, largest first: the hub and node links look every 50 ms
-  (`crates/agora-node/src/uplink_client.rs` `TICK`, `crates/agora-hub/src/server/mod.rs` `ACK_IDLE`); the inbox writer every 50 ms
-  (`mesh_server/server.rs` `INBOX_FLUSH_EVERY`); the supervision loop, the Git watch and the workspace clean-up every 100 ms (`daemon/mod.rs`
-  `TICK`; the last two are also woken through a flag); the control socket (`control/mod.rs` `POLL`); the stop watch of node and hub
-  (`crates/agora/src/main.rs` `STOP_POLL`, `hubcli.rs` `stop_request`), which could wait on a pipe the signal writes to; the keeper, 42 a
-  second with agents and nothing to do (`crates/agora/src/hold.rs` `tick`).
+- **An idle Agora still wakes a laptop more than 150 times a second** (t-13731, t-13895). The table
+  [which threads wake it](../design/performance.md#which-threads-wake-an-idle-agora-t-13895-2026-12-23) names each one, what it looks at and the
+  risk. Least risk next: the Git watch, the control socket and the terminal chats (24 together). The two links are the largest (80 to 90) and
+  need a benchmark of the event path.
 - **State, Git and file events still cost a commit each** (t-13731). `crates/agora-hub/src/event_run.rs` `quiet` lets six kinds share one. An
   agent's state, a folder's Git status and its changed files could follow, each with its own proof that the hub does nothing after them but
   store and show; so could the changes of a board, which are the busiest stream measured.
