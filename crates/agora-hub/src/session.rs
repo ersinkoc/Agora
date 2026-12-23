@@ -95,6 +95,72 @@ pub struct NodeSession<S> {
     unread_outcome: bool,
 }
 
+/// One event as the hub will store it ([`NodeSession::prepare`]).
+struct Prepared {
+    ev: Event,
+    ignored_board: bool,
+    /// [`crate::event_run::quiet`], of the event as it was sent.
+    quiet: bool,
+    /// Its bytes, when they are not the ones sent.
+    rewritten: Option<Vec<u8>>,
+}
+
+/// Quiet events that follow each other in number, ready to be stored in one commit ([`NodeSession::front_run`]).
+pub(crate) struct Run {
+    /// Each event as it will be shown, with the bytes to store.
+    events: Vec<(Event, Vec<u8>)>,
+}
+
+impl<S: Deref<Target = crate::store::SqliteStore>> NodeSession<S> {
+    /// The quiet events at the front of `batch` that may share a commit (t-13731), when there are at least two. Changes nothing in the
+    /// session. An event that would be refused ends the run and is left for [`event_stored`](Self::event_stored), which says why.
+    pub(crate) fn front_run<'a>(
+        &self,
+        batch: impl IntoIterator<Item = &'a Vec<u8>>,
+    ) -> Option<Run> {
+        // The first event after a node said it cannot replay may jump: it goes alone (ADR-0054).
+        if self.resync_at_ms.is_some() {
+            return None;
+        }
+        let mut events: Vec<(Event, Vec<u8>)> = Vec::new();
+        for payload in batch {
+            let Ok(p) = self.prepare(payload, |_, _| false) else {
+                break;
+            };
+            let next = events
+                .last()
+                .is_none_or(|(before, _)| before.seq.checked_add(1) == Some(p.ev.seq));
+            // A number or time the store cannot hold is its own event's error.
+            let fits = i64::try_from(p.ev.seq).is_ok() && i64::try_from(p.ev.at_ms).is_ok();
+            if !(p.quiet && next && fits) {
+                break;
+            }
+            // Shown as it is stored, as `Hub::ingest_locked` does.
+            events.push(match p.rewritten {
+                Some(bytes) => (Event::decode(bytes.as_slice()).unwrap_or(p.ev), bytes),
+                None => (p.ev, payload.clone()),
+            });
+        }
+        (events.len() > 1).then_some(Run { events })
+    }
+
+    /// Stores `run` in one commit and returns each event with its position, in order. `None`, with nothing written, when the store does
+    /// not hold exactly the numbers before it: the caller takes its events one by one.
+    pub(crate) fn store_run(&self, run: Run) -> Result<Option<Vec<(u64, Event)>>, StoreError> {
+        let rows: Vec<(u64, u64, &[u8])> = run
+            .events
+            .iter()
+            .map(|(ev, bytes)| (ev.seq, ev.at_ms, bytes.as_slice()))
+            .collect();
+        let positions = self.store.append_run(&self.producer, &rows)?;
+        Ok(positions.map(|p| {
+            p.into_iter()
+                .zip(run.events.into_iter().map(|(ev, _)| ev))
+                .collect()
+        }))
+    }
+}
+
 impl<S: Deref<Target: EventStore>> NodeSession<S> {
     /// `producer` is the node id from its client certificate.
     pub fn new(store: S, producer: &str, support: &Support) -> Self {
@@ -198,85 +264,12 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
         payload: &[u8],
         accepts_local_board: impl FnOnce(&str, &agora_protocol::v1::LocalTaskBoardChanged) -> bool,
     ) -> Result<(Ingest, Option<Vec<u8>>), SessionError> {
-        if self.phase != Phase::Ready {
-            return Err(invalid("event"));
-        }
-        let mut ev = Event::decode(payload).map_err(|_| invalid("event"))?;
-        // Its own name or nothing: a node's buffer from before enrollment (`local`) or under another name is refused with a code
-        // that says so, which the transport sends as its close reason.
-        if ev.producer_id != self.producer {
-            let shown: String = ev.producer_id.chars().take(64).collect();
-            return Err(Error::new(ErrorCode::ProtocolProducerMismatch)
-                .with("node_id", self.producer.as_str())
-                .with("producer_id", shown.as_str())
-                .into());
-        }
-        if ev.seq == 0 {
-            return Err(invalid("seq"));
-        }
-        // A node speaks for itself only (threat model T19). A fact naming another node would end that node's agents, say it is
-        // online or gone, overwrite its numbers, or list this node's folders, agents and terminals on it (and in its projects).
-        // Presence (ADR-0070) and forgetting are the hub's own facts, written from the certificate-authenticated connection.
-        match ev.body.as_ref().map(crate::projection::named_node) {
-            Some(Err(field)) => return Err(invalid(field)),
-            Some(Ok(Some(node))) if node != self.producer => return Err(invalid("node_id")),
-            _ => {}
-        }
-        let ignored_board = matches!(
-            &ev.body,
-            Some(agora_protocol::v1::event::Body::LocalTaskBoardChanged(change))
-                if !crate::projection::valid_local_board_change(&self.producer, change)
-                    || !accepts_local_board(&self.producer, change)
-        );
-        // ADR-0156 slice 1 (t-2154, agent-113's Q-A): a node's route reading on a link that did not agree on `usage.quota_routes.v1`
-        // is taken as a blank row, its number used and its body never stored or shown (t-2809: kept whole on a link that agreed).
-        // Refusing it would end the node's session, and the node would send it again on every redial: the link would stall for good.
-        // ADR-0155 (t-2125 slices 2a-2, 2b-2b): so is a node's team change on a link that did not agree on `team.v1`, or one that
-        // does not name this node as its board's writer (a node states only the teams its own board writes) or breaks a rule of the
-        // team (`valid_team_change`), so a statement the hub would refuse never reaches a window.
-        // F2452 (t-2866): an agent the hub could not key or read back (an id that is empty, too long, or holds a `/` or a control
-        // character; never one a node mints) is taken the same way: its number used, its body never stored or shown.
-        let ignored = ignored_board
-            || matches!(
-                &ev.body,
-                Some(agora_protocol::v1::event::Body::TeamChanged(change))
-                    if !self.teams
-                        || !crate::projection::teams::valid_team_change(&self.producer, change)
-            )
-            || matches!(
-                &ev.body,
-                Some(agora_protocol::v1::event::Body::AgentStarted(started))
-                    if !crate::projection::plain_agent_id(&started.agent_id)
-            )
-            || (!self.quota_routes
-                && matches!(
-                    &ev.body,
-                    Some(agora_protocol::v1::event::Body::QuotaRouteObserved(_))
-                ))
-            // ADR-0041 Amendment C (t-3922): so is a typing report on a link that did not agree on `node.typing.v1`.
-            || matches!(&ev.body,Some(agora_protocol::v1::event::Body::JobChanged(j))
-                if !self.jobs || !crate::projection::jobs::valid(j))
-            || (!self.node_typing
-                && matches!(
-                    &ev.body,
-                    Some(agora_protocol::v1::event::Body::NodeTyping(_))
-                ));
-        // ADR-0091: a plan-limit reading is never newer than this hub's own clock (plus a little skew), whatever the node's clock says;
-        // the stored event carries the bounded time, so a restart reads the same.
-        let rewritten = if ignored {
-            // A rejected board row still consumes its sequence. Its content must
-            // never become visible later, even if the writer subsequently joins.
-            ev.body = None;
-            Some(ev.encode_to_vec())
-        } else {
-            // ADR-0041 Amendment C (t-3922): a typing report is stored with only a reason the hub keeps, so each row stays small.
-            // ADR-0147 Amendment B (t-3966): an unread count with only the keys the hub keeps (none on a link that did not agree).
-            bound_quota_time(&ev, now_ms())
-                .or_else(|| bound_typing_reason(&ev))
-                .or_else(|| {
-                    bound_unread(&ev, self.unread_keys, self.unread_wake, self.unread_outcome)
-                })
-        };
+        let Prepared {
+            ev,
+            ignored_board,
+            rewritten,
+            ..
+        } = self.prepare(payload, accepts_local_board)?;
         let raw = payload;
         let payload = rewritten.as_deref().unwrap_or(raw);
         let before_resync = self
@@ -337,6 +330,102 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             );
         }
         Ok((ingest, rewritten))
+    }
+
+    /// Everything said about one event before it is stored: whether it is refused, taken as a blank row, or kept with a bounded time.
+    /// Changes nothing in the session, so a run the store does not take ([`store_run`](Self::store_run)) leaves it as it was.
+    fn prepare(
+        &self,
+        payload: &[u8],
+        accepts_local_board: impl FnOnce(&str, &agora_protocol::v1::LocalTaskBoardChanged) -> bool,
+    ) -> Result<Prepared, SessionError> {
+        if self.phase != Phase::Ready {
+            return Err(invalid("event"));
+        }
+        let mut ev = Event::decode(payload).map_err(|_| invalid("event"))?;
+        // Its own name or nothing: a node's buffer from before enrollment (`local`) or under another name is refused with a code
+        // that says so, which the transport sends as its close reason.
+        if ev.producer_id != self.producer {
+            let shown: String = ev.producer_id.chars().take(64).collect();
+            return Err(Error::new(ErrorCode::ProtocolProducerMismatch)
+                .with("node_id", self.producer.as_str())
+                .with("producer_id", shown.as_str())
+                .into());
+        }
+        if ev.seq == 0 {
+            return Err(invalid("seq"));
+        }
+        // A node speaks for itself only (threat model T19). A fact naming another node would end that node's agents, say it is
+        // online or gone, overwrite its numbers, or list this node's folders, agents and terminals on it (and in its projects).
+        // Presence (ADR-0070) and forgetting are the hub's own facts, written from the certificate-authenticated connection.
+        match ev.body.as_ref().map(crate::projection::named_node) {
+            Some(Err(field)) => return Err(invalid(field)),
+            Some(Ok(Some(node))) if node != self.producer => return Err(invalid("node_id")),
+            _ => {}
+        }
+        // Asked before the body may be blanked below.
+        let quiet = ev.body.as_ref().is_some_and(crate::event_run::quiet);
+        let ignored_board = matches!(
+            &ev.body,
+            Some(agora_protocol::v1::event::Body::LocalTaskBoardChanged(change))
+                if !crate::projection::valid_local_board_change(&self.producer, change)
+                    || !accepts_local_board(&self.producer, change)
+        );
+        // ADR-0156 slice 1 (t-2154, agent-113's Q-A): a node's route reading on a link that did not agree on `usage.quota_routes.v1`
+        // is taken as a blank row, its number used and its body never stored or shown (t-2809: kept whole on a link that agreed).
+        // Refusing it would end the node's session, and the node would send it again on every redial: the link would stall for good.
+        // ADR-0155 (t-2125 slices 2a-2, 2b-2b): so is a node's team change on a link that did not agree on `team.v1`, or one that
+        // does not name this node as its board's writer (a node states only the teams its own board writes) or breaks a rule of the
+        // team (`valid_team_change`), so a statement the hub would refuse never reaches a window.
+        // F2452 (t-2866): an agent the hub could not key or read back (an id that is empty, too long, or holds a `/` or a control
+        // character; never one a node mints) is taken the same way: its number used, its body never stored or shown.
+        let ignored = ignored_board
+            || matches!(
+                &ev.body,
+                Some(agora_protocol::v1::event::Body::TeamChanged(change))
+                    if !self.teams
+                        || !crate::projection::teams::valid_team_change(&self.producer, change)
+            )
+            || matches!(
+                &ev.body,
+                Some(agora_protocol::v1::event::Body::AgentStarted(started))
+                    if !crate::projection::plain_agent_id(&started.agent_id)
+            )
+            || (!self.quota_routes
+                && matches!(
+                    &ev.body,
+                    Some(agora_protocol::v1::event::Body::QuotaRouteObserved(_))
+                ))
+            // ADR-0041 Amendment C (t-3922): so is a typing report on a link that did not agree on `node.typing.v1`.
+            || matches!(&ev.body,Some(agora_protocol::v1::event::Body::JobChanged(j))
+                if !self.jobs || !crate::projection::jobs::valid(j))
+            || (!self.node_typing
+                && matches!(
+                    &ev.body,
+                    Some(agora_protocol::v1::event::Body::NodeTyping(_))
+                ));
+        // ADR-0091: a plan-limit reading is never newer than this hub's own clock (plus a little skew), whatever the node's clock says;
+        // the stored event carries the bounded time, so a restart reads the same.
+        let rewritten = if ignored {
+            // A rejected board row still consumes its sequence. Its content must
+            // never become visible later, even if the writer subsequently joins.
+            ev.body = None;
+            Some(ev.encode_to_vec())
+        } else {
+            // ADR-0041 Amendment C (t-3922): a typing report is stored with only a reason the hub keeps, so each row stays small.
+            // ADR-0147 Amendment B (t-3966): an unread count with only the keys the hub keeps (none on a link that did not agree).
+            bound_quota_time(&ev, now_ms())
+                .or_else(|| bound_typing_reason(&ev))
+                .or_else(|| {
+                    bound_unread(&ev, self.unread_keys, self.unread_wake, self.unread_outcome)
+                })
+        };
+        Ok(Prepared {
+            ev,
+            ignored_board,
+            quiet,
+            rewritten,
+        })
     }
 }
 

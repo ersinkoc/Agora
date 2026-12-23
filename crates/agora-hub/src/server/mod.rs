@@ -189,3 +189,7 @@ where
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod event_run_tests;

@@ -5,6 +5,19 @@ use super::*;
 /// ADR-0073 Amendment A (t-6196): the most characters a machine's display name has.
 pub const MAX_DISPLAY_NAME: usize = 64;
 
+/// What became of the front of a node's batch ([`Hub::ingest_run`]).
+pub(crate) enum IngestRun {
+    Stored {
+        acked: u64,
+        pos: u64,
+        count: u32,
+    },
+    /// The first event goes through [`Hub::ingest`]; the ones after it may be a run.
+    Alone,
+    /// So do all of them: the store is not at the number before them.
+    NotNext,
+}
+
 impl Hub {
     /// Passes one payload from a node's session through the store, the view and the subscribers.
     pub fn ingest(
@@ -21,6 +34,51 @@ impl Hub {
         outcome
     }
 
+    /// Stores the quiet events at the front of `batch` in one commit and takes them out of it (t-13731). The lock is held from before
+    /// the commit until the last one is shown, so nothing the hub writes itself lands between them and no window sees one before it is
+    /// stored. Nothing follows a quiet event here ([`crate::event_run::quiet`]), which is why publishing it is all there is to do.
+    pub(crate) fn ingest_run(
+        &self,
+        session: &NodeSession<impl Deref<Target = SqliteStore>>,
+        batch: &mut std::collections::VecDeque<Vec<u8>>,
+    ) -> Result<IngestRun, SessionError> {
+        let Some(run) = session.front_run(batch.iter()) else {
+            return Ok(IngestRun::Alone);
+        };
+        let asked = std::time::Instant::now();
+        let mut g = self.lock();
+        let held = std::time::Instant::now();
+        let Some(stored) = session.store_run(run)? else {
+            return Ok(IngestRun::NotNext);
+        };
+        self.metrics.lock_wait.observe(held - asked);
+        let count = stored.len();
+        batch.drain(..count);
+        crate::metrics::saturating_add(
+            &self.metrics.events_ingested,
+            u64::try_from(count).unwrap_or(u64::MAX),
+        );
+        let (mut acked, mut last) = (0, 0);
+        for (pos, event) in stored {
+            (acked, last) = (event.seq, pos);
+            Self::publish(
+                &mut g,
+                Delivered {
+                    pos,
+                    event: Arc::new(event),
+                },
+            );
+        }
+        self.metrics.ingest.observe(held.elapsed());
+        Ok(IngestRun::Stored {
+            acked,
+            pos: last,
+            count: u32::try_from(count).unwrap_or(u32::MAX),
+        })
+    }
+
+    /// A step added here for a kind that [`crate::event_run::quiet`] names is skipped when several of them wait together
+    /// ([`Self::ingest_run`]): take the kind off that list in the same change.
     pub(super) fn ingest_locked(
         &self,
         g: &mut MutexGuard<'_, Inner>,

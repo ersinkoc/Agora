@@ -34,6 +34,9 @@ pub struct Histogram {
     /// Count per bucket (not cumulative: summed when rendered), the last one past every bound.
     buckets: [AtomicU64; 10],
     sum_us: AtomicU64,
+    /// The longest one, for a measurement in a test (`server::event_run_tests`).
+    #[cfg(test)]
+    pub(crate) max_us: AtomicU64,
 }
 
 impl Default for Histogram {
@@ -48,6 +51,8 @@ impl Histogram {
             bounds,
             buckets: Default::default(),
             sum_us: AtomicU64::new(0),
+            #[cfg(test)]
+            max_us: AtomicU64::new(0),
         }
     }
 
@@ -59,6 +64,8 @@ impl Histogram {
             .position(|b| us <= *b)
             .unwrap_or(self.bounds.len());
         saturating_add(&self.buckets[i], 1);
+        #[cfg(test)]
+        self.max_us.fetch_max(us, Relaxed);
         // Saturating: a time from a machine's clock (an approval's answer far in the future) must not wrap the sum (#574 review).
         let _ = self
             .sum_us
@@ -105,9 +112,9 @@ impl Histogram {
 pub struct Metrics {
     /// Events from machines the hub stored (applied or resynced).
     pub events_ingested: AtomicU64,
-    /// How long a machine's event waited for the hub's lock.
+    /// How long a machine's event, or a run of them stored together, waited for the hub's lock.
     pub lock_wait: Histogram,
-    /// How long the hub held its lock for one machine event, storing it included: every client and every other machine waits that long.
+    /// How long the hub held its lock for one machine event or run, storing it included: every client and every other machine waits that long.
     pub ingest: Histogram,
 }
 

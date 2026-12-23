@@ -27,6 +27,7 @@ pub mod discovery;
 pub mod dispatch;
 pub mod dispatch_ref;
 pub mod enroll;
+mod event_run;
 pub mod forgets;
 mod github;
 mod handoff;

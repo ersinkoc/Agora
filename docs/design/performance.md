@@ -285,6 +285,23 @@ browsers, trusted devices and previews, the resume for mail (`daemon/node.rs`, `
 system's share, which is not proven. It stored 48 events, 40 of them an agent's use of the machine, said again once a minute. Each was its own
 commit of four pages: 198 frames in the write-ahead log for about 3 KB of events, and 14 checkpoints. No other file of the hub changed.
 
+**Events that wait together share a commit.** What a node's link holds at once (at most 16 events, 64 KB) was already handed to the store in
+one piece, but stored one commit at a time. Kinds after which the hub does nothing but store and show (`event_run.rs` `quiet`) now go in
+one. It never waits for more. Release build, a database on disk, ordinary sizes, microseconds:
+
+| | 1 event | 8 at once | 16 at once |
+| --- | ---: | ---: | ---: |
+| Store and show, before: p50 / p99 | 22 / 41 | 185 / 1,090 | 371 / 1,300 |
+| after | 22 / 40 | 28 / 63 | 44 / 79 |
+| From the machine's send over loopback TCP to the window's queue, before | 39 / 116 | 231 / 1,150 | 445 / 1,397 |
+| after, two runs | 42 / 160, 39 / 122 | 76 / 128, 78 / 313 | 93 / 1,145, 92 / 1,168 |
+| Events a second, before | 35,700 | 36,100 | 36,200 |
+| after | 35,900 | 195,700 | 284,000 |
+
+Two machines at once: 35,000 events a second before, 333,000 after. The longest single hold of the hub's lock was 1.2 to 1.6 ms before and 1.3
+to 2.0 after, the longest wait for it 2.4 to 9.6 and 1.3 to 4.0 (three runs each). With 45 ms added to each commit, 16 events took 727 ms before and
+45 after. On the idle hub above, 48 events in 300 s: write-ahead log frames 0.67 to 0.23 a second, bytes to disk 7.5 to 4.3 KB a second (one run each).
+
 **What is left**, by CPU per thread with no agent (before the change): the link to the hub 0.11 %, the supervision loop 0.08, the inbox writer
 0.03, the control socket 0.02. They and the smaller ones are in the [follow-ups](../backlog/follow-ups.md).
 

@@ -1031,6 +1031,60 @@ impl SqliteStore {
         })
     }
 
+    /// Appends `rows` (number, time, payload; numbers one after the other) for `producer` in one transaction: all of them or none
+    /// (t-13731). `None`, with nothing written, when the producer's last number is not the one before the first, or a row is already
+    /// held at one of the numbers. Returns each event's position, in order.
+    pub(crate) fn append_run(
+        &self,
+        producer: &str,
+        rows: &[(u64, u64, &[u8])],
+    ) -> Result<Option<Vec<u64>>, StoreError> {
+        let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+            return Ok(Some(Vec::new()));
+        };
+        let mut conn = self.lock()?;
+        let tx = write_tx(&mut conn)?;
+        let held: i64 = tx
+            .query_row(
+                "SELECT last_seq FROM producers WHERE producer = ?1",
+                [producer],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        if to_u64(held).checked_add(1) != Some(first.0) {
+            return Ok(None);
+        }
+        let mut positions = Vec::with_capacity(rows.len());
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO events (producer, seq, at_ms, payload) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (seq, at_ms, payload) in rows {
+                match insert.execute(params![producer, to_i64(*seq)?, to_i64(*at_ms)?, payload]) {
+                    Ok(_) => positions.push(to_u64(tx.last_insert_rowid())),
+                    // Held already although the watermark is behind it: `append_inner` repairs that, one event at a time. The
+                    // transaction is dropped unchanged.
+                    Err(error)
+                        if error.sqlite_error().is_some_and(|e| {
+                            e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                        }) =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        tx.execute(
+            "INSERT INTO producers (producer, last_seq) VALUES (?1, ?2)
+             ON CONFLICT(producer) DO UPDATE SET last_seq = excluded.last_seq",
+            params![producer, to_i64(last.0)?],
+        )?;
+        tx.commit()?;
+        Ok(Some(positions))
+    }
+
     /// The hub's own events, numbered from `first_seq`, and one setting, in one transaction: all of them are stored or none is (a
     /// board change and its audit events, #517 review). Refused when the producer's numbering is not at `first_seq - 1`. Returns
     /// each event's position, in order.

@@ -28,10 +28,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `TICK`; the last two are also woken through a flag); the control socket (`control/mod.rs` `POLL`); the stop watch of node and hub
   (`crates/agora/src/main.rs` `STOP_POLL`, `hubcli.rs` `stop_request`), which could wait on a pipe the signal writes to; the keeper, 42 a
   second with agents and nothing to do (`crates/agora/src/hold.rs` `tick`).
-- **A hub commits each stored event by itself** (t-13731, traced). With 8 quiet agents it writes 7.5 KB a second to disk, about 650 MB a day.
-  Nearly all of it is each agent's use of the machine, said again once a minute as ADR-0197 wants (`crates/agora-node/src/agent_resources.rs`
-  `SAY_AGAIN_MS`): 60 bytes, but one commit of four pages (`crates/agora-hub/src/store.rs` `append`), eight times within a millisecond. The
-  plan: store the events that already wait on a node's link in one transaction, without waiting for more.
+- **State, Git and file events still cost a commit each** (t-13731). `crates/agora-hub/src/event_run.rs` `quiet` lets six kinds share one. An
+  agent's state, a folder's Git status and its changed files could follow, each with its own proof that the hub does nothing after them but
+  store and show; so could the changes of a board, which are the busiest stream measured.
+- **A machine that is not the hub keeps every release for the others** (seen at the update of the Mac to 0.3.96). `agora update` found a hub
+  folder there, although the machine belongs to a hub elsewhere, and stored 5 programs, 214 MB, that nobody will fetch.
 - **Two web timing tests fail under load** (t-13602). In a whole vitest run with three workers on WHITE, `src/net/fleetMap.test.ts`
   "lays out 100 agents quickly" took 5.1 ms against its 4 ms limit, and `src/net/markdown.test.ts` "reads a long line of spaces in
   linear time" took 235 ms against 200. Both are green run alone. A limit measured against a baseline taken in the same run, or a

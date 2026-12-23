@@ -556,7 +556,24 @@ pub(super) fn persist_events(
     let mut persisted = PersistedEvents::default();
     // The highest number among the batch's events held already: where it is held is looked up once, after the loop.
     let mut duplicate: Option<u64> = None;
-    while let Some(payload) = batch.pop_front() {
+    let mut runs = true;
+    loop {
+        if runs && batch.len() > 1 {
+            match hub.ingest_run(session, &mut batch)? {
+                crate::hub::IngestRun::Stored { acked, pos, count } => {
+                    persisted.acked = Some(acked);
+                    persisted.pos = persisted.pos.max(pos);
+                    persisted.count += count;
+                    ask_board_joins(hub);
+                    continue;
+                }
+                crate::hub::IngestRun::Alone => {}
+                crate::hub::IngestRun::NotNext => runs = false,
+            }
+        }
+        let Some(payload) = batch.pop_front() else {
+            break;
+        };
         match persist_event(hub, session, &payload)? {
             Ingest::Applied { acked, pos } | Ingest::Resynced { acked, pos, .. } => {
                 persisted.acked = Some(acked);
@@ -630,11 +647,15 @@ pub(super) fn persist_event(
         }
     }
     if matches!(outcome, Ingest::Applied { .. } | Ingest::Resynced { .. }) {
-        for (node, project) in hub.board_membership(now_ms()) {
-            ask_board_join(hub, node, project);
-        }
+        ask_board_joins(hub);
     }
     Ok(outcome)
+}
+
+fn ask_board_joins(hub: &Arc<Hub>) {
+    for (node, project) in hub.board_membership(now_ms()) {
+        ask_board_join(hub, node, project);
+    }
 }
 
 pub(super) type ReceivedFrame = Result<Option<Frame>, TransportError>;

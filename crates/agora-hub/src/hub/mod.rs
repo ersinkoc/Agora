@@ -35,6 +35,7 @@ mod flows;
 mod github_drafts;
 pub mod held_notices;
 mod ingest;
+pub(crate) use ingest::IngestRun;
 pub(crate) mod leader_transfer;
 pub(crate) mod replay_checkpoint;
 pub(crate) use flows::{checked_of, refusal_text, GiveAnswer, FLOW_TICK};
@@ -675,7 +676,7 @@ pub struct Hub {
     /// t-2887: the last board refresh built for legacy windows ([`LegacyRefresh`]).
     legacy_refresh: Mutex<Option<Arc<LegacyRefresh>>>,
     /// The hub's own numbers (`GET /api/metrics`, when `--metrics` turned it on).
-    metrics: crate::metrics::Metrics,
+    pub(crate) metrics: crate::metrics::Metrics,
     metrics_on: std::sync::atomic::AtomicBool,
     boards: crate::board::Boards,
     /// ADR-0095: each person's recent task dispatches, across all their windows.

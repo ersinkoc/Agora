@@ -1,0 +1,1 @@
+- An idle Agora writes less to disk: what several agents report at the same moment is stored in one step instead of one step each. (t-13731)
