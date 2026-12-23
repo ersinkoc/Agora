@@ -2063,3 +2063,124 @@ fn a_waiting_helper_is_not_brought_back_once_the_owner_turned_resume_to_ask() {
         .unwrap();
     assert!(offered.resumable, "{offered:?}");
 }
+
+/// t-13898: a structured agent whose turn runs (held open, no question asked) with a prompt queued behind it (ADR-0090), and its
+/// machine restarts. Returns the agent and the queued prompt's text, once the node holds both.
+fn busy_with_a_queued_prompt(e: &Env) -> (String, &'static str) {
+    // The adapter kind that reports its turns (`--turns`), so the node queues a prompt sent while one runs.
+    let manifest = std::fs::read_to_string(e.root.join("manifests/adapter.toml"))
+        .unwrap()
+        .replace("kind = \"adapter\"", "kind = \"turns\"")
+        .replace("\"--modes\"]", "\"--modes\", \"--turns\"]");
+    assert!(manifest.contains("--turns"), "{manifest}");
+    std::fs::write(e.root.join("manifests/turns.toml"), manifest).unwrap();
+    let adapter = e.launch("turns");
+    let id = agora_core::AgentId::new(adapter.clone());
+    e.wait("the adapter's session", |e| {
+        e.session(&adapter) == "native-s-1"
+    });
+    let prompt = |text: &str| {
+        e.client()
+            .call(Cmd::AgentPrompt(v1::AgentPrompt {
+                attachment_ids: Vec::new(),
+                agent_id: adapter.clone(),
+                text: text.into(),
+            }))
+            .unwrap()
+            .unwrap();
+    };
+    // A turn that stays open until the test makes `go.txt` (it never does): only the queued prompt waits, no question.
+    prompt("hold:busy");
+    e.wait("the turn, running", |e| {
+        e.node().chat.snapshot(&id).iter().any(|x| x.text == "busy")
+    });
+    let later = "and then this";
+    prompt(later);
+    e.wait("the prompt, queued behind the turn", |e| {
+        e.node()
+            .chat
+            .snapshot(&id)
+            .iter()
+            .any(|x| x.queued && x.text == later)
+    });
+    (adapter, later)
+}
+
+/// What the agent's conversation file holds once the node's writer has caught up with what `done` waits for (at most 10 s).
+fn pages_when(
+    e: &Env,
+    adapter: &str,
+    done: impl Fn(&[v1::ChatEntry]) -> bool,
+) -> Vec<v1::ChatEntry> {
+    let id = agora_core::AgentId::new(adapter);
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let pages = e.node().chat.history(&id, u64::MAX, 50).0;
+        if done(&pages) || Instant::now() >= end {
+            return pages;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+const DROPPED: &str = "adapter.queue_dropped";
+
+/// t-13898 (resume = ask): the queued prompt dies with the node's queue. Its entry leaves the conversation and one notice names it;
+/// the next start finds nothing waiting and reads nothing in.
+#[test]
+fn on_ask_a_prompt_queued_at_the_restart_is_dropped_once_and_said() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("queued-ask");
+    let (adapter, later) = busy_with_a_queued_prompt(&e);
+    let id = agora_core::AgentId::new(adapter.clone());
+    e.start();
+    assert!(!e.running(&adapter));
+    let pages = pages_when(&e, &adapter, |p| p.iter().any(|x| x.code == DROPPED));
+    assert!(pages.iter().all(|x| x.text != later), "{pages:?}");
+    assert_eq!(
+        pages.iter().filter(|x| x.code == DROPPED).count(),
+        1,
+        "{pages:?}"
+    );
+    e.start();
+    assert!(
+        e.node().chat.snapshot(&id).is_empty(),
+        "a second start reads nothing in"
+    );
+    let pages = e.node().chat.history(&id, u64::MAX, 50).0;
+    assert_eq!(pages.iter().filter(|x| x.code == DROPPED).count(), 1);
+}
+
+/// t-13898 (resume = auto): the agent comes back by itself, its queued prompt is not sent to it, and the conversation says so once
+/// (the start's own drop, not a second one from the resume's seed).
+#[test]
+fn on_auto_a_prompt_queued_at_the_restart_is_not_sent_and_said_once() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("queued-auto");
+    let (adapter, later) = busy_with_a_queued_prompt(&e);
+    let id = agora_core::AgentId::new(adapter.clone());
+    e.resume_all = true;
+    e.start();
+    e.wait("the agent back by itself", |e| e.running(&adapter));
+    let pages = pages_when(&e, &adapter, |p| p.iter().any(|x| x.code == DROPPED));
+    assert!(pages.iter().all(|x| x.text != later), "{pages:?}");
+    assert_eq!(
+        pages.iter().filter(|x| x.code == DROPPED).count(),
+        1,
+        "{pages:?}"
+    );
+    let shown = e.node().chat.snapshot(&id);
+    assert!(
+        shown.iter().all(|x| x.text != later && !x.queued),
+        "{shown:?}"
+    );
+    assert_eq!(
+        shown.iter().filter(|x| x.code == DROPPED).count(),
+        1,
+        "{shown:?}"
+    );
+}

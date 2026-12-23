@@ -1283,19 +1283,23 @@ mod board_tests {
 
     /// F519170 (t-13857): at a start, an interrupted agent's file is read in only when something in it waits: its open question is
     /// cancelled and that is written, so the next start holds no ring for it; nothing waiting, or no file, gives no slot at all.
+    /// t-13898: a prompt queued behind its turn (ADR-0090) is something waiting too: it leaves and a notice names it, once.
     #[test]
     fn an_interrupted_agents_file_is_read_in_only_when_something_in_it_waits() {
         let (_dir, s) = store("close-waiting");
-        let (asked, quiet, none) = (
+        let (asked, quiet, none, queued) = (
             AgentId::new("asked"),
             AgentId::new("quiet"),
             AgentId::new("none"),
+            AgentId::new("queued"),
         );
         let old = ChatBoard::saving(Arc::clone(&s));
         old.push_user(&asked, "hello".into(), 1);
         old.push_permission(&asked, "node-ap-1", "run ls", 2);
         old.push_user(&quiet, "hello".into(), 1);
         old.push_item(&quiet, &ChatItem::Text("hi".into()), 2);
+        old.push_user(&queued, "hello".into(), 1);
+        let later = old.push_queued(&queued, "and then this".into(), 2);
         save(&old);
         let question = |b: &ChatBoard| {
             b.snapshot(&asked)
@@ -1310,6 +1314,16 @@ mod board_tests {
         assert_eq!(question(&first), [PermissionOutcome::Cancelled as i32]);
         assert!(!first.close_waiting(&quiet, 10));
         assert!(!first.close_waiting(&none, 10));
+        // The queued prompt is gone, and a notice names exactly it.
+        assert!(first.close_waiting(&queued, 10));
+        let shown = first.snapshot(&queued);
+        assert!(shown.iter().all(|e| e.entry_id != later && !e.queued));
+        let dropped: Vec<_> = shown
+            .iter()
+            .filter(|e| e.code == "adapter.queue_dropped")
+            .collect();
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].params["entries"], later.to_string());
         assert!(
             first.lock().get(&quiet).is_none(),
             "nothing waited: no slot"
@@ -1323,6 +1337,11 @@ mod board_tests {
         let second = ChatBoard::saving(Arc::clone(&s));
         assert!(!second.close_waiting(&asked, 20));
         assert!(second.lock().get(&asked).is_none());
+        assert!(
+            !second.close_waiting(&queued, 20),
+            "nothing queued any more"
+        );
+        assert!(second.lock().get(&queued).is_none());
         let (pages, _) = second.history(&asked, u64::MAX, 50);
         assert_eq!(
             pages
