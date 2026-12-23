@@ -190,13 +190,16 @@ const slotsBy = (w: Waiting, everyMin: number, at: number): number => {
 };
 
 /** The book for the requests waiting now: a new one starts at its `sinceMs` (never later than now), else now; one that left is dropped
- *  at once, so an answered request never reminds again. A request's start never moves while it waits. */
-export function trackWaiting(book: RemindBook, items: readonly AttentionItem[], now: number): RemindBook {
+ *  at once, so an answered request never reminds again. A request's start never moves while it waits. t-13718: a request this window
+ *  sees for the first time when it has waited already (the window was opened or reloaded, or came back after the link was lost) has the
+ *  reminders whose time has passed counted as given: the window's first notification about it tells the person, and a reminder in the
+ *  same moment made two at once. Its next reminder comes at its own time. */
+export function trackWaiting(book: RemindBook, items: readonly AttentionItem[], now: number, everyMin = 0): RemindBook {
   const next = new Map<string, Waiting>();
   for (const it of items) {
     const had = book.get(it.key);
     const since = 'sinceMs' in it && typeof it.sinceMs === 'number' && it.sinceMs > 0 ? Math.min(it.sinceMs, now) : now;
-    next.set(it.key, had ?? { start: since, done: 0 });
+    next.set(it.key, had ?? { start: since, done: slotsBy({ start: since, done: 0 }, everyMin, now) });
   }
   return next.size === book.size && [...next].every(([k, w]) => book.get(k) === w) ? book : next;
 }

@@ -871,8 +871,12 @@ listed, after an hour, or when dismissed; the leader gives again. Screens: `docs
   waiting for 15 minutes", with the agent's and machine's names in named mode, or "3 requests are waiting, the oldest for 20 minutes";
   inside the desktop app the app's own "… needs you" notification for the agents that wait), and brings the card back for a request put
   off with Later, by the card's own rules (only in front and not while typing, a fresh dwell). Later on the card makes that request wait
-  for its next reminder. An answered or gone request stops at once. The rules are pure and tested with a clock: `net/attention.ts`
-  (`remindStep`), the timer `components/useReminders.ts`.
+  for its next reminder. An answered or gone request stops at once. A request this window sees for the first time when it has waited
+  already (the window was opened or reloaded, or its link came back) counts the reminders whose time has passed as given, so the first
+  notification is one, not a reminder and a notification at once. The computer's clock set back moves the requests' clocks back with it
+  (a steady clock says how much time really passed); one set forward cannot be told from a sleep and counts as time that passed (t-13718).
+  The rules are pure and tested with a clock: `net/attention.ts` (`remindStep`, `trackWaiting`, `setBack`), the timer
+  `components/useReminders.ts`.
 
 Screenshots in both themes: `docs/screenshots/needs-you-modal/`. Tests: `apps/web/src/components/AttentionLayer.test.tsx`, `apps/web/src/components/reminders.test.tsx`.
 

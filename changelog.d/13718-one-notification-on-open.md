@@ -1,0 +1,1 @@
+- A window opened or reloaded while a request has waited a while sends one notification about it, not a reminder and a notification at once (t-13718).

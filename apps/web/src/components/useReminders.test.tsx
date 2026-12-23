@@ -79,6 +79,15 @@ describe('reminders against the computer clock', () => {
     expect(fired).toHaveLength(2);
   });
 
+  it('a window opened or reloaded while a request has waited 15 minutes: no reminder at once, the next one at its 30th minute', async () => {
+    vi.setSystemTime(T0 + 15 * MIN);
+    act(() => root.render(<Probe items={[item]} />));
+    await pass(1_000);
+    expect(fired).toHaveLength(0); // the window's own first notification tells about it
+    await pass(15 * MIN);
+    expect(fired).toHaveLength(1);
+  });
+
   it('after a sleep (the clock moves on while the window stood still), one reminder for what was missed, not one per slot', async () => {
     act(() => root.render(<Probe items={[item]} />));
     await pass(5 * MIN);

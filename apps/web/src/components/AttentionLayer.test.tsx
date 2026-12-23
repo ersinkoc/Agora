@@ -516,6 +516,15 @@ describe('notifications', () => {
     await wait(0);
     expect(close).toHaveBeenCalledTimes(1);
   });
+  it('a window opened in the background when a request has waited past every reminder still says it once', async () => {
+    attentionPrefs.setNotify('generic');
+    background();
+    vi.setSystemTime(1_000_000 + 200 * 60_000);
+    mount([{ kind: 'agent', key: 'n1/a1', agent: { ...agent, since: 1_000_000 }, sinceMs: 1_000_000 }]);
+    await wait(0);
+    await wait(60_000);
+    expect(sent).toHaveLength(1);
+  });
   it('stay while something still waits', async () => {
     attentionPrefs.setNotify('generic');
     background();

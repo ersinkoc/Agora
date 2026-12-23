@@ -41,7 +41,7 @@ export function useReminders(items: readonly AttentionItem[], everyMin: number, 
     if (timer.current !== undefined) { clearTimeout(timer.current); timer.current = undefined; }
     const l = live.current;
     const now = settle();
-    book.current = trackWaiting(book.current, l.items, now);
+    book.current = trackWaiting(book.current, l.items, now, l.everyMin);
     const before = book.current;
     const step = remindStep(before, l.everyMin, now, last.current);
     book.current = step.book;
@@ -63,6 +63,6 @@ export function useReminders(items: readonly AttentionItem[], everyMin: number, 
     look();
   }, [look, settle]);
   /** The book as it is now (the tab title reads the oldest start). */
-  const waiting = useCallback((): RemindBook => { const now = settle(); return trackWaiting(book.current, live.current.items, now); }, [settle]);
+  const waiting = useCallback((): RemindBook => { const now = settle(); return trackWaiting(book.current, live.current.items, now, live.current.everyMin); }, [settle]);
   return { snooze, waiting };
 }
