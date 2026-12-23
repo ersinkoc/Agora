@@ -73,7 +73,24 @@ kinds for it, and then the node was started again.
 
 Not this change, and wrong: an ended chat agent whose machine is away, or whose node restarted, opens as "Nothing said yet. Tell it
 what to do below." above "This agent has ended, so it cannot take a request." Its conversation is not shown, and the window invites
-a request it then refuses. It is in [follow-ups](../backlog/follow-ups.md).
+a request it then refuses. Fixed in t-13964: the chat never invites an ended agent, says when its machine is back,
+and reads its conversation from its machine's file once the machine answers with nothing.
+
+## Walk D: an interrupted agent on the phone (t-14000)
+
+Until t-14000 the phone had no Resume, Start again or Stop it for an agent its machine's restart interrupted, so a person with only
+the phone could not bring it back. The phone now has the wide window's buttons, through the same code. This walk checks them at
+390 px with a scratch hub and node and four "Fake chat agent"s. One was stopped; for the other three the node was stopped, the fake
+agents it ran were ended, and the node was started again, so they came back interrupted. Repeat it when the ended page changes.
+
+| Case | What was seen |
+| --- | --- |
+| An ended agent that can be resumed, dark and light | Start again and Resume, each once, every button 44 px high. |
+| Its machine away, Resume pressed | "That machine is offline. Try again when it is connected." |
+| An interrupted agent after the restart | "It was running when its machine stopped. …", with Resume and Start again, 44 px. |
+| Resume pressed | The page becomes the running agent by itself (the same agent), its conversation above "The conversation goes on here; what is above is from before it was resumed." |
+| Start again pressed | The same agent runs a new session; the page shows it at once ("Started again as a new session. The earlier conversation is kept on the machine."). Nothing to follow: the agent keeps its id. |
+| The window's own hub away, Resume pressed | The same words as with the machine away: it never ends in silence, though it names the machine, not the hub. |
 
 ## Not tried
 

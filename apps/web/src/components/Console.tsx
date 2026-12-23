@@ -1,4 +1,5 @@
 import { SidebarNeeds } from '../office/sidebarNeeds';
+import { useResume } from './useResume';
 import { LinkChip, LinkNotice } from './LinkChip';
 import type { ActionResult } from '../net/refusal';
 import { copyOrSay } from '../net/copyRefused';
@@ -492,26 +493,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     }
   };
 
-  // ADR-0060: Resume or Start again, and why it did not happen, per agent.
-  const [resumeError, setResumeError] = useState<{ id: string; code: string } | undefined>();
-  const [resuming, setResuming] = useState<string | undefined>();
-  const resumeGen = useRef(0);
-  // The agent whose resume runs: a second click on it is ignored (audit F381), while another agent's click takes over, as before
-  // (its tile's buttons are not disabled, so ignoring it would leave the click without an answer).
-  const resumingRef = useRef<string | undefined>(undefined);
-  useEffect(() => { resumeGen.current++; resumingRef.current = undefined; setResuming(undefined); setResumeError(undefined); }, [onResume]);
-  useEffect(() => () => { resumeGen.current++; resumingRef.current = undefined; }, []);
-  const resume = onResume ? (a: AgentTileModel, action: ResumeAction) => {
-    if (resumingRef.current === a.id) return;
-    resumingRef.current = a.id;
-    const gen = ++resumeGen.current;
-    setResumeError(undefined);
-    setResuming(a.id);
-    void onResume(a, action).then(
-      (code) => { if (resumeGen.current !== gen) return; resumingRef.current = undefined; setResuming(undefined); if (code) setResumeError({ id: a.id, code }); },
-      () => { if (resumeGen.current === gen) { resumingRef.current = undefined; setResuming(undefined); } },
-    );
-  } : undefined;
+  // ADR-0060: Resume or Start again, and why it did not happen, per agent (the same hook as the phone's, t-14000).
+  const { resume, resuming, resumeError } = useResume(onResume, link !== 'live');
 
   const showPanel = (panel: string) => dispatch({ type: 'show', panel });
   const toolItems = (includePreview: boolean): MenuItem[] => [

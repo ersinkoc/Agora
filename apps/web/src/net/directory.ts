@@ -139,6 +139,9 @@ export function directoryReasonKey(code: string | undefined): string {
   }
 }
 // ADR-0060: why a Resume or Start again did not happen, as one of the web's own texts.
+/** A window-side reason, never sent by a node: a resume refused as offline while this window had lost its own link (t-14000). */
+export const HUB_UNREACHABLE = 'window.hub_unreachable';
+
 export function resumeReasonKey(code: string): string {
   switch (code) {
     case 'agent.folder_changed': return 'resume-failed-folder';
@@ -150,6 +153,8 @@ export function resumeReasonKey(code: string): string {
     case 'approval.expired': return 'approval-clock-off';
     case 'protocol.capability_missing': return 'resume-failed-unsupported';
     case 'node.offline': return 'resume-failed-offline';
+    // t-14000: refused as offline while this window's own link to its Agora was lost: the hub, not the machine, is away.
+    case HUB_UNREACHABLE: return 'refused-hub-unreachable';
     case 'auth.forbidden': return 'resume-failed-forbidden';
     case ROLE_REFUSAL: return 'resume-failed-role';
     // t-13332: the machine's disk has no room (startRefusal.ts, `refusalCode`).

@@ -2165,6 +2165,7 @@ export function App() {
         ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : shownDemoMachines} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
           source={terminal} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} link={hub ? link : 'live'} onOpen={open} onBack={() => go('#/')}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
+          onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)}
           {...(previews ? { previews, onPreview: openPhonePreview } : {})}
           onClipboard={() => { clipboardFrom.current = hash; go(PHONE_DETAILS.clipboard); }} />
         : current !== undefined

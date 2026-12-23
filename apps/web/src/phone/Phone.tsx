@@ -1,4 +1,5 @@
 import { QuietNote, StateAvatar } from '../components/StateAvatar';
+import { useResume } from '../components/useResume';
 import { fadeTools } from '../components/kit/scrollFade';
 import { TerminalSurface } from '../components/TerminalSurface';
 import { GiveRefusedCards, useGiveNoticeCount } from '../components/GiveRefusedCard';
@@ -14,7 +15,7 @@ import type { ActionResult } from '../net/refusal';
 import { SkipApproval } from '../components/SkipApproval';
 import { approvalName } from '../net/approvalText';
 import { t } from '../i18n';
-import { endedWithError, machineKey, type AgentTileModel } from '../model';
+import { endedWithError, machineKey, type AgentTileModel, type ResumeAction } from '../model';
 import { boardKey, diskAlerts, visible, type ApprovalModel, type MachineModel } from '../net/view';
 import { DiskAlertsLine } from '../components/MachineGauges';
 import { demoSource, type TerminalSource } from '../terminal/source';
@@ -671,8 +672,10 @@ function PhoneActivity({ doing }: { doing: string | undefined }) {
 }
 
 // One agent: Back, its name and state, what it asks, then its terminal (with the key bar) or its conversation.
-export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, boards, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, helperGrants, revokeGrant, onOpen, onBack, previews, onPreview, onClipboard }: PhoneCommon & {
+export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untrusted, notice, boards, link = 'live', source, chatSource, sendPrompt, chooseOption, loadDiff, filesOf, helperGrants, revokeGrant, onOpen, onBack, previews, onPreview, onClipboard, onResume }: PhoneCommon & {
   agent: AgentTileModel | undefined;
+  /** t-14000: Resume, Start again or Stop it first for an agent its machine's restart interrupted, as the wide window offers. */
+  onResume?: (agent: AgentTileModel, action: ResumeAction) => Promise<string | undefined>;
   agents: readonly AgentTileModel[];
   source?: TerminalSource;
   chatSource?: ChatSource;
@@ -694,6 +697,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   /** S7a (t-11055): the Clipboard opens from an agent's screen (More is going). */
   onClipboard?: () => void;
 }) {
+  // t-14000: the same Resume as the wide window's (ADR-0060), through the same hook.
+  const { resume, resuming, resumeError } = useResume(onResume, link !== 'live');
   const [now] = useState(() => Date.now());
   const helpers = agent ? agents.filter((c) => c.parentId === agent.id && !c.closed).length : 0;
   // t-11062: the agent's team role under its name, beside its state (the leader's in its word; the others' as their icon on a phone).
@@ -825,7 +830,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           machineName={(node) => machines.find((m) => m.id === node)?.name ?? node}
           onPreview={onPreview} machineOnline={(node) => machines.find((m) => m.id === node)?.online !== false} className="border-t phone-note" />}
         {helperGrants && revokeGrant && !agent.closed && <div className="phone-helpers"><HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale && machines.find((m) => m.id === agent.machineId)?.online !== false} /></div>}
-        {agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary agent={agent} now={now} source={agent.terminal === false || agent.surfaceUnknown ? chatSource : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
+        {agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary agent={agent} now={now} source={agent.terminal === false || agent.surfaceUnknown ? chatSource : undefined} onResume={resume && (agent.interrupted || agent.restartable?.resumable) ? (action) => resume(agent, action) : undefined} resuming={resuming === agent.id} resumeError={resumeError?.id === agent.id ? resumeError.code : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
           : <div className="phone-pane" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
             <TerminalSurface key={agent.id} source={source} reading={asChat}>
           {agent.terminal === false ? <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
