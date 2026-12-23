@@ -4555,6 +4555,8 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
                 "user.name=t",
                 "-c",
                 "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
                 "commit",
                 "-q",
                 "-m",
@@ -5520,6 +5522,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let run = |dir: &Path, args: &[&str]| {
             let ok = raw_git()
                 .args(["-c", "user.name=t", "-c", "user.email=t@e"])
+                .args(["-c", "commit.gpgsign=false"])
                 .args(["-c", "protocol.file.allow=always"])
                 .arg("-C")
                 .arg(dir)

@@ -1,0 +1,10 @@
+# Tests make commits in scratch repositories. Git would sign them with the person's own key where their git config asks for it:
+# a passphrase prompt, or red tests, on their machine only. Cargo sets this for `cargo test`, `run` and `bench`, for every test there is
+# and every one to come; an installed Agora never sees it, but a node started by `cargo run` hands it to its agents, whose commits are then
+# unsigned. A value set outside wins.
+[env]
+GIT_CONFIG_COUNT = "2"
+GIT_CONFIG_KEY_0 = "commit.gpgsign"
+GIT_CONFIG_VALUE_0 = "false"
+GIT_CONFIG_KEY_1 = "tag.gpgsign"
+GIT_CONFIG_VALUE_1 = "false"
