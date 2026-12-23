@@ -59,9 +59,16 @@ export interface TeamSource {
   trusted?: ReadonlyMap<string, readonly string[]>;
   /** ADR-0174: the machines that keep a newer team of a shared project than the hub's, by project id (the owner's full window only). */
   refusals?: TeamRefusals;
+  /** F518996: the window's link is away: the last live source, every change refused unsent; the tab and an open Start stay as they were. */
+  away?: true;
 }
 
 export const TeamContext = createContext<TeamSource | undefined>(undefined);
+
+/** F518996: `source` while the window's link is away: what it shows, with every change refused unsent (the window's offline words). */
+export function awayTeamSource(source: TeamSource): TeamSource {
+  return { ...source, away: true, ...(source.send ? { send: () => Promise.reject({ code: 'link.away' }) } : {}) };
+}
 
 /** Whether the project dialog offers the Team tab for this board. */
 export function useTeamTab(board: Pick<BoardModel, 'writer' | 'teamWriter'>): boolean {
@@ -240,7 +247,7 @@ function StartedMember({ row, machines, busy, give, forget }: { row: RoleStartRo
 }
 
 /** Choose the role a new agent is started for; Continue opens the ordinary start window with that role's preset. */
-function StartRoleDialog({ onPick, onClose, source }: { source?: BriefSource; onPick: (role: TeamRoleName, brief: string) => void; onClose: () => void }) {
+function StartRoleDialog({ onPick, onClose, source, away }: { source?: BriefSource; onPick: (role: TeamRoleName, brief: string) => void; onClose: () => void; away?: boolean }) {
   const [briefs, setBriefs] = useState<Partial<Record<TeamRoleName, string>>>({});
   const [role, setRole] = useState<TeamRoleName>('developer');
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -260,7 +267,8 @@ function StartRoleDialog({ onPick, onClose, source }: { source?: BriefSource; on
           <RoleBrief source={source} role={role} value={briefs[role] ?? ''} change={value => setBriefs({ ...briefs, [role]: value })} />
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={onClose}>{t('team-cancel')}</Button>
-            <Button variant="primary" data-team-start-continue="" onClick={() => onPick(role, briefs[role] ?? '')}>{t('team-start-continue')}</Button>
+            {away && <span className="text-caption text-needs-you" role="status" data-team-start-away="">{t('link-offline')}</span>}
+            <Button variant="primary" data-team-start-continue="" disabled={away} onClick={() => { if (!away) onPick(role, briefs[role] ?? ''); }}>{t('team-start-continue')}</Button>
           </div>
         </div>
       </Dialog.Content>
@@ -539,6 +547,9 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const canCoordinate = !!startGrant && !!coordinatorRun && coordinatorMachines.some(startGrantOffered);
   // `data-team-version`: the team's version this window holds, which a change it sends expects (e2e-team waits for the writer's).
   return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId} data-team-version={team?.version ?? ''}>
+    {/* F518996: while the link is away the tab is shown as it was, its changes off; dialogs (portals) keep what was typed in them. */}
+    {source?.away && <p className="m-0 text-sm text-needs-you" role="status" data-team-away="">{t('link-offline')}</p>}
+    <fieldset disabled={!!source?.away} className="contents">
     <p className="m-0 text-xs text-muted">{t('team-intro')}</p>
     {act && send && specialists && <PartBoundary><Suspense fallback={null}>
       <Specialists key={teamKey(target.projectId, target.writer?.id)} project={target.projectId} node={target.writer?.id ?? ''}
@@ -599,9 +610,10 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       onDone={() => setGrantsRefresh((n) => n + 1)} />}
     {canStart && starting === 'choose' && <StartRoleDialog
       source={send && specialists ? { project: target.projectId, node: target.writer?.id ?? '', version: team?.version ?? '0', send } : undefined}
-      onClose={() => { setStarting(undefined); setStartFromAgent(undefined); }} onPick={(role, text) => { setBrief(text); setStarting(role); }} />}
+      away={!!source?.away} onClose={() => { setStarting(undefined); setStartFromAgent(undefined); }} onPick={(role, text) => { setBrief(text); setStarting(role); }} />}
     {canStart && starter && startChoices && starting && starting !== 'choose' && <RoleStart starter={starter} choices={startChoices} target={target}
       projectId={board.projectId} role={starting} brief={brief} initialNode={startFromAgent?.node} initialKind={startFromAgent?.kind}
       onClose={() => { setStarting(undefined); setStartFromAgent(undefined); }} />}
+    </fieldset>
   </div>;
 }

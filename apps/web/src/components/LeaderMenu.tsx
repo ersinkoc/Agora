@@ -16,7 +16,8 @@ import { Button } from './kit';
 // A project can have both a shared and a local board. Never pick between distinct writers for the person.
 export function leaderChoices(source: TeamSource | undefined, boards: readonly BoardModel[]) {
   const choices = new Map<string, Choice | undefined>();
-  if (!source?.send) return choices;
+  // F518996: nothing to change while the link is away.
+  if (!source?.send || source.away) return choices;
   const groups = new Map<string, AgentTileModel[]>();
   for (const agent of source.agents) {
     if (!agent.projectId || agent.closed) continue;
@@ -101,7 +102,7 @@ export function LeaderMenu({ boards, children }: { boards: readonly BoardModel[]
     return () => { genRef.current += 1; busyRef.current = false; };
   }, [openKey]);
   const confirm = async () => {
-    if (!source?.send || !choice || choice.key() !== ask?.key || busyRef.current) return;
+    if (!source?.send || source.away || !choice || choice.key() !== ask?.key || busyRef.current) return;
     busyRef.current = true;
     const gen = genRef.current;
     setBusy(true);

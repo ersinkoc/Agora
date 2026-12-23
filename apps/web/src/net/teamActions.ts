@@ -8,6 +8,7 @@ import type { CommandBody } from './live';
 import { t } from '../i18n';
 import { sharedRefusal } from './errorText';
 import { boardFullKey, refusalKey } from './refusal';
+import { answerLost } from './requestKey';
 import { runBytes, runHex, WIRE_ROLE, type TeamIdentity, type TeamRoleName, type TeamV } from './team';
 
 /** An agent the owner can give a role to now: running, on a connected machine, in the project, and its first run known. */
@@ -121,6 +122,9 @@ export function teamRequest(board: { projectId: string; writer?: { id: string } 
 /** The locale key for a refused team change. A stale version means someone changed the team first: the owner looks again. */
 export function teamRefusal(error: unknown): string {
   const { code, params } = (error ?? {}) as { code?: string; params?: Record<string, string> };
+  // F518996: the link is away (nothing was sent), or it ended before the answer (it may be done; nothing sends it again by itself).
+  if (code === 'link.away') return 'link-offline';
+  if (answerLost((error ?? {}) as { code?: string })) return 'team-answer-lost';
   // The spec words it `team_version`; the message's own field is `expected_team_version` (team.proto): either is a changed team.
   if (code === 'protocol.invalid_message' && (params?.field === 'team_version' || params?.field === 'expected_team_version')) return 'team-refused-changed';
   if (code === 'protocol.invalid_message' && (params?.field === 'expected_run_id' || params?.field === 'expected_bound_run_id')) return 'team-refused-run';

@@ -60,7 +60,7 @@ export interface TeamMapProps {
 export function TeamMap({ fleet, machines, boards, onOpen, onBoard, badge, context, lead }: TeamMapProps) {
   const source = useContext(TeamContext);
   // Only the owner's window may change a team (`send`), so it is the owner's: the top card says "You".
-  const owner = !!source?.send;
+  const owner = !!source?.send && !source.away;
   const projects = useMemo(() => teamMapProjects(boards), [boards]);
   const [chosen, setChosen] = useState(() => stored(PROJECT_KEY));
   const projectId = pickTeamMapProject(projects, chosen);

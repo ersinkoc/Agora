@@ -32,7 +32,7 @@ export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: 
   const target = writer ? { projectId, writer: { id: writer } } : { projectId };
   const team = teams?.teams?.get(teamKey(projectId, writer));
   // A stale team's members are not known here: as on the Team tab, nothing is offered until the window has the whole team again.
-  const send = teams?.send && !team?.stale ? teams.send : undefined;
+  const send = teams?.send && !teams.away && !team?.stale ? teams.send : undefined;
   const canSend = !demo && !!send;
   useEffect(() => {
     genRef.current++;
@@ -93,7 +93,7 @@ export function useAssignmentLabels(key: string) {
   const teams = useContext(TeamContext);
   const { projectId, writer } = flowKeyParts(key);
   const team = teams?.teams?.get(teamKey(projectId, writer));
-  const send = teams?.specialists && !team?.stale ? teams.send : undefined;
+  const send = teams?.specialists && !teams.away && !team?.stale ? teams.send : undefined;
   type Options = ReturnType<typeof import('../components/Specialists').assignmentOptions>;
   const [labels, set] = useState<{ key: string } & Options>();
   const stamp = JSON.stringify([key, team?.version]);

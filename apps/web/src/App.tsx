@@ -205,7 +205,7 @@ import { CardDesignDialog, OpenCardDesigns } from './components/CardThemes';
 import { CardBoards } from './components/CardFace';
 import { CardSessionSource } from './components/CardSession';
 import { LeaderMenu } from './components/LeaderMenu';
-import { TeamContext, type TeamSource } from './components/ProjectTeam';
+import { TeamContext, awayTeamSource, type TeamSource } from './components/ProjectTeam';
 import { ProjectAddContext, type ProjectAdding } from './components/SidebarProjects';
 import { ProjectStartContext, useProjectStarter, type ProjectStarting } from './components/ProjectStart';
 import { rememberProjectStart } from './net/projectStart';
@@ -630,6 +630,8 @@ export function App() {
       if (id) rememberStarted(`${node}/${id}`, launch.settings);
       return { agentId: id };
     } catch (e) {
+      // F518996: sent, and the link ended before the machine answered: the agent may run; a second start would make two.
+      if (answerLost((e ?? {}) as { code?: string })) return { failure: 'start-answer-lost' };
       if (launch.prompt) return { failure: 'prompt-launch-failed' };
       const code = refusalCode(e, 'AgentLaunch');
       // t-606 (t-621 F4): the machine keeps this start for its sign-in; its card, not the start window, is where that happens.
@@ -1455,6 +1457,8 @@ export function App() {
       } } : {}),
     };
   }, [hub, live, link, agents, hubCapabilities, api, role, sharedSource, device]);
+  // F518996: over a dropped link the Team tab and an open Start keep the last live source of this session, changes refused unsent.
+  const teamOverLink = useHeldOverLink(teamSource, hub, link === 'live', !!live, awayTeamSource);
   const giveApi = useMemo<GiveApi | undefined>(() => {
     if (!hub || !api || !live || !changes) return undefined;
     const list = machines(live);
@@ -2118,7 +2122,7 @@ export function App() {
     <GiveContext.Provider value={giveApi}>
     <OpenCardDesigns.Provider value={openCardDesigns}>
     <CardBoards.Provider value={boardList}><CardSessionSource.Provider value={loadAgentSessions}>
-    <TeamContext.Provider value={teamSource}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
+    <TeamContext.Provider value={teamOverLink}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
     {/* S7a (t-11055): on a phone, Machines is a place of the bottom bar, so its page draws the bar. */}
     <PageBarContext.Provider value={phone && isMachinesHash(hash) ? <PhoneBar current="machines" needs={phoneNeeds} /> : undefined}>
