@@ -2256,6 +2256,162 @@ mod tab_answer_tests {
         );
     }
 
+    #[test]
+    fn permission_words_leave_ambiguous_keys_to_the_original() {
+        let say = Say(Catalog::english());
+        let mut a = ask(1);
+        a.action = "permission".into();
+        for detail in [
+            r#"{"files":["first"],"files":["second"]}"#,
+            r#"{"choices":["A","B"],"allow_takes":"A","allow_\u0074akes":"B"}"#,
+            r#"{"files":["first"],"other":0,"other":1}"#,
+            r#"{"files":["first"]} trailing"#,
+        ] {
+            a.detail = detail.into();
+            let lines = request_text_lines(&say, &two(), &a);
+            assert!(lines.iter().any(|l| l == detail));
+            assert!(
+                !lines.iter().any(|l| l.starts_with("Allow answers")
+                    || l.starts_with("It changes")
+                    || l.starts_with("The agent asks you")),
+                "{lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn permission_words_keep_files_when_choices_are_incomplete() {
+        let say = Say(Catalog::english());
+        let mut a = ask(1);
+        a.action = "read".into();
+        for detail in [
+            r#"{"choices":["A",1],"allow_takes":"A","files":["a.ts"]}"#,
+            r#"{"allow_takes":"A","files":["a.ts"]}"#,
+            r#"{"choices":["A","B"],"allow_takes":"C","files":["a.ts"],"input":{"files":["hidden"]}}"#,
+        ] {
+            a.detail = detail.into();
+            let lines = request_text_lines(&say, &two(), &a);
+            let original = lines.iter().position(|l| l == detail).unwrap();
+            let words = lines[..original].join("\n");
+            assert!(
+                words.contains("It changes") && words.contains("a.ts"),
+                "{words}"
+            );
+            assert!(
+                !words.contains("Allow answers")
+                    && !words.contains("asks you")
+                    && !words.contains("hidden")
+            );
+        }
+    }
+
+    #[test]
+    fn permission_words_show_choices_and_paths_beside_the_original_and_count_towards_fit() {
+        let mut a = ask(1);
+        a.scopes.clear();
+        a.action = "permission".into();
+        a.detail = r#"{"choices":["Production","Test"],"allow_takes":"Production","files":["a.ts","b.ts"],"locations":["c.ts"],"request":{"files":["hidden"]}}"#.into();
+        for (say, choices, allow, files, places) in [
+            (
+                Say(Catalog::english()),
+                "The agent asks you to choose",
+                "Allow answers",
+                "It changes",
+                "Other locations",
+            ),
+            (
+                Say(Catalog::turkish()),
+                "Ajan seçim yapmanızı istiyor",
+                "İzin ver şu yanıtı gönderir",
+                "Değiştireceği dosyalar",
+                "Ajanın belirttiği diğer konumlar",
+            ),
+        ] {
+            let mut s = two();
+            s.approvals = vec![a.clone()];
+            let lines = request_text_lines(&say, &s, &a);
+            let raw = lines
+                .iter()
+                .position(|l| l == &a.detail)
+                .expect("original request");
+            let words = lines[..raw].join("\n");
+            for part in [
+                choices, allow, files, places, "Test", "a.ts", "b.ts", "c.ts",
+            ] {
+                assert!(words.contains(part), "{words:?} lacks {part}");
+            }
+            assert_eq!(words.matches("Production").count(), 2);
+            assert!(!words.contains("hidden"));
+            let t = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+            let inspector = agora_tui::split::app_details(&s, &a.agent_id, 200, 50, &t)
+                .lines
+                .join("\n");
+            assert!(
+                inspector.contains(choices) && inspector.contains(&a.detail),
+                "{inspector}"
+            );
+            let (block, whole) = chat_request_block(&say, &a, 200, false);
+            assert!(block.join("\n").contains(choices));
+            assert!(block.join("\n").contains(&a.detail));
+            assert!(!whole, "the original did not fit alongside the summary");
+            assert!(matches!(take_answer(Answer::Allow, whole), Take::Box));
+        }
+    }
+
+    #[test]
+    fn permission_words_never_infer_a_choice_from_untrusted_or_cut_text() {
+        let say = Say(Catalog::english());
+        let mut a = ask(1);
+        a.scopes.clear();
+        a.action = "permission".into();
+        for raw in [
+            r#"{"request":{"choices":["bad"],"allow_takes":"bad"}}"#,
+            r#"{"choices":["bad"],"allow_takes":"other"}"#,
+            r#"{"choices":["bad",4],"allow_takes":"bad"}"#,
+            r#"{"choices":["bad"]}"#,
+            r#"{"files":["bad","partial…"#,
+            r#"{"input":"\\"choices\\":[\\"bad\\"],\\"allow_takes\\":\\"bad\\"…"#,
+        ] {
+            a.detail = raw.into();
+            let lines = request_text_lines(&say, &two(), &a);
+            assert!(lines.iter().any(|l| l == raw));
+            assert_eq!(lines.iter().filter(|l| l.contains("bad")).count(), 1);
+            assert_eq!(
+                lines.contains(&say.text(key!("tui-request-cut"), &[])),
+                raw.ends_with('…')
+            );
+        }
+        for (action, detail) in [
+            ("permission", ""),
+            ("edit", ""),
+            (" Bash ", "{}"),
+            ("execute", "null"),
+        ] {
+            a.detail = detail.into();
+            a.action = action.into();
+            assert!(request_text_lines(&say, &two(), &a)
+                .join("\n")
+                .contains("did not say"));
+        }
+    }
+
+    #[test]
+    fn permission_words_show_top_level_files_only_and_escape_agent_text() {
+        let say = Say(Catalog::english());
+        let mut a = ask(1);
+        a.scopes.clear();
+        a.detail =
+            r#"{"files":["a.ts","dir/\u001b[2J\nname"],"request":{"files":["hidden"]}}"#.into();
+        let lines = request_text_lines(&say, &two(), &a);
+        let raw = lines.iter().position(|l| l == &a.detail).expect("original");
+        let preview = &lines[..raw];
+        assert!(preview.iter().any(|l| l.contains("a.ts")));
+        assert!(preview.iter().any(|l| l.contains(r"dir/\u{1b}[2J\nname")));
+        assert!(preview
+            .iter()
+            .all(|l| !l.contains(['\n', '\x1b']) && !l.contains("hidden")));
+    }
+
     /// K13: the box says plainly when the machine cut the agent's words, and only then.
     #[test]
     fn the_request_box_says_when_the_request_was_cut() {

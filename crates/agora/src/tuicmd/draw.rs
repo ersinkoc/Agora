@@ -293,7 +293,11 @@ pub(super) fn chat_request_block(
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     let width = width.max(12);
     let what = plain(format!("{} {}", a.action, a.detail).trim());
-    let rows = agora_tui::render::wrap_row(&what, width, width);
+    // Never displace the original in the four-row preview. A clipped summary also requires the full box.
+    let mut rows = agora_tui::render::wrap_row(&what, width, width);
+    for line in agora_tui::render::permission_lines(a, &text) {
+        rows.extend(agora_tui::render::wrap_row(&line, width, width));
+    }
     let whole = rows.len() <= CHAT_REQUEST_ROWS;
     let mut block = vec![say.text(key!("tui-attention"), &[])];
     block.extend(rows.into_iter().take(CHAT_REQUEST_ROWS));

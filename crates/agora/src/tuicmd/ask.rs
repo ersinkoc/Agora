@@ -329,6 +329,9 @@ pub(super) fn request_text_lines(
         agora_tui::split::agent_label(s, &a.agent_id),
         a.action
     ))));
+    if !a.detail.ends_with('…') {
+        lines.extend(agora_tui::render::permission_lines(a, &text));
+    }
     if !a.detail.is_empty() {
         lines.extend(lines_of(&plain(&a.detail)));
     }

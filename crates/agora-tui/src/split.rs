@@ -1051,6 +1051,10 @@ pub fn details_with_signs(
     if let Some(a) = answered {
         lines.push(String::new());
         lines.push(t(key!("tui-attention"), &[]));
+        for l in crate::render::permission_lines(a, t) {
+            let w = usize::from(width).max(12);
+            lines.extend(crate::render::wrap_row(&l, w, w));
+        }
         let what = format!("{}: {} {}", agent_label(s, &a.agent_id), a.action, a.detail);
         lines.extend(crate::render::wrap_row(
             what.trim(),

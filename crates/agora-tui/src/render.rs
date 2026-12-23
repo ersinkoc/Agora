@@ -345,6 +345,9 @@ pub fn render_with_signs(
             ],
         );
         out.push(format!("  {on}!{off} {line}"));
+        for l in permission_groups(a, t, 5) {
+            out.push(format!("      {l}"));
+        }
     }
     // An agent whose machine is away is not known to wait now (t-10874).
     for a in s
@@ -767,6 +770,150 @@ pub fn always_label_line(a: &agora_protocol::v1::ApprovalSnapshot, t: Text<'_>) 
         one
     };
     Some(t(key!("tui-always-label"), &[("label", Arg::Str(label))]))
+}
+
+/// Supplement the original request in every view. Only the bridge's top-level fields count.
+/// A cut detail is not JSON. Never search inside it (a string can itself contain a convincing request).
+pub fn permission_lines(a: &agora_protocol::v1::ApprovalSnapshot, t: Text<'_>) -> Vec<String> {
+    permission_groups(a, t, usize::MAX)
+}
+
+/// As in the window's ownKeys, two fields with the same name make the summary ambiguous.
+/// Only the outer object contributes names. The original detail is displayed in all cases.
+fn permission_fields(detail: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    use serde::de::{Deserializer, MapAccess, Visitor};
+    struct Fields;
+
+    impl<'de> Visitor<'de> for Fields {
+        type Value = serde_json::Map<String, serde_json::Value>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a permission object with unique field names")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut fields = serde_json::Map::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if fields.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate permission field"));
+                }
+            }
+            Ok(fields)
+        }
+    }
+
+    let mut input = serde_json::Deserializer::from_str(detail);
+    let fields = (&mut input).deserialize_map(Fields).ok()?;
+    input.end().ok()?;
+    Some(fields)
+}
+
+fn permission_groups(
+    a: &agora_protocol::v1::ApprovalSnapshot,
+    t: Text<'_>,
+    limit: usize,
+) -> Vec<String> {
+    use serde_json::Value;
+
+    // Keep bare tool names in step with saysNothing in apps/web/src/net/tool.ts.
+    const BARE: &[&str] = &[
+        "read",
+        "edit",
+        "delete",
+        "move",
+        "search",
+        "execute",
+        "think",
+        "fetch",
+        "other",
+        "tool",
+        "permission",
+        "switch_mode",
+        "run_command",
+        "run",
+        "bash",
+        "shell",
+        "exec",
+        "command",
+        "terminal",
+        "write",
+        "write_file",
+        "edit_file",
+        "multiedit",
+        "notebookedit",
+        "patch",
+        "apply_patch",
+        "read_file",
+        "delete_file",
+    ];
+    if matches!(a.detail.trim(), "" | "{}" | "null")
+        && BARE
+            .iter()
+            .any(|name| a.action.trim().eq_ignore_ascii_case(name))
+    {
+        return vec![t(key!("tui-request-unknown"), &[])];
+    }
+    if a.detail.ends_with('…') {
+        return vec![t(key!("tui-request-short"), &[])];
+    }
+    if a.detail.len() > 4096 || !a.detail.trim_start().starts_with('{') {
+        return Vec::new();
+    }
+    let Some(fields) = permission_fields(&a.detail) else {
+        return Vec::new();
+    };
+    let list = |name: &str| {
+        fields.get(name)?.as_array().filter(|items| {
+            !items.is_empty()
+                && items
+                    .iter()
+                    .all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+        })
+    };
+    let label = |s: &str| visible(s).replace('\n', "\\n").replace('\t', "\\t");
+    let mut lines = Vec::new();
+    let mut group = |heading: &str, items: &[Value]| {
+        lines.push(t(heading, &[]));
+        for item in items.iter().take(limit).filter_map(Value::as_str) {
+            lines.push(t(
+                key!("tui-request-item"),
+                &[("item", Arg::Str(label(item)))],
+            ));
+        }
+        if items.len() > limit {
+            lines.push(t(
+                key!("tui-request-more"),
+                &[(
+                    "count",
+                    Arg::Num(i64::try_from(items.len() - limit).unwrap_or(i64::MAX)),
+                )],
+            ));
+        }
+    };
+    let choices = list("choices")
+        .zip(fields.get("allow_takes").and_then(Value::as_str))
+        .filter(|(items, taken)| {
+            items.len() > 1 && items.iter().any(|v| v.as_str() == Some(*taken))
+        });
+    if let Some((items, _)) = choices {
+        group(key!("tui-request-choices"), items);
+    }
+    if let Some(items) = list("files") {
+        group(key!("tui-request-files"), items);
+    }
+    if let Some(items) = list("locations") {
+        group(key!("tui-request-locations"), items);
+    }
+    if let Some((_, taken)) = choices {
+        lines.insert(
+            0,
+            t(
+                key!("tui-request-allow"),
+                &[("item", Arg::Str(label(taken)))],
+            ),
+        );
+    }
+    lines
 }
 
 /// ADR-0101: what is read before answering a request that offers an answer the agent remembers: the agent's own name for it (when it
@@ -2640,6 +2787,27 @@ mod tests {
         for shown in ["Grü\\u{34f}ße", "ça\\u{3164}lış", "漢\\u{2800}字-😀"] {
             assert!(text.contains(shown), "missing {shown:?}: {text:?}");
         }
+    }
+
+    #[test]
+    fn only_the_plain_list_abbreviates_a_long_group_of_permission_files() {
+        let mut s = snapshot();
+        let paths: Vec<_> = (0..300).map(|i| format!("f{i}.ts")).collect();
+        s.approvals[0].action = "edit".into();
+        s.approvals[0].detail = serde_json::json!({"files": paths}).to_string();
+        let lines = render(&s, false, false, "", "", 0, 0, &t);
+        assert!(lines.iter().any(|l| l.contains(&s.approvals[0].detail)));
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.contains("tui-request-item"))
+                .count(),
+            5
+        );
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("tui-request-more[count=295]")));
+        assert_eq!(permission_lines(&s.approvals[0], &t).len(), 301);
     }
 
     #[test]

@@ -196,6 +196,14 @@ tui-chat-answer-always-only-kept = Alt+A hep izin verin (önce sorar; tek seferl
 tui-chat-answer-first = Önce isteği cevaplayın (Alt+Y izin verin, Alt+N reddedin); taslağınız duruyor.
 tui-view-asked = ! Bir istek sizi bekliyor: cevaplamak için q ile geri dönün
 # t-944: needs a native read.
+tui-request-choices = Ajan seçim yapmanızı istiyor:
+tui-request-allow = İzin ver şu yanıtı gönderir: { $item }
+tui-request-files = Değiştireceği dosyalar:
+tui-request-locations = Ajanın belirttiği diğer konumlar
+tui-request-unknown = Ajan ne yapmak istediğini söylemedi.
+tui-request-short = İstek kısaltıldı. Bazı ayrıntılar eksik olabilir.
+tui-request-more = ve { $count } tane daha
+tui-request-item = • { $item }
 tui-request-cut = Ajanın isteğinin bir bölümü kısaltıldı. Bu isteğe yalnızca bir defalığına izin verebilirsiniz.
 tui-request-answer = y izin verir · n reddeder · başka bir tuş beklemede bırakır
 tui-request-answer-always = y izin verir · A bu oturum boyunca hep izin verir · n reddeder · başka bir tuş beklemede bırakır
