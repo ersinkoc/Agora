@@ -2744,3 +2744,59 @@ mod host_ask_resolve_tests {
         assert_eq!(err.code, ErrorCode::ApprovalAnsweredElsewhere);
     }
 }
+
+/// t-13602 (review), through the control socket: the answer "nobody knows whether it arrived" is not kept under the key, so after its ten
+/// minutes the same message under the same key is tried, not answered from memory.
+#[cfg(unix)]
+#[cfg(test)]
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_message_nobody_knows_of_is_tried_again_under_its_key_after_its_ten_minutes() {
+    let dir = std::env::temp_dir().join(format!("agora-ctl-unknown-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = v1::AgentPrompt {
+        agent_id: "nobody".into(),
+        text: "hello".into(),
+        ..Default::default()
+    };
+    // The node before was cut while it took the message, ten minutes less eight seconds ago (room for a busy machine).
+    const TEN_MINUTES: u64 = 10 * 60 * 1000;
+    let at = crate::daemon::now_ms() - TEN_MINUTES + 8000;
+    let line = format!("{at} s {}\n", message_keys::hash_of("k", &a));
+    std::fs::write(dir.join(message_keys::FILE), line).unwrap();
+    let ctx = ControlContext::new(
+        Arc::new(Mutex::new(Supervisor::new(
+            crate::supervisor::SupervisorConfig {
+                node: agora_core::NodeId::new("n"),
+                restart: crate::supervisor::RestartPolicy::default(),
+                terminal: crate::terminal::TerminalOptions::default(),
+                limits: crate::supervisor::NodeLimits::default(),
+            },
+        ))),
+        Vec::new(),
+        dir.join("worktrees"),
+        "n".into(),
+        None,
+        None,
+        None,
+        Arc::new(crate::chat::ChatBoard::new()),
+    )
+    .with_message_keys(&dir);
+    let sock = dir.join("c.sock");
+    let server = ControlServer::start(&sock, Arc::new(ctx)).unwrap();
+    let mut c = Client::connect(&sock).unwrap();
+    let mut send = || {
+        c.call_with_key("k", Cmd::AgentPrompt(a.clone()))
+            .unwrap()
+            .unwrap_err()
+            .code
+    };
+    assert_eq!(send(), "node.timeout");
+    while crate::daemon::now_ms() <= at + TEN_MINUTES {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(send(), "agent.not_found", "it was not tried");
+    drop(server);
+    let _ = std::fs::remove_dir_all(dir);
+}

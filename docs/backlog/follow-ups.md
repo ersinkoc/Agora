@@ -25,11 +25,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   "lays out 100 agents quickly" took 5.1 ms against its 4 ms limit, and `src/net/markdown.test.ts` "reads a long line of spaces in
   linear time" took 235 ms against 200. Both are green run alone. A limit measured against a baseline taken in the same run, or a
   count of steps instead of time, would not depend on the machine's load.
-- **A message sent again across a machine's restart can arrive twice** (t-13602). The window sends a message again under its first
-  request key after a lost answer or a "not connected" refusal, and the machine answers a key it has seen with its kept answer. It keeps
-  those keys in memory only, the last 256 (`crates/agora-node/src/control/mod.rs` `IdempotencyCache`), so after the machine restarts, or
-  under heavy traffic, the same message can reach the agent again. The window says "It may have arrived: look above" for that reason. No
-  fix proposed yet.
 - **The window's size is at 98.3 % of its budget** (measured by agent-313 for 0.3.96). The next larger change will meet the size check. Do
   not raise the budget for it: first look at what loads at the start and could load later (t-13718 measures that).
 - **A wait that is open while Agora restarts ends in a bare error** (seen by four agents at the 0.3.96 update). `inbox_wait` returns

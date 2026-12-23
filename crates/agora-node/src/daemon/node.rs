@@ -1402,6 +1402,7 @@ impl Node {
         )
         .with_default_login(cfg.data_dir.clone(), Arc::clone(&grants))
         .with_local_review_grants(Arc::clone(&grants))
+        .with_message_keys(&cfg.data_dir)
         .with_reply_files(Arc::clone(&reply_files))
         .with_git_wake(Arc::clone(&git_wake))
         .with_spawner(Arc::clone(&spawner))

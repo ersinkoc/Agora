@@ -497,14 +497,54 @@ pub(super) fn handle_request(
         return true;
     }
 
-    let resp = response(&req.request_id, execute(ctx, cmd));
+    let (resp, keep) = match cmd {
+        Cmd::AgentPrompt(a) if !req.idempotency_key.is_empty() => {
+            message_once(ctx, &req.request_id, &req.idempotency_key, a, || {
+                execute(ctx, cmd)
+            })
+        }
+        _ => (response(&req.request_id, execute(ctx, cmd)), true),
+    };
     // ADR-0196 (B): a take changes nothing and its answer is an offer's full address, which is kept in the offer table alone and for
     // its life alone, so it is never kept for an idempotency key.
-    if !req.idempotency_key.is_empty() && !matches!(cmd, Cmd::OpenUrlTake(_)) {
+    if keep && !req.idempotency_key.is_empty() && !matches!(cmd, Cmd::OpenUrlTake(_)) {
         ctx.remember(&req.idempotency_key, &resp);
     }
     let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
     true
+}
+
+/// Runs a message to an agent unless this machine already took it before a restart (t-13602). Then the answer is yes again, or, when it
+/// stopped while it took it, `node.timeout`: the words the window has for "it may have arrived". That answer
+/// holds for its ten minutes only, so it is not to be remembered under the key (the second value: whether to).
+fn message_once(
+    ctx: &ControlContext,
+    request_id: &str,
+    key: &str,
+    a: &v1::AgentPrompt,
+    run: impl FnOnce() -> Result<v1::CommandOk, Error>,
+) -> (v1::CommandResponse, bool) {
+    let Some(keys) = &ctx.message_keys else {
+        return (response(request_id, run()), true);
+    };
+    let hash = message_keys::hash_of(key, a);
+    let lock = || keys.lock().unwrap_or_else(|e| e.into_inner());
+    let known = lock().begin(&hash, crate::daemon::now_ms());
+    match known {
+        Some(message_keys::Known::Accepted) => (response(request_id, Ok(ok_empty())), true),
+        Some(message_keys::Known::Unknown) => (
+            response(
+                request_id,
+                Err(Error::new(ErrorCode::NodeTimeout).with("node_id", ctx.node_id.as_str())),
+            ),
+            false,
+        ),
+        None => {
+            let resp = response(request_id, run());
+            lock().end(&hash, &resp, crate::daemon::now_ms());
+            (resp, true)
+        }
+    }
 }
 
 /// An accepted terminal subscription: the history frames the window asked for (ADR-0100), the snapshot they end at,

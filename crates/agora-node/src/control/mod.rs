@@ -9,7 +9,8 @@
 //! that confines agents there requires the control token (`ControlAuth`, first on a connection) from every client; the hub path
 //! adds device auth and approvals.
 //!
-//! Retried requests (same `idempotency_key`) get the stored response and do not repeat their effect.
+//! Retried requests (same `idempotency_key`) get the stored response and do not repeat their effect. The answers are kept in memory; that a
+//! message to an agent was taken is known over a restart too ([`message_keys`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
@@ -48,6 +49,7 @@ mod flow;
 mod hub_flow_give;
 mod hub_give;
 mod hub_transfer;
+mod message_keys;
 mod server;
 mod sessions;
 mod sign_in;
@@ -172,6 +174,8 @@ pub struct ControlContext {
     control_token: Option<(crate::control_token::ControlToken, PathBuf)>,
     names: AtomicU64,
     seen: Mutex<IdempotencyCache>,
+    /// t-13602: the messages to agents taken before a restart. `None`: known in memory only.
+    message_keys: Option<Mutex<message_keys::MessageKeys>>,
     /// Signalled when an attempt claimed in `seen.running` ends (F1360).
     settled: Condvar,
     /// ADR-0104 O2: set when the node is stopping; from then on no command is run (its connections, local and the hub's, outlive the
@@ -295,6 +299,7 @@ impl ControlContext {
             clones: None,
             gh_connect: None,
             seen: Mutex::new(IdempotencyCache::default()),
+            message_keys: None,
             settled: Condvar::new(),
             sign_ins: None,
             open_urls: None,
@@ -310,6 +315,16 @@ impl ControlContext {
     #[must_use]
     pub(crate) fn with_local_review_grants(mut self, grants: Arc<crate::grants::Grants>) -> Self {
         self.local_review_grants = Some(grants);
+        self
+    }
+
+    /// t-13602: a message to an agent sent again after this machine restarted is not typed twice (`<data>/message-keys.log`).
+    #[must_use]
+    pub(crate) fn with_message_keys(mut self, data: &Path) -> Self {
+        self.message_keys = Some(Mutex::new(message_keys::MessageKeys::open(
+            data,
+            crate::daemon::now_ms(),
+        )));
         self
     }
 

@@ -2642,6 +2642,57 @@ fn a_held_agent_started_just_before_its_node_went_is_taken_up_not_ended() {
     eprintln!("case not reached: the tick wrote the holder first in every try");
 }
 
+/// t-13602: a message whose answer was lost is sent again under its first key after the machine restarted. The agent, which ran on, gets it
+/// once; the same words under another key are a new message.
+#[test]
+fn a_message_sent_again_after_a_restart_reaches_its_agent_once() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new(
+        "sent-again",
+        &agent_ps(
+            "stty -echo; echo up; while read l; do echo \"got:$l\"; done",
+            "'up'; while ($true) { $l = [Console]::ReadLine(); 'got:' + $l }",
+        ),
+    );
+    let node = rig.node();
+    let id = rig.launch(&node);
+    wait_for("the agent's first line", || {
+        screen(&node, &id).contains("up")
+    });
+    let send = |node: &Node, key: &str, text: &str| {
+        Client::connect(node.socket().unwrap())
+            .unwrap()
+            .call_with_key(
+                key,
+                Cmd::AgentPrompt(v1::AgentPrompt {
+                    agent_id: id.clone(),
+                    text: text.into(),
+                    ..Default::default()
+                }),
+            )
+            .unwrap()
+            .expect("the message is taken");
+    };
+    let got = |node: &Node, text: &str| screen(node, &id).matches(&format!("got:{text}")).count();
+    send(&node, "key-1", "alpha");
+    wait_for("the message", || got(&node, "alpha") == 1);
+    drop(node);
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up");
+    send(&node, "key-1", "alpha");
+    // The next message is typed after it: once that is there, the first would be too.
+    send(&node, "key-2", "beta");
+    wait_for("the next message", || got(&node, "beta") == 1);
+    assert_eq!(got(&node, "alpha"), 1, "the message was typed again");
+    send(&node, "key-3", "alpha");
+    wait_for("the same words as a new message", || {
+        got(&node, "alpha") == 2
+    });
+}
+
 /// ADR-0190 Amendment D (t-12464), through a real holder, `agora mesh stdio` and the fake host: a host run is woken by a message and
 /// acknowledges it; its node restarts and takes it up with its mode and token, the next message wakes it too, and its reports are taken.
 /// Before, no message woke it any more. Its token is written to no file under the node's home.

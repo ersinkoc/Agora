@@ -1,0 +1,1 @@
+- A message you send again because its answer was lost no longer reaches the agent twice when the agent's machine restarted Agora in between. When nobody can say whether it arrived, the window still says so and asks you to look first (t-13602).

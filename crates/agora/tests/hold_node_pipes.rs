@@ -2599,3 +2599,41 @@ fn recorded_on_disk(rig: &Rig, id: &str) -> (u64, String, String, bool) {
         !text_of("adapter_session").is_empty(),
     )
 }
+
+/// t-13602 (review): a message an adapter was given and did not answer in time may be with its agent. Sent again under its key after the
+/// node restarted, it is not given a second time: the answer is `node.timeout`, the window's "it may have arrived", at once.
+#[test]
+fn a_message_an_adapter_never_answered_is_not_given_again_after_a_restart() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("unanswered");
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let send = |node: &Node| {
+        Client::connect(node.socket().unwrap())
+            .unwrap()
+            .call_with_key(
+                "key-1",
+                Cmd::AgentPrompt(v1::AgentPrompt {
+                    agent_id: id.clone(),
+                    text: "hang".into(),
+                    ..Default::default()
+                }),
+            )
+            .unwrap()
+            .expect_err("the adapter does not answer")
+            .code
+    };
+    assert_eq!(send(&node), "adapter.no_answer");
+    drop(node);
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up");
+    let again = Instant::now();
+    assert_eq!(send(&node), "node.timeout");
+    assert!(
+        again.elapsed() < Duration::from_secs(8),
+        "it was given again"
+    );
+}

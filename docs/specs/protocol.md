@@ -736,7 +736,13 @@ A node serves the same commands on a local socket (owner-only; `agora node run`,
 so it can be driven with no hub. Local commands and replies are protobuf payloads in the binary frame envelope above.
 `CommandRequest` goes on stream 1 with kind 0 and
 `CommandResponse` comes back on stream 1 with kind 1, matched by `request_id`; a retry with the same
-`idempotency_key` gets the stored response (addressed to the retry) and repeats nothing. A terminal stream is
+`idempotency_key` gets the stored response (addressed to the retry) and repeats nothing. The responses are kept in memory, the last 256.
+A message to an agent (`AgentPrompt`) with a key is known over a restart of the node too: before it is typed, a hash of its key, agent, text
+and images is written to `<data>/message-keys.log` (never the text), and its outcome after it. It is not synced: it holds over a restart
+of Agora, not over a crash of the computer, which ends the agents as well. Sent again, one that was
+accepted in the last 24 hours is answered `Ok` and not typed; one whose outcome was not kept (the node stopped while it took it, it was
+queued behind a turn, typed but not entered, or the agent's adapter gave no answer) is refused with `node.timeout` for ten minutes, as nobody can say whether it arrived. A
+disk that takes no line stops no message. A terminal stream is
 opened by sending `TerminalSubscribe` on a dynamic stream id (3+) chosen by the client (`ChatSubscribe` and `PreviewConnect` too; any
 other command on a dynamic stream but `ControlAuth`, which only proves the connection, and any of these three on stream 1, is
 `protocol.invalid_message` here as well). After the response the
