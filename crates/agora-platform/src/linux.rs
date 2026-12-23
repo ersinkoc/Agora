@@ -3635,11 +3635,14 @@ const SCOPES_UNKNOWN: u8 = 0;
 const SCOPES_CHECKING: u8 = 1;
 const SCOPES_YES: u8 = 2;
 const SCOPES_NO: u8 = 3;
+/// Yes, and being checked again: still a yes until the check says no.
+const SCOPES_AGAIN: u8 = 4;
 /// A user manager that has not answered by then is taken as missing (systemd-run itself waits up to 25 s for D-Bus).
 const SCOPES_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Whether agents start in scopes of their own now. Never waits: the first call starts the check on a thread of its own, and until it
-/// answers agents start as before (a slow or wedged user manager never holds up a start, which runs under the supervisor's lock).
+/// answers agents start as before (a slow or wedged user manager never holds up a start, which runs under the supervisor's lock). A yes
+/// that is checked again stays one meanwhile: one agent that fails at once leaves the others their scopes.
 pub(crate) fn user_scopes() -> bool {
     scopes_now(&SCOPES, || probe_scopes(SCOPES_PROBE_TIMEOUT))
 }
@@ -3647,9 +3650,9 @@ pub(crate) fn user_scopes() -> bool {
 fn scopes_now(state: &'static std::sync::atomic::AtomicU8, probe: fn() -> bool) -> bool {
     use std::sync::atomic::Ordering;
     match state.load(Ordering::Acquire) {
-        SCOPES_YES => true,
+        SCOPES_YES | SCOPES_AGAIN => true,
         SCOPES_UNKNOWN => {
-            start_probe(state, SCOPES_UNKNOWN, probe);
+            start_probe(state, SCOPES_UNKNOWN, SCOPES_CHECKING, probe);
             false
         }
         _ => false,
@@ -3669,14 +3672,14 @@ pub(crate) fn job_scopes() -> bool {
 
 fn job_scopes_now(state: &'static std::sync::atomic::AtomicU8, probe: fn() -> bool) -> bool {
     scopes_now(state, probe) || {
-        start_probe(state, SCOPES_NO, probe);
+        start_probe(state, SCOPES_NO, SCOPES_CHECKING, probe);
         false
     }
 }
 
 /// [`crate::recheck_confined_job_scopes`] on Linux.
 pub(crate) fn recheck_job_scopes() -> bool {
-    start_probe(&JOB_SCOPES, SCOPES_YES, probe_job_scopes)
+    start_probe(&JOB_SCOPES, SCOPES_YES, SCOPES_CHECKING, probe_job_scopes)
 }
 
 /// Puts a program that only waits in a capped job scope, by the very way a confined job takes, within its time limit. Its unit is named as
@@ -3921,9 +3924,16 @@ pub(crate) fn collect_empty_scopes() {
 }
 
 /// [`crate::recheck_own_scopes`] on Linux: a scoped start that ended at once may mean the user manager went away (a session ended,
-/// D-Bus restarted); until the check answers again agents start as before, and a no keeps them so.
+/// D-Bus restarted). Until the check answers the scopes stay on, and a no turns them off.
 pub(crate) fn recheck_own_scopes() -> bool {
-    start_probe(&SCOPES, SCOPES_YES, || probe_scopes(SCOPES_PROBE_TIMEOUT))
+    start_probe(&SCOPES, SCOPES_YES, SCOPES_AGAIN, || {
+        probe_scopes(SCOPES_PROBE_TIMEOUT)
+    })
+}
+
+/// [`crate::own_scopes_checked_again`] on Linux.
+pub(crate) fn own_scopes_checked_again() -> bool {
+    SCOPES.load(std::sync::atomic::Ordering::Acquire) == SCOPES_AGAIN
 }
 
 /// [`crate::own_scopes_now`] on Linux: the probe, run here and waited for, its answer kept.
@@ -3934,11 +3944,17 @@ pub(crate) fn own_scopes_now() -> bool {
     ok
 }
 
-/// Checks (again) with `probe`, on a thread, when `state` is still `from`; `true` when this call started the check.
-fn start_probe(state: &'static std::sync::atomic::AtomicU8, from: u8, probe: fn() -> bool) -> bool {
+/// Checks (again) with `probe`, on a thread, when `state` is still `from`; it is `meanwhile` until the answer. `true` when this call
+/// started the check.
+fn start_probe(
+    state: &'static std::sync::atomic::AtomicU8,
+    from: u8,
+    meanwhile: u8,
+    probe: fn() -> bool,
+) -> bool {
     use std::sync::atomic::Ordering;
     if state
-        .compare_exchange(from, SCOPES_CHECKING, Ordering::AcqRel, Ordering::Acquire)
+        .compare_exchange(from, meanwhile, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
         return false;
@@ -4008,7 +4024,12 @@ pub(crate) fn in_job_scope(
     memory_max: Option<u64>,
 ) -> (Vec<String>, Option<String>) {
     let found = argv.first().is_some_and(|p| runnable(p));
-    let available = found && user_scopes() && !argv.is_empty() && !name.is_empty();
+    // Not while a yes is checked again: a job has no second start, as an agent does, should the answer be no.
+    let available = found
+        && user_scopes()
+        && !own_scopes_checked_again()
+        && !argv.is_empty()
+        && !name.is_empty();
     let base = job_unit_base(name);
     let unit = available.then(|| job_unit_of(name));
     (scoped(argv, &base, available, Some(memory_max)), unit)
@@ -4849,14 +4870,18 @@ mod scope_tests {
     fn settle(state: &std::sync::atomic::AtomicU8) -> u8 {
         use std::sync::atomic::Ordering;
         let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while state.load(Ordering::Acquire) == SCOPES_CHECKING && std::time::Instant::now() < end {
+        while matches!(
+            state.load(Ordering::Acquire),
+            SCOPES_CHECKING | SCOPES_AGAIN
+        ) && std::time::Instant::now() < end
+        {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         state.load(Ordering::Acquire)
     }
 
-    /// Starts are never scoped while the check runs; a user manager that goes away later (a start that failed at once, checked again)
-    /// turns the scopes off, and one that answers again turns them back on.
+    /// Starts are never scoped while the first check runs; a later one leaves them scoped until it says no. A user manager that goes
+    /// away later (a start that failed at once, checked again) turns the scopes off, and one that answers again turns them back on.
     #[test]
     fn scopes_follow_the_check_and_a_recheck_can_turn_them_off() {
         use std::sync::atomic::{AtomicU8, Ordering};
@@ -4875,17 +4900,24 @@ mod scope_tests {
         assert_eq!(settle(&WORKS), SCOPES_YES);
         assert!(scopes_now(&WORKS, || unreachable!()));
         assert!(
-            start_probe(&WORKS, SCOPES_YES, || false),
+            start_probe(&WORKS, SCOPES_YES, SCOPES_AGAIN, || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                false
+            }),
             "a recheck starts"
         );
-        assert!(!start_probe(&WORKS, SCOPES_YES, || false), "and only one");
+        assert!(scopes_now(&WORKS, || unreachable!()), "a yes until the no");
+        assert!(
+            !start_probe(&WORKS, SCOPES_YES, SCOPES_AGAIN, || unreachable!()),
+            "and only one"
+        );
         assert_eq!(settle(&WORKS), SCOPES_NO);
         assert!(
             !scopes_now(&WORKS, || unreachable!()),
             "off after a failed recheck"
         );
         assert!(
-            !start_probe(&WORKS, SCOPES_YES, || true),
+            !start_probe(&WORKS, SCOPES_YES, SCOPES_AGAIN, || true),
             "a no is not rechecked"
         );
         WORKS.store(SCOPES_NO, Ordering::Release);

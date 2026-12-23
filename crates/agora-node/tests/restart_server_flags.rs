@@ -138,6 +138,10 @@ fn a_restart_gives_the_servers_the_pruned_record_holds_not_the_first_launchs() {
         std::thread::yield_now();
     }
     let _ = std::fs::remove_file(&gate);
+    // A program that ended at once in a scope of its own starts again only after the check of the scopes (2 s at most).
+    while agora_platform::own_scopes_checked_again() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let restarted = sup.tick(Instant::now() + Duration::from_secs(3600));
     assert!(
         restarted

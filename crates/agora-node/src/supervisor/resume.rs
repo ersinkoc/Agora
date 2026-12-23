@@ -476,6 +476,7 @@ impl Supervisor {
         entry.inside = None;
         entry.next_look = now;
         entry.restarts = 0;
+        entry.scope_doubt = None;
         entry.gave_up = false;
         // Used once: a later restart of its process (a crash) never carries the message again.
         entry.carry_on = false;

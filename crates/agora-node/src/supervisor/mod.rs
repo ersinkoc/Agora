@@ -359,6 +359,12 @@ pub enum SupervisorEvent {
         attempt: u32,
         after: Duration,
     },
+    /// Its restarts are used up, but it may never have run (it ended at once in its own scope): the check of the scopes decides. `Started`
+    /// (once more, outside a scope) or `GaveUp` follows. In the tick of its exit, as `Restarting`: its files stay until then, and the
+    /// ledger does not call it ended.
+    MayRestart {
+        agent: AgentId,
+    },
     /// The node stopped restarting the agent. `exit_code` (#902): how its last process ended, as reported (`AgentExited`), when the
     /// node knows it; `None` when it does not (its status could not be read, or the last restart did not start).
     GaveUp {
@@ -1939,6 +1945,16 @@ impl Nudge {
 /// proved, and a restart resumes the agent's own session.
 const FORK_LOOK: Duration = Duration::from_millis(50);
 
+/// What becomes of a terminal agent that ended at once in its own scope once the check of the scopes has answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScopeDoubt {
+    /// It starts again either way, as its restarts allow.
+    Restarts,
+    /// Its restarts are used up. A no means that it never ran: it starts once more, outside a scope. A yes: it is given up, with this
+    /// exit code.
+    GivenUp(Option<i32>),
+}
+
 /// What a run's session is once its process started (ADR-0060, ADR-0118 Amendment D).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum NextSession {
@@ -1997,6 +2013,8 @@ struct Entry {
     nudge: Option<Nudge>,
     restarts: u32,
     restart_at: Option<Instant>,
+    /// Its last run ended at once in its own scope: whether scopes still work is asked before it starts again.
+    scope_doubt: Option<ScopeDoubt>,
     gave_up: bool,
     extras: Extras,
     private_config: Option<PathBuf>,

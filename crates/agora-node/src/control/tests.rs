@@ -1571,6 +1571,10 @@ mod idempotency_tests {
         assert!(ok, "{}", describe(&frames));
 
         // The restart starts the next process (its screen shows the marker) before this subscriber is relayed.
+        // A program that ended at once in a scope of its own starts again only after the check of the scopes (2 s at most).
+        while agora_platform::own_scopes_checked_again() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let ev = n.ctx.sup().tick(Instant::now() + Duration::from_secs(3600));
         assert!(
             ev.iter()

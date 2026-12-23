@@ -191,6 +191,10 @@ fn crash_and_restart(r: &mut Run, runs_so_far: usize) -> Vec<Vec<String>> {
         std::thread::yield_now();
     }
     let _ = std::fs::remove_file(&r.gate);
+    // A program that ended at once in a scope of its own starts again only after the check of the scopes (2 s at most).
+    while agora_platform::own_scopes_checked_again() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let restarted = r.sup.tick(Instant::now() + Duration::from_secs(3600));
     assert!(
         restarted

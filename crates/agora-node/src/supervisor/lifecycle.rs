@@ -886,7 +886,8 @@ impl Supervisor {
                 }
             }
             if let SupervisorEvent::Exited { agent, .. }
-            | SupervisorEvent::Restarting { agent, .. } = event
+            | SupervisorEvent::Restarting { agent, .. }
+            | SupervisorEvent::MayRestart { agent } = event
             {
                 self.publish_run(agent);
             }
@@ -1060,7 +1061,7 @@ impl Supervisor {
             .get(id)
             .is_some_and(|e| e.restart_at.is_some_and(|t| now >= t));
         if due {
-            if !crate::stop_or_shutdown() {
+            if !crate::stop_or_shutdown() && self.scopes_answered(id, events) {
                 self.restart_when_its_folder_answers(id, now, events);
             }
             return;
@@ -1083,12 +1084,13 @@ impl Supervisor {
                 return;
             }
             // A start through systemd-run that ends at once and in failure may be systemd-run failing before it ran the agent (the
-            // user manager went away since the node checked): the scopes are checked again, and the restart below runs as before
-            // until the check says yes.
+            // user manager went away since the node checked): the scopes are checked again, and it starts again only once the check
+            // has answered, so it spends one restart on it and not all of them.
             let at_once = term.scoped_at().is_some_and(|t| {
                 Instant::now().saturating_duration_since(t) < SCOPED_FAILS_AT_ONCE
             });
-            if at_once && !status.success() && agora_platform::recheck_own_scopes() {
+            let failed_at_once = at_once && !status.success();
+            if failed_at_once && agora_platform::recheck_own_scopes() {
                 crate::log_line!(
                     "agent {} ended at once in its own scope; checking the user manager again",
                     id.as_str()
@@ -1141,18 +1143,26 @@ impl Supervisor {
                 let after = self.cfg.restart.delay(entry.restarts);
                 set_state(entry, AgentState::Unknown, Origin::Node, events);
                 entry.restart_at = Some(now + after);
+                entry.scope_doubt = failed_at_once.then_some(ScopeDoubt::Restarts);
                 events.push(SupervisorEvent::Restarting {
                     agent: id.clone(),
                     attempt: entry.restarts + 1,
                     after,
                 });
             } else {
-                entry.gave_up = true;
+                let exit_code = status.code.or_else(|| status.signal.map(|s| -s));
                 set_state(entry, AgentState::Unknown, Origin::Node, events);
-                events.push(SupervisorEvent::GaveUp {
-                    agent: id.clone(),
-                    exit_code: status.code.or_else(|| status.signal.map(|s| -s)),
-                });
+                if failed_at_once {
+                    entry.restart_at = Some(now);
+                    entry.scope_doubt = Some(ScopeDoubt::GivenUp(exit_code));
+                    events.push(SupervisorEvent::MayRestart { agent: id.clone() });
+                } else {
+                    entry.gave_up = true;
+                    events.push(SupervisorEvent::GaveUp {
+                        agent: id.clone(),
+                        exit_code,
+                    });
+                }
             }
             return;
         }
@@ -1283,6 +1293,29 @@ impl Supervisor {
             } else {
                 entry.pacer.interval(entry.visible)
             };
+    }
+
+    /// Whether `id`, due to start again, may: one whose last run ended at once in its own scope waits (over the ticks, never in one) for the
+    /// check of the scopes, and one with no restarts left starts once more only when that says no: then it never ran.
+    fn scopes_answered(&mut self, id: &AgentId, events: &mut Vec<SupervisorEvent>) -> bool {
+        let Some(entry) = self.agents.get_mut(id) else {
+            return false;
+        };
+        if entry.scope_doubt.is_some() && agora_platform::own_scopes_checked_again() {
+            return false;
+        }
+        match entry.scope_doubt.take() {
+            Some(ScopeDoubt::GivenUp(exit_code)) if agora_platform::own_scopes() => {
+                entry.restart_at = None;
+                entry.gave_up = true;
+                events.push(SupervisorEvent::GaveUp {
+                    agent: id.clone(),
+                    exit_code,
+                });
+                false
+            }
+            _ => true,
+        }
     }
 
     /// t-13901: the restart of a terminal agent that is due. In the node (its loop starts what the tick plans) its folder is looked at
@@ -1898,6 +1931,7 @@ impl Supervisor {
                 visible: true,
                 restarts: 0,
                 restart_at: None,
+                scope_doubt: None,
                 gave_up: false,
                 extras: Extras::default(),
                 private_config: r.private_config,

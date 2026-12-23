@@ -1153,10 +1153,8 @@ impl EventSink {
             | SupervisorEvent::GaveUp { agent, .. }
             | SupervisorEvent::Stopped { agent, .. } = e
             {
-                let restarts = matches!(e, SupervisorEvent::Exited { .. })
-                    && events.iter().any(
-                        |x| matches!(x, SupervisorEvent::Restarting { agent: a, .. } if a == agent),
-                    );
+                let restarts =
+                    matches!(e, SupervisorEvent::Exited { .. }) && starts_again(events, agent);
                 if let (Some(shared), false) = (self.shared.get(), restarts) {
                     shared.agent_ended(agent.as_str());
                 }
@@ -1199,9 +1197,7 @@ impl EventSink {
                 }
                 SupervisorEvent::Exited { agent, status } => {
                     // t-13524: one that is started again after a wait is not an end for the ledger (it says Restarting in the same tick).
-                    let restarting = events.iter().any(
-                        |x| matches!(x, SupervisorEvent::Restarting { agent: a, .. } if a == agent),
-                    );
+                    let restarting = starts_again(events, agent);
                     self.record_exit(
                         agent,
                         exit_code(status),
@@ -2191,4 +2187,11 @@ impl EventSink {
             .unwrap_or_else(|e| e.into_inner())
             .next_seq()
     }
+}
+
+/// Whether `agent`, whose exit is among `events`, is waited for: it starts again, or may ([`SupervisorEvent::MayRestart`]).
+fn starts_again(events: &[SupervisorEvent], agent: &AgentId) -> bool {
+    events.iter().any(|x| {
+        matches!(x, SupervisorEvent::Restarting { agent: a, .. } | SupervisorEvent::MayRestart { agent: a } if a == agent)
+    })
 }

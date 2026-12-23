@@ -1274,11 +1274,23 @@ pub fn own_scopes_now() -> bool {
 }
 
 /// An agent started in its own scope ended at once, which may mean the scopes stopped working (the user manager went away): checks
-/// again, off the caller's thread, and starts agents as before until the check says yes. `true` when this call started a check.
+/// again, off the caller's thread; agents keep getting scopes until the check says no. `true` when this call started a check.
 pub fn recheck_own_scopes() -> bool {
     #[cfg(target_os = "linux")]
     {
         linux::recheck_own_scopes()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Whether that check still runs: an agent that ended at once in its own scope is started again only after its answer.
+pub fn own_scopes_checked_again() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::own_scopes_checked_again()
     }
     #[cfg(not(target_os = "linux"))]
     {

@@ -84,10 +84,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   not raise the budget for it: first look at what loads at the start and could load later (t-13718 measures that).
 - **`mesh_notice` `a_dialog_on_screen_gets_nothing_typed` failed once** (gmktec, 2026-12-23, in the whole agora-node suite): no skipped try
   within 30 s. Green 24 of 24 alone, eight at a time, and in three whole runs of its file side by side. Cause unknown.
-- **The tests of agents' own scopes fail now and then when the file runs whole** (seen on gmktec, 3 of 8 runs of `split_start_tests`).
-  `a_stop_ends_what_left_the_agents_group_in_its_own_scope`, `a_stop_spares_a_shared_helper_only_when_the_kind_opts_out` and two more. By
-  reading: whether scopes work is one answer for the whole process, and a test whose scoped program ends at once has it checked again,
-  while the others start without a scope. They could take turns, as the `usage_over_restart` cases do.
 - **An agent whose folder was deleted and made again shows the new folder's files under its old project** (t-13863, by reading, not run). An
   agent keeps the project it was started in, but Changes and Files read its folder by path (`agent_worktree` in `control/execute.rs`, which
   refuses a link in its place, not another repository). A running node did so before, and a kept agent does now too. Who may look goes by
