@@ -31,13 +31,14 @@ export function browserName(summary: string): string {
 
 export function SignedInSettings({ load, end, now: fixedNow }: {
   load: () => Promise<SignedIn | undefined>;
-  end: (id: string) => Promise<'ok' | 'gone' | 'failed'>;
+  end: (id: string) => Promise<'ok' | 'gone' | 'failed' | 'unanswered'>;
   now?: number;
 }) {
   const [sessions, setSessions] = useState<SessionInfo[]>();
   const [failed, setFailed] = useState(false);
   const [ending, setEnding] = useState<string>();
-  const [endFailed, setEndFailed] = useState<string>();
+  // The session whose Sign out did not go: refused (`failed`), or with no answer (`unanswered`: it may be signed out already).
+  const [endFailed, setEndFailed] = useState<{ id: string; how: 'failed' | 'unanswered' }>();
   // An answer for an earlier load, or after the card is gone, changes nothing; one Sign out at a time.
   const loadGen = useRef(0);
   const endGen = useRef(0);
@@ -62,10 +63,10 @@ export function SignedInSettings({ load, end, now: fixedNow }: {
         if (endGen.current !== mine) return;
         busy.current = false;
         setEnding(undefined);
-        if (r === 'failed') setEndFailed(s.id);
+        if (r === 'failed' || r === 'unanswered') setEndFailed({ id: s.id, how: r });
         refresh();
       },
-      () => { if (endGen.current === mine) { busy.current = false; setEnding(undefined); setEndFailed(s.id); } },
+      () => { if (endGen.current === mine) { busy.current = false; setEnding(undefined); setEndFailed({ id: s.id, how: 'failed' }); } },
     );
   };
   const now = fixedNow ?? Date.now();
@@ -98,7 +99,9 @@ export function SignedInSettings({ load, end, now: fixedNow }: {
                       </Button>
                     )}
                 </span>
-                {endFailed === s.id && <p role="alert" className="set-item__alert">{t('sessions-sign-out-failed')}</p>}
+                {endFailed?.id === s.id && (endFailed.how === 'unanswered'
+                  ? <p role="status" className="set-item__alert set-item__alert--lost">{t('sessions-sign-out-lost')}</p>
+                  : <p role="alert" className="set-item__alert">{t('sessions-sign-out-failed')}</p>)}
               </li>
             );
           })}

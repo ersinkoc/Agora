@@ -4711,6 +4711,7 @@ sessions-this-window = Bu pencere
 sessions-sign-out = Oturumu kapat
 sessions-sign-out-named = { $name } oturumunu kapat
 sessions-sign-out-failed = Oturum kapatılamadı. Birazdan yeniden deneyin.
+sessions-sign-out-lost = Yanıt gelmedi, oturum zaten kapanmış olabilir. Emin olmak için Oturumu kapat'a yeniden basın.
 sessions-load-failed = Liste yüklenemedi. Birazdan yeniden deneyin.
 reach-title = Her yerden erişim
 reach-desc = Bu Agora'ya bu makinenin dışından nasıl ulaşılabildiği. Salt okunur: değiştirmek için Agora'nın çalıştığı makinede agora remote kullanın.

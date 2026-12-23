@@ -158,6 +158,8 @@ describe('where you are signed in (ADR-0067 rung 5)', () => {
     expect(await endOwnSession('tok', id, answer(500))).toBe('failed');
     // A malformed id never reaches the hub.
     expect(await endOwnSession('tok', '../session', f)).toBe('gone');
+    // t-13635 row 10: no answer at all (the network failed, before or after the hub had it): it may be signed out already.
+    expect(await endOwnSession('tok', id, (async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch)).toBe('unanswered');
   });
 });
 

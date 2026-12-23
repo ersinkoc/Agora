@@ -4968,6 +4968,7 @@ sessions-this-window = This window
 sessions-sign-out = Sign out
 sessions-sign-out-named = Sign out { $name }
 sessions-sign-out-failed = It was not signed out. Try again in a moment.
+sessions-sign-out-lost = No answer came, so it may be signed out already. Press Sign out again to make sure.
 sessions-load-failed = The list could not be loaded. Try again in a moment.
 reach-title = Reach from anywhere
 reach-desc = How this Agora can be reached from outside this machine. Read only: you change it with agora remote on the machine where Agora runs.

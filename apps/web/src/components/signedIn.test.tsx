@@ -4,7 +4,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { SessionInfo, SignedIn } from '../net/session';
 import { browserName, PublicNames, PublicReach, SignedInSettings } from './SignedIn';
 
@@ -49,6 +49,17 @@ describe('where you are signed in', () => {
     await act(async () => { root.render(<SignedInSettings load={again} end={failing} now={10} />); });
     await act(async () => { button('Sign out Firefox on Android')?.click(); });
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('It was not signed out. Try again in a moment.');
+  });
+
+  // t-13635 row 10: a Sign out with no answer may have signed it out: the row says so and how to make sure, never that it was not.
+  it('says a Sign out with no answer may have signed it out, and how to make sure', async () => {
+    const load = vi.fn(async (): Promise<SignedIn> => ({ sessions: [phone, here], publicNames: [] }));
+    const unanswered = vi.fn(async () => 'unanswered' as const);
+    await act(async () => { root.render(<SignedInSettings load={load} end={unanswered} now={10} />); });
+    await act(async () => { button('Sign out Firefox on Android')?.click(); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-session] [role="status"]')?.textContent).toBe(t('sessions-sign-out-lost'));
+    expect(t('sessions-sign-out-lost')).not.toBe('sessions-sign-out-lost');
   });
 
   it('says so when the list cannot be loaded', async () => {

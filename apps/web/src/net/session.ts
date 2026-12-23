@@ -228,12 +228,13 @@ export async function listSessions(token: string, fetcher: typeof fetch = fetch)
 }
 
 // Ends one of the person's own sessions. 'gone': it had already ended (or is not theirs, which the hub does not tell apart).
-export async function endOwnSession(token: string, id: string, fetcher: typeof fetch = fetch): Promise<'ok' | 'gone' | 'failed'> {
+/** `unanswered` (t-13635): no answer came (the network failed before or after the hub had it), so it may be signed out already. */
+export async function endOwnSession(token: string, id: string, fetcher: typeof fetch = fetch): Promise<'ok' | 'gone' | 'failed' | 'unanswered'> {
   if (!/^[0-9a-f]{32}$/.test(id)) return 'gone';
   try {
     const r = await fetcher(`/api/sessions/${id}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
     return r.ok ? 'ok' : r.status === 404 ? 'gone' : 'failed';
   } catch {
-    return 'failed';
+    return 'unanswered';
   }
 }
