@@ -836,6 +836,11 @@ impl Node {
         for (id, _) in &taken_up {
             chat.seed_from_disk(id, now_ms());
         }
+        // F519170 (t-13857): an agent this start found interrupted is not taken up, so its conversation was not read, and what waited
+        // in it for the person (an open question, a prompt in the queue) waits for nothing now: ended, so the window's pages say so.
+        for e in ledger.interrupted() {
+            chat.close_waiting(&agora_core::AgentId::new(e.agent_id), now_ms());
+        }
         let git_wake = Arc::new(AtomicBool::new(false));
         // The node's stop flag: its threads end on it, and its control commands and helper starts are refused once it is set (ADR-0104
         // O2).

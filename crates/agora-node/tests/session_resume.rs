@@ -1798,3 +1798,67 @@ fn a_forked_resume_continues_under_the_nodes_id_and_falls_back_while_it_was_neve
     assert_eq!(from, third);
     assert!(fourth != third && fourth != first);
 }
+
+/// F519170 (t-13857): a structured agent asks the person, and its machine restarts before anyone answers. The agent is only offered to
+/// Resume now, so nothing can take an answer: its conversation says the question was cancelled ("the agent went away before anyone
+/// decided"), as a stop by hand and a resume say it, instead of leaving it waiting for the person in the window's pages.
+#[test]
+fn an_interrupted_agents_open_question_is_cancelled_in_its_conversation() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("asked");
+    let adapter = e.launch("adapter");
+    let id = agora_core::AgentId::new(adapter.clone());
+    e.wait("the adapter's session", |e| {
+        e.session(&adapter) == "native-s-1"
+    });
+    e.client()
+        .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
+            agent_id: adapter.clone(),
+            text: "ask".into(),
+        }))
+        .unwrap()
+        .unwrap();
+    let questions = |entries: Vec<v1::ChatEntry>| -> Vec<i32> {
+        entries
+            .into_iter()
+            .filter(|x| x.kind == v1::ChatKind::Permission as i32)
+            .map(|x| x.permission_outcome)
+            .collect()
+    };
+    e.wait("the question, waiting for the person", |e| {
+        questions(e.node().chat.snapshot(&id)) == [v1::PermissionOutcome::Pending as i32]
+    });
+    // The machine stops: the node goes, its agents end with it. A new node starts on the same data folder.
+    e.start();
+    assert!(!e.running(&adapter));
+    // The window's pages come from the agent's file, which the node's writer brings up to date a moment later.
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut pages = questions(e.node().chat.history(&id, u64::MAX, 50).0);
+    while pages != [v1::PermissionOutcome::Cancelled as i32] && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+        pages = questions(e.node().chat.history(&id, u64::MAX, 50).0);
+    }
+    assert_eq!(
+        pages,
+        [v1::PermissionOutcome::Cancelled as i32],
+        "the interrupted agent's question still waits for an answer nothing can take"
+    );
+    assert_eq!(
+        questions(e.node().chat.snapshot(&id)),
+        [v1::PermissionOutcome::Cancelled as i32],
+        "a window that follows the agent is told the question is cancelled"
+    );
+    // The next start on the same folder finds nothing waiting: the page still says cancelled, and no ring is held for the agent.
+    e.start();
+    assert_eq!(
+        questions(e.node().chat.history(&id, u64::MAX, 50).0),
+        [v1::PermissionOutcome::Cancelled as i32]
+    );
+    assert!(
+        e.node().chat.snapshot(&id).is_empty(),
+        "a second start reads nothing in"
+    );
+}

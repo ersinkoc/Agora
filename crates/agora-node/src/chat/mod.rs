@@ -7,7 +7,9 @@
 //! ADR-0089, ADR-0104 C1: on a board that saves ([`ChatBoard::saving`]), each change marks its entry for the transcript writer
 //! ([`crate::transcript`]), which takes the marked entries once a second off the chat path and appends them to the agent's file. A
 //! node that takes an agent up from the holder, or resumes it, fills its ring from that file ([`ChatBoard::seed_from_disk`]) and
-//! numbers on from the file's highest id, so the conversation and its ids survive a node restart.
+//! numbers on from the file's highest id, so the conversation and its ids survive a node restart. A start does it too for an agent it
+//! finds interrupted whose file holds an open question or a queued prompt ([`ChatBoard::close_waiting`], F519170): nothing can answer
+//! or send those now, and the seed says so.
 //!
 //! ADR-0090: a tool call and a plan are ONE entry the node changes in place (a later version carries the same `entry_id`, which a
 //! client that knows the capability `chat.rich` replaces); the node measures a call's duration, enforces every size cap before an

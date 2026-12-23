@@ -123,6 +123,24 @@ impl ChatBoard {
         }
     }
 
+    /// F519170 (t-13857): an agent a node's start found interrupted is not taken up, so its file is not read, and what in it waits for
+    /// the person or for a turn (a pending permission, a queued prompt) waits for nothing now. Seeds the agent's ring from its file only
+    /// when the file holds such an entry: the seed ends them (cancelled, dropped) and the writer keeps that, so a later start finds
+    /// nothing waiting and holds no ring for it. An agent with nothing waiting, or no file, gets no slot (and is not marked taken up).
+    /// Returns whether it seeded.
+    pub fn close_waiting(&self, agent: &AgentId, now_ms: u64) -> bool {
+        let Some(store) = &self.store else {
+            return false;
+        };
+        let seed = store.read(agent.as_str());
+        let waits = seed.entries.iter().any(|(e, _)| {
+            e.queued
+                || (e.kind == ChatKind::Permission as i32
+                    && e.permission_outcome == PermissionOutcome::Pending as i32)
+        });
+        waits && self.seed(agent, seed, now_ms)
+    }
+
     /// ADR-0060, ADR-0089 decision 5: what a resume will seed the agent's transcript with, read from its file before the resume (so
     /// no file is read under the supervisor's lock): the newest entries, or for a fresh start ("Start again") only the highest id, so
     /// the new session numbers on after the earlier one. `None` when there is nothing.

@@ -1237,6 +1237,103 @@ mod board_tests {
         }
     }
 
+    /// F519170 (t-13857), measured (not a gate): what a start pays for 100 interrupted agents with full files (500 entries of ~500
+    /// bytes each), nothing waiting in them (each file read and looked at) and an open question in each (each read in and its
+    /// question ended). Run with `--ignored --nocapture`; TMPDIR decides the disk.
+    #[test]
+    #[ignore = "a measurement"]
+    fn measure_close_waiting_with_100_full_files() {
+        for waiting in [false, true] {
+            let (_dir, s) = store(if waiting {
+                "measure-waiting"
+            } else {
+                "measure-quiet"
+            });
+            let ids: Vec<AgentId> = (0..100)
+                .map(|i| AgentId::new(format!("agent-{i}")))
+                .collect();
+            let old = ChatBoard::saving(Arc::clone(&s));
+            for (i, a) in ids.iter().enumerate() {
+                for n in 0..500u64 {
+                    old.push_item(
+                        a,
+                        &ChatItem::Text(format!("{i:03} {n:03} {}", "x".repeat(480))),
+                        n,
+                    );
+                }
+                if waiting {
+                    old.push_permission(a, &format!("node-ap-{i}"), "run ls", 600);
+                }
+            }
+            save(&old);
+            let bytes: u64 = std::fs::read_dir(s.dir())
+                .unwrap()
+                .flatten()
+                .map(|e| e.metadata().map_or(0, |m| m.len()))
+                .sum();
+            let new = ChatBoard::saving(Arc::clone(&s));
+            let at = std::time::Instant::now();
+            let seeded = ids.iter().filter(|a| new.close_waiting(a, 1_000)).count();
+            eprintln!(
+                "MEASURE waiting={waiting}: 100 files, {bytes} bytes in all, {seeded} read in, {:?}",
+                at.elapsed()
+            );
+        }
+    }
+
+    /// F519170 (t-13857): at a start, an interrupted agent's file is read in only when something in it waits: its open question is
+    /// cancelled and that is written, so the next start holds no ring for it; nothing waiting, or no file, gives no slot at all.
+    #[test]
+    fn an_interrupted_agents_file_is_read_in_only_when_something_in_it_waits() {
+        let (_dir, s) = store("close-waiting");
+        let (asked, quiet, none) = (
+            AgentId::new("asked"),
+            AgentId::new("quiet"),
+            AgentId::new("none"),
+        );
+        let old = ChatBoard::saving(Arc::clone(&s));
+        old.push_user(&asked, "hello".into(), 1);
+        old.push_permission(&asked, "node-ap-1", "run ls", 2);
+        old.push_user(&quiet, "hello".into(), 1);
+        old.push_item(&quiet, &ChatItem::Text("hi".into()), 2);
+        save(&old);
+        let question = |b: &ChatBoard| {
+            b.snapshot(&asked)
+                .iter()
+                .filter(|e| e.kind == ChatKind::Permission as i32)
+                .map(|e| e.permission_outcome)
+                .collect::<Vec<_>>()
+        };
+
+        let first = ChatBoard::saving(Arc::clone(&s));
+        assert!(first.close_waiting(&asked, 10));
+        assert_eq!(question(&first), [PermissionOutcome::Cancelled as i32]);
+        assert!(!first.close_waiting(&quiet, 10));
+        assert!(!first.close_waiting(&none, 10));
+        assert!(
+            first.lock().get(&quiet).is_none(),
+            "nothing waited: no slot"
+        );
+        assert!(first.lock().get(&none).is_none(), "no file: no slot");
+        // Not taken up either: a later take-up or resume still reads the quiet one's file.
+        assert!(first.seed_from_disk(&quiet, 11));
+        save(&first);
+
+        // The next start finds the question ended in the file: nothing waits, no ring is held for it.
+        let second = ChatBoard::saving(Arc::clone(&s));
+        assert!(!second.close_waiting(&asked, 20));
+        assert!(second.lock().get(&asked).is_none());
+        let (pages, _) = second.history(&asked, u64::MAX, 50);
+        assert_eq!(
+            pages
+                .iter()
+                .filter(|e| e.kind == ChatKind::Permission as i32)
+                .map(|e| e.permission_outcome)
+                .collect::<Vec<_>>(),
+            [PermissionOutcome::Cancelled as i32]
+        );
+    }
+
     #[test]
     fn a_board_that_does_not_save_marks_nothing() {
         let b = ChatBoard::new();
