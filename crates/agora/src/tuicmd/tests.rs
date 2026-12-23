@@ -5578,3 +5578,46 @@ mod confirm_tests {
         );
     }
 }
+
+#[test]
+fn closing_a_finished_tab_does_not_claim_its_agent_is_running() {
+    let mut snapshot = Snapshot {
+        agents: vec![agora_protocol::v1::AgentSnapshot {
+            agent_id: "a/1".into(),
+            node_id: "a".into(),
+            running: true,
+            ..Default::default()
+        }],
+        nodes: vec![agora_protocol::v1::NodeSnapshot {
+            node_id: "a".into(),
+            online: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    for (say, running) in [
+        (Say(agora_i18n::Catalog::english()), "keeps running"),
+        (
+            Say(agora_i18n::Catalog::turkish()),
+            "çalışmaya devam ediyor",
+        ),
+    ] {
+        snapshot.agents[0].running = true;
+        snapshot.nodes[0].online = true;
+        assert!(closed_tab(&say, Some(&snapshot), "a/1").contains(running));
+        snapshot.agents[0].running = false;
+        for text in [
+            closed_tab(&say, Some(&snapshot), "a/1"),
+            closed_tab(&say, Some(&snapshot), "a/2"),
+            closed_tab(&say, None, "a/1"),
+        ] {
+            assert!(
+                matches!(text.as_str(), "Closed the tab." | "Sekme kapandı."),
+                "{text}"
+            );
+        }
+        snapshot.agents[0].running = true;
+        snapshot.nodes[0].online = false;
+        assert!(!closed_tab(&say, Some(&snapshot), "a/1").contains(running));
+    }
+}

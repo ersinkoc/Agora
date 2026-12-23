@@ -3,6 +3,8 @@ tui-connecting = { $hub } adresine bağlanılıyor…
 tui-lost = { $hub } ile bağlantı koptu. Yeniden deneniyor…
 tui-no-answer = { $hub } yanıt vermiyor. Yeniden deneniyor…
 tui-kept-off = macOS `agora`yı yerel ağınızdan uzak tutuyor. Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ'da izin verin. { $hub } yeniden deneniyor…
+tui-session-ended-local = Oturumunuz kapatıldı. Yeniden oturum açmak için “agora tui” komutunu çalıştırın.
+tui-session-ended = Oturumunuz kapatıldı. Yeniden oturum açmak için Agora’nızın çalıştığı makinede “agora hub login” komutunu çalıştırın ve yeni kodla “agora tui” komutunu başlatın.
 # t-935: changed with the English text; needs a native read.
 tui-signin-failed-local = Bu makinedeki Agora'da oturum açılamadı. `agora` komutunu yeniden çalıştırın; `agora status` çalışıp çalışmadığını ve günlüğünün yerini gösterir.
 # t-935: changed with the English text; needs a native read.
@@ -388,6 +390,7 @@ tui-app-cmd-grant = Makine reddettiyse 1 saat yazmaya izin ver (g)
 tui-app-cmd-mouse = Fareyi aç ya da kapat
 tui-app-cmd-inspector = Ayrıntıları göster ya da gizle
 tui-app-cmd-close = Bu sekmeyi kapat
+tui-tab-closed-view = Sekme kapandı.
 tui-tab-closed = Sekme kapandı. { $agent } çalışmaya devam ediyor; x ile durdurulur.
 tui-app-cmd-quit = Çık
 tui-app-old-machines = { $count } eski makine (bir gündür görülmedi)

@@ -3,6 +3,8 @@ tui-connecting = Connecting to { $hub }…
 tui-lost = The connection to { $hub } was lost. Trying again…
 tui-no-answer = { $hub } does not answer. Trying again…
 tui-kept-off = macOS keeps `agora` off your local network. Allow it in System Settings > Privacy & Security > Local Network. Trying { $hub } again…
+tui-session-ended-local = You were signed out. Run “agora tui” again to sign in.
+tui-session-ended = You were signed out. To sign in again, run “agora hub login” on the machine your Agora runs on and start “agora tui” with the new code.
 tui-signin-failed-local = Could not sign in to Agora on this machine. Run `agora` again; `agora status` shows whether it is running and where its log is.
 tui-signin-failed = Your Agora did not accept the code. Make a new one with "agora hub login".
 # t-6158: a code sign-in from another machine to an Agora with a screen password.
@@ -408,6 +410,7 @@ tui-app-cmd-grant = Allow typing for 1 hour if the machine refused (g)
 tui-app-cmd-mouse = Turn the mouse on or off
 tui-app-cmd-inspector = Show or hide the details
 tui-app-cmd-close = Close this tab
+tui-tab-closed-view = Closed the tab.
 tui-tab-closed = Closed the tab. { $agent } keeps running; x stops it.
 tui-app-cmd-quit = Quit
 tui-app-old-machines = { $count ->

@@ -464,13 +464,8 @@ pub(super) fn console(
                             None => c.links.other(),
                         }
                     }
-                    // Closing a tab only closes the view: the agent keeps running, and the footer says so.
                     Action::Close(id) => {
-                        let name = c
-                            .snapshot
-                            .as_ref()
-                            .map_or_else(|| id.clone(), |s| agora_tui::split::agent_label(s, &id));
-                        c.notice = say.text(key!("tui-tab-closed"), &[("agent", Arg::Str(name))]);
+                        c.notice = closed_tab(say, c.snapshot.as_ref(), &id);
                     }
                     // Text selected in the agent's pane goes to the clipboard through the terminal (OSC 52: over SSH too).
                     Action::Copy(sel) => {
@@ -1377,4 +1372,19 @@ fn older_on_scroll(
             c.notice = say.text(key!("tui-chat-older-failed"), &[("reason", Arg::Str(code))]);
         }
     }
+}
+
+pub(super) fn closed_tab(say: &Say, snapshot: Option<&Snapshot>, id: &str) -> String {
+    if let Some(s) = snapshot {
+        if let Some(agent) = s.agents.iter().find(|a| a.agent_id == id && a.running) {
+            if s.nodes
+                .iter()
+                .any(|n| n.node_id == agent.node_id && n.online)
+            {
+                let name = agora_tui::split::agent_label(s, id);
+                return say.text(key!("tui-tab-closed"), &[("agent", Arg::Str(name))]);
+            }
+        }
+    }
+    say.text(key!("tui-tab-closed-view"), &[])
 }
