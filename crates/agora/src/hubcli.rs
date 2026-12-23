@@ -1522,9 +1522,12 @@ pub fn hub_remote_helpers(say: &Say, o: &Opts) -> ExitCode {
         Err(e) => return fail(e.to_string()),
     };
     if op == "on" || op == "off" {
-        if let Err(e) =
-            agora_hub::users::set_remote_helpers_switch(&store, op == "on", server::now_ms())
-        {
+        if let Err(e) = agora_hub::users::set_remote_helpers_switch_with_notice(
+            &store,
+            op == "on",
+            server::now_ms(),
+            Some(&|| warn_audit_missing(say)),
+        ) {
             return fail(format!("{e:?}"));
         }
     }
@@ -1622,7 +1625,12 @@ pub fn hub_fleet(say: &Say, o: &Opts) -> ExitCode {
         Err(e) => return fail(e.to_string()),
     };
     if op == "on" || op == "off" {
-        if let Err(e) = agora_hub::users::set_fleet_switch(&store, op == "on", server::now_ms()) {
+        if let Err(e) = agora_hub::users::set_fleet_switch_with_notice(
+            &store,
+            op == "on",
+            server::now_ms(),
+            Some(&|| warn_audit_missing(say)),
+        ) {
             return fail(format!("{e:?}"));
         }
     }
@@ -1689,7 +1697,8 @@ pub fn hub_plugin(say: &Say, o: &Opts) -> ExitCode {
         Ok(s) => s,
         Err(e) => return fail(e.to_string()),
     };
-    let plugins = Plugins::new(&store);
+    let audit_notice = || warn_audit_missing(say);
+    let plugins = Plugins::new(&store).on_missing_audit(&audit_notice);
     let caps_of = |caps: &[String]| {
         if caps.is_empty() {
             "-".to_string()
@@ -1809,6 +1818,10 @@ pub fn hub_user(say: &Say, o: &Opts) -> ExitCode {
     code
 }
 
+fn warn_audit_missing(say: &Say) {
+    say.err(key!("cli-hub-audit-unsaved"), &[]);
+}
+
 fn hub_user_write(say: &Say, o: &Opts) -> ExitCode {
     use agora_hub::users::{Role, Users};
     let fail = |e: String| {
@@ -1827,7 +1840,8 @@ fn hub_user_write(say: &Say, o: &Opts) -> ExitCode {
         Ok(s) => s,
         Err(e) => return fail(e.to_string()),
     };
-    let users = Users::new(&store);
+    let audit_notice = || warn_audit_missing(say);
+    let users = Users::new(&store).on_missing_audit(&audit_notice);
     let code_for = |id: &str| {
         SignIn::new(&store, Arc::new(Lockout::new()))
             .create_code_for(Some(id), server::now_ms())
@@ -2208,7 +2222,8 @@ pub fn hub_metrics_token(say: &Say, o: &Opts) -> ExitCode {
         Ok(s) => s,
         Err(e) => return fail(e.to_string()),
     };
-    let tokens = MetricsTokens::new(&store);
+    let audit_notice = || warn_audit_missing(say);
+    let tokens = MetricsTokens::new(&store).on_missing_audit(&audit_notice);
     let now = server::now_ms();
     match words.as_slice() {
         ["create", name] => {

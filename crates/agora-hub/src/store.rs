@@ -163,6 +163,8 @@ pub(crate) fn write_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_
 }
 
 pub struct SqliteStore {
+    #[cfg(test)]
+    audit_insert_fail_once: std::sync::atomic::AtomicBool,
     /// Fair turn for window session checks that found the connection busy.
     access_turn: tokio::sync::Semaphore,
     /// Shared with the hub's checkpoint thread (`crate::checkpoint`), which holds it for the pass that lets the log start over.
@@ -852,6 +854,8 @@ impl SqliteStore {
             tx.commit()?;
         }
         Ok(Self {
+            #[cfg(test)]
+            audit_insert_fail_once: std::sync::atomic::AtomicBool::new(false),
             access_turn: tokio::sync::Semaphore::new(1),
             conn: std::sync::Arc::new(Mutex::new(conn)),
             late_decisions: Mutex::new(crate::late_decisions::Tracker::default()),
@@ -1347,6 +1351,18 @@ impl SqliteStore {
         self.conn
             .lock()
             .map_err(|_| StoreError("store lock poisoned".into()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_audit_insert_for_test(&self) {
+        self.audit_insert_fail_once
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_audit_insert_failure_for_test(&self) -> bool {
+        self.audit_insert_fail_once
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 }
 

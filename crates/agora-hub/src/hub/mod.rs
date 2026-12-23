@@ -480,6 +480,26 @@ mod audit_status_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn a_refused_sign_in_does_not_retry_a_failed_audit_insert() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        hub.store().fail_next_audit_insert_for_test();
+        hub.record_access_audit(
+            "",
+            1,
+            "-",
+            "sign_in",
+            AuditDisposition::Once("signin.wrong_code"),
+            &crate::audit::Target::of_node("code 127.0.0.1"),
+        );
+        assert_eq!(hub.audit_rows_delayed(), 0);
+        assert_eq!(hub.audit_rows_lost(), 1);
+        assert!(crate::audit::Audit::new(hub.store())
+            .list(0, None, 10)
+            .unwrap()
+            .is_empty());
+    }
+
     #[tokio::test]
     async fn audit_status_writer_retries_a_failed_write_and_skips_unchanged_counts() {
         let dir = std::env::temp_dir().join(format!(
@@ -504,6 +524,12 @@ mod audit_status_tests {
         assert_eq!(AuditCounts::read(&dir).unwrap().delayed, 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+/// Whether one failed access-audit write may be retried after the access decision.
+pub(crate) enum AuditDisposition<'a> {
+    Retry(&'a str),
+    Once(&'a str),
 }
 
 pub struct Hub {
@@ -1399,6 +1425,38 @@ impl Hub {
                 .is_ok()
         {
             crate::log_line!("audit.{part}[action={action},count={count}]");
+        }
+    }
+
+    /// Access changes have an immediate outcome. Refusals take a single write; a completed change gets one retry.
+    pub(crate) fn record_access_audit(
+        &self,
+        session: &str,
+        at_ms: u64,
+        who: &str,
+        action: &str,
+        disposition: AuditDisposition<'_>,
+        target: &crate::audit::Target<'_>,
+    ) {
+        let (outcome, retry) = match disposition {
+            AuditDisposition::Retry(outcome) => (outcome, true),
+            AuditDisposition::Once(outcome) => (outcome, false),
+        };
+        let audit = crate::audit::Audit::new(&self.store);
+        if retry {
+            let result =
+                audit.record_target_immediate(session, at_ms, who, action, outcome, target);
+            if result.delayed {
+                self.note_delayed_audit(action);
+            }
+            if let Some(part) = result.missing {
+                self.note_lost_audit(action, part);
+            }
+        } else if audit
+            .record_target(session, at_ms, who, action, outcome, target)
+            .is_err()
+        {
+            self.note_lost_audit(action, "row_missing");
         }
     }
 

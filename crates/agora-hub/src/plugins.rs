@@ -94,11 +94,31 @@ fn not_found(id: &str) -> Error {
 
 pub struct Plugins<'a> {
     store: &'a SqliteStore,
+    audit_missing: Option<&'a dyn Fn()>,
 }
 
 impl<'a> Plugins<'a> {
     pub fn new(store: &'a SqliteStore) -> Self {
-        Self { store }
+        Self {
+            store,
+            audit_missing: None,
+        }
+    }
+
+    pub fn on_missing_audit(mut self, notice: &'a dyn Fn()) -> Self {
+        self.audit_missing = Some(notice);
+        self
+    }
+
+    fn audit_change(&self, at_ms: u64, action: &str, target: &str, outcome: &str, changed: bool) {
+        crate::audit::Audit::new(self.store).record_owner_action(
+            at_ms,
+            action,
+            target,
+            outcome,
+            changed,
+            if changed { self.audit_missing } else { None },
+        );
     }
 
     /// Checks `package` and installs it for the hub (`agora hub plugin add`), recording it in the audit trail as the owner's, refused or
@@ -124,8 +144,7 @@ impl<'a> Plugins<'a> {
             Err(AddError::Full) => (String::new(), "plugin.full".to_string()),
             Err(AddError::Store(_)) => (String::new(), "internal".to_string()),
         };
-        let _ =
-            crate::audit::Audit::new(self.store).record(now_ms, "owner", action, &target, &outcome);
+        self.audit_change(now_ms, action, &target, &outcome, result.is_ok());
         result
     }
 
@@ -231,13 +250,7 @@ impl<'a> Plugins<'a> {
             n > 0
         };
         let outcome = if removed { "ok" } else { "plugin.not_found" };
-        let _ = crate::audit::Audit::new(self.store).record(
-            now_ms,
-            "owner",
-            "plugin.remove",
-            id,
-            outcome,
-        );
+        self.audit_change(now_ms, "plugin.remove", id, outcome, removed);
         Ok(removed)
     }
 

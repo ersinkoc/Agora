@@ -27,7 +27,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::ca::{self, Ca};
 use crate::enroll::{EnrollError, Enrollment};
-use crate::hub::Hub;
+use crate::hub::{AuditDisposition, Hub};
 use crate::pairing::{Commit, ConnId, Kind, Note, Pairing, Peer, Refusal, Reveal, Verdict};
 use crate::server::{error_response, now_ms, ServeError};
 
@@ -185,8 +185,15 @@ pub(crate) fn issue_paired(
     Ok(cert)
 }
 
-fn audit(hub: &Hub, who: &str, action: &str, node: &str, outcome: &str) {
-    let _ = crate::audit::Audit::new(hub.store()).record(now_ms(), who, action, node, outcome);
+fn audit(hub: &Hub, who: &str, action: &str, node: &str, disposition: AuditDisposition<'_>) {
+    hub.record_access_audit(
+        "",
+        now_ms(),
+        who,
+        action,
+        disposition,
+        &crate::audit::Target::of_node(node),
+    );
 }
 
 /// The refusals of the last minute, once a minute, as a rate (section 8): a flood cannot fill the log.
@@ -202,7 +209,7 @@ fn report_rates(hub: &Hub) {
             &format!("pair:{from}"),
             "pair.refused",
             kind,
-            &format!("count={}", r.count),
+            AuditDisposition::Once(&format!("count={}", r.count)),
         );
     }
 }
@@ -284,7 +291,13 @@ where
         Ok(v) => v,
         Err(refusal) => return refuse(&mut conn, &req.request_id, &refusal.to_error()).await,
     };
-    audit(hub, &who, "pair.request", &r.node_name, "ok");
+    audit(
+        hub,
+        &who,
+        "pair.request",
+        &r.node_name,
+        AuditDisposition::Once("ok"),
+    );
     send(
         &mut conn,
         &reply(
@@ -310,7 +323,13 @@ where
         };
         if let Some(refusal) = over {
             let e = refusal.to_error();
-            audit(hub, &who, "pair.reveal", &r.node_name, e.code.as_str());
+            audit(
+                hub,
+                &who,
+                "pair.reveal",
+                &r.node_name,
+                AuditDisposition::Once(e.code.as_str()),
+            );
             return refuse(&mut conn, &req.request_id, &e).await;
         }
         let wait = sleep_for(hub.pairing().with(|p| p.deadline_of(me.conn))).min(RECHECK);
@@ -350,7 +369,13 @@ where
                         .pairing()
                         .with(|p| p.violation(me.conn, mono()))
                         .to_error();
-                    audit(hub, &who, "pair.reveal", &r.node_name, e.code.as_str());
+                    audit(
+                        hub,
+                        &who,
+                        "pair.reveal",
+                        &r.node_name,
+                        AuditDisposition::Once(e.code.as_str()),
+                    );
                     return refuse(&mut conn, &req.request_id, &e).await;
                 };
                 // The CSR must parse and be signed by its own key; its hash is of the DER the machine signed.
@@ -373,7 +398,13 @@ where
                 });
                 if let Err(refusal) = done {
                     let e = refusal.to_error();
-                    audit(hub, &who, "pair.reveal", &r.node_name, e.code.as_str());
+                    audit(
+                        hub,
+                        &who,
+                        "pair.reveal",
+                        &r.node_name,
+                        AuditDisposition::Once(e.code.as_str()),
+                    );
                     return refuse(&mut conn, &rid, &e).await;
                 }
                 reveal_id = rid;
@@ -441,7 +472,14 @@ where
             let_go();
             match issued {
                 Ok(cert) => {
-                    audit(hub, &who, "pair.issued", &issue.node_id, &cert.serial_hex);
+                    hub.record_access_audit(
+                        "",
+                        now_ms(),
+                        &who,
+                        "pair.issued",
+                        AuditDisposition::Retry(&cert.serial_hex),
+                        &crate::audit::Target::of_node(&issue.node_id),
+                    );
                     send(
                         &mut conn,
                         &reply(
@@ -463,7 +501,13 @@ where
                     Ok(())
                 }
                 Err(EnrollError::NameInUse) => {
-                    audit(hub, &who, "pair.issued", &issue.node_id, "pair.state");
+                    audit(
+                        hub,
+                        &who,
+                        "pair.issued",
+                        &issue.node_id,
+                        AuditDisposition::Once("pair.state"),
+                    );
                     refuse(
                         &mut conn,
                         &reveal_id,
@@ -472,7 +516,13 @@ where
                     .await
                 }
                 Err(_) => {
-                    audit(hub, &who, "pair.issued", &issue.node_id, "internal");
+                    audit(
+                        hub,
+                        &who,
+                        "pair.issued",
+                        &issue.node_id,
+                        AuditDisposition::Once("internal"),
+                    );
                     refuse(&mut conn, &reveal_id, &Error::new(ErrorCode::Internal)).await
                 }
             }
@@ -522,7 +572,13 @@ pub fn owner_command(
         return fail(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"));
     }
     if who.role != Role::Owner {
-        audit(hub, &who.user, action, "", "auth.forbidden");
+        audit(
+            hub,
+            &who.user,
+            action,
+            "",
+            AuditDisposition::Once("auth.forbidden"),
+        );
         return fail(Error::new(ErrorCode::AuthForbidden).with("action", action));
     }
     if !hub.pairing().enabled() {
@@ -613,13 +669,19 @@ pub fn owner_command(
     match result {
         Ok((ok, node)) => {
             if action != "pair.status" {
-                audit(hub, &who.user, action, &node, "ok");
+                audit(hub, &who.user, action, &node, AuditDisposition::Retry("ok"));
             }
             pairing.wake();
             Some(reply(&req.request_id, ok))
         }
         Err(e) => {
-            audit(hub, &who.user, action, "", e.code.as_str());
+            audit(
+                hub,
+                &who.user,
+                action,
+                "",
+                AuditDisposition::Once(e.code.as_str()),
+            );
             fail(e)
         }
     }
@@ -666,7 +728,13 @@ fn approve_trusting(
         }),
         &e.nodes,
     );
-    audit(hub, &who.user, "pair.trust", &e.device_id, "ok");
+    audit(
+        hub,
+        &who.user,
+        "pair.trust",
+        &e.device_id,
+        AuditDisposition::Retry("ok"),
+    );
     Ok(())
 }
 
@@ -854,7 +922,7 @@ pub fn browser_pair(
                         &format!("pair:{addr}"),
                         "pair.request",
                         "browser",
-                        "ok",
+                        AuditDisposition::Once("ok"),
                     );
                     pairing.wake();
                     Reply {
@@ -888,7 +956,13 @@ pub fn browser_pair(
                         (!approver.is_empty() && approver != "owner").then_some(approver.as_str());
                     match mint(user) {
                         Some(session) => {
-                            audit(hub, &format!("pair:{addr}"), "pair.issued", "browser", "ok");
+                            audit(
+                                hub,
+                                &format!("pair:{addr}"),
+                                "pair.issued",
+                                "browser",
+                                AuditDisposition::Retry("ok"),
+                            );
                             Reply {
                                 status: 200,
                                 body:
@@ -904,7 +978,7 @@ pub fn browser_pair(
                                 &format!("pair:{addr}"),
                                 "pair.issued",
                                 "browser",
-                                "internal",
+                                AuditDisposition::Once("internal"),
                             );
                             Reply::status(500)
                         }
@@ -992,6 +1066,25 @@ mod tests {
             hub.pairing().enable([1; 32]);
         }
         hub
+    }
+
+    #[test]
+    fn a_pair_request_does_not_retry_a_failed_audit_insert() {
+        let hub = hub(true);
+        hub.store().fail_next_audit_insert_for_test();
+        audit(
+            &hub,
+            "pair:203.0.113.1",
+            "pair.request",
+            "example",
+            AuditDisposition::Once("ok"),
+        );
+        assert_eq!(hub.audit_rows_delayed(), 0);
+        assert_eq!(hub.audit_rows_lost(), 1);
+        assert!(crate::audit::Audit::new(hub.store())
+            .list(0, None, 10)
+            .unwrap()
+            .is_empty());
     }
 
     /// Browser sign-in: only the owner's window may approve or deny a browser, and a refusal changes nothing.

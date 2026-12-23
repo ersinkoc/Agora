@@ -55,6 +55,7 @@ pub struct Info {
 
 pub struct MetricsTokens<'a> {
     store: &'a SqliteStore,
+    audit_missing: Option<&'a dyn Fn()>,
 }
 
 fn to_i64(v: u64) -> i64 {
@@ -105,7 +106,26 @@ pub fn looks_like(token: &str) -> bool {
 
 impl<'a> MetricsTokens<'a> {
     pub fn new(store: &'a SqliteStore) -> Self {
-        Self { store }
+        Self {
+            store,
+            audit_missing: None,
+        }
+    }
+
+    pub fn on_missing_audit(mut self, notice: &'a dyn Fn()) -> Self {
+        self.audit_missing = Some(notice);
+        self
+    }
+
+    fn audit_change(&self, at_ms: u64, action: &str, name: &str) {
+        crate::audit::Audit::new(self.store).record_owner_action(
+            at_ms,
+            action,
+            name,
+            "ok",
+            true,
+            self.audit_missing,
+        );
     }
 
     /// Makes a token called `name` and returns it: the only time it exists in the clear. `expires_ms` is when it stops working
@@ -152,13 +172,7 @@ impl<'a> MetricsTokens<'a> {
         )?;
         tx.commit()?;
         drop(conn);
-        let _ = crate::audit::Audit::new(self.store).record(
-            now_ms,
-            "owner",
-            "metrics_token.create",
-            name,
-            "ok",
-        );
+        self.audit_change(now_ms, "metrics_token.create", name);
         Ok(token)
     }
 
@@ -195,13 +209,7 @@ impl<'a> MetricsTokens<'a> {
         tx.commit()?;
         drop(conn);
         if n > 0 {
-            let _ = crate::audit::Audit::new(self.store).record(
-                now_ms,
-                "owner",
-                "metrics_token.revoke",
-                name,
-                "ok",
-            );
+            self.audit_change(now_ms, "metrics_token.revoke", name);
         }
         Ok(n > 0)
     }

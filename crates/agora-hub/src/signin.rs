@@ -9,6 +9,7 @@ use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
 
 use crate::enroll::{hash, new_code, Lockout, CODE_TTL_MS};
+use crate::hub::Hub;
 use crate::password::{Client, Guard, PasswordError, Scope, ScreenPassword};
 use crate::refused_signins::Step;
 use crate::store::{SqliteStore, StoreError};
@@ -100,11 +101,48 @@ fn new_token() -> Result<String, SignInError> {
 pub struct SignIn<'a> {
     store: &'a SqliteStore,
     lockout: Arc<Lockout>,
+    audit_hub: Option<&'a Hub>,
 }
 
 impl<'a> SignIn<'a> {
     pub fn new(store: &'a SqliteStore, lockout: Arc<Lockout>) -> Self {
-        Self { store, lockout }
+        Self {
+            store,
+            lockout,
+            audit_hub: None,
+        }
+    }
+
+    fn on_hub(mut self, hub: &'a Hub) -> Self {
+        self.audit_hub = Some(hub);
+        self
+    }
+
+    fn audit_success(&self, token: &str, now_ms: u64, user: &str, origin: &str) {
+        let session = crate::audit::session_id(&token_hash(token));
+        if let Some(hub) = self.audit_hub {
+            hub.record_access_audit(
+                &session,
+                now_ms,
+                user,
+                "sign_in",
+                crate::hub::AuditDisposition::Retry("ok"),
+                &crate::audit::Target::of_node(origin),
+            );
+        } else if crate::audit::Audit::new(self.store)
+            .record_target_immediate(
+                &session,
+                now_ms,
+                user,
+                "sign_in",
+                "ok",
+                &crate::audit::Target::of_node(origin),
+            )
+            .missing
+            .is_some()
+        {
+            crate::log_line!("audit.row_missing[action=sign_in]");
+        }
     }
 
     /// A new one-time sign-in code (`XXXX-XXXX`, valid 10 minutes).
@@ -199,14 +237,7 @@ impl<'a> SignIn<'a> {
         )?;
         tx.commit()?;
         drop(conn);
-        let _ = crate::audit::Audit::new(self.store).record_in(
-            &crate::audit::session_id(&token_hash(&token)),
-            now_ms,
-            user.as_deref().unwrap_or("owner"),
-            "sign_in",
-            origin,
-            "ok",
-        );
+        self.audit_success(&token, now_ms, user.as_deref().unwrap_or("owner"), origin);
         Ok(token)
     }
 
@@ -250,14 +281,7 @@ impl<'a> SignIn<'a> {
         )?;
         tx.commit()?;
         drop(conn);
-        let _ = crate::audit::Audit::new(self.store).record_in(
-            &crate::audit::session_id(&token_hash(&token)),
-            now_ms,
-            user.unwrap_or("owner"),
-            "sign_in",
-            origin,
-            "ok",
-        );
+        self.audit_success(&token, now_ms, user.unwrap_or("owner"), origin);
         Ok(token)
     }
 
@@ -524,7 +548,7 @@ impl HubSessions {
     }
 
     fn signin(&self) -> SignIn<'_> {
-        SignIn::new(self.hub.store(), Arc::clone(&self.lockout))
+        SignIn::new(self.hub.store(), Arc::clone(&self.lockout)).on_hub(&self.hub)
     }
 
     fn screen_password(&self) -> ScreenPassword<'_> {
@@ -533,12 +557,13 @@ impl HubSessions {
 
     /// An audit row for a step that did not prove anyone: who is unknown, the session is none.
     fn audit_failure(&self, action: &str, how: &str, client: &Client, now: u64, outcome: &str) {
-        let _ = crate::audit::Audit::new(self.hub.store()).record(
+        self.hub.record_access_audit(
+            "",
             now,
             "-",
             action,
-            &format!("{how} {}", client.describe()),
-            outcome,
+            crate::hub::AuditDisposition::Once(outcome),
+            &crate::audit::Target::of_node(&format!("{how} {}", client.describe())),
         );
     }
 
@@ -709,13 +734,13 @@ impl crate::web::SessionApi for HubSessions {
             Ok(_) => {
                 // ADR-0088 Amendment A: a person who signs out ends their previews too, live connections included.
                 self.hub.previews().end_user(&access.user);
-                let _ = crate::audit::Audit::new(self.hub.store()).record_in(
+                self.hub.record_access_audit(
                     &access.session,
                     now,
                     &access.user,
                     "sign_out",
-                    "",
-                    "ok",
+                    crate::hub::AuditDisposition::Retry("ok"),
+                    &crate::audit::Target::default(),
                 );
                 200
             }
@@ -781,13 +806,13 @@ impl crate::web::SessionApi for HubSessions {
             Ok(Some(ended)) => {
                 // Its live connections end at their next check; its previews' at once (their tokens name the session).
                 self.hub.previews().recheck();
-                let _ = crate::audit::Audit::new(self.hub.store()).record_in(
+                self.hub.record_access_audit(
                     &access.session,
                     now,
                     &access.user,
                     "session_end",
-                    &crate::audit::session_id(&ended),
-                    "ok",
+                    crate::hub::AuditDisposition::Retry("ok"),
+                    &crate::audit::Target::of_node(&crate::audit::session_id(&ended)),
                 );
                 (200, "{}".to_string())
             }
@@ -828,12 +853,16 @@ impl crate::web::SessionApi for HubSessions {
         };
         // The row names the person, the machine, the forward, its port (once the entry is let in) and the outcome, never content.
         let audit = |outcome: &str, port: u16| {
-            let _ = crate::audit::Audit::new(store).record_target(
+            self.hub.record_access_audit(
                 &access.session,
                 now,
                 &access.user,
                 "preview.enter",
-                outcome,
+                if outcome == "ok" {
+                    crate::hub::AuditDisposition::Retry(outcome)
+                } else {
+                    crate::hub::AuditDisposition::Once(outcome)
+                },
                 &crate::audit::Target::of_preview(node, forward, port),
             );
         };
@@ -970,13 +999,17 @@ impl HubSessions {
         };
         let text = |k: &str| body.get(k).and_then(|v| v.as_str());
         let audit = |action: &str, outcome: &str| {
-            let _ = crate::audit::Audit::new(self.hub.store()).record_in(
+            self.hub.record_access_audit(
                 &access.session,
                 now,
                 &access.user,
                 action,
-                &client.describe(),
-                outcome,
+                if outcome == "ok" {
+                    crate::hub::AuditDisposition::Retry(outcome)
+                } else {
+                    crate::hub::AuditDisposition::Once(outcome)
+                },
+                &crate::audit::Target::of_node(&client.describe()),
             );
         };
         match op {
@@ -1905,6 +1938,22 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_wrong_code_audit_failure_is_counted_without_a_second_write() {
+            let (hub, api) = hub();
+            hub.store().fail_next_audit_insert_for_test();
+            assert!(matches!(
+                sign_in(&api, "WRONG", None, &away(7)).await,
+                SignInReply::Refused
+            ));
+            assert_eq!(hub.audit_rows_delayed(), 0);
+            assert_eq!(hub.audit_rows_lost(), 1);
+            assert!(crate::audit::Audit::new(hub.store())
+                .list(0, None, 10)
+                .unwrap()
+                .is_empty());
+        }
+
+        #[tokio::test]
         async fn remote_saturation_leaves_owner_capacity_and_skips_jobs_without_a_hash() {
             let (hub, api) = hub();
             let remote = away(1);
@@ -2380,6 +2429,11 @@ mod tests {
             );
             sign_in(&api, "WRONG", None, &away(7)).await;
             sign_in(&api, "WRONG", None, &away(7)).await;
+            assert_eq!(
+                hub.audit_rows_lost(),
+                0,
+                "refusals are put back into the pending count"
+            );
             let now = std::time::Instant::now();
             assert_eq!(hub.flush_refused_sign_ins(now, 1, true), 0);
             block("DROP TRIGGER no_audit;");

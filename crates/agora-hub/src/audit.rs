@@ -811,6 +811,41 @@ impl<'a> Audit<'a> {
         }
     }
 
+    /// CLI owner changes run in their own process: report a missing audit to that terminal, after the effect has committed.
+    /// Refusals take one write only so unauthenticated input cannot multiply database work.
+    pub(crate) fn record_owner_action(
+        &self,
+        at_ms: u64,
+        action: &str,
+        target: &str,
+        outcome: &str,
+        retry: bool,
+        notice: Option<&dyn Fn()>,
+    ) {
+        let missing = if retry {
+            self.record_target_immediate(
+                "",
+                at_ms,
+                "owner",
+                action,
+                outcome,
+                &Target::of_node(target),
+            )
+            .missing
+            .is_some()
+        } else {
+            self.record(at_ms, "owner", action, target, outcome)
+                .is_err()
+        };
+        if missing {
+            if let Some(notice) = notice {
+                notice();
+            } else {
+                crate::log_line!("audit.row_missing[action={action}]");
+            }
+        }
+    }
+
     fn record_target_phased(
         &self,
         session: &str,
@@ -821,6 +856,12 @@ impl<'a> Audit<'a> {
         target: &Target<'_>,
     ) -> Result<(i64, Option<(crate::late_decisions::Mark, ReportedDecision)>), AuditWriteError>
     {
+        #[cfg(test)]
+        if self.store.take_audit_insert_failure_for_test() {
+            return Err(AuditWriteError::store(StoreError(
+                "injected audit insert failure".into(),
+            )));
+        }
         // The row and its link in one write transaction (ADR-0086 Amendment B): the lock first, as the chain's head is read.
         let mut conn = self.store.lock().map_err(AuditWriteError::store)?;
         let tx = crate::store::write_tx(&mut conn).map_err(AuditWriteError::sqlite)?;

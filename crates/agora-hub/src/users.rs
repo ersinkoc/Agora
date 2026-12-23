@@ -55,6 +55,7 @@ pub struct User {
 
 pub struct Users<'a> {
     store: &'a SqliteStore,
+    audit_missing: Option<&'a dyn Fn()>,
 }
 
 fn db(e: rusqlite::Error) -> StoreError {
@@ -67,7 +68,26 @@ fn to_i64(v: u64) -> i64 {
 
 impl<'a> Users<'a> {
     pub fn new(store: &'a SqliteStore) -> Self {
-        Self { store }
+        Self {
+            store,
+            audit_missing: None,
+        }
+    }
+
+    pub fn on_missing_audit(mut self, notice: &'a dyn Fn()) -> Self {
+        self.audit_missing = Some(notice);
+        self
+    }
+
+    fn audit_change(&self, at_ms: u64, action: &str, target: &str, outcome: &str) {
+        crate::audit::Audit::new(self.store).record_owner_action(
+            at_ms,
+            action,
+            target,
+            outcome,
+            true,
+            self.audit_missing,
+        );
     }
 
     /// Adds a person. The name is what people see; the id (a slug of it, made unique) is what sessions refer to.
@@ -128,13 +148,7 @@ impl<'a> Users<'a> {
         .map_err(db)?;
         tx.commit().map_err(db)?;
         drop(conn);
-        let _ = crate::audit::Audit::new(self.store).record(
-            now_ms,
-            "owner",
-            "user.add",
-            &id,
-            role.as_str(),
-        );
+        self.audit_change(now_ms, "user.add", &id, role.as_str());
         Ok(User {
             id,
             name: name.into(),
@@ -188,13 +202,7 @@ impl<'a> Users<'a> {
             .map_err(db)?;
         drop(conn);
         if n > 0 {
-            let _ = crate::audit::Audit::new(self.store).record(
-                crate::server::now_ms(),
-                "owner",
-                "user.role",
-                id,
-                role.as_str(),
-            );
+            self.audit_change(crate::server::now_ms(), "user.role", id, role.as_str());
         }
         Ok(n > 0)
     }
@@ -227,13 +235,7 @@ impl<'a> Users<'a> {
             n
         };
         if n > 0 {
-            let _ = crate::audit::Audit::new(self.store).record(
-                crate::server::now_ms(),
-                "owner",
-                "user.remove",
-                id,
-                "ok",
-            );
+            self.audit_change(crate::server::now_ms(), "user.remove", id, "ok");
         }
         Ok(n > 0)
     }
@@ -315,9 +317,8 @@ impl<'a> Users<'a> {
         .map_err(db)?;
         tx.commit().map_err(db)?;
         drop(conn);
-        let _ = crate::audit::Audit::new(self.store).record(
+        self.audit_change(
             crate::server::now_ms(),
-            "owner",
             "user.grant",
             &format!("{id} {node}/{project}"),
             "ok",
@@ -354,9 +355,8 @@ impl<'a> Users<'a> {
         tx.commit().map_err(db)?;
         drop(conn);
         if n > 0 {
-            let _ = crate::audit::Audit::new(self.store).record(
+            self.audit_change(
                 crate::server::now_ms(),
-                "owner",
                 "user.revoke",
                 &format!("{id} {node}/{project}"),
                 "ok",
@@ -401,14 +401,24 @@ pub fn fleet_switch(store: &SqliteStore) -> Result<bool, StoreError> {
 
 /// Turns the fleet view on or off for a hub with people besides the owner, and records it in the audit trail as the owner's.
 pub fn set_fleet_switch(store: &SqliteStore, on: bool, now_ms: u64) -> Result<(), StoreError> {
+    set_fleet_switch_with_notice(store, on, now_ms, None)
+}
+
+pub fn set_fleet_switch_with_notice(
+    store: &SqliteStore,
+    on: bool,
+    now_ms: u64,
+    notice: Option<&dyn Fn()>,
+) -> Result<(), StoreError> {
     use crate::store::EventStore;
     store.set_setting(FLEET_SETTING, if on { FLEET_ON } else { b"off" })?;
-    let _ = crate::audit::Audit::new(store).record(
+    crate::audit::Audit::new(store).record_owner_action(
         now_ms,
-        "owner",
         if on { "fleet_on" } else { "fleet_off" },
         "cli",
         "ok",
+        true,
+        notice,
     );
     Ok(())
 }
@@ -461,11 +471,19 @@ pub fn set_remote_helpers_switch(
     on: bool,
     now_ms: u64,
 ) -> Result<(), StoreError> {
+    set_remote_helpers_switch_with_notice(store, on, now_ms, None)
+}
+
+pub fn set_remote_helpers_switch_with_notice(
+    store: &SqliteStore,
+    on: bool,
+    now_ms: u64,
+    notice: Option<&dyn Fn()>,
+) -> Result<(), StoreError> {
     use crate::store::EventStore;
     store.set_setting(REMOTE_HELPERS_SETTING, if on { FLEET_ON } else { b"off" })?;
-    let _ = crate::audit::Audit::new(store).record(
+    crate::audit::Audit::new(store).record_owner_action(
         now_ms,
-        "owner",
         if on {
             "remote_helpers_on"
         } else {
@@ -473,6 +491,8 @@ pub fn set_remote_helpers_switch(
         },
         "cli",
         "ok",
+        true,
+        notice,
     );
     Ok(())
 }
@@ -526,6 +546,26 @@ pub fn viewer_may(command: &agora_protocol::v1::command_request::Command) -> boo
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_role_change_keeps_one_row_after_its_first_audit_insert_fails() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let user = Users::new(&store).add("Eda", Role::Viewer, 1).unwrap();
+        let warnings = std::cell::Cell::new(0);
+        let notice = || warnings.set(warnings.get() + 1);
+        store.fail_next_audit_insert_for_test();
+        assert!(Users::new(&store)
+            .on_missing_audit(&notice)
+            .set_role(&user.id, Role::Member)
+            .unwrap());
+        assert_eq!(warnings.get(), 0);
+        assert_eq!(Users::new(&store).list().unwrap()[0].role, Role::Member);
+        let rows = crate::audit::Audit::new(&store).list(0, None, 100).unwrap();
+        assert_eq!(
+            rows.iter().filter(|row| row.action == "user.role").count(),
+            1
+        );
+    }
 
     /// ADR-0119: a solo hub carries helper starts between machines; a team hub only once its owner turned them on.
     #[test]
