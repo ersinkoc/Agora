@@ -230,6 +230,8 @@ Confirm only if you have lost the machine that ran your Agora. The command warns
 Type the previous machine's name to confirm. It prepares the replacement and keeps its last standby copy in
 `standby/`. If it says the replacement is ready but the standby could not be removed from startup, run
 `agora hub standby disable` on the replacement and keep the copy. Start the hub with the command it printed.
+Do not repeat a completed takeover. In scripts, exit code 0 means the whole command succeeded. Exit code 1 can
+also mean the replacement is ready but cleanup at login failed. Stop and check the output before retrying.
 On a joined machine, use `agora hub run --listen ADDRESS:PORT` with the printed address. Keep the terminal open
 and run the same command again after a restart. Follow the signed record on the replacement too, as in
 [recovery steps 2 and 3](hub-operations.md#recover-from-an-export-after-losing-the-hub).
