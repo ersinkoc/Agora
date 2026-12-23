@@ -147,6 +147,9 @@ next frame's.
   does not admit this node, a different version) is sent `SIGTERM` and the node runs the agent itself; the node does not try again for
   30 seconds. `agora node run` only uses a holder when its own process would be admitted (the lock names it or its parent): otherwise
   a holder it started would refuse it and idle.
+- **A new holder** tries for up to a second to listen while its socket is in use: a process forked from a holder that just ended keeps that
+  holder's lock until it runs its own program (F518965). One that never had an agent and has had no node for 60 seconds ends by itself
+  (F518966). One that had an agent stays, as ADR-0079 decides.
 - **What goes through it:** only an agent the node does not confine (`cfg.sandbox` is `None`). A confined agent (Landlock, Seatbelt) is
   started by the node as before: the holder does not carry a confinement yet, and `Start` is unchanged. A start the holder refuses
   (`Failed`: the program is not there, or the holder is full; `AgentExists`) is the node's own start's to report: on `Failed` the node

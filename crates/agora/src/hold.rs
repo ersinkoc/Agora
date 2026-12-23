@@ -301,8 +301,11 @@ pub(crate) struct Holder {
     /// the holder reads none until every one of those processes has ended (a read of a terminal two processes read blocks, and ending
     /// it would never return). `docs/specs/holder-link.md`.
     departed: Vec<ProcessWatch>,
-    /// An agent was ever started: a holder that never had one waits for its first.
+    /// An agent was ever started: a holder that never had one waits for its first, while a node is there ([`ALONE_END`]).
     had_agents: bool,
+    /// When this holder, which never had an agent, last had a node; and how long it stays without one ([`ALONE_END`]; less in tests).
+    alone_since: Instant,
+    alone_end: Duration,
     pid: u32,
     start: u64,
     /// The home, for `run/hold.pid`, and the count it last said.
@@ -320,6 +323,10 @@ pub(crate) struct Holder {
 /// F518965: how long a new holder waits for its socket. A process forked from a holder that just ended keeps that holder's lock on it
 /// until it runs its own program (a moment); a holder that serves keeps it for good.
 const LISTEN_WAIT: Duration = Duration::from_secs(1);
+
+/// F518966: how long a holder that never had an agent stays with no node. The node that started it connects within its few seconds, or
+/// ends it; one whose node went meanwhile (`agora down` at that moment) would stay for good, and nobody would name it.
+const ALONE_END: Duration = Duration::from_secs(60);
 
 fn listen(socket: &Path) -> std::io::Result<LocalListener> {
     let until = Instant::now() + LISTEN_WAIT;
@@ -360,6 +367,8 @@ impl Holder {
             node: None,
             departed: Vec::new(),
             had_agents: false,
+            alone_since: Instant::now(),
+            alone_end: ALONE_END,
             pid,
             start,
             home: home.to_path_buf(),
@@ -444,6 +453,11 @@ impl Holder {
             return false;
         }
         let accepted = self.accept();
+        if self.node.is_some() || self.had_agents || accepted > 0 {
+            self.alone_since = Instant::now();
+        } else if self.alone_since.elapsed() >= self.alone_end {
+            return false;
+        }
         // Idle (no node, nothing new): wait a tick. A node's read already waited one.
         if served.is_none() && accepted == 0 {
             std::thread::sleep(TICK);
@@ -1776,6 +1790,31 @@ mod tests {
             ending: None,
             token: None,
         }
+    }
+
+    /// F518966: a holder that never had an agent ends when no node comes. One that had an agent stays until a node took its end.
+    #[test]
+    fn a_holder_nobody_needs_ends_and_one_that_had_an_agent_stays() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("agora-ha-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for had_agents in [false, true] {
+            let mut holder = Holder::open(&home, Box::new(|_| None))
+                .map_err(|e| e.to_string())
+                .unwrap();
+            assert!(holder.tick(), "it waits for its node first");
+            holder.had_agents = had_agents;
+            holder.alone_end = Duration::from_millis(200);
+            let until = Instant::now() + Duration::from_secs(1);
+            let mut runs = true;
+            while runs && Instant::now() < until {
+                runs = holder.tick();
+            }
+            assert_eq!(runs, had_agents);
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// F518965: a socket whose holder is gone but whose lock a starting child still has is waited for; one that is served is refused

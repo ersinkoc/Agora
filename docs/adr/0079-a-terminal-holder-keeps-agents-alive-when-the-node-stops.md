@@ -70,6 +70,9 @@ and typed through them.
    - **It keeps what a node has not collected** (added in review, after acceptance). An agent that ends while no node is attached
      leaves its exit status and its buffered output in the holder. The holder keeps them, and keeps running, until a node attaches
      and takes them; only then does a holder with no agents left end. A holder with nothing but ended agents is one idle process.
+   - *Note, 2026-12-23 (F518966):* a holder that never had an agent and has had no node for 60 seconds ends by itself. Started just as
+     everything was stopped, it stayed for good with nothing to keep, and no command named it. The decision above is unchanged: it protects
+     agents and what they left, and such a holder has neither.
    - **Plain `agora down`** stops the node and leaves the agents running in the holder. The next `agora` start reattaches. The
      `agora down` output and `agora status` say how many agents keep running.
 3. **Attach without a hop on the hot path.** When the node attaches, the holder gives it duplicates of each terminal's pipe ends
