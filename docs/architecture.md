@@ -279,7 +279,8 @@ that agent, not the node with all its agents. Such an agent is therefore no long
 service (`systemctl --user stop`) does not reach it, and accounting by the service's group does not count it. The node checks once,
 off the start path and with a 2 s limit, whether scopes work; until the check answers, agents start as before. When a scoped start
 fails within 2 s, the node checks again: agents go on getting scopes until that check says no, and the agent that failed starts again only
-after the answer, once more outside a scope when it is no, even if its restarts are used up (`agora_platform::in_own_scope`;
+after the answer, once more outside a scope when it is no, even if its restarts are used up; a no is asked again by a start at least a
+minute later (`agora_platform::in_own_scope`;
 for an adapter, a start whose session could not open and whose process already failed; the node then checks at once, and only when
 scopes no longer work tries that start once more outside a scope in the same call, t-11854; an agent, terminal or adapter, whose own
 environment sets `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS` is never put in one, since that check goes the node's way to the

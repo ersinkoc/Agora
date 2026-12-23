@@ -3639,12 +3639,46 @@ const SCOPES_NO: u8 = 3;
 const SCOPES_AGAIN: u8 = 4;
 /// A user manager that has not answered by then is taken as missing (systemd-run itself waits up to 25 s for D-Bus).
 const SCOPES_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long a no holds before a start asks again: it may only have been a busy machine, as at login, or a user manager that came back.
+const SCOPES_NO_HOLDS: std::time::Duration = std::time::Duration::from_secs(60);
+/// When the present no was first met by a question, or last asked again.
+static SCOPES_NO_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 /// Whether agents start in scopes of their own now. Never waits: the first call starts the check on a thread of its own, and until it
 /// answers agents start as before (a slow or wedged user manager never holds up a start, which runs under the supervisor's lock). A yes
-/// that is checked again stays one meanwhile: one agent that fails at once leaves the others their scopes.
+/// that is checked again stays one meanwhile: one agent that fails at once leaves the others their scopes. A no is asked again, beside the
+/// start that asks, at most once in [`SCOPES_NO_HOLDS`].
 pub(crate) fn user_scopes() -> bool {
-    scopes_now(&SCOPES, || probe_scopes(SCOPES_PROBE_TIMEOUT))
+    scopes_or_again(&SCOPES, &SCOPES_NO_AT, SCOPES_NO_HOLDS, || {
+        probe_scopes(SCOPES_PROBE_TIMEOUT)
+    })
+}
+
+fn scopes_or_again(
+    state: &'static std::sync::atomic::AtomicU8,
+    no_at: &std::sync::Mutex<Option<std::time::Instant>>,
+    holds: std::time::Duration,
+    probe: fn() -> bool,
+) -> bool {
+    if scopes_now(state, probe) {
+        return true;
+    }
+    if state.load(std::sync::atomic::Ordering::Acquire) == SCOPES_NO {
+        let mut at = no_at.lock().unwrap_or_else(|e| e.into_inner());
+        let ask = at.is_some_and(|t| t.elapsed() >= holds);
+        if at.is_none() || ask {
+            *at = Some(std::time::Instant::now());
+        }
+        if ask {
+            start_probe(state, SCOPES_NO, SCOPES_CHECKING, probe);
+        }
+    }
+    false
+}
+
+/// A no that may come now is a new one: it holds its whole time.
+fn forget_scopes_no() {
+    *SCOPES_NO_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 fn scopes_now(state: &'static std::sync::atomic::AtomicU8, probe: fn() -> bool) -> bool {
@@ -3926,6 +3960,7 @@ pub(crate) fn collect_empty_scopes() {
 /// [`crate::recheck_own_scopes`] on Linux: a scoped start that ended at once may mean the user manager went away (a session ended,
 /// D-Bus restarted). Until the check answers the scopes stay on, and a no turns them off.
 pub(crate) fn recheck_own_scopes() -> bool {
+    forget_scopes_no();
     start_probe(&SCOPES, SCOPES_YES, SCOPES_AGAIN, || {
         probe_scopes(SCOPES_PROBE_TIMEOUT)
     })
@@ -3940,6 +3975,7 @@ pub(crate) fn own_scopes_checked_again() -> bool {
 pub(crate) fn own_scopes_now() -> bool {
     use std::sync::atomic::Ordering;
     let ok = probe_scopes(SCOPES_PROBE_TIMEOUT);
+    forget_scopes_no();
     SCOPES.store(if ok { SCOPES_YES } else { SCOPES_NO }, Ordering::Release);
     ok
 }
@@ -4921,6 +4957,28 @@ mod scope_tests {
             "a no is not rechecked"
         );
         WORKS.store(SCOPES_NO, Ordering::Release);
+    }
+
+    /// A no is no last word: a check that took too long on a busy machine, as at login, left every later agent without a scope.
+    #[test]
+    fn a_no_for_agents_scopes_is_asked_again_after_a_while() {
+        use std::sync::atomic::AtomicU8;
+        use std::time::Duration;
+        static WORKS: AtomicU8 = AtomicU8::new(SCOPES_UNKNOWN);
+        let at = std::sync::Mutex::new(None);
+        let hour = Duration::from_secs(3600);
+        assert!(!scopes_or_again(&WORKS, &at, hour, || false));
+        assert_eq!(settle(&WORKS), SCOPES_NO);
+        for _ in 0..3 {
+            assert!(!scopes_or_again(&WORKS, &at, hour, || unreachable!()));
+            assert_eq!(settle(&WORKS), SCOPES_NO, "it holds for its time");
+        }
+        assert!(
+            !scopes_or_again(&WORKS, &at, Duration::ZERO, || true),
+            "the start that asks again does not wait"
+        );
+        assert_eq!(settle(&WORKS), SCOPES_YES);
+        assert!(scopes_or_again(&WORKS, &at, hour, || unreachable!()));
     }
 
     /// t-13310: a confined job's scopes are off after a no, and each later question asks again beside itself, one at a time.
