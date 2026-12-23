@@ -27,7 +27,7 @@ To give someone else their own account, follow [Work as a team](team.md).
 3. If both screens agree, choose **Numbers match…** and confirm with **Yes, they match** when prompted.
    The new browser opens your account automatically.
 
-In 0.3.76 the card asks you to compare the number. From 0.3.77, a trusted device can also offer
+When the new browser supplies a device key and the card shows its fingerprint, a trusted device can also offer
 **Also trust it on my machines**. It starts unchecked. Select it only if the fingerprints match and you want the new browser to
 approve actions on your machines.
 
@@ -56,8 +56,8 @@ address your phone can reach, then return to the card.
 **Open to the internet** warns that Tailscale Funnel is on. **Another Tailscale rule** means a rule
 you set up separately uses the same port.
 
-In 0.3.76 and 0.3.77 the card is read-only. Follow section A to set up Tailscale on the server.
-In builds with the access buttons, use a trusted device and choose **Turn on Tailscale access**.
+If the card is read-only, follow section A to set up Tailscale on the server.
+If it offers **Turn on Tailscale access**, choose it on a trusted device.
 The device signs the change and the machine running the hub checks it. Wait for the address to appear.
 **Turn off Tailscale access** removes the access set up here. If the change fails, check the
 screen password, Tailscale sign-in and port availability before trying again.
