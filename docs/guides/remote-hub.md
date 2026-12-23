@@ -151,7 +151,8 @@ own, so a browser warns: open the certificate in the browser's warning (its cert
 above it, the hub's certificate authority), check that authority's SHA-256 fingerprint against `agora hub fingerprint`, and accept
 it for this address. Do not add the hub's certificate authority (`ca.pem`) to the device's trusted certificates to silence the warning: the
 device would then take it for every site, not only the hub (T85 in the threat model). Where Tailscale is possible, section A gives a
-certificate browsers trust.
+certificate browsers trust. It also makes the next opening fast: Chrome and Edge keep nothing from a hub whose warning was accepted
+and load the whole window, about 1 MB, every time; the desktop app keeps it either way.
 
 1. **First run, naming the public address and port.** Use the public IP assigned to a network interface on your server:
    ```

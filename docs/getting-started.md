@@ -36,7 +36,9 @@ You can start Agora by hand without systemd.
    Use `agora web` to choose the browser for this run (the browser
    warns about the hub's own certificate: accept it for this address after checking the fingerprint, `agora hub fingerprint`, but do
    not add the hub's certificate authority to the device's trusted certificates, which would let it vouch for every site; `agora
-   remote tailscale --serve` gives a certificate browsers trust, with no warning); over SSH, on Linux without a display, in CI or with `AGORA_NO_BROWSER`
+   remote tailscale --serve` gives a certificate browsers trust, with no warning; Chrome and Edge keep nothing from a hub whose
+   warning was accepted, so they load the whole window, about 1 MB, at every opening, where a trusted certificate or the desktop app
+   loads it once); over SSH, on Linux without a display, in CI or with `AGORA_NO_BROWSER`
    set it prints the address to open instead. On a machine that joined a hub elsewhere, `agora web` is `agora panel`: it opens the hub's
    window through this machine's node and runs until Ctrl+C; plain `agora` does the same there when its interface is the browser.
    `agora desktop` opens the installed desktop app instead (ADR-0048 Amendment F), on this machine's hub or the one it joined: the app's

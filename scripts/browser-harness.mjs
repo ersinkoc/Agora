@@ -228,6 +228,9 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     mkdirSync(proj);
     for (const a of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'init']]) execFileSync('git', ['-C', proj, ...a], { env });
     // The hub can be stopped and started again on the same data and port (outage scripts); `close` stops whichever runs.
+    // `web` is given to the hub as `--web DIR`, and the hub serves such a folder raw (no stored gzip, crates/agora-hub/src/web.rs): about
+    // 3.5 MB where the embedded window sends 1.08 MB. Bytes or load times measured here are not the product's; for those pass `web: ''`
+    // with a binary whose window is embedded (2026-12-23: 35 s against 9.3 s for a first load at 1 Mbit).
     let hub;
     const startHub = remote ? () => {} : (assets = web) => { hub = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, ...(browserRelay ? ['--preview-ports', `${previewPort}-${previewPort}`] : []), ...(assets ? ['--web', assets] : [])], { env, stdio: output('hub') }); children.push(hub); };
     const stopHub = remote ? async () => {} : () => new Promise(resolve => { if (hub.exitCode !== null || hub.signalCode !== null) { resolve(); return; } hub.once('exit', () => resolve()); hub.kill('SIGKILL'); });

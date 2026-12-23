@@ -290,6 +290,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   but it changes that bound. Lazy-loading frees nothing: `check-web-size` counts every file of dist. Also measured and not worth it:
   dropping `create` (287 B), re-encoding `oak.webp` (13 kB, visible grain), unused CSS (about 3 kB), unused locale keys (about
   3.5 kB a language; most keys are built from a prefix). The limit can be raised when a feature needs it.
+- **Web bundle: the sign-in entry is over its budget, counted with what it imports** (2026-12-23, **waits for the maintainer**).
+  `scripts/check-web-size.mjs` measures the entry as its one file: 199,774 of 207,000 gzip on dfa45df57. The bundler splits seven chunks
+  out of it that the sign-in screen loads too (React's runtime, the English words, the icons and four more), 217,068 bytes in all, and
+  the check counts them with the window (763,803 of 776,000, of which 746,509 are the window's own). The sum, 963,577, is within the
+  session's 987,000. A check that counts the entry with its chunks, with the sign-in and window budgets moved to 220,000 and 767,000
+  (sum unchanged), waits for the maintainer's word; until then a change of the chunk graph moves bytes between the two budgets
+  unseen (moving the gallery out of the window was measured that day: +2.3 kB in all, read as the window 113 % full; dropped).
+- **Web timing through the browser harness is not the product's** (2026-12-23). `scripts/browser-harness.mjs` gives the hub `--web DIR`,
+  served raw: a first load at 200 ms and 1 Mbit took 35 s there and 9.3 s through the embedded window (1,075,584 bytes over the wire,
+  everything gzip, assets kept for a year). Its hub's certificate is self-signed, and Chromium keeps no HTTP cache for an origin with a
+  certificate error, so a second load cannot be measured there either. A timing script that needs the product's numbers starts the
+  hub without `--web`, on a binary whose window is embedded, and a second load needs a certificate the browser trusts.
 - **Project specialists in running flows and board handover** (t-7148, ADR-0185, 2026-12-14).
   The owner can assign a specialty to a run and reuse its brief at launch. The wire fields are defined.
   `flow.specialists.v1` is advertised since ADR-0185 step 14 (t-9230), after the owner UI, both writers, restarts, relay, the pin and
@@ -927,6 +939,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   150 ms resets the 900 ms silence interval. Six extra 225 ms stalls on the original reproduced the timeout.
   Both trees passed 10/10 alone. Record the gaps if it recurs. Neither control proves the scheduling of the
   original failures. Both passed in the full four-thread run (1 923 passed, 31 ignored).
+- **The phone sheet's Forward test failed once under load** (WHITE, 2026-12-23, t-13718). In the whole four-worker vitest run on
+  `8e62281cd` with t-13718, `src/components/agentSheet.test.tsx` "keeps Forward onto the entry of a sheet that closed on its own
+  where it was" saw `onEntry()` true at line 146 after `settled()`. It passed 3 of 3 alone and 3 of 3 beside reachable; t-13718
+  does not touch the sheet. `settled()` waits a fixed number of turns; waiting for the entry's own state would not depend on load.
 - **Two Windows timeouts under load** (t-13262, 2026-12-23). In the combined adapter and
   node run, `skip_approval.rs` did not see the slow agent within 10 seconds, and
   `terminal.rs` took 6.156 seconds to echo input beside a flood (limit 2 seconds).
