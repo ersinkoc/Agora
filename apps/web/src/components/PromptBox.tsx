@@ -81,8 +81,9 @@ const keptLines = new WeakMap<ChatSource, { lines: ChatLine[]; trimmed: number }
 
 // Switching back to the terminal, opening another agent or the window crossing the phone width (t-11898: the conversation is drawn
 // again there) unmounts the composer. Only keep a person's unsent draft, its words and its waiting images, in this connection, never a
-// prepared plugin message or a submission in flight (one that then does not go is kept after all, see `go`).
-const composerDrafts = new WeakMap<ChatSource, { agent: string; text: string; images: readonly ComposerImage[]; asked?: Asked }>();
+// prepared plugin message or a submission in flight (one that then does not go is kept after all, see `go`; F518901: what the box got after
+// it, words and images, is kept, `after`, and a message that then does not go comes back before it).
+const composerDrafts = new WeakMap<ChatSource, { agent: string; text: string; images: readonly ComposerImage[]; asked?: Asked; after?: true }>();
 
 /** F518530: a message that was sent and never answered, with the key it went under. The very same draft goes again under that key, so an
  *  agent that did get it does not get it twice; a changed one is a message of its own. */
@@ -272,6 +273,13 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       const text = pluginNow.current ? '' : textNow.current;
       if (!busyRef.current && (text || imagesNow.current.length > 0)) {
         composerDrafts.set(draftSource, { agent: agent.id, text, images: imagesNow.current, asked: asked.current?.body === text.trim() ? asked.current : undefined });
+      } else if (busyRef.current) {
+        // F518901: left while a message is on its way, what the box got after Send is the person's (`go` keeps it when the box stays):
+        // words that no longer read as that message, images it did not carry. Not the message itself: its answer settles it (`keepUnsent`).
+        const carried = flying.current?.images ?? [];
+        const later = text.trim() !== flying.current?.body ? text : '';
+        const added = imagesNow.current.filter((i) => !carried.includes(i));
+        if (later.trim() || added.length > 0) composerDrafts.set(draftSource, { agent: agent.id, text: later, images: added, after: true });
       }
       asked.current = undefined;
     };
@@ -533,7 +541,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const stillAsked = (r: boolean | PromptResult): Asked | undefined =>
       typeof r !== 'boolean' && !r.ok && (r.unanswered || (again && r.code === 'node.offline')) ? { body, images: carried, key } : undefined;
     const keepUnsent = (r?: boolean | PromptResult) => {
-      if (draftSource && !prepared && !composerDrafts.has(draftSource)) composerDrafts.set(draftSource, { agent: agent.id, text, images: carried, asked: r === undefined ? undefined : stillAsked(r) });
+      if (!draftSource || prepared) return;
+      const kept = composerDrafts.get(draftSource);
+      if (!kept) composerDrafts.set(draftSource, { agent: agent.id, text, images: carried, asked: r === undefined ? undefined : stillAsked(r) });
+      // F518901: the words typed after Send were kept when the box was left; the message that did not go comes back before them.
+      else if (kept.after && kept.agent === agent.id) {
+        const words = !kept.text.trim() ? text : kept.text.trimStart().startsWith(body) ? kept.text : `${body}\n\n${kept.text}`;
+        composerDrafts.set(draftSource, { agent: agent.id, text: words, images: [...carried, ...kept.images.filter((i) => !carried.includes(i))] });
+      }
     };
     let r: boolean | PromptResult;
     try {

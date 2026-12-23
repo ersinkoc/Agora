@@ -261,6 +261,27 @@ describe("a chat composer's draft across a new draw", () => {
       {layout === 'desk' ? <div key="desk"><PromptBox agent={agent()} source={source} send={vi.fn()} /></div> : <section key="phone"><PromptBox agent={agent()} source={source} send={vi.fn()} /></section>}
     </ComposerImagesContext.Provider>));
 
+  // F518901: the window crosses the phone width while a message is on its way: what was typed after Send is in the new box.
+  it('keeps what was typed after Send when the window crosses the phone width before the answer', async () => {
+    const { target } = machine();
+    let answer: (r: PromptResult) => void = () => {};
+    const prompt = vi.fn(() => new Promise<PromptResult>((r) => { answer = r; }));
+    const draw = (layout: 'desk' | 'phone') => act(() => root.render(
+      <ComposerImagesContext.Provider value={() => target}>
+        {layout === 'desk' ? <div key="desk"><PromptBox agent={agent()} source={source} send={prompt} /></div> : <section key="phone"><PromptBox agent={agent()} source={source} send={prompt} /></section>}
+      </ComposerImagesContext.Provider>));
+    draw('desk');
+    type('fix it');
+    act(() => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); });
+    await settle();
+    type('and then this');
+    draw('phone');
+    await settle();
+    expect(box().value).toBe('and then this');
+    await act(async () => { answer({ ok: true }); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    expect(box().value).toBe('and then this');
+  });
+
   it('keeps the words and the images when the window crosses the phone width, and adds after them', async () => {
     const { target } = machine();
     swap(target, 'desk');
@@ -348,6 +369,97 @@ describe("a chat composer's draft across a new draw", () => {
     await settle();
     expect(box().value).toBe('and then this');
     expect(thumbs()).toBe(0);
+  });
+
+  // F518901: the person left before the answer came. What they typed after Send is theirs; the message on its way is settled by its answer
+  // alone: one that went never comes back, one that did not comes back before the later words.
+  const typedAfter = async (result: PromptResult, images: boolean) => {
+    const { target } = machine();
+    const { prompt, answer } = answering();
+    show(target, prompt);
+    if (images) await pick(gif('a.gif'));
+    type('fix it');
+    await press();
+    await until(() => prompt.mock.calls.length > 0);
+    if (images) await pick(gif('b.gif'));
+    type('and then this');
+    leave();
+    await act(async () => { answer(result); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    show(target, vi.fn());
+    await settle();
+  };
+  it('keeps what was typed while the message was on its way when the person left before its answer', async () => {
+    await typedAfter({ ok: true }, false);
+    expect(box().value).toBe('and then this');
+  });
+  it('brings a message that did not go back before what was typed after it, with the images of both once', async () => {
+    await typedAfter({ ok: false, code: 'agent.exited' }, false);
+    expect(box().value).toBe('fix it\n\nand then this');
+    leave();
+    source = { connect(on) { on([], true); return { close() {} }; } };
+    await typedAfter({ ok: false, code: 'agent.exited' }, true);
+    expect(box().value).toBe('fix it\n\nand then this');
+    expect(thumbs()).toBe(2);
+  });
+  it('finds a short failed message in the later words only where they start with it', async () => {
+    for (const [sent, later, want] of [['ok', 'look ok then', 'ok\n\nlook ok then'], ['fix it', 'fix it and more', 'fix it and more']] as const) {
+      source = { connect(on) { on([], true); return { close() {} }; } };
+      const { target } = machine();
+      const { prompt, answer } = answering();
+      show(target, prompt);
+      type(sent);
+      await press();
+      type(later);
+      leave();
+      await act(async () => { answer({ ok: false, code: 'agent.exited' }); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+      show(target, vi.fn());
+      await settle();
+      expect(box().value).toBe(want);
+      leave();
+    }
+  });
+  it('keeps an image added after Send with no other words, and brings back the failed message beside it', async () => {
+    for (const [result, words] of [[{ ok: true }, ''], [{ ok: false, code: 'agent.exited' }, 'fix it']] as const) {
+      source = { connect(on) { on([], true); return { close() {} }; } };
+      const { target } = machine();
+      const { prompt, answer } = answering();
+      show(target, prompt);
+      type('fix it');
+      await press();
+      await until(() => prompt.mock.calls.length > 0);
+      await pick(gif('b.gif'));
+      leave();
+      await act(async () => { answer(result as PromptResult); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+      show(target, vi.fn());
+      await settle();
+      expect(box().value, JSON.stringify(result)).toBe(words);
+      expect(thumbs()).toBe(1);
+      leave();
+    }
+  });
+  it('back before the answer: the message on its way is not in the box, whatever the answer', async () => {
+    for (const [result, later] of [[{ ok: true }, ''], [{ ok: false, code: 'agent.exited' }, 'fix it']] as const) {
+      source = { connect(on) { on([], true); return { close() {} }; } };
+      const { target } = machine();
+      const { prompt, answer } = answering();
+      show(target, prompt);
+      type('fix it');
+      await press();
+      leave();
+      show(target, prompt);
+      await settle();
+      expect(box().value, JSON.stringify(result)).toBe('');
+      await act(async () => { answer(result as PromptResult); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+      await settle();
+      expect(box().value).toBe('');
+      expect(host.textContent).not.toContain('No answer came back');
+      // One that did not go is the next draft, as before (t-12566's limit: not in the box already shown).
+      leave();
+      show(target, vi.fn());
+      await settle();
+      expect(box().value, JSON.stringify(result)).toBe(later);
+      leave();
+    }
   });
 
   it('keeps the words and images of a message that did not go, also when the person had left', async () => {
