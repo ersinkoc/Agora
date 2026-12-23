@@ -1,0 +1,1 @@
+- If a chat permission request ends before your answer reaches the agent, the ACP bridge now tells you that the request ended and nothing was sent (t-13559).

@@ -3101,12 +3101,26 @@ fn a_queued_prompt_the_adapter_does_not_answer_in_time_stays_marked_not_confirme
 /// conversation pending for good: it is shown as cancelled, and the user gets the error.
 #[test]
 fn a_decision_the_adapter_cannot_take_does_not_leave_the_permission_entry_pending() {
+    undelivered_permission("ask-error");
+}
+
+#[test]
+fn an_answer_to_an_ended_permission_names_the_nodes_card_and_cancels_it_once() {
+    undelivered_permission("ask-ended");
+}
+
+#[test]
+fn an_untagged_invalid_answer_stays_internal() {
+    undelivered_permission("ask-bare");
+}
+
+fn undelivered_permission(question: &str) {
     use agora_node::approvals::signed_message;
     use v1::event::Body;
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let e = env("permission-undeliverable");
+    let e = env(question);
     add_manifest(
         &e,
         "ad.toml",
@@ -3120,7 +3134,7 @@ fn a_decision_the_adapter_cannot_take_does_not_leave_the_permission_entry_pendin
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
         attachment_ids: Vec::new(),
         agent_id: s.agent_id.clone(),
-        text: "ask-error".into(),
+        text: question.into(),
     })));
     let end = Instant::now() + Duration::from_secs(15);
     let id = loop {
@@ -3160,11 +3174,22 @@ fn a_decision_the_adapter_cannot_take_does_not_leave_the_permission_entry_pendin
     let info = r
         .expect("io")
         .expect_err("the decision did not reach the agent");
-    assert_eq!(info.code, "internal");
-    assert_eq!(
-        info.params["incident_id"].value,
-        Some(v1::param_value::Value::Str("approval.resolve".into()))
-    );
+    if question == "ask-ended" {
+        assert_eq!(info.code, "approval.answered_elsewhere");
+        assert_eq!(
+            info.params["approval_id"].value,
+            Some(v1::param_value::Value::Str(id.clone()))
+        );
+    } else {
+        assert_eq!(info.code, "internal");
+        assert_eq!(
+            info.params["incident_id"].value,
+            Some(v1::param_value::Value::Str("approval.resolve".into()))
+        );
+    }
+    assert_eq!(n.approvals.pending_count(), 0);
+    n.approvals
+        .announce_waiting(|_| panic!("the card returned at reconnect"));
     assert_eq!(outcome(), Some(v1::PermissionOutcome::Cancelled as i32));
     // Codex review of #794: the request is over, so the hub is told as for a cancelled turn (unsigned, not approved), or it would
     // keep showing an approval the node no longer holds.

@@ -1034,6 +1034,10 @@ fn a_decision_the_bridge_cannot_deliver_is_refused() -> Result<(), Box<dyn std::
         resolve(&mut b, id, approval)?;
         let reply = answer(&b.out, id).ok_or("no reply")?;
         assert_eq!(reply["error"]["code"], -32602, "{approval}: {reply}");
+        assert_eq!(
+            reply["error"]["data"]["code"],
+            "approval.answered_elsewhere"
+        );
         assert!(reply.get("result").is_none(), "{approval}: {reply}");
         assert!(states(&b.out).is_empty(), "{approval}");
         assert!(
@@ -1085,6 +1089,15 @@ fn a_decision_the_bridge_cannot_deliver_is_refused() -> Result<(), Box<dyn std::
         answer_to(&sent.take(), "perm-2").as_deref(),
         Some("selected")
     );
+    // A second answer cannot be delivered again, even if the request id is still on the node.
+    resolve(&mut b, 24, &approval)?;
+    let duplicate = answer(&b.out, 24).ok_or("no reply")?;
+    assert_eq!(duplicate["error"]["code"], -32602);
+    assert_eq!(
+        duplicate["error"]["data"]["code"],
+        "approval.answered_elsewhere"
+    );
+    assert!(sent.take().is_empty());
     Ok(())
 }
 
@@ -1759,6 +1772,12 @@ fn an_answer_the_agent_did_not_offer_is_refused_and_keeps_the_request(
             "{options} {scope}: the request is still held"
         );
         assert!(states(&b.out).is_empty());
+        // A refusal of the scope leaves this same question answerable.
+        let _ = b.handle_node(&json!({"jsonrpc":"2.0","id":33,"method":"approval/resolve",
+            "params":{"approvalId":approval,"approved":false,"scope":"APPROVAL_SCOPE_ONCE"}}))?;
+        assert_eq!(reply_to(&b.out, 33).ok_or("no reply")?["result"], json!({}));
+        assert!(answer_to(&sent.take(), "p").is_some());
+        assert!(!b.perms.contains_key(&approval));
     }
     // A deny still works on an always-only request (a signed ONCE deny stays valid there).
     let (mut b, sent) = bridge_with_agent()?;

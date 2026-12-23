@@ -524,6 +524,16 @@ pub(super) fn client_call_error<'a>(
             waited_ms: 0,
             given: false,
         },
+        // The same number also covers invalid options. Only accept the explicit reason, never a peer's card id.
+        e @ HostError::Rpc { code: -32602, .. }
+            if call == "approval"
+                && matches!(e.reason(), Some(("approval.answered_elsewhere", _))) =>
+        {
+            SupervisorError::Adapter {
+                code: "approval.answered_elsewhere",
+                params: Vec::new(),
+            }
+        }
         e => {
             reason_among(e, &[agora_protocol::ErrorCode::AdapterAgentExited]).unwrap_or_else(|e| {
                 if call == "prompt" {

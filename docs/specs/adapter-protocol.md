@@ -305,7 +305,9 @@ agent can send is longer than the adapter protocol's line limit. A request that 
 notice. The bridge declares the capability `approval_scopes`. A decision for an approval the bridge no longer holds (it
 answered the request `cancelled` itself, by the rules above, or never knew it) is refused with a JSON-RPC error (`-32602`) and the
 agent is sent nothing; the node then marks the conversation's entry cancelled and publishes the approval as resolved, not approved
-and unsigned (as when a turn is cancelled), so the hub clears it. The bridge acknowledges the decision once it is queued for the
+and unsigned (as when a turn is cancelled), so the hub clears it. On this `approval/resolve` error alone, the bridge may
+include `data.code = "approval.answered_elsewhere"` so the node reports that the request ended using its own card id
+(an untagged `-32602` still reports `internal`). The bridge acknowledges the decision once it is queued for the
 agent. A full or disconnected writer queue gets a JSON-RPC error (`-32603`); the node cancels its entry in this case too. The node learns of a
 cancelled permission when its decision is refused, and clears it: telling it the moment the bridge cancels would need a new adapter
 → node notification (follow-up). The bridge offers no capabilities: `fs/*` and `terminal/*`

@@ -292,7 +292,8 @@ impl<W: Write> Bridge<W> {
                     // never knew: the decision cannot reach the agent, so it is refused and the node cancels its entry.
                     if let Some(id) = &id {
                         self.send_node(&json!({"jsonrpc": "2.0", "id": id,
-                            "error": {"code": -32602, "message": "unknown approval"}}))?;
+                            "error": {"code": -32602, "message": "unknown approval",
+                                "data": {"code": "approval.answered_elsewhere"}}}))?;
                     }
                     return Ok(ControlFlow::Continue(()));
                 };

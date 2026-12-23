@@ -2137,6 +2137,10 @@ mod adapter_option_tests {
                     code: -32000,
                     data: None,
                 },
+                HostError::Rpc {
+                    code: if call == "prompt" { -32602 } else { -32000 },
+                    data: Some(serde_json::json!({"code": "approval.answered_elsewhere"})),
+                },
                 refused,
             ] {
                 let e = client_call_error("k", call, wait)(failure).to_protocol();

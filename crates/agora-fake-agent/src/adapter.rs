@@ -6,6 +6,8 @@
 //! - `first:TEXT`: says TEXT, then answers the prompt 300 ms later.
 //! - `hang`: does not answer the prompt for 30 s (an adapter that is stuck); writes `hang.txt` in its folder once it has read the
 //!   prompt, so a test knows the prompt reached it.
+//! - `ask-bare`: an invalid answer with no reason code.
+//! - `ask-ended`: the question ended while the answer was on its way.
 //! - `ask-error`: like `ask`, but answers the decision with a JSON-RPC error.
 //! - `ask-hang`: like `ask`, but never answers the decision (an adapter that is stuck while the node waits for it to take an answer,
 //!   ADR-0110).
@@ -444,6 +446,8 @@ pub fn run<R: BufRead, W: Write>(mut input: R, out: &mut W) -> io::Result<()> {
                             asked,
                             "ask"
                                 | "ask-error"
+                                | "ask-ended"
+                                | "ask-bare"
                                 | "ask-hang"
                                 | "ask-exited"
                                 | "ask-late"
@@ -498,6 +502,25 @@ pub fn run<R: BufRead, W: Write>(mut input: R, out: &mut W) -> io::Result<()> {
                             };
                             if m.get("method").and_then(Value::as_str) == Some("approval/resolve") {
                                 if let Some(id) = m.get("id") {
+                                    if text == "ask-bare" {
+                                        send(
+                                            out,
+                                            &json!({"jsonrpc":"2.0", "id":id, "error":{
+                                                "code":-32602, "message":"unknown approval"
+                                            }}),
+                                        )?;
+                                        break;
+                                    }
+                                    if text == "ask-ended" {
+                                        send(
+                                            out,
+                                            &json!({"jsonrpc":"2.0", "id":id, "error":{
+                                                "code":-32602, "message":"unknown approval",
+                                                "data":{"code":"approval.answered_elsewhere","params":{"approval_id":"ap-1"}}
+                                            }}),
+                                        )?;
+                                        break;
+                                    }
                                     if text == "ask-error" {
                                         // The adapter cannot take the decision (it answers with an error).
                                         send(

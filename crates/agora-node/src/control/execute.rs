@@ -1468,7 +1468,12 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                     if approvals.flight_undelivered(&id, true, false) {
                         settle.cancelled();
                     }
-                    return Err(sup_err(e));
+                    let error = sup_err(e);
+                    return Err(if error.code == ErrorCode::ApprovalAnsweredElsewhere {
+                        error.with("approval_id", id.as_str())
+                    } else {
+                        error
+                    });
                 }
             };
             if keep {
