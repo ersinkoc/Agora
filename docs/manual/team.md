@@ -4,8 +4,9 @@ A project's team is the roles its agents hold in that one project: one **leader*
 **communications** and **board_keeper** agents. A role describes what an agent does for the project. It grants nothing: approvals,
 confinement and the board's rules stay as they are. The window's **Team** view and the commands below read and change the same team.
 
-These commands run on the hub's machine, as the hub's owner, like `agora pair open`. They need the hub. The project's board and the agents'
-own work keep going without it.
+These commands run on the hub's machine, as the hub's owner, like `agora pair open`. They need the hub. If a machine loses contact with the hub, its agents keep
+working locally. On that machine a shared board call such as `task_list` returns `board.unavailable`. Once the machine
+reconnects, read the board again before acting. People and agents still connected may have moved a task.
 
 The first trial of a project's flow is written step by step, in Turkish, in `docs/guides/flow-trial-tr.md`.
 
@@ -37,12 +38,24 @@ role in prints `version 0` and says so on stderr.
 
 ## In the window
 
-Wherever the window names an agent that has a role, a small chip after its name says the role: in the sidebar's agent list, on a pane's
-head and tabs, on a task's card and in its details, on Team chat's lines, on the map, on the **Machines** page, on the phone's Home, and
-in the lists you choose an agent from (Team chat's **To**, **Hand on to**). The leader's chip is filled; the other roles are outlined. A
-role whose agent is not running under the run it was given (`not_running`, `not_bound`), or whose machine is offline, is a dashed, muted
-chip, and its tooltip says why. On a narrow window, on the phone's Home, and in the sidebar's list where it is narrow, the chip is one
-letter; its tooltip and a screen reader say the whole word. An agent with no role has no chip.
+Look for a role chip beside an agent's name in the sidebar, on a pane's head and tabs, on task cards and in task details,
+in Team chat, on the map, in **Machines** and on the phone's Home. The leader's chip is filled and the other roles are outlined.
+A muted chip with a dashed outline means the assigned run is inactive (`not_running`, `not_bound`) or the machine is offline.
+Point to the chip for the reason. Where space is tight the chip shows one letter. Its tooltip and a screen reader give
+the full role. An agent with no role has no chip.
+
+## When a machine goes offline
+
+In **Machines**, choose the offline machine to see when it was last seen and how many agents were running then.
+In Team chat's **To** menu, the role and status appear as text beside the name, for example **Developer: Offline**.
+
+- In a chat agent's conversation, **Machine away** means you can keep writing. The window keeps the draft.
+  Choose **Send** when the machine is back. Reconnecting alone does not send it.
+- If the connection drops while you answer an approval request, check the request after reconnection.
+  Answer again only if it is still pending.
+- A direct Team chat post can have an uncertain result. Check the conversation before sending again.
+  A project room post can reach just the connected machines. Check how many agents the window reports.
+  To hold a message for an offline machine, use the broadcast command below and check the waiting count.
 
 ## Message everyone
 
@@ -66,6 +79,7 @@ to reconnect. It cannot tell you whether an agent has read the message.
 
 Use `--keep` to request a waiting time for offline machines, from `5m` to `24h` (default `1h`). Only machines
 counted as waiting can receive the message later. Add `--wake` only if you want to notify idle agents now.
+You can send one broadcast per minute and six per hour across the window and command line.
 Each machine still applies its own rules for waking agents. A message grants no permissions.
 
 ## Change it

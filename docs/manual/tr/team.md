@@ -6,7 +6,9 @@ Rol ajanın projede ne yaptığını açıklar. Ek yetki vermez. Onaylar, sını
 Penceredeki **Ekip** görünümü ve aşağıdaki komutlar aynı ekibi okur ve değiştirir.
 
 Bu komutları `agora pair open` gibi Agora’nın çalıştığı makinede, Agora’nın sahibi olarak çalıştırın.
-Komutlar için Agora’nın çalışması gerekir. Bağlantı olmasa da proje panosu ve ajanların kendi işleri devam eder.
+Komutlar için Agora’nın çalışması gerekir. Bağlantısı kesilen makinedeki ajanlar yerel işlerini sürdürür.
+O makineden paylaşılan panoya yapılan `task_list` gibi çağrılar `board.unavailable` hatası verir.
+Bağlantı geri geldiğinde işlem yapmadan önce panoyu yeniden okuyun. Bağlantısı süren kişiler ve ajanlar görevleri taşımış olabilir.
 
 Bir proje akışının ilk denemesini Türkçe olarak adım adım `docs/guides/flow-trial-tr.md` dosyasında bulabilirsiniz.
 
@@ -40,11 +42,25 @@ Projede hiç kimseye rol verilmemişse komut `version 0` yazdırır ve durumu st
 
 Rolü olan ajanın adından sonra küçük bir rol etiketi görünür. Bunu yan çubuktaki ajan listesinde, bölme başlığında ve sekmelerde,
 görev kartında ve ayrıntılarında, Ekip sohbeti satırlarında, haritada, **Makineler** sayfasında ve telefonun ana ekranında görebilirsiniz.
-Ajan seçtiğiniz listelerde de görünür (Ekip sohbetinde alıcı seçerken veya görev devrederken).
 Liderin etiketi dolgulu, diğerlerininki çerçevelidir. Ajan rolü aldığı çalışmayı sürdürmüyorsa (`not_running`, `not_bound`) veya makinesi çevrimdışıysa
 etiket soluk ve kesik çizgili görünür. Nedenini görmek için işaretçiyi etiketin üzerine getirin.
 Dar pencerelerde, telefonun ana ekranında ve yan çubuk dar olduğunda listede yalnızca bir harf görünür.
 İpucunda ve ekran okuyucuda rolün tam adı yer alır. Rolü olmayan ajanda etiket görünmez.
+
+## Bir makine çevrimdışı olduğunda
+
+**Makineler** bölümünde çevrimdışı makineyi seçin. Makinenin en son ne zaman görüldüğünü ve o sırada kaç ajanın
+çalıştığını görebilirsiniz. **Ekip sohbeti** bölümündeki **Alıcı** menüsünde adın yanında rol ve durum yazıyla görünür
+(örneğin **Geliştirici: Çevrimdışı**).
+
+- Sohbet ajanının konuşmasında **Makine uzakta** yazarken taslağınızı yazmaya devam edebilirsiniz.
+  Pencere taslağı saklar. Bağlantı geri geldiğinde **Gönder** düğmesini seçin. Taslak kendiliğinden gönderilmez.
+- Onay isteğini yanıtlarken bağlantı kesilirse bağlantı geri geldiğinde isteği kontrol edin.
+  Yalnızca hâlâ yanıt bekliyorsa yeniden yanıtlayın.
+- Ekip sohbetinde tek bir ajana gönderdiğiniz mesajın ulaşıp ulaşmadığı belirsiz kalabilir.
+  Tekrar göndermeden önce konuşmayı kontrol edin. Proje odasına yazdığınız mesaj yalnızca bağlı makinelere ulaşabilir.
+  Pencerenin bildirdiği ajan sayısına bakın. Çevrimdışı bir makine için mesajı bekletmek istiyorsanız aşağıdaki
+  komutu kullanın ve kaç makinenin beklendiğini kontrol edin.
 
 ## Herkese mesaj gönderme
 
@@ -67,6 +83,7 @@ Ajanın mesajı okuyup okumadığını buradan öğrenemezsiniz.
 
 Çevrimdışı makineler için `--keep` ile `5m` ile `24h` arasında bir bekleme süresi isteyebilirsiniz (varsayılan `1h`).
 Mesajı daha sonra yalnızca bekleniyor sayılan makineler alabilir. Boştaki ajanlara hemen bildirim göndermek istiyorsanız `--wake` ekleyin.
+Pencereden ve komut satırından herkese gönderdiğiniz mesajların toplam sınırı dakikada bir, saatte altıdır.
 Her makine ajanları uyandırırken kendi kurallarını uygular. Mesaj izin vermez.
 
 ## Ekibi değiştirme

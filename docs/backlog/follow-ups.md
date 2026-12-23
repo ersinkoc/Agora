@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **An offline chat draft was empty once after a language change and reload** (t-13925, macOS, 0.3.97).
+  In the [two-machine check](../reviews/2026-12-23-offline-machine.md), later drafts survived the same steps.
+  On 246c45656 all 20 Chrome trials kept the text with the same agent offline, switching between English and Turkish.
+  The last key preceded reload by 4.6–9.2 ms in ten trials and 2006–2011.1 ms in ten. If it recurs, check the agent
+  and the draft handling changes by agent-169 and agent-313 before attributing the loss to reload.
 - **A handoff the other machine refuses says that machine is offline** (t-14036, read, not built). `board_for_node` in
   `crates/agora-hub/src/server/node_calls.rs` answers every refusal of the receiver's machine with `node.offline`, also when the
   machine is online and, for instance, the receiver's inbox has no room (`mesh.rate_limited`). The task goes back to the giver as it

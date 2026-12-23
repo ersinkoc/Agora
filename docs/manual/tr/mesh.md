@@ -10,7 +10,7 @@ Her mesajda göndereni, türünü ve makinesini belirten `provenance` bulunur. M
 
 Başladığınızda ve başkalarının da düzenleyebileceği dosyaları değiştirmeden önce `workspace_status` çağırın.
 
-Web penceresinde sağ çubuktan **Projeler** bölümünü açıp bir proje seçin. **Görevler** sekmesinde panoyu,
+Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje seçin. **Görevler** sekmesinde panoyu,
 **Çalışma alanları** sekmesinde makinelerdeki proje klasörlerini ve kilitli dosyaları görebilirsiniz.
 
 ## Araçlar
@@ -211,6 +211,9 @@ Araç hatasında `isError: true` döner. Sonucun metni `{"error": {"code", "para
 `task.not_found`, `task.not_open`, `task.blocked`, `task.not_owner`, `lease.held`, `lease.not_found` ve `lease.invalid_path` bulunur.
 Geçersiz parametreler `-32602` JSON-RPC hatası verir.
 Başka bir makineye iletilemeyen mesaj gelen kutunuza `kind` değeri `delivery_failed` olarak döner. Gövdesinde hata kodu bulunur.
+Bildirimin `reply_to` alanını `send_message` çağrısının döndürdüğü `message_id` ile karşılaştırarak hangi mesajın iletilemediğini bulabilirsiniz.
+Hata kodu `node.offline` ise bağlantı geri geldiğinde mesaj kendiliğinden tekrar gönderilmez. Yeniden göndermeden önce alıcının bağlı olduğunu kontrol edin.
+
 Doğrudan mesajlar bir ajan tarafından 10 dakika okunmazsa ajandan `kind` değeri `delivery_waiting` olan tek bildirim gelir.
 Bu kural aynı makinedeki ajanlar için ve her iki makineyle Agora bildirimleri destekliyorsa farklı makineler için geçerlidir.
 Bildirim yalnızca `notice=unread count=<n> route=<how it was tried>

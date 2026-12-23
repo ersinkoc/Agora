@@ -10,7 +10,7 @@ machine). Sensitive actions still need the person's approval, whatever a message
 
 Call `workspace_status` when you start, and before you edit files others may touch.
 
-In the web window, open **Projects** in the right rail and select a project. Its **Tasks** tab shows
+In the web window, open **Projects** in the navigation bar and select a project. Its **Tasks** tab shows
 the board, and **Workspaces** shows the project folders and locked files across machines.
 
 ## Tools
@@ -198,7 +198,11 @@ A tool error is a result with `isError: true` whose text is JSON `{"error": {"co
 `mesh.body_too_large`, `mesh.too_many_refs`, `mesh.too_many_asks`, `mesh.timeout`, `mesh.unavailable`, `task.not_found`,
 `task.not_open`, `task.blocked`, `task.not_owner`, `lease.held`, `lease.not_found`, `lease.invalid_path`. Bad arguments are the
 JSON-RPC error `-32602`. A message to another machine that could not be delivered comes back to your inbox as `kind`
-`delivery_failed`, with the error code as its body. Direct messages that wait unread for 10 minutes for an agent (of the same
+`delivery_failed`, with the error code as its body. The `message_id` returned by `send_message` lets you match
+the notice's `reply_to` to the original message. If the code is `node.offline`, reconnecting does not retry the message.
+Check that the recipient is back before sending again.
+
+Direct messages that wait unread for 10 minutes for an agent (of the same
 machine, or of another one when both machines and the hub carry notices) bring one `kind` `delivery_waiting` notice from it, in words only (`notice=unread count=<n> route=<how it was tried>
 reason=<why it did not reach>`), with `reply_to` the newest message; it is never counted as unread.
 
