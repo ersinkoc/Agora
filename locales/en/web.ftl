@@ -1544,6 +1544,9 @@ take-over-failed-untrusted = It was not changed: this browser is not one of your
 take-over-failed-changed = It was not changed: it was changed from somewhere else meanwhile. Look again and try once more.
 take-over-failed-unknown = It was not changed: this machine is no longer part of this Agora.
 take-over-failed-forbidden = Only the owner can change this.
+# F519017: the signed permission was sent and no answer came; the machine's card shows what is in force once the link is back.
+take-over-unanswered-allow = No answer came back, so this machine may already be allowed to take over. Its card shows it once your Agora answers.
+take-over-unanswered-stop = No answer came back, so this machine may no longer be allowed to take over. Its card shows it once your Agora answers.
 # ADR-0086 Amendment E (t-3558 S3b): automatic take-over, on the owner's Machines place.
 auto-takeover-title = Automatic take-over
 auto-takeover-off = Off. { $count } machines here may take over this Agora. Set them up to do it by themselves when the machine it runs on is lost.

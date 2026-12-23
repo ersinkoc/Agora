@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { errorText } from '../net/errorText';
-import { takeOverFailureKey, useTakeOverAccess, type TakeOverAccess } from '../net/standbyGrant';
+import { takeOverFailureKey, useTakeOverAccess, type TakeOverAccess, type TakeOverFailure } from '../net/standbyGrant';
 import { when } from '../net/time';
 import type { MachineModel } from '../net/view';
 import type { MenuItem } from '../layout/Menu';
@@ -18,7 +18,10 @@ export interface TakeOverAsk { machine: MachineModel; allow: boolean }
 
 /** Why a change did not happen: the window's own words for the refusals a person can act on, the shared error messages for the rest
  * (another Agora, a malformed permission, a draft that did not match), and a plain "try again" for a code with neither. */
-export function failureText(code: string): string {
+export function failureText(failure: TakeOverFailure, allow = true): string {
+  // F519017: the signed permission was sent and no answer came: it may be in force already (the card shows it once the link is back).
+  if (typeof failure !== 'string') return t(allow ? 'take-over-unanswered-allow' : 'take-over-unanswered-stop');
+  const code = failure;
   const own = takeOverFailureKey(code);
   return own !== 'take-over-failed' ? t(own) : errorText(code) ?? t('take-over-failed');
 }
@@ -78,7 +81,7 @@ export function TakeOverConfirm({ ask, onClose }: { ask: TakeOverAsk; onClose: (
   const access = useTakeOverAccess();
   const hasAccess = !!access;
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | undefined>();
+  const [failed, setFailed] = useState<TakeOverFailure | undefined>();
   const content = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
   const genRef = useRef(0);
@@ -122,7 +125,7 @@ export function TakeOverConfirm({ ask, onClose }: { ask: TakeOverAsk; onClose: (
           </Dialog.Title>
           <div id="take-over-body" className="col-start-2 m-0 min-w-0 text-muted">
             <p className="m-0">{t(ask.allow ? 'take-over-allow-body' : 'take-over-stop-body', { name })}</p>
-            {failed && <p role="alert" className="m-0 mt-1 text-danger">{failureText(failed)}</p>}
+            {failed && <p role="alert" className="m-0 mt-1 text-danger">{failureText(failed, ask.allow)}</p>}
           </div>
           <div className="col-span-2 mt-4 flex flex-wrap justify-end gap-2">
             <Button data-take-over-cancel disabled={busy} onClick={onClose}>{t('take-over-cancel')}</Button>

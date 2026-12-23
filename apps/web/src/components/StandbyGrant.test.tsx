@@ -161,3 +161,21 @@ describe('how the standby machine follows (t-947 4d-4)', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+// F519017 (t-14047): the signed permission was sent and no answer came: the confirm says it may be in force, for allow and for stop; a
+// refusal keeps its words.
+describe('a take-over permission whose answer was lost', () => {
+  const said = async (allow: boolean, result: Awaited<ReturnType<TakeOverAccess['set']>>) => {
+    setTakeOverAccess({ set: vi.fn(async () => result) });
+    act(() => root.render(<TakeOverConfirm ask={{ machine: machine(), allow }} onClose={() => {}} />));
+    await act(async () => button(t(allow ? 'take-over-allow-confirm' : 'take-over-stop-confirm'))?.click());
+    await flush();
+    return document.querySelector('[role=alert]')?.textContent ?? '';
+  };
+  it('says it may be in force, and a refusal still says it was not changed', async () => {
+    expect(await said(true, { unanswered: true })).toBe(t('take-over-unanswered-allow'));
+    expect(await said(false, { unanswered: true })).toBe(t('take-over-unanswered-stop'));
+    expect(await said(true, 'hub.standby_stale')).toBe(t('take-over-failed-changed'));
+    expect(t('take-over-unanswered-allow')).not.toBe(t('take-over-failed'));
+  });
+});

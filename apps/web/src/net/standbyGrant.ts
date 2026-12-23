@@ -7,6 +7,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { agora } from '../gen/agora.js';
 import type { Device } from './approval';
 import type { CommandBody } from './live';
+import { answerLost } from './requestKey';
 
 export type StandbyGrant = agora.v1.IStandbyGrant;
 
@@ -62,8 +63,9 @@ export function takeOverFailureKey(code: string | undefined): string {
 }
 
 /** What the owner's window can do: give or take back a machine's permission; resolves to `undefined` when the hub took it, else its
- * refusal's code. */
-export interface TakeOverAccess { set(nodeId: string, allowed: boolean): Promise<string | undefined> }
+ * refusal's code, or `{ unanswered: true }` (F519017) when the signed permission was sent and no answer came: it may be in force. */
+export type TakeOverFailure = string | { unanswered: true };
+export interface TakeOverAccess { set(nodeId: string, allowed: boolean): Promise<TakeOverFailure | undefined> }
 
 type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
 
@@ -71,15 +73,20 @@ type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$
 export function takeOverAccess(command: Command, device: Device): TakeOverAccess {
   return {
     async set(nodeId, allowed) {
+      // Only a lost answer to the signed set may have changed anything; one to the draft changed nothing.
+      let sent = false;
       try {
         const ok = await command('', { standbyGrantDraft: { nodeId, allowed } });
         const draft = ok.standbyGrantDraft?.grant;
         if (!draft || (draft.nodeId ?? '') !== nodeId || !!draft.allowed !== allowed) return 'protocol.invalid_message';
         const grant = await signStandbyGrant(device, draft);
+        sent = true;
         await command('', { standbyGrantSet: { grant } });
         return undefined;
       } catch (e) {
-        return (e as { code?: string }).code ?? 'hub.unreachable';
+        const err = (e ?? {}) as { code?: string; unanswered?: boolean };
+        if (sent && answerLost(err)) return { unanswered: true };
+        return err.code ?? 'hub.unreachable';
       }
     },
   };

@@ -1470,6 +1470,9 @@ take-over-failed-untrusted = Değiştirilmedi: bu tarayıcı artık bu Agora'da 
 take-over-failed-changed = Değiştirilmedi: bu arada başka bir yerden değiştirildi. Yeniden bakıp bir kez daha deneyin.
 take-over-failed-unknown = Değiştirilmedi: bu makine artık bu Agora'nın parçası değil.
 take-over-failed-forbidden = Bunu yalnızca sahip değiştirebilir.
+# F519017: needs a native read.
+take-over-unanswered-allow = Karşılık gelmedi; bu makineye devralma izni verilmiş olabilir. Agora'nız yanıt verdiğinde kartı bunu gösterir.
+take-over-unanswered-stop = Karşılık gelmedi; bu makinenin devralma izni kaldırılmış olabilir. Agora'nız yanıt verdiğinde kartı bunu gösterir.
 # ADR-0086 Amendment E (t-3558 S3b): sahibin Makineler sayfasında otomatik devralma.
 auto-takeover-title = Otomatik devralma
 auto-takeover-off = Kapalı. Buradaki { $count } makine bu Agora'yı devralabilir. Çalıştığı makine kaybolunca bunu kendiliğinden yapmaları için kurun.

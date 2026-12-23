@@ -3,6 +3,7 @@ import Long from 'long';
 import vectors from '../../../../schema/fixtures/standby-grant/signing-v1.json';
 import webSignature from '../../../../schema/fixtures/standby-grant/web-signature-v1.json';
 import { thisDevice, toHex, type KeyStore } from './approval';
+import { CommandError } from './live';
 import { applyEvent, fromSnapshot, machines } from './view';
 import { signStandbyGrant, standbyGrantMessage, takeOverAccess, takeOverFailureKey, takeOverOf, type StandbyGrant } from './standbyGrant';
 
@@ -97,5 +98,24 @@ describe('letting a machine take over (ADR-0086 Amendment B, t-947)', () => {
     applyEvent(v, 4, { producerId: 'laptop', body: 'nodeOnline', nodeOnline: { nodeId: 'laptop', hostname: 'laptop' } } as never);
     expect(shown().laptop?.serial).toBe(2);
     expect(takeOverOf('laptop', { ...g, nodeId: 'build' })).toBeUndefined();
+  });
+
+  // F519017 (t-14047): the signed permission was sent and its answer was lost: it may be in force, so it is not given as a refusal. A
+  // lost answer to the draft changed nothing and stays one.
+  it('gives a lost answer to the set as unanswered, never one to the draft', async () => {
+    const me = await thisDevice(memoryStore());
+    const draft = { groupId: '0123456789abcdef0123456789abcdef', nodeId: 'laptop', allowed: true, serial: 3, issuedAtMs: 5 };
+    const losing = (at: 'standbyGrantDraft' | 'standbyGrantSet', e: () => unknown) => vi.fn(async (_n: string, body: Record<string, unknown>) => {
+      if (at in body) throw e();
+      return { standbyGrantDraft: { grant: draft } };
+    });
+    expect(await takeOverAccess(losing('standbyGrantSet', () => new CommandError('node.offline', {}, true)) as never, me).set('laptop', true))
+      .toEqual({ unanswered: true });
+    expect(await takeOverAccess(losing('standbyGrantSet', () => new CommandError('node.timeout')) as never, me).set('laptop', true))
+      .toEqual({ unanswered: true });
+    expect(await takeOverAccess(losing('standbyGrantDraft', () => new CommandError('node.offline', {}, true)) as never, me).set('laptop', true))
+      .toBe('node.offline');
+    expect(await takeOverAccess(losing('standbyGrantSet', () => new CommandError('hub.standby_stale')) as never, me).set('laptop', true))
+      .toBe('hub.standby_stale');
   });
 });
