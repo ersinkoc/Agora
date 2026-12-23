@@ -45,7 +45,18 @@ export const attentionPrefs = {
   subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
   // For tests: forget what this visit held.
   reset() { mode = undefined; notify = undefined; remind = undefined; emit(); },
+  /** t-13718: another window of this browser changed one of these: read it again, as the sounds do (#1232). Each window decides alone
+   *  whether to tell, so one that kept an old choice in memory could leave the person untold. */
+  changedElsewhere(key: string | null) {
+    if (key !== null && key !== MODE_KEY && key !== NOTIFY_KEY && key !== REMIND_KEY) return;
+    if (key === null || key === MODE_KEY) mode = undefined;
+    if (key === null || key === NOTIFY_KEY) notify = undefined;
+    if (key === null || key === REMIND_KEY) remind = undefined;
+    emit();
+  },
 };
+// The browser tells every other window when one writes storage; `null` is a cleared storage.
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => attentionPrefs.changedElsewhere(e.key));
 
 // What the modal can do for an item. `answer`: a plain yes or no that is shown whole (the fleet console's `decidableInline`): Allow and
 // Deny. `review`: anything else that is a request (a start, settings, a long, multi-line or structured text, a hidden character, a machine

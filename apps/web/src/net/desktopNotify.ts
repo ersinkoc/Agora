@@ -41,7 +41,15 @@ export const desktopNotifyPrefs = {
   },
   subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
   reset() { prefs = undefined; listeners.forEach((l) => l()); },
+  /** t-13718: another window of this app changed them: read them again, as the sounds do (#1232). */
+  changedElsewhere(key: string | null) {
+    if (key !== null && key !== PREFS_KEY) return;
+    prefs = undefined;
+    listeners.forEach((l) => l());
+  },
 };
+// The browser tells every other window when one writes storage; `null` is a cleared storage.
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => desktopNotifyPrefs.changedElsewhere(e.key));
 
 // Whether this event may ask the app for a notification, by the rules above (the rate is `gate`).
 export function notifiable(ev: SoundEvent, p: DesktopNotifyPrefs, presence: SoundPresence, safe: boolean): boolean {
