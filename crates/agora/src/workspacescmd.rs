@@ -106,7 +106,7 @@ fn line(w: &Listed, now_ms: u64) -> String {
 /// What the node of the data folder `data` says runs where, when it runs. `Ok(None)`: no node runs; `Err`: one does and could not be
 /// asked, also one that refuses the connection because it can open no more files (t-13471): its lock on `data` tells.
 pub(crate) fn node_agents(socket: &Path, data: &Path) -> Result<Option<v1::AgentListResult>, ()> {
-    let mut c = match Client::connect(socket) {
+    let mut c = match Client::connect_within(socket, crate::NODE_ANSWER_WAIT) {
         Ok(c) => c,
         Err(e)
             if matches!(

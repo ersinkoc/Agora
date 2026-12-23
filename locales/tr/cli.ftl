@@ -1249,6 +1249,7 @@ status-update-auto-last-put-back = kendi yaptığı son güncelleme ({ $version 
 down-stopped = { $role } durduruldu (süreç { $pid }).
 down-stopped-supervised = { $role } ve gözeticisi durduruldu (süreç { $pid }).
 down-failed = { $role } durdurulamadı: { $reason }
+down-end-by-hand = Böyle kalırsa { $pid } numaralı süreci kendiniz sonlandırabilirsiniz. Sonra Agora'yı `agora` ile yeniden başlatın.
 down-still-running = durması istendikten 10 saniye sonra hâlâ çalışıyordu
 down-lock-busy = Süreç durdu, ama başka bir süreç { $path } dosyasını 10 saniyeden uzun süredir tutuyor (durdurulmuş ya da takılmış olabilir), bu yüzden eski kilit dosyası kaldı: zararsız, bir sonraki başlatma onu değiştirir. O süreci bulun ya da kapatın.
 down-nothing = Durdurulacak bir şey yok: `agora` şu anda çalışan hiçbir şey başlatmamış.

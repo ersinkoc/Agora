@@ -45,6 +45,44 @@ impl Client {
         }
     }
 
+    /// Like [`connect`](Self::connect), for a command that a person waits for: `TimedOut` when the node does not answer within `limit`.
+    /// The system takes a connection for a node that never looks at it (it hangs, or can open no more files), so an open connection says
+    /// nothing; the node is asked `ControlAuth` even without a token, which it answers at once and which does nothing (F518977). No command
+    /// was sent when this fails. Only for the node's own socket, not for an agent's mesh endpoint.
+    pub fn connect_within(path: &Path, limit: Duration) -> io::Result<Self> {
+        let until = Instant::now() + limit;
+        let mut tried = None;
+        loop {
+            let mut c = Self::open(path)?;
+            let token = crate::control_token::read_token(&crate::control_token::token_path(path));
+            if token.is_some() && tried == token {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "the node refused the control token",
+                ));
+            }
+            let ask = v1::CommandRequest {
+                request_id: "connect".into(),
+                command: Some(Cmd::ControlAuth(v1::ControlAuth {
+                    token: token.clone().unwrap_or_default(),
+                })),
+                ..Default::default()
+            };
+            let left = until.saturating_duration_since(Instant::now());
+            match c.request(&ask, left)?.result {
+                Some(Res::Err(e)) if e.code == ErrorCode::AuthUnauthenticated.as_str() => {
+                    if token.is_none() {
+                        // It asks for a token this process cannot read, and ended the connection: the caller's own command says so.
+                        return Self::open(path);
+                    }
+                    // As in `connect`: once more if the file changed since.
+                    tried = token;
+                }
+                _ => return Ok(c),
+            }
+        }
+    }
+
     /// Opens the socket and presents no token, as a client that does not know the token (an old one, a script, a confined agent) does. A
     /// node that requires the token answers every command but `ControlAuth` with `auth.unauthenticated`; tests use this to prove it.
     pub fn connect_unauthenticated(path: &Path) -> io::Result<Self> {

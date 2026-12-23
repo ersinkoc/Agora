@@ -2005,9 +2005,12 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     agora_platform::end_as_stopped()
 }
 
+/// How long a command waits for the node to answer at all before it is sent (F518977).
+pub(crate) const NODE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 fn connect(say: &Say, o: &Opts) -> Result<Client, ExitCode> {
     let path = socket_path(o);
-    Client::connect(&path).map_err(|e| {
+    Client::connect_within(&path, NODE_ANSWER_WAIT).map_err(|e| {
         say_unreachable(say, &path, &e);
         ExitCode::from(1)
     })

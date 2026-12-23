@@ -282,6 +282,10 @@ fn the_owner_without_a_token_in_hand_is_served_by_the_client_and_refused_when_un
     }
     // `agora`'s client: works, the contract does not change.
     assert_eq!(e.agents(), 0);
+    // A command's connection, which asks for a first answer (F518977), proves the token on the way.
+    let within = || Client::connect_within(&e.socket(), std::time::Duration::from_secs(30));
+    let list = |c: &mut Client| code_of(c.call(Cmd::AgentList(v1::AgentList::default())));
+    assert_eq!(list(&mut within().unwrap()), "ok");
     // A peer that presents nothing, or a wrong token, gets `auth.unauthenticated`; the wrong token also ends the connection.
     let mut c = Client::connect_unauthenticated(&e.socket()).unwrap();
     assert_eq!(
@@ -324,6 +328,11 @@ fn the_owner_without_a_token_in_hand_is_served_by_the_client_and_refused_when_un
     std::fs::write(&token, "a".repeat(64)).unwrap();
     let err = Client::connect(&e.socket()).err().expect("refused");
     assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    let err = within().err().expect("refused");
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    // No token to read (a confined agent): connected, and its command is told why it is refused.
+    std::fs::remove_file(&token).unwrap();
+    assert_eq!(list(&mut within().unwrap()), "auth.unauthenticated");
 }
 
 #[test]
@@ -340,6 +349,12 @@ fn without_confinement_nothing_changes_for_anyone() {
     let mut raw = Client::connect_unauthenticated(&e.socket()).unwrap();
     assert_eq!(
         code_of(raw.call(Cmd::AgentList(v1::AgentList::default()))),
+        "ok"
+    );
+    let mut within =
+        Client::connect_within(&e.socket(), std::time::Duration::from_secs(30)).unwrap();
+    assert_eq!(
+        code_of(within.call(Cmd::AgentList(v1::AgentList::default()))),
         "ok"
     );
     // `ControlAuth` is accepted with any value (a client with a stale token file from an earlier confining run).

@@ -1311,6 +1311,7 @@ status-update-auto-last-put-back = its last update by itself, to { $version }, d
 down-stopped = Stopped the { $role } (process { $pid }).
 down-stopped-supervised = Stopped the { $role } and its supervisor (process { $pid }).
 down-failed = Could not stop the { $role }: { $reason }
+down-end-by-hand = If it stays that way, you can end process { $pid } yourself. Then start Agora again with `agora`.
 down-still-running = it was still running 10 seconds after being asked to stop
 down-lock-busy = The process ended, but another process has held { $path } for more than 10 seconds (it may be stopped or hung), so its old lock file stays: harmless, the next start replaces it. Find that process, or end it.
 down-nothing = Nothing to stop: `agora` did not start anything that is still running.

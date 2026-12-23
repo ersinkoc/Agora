@@ -101,9 +101,18 @@ fn remove(say: &Say, store: &AccountStore, id: &str) -> ExitCode {
 /// yet) may use any of the kind's accounts, so it refuses too.
 fn refuse_while_running(say: &Say, o: &Opts, kind: &str, id: &str) -> Result<(), ExitCode> {
     use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
-    let Ok(mut c) = agora_node::control::Client::connect(&crate::socket_path(o)) else {
-        say.err(key!("cli-account-remove-needs-node"), &[]);
-        return Err(ExitCode::from(1));
+    let path = crate::socket_path(o);
+    let mut c = match agora_node::control::Client::connect_within(&path, crate::NODE_ANSWER_WAIT) {
+        Ok(c) => c,
+        // F518977: one that runs and does not answer is not to be started.
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut || crate::node_runs_beside(&path) => {
+            crate::say_unreachable(say, &path, &e);
+            return Err(ExitCode::from(1));
+        }
+        Err(_) => {
+            say.err(key!("cli-account-remove-needs-node"), &[]);
+            return Err(ExitCode::from(1));
+        }
     };
     let list = match crate::call(say, &mut c, Cmd::AgentList(v1::AgentList::default()))? {
         v1::CommandOk {

@@ -1228,13 +1228,22 @@ pub(crate) fn update_local_link(
     Ok(())
 }
 
+/// Whether a node is at `socket`: it answers, or something took the connection and says nothing for two seconds (F518977: a node that
+/// hangs is there, and must not be waited for without end).
+pub(crate) fn node_is_there(socket: &Path) -> bool {
+    match agora_node::control::Client::connect_within(socket, Duration::from_secs(2)) {
+        Ok(_) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::TimedOut,
+    }
+}
+
 /// Whether the role answers: the hub at its address, the node on its control socket.
 pub(crate) fn role_answers(home: &Path, m: &Machine, role: Role) -> bool {
     match role {
         Role::Hub => hub_addr(home, m)
             .and_then(|a| a.parse().ok())
             .is_some_and(answers),
-        Role::Node => agora_node::control::Client::connect(&home.join("node.sock")).is_ok(),
+        Role::Node => node_is_there(&home.join("node.sock")),
         // The standby listens on nothing: nothing answers for it (its supervisor's lock says it runs, [`ensure`]); a supervisor never
         // takes it for one started elsewhere.
         Role::Standby => false,
@@ -1646,12 +1655,13 @@ enum Agents {
 
 const AGENTS_WAIT: Duration = Duration::from_secs(5);
 
+/// The number of agents running on the node, if it says so in time.
 fn agents_running(home: &Path) -> Agents {
     let socket = home.join("node.sock");
     let (tx, rx) = std::sync::mpsc::channel();
-    // On a thread of its own: proving the token waits for an answer without a limit. It ends with this command.
+    // On a thread of its own: the list has no limit of its own. The thread ends with this command.
     std::thread::spawn(move || {
-        let said = agora_node::control::Client::connect(&socket)
+        let said = agora_node::control::Client::connect_within(&socket, AGENTS_WAIT)
             .and_then(|mut c| c.call(Cmd::AgentList(v1::AgentList::default())));
         let _ = tx.send(match said {
             Ok(Ok(v1::CommandOk {
@@ -2377,6 +2387,10 @@ pub(crate) fn stop_role(
                     ("reason", say.text(key!("down-still-running"), &[]).into()),
                 ],
             );
+            // F518977: one that hangs takes no request to stop, and Agora ends nothing by force: the process to end by hand. Its
+            // supervisor, asked to stop above, ends with it.
+            let pid = supervised_child(l.pid).unwrap_or(l.pid);
+            say.err(key!("down-end-by-hand"), &[("pid", pid.to_string().into())]);
             *code = ExitCode::from(1);
             break;
         }

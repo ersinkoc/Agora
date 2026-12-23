@@ -42,11 +42,12 @@ pub fn github(say: &Say, o: &Opts) -> ExitCode {
         say.err(key!("cli-github-forget-bad-id"), &[]);
         return ExitCode::from(2);
     };
-    if agora_node::control::Client::connect(&crate::socket_path(o)).is_ok() {
+    let data = o.data.clone().unwrap_or_else(|| home().join("data"));
+    // F518977: the lock too. A node that runs and takes no connection must not have its file changed under it.
+    if crate::node_holds_data(&data) || crate::frontdoor::node_is_there(&crate::socket_path(o)) {
         say.err(key!("cli-github-forget-node-running"), &[]);
         return ExitCode::from(1);
     }
-    let data = o.data.clone().unwrap_or_else(|| home().join("data"));
     match agora_node::forget_github_attempt(&data, &bytes) {
         Ok(true) => {
             say.out(key!("cli-github-forgot"), &[("action", (*action).into())]);

@@ -4367,7 +4367,7 @@ impl EnrollmentStart {
     pub(crate) fn capture(o: &Opts) -> Self {
         let socket = crate::socket_path(o);
         let link = load_link(socket.clone());
-        let running = agora_node::control::Client::connect(&socket).is_ok();
+        let running = crate::frontdoor::node_is_there(&socket);
         Self {
             socket,
             link,
@@ -4382,7 +4382,7 @@ impl EnrollmentStart {
         };
         let after = load_link(self.socket.clone()).ok().flatten();
         enrollment_needs_node_restart(
-            self.running && agora_node::control::Client::connect(&self.socket).is_ok(),
+            self.running && crate::frontdoor::node_is_there(&self.socket),
             before
                 .as_ref()
                 .map(|(id, link)| (id.as_str(), link.ca_pem.as_str(), link.url.as_str())),
