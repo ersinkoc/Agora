@@ -200,7 +200,10 @@ function ProjectUsage({ project, projectId, plans }: { project: UsageProject; pr
   const allowed = view?.allowed ?? [];
   return <div className="shell-scroll shell-usage">
     <header className="shell-usage__head"><h2 className="shell-main__title">{visible(project.name)}</h2>
-      <span className="shell-meta">{t('usage-agents', { count: project.agents.length })} · {t('shell-usage-project-tokens', { total: project.tokens, tokens: shortCount(project.tokens) })}</span></header>
+      {/* F519061: no tokens reported yet is said so, as the project's row says it, never "0 tokens". */}
+      <span className="shell-meta">{project.tokens > 0
+        ? <>{t('usage-agents', { count: project.agents.length })} · {t('shell-usage-project-tokens', { total: project.tokens, tokens: shortCount(project.tokens) })}</>
+        : t('shell-usage-project-line-none', { count: project.agents.length })}</span></header>
     <section className="shell-usage__card" aria-label={t('shell-usage-may-use')}>
       <header className="shell-usage__cardhead"><h3>{t('shell-usage-may-use')}</h3><span className="shell-meta">{t('shell-usage-may-use-line')}</span></header>
       {view === undefined ? <p className="shell-meta">{t('quota-view-loading')}</p>

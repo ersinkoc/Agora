@@ -177,6 +177,15 @@ describe('the Usage place', () => {
     }
   });
 
+  // F519061 (t-13705): a chosen project whose agents reported no tokens says so in its head, as its row does, never "0 tokens".
+  it('says a chosen project with no tokens reported yet has none yet, never 0', () => {
+    const idle = fleet.map((a) => ({ ...a, tokens: 0 }));
+    const quiet = { ...props('project:shop-api'), state: { ...state, fleet: idle } };
+    const head = /<header class="shell-usage__head">([\s\S]*?)<\/header>/.exec(draw(<usagePlace.Main {...quiet} />))?.[1] ?? '';
+    expect(head.replace(/<[^>]+>/g, '')).not.toMatch(/\b0 tokens/);
+    expect(head).toContain('no tokens yet');
+  });
+
   it('shows a chosen project with its agents', () => {
     const html = draw(<usagePlace.Main {...props('project:shop-api')} />);
     expect(html).toContain('Plans it may use');
