@@ -1,6 +1,5 @@
-//! ADR-0117 decision 1: a real node and a scripted fake agent whose screen shows an empty input box for 350 ms between working lines
-//! of 400 ms (longer than a check's worst gap on a busy machine). Under a kind with `idle_confirm_ms = 600` the agent is said idle once,
-//! when the box stays; under the same kind without the gate each glimpse of the box reads as idle.
+//! ADR-0117 decision 1: the two fake agents show identical frames. Advance the supervisor clock
+//! only after both terminals show each frame, so a busy runner cannot hide a glimpse from the control.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
@@ -46,15 +45,29 @@ fn a_flickering_screen_is_said_idle_once_under_the_gate() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("manifests")).unwrap();
     std::fs::create_dir_all(root.join("data")).unwrap();
-    // Seven glimpses of the box between working lines, then the box stays. A glimpse is 350 ms: well under the gate's 600 ms, and long
-    // enough that the ungated control sees it on the node's 100 ms tick even where a loaded machine stretches the tick (macOS, near
-    // 300 ms in a full workspace run; at 150 ms the control once missed all seven).
     let mut script = String::new();
-    for _ in 0..7 {
-        script.push_str("[[frame]]\ntext = \"FLICKER-WORKING\"\ndelay_ms = 400\n");
-        script.push_str("[[frame]]\ntext = \"FLICKER-BOX\"\ndelay_ms = 350\n");
+    let mut frames = Vec::new();
+    for i in 0..16 {
+        let marker = root.join(format!("frame-{i}"));
+        let text = if i % 2 == 0 {
+            "FLICKER-WORKING"
+        } else {
+            "FLICKER-BOX"
+        };
+        let duration = if i == 15 {
+            3500
+        } else if i % 2 == 0 {
+            400
+        } else {
+            350
+        };
+        let path = serde_json::to_string(&marker).unwrap();
+        script.push_str(&format!(
+            "[[frame]]\nwait_file = {path}\ntext = \"{text}\"\n"
+        ));
+        frames.push((marker, text, duration));
     }
-    script.push_str("[[frame]]\ntext = \"FLICKER-WORKING\"\ndelay_ms = 400\n[[frame]]\ntext = \"FLICKER-BOX\"\ndelay_ms = 120000\n");
+    script.push_str("delay_ms = 120000\n");
     std::fs::write(root.join("flicker.toml"), script).unwrap();
     let launch = serde_json::to_string(&vec![
         fake(),
@@ -118,27 +131,51 @@ fn a_flickering_screen_is_said_idle_once_under_the_gate() {
     };
     let gated = start("gated");
     let raw = start("raw");
-    let idle = v1::AgentState::Idle as i32;
-    // The script runs about 5.9 s; the gated agent is said idle only once the box stays (600 ms after it).
-    let started = Instant::now();
-    let until = started + Duration::from_secs(30);
-    while states(&node, &gated).last() != Some(&idle) || started.elapsed() < Duration::from_secs(7)
-    {
-        assert!(
-            Instant::now() < until,
-            "never idle: {:?}",
-            states(&node, &gated)
-        );
-        std::thread::sleep(Duration::from_millis(100));
+    node.hold_supervision(true);
+    let ids = [
+        agora_core::AgentId::new(&gated),
+        agora_core::AgentId::new(&raw),
+    ];
+    let until = Instant::now() + Duration::from_secs(30);
+    // The agents may have waited on a blank screen. Start past the pacer's two-second ceiling.
+    let mut now = Instant::now() + Duration::from_secs(3);
+    for (marker, text, duration) in frames {
+        // The fake agent clears before each frame (Frame::clear defaults to true). Adjacent
+        // frames differ, so an earlier copy of this marker cannot satisfy the next wait.
+        std::fs::write(marker, b"go").unwrap();
+        loop {
+            let sup = node.supervisor.lock().unwrap();
+            let ready = ids.iter().all(|id| {
+                sup.terminal(id)
+                    .unwrap()
+                    .inspect(|t| t.bottom_non_empty_lines(3).join("\n").contains(text))
+            });
+            drop(sup);
+            if ready {
+                break;
+            }
+            assert!(Instant::now() < until, "both terminals must show {text}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Seven 350 ms boxes between 400 ms working frames. The last box stays for the
+        // longest backed-off poll plus the 600 ms confirmation. No wall-clock sleep models a frame.
+        for _ in (0..duration).step_by(50) {
+            let (events, views) = {
+                let mut sup = node.supervisor.lock().unwrap();
+                (sup.tick(now), sup.list())
+            };
+            node.events.supervisor_events(&events, &views);
+            now += Duration::from_millis(50);
+        }
     }
-    std::thread::sleep(Duration::from_millis(500));
+    let idle = v1::AgentState::Idle as i32;
     let g = states(&node, &gated);
     let r = states(&node, &raw);
     assert_eq!(g.iter().filter(|s| **s == idle).count(), 1, "gated: {g:?}");
-    assert!(
-        r.iter().filter(|s| **s == idle).count() > 1,
-        "without the gate the flicker shows: {r:?}"
-    );
+    assert_eq!(g.last(), Some(&idle), "gated: {g:?}");
+    // Each raw transition resets the visible poll to 100 ms. At most three unchanged polls
+    // fit before the next transition, short of the four that would double the interval.
+    assert_eq!(r.iter().filter(|s| **s == idle).count(), 8, "raw: {r:?}");
     drop(c);
     drop(node);
     let _ = std::fs::remove_dir_all(&root);
