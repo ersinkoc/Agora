@@ -24,7 +24,7 @@ On your Agora's machine, pick the address on the network the new machine is on (
 ```
 agora --listen 192.168.2.111:7443
 ```
-It says `Your Agora will listen on 192.168.2.111:7443 from its next start (`agora down`, then `agora`).` Restart it that way:
+The new address takes effect the next time you start Agora. Restart it now with
 `agora down`, then `agora`. On Linux with the login service, use `systemctl --user restart agora-hub agora-node` instead.
 If the terminal interface opens, press `q` to return to the prompt before running `agora down`.
 The local service on that machine can keep running: it follows the new address on your Agora's next start.
