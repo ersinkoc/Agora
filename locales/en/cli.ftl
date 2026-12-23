@@ -1092,7 +1092,7 @@ doctor-release-host = { $why ->
     [flag] Releases are looked for at { $detail } (set by --release-url).
     [env] Releases are looked for at { $detail } (set by the AGORA_RELEASE_URL variable).
     [file] Releases are looked for at { $detail } (set in the release-url file in the data folder).
-   *[default] Releases are looked for at { $detail }, the first of them that answers.
+   *[default] Releases are looked for at { $detail }; the one that names the newest version is used.
 }
 doctor-release-host-http = The release address { $detail } is not https: what it serves is still checked under the release key, but anyone on the way can see that this machine asks for releases, or keep it from getting one.
 cli-root-update-busy = The root updater is processing a submission. Wait for it to finish before retrying this release.

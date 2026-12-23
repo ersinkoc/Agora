@@ -136,8 +136,9 @@ machines cannot reach it.
    fingerprint with the fingerprint on the card. Choose **Confirm** only if they match. Your machines use the confirmed address
    to find your Agora again if its address changes. If you set Agora up to listen on this computer only, the window can open
    straight to Home. Keep Agora's CA out of your system's trusted certificates.
-3. **Home** says "Your machines are ready. Start the first agent." with **Start an agent** and **Add a machine**. Your
-   computer is listed on the left under **Machines** with a green dot.
+3. **Home** says "Your machines are ready. Start the first agent." with **Start an agent** and **Add a machine**. The
+   line at the bottom left says "1 machine online" with a green dot. Choose it, or **Machines** on the bar on the left, to see your
+   computer.
 
 Next: [Start an agent](add-an-agent.md).
 

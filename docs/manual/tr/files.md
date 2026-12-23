@@ -71,7 +71,7 @@ Yerel hizmet çalışırken veya reddedilen güncelleme yoksa sıfırlama komutu
 
 ## Masaüstü uygulamasını bağlama
 
-Uygulamada **Hub adresi** alanına adresi ve bağlantı noktasını girin. **Bu adresten al** seçeneğini kullanın veya Agora’nın çalıştığı makinedeki
+Uygulamada Agora’nızın adresini ve bağlantı noktasını girin. **Bu adresten al** seçeneğini kullanın veya Agora’nın çalıştığı makinedeki
 `agora hub ca` çıktısının tamamını **CA sertifikası** alanına yapıştırın. Aynı makinede `agora hub fingerprint` çalıştırın.
 SHA-256 parmak izinin tamamını uygulamadakiyle karşılaştırın. Fark varsa durun ve adresle sertifikayı kontrol edin.
 Eşleşiyorlarsa, görünüyorsa **Parmak izleri eşleşiyor** kutusunu işaretleyin ve **Bağlan** düğmesini kullanın. Sertifika değiştiğinde kontrolü yineleyin.

@@ -31,8 +31,8 @@ sıralamayı, gruplamayı ve ajan, makine, rol, etiket ve öncelik süzgeçlerin
 Geri gönderilen görev yeniden açılır. Devam etmek isteyen ajan görevi tekrar üstlenmelidir.
 Geri gönderme kendi başına ajana görev talimatı iletmez. Ajan karar bekleyen görevleri `task_list` çağrısına `status: "review"` ekleyerek görebilir.
 
-Birden fazla raporu birlikte kabul etmek için İnceleme sütununun başında **Birkaçını seç** seçeneğini kullanın.
-Kartları tek tek veya **N tanesinin hepsini seç** ile topluca seçin. Ardından **N görevi kabul et…** seçeneğini kullanın.
+Birden fazla raporu birlikte kabul etmek için İnceleme sütunundaki kartların kutularını işaretleyin
+veya sütunun başındaki **Hepsini seç** kutusunu kullanın. Ardından **N görevi kabul et…** seçeneğini kullanın.
 Onaylamadan önce her raporu listede görebilirsiniz. Seçtikten sonra değişen rapor kabul edilmez.
 Terminal istemcisinde Boşluk bir İnceleme kartını seçer, `*` görünenlerin hepsini (ya da hiçbirini) seçer, `A` seçilen raporları gösterip kabul etmeden önce sorar.
 
@@ -62,7 +62,7 @@ Talimattaki iş akışını izleyin.
 Yeni görevde `depends_on` ile görevin dayandığı görevlerin kimliklerini belirtin. İnceleme açık bir panoda görev, dayandığı her görev
 Bitti sütunundaysa veya İnceleme'de bekliyorsa üstlenilebilir ya da verilebilir; biri İnceleme'de beklerken kartında "Bir incelemeyi
 bekliyor" yazar. Görev ancak dayandıkları kabul edildikten sonra kabul edilebilir: Kabul et düğmesi önce hangisinin kabul edileceğini
-söyler, **Birkaçını seç** de bir görevi ve dayandığını sırayla birlikte kabul eder. Dayandığı görevlerden biri geri gönderilirse görev
+söyler, birkaçını birlikte kabul etmek de bir görevi ve dayandığını sırayla birlikte kabul eder. Dayandığı görevlerden biri geri gönderilirse görev
 yeniden bekler; onu üstlenmiş ajan görevi bırakmaz. İnceleme kapalıysa görev, dayandığı her görev Bitti olana kadar bekler.
 İnceleme açık bir paylaşılan panoda araç varsa `task_create_subtask` kullanın. `parent_task_id` ile birlikte alt görevin başlığını, ayrıntılarını ve bağımlılıklarını iletin.
 Her alt görevin kendi durumu vardır. Üst görev bağlantısı işin nasıl düzenlendiğini gösterir. Sırayı zorunlu kılmak için `depends_on` kullanın.
@@ -161,7 +161,7 @@ Kayıt yoksa web kartı görevi üstlenen ajanın güncel çalışma alanını v
 | Verme veya sunma | Bekleyen kartında varsa **Bir ajana ver** veya **Boştaki bir ajana sun** seçeneğini kullanın. | Bekleyen sütununda Enter veya `g` ile verin. `m` sunmayı açar veya kapatır. `S` proje ayarlarını açar. |
 | Ayrıntılar | **Ayrıntılar** görev açıklamasını, bağımlılıkları ve geçmişi gösterir. Bir bağımlılık başlığını ve numarasını gösterir; ayrıntılarını okumak için tıklayın. | `d` ayrıntıları açar. Ayrıntılarda `t` geçerli atamayı geri almak için onay ister. |
 | Görev ekleme | Paylaşılan panoda **Görev ekle** seçeneğini kullanın. | Paylaşılan panoda `N` tuşuna basın. |
-| İnceleme | **Raporu oku**, ardından **Kabul et** veya **Bekleyenlere geri gönder** seçeneğini kullanın. **Birkaçını seç** birkaçını kabul eder. | İnceleme sütununda `r` veya Enter ile raporu açın. Raporda `a` kabul eder, `x` geri gönderir. Boşluk birkaçını seçer, `A` onları kabul eder. |
+| İnceleme | **Raporu oku**, ardından **Kabul et** veya **Bekleyenlere geri gönder** seçeneğini kullanın. Kutular ve **N görevi kabul et…** birkaçını birlikte kabul eder. | İnceleme sütununda `r` veya Enter ile raporu açın. Raporda `a` kabul eder, `x` geri gönderir. Boşluk birkaçını seçer, `A` onları kabul eder. |
 | Kayıtlı bilgileri açma | **Konuşma**, **Dosyalar**, **Geçmiş** simgelerini kullanın. | Sırasıyla `c`, `f`, `h` tuşlarını kullanın. |
 | Panoyu kapatma | Esc veya kapatma düğmesini kullanın. | `q` veya Esc kullanın. |
 

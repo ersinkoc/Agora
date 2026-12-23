@@ -1033,7 +1033,7 @@ doctor-release-host = { $why ->
     [flag] Sürümler { $detail } adresinde aranır (--release-url ile belirlendi).
     [env] Sürümler { $detail } adresinde aranır (AGORA_RELEASE_URL değişkeniyle belirlendi).
     [file] Sürümler { $detail } adresinde aranır (veri klasöründeki release-url dosyasında belirlendi).
-   *[default] Sürümler { $detail } adreslerinde aranır; yanıt veren ilk adres kullanılır.
+   *[default] Sürümler { $detail } adreslerinde aranır; en yeni sürümü bildiren adres kullanılır.
 }
 doctor-release-host-http = { $detail } sürüm adresi https değil: sunduğu her şey yine sürüm anahtarıyla denetlenir, ancak yoldaki herkes bu makinenin sürüm sorduğunu görebilir ya da sürüm almasını engelleyebilir.
 cli-root-update-busy = Root güncelleyicisi bir güncelleme isteğini işliyor. Bu sürümü yeniden göndermeden önce işlemin bitmesini bekleyin.

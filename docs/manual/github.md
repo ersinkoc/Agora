@@ -134,7 +134,7 @@ to start so both copies are preserved. A damaged slot sequence also disables web
 and leaves the journal files in place.
 
 The project's **Recent GitHub deliveries** section shows verified item activity and confirmed
-pushes. Each confirmed push names the full ref and exact object GitHub reported. The Office's
+pushes. Each confirmed push names the full ref and exact object GitHub reported. The map's
 local Git history stays separate and shows the commits found in the selected workspace.
 
 ## Announce local commits sooner

@@ -1167,3 +1167,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
+- **A plain terminal reads "Idle" until Agora restarts on its machine, then "Unknown"** (F518971, t-13879, seen on macOS in the window; the
+  cause read in part). The hub shows every new run as idle before its machine says a state, and a plain terminal never has one; after the
+  restart the window shows what the machine knows, which is nothing. `agora agent list` says `unknown` both times. A way: one word for a
+  terminal without a state, in both places.

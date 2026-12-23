@@ -6,14 +6,14 @@ program; it does not replace it. To try Agora without one, choose **Shell** belo
 
 ## 1. Open "Start an agent"
 
-On Home, choose **Start an agent** (also the **+** next to **Agents** on the left, or next to a machine's name).
+On Home, choose **Start an agent** (also in **Agents** on the bar on the left; the **+** beside a project or machine in its list starts one there).
 
 The window **Start an agent** opens with **Machine** (your computer is chosen) and **Working folder**. If you started `agora` from
-a Git checkout, it appears under **Known folders** as `machine · folder`.
+a Git checkout, it appears under **Known** as `machine · folder`.
 
 ## 2. Choose the folder
 
-Choose a folder under **Known folders**, type its path and choose **Use this folder**, or use **Browse folders** to pick one. The
+Choose a folder under **Known**, type its path and choose **Use this folder**, or use **Browse** to pick one. The
 agent uses that folder's files and current branch. Under **Options**, choose **Create an isolated working copy** to give the agent
 its own copy.
 
@@ -57,7 +57,7 @@ Under **Agent** you see the agents this machine can start:
 
 - **Installed**: their program is on this machine. **Terminal** ones run in a terminal as they do on their own; **Chat** ones talk to
   Agora in a structured way.
-- **Untested**: agents from the public agent list whose program is on this machine but that Agora was not tested with.
+- **Not tried in Agora yet**: agents from the public agent list whose program is on this machine but that Agora was not tested with.
 - **Not installed**: built-in agents whose programs this machine cannot find. Install the program on that machine and the agent
   moves to **Installed**. Find more agents from the public list under **Settings** > **Agents**.
 
@@ -207,5 +207,5 @@ Start with `agora doctor`. Apply only the fix it identifies on the affected mach
 | A tool shared from the window (a web address with a secret header) answers every message except one | A message from the agent to that tool is passed on only when the whole line, its end-of-line mark included, is at most 4 MiB (4,194,304 bytes) and is valid text. Agora skips a longer line, or one that is not text, to its end and reads the next line: the tool is not ended and the server never gets half a message. Ask the agent to send less in one message (for example a file's path instead of its content). |
 | A chat agent's approval card has **Allow** but no **Allow always**, though the agent offers to remember answers | The agent's own name for that answer (its option id) is longer than 4,096 bytes, so Agora does not offer it: an answer is signed with the id exactly as the agent sent it, and an id is never cut. You can still allow once. |
 | A chat agent's approval card shows a shortened title or a shortened "In its own words" label | Agora keeps the first 4,096 bytes of the title and of the label (a character is never split) before the card is made, so the card, and what you sign, carry the shortened text. The detail under the title is cut sooner, at 300 bytes, and ends with “…”. |
-| "The agent asked for “…” without offering a way to allow it, so it was refused." | The agent's request offered no allow-once answer and no always answer that fits (above), so there was nothing for you to choose: Agora answered no on your behalf and the action did not run. |
+| "The agent asked for “…” without an answer Agora could offer you clearly, so it was refused." | The agent's request offered no allow-once answer and no always answer that fits (above), so there was nothing for you to choose: Agora answered no on your behalf and the action did not run. |
 | Anything else | `agora doctor` on the machine the agent runs on |

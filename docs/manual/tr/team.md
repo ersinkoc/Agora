@@ -1,7 +1,7 @@
 # Proje ekipleri
 
 Bir projenin ekibi, ajanların o projede üstlendiği rollerden oluşur. Her projede tek bir **Lider** (leader) ve istenen sayıda **Geliştirici** (developer),
-**İnceleyen** (reviewer), **İletişim** (communications) ve **Pano sorumlusu** (board_keeper) olabilir.
+**İnceleyen** (reviewer), **İletişim** (communications) ve **Görev listesi sorumlusu** (board_keeper) olabilir.
 Rol ajanın projede ne yaptığını açıklar. Ek yetki vermez. Onaylar, sınırlamalar ve pano kuralları aynı kalır.
 Penceredeki **Ekip** görünümü ve aşağıdaki komutlar aynı ekibi okur ve değiştirir.
 

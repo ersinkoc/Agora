@@ -16,8 +16,10 @@ agora agent kinds
 agora agent list
 ```
 
-- `agora status` bu makinede Agora’nın ve yerel hizmetin çalışıp çalışmadığını gösterir.
+- `agora status` bu makinede `agora` ile kurulan Agora’nın ve yerel hizmetin çalışıp çalışmadığını gösterir.
+  Elle başlattıklarınızı (`agora hub run`, `agora node run`) göstermez.
 - `agora agent kinds` yerel hizmetin başlatabildiği her tür için `KIND<TAB>NAME<TAB>FOUND` biçiminde bir satır yazdırır. FOUND, `installed` veya `missing` olur.
+  `missing` satırında dördüncü bir sütun bulunabilir. Gereken bir programın yerel hizmetin `PATH` değeri dışında bulunduğu klasörü gösterir.
 - `agora agent list` her ajan için `AGENT_ID<TAB>KIND<TAB>STATE<TAB>RUN` biçiminde bir satır yazdırır. RUN, `running` veya `stopped` olur.
   Yerel hizmet yeniden başladığında kesintiye uğradığını saptadığı ajanların dördüncü sütununda `interrupted`, beşincisinde `still-running`, `resume` veya `start-again` görünür.
 - Durum değerleri `working`, `blocked` (sizi bekliyor), `idle`, `done` ve `unknown` olabilir.
@@ -92,7 +94,8 @@ agora events --json
 `agora events` açılışta her ajan için bir satır (`present`), ardından her değişiklik için bir satır yazdırır.
 Değişiklikler `added`, `state`, `exited`, `running`, `restarted`, `interrupted` veya `removed` olabilir.
 `--json` ile her satır `event`, `agent_id`, `kind`, `state`, `running`, `restarts`, `time_ms` ve `state` olayında ayrıca `previous` alanını içeren bir nesnedir.
-Komut durdurana kadar çalışır. Yerel hizmet kapanırsa 1, çıktıyı okuyan süreç kapanırsa (`| head -1`) 0 ile çıkar.
+Komut durdurana kadar çalışır. Yerel hizmet kapanırsa 1, çıktıyı okuyan süreç kapanırsa 0 ile çıkar.
+Okuyanın kapandığını bir sonraki satırda fark eder: çıktısı `head -1` komutuna verilirse bir satır yazdırır ve sonraki değişiklikte biter.
 
 ## Bilmeniz gerekenler
 

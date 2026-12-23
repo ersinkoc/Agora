@@ -30,7 +30,7 @@ In Review, **Read report** opens the summary and references. The owner chooses *
 Returning makes the task open again. An agent that wants to continue must claim it again. The return itself sends
 no task prompt. An agent can include `status: "review"` in `task_list` to see items waiting for a decision.
 
-To accept several reports at once, choose **Choose several** at the head of Review, choose the cards (or **Choose all**), then
+To accept several reports at once, tick the box of each card in Review, or the box **Select all** at the head of the column, then choose
 **Accept N…**: the list shows each report before you confirm, and a report that changed after you chose it is not accepted.
 In the terminal client, Space chooses a Review card, `*` chooses all shown (or none), and `A` shows the chosen reports and asks before it accepts them.
 
@@ -62,7 +62,7 @@ Follow the workflow in the prompt.
 
 Use `depends_on` on a new task to name the task IDs it builds on. On a board with Review, a task can be claimed or given once each task
 it depends on is Done or waits in Review; its card says "Waits for a review" while one of them does. It can be accepted only after they
-are accepted: its Accept says which one to accept first, and **Choose several** accepts a task and what it builds on together, in
+are accepted: its Accept says which one to accept first, and accepting several at once accepts a task and what it builds on together, in
 order. If one of them is returned, the task waits again; an agent that already holds it keeps it. Without Review, a task waits until
 each one is Done. Use `task_create_subtask` on a
 Review-enabled shared board when the tool is available. Pass `parent_task_id` and the child's own title, detail,
@@ -160,7 +160,7 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens project settings. |
 | Details | **Details** reads the task description, dependencies, and history. A dependency shows its title and number; click it to read its details. | `d` reads task details. `t` in the details asks to take back the current assignment. |
 | Add a task | **Add task** on a shared board. | `N` on a shared board. |
-| Review | **Read report**, then **Accept** or **Return to Backlog**. **Choose several** accepts several. | `r` or Enter on Review. In the report, `a` accepts and `x` returns. Space chooses several, `A` accepts them. |
+| Review | **Read report**, then **Accept** or **Return to Backlog**. The boxes and **Accept N…** accept several. | `r` or Enter on Review. In the report, `a` accepts and `x` returns. Space chooses several, `A` accepts them. |
 | Open recorded context | **Conversation**, **Files**, **History** icons. | `c`, `f`, `h`, respectively. |
 | Close the board | Esc or the close button. | `q` or Esc. |
 

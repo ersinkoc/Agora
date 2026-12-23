@@ -73,7 +73,7 @@ Number 417-252. Approve this machine on your Agora: your Agora shows the same nu
 
 On your Agora's machine the same number appears:
 
-- **In the window**, choose **Review** on the request notification or **Review and decide** in **My machines**. The full card
+- **In the window**, choose **Review** on the request notification or open **Home** or **Machines**. The full card
   shows the new machine's name, system, address and **Number**. If the numbers on the two screens match, choose **Numbers match…**,
   then **Yes, they match**. If they differ, choose **Deny**.
 - **In the terminal:** `New machine "laptop" (linux, 192.168.2.50) wants to join. Number 417-252.` and
@@ -115,10 +115,10 @@ terminal that opened the window running. Ctrl+C closes the browser connection wh
 
 It does not ask about starting at login on a joined machine: run `agora service install` for that.
 
-In the window, the new machine appears on the left under **Machines** with a green dot, and in **My machines** with a green
-**Online**. The **Machines** page (on the bar on the left) gives each machine its role: **Hub** on the machine your Agora runs on,
-**Machine** on the others, and **Standby** on a machine that keeps a copy of your Agora. Choose **Start an agent here** on its card
-in **My machines**, or select it as the **Machine** in **Start an agent**.
+In the window, choose **Machines** on the bar on the left: the new machine is in the list, and its own page says **Online**. The page
+gives each machine its role: **Hub** on the machine your Agora runs on,
+**Machine** on the others, and **Standby** on a machine that keeps a copy of your Agora. Choose **Start an agent here** on its
+page, or select it as the **Machine** in **Start an agent**.
 
 **macOS:** the first time, macOS asks whether `agora` may find devices on your local network. Allow it (System Settings > Privacy &
 Security > Local Network), or the machine cannot reach your Agora: `agora status` then says the local service is not connected, and why.

@@ -1,0 +1,50 @@
+# The user's pages, followed on a Mac (t-13879)
+
+On 2026-12-23 a new Mac user's path was followed sentence by sentence on macOS 27.2 (Apple silicon), with a debug build of main
+`477c82051` in a scratch home: first start, first window, trusting the browser, first agent, a sign-in from a phone, the shell commands,
+stop and start again, backup, stopping everything. The install command itself is in
+[its own report](2026-12-23-mac-first-install.md).
+
+## How
+
+- The questions were answered in a real terminal (a pty). The window was Chrome without a visible window; the phone was a second browser
+  of 390 × 844 px with touch, on the same Mac. The agents were plain terminals (**Shell**).
+- A sandbox kept the maintainer's Agora, login entries and applications read-only, and `launchctl` and `open` were stand-ins.
+- Every bold or quoted name in `docs/guides`, `docs/manual` and `docs/manual/tr` was compared with the program's own texts, and each one
+  without a match was looked at by hand.
+
+## What was right
+
+The three choices and both questions of the first start, the first window's words, the trust question and its fingerprint, the start of
+**Shell**, the agent's page, **Ask the owner to approve this browser** on the phone with its number and fingerprint, `agora status`, `down`
+(agents kept), `agora` again (agents back), `down --agents`, `update --check`, `service status` and `remove`, `hub backup`, `doctor`, and
+the exit codes 1, 2, 4 and 5 of `agora agent wait` or `prompt --wait` (0, 3 and 6 did not come up: a plain terminal never says a state).
+
+## Corrected on the pages
+
+| Page | It said | The program |
+| --- | --- | --- |
+| install | the computer is listed under **Machines** on the left | "1 machine online" at the bottom left |
+| add-an-agent | **Known folders**, **Browse folders**, **Untested**, an old refusal text | **Known**, **Browse**, **Not tried in Agora yet**, today's text |
+| add-a-machine | **My machines** | **Machines**, with a page for each machine |
+| getting-started | "Separate worktree" | **Create an isolated working copy** |
+| board (both languages) | **Choose several**, **Choose all** | a box on each card, **Select all** |
+| layouts, github (both), README | **Office**, "How to read the office" | **Map**, **How to read the map** |
+| README | places Needs you, Board, Changes, Office | Home, Agents, Projects, Team chat, Usage, Machines, Map |
+| scripting (both) | three columns of `agent kinds`; `status` for any hub and node; `events` ends with its reader | a fourth column on some lines; only what `agora` set up; it ends at its next line |
+| team, files (Turkish) | **Pano sorumlusu**, **Hub adresi** | **Görev listesi sorumlusu**; the field has no such name |
+
+`scripts/check-docs.sh` now checks the command names in `docs/manual` and its Turkish pages too.
+
+## Faults of the program
+
+- **F518970, fixed here:** an agent stopped, or interrupted when its machine went down, and then started again was shown as Finished while it
+  ran, once Agora restarted on its machine. The machine's record kept the earlier run's `done`. A test fails without the fix; the same steps by hand show it running now.
+- **`agora doctor`** said the first release address that answers is used. The one that names the newest version is. Corrected in both languages.
+- **F518971, open:** a plain terminal reads "Idle" before that restart and "Unknown" after it (`docs/backlog/follow-ups.md`).
+
+## Not tried
+
+- A real phone, Tailscale and a public address (one Mac, no second device); a passkey; the desktop app; the login entry itself, and an
+  update to a newer release, in this walk. The update was tried separately on the same day, on another build.
+- A real coding agent: its sign-in and its questions. `docs/manual`'s mesh, plugins, keys and themes pages were compared by name only.

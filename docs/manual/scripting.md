@@ -16,9 +16,10 @@ agora agent kinds
 agora agent list
 ```
 
-- `agora status` says whether the hub and the node on this machine are running.
+- `agora status` says whether the hub and the node that `agora` set up on this machine are running. A hub or node you started by hand
+  (`agora hub run`, `agora node run`) is not in it.
 - `agora agent kinds` prints one line per kind this node can start: `KIND<TAB>NAME<TAB>FOUND`, where FOUND is `installed` or
-  `missing`.
+  `missing`. A `missing` line can have a fourth column: the folder where a program it needs was found, outside this node's `PATH`.
 - `agora agent list` prints one line per agent: `AGENT_ID<TAB>KIND<TAB>STATE<TAB>RUN`, where RUN is `running` or `stopped`. After
   the node restarted, an agent it found interrupted has `interrupted` in the fourth column and a fifth: `still-running`, `resume` or
   `start-again`.
@@ -97,7 +98,7 @@ agora events --json
 `agora events` prints a line for each agent when it starts (`present`), then one per change: `added`, `state`, `exited`,
 `running`, `restarted`, `interrupted`, `removed`. With `--json` each line is one object with `event`, `agent_id`, `kind`, `state`,
 `running`, `restarts`, `time_ms` and, for `state`, `previous`. It runs until it is stopped, exits with 1 when the node goes away, and
-with 0 when its reader went away (`| head -1`).
+with 0 when its reader went away, which it notices at its next line: piped into `head -1` it prints one line and ends at the next change.
 
 ## What to know
 

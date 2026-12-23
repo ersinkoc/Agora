@@ -44,7 +44,7 @@ Panels:
 | `tasks` | the shared tasks |
 | `messages` | messages between agents |
 | `usage` | tokens, context and time |
-| `map` | a live map of the hub, the machines and their agents, with the messages between them, plus the 3D Office in the web and desktop window |
+| `map` | a live map of the hub, the machines and their agents, with the messages between them, plus the 3D campus in the web and desktop window |
 | `preview` | an agent's local web app (a port you opened on one of your machines), in a frame of its own (in the desktop app on macOS, Windows and Linux it opens inside the app; in the web window, or when the app cannot open it, it opens in your browser) |
 | `theme` | the theme editor (web window) |
 | `empty` | a chooser |
@@ -61,19 +61,19 @@ a hot reload that never connects (the page loads, but changes don't appear until
 your Agora's host name to `allowedDevOrigins` in `next.config`. A machine that does not trust the device you opened the preview
 from refuses it; run `agora node trust --from-hub` on that machine and accept the device.
 
-## 3D Office
+## The map in 3D
 
-Select **Office** in the sidebar. If your window has a map icon in the title bar, select it to open the office over the whole
-window (**Back to the window** or Esc returns). You can also open **Map → 3D Office** in a pane.
+Select **Map** on the bar on the left. If your window has a map icon in the title bar, select it to open the map over the whole
+window (**Back to the window** or Esc returns). You can also open a map in a pane and choose **3D**.
 Machines are buildings, projects are floors, and each
 running agent gets a desk. Choose a building, floor or agent from the scene or the directory. A building of one floor opens on that
 floor, with the building in the location bar. A building of several floors fills the view, and its list shows each floor's agents
-that need you, work and do neither, its tasks in progress, and its last change while the office was open. Floors with an agent that
+that need you, work and do neither, its tasks in progress, and its last change while the map was open. Floors with an agent that
 needs you come first.
-**How to read the office** under the title explains the pictures and the state colours.
+**How to read the map** under the title explains the pictures and the state colours.
 
 Use **Time** at the bottom of the scene to keep the lighting on **Day**, **Evening** or **Night**.
-The default, **Follow my local time**, uses the clock on the device displaying the office. Day starts at 06:00,
+The default, **Follow my local time**, uses the clock on the device displaying the map. Day starts at 06:00,
 evening at 17:00 and night at 20:00. In the evening and at night, lamps light the workspaces and paths,
 and screens cast a cool glow on desks.
 
@@ -90,7 +90,7 @@ message. Otherwise it shows how long the agent has been in that state. Agents wi
 and their desk label says so. On a floor, the board wall's label names the project board and counts its Backlog, In progress, Review and Done tasks in the colours of the wall's columns (the wall draws at most four cards a column); click it to open the board. The **Hub** is where your machines meet
 (messages between machines go through it), and the **GitHub** building holds your projects' pull requests and issues.
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
-also pan, Shift, Ctrl or ⌘ with the arrows turns the view, and + and − or Page Up and Page Down zoom; **How to read the office**
+also pan, Shift, Ctrl or ⌘ with the arrows turns the view, and + and − or Page Up and Page Down zoom; **How to read the map**
 names these keys. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
 
 The panel beside the scene (**Campus**, **Places** and **Traffic**) lists one line per row; hover a row to read all of it. **Hide the
@@ -99,7 +99,7 @@ choose, the panel starts hidden where it would squeeze a narrow scene beside it.
 
 **Campus** shows how many buildings are online (and of how many, when one is not), working and idle agents, agents who need you, and work
 in the backlog, in progress or in review. A building's and a floor's tag count the same way: the agents that need you, work, are idle
-and have finished. Idle means on a break, with no task in progress, everywhere in the Office; an agent idle while it holds a task is
+and have finished. Idle means on a break, with no task in progress, everywhere on the map; an agent idle while it holds a task is
 listed under **Stalled** in Campus instead; at its desk it stands with its arms down and its head bent. An agent that finishes
 stretches once, and its screen and the back of its monitor show a green tick. Pick a project to see its floors across machines.
 Select any location to visit its floor, or open the shared board from the project summary.
@@ -109,11 +109,11 @@ the latest delivery through the pneumatic network. Use **Traffic** for individua
 The **GitHub** building opens the existing GitHub tracker for the selected project. After
 the first successful read, new or updated pull requests and issues seen in later checks travel
 from GitHub to the machine tracking that repository. Without a previous complete list, an
-item first seen in a list may already have existed, so the Office only announces confirmed
+item first seen in a list may already have existed, so the map only announces confirmed
 changes to items it already knew. In the GitHub building you can also select an online
 workspace to read its local commit history. A local commit does not establish that it was
 pushed. When the tracker offers **Add to task board**, it opens an investigation task for that
-pull request or issue. The Office shows the acknowledged task and traces its delivery to
+pull request or issue. The map shows the acknowledged task and traces its delivery to
 a board on campus. Select **Open project board** to continue the existing assignment
 workflow. When **Draft action** is available, a project owner can also save a private
 GitHub action draft from the building. A draft stays in the queue until a separate
@@ -123,7 +123,7 @@ The board mirrors the project's shared tasks. New direct messages fly as paper p
 a building or travel in pneumatic capsules through the hub between buildings. New task assignments
 and delivered handoffs move as cards. A task delivery brings the recipient
 to the board. The approval marker comes from the same state as **Needs you**. The cat walks through
-the office and across the sorting pavilion's forecourt, looks around at stops, and naps on its
+the buildings and across the sorting pavilion's forecourt, looks around at stops, and naps on its
 cushion by the meeting room. It gets up when an agent comes near. When nothing happens it dozes off at its next stop. When an agent
 needs you, it walks over and waits beside that agent (on the campus, at the edge of the forecourt nearest that building), then goes
 back to its round. The iguana rests in a habitat on the meeting table. A floor has nine desks. When it has more agents, the meeting

@@ -114,7 +114,7 @@ Yuva sırası bozulduğunda da bildirim alımı durur ve günlük dosyaları yer
 
 Projenin **Son GitHub olayları** bölümünde doğrulanmış öğe etkinlikleri ve push işlemleri görünür.
 Her doğrulanmış push kaydı GitHub’ın bildirdiği tam referansı ve nesneyi gösterir.
-Ofis’teki yerel Git geçmişi ayrı tutulur ve seçilen çalışma alanındaki commit’leri gösterir.
+Haritadaki yerel Git geçmişi ayrı tutulur ve seçilen çalışma alanındaki commit’leri gösterir.
 
 ## Yerel commit’leri daha erken bildirme
 

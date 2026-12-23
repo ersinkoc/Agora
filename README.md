@@ -64,8 +64,8 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
 <a href="docs/screenshots/0.3.87/agents-light.png"><img src="docs/screenshots/0.3.87/agents-light.png" width="74%" alt="Agents: the list of agents in a card design that shows each one's state, time and current work, a shell's live terminal in the main area running the project's tests, under its head card with Terminal, Conversation, Files, Changes, Restart and Stop, and Team chat with the agents' posts and a box to write to them on the right"></a>
 <a href="docs/screenshots/0.3.87/phone-dark.png"><img src="docs/screenshots/0.3.87/phone-dark.png" width="21%" alt="On a phone: Home starts with the request to run a command and its Deny and Allow, then the agents on each machine, above the bottom bar of Home, Needs you, Agents, Board and More"></a>
 
-- **One window for every agent.** An icon bar of places (Home, Needs you, Agents, Board, Team chat, Changes, Usage,
-  Machines, Office), a list beside the main area, and a right sidebar with Needs you, Changes, Projects, Team chat, Usage and
+- **One window for every agent.** An icon bar of places (Home, Agents, Projects, Team chat, Usage, Machines,
+  Map), a list beside the main area, and a right sidebar with Needs you, Changes, Projects, Team chat, Usage and
   Clipboard. View live terminals and conversations side by side (a Claude Code, Codex or WrongStack terminal can be read as a
   conversation too), answer requests, and browse workspace files, Git diffs, and commit history. Usage shows tokens, context and
   the plan limits of Claude, Codex and Antigravity logins, counted once for a login used on several machines.
@@ -98,10 +98,10 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
 - **Script it.** `agora agent prompt ID TEXT --wait` waits for the turn and exits with a code for idle, blocked
   (it needs you), exited or timeout; `agora agent wait ID --until blocked` and `agora events --json` follow agents
   from a shell. [Script agents from a shell](docs/getting-started.md#script-agents-from-a-shell)
-- **See it at a glance.** The Office draws your Agora as a small 3D campus: a building per machine, each agent at a desk,
+- **See it at a glance.** The map draws your Agora as a small 3D campus: a building per machine, each agent at a desk,
   the agents that need you easy to spot, and lighting that follows the time of day.
 
-  <a href="docs/screenshots/0.3.87/office-dark.png"><img src="docs/screenshots/0.3.87/office-dark.png" width="74%" alt="The 3D Office in evening light: two buildings, Build server and Laptop, with a flag saying one agent needs you, and a side panel with who needs you, what happened just now and the project's work"></a>
+  <a href="docs/screenshots/0.3.87/office-dark.png"><img src="docs/screenshots/0.3.87/office-dark.png" width="74%" alt="The map in 3D, in evening light: two buildings, Build server and Laptop, with a flag saying one agent needs you, and a side panel with who needs you, what happened just now and the project's work"></a>
 
 - **Choose a client.** The embedded web app works on desktop and phone-sized screens and ships in English
   and Turkish. The TUI covers terminals, chat, Team chat, and approvals. The Tauri desktop app wraps the web
