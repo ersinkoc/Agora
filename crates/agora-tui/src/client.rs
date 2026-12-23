@@ -212,9 +212,13 @@ fn http(hub: &Hub, method: &str, body: Option<&str>) -> Result<(String, String),
     run_on(runtime()?, async {
         let mut s = tls(hub).await?;
         let host = hub.addr.clone();
+        let system = match std::env::consts::OS {
+            os @ ("macos" | "linux" | "windows") => os,
+            _ => "other",
+        };
         let req = match body {
             Some(body) => format!(
-                "{method} /api/session HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "{method} /api/session HTTP/1.1\r\nHost: {host}\r\nUser-Agent: TerminalClient/{system}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             ),
             None => format!("{method} /api/session HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"),

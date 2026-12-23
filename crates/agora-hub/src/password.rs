@@ -400,6 +400,13 @@ impl Client {
 /// A short, fixed-vocabulary summary of a `User-Agent` header (`firefox/linux`): enough to tell devices apart in the audit trail,
 /// nothing the sender can inject.
 pub fn agent_summary(ua: &str) -> String {
+    match ua {
+        "TerminalClient/macos" => return "terminal/macos".into(),
+        "TerminalClient/windows" => return "terminal/windows".into(),
+        "TerminalClient/linux" => return "terminal/linux".into(),
+        "TerminalClient/other" => return "terminal/other".into(),
+        _ => {}
+    }
     let browser = [
         ("Edg/", "edge"),
         ("OPR/", "opera"),
@@ -915,6 +922,11 @@ mod tests {
             agent_summary("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"),
             "safari/ios"
         );
+        assert_eq!(agent_summary("TerminalClient/macos"), "terminal/macos");
+        assert_eq!(agent_summary("TerminalClient/linux"), "terminal/linux");
+        assert_eq!(agent_summary("TerminalClient/windows"), "terminal/windows");
+        assert_eq!(agent_summary("TerminalClient/other"), "terminal/other");
+        assert_eq!(agent_summary("TerminalClient/host123"), "other/other");
         assert_eq!(agent_summary("<script>"), "other/other");
         assert_eq!(agent_summary(""), "");
         assert_eq!(

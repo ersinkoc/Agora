@@ -26,6 +26,7 @@ export function browserName(summary: string): string {
   const [b = '', sys = ''] = summary.split('/');
   const browser = BROWSERS[b] ?? (b === 'other' ? t('sessions-other-browser') : visible(b));
   const system = SYSTEMS[sys] ?? (sys === 'other' || !sys ? '' : visible(sys));
+  if (b === 'terminal') return system ? t('sessions-terminal-system', { system }) : t('sessions-terminal');
   return system ? t('sessions-browser-on', { browser, system }) : browser;
 }
 

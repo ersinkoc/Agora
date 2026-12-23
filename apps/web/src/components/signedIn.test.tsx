@@ -68,6 +68,8 @@ describe('where you are signed in', () => {
   });
 
   it('names browsers from the hub\'s words and shows anything else with its hidden characters visible', () => {
+    expect(browserName('terminal/macos')).toBe('Terminal client, macOS');
+    expect(browserName('terminal/other')).toBe('Terminal client');
     expect(browserName('safari/ios')).toBe('Safari on iOS');
     expect(browserName('other/other')).toBe('Another browser');
     expect(browserName('')).toBe('A browser');

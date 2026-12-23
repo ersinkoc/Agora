@@ -61,6 +61,7 @@
     {"id": "settings.notifications", "steps": [{"hash": "#/settings/notifications"}], "expect": "[data-settings-section=\"notifications\"]"},
     {"id": "settings.terminal", "steps": [{"hash": "#/settings/terminal"}], "expect": "[data-settings-section=\"terminal\"]"},
     {"id": "settings.keyboard", "steps": [{"hash": "#/settings/keyboard"}], "expect": "[data-settings-section=\"keyboard\"]"},
+    {"id": "settings.sessions", "steps": [{"hash": "#/settings/sign-in"}], "expect": "#settings-sessions [data-sessions]"},
     {"id": "settings.sign-in", "steps": [{"hash": "#/settings/sign-in"}], "expect": "[data-settings-section=\"sign-in\"]"},
     {"id": "settings.devices", "steps": [{"hash": "#/settings/devices"}], "expect": "[data-settings-section=\"devices\"]"},
     {"id": "settings.agents", "steps": [{"hash": "#/settings/agents"}], "expect": "[data-settings-section=\"agents\"]"},
