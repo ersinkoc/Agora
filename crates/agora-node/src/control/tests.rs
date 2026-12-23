@@ -2409,8 +2409,10 @@ mod let_go_tests {
     }
 
     fn pump_until_end(dir: &Path, snap: &Snapshot, sub: &OutputSubscription) -> Vec<u8> {
-        let sock = dir.join("p.sock");
-        let _ = std::fs::remove_file(&sock);
+        // A path of its own each time: a child that another test is just starting holds the lock of a socket closed a moment ago.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let sock = dir.join(format!("p{n}.sock"));
         let listener = local_listen(&sock).unwrap();
         let mut client = local_connect(&sock).unwrap();
         let served = listener.accept().unwrap();
