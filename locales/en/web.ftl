@@ -4246,6 +4246,7 @@ plugin-grant-title-hub = Show { $name }?
 plugin-grant-title-edit = What { $name } may see and do
 plugin-show = Show it
 plugin-grant-failed = Your Agora did not keep your choice. Open the window again and try once more.
+plugin-grant-unanswered = Your Agora did not answer, so your choice may have been kept. Open the window again to see it.
 plugin-replaces-hub = Replaces your Agora's { $name } in this window, with what you allow here. Remove it to use your Agora's again.
 plugin-replaced = Replaced in this window by a development plugin with the same id. Remove that one to use this again.
 plugin-catalog-title = From your Agora's catalog

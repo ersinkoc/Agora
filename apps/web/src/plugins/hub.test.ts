@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { agora } from '../gen/agora.js';
-import type { CommandBody } from '../net/live';
+import { CommandError, type CommandBody } from '../net/live';
 import { type HubLink, fetchPackage } from './hub';
 import { pluginLinkDelivery } from './linkDelivery';
 import { checkPackage } from './package';
@@ -408,5 +408,37 @@ describe('plugins installed on the hub', () => {
     releaseRemove();
     expect(await pendingHide).toBe(false);
     expect(s.state().plugins[0]?.granted).toEqual(['theme.read']);
+  });
+
+  // F519014 (t-14027): a grant change the hub kept but whose answer was lost is not said to be refused: it may have been kept.
+  it('says a grant change whose answer was lost may have been kept, and a refusal still fails', async () => {
+    const hub = fakeHub();
+    hub.install('agents', '1.0.0', ['agents.read', 'theme.read']);
+    let after: (() => Error) | undefined;
+    const link: HubLink = {
+      async command(body) {
+        const ok = await hub.link.command(body);
+        if (after && (body.pluginGrantSet || body.pluginGrantRemove)) throw after();
+        return ok;
+      },
+    };
+    const s = createPluginStore({ version: V });
+    await s.attachHub(link);
+    after = () => new CommandError('node.offline', {}, true);
+    expect(await s.regrant('agents', ['agents.read'])).toBe('unanswered');
+    expect(hub.grants.get('agents')?.granted).toEqual(['agents.read']);
+    // Nothing changes here: what the hub kept is read at the next load.
+    expect(ids(s)).toEqual(['agents@1.0.0:hub:new']);
+    after = undefined;
+    expect(await s.regrant('agents', ['agents.read'])).toBe(true);
+    after = () => new CommandError('node.timeout');
+    expect(await s.hide('agents')).toBe('unanswered');
+    expect(hub.grants.has('agents')).toBe(false);
+    expect(ids(s)).toEqual(['agents@1.0.0:hub:ready']);
+    // An answer that refuses is a refusal, a plain error too.
+    after = () => new CommandError('rate_limited', { limit: '30' });
+    expect(await s.hide('agents')).toBe(false);
+    after = () => new Error('auth.forbidden');
+    expect(await s.regrant('agents', ['theme.read'])).toBe(false);
   });
 });

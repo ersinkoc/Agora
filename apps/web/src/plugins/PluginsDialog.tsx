@@ -130,7 +130,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
       try {
         const kept = await pluginStore.regrant(s.plugin.manifest.id, s.allow, s.plugin);
         if (screenGen.current !== gen) return;
-        goScreen(kept ? { at: 'list' } : { at: 'list', error: t('plugin-grant-failed') });
+        goScreen(kept === true ? { at: 'list' } : { at: 'list', error: t(kept === 'unanswered' ? 'plugin-grant-unanswered' : 'plugin-grant-failed') });
       } catch {
         if (screenGen.current === gen) goScreen({ at: 'list', error: t('plugin-grant-failed') });
       } finally {
@@ -186,7 +186,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
                       <Button size="sm" onClick={() => goScreen({ at: 'grant', plugin: p.plugin, allow: [...p.granted], dev: p.dev, fresh: p.state === 'new' })}>{t(p.state === 'new' ? 'plugin-look' : p.state === 'held' || p.linkReviewPending ? 'plugin-review' : 'plugin-change')}</Button>
                       {/* A hub plugin is the owner's to remove, on the hub's machine; a person can stop showing it. */}
                       {p.dev ? <Button size="sm" variant="danger-ghost" onClick={() => removePlugin(m.id)}>{t('plugin-remove')}</Button>
-                        : p.state !== 'new' && <Button size="sm" variant="danger-ghost" onClick={() => { const gen = screenGen.current; void pluginStore.hide(m.id).then((ok) => { if (screenGen.current === gen && !ok) goScreen({ at: 'list', error: t('plugin-grant-failed') }); }, () => { if (screenGen.current === gen) goScreen({ at: 'list', error: t('plugin-grant-failed') }); }); }}>{t('plugin-hide')}</Button>}
+                        : p.state !== 'new' && <Button size="sm" variant="danger-ghost" onClick={() => { const gen = screenGen.current; void pluginStore.hide(m.id).then((ok) => { if (screenGen.current === gen && ok !== true) goScreen({ at: 'list', error: t(ok === 'unanswered' ? 'plugin-grant-unanswered' : 'plugin-grant-failed') }); }, () => { if (screenGen.current === gen) goScreen({ at: 'list', error: t('plugin-grant-failed') }); }); }}>{t('plugin-hide')}</Button>}
                       {position >= 0 && orderedIds.length > 1 && <>
                         <Button size="sm" disabled={position === 0} onClick={() => pluginPresentation.move(orderedIds, m.id, -1)}>{t(linksInOrder ? 'plugin-order-up' : 'plugin-status-move-up')}</Button>
                         <Button size="sm" disabled={position === orderedIds.length - 1} onClick={() => pluginPresentation.move(orderedIds, m.id, 1)}>{t(linksInOrder ? 'plugin-order-down' : 'plugin-status-move-down')}</Button>

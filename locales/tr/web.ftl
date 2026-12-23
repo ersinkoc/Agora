@@ -4044,6 +4044,8 @@ plugin-grant-title-edit = { $name } nelere bakabilir ve neler yapabilir
 plugin-show = Göster
 # t-935: changed with the English text; needs a native read.
 plugin-grant-failed = Agora'nız seçiminizi saklamadı. Pencereyi yeniden açıp bir kez daha deneyin.
+# F519014: needs a native read.
+plugin-grant-unanswered = Agora'nız yanıt vermedi, seçiminiz saklanmış olabilir. Görmek için pencereyi yeniden açın.
 # t-935: changed with the English text; needs a native read.
 plugin-replaces-hub = Bu pencerede Agora'nızın { $name } eklentisinin yerini, burada izin verdiklerinizle alır. Agora'nızınkini yeniden kullanmak için bunu kaldırın.
 plugin-replaced = Bu pencerede aynı kimlikli bir geliştirme eklentisi bunun yerini aldı. Bunu yeniden kullanmak için o eklentiyi kaldırın.

@@ -17,6 +17,7 @@ import { type Catalog, type HubLink, loadCatalogScreenshot, loadHubCatalog, load
 import { pluginLinkDelivery } from './linkDelivery';
 import { type CheckedPlugin, type PackageResult, MANIFEST, MAX_PACKAGE_BYTES, checkPackage, readManifest } from './package';
 import { SAFE } from './safe';
+import { answerLost } from '../net/requestKey';
 
 export const DEV_KEY = 'agora.plugins.dev.v1';
 export const GRANTS_KEY = 'agora.plugins.grants.v1';
@@ -55,6 +56,9 @@ function read(kv: KV | undefined, key: string): unknown {
 function write(kv: KV | undefined, key: string, value: unknown): boolean {
   try { if (value === undefined) kv?.removeItem(key); else kv?.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
 }
+
+/** A grant command that failed: refused (`false`), or sent with no answer back, so the hub may have kept it (F519014). */
+const lost = (e: unknown): false | 'unanswered' => (answerLost((e ?? {}) as { code?: string; unanswered?: boolean }) ? 'unanswered' : false);
 
 export interface PluginStoreEnv { kv?: KV; version: string; safe?: boolean }
 
@@ -150,8 +154,8 @@ export function createPluginStore(env: PluginStoreEnv) {
     },
     /** The person looked at a plugin's capabilities (a hub plugin not shown yet, a held plugin, or "What it can see"). A development
      *  plugin's grant is kept in this browser at once; a hub plugin's by the hub, and it changes here only once the hub kept it (false
-     *  when it did not). */
-    async regrant(id: string, allow: readonly Capability[], reviewed?: CheckedPlugin): Promise<boolean> {
+     *  when it did not; `'unanswered'` (F519014) when the link ended before its answer: it may have kept it, nothing changes here). */
+    async regrant(id: string, allow: readonly Capability[], reviewed?: CheckedPlugin): Promise<boolean | 'unanswered'> {
       const d = devOf(id);
       if (d) {
         if (reviewed && reviewed !== d.plugin) return false;
@@ -167,7 +171,7 @@ export function createPluginStore(env: PluginStoreEnv) {
       if (!h || !link || !sha256 || (reviewed && reviewed !== h.plugin)) return false;
       const m = h.plugin.manifest;
       const g = grant(m, allow);
-      try { await link.command({ pluginGrantSet: { pluginId: m.id, version: m.version, granted: [...g.granted], sha256 } }); } catch { return false; }
+      try { await link.command({ pluginGrantSet: { pluginId: m.id, version: m.version, granted: [...g.granted], sha256 } }); } catch (e) { return lost(e); }
       if (turn !== hubTurn) return false;
       pluginLinkDelivery.discard(h.plugin);
       const saved = entry(h.plugin, '', g, sha256);
@@ -186,12 +190,13 @@ export function createPluginStore(env: PluginStoreEnv) {
       }
       return true;
     },
-    /** The person stops showing a hub plugin: the hub forgets their grant, and its panes close (it stays installed for everyone else). */
-    async hide(id: string): Promise<boolean> {
+    /** The person stops showing a hub plugin: the hub forgets their grant, and its panes close (it stays installed for everyone else).
+     *  `'unanswered'` as for `regrant`. */
+    async hide(id: string): Promise<boolean | 'unanswered'> {
       const h = hubOf(id);
       const turn = hubTurn;
       if (!h || !hub) return false;
-      try { await hub.command({ pluginGrantRemove: { pluginId: id } }); } catch { return false; }
+      try { await hub.command({ pluginGrantRemove: { pluginId: id } }); } catch (e) { return lost(e); }
       if (turn !== hubTurn) return false;
       pluginLinkDelivery.discard(h.plugin);
       hubs = hubs.map((x) => (x.plugin === h.plugin ? entry(h.plugin, '', undefined, h.packageSha256) : x));

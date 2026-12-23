@@ -7,8 +7,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { agora } from '../gen/agora.js';
-import { setLanguage } from '../i18n';
-import type { CommandBody } from '../net/live';
+import { setLanguage, t } from '../i18n';
+import { CommandError, type CommandBody } from '../net/live';
 import { checkPackage } from './package';
 import { PluginsDialog } from './PluginsDialog';
 import { pluginStore } from './store';
@@ -169,5 +169,39 @@ describe('a plugin installed on the hub in the plugins dialog', () => {
     expect(document.querySelector('[data-catalog-row="agents"] [data-catalog-command]')?.textContent).toBe('agora hub plugins upgrade agents');
     expect(document.querySelector('[data-catalog-row="agents"]')?.textContent).toContain('A newer version');
     catalog = {};
+  });
+
+  // F519014 (t-14027): Stop showing reached your Agora, which forgot the grant, and the answer was lost: it may have been kept, never
+  // "did not keep your choice"; a refusal still says that.
+  it('says a choice whose answer was lost may have been kept', async () => {
+    grant = undefined;
+    let fail: (() => Error) | undefined;
+    const losing = {
+      async command(body: CommandBody): Promise<agora.v1.CommandOk.$Properties> {
+        const ok = await hub.command(body);
+        if (fail && body.pluginGrantRemove) throw fail();
+        return ok;
+      },
+    };
+    const said = async (f: () => Error) => {
+      await pluginStore.attachHub(losing);
+      act(() => root.render(<PluginsDialog onClose={() => {}} />));
+      act(() => button('Look at it')?.click());
+      act(() => document.querySelector<HTMLInputElement>('[data-cap="agents.read"]')?.click());
+      act(() => button('Show it')?.click());
+      await settle();
+      fail = f;
+      act(() => button('Stop showing')?.click());
+      await settle();
+      fail = undefined;
+      return document.body.textContent ?? '';
+    };
+    const lost = await said(() => new CommandError('node.offline', {}, true));
+    expect(grant).toBeUndefined();
+    expect(lost).toContain(t('plugin-grant-unanswered'));
+    expect(lost).not.toContain(t('plugin-grant-failed'));
+    const refused = await said(() => new CommandError('rate_limited', { limit: '30' }));
+    expect(refused).toContain(t('plugin-grant-failed'));
+    expect(refused).not.toContain(t('plugin-grant-unanswered'));
   });
 });
