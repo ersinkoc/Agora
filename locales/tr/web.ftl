@@ -442,6 +442,7 @@ device-passkey-intro = Bu cihazda kodsuz giriş yapmak için bir geçiş anahtar
 device-passkey-add = Geçiş anahtarı ekle
 device-passkey-added = Geçiş anahtarı eklendi. Bir dahaki sefere "Geçiş anahtarıyla giriş yap" seçeneğini kullanın.
 device-passkey-failed = Geçiş anahtarı eklenemedi.
+device-passkey-unanswered = Agora'nız yanıt vermedi, geçiş anahtarı eklenmiş olabilir. Bir tane daha eklemeden önce onunla giriş yapmayı deneyin.
 board-title = Projeler
 projects-machines = { $count } makine
 projects-task-count = { $count } görev

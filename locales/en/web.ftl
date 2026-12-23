@@ -457,6 +457,7 @@ device-passkey-intro = Add a passkey to sign in on this device without a code.
 device-passkey-add = Add a passkey
 device-passkey-added = Passkey added. Next time, choose "Sign in with a passkey".
 device-passkey-failed = Could not add the passkey.
+device-passkey-unanswered = Your Agora did not answer, so the passkey may have been added. Try signing in with it before you add another.
 board-title = Projects
 projects-machines =
     { $count ->

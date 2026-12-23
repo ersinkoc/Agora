@@ -137,7 +137,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
       passkeyRunning.current = false;
       setPasskeyBusy(false);
       if (!result.ok && result.reason === 'busy') { setPasskeyNotice('password-busy'); return; }
-      setPasskeyNotice(result.ok ? 'device-passkey-added' : 'device-passkey-failed');
+      setPasskeyNotice(result.ok ? 'device-passkey-added' : result.reason === 'unanswered' ? 'device-passkey-unanswered' : 'device-passkey-failed');
       setPassword('');
     }, () => {
       if (passkeyGen.current !== gen) return;

@@ -68,3 +68,24 @@ describe('passkey', () => {
     expect(await signInWithPasskey({ fetcher, credentials })).toEqual({ ok: false, reason: 'failed' });
   });
 });
+
+// F519013 (t-14027): the finish of a passkey's adding reaches your Agora and its answer is lost: the passkey may have been added, so it
+// is not said to have failed (a second try would make a second credential on the person's device). A lost answer before the finish
+// changes nothing and is a failure as before.
+describe('a lost answer while adding a passkey', () => {
+  const credentials = {
+    create: async () => ({ id: 'cred_1', response: { getPublicKey: () => bytes(9), clientDataJSON: bytes(7) } }),
+    get: async () => null,
+  } as unknown as CredentialsContainer;
+  it('at the finish is unanswered, before it a failure', async () => {
+    let finishReached = false;
+    const lostAtFinish = (async (url: string) => {
+      if (String(url).endsWith('register-finish')) { finishReached = true; throw new TypeError('Failed to fetch'); }
+      return reply(200, { challenge: 'AQID', rpId: 'hub.test' });
+    }) as unknown as typeof fetch;
+    expect(await addPasskey('sess', { fetcher: lostAtFinish, credentials })).toEqual({ ok: false, reason: 'unanswered' });
+    expect(finishReached).toBe(true);
+    const lostAtBegin = (async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    expect(await addPasskey('sess', { fetcher: lostAtBegin, credentials })).toEqual({ ok: false, reason: 'failed' });
+  });
+});

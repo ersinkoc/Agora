@@ -24,7 +24,7 @@ export function passkeysSupported(): boolean {
   return typeof window !== 'undefined' && 'PublicKeyCredential' in window && !!navigator.credentials;
 }
 
-export type PasskeyResult = { ok: true; token?: string } | { ok: false; reason: 'too-many' | 'busy' | 'failed' | 'cancelled' };
+export type PasskeyResult = { ok: true; token?: string } | { ok: false; reason: 'too-many' | 'busy' | 'failed' | 'unanswered' | 'cancelled' };
 
 interface Env { fetcher: typeof fetch; credentials: Pick<CredentialsContainer, 'create' | 'get'> }
 
@@ -47,6 +47,8 @@ const cancelled = (e: unknown) => e instanceof DOMException && (e.name === 'NotA
 // password, so a session alone may not add one from elsewhere.
 export async function addPasskey(session: string, env: Env = defaults(), password?: string): Promise<PasskeyResult> {
   const pw = password ? { password } : {};
+  // F519013: whether the finish was sent: its answer lost, the passkey may have been added, which is not a failure to report.
+  let finishing = false;
   try {
     const begin = await post(env, 'register-begin', pw, session);
     if (begin.status === 503) return { ok: false, reason: 'busy' };
@@ -65,6 +67,7 @@ export async function addPasskey(session: string, env: Env = defaults(), passwor
     const response = cred?.response as AuthenticatorAttestationResponse | undefined;
     const key = response?.getPublicKey?.();
     if (!cred || !response || !key) return { ok: false, reason: 'failed' };
+    finishing = true;
     const done = await post(env, 'register-finish', {
       id: cred.id,
       publicKey: b64urlEncode(key),
@@ -74,7 +77,7 @@ export async function addPasskey(session: string, env: Env = defaults(), passwor
     if (done.status === 503) return { ok: false, reason: 'busy' };
     return done.ok ? { ok: true } : { ok: false, reason: 'failed' };
   } catch (e) {
-    return { ok: false, reason: cancelled(e) ? 'cancelled' : 'failed' };
+    return { ok: false, reason: cancelled(e) ? 'cancelled' : finishing ? 'unanswered' : 'failed' };
   }
 }
 
