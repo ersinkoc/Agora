@@ -1,0 +1,36 @@
+// @vitest-environment jsdom
+// F519066 (t-13705): what a machine named in an Activity row (the device of a decision it reported, the agent, the machine) is shown
+// cleaned as every shown text is (ADR-0073), its hidden and bidi characters made visible, never acting on the row's text.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { AuditRow } from '../net/audit';
+import { AuditPage } from './AuditPage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+const RLO = '\u202e';
+const PDF = '\u202c';
+const BIDI = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/u;
+
+it('a machine-named device, agent and machine are shown without hidden characters', async () => {
+  const rows: AuditRow[] = [
+    { id: 1, atMs: 1, who: '', device: `web-${RLO}owner${PDF}`, session: '', action: 'approval.decision.edit', node: `m${RLO}1`, agentId: `claude-${RLO}1`, outcome: 'allowed_once:machine' },
+    { id: 2, atMs: 1, who: 'owner', session: '', action: 'DirectoryInspect', node: `rm${RLO}two`, agentId: '', outcome: 'ok' },
+  ];
+  await act(async () => { root.render(<AuditPage load={async () => ({ ok: true, rows, older: false })} />); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const items = [...host.querySelectorAll('li')];
+  expect(items).toHaveLength(2);
+  for (const item of items) expect(BIDI.test(item.textContent ?? '')).toBe(false);
+  expect(items[0]?.querySelector('[title^="The device the machine named"]')?.textContent).toBe('web-\\u{202e}owner\\u{202c}');
+  expect(items[0]?.textContent).toContain('claude-\\u{202e}1');
+  expect(items[0]?.textContent).toContain('m\\u{202e}1');
+  expect(items[1]?.textContent).toContain('rm\\u{202e}two');
+});

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { actionKey, outcomeKind, outcomeMark, personId, type AuditResult, type AuditRow } from '../net/audit';
 import { errorText } from '../net/errorText';
+import { visible } from '../net/hidden';
 import { getLanguage, t } from '../i18n';
 import { CodeDetails } from '../components/CodeDetails';
 import { SettingsCard } from '../components/SettingsCard';
@@ -45,16 +46,16 @@ export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult
                 <span className="muted">{new Date(r.atMs).toLocaleString(getLanguage())}</span>
                 {/* K18: a reported decision whose device this hub does not know names the device instead of a person. */}
                 {mark && !r.who && r.device
-                  ? <span className="muted mono min-w-0 max-w-24 wrap-anywhere" title={t('audit-reported-device-hint')}>{r.device}</span>
+                  ? <span className="muted mono min-w-0 max-w-24 wrap-anywhere" title={t('audit-reported-device-hint')}>{visible(r.device)}</span>
                   : mark
                     // A reported decision is a claim the hub did not check: its person is not shown as firmly as one who acted here.
                     ? <span className="muted min-w-0 max-w-24 wrap-anywhere">{r.who}</span>
                     : <strong className={decision ? 'min-w-0 max-w-24 wrap-anywhere' : undefined}>{r.who}</strong>}
                 {r.session ? <span className="muted mono" title={t('audit-session-hint')}>{t('audit-session', { id: r.session })}</span> : null}
                 <span className="min-w-0 flex-1 basis-36 wrap-anywhere">{decision && r.agentId
-                  ? t('audit-approval-from-agent', { kind: action, agent: r.agentId })
+                  ? t('audit-approval-from-agent', { kind: action, agent: visible(r.agentId) })
                   : action}</span>
-                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' ? 'muted' : 'muted mono'}>{targetLabel(r.action, r.node)}</span> : null}
+                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' ? 'muted' : 'muted mono'}>{visible(targetLabel(r.action, r.node))}</span> : null}
                 {role ? <span className="muted">{role}</span> : outcome === 'problem' ? (
                   <span className="min-w-0 wrap-anywhere">
                     {problem(r) ?? t('audit-outcome-problem')} <CodeDetails code={r.outcome} />
