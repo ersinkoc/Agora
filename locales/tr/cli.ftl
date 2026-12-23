@@ -1142,6 +1142,7 @@ status-standby-withdrawn = Yedek kopya: { $seconds } sn önce silindi; sahip bu 
 status-standby-diverged = Yedek kopya: { $seconds } sn önce Agora'nın gönderdiğini almadı ({ $detail }); yeniden soruluyor.
 status-standby-copy-broken = Yedek kopya: { $seconds } sn önce { $dir } içinde okunamadı ya da yazılamadı.
 status-stopped = { $role } çalışmıyor
+status-hub-stepped-down = Bu makine görevi devretti ve artık isteklere yanıt vermiyor. Agora’nız "{ $name }" makinesine taşındı (dönem { $epoch }).
 status-hub = dinlediği adres { $addr }; veri klasörü { $dir }
 status-hub-next = şu anda { $addr } adresini dinliyor. Sonraki başlangıçta: { $next }. Veri klasörü: { $dir }
 status-hub-configured = sonraki başlangıçta { $next } adresini dinleyecek şekilde ayarlandı. Veri klasörü: { $dir }

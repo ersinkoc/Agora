@@ -1201,6 +1201,7 @@ status-standby-withdrawn = Standby copy: deleted { $seconds } s ago; the owner w
 status-standby-diverged = Standby copy: it did not take what your Agora sent { $seconds } s ago ({ $detail }); asking again.
 status-standby-copy-broken = Standby copy: it could not be read or written { $seconds } s ago, in { $dir }.
 status-stopped = The { $role } is not running
+status-hub-stepped-down = This machine stepped down and no longer serves requests. Your Agora moved to "{ $name }" (epoch { $epoch }).
 status-hub = listens on { $addr }; data folder { $dir }
 status-hub-next = listens on { $addr } now. From the next start: { $next }. Data folder: { $dir }
 status-hub-configured = configured to listen on { $next } at the next start. Data folder: { $dir }

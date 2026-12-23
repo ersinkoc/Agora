@@ -427,6 +427,20 @@ pub fn check_takeover(
 /// restart, until a takeover back.
 pub const SUPERSEDED_KEY: &str = "hub.superseded";
 
+/// Read only the persisted step-down decision for status. A peer's claim of a newer epoch is insufficient.
+pub fn stepped_down_for(dir: &std::path::Path) -> Option<HubRecord> {
+    let reader = crate::store::open_reader(&dir.join("hub.db")).ok()?;
+    reader.busy_timeout(std::time::Duration::ZERO).ok()?;
+    let record: Vec<u8> = reader
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [SUPERSEDED_KEY],
+            |row| row.get(0),
+        )
+        .ok()?;
+    decode(&record)
+}
+
 /// ADR-0086 step 3: `settings` keys of a hub that took over: the CA of the record it took over from (PEM), and when (ms).
 pub const PREVIOUS_CA_KEY: &str = "hub.previous_ca";
 pub const TAKEOVER_AT_KEY: &str = "hub.takeover_at_ms";

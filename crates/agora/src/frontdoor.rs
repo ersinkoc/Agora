@@ -2056,6 +2056,20 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
         }
         match role {
             Role::Hub => {
+                // The process may still answer connections after it stopped serving the previous epoch.
+                if let Some(record) = agora_hub::hub_record::stepped_down_for(&m.hub_dir) {
+                    detail(
+                        say,
+                        key!("status-hub-stepped-down"),
+                        &[
+                            (
+                                "name",
+                                agora_node::device_trust::shown(&record.hub_name, 64).into(),
+                            ),
+                            ("epoch", record.epoch.to_string().into()),
+                        ],
+                    );
+                }
                 detail_text(&hub_listener_line(say, &h, &m));
                 if answers {
                     let holder_run = held.as_ref().map(|lock| (lock.pid, lock.start));

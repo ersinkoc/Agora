@@ -493,6 +493,43 @@ fn machine_at(home: &Path, addr: &str) {
 }
 
 #[test]
+fn status_distinguishes_a_hub_that_stepped_down_from_a_running_process() {
+    use agora_hub::store::{EventStore, SqliteStore};
+    let home = tmp("stepped-down");
+    machine_at(&home, &format!("127.0.0.1:{}", free_port()));
+    let dir = home.join("hub");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("hub.db");
+    assert!(!run(&home, &["status"]).1.contains("stepped down"));
+    assert!(!db.exists());
+    let store = SqliteStore::open(&db).unwrap();
+    store
+        .set_setting(agora_hub::hub_record::NEWER_EPOCH_CLAIM_KEY, b"2 other")
+        .unwrap();
+    assert!(!run(&home, &["status"]).1.contains("stepped down"));
+    let record = agora_protocol::v1::HubRecord {
+        epoch: 2,
+        hub_name: "laptop\u{202e}".into(),
+        ..Default::default()
+    };
+    let bytes = agora_hub::hub_record::encode(&record).unwrap();
+    store
+        .set_setting(agora_hub::hub_record::SUPERSEDED_KEY, &bytes)
+        .unwrap();
+    let (code, out, err) = run(&home, &["status"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("stepped down") && out.contains("laptop") && out.contains("epoch 2"),
+        "{out}"
+    );
+    assert!(!out.contains('\u{202e}'));
+    assert!(
+        out.find("stepped down").unwrap() < out.find("configured to listen").unwrap(),
+        "{out}"
+    );
+}
+
+#[test]
 fn an_occupied_port_is_not_a_running_hub() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
