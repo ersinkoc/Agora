@@ -625,8 +625,19 @@ impl Supervisor {
             if !same_token(expected, token) {
                 return Err("token");
             }
-            if session.is_some_and(|sid| entry.agent.session.as_deref() != Some(sid)) {
-                return Err("session");
+            if let Some(sid) = session {
+                // t-10311: a run taken up from the holder before its first report may still speak for the id the earlier node
+                // launched under, as its state report does ([`Self::report_hook_inner`]); accept that id only for this launch
+                // and only while no other agent holds it.
+                let held = entry.agent.session.as_deref() == Some(sid);
+                let forked = entry
+                    .launch_fork
+                    .as_ref()
+                    .is_some_and(|(fork, at)| fork == sid && *at == term.launch())
+                    && !self.session_held_elsewhere(id, sid);
+                if !held && !forked {
+                    return Err("session");
+                }
             }
         }
         let mail = match self.hook_mail_facts(id, event) {

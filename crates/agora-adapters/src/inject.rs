@@ -585,6 +585,34 @@ pub fn ask_binding_word(binding: &str) -> bool {
         && binding.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
+/// ADR-0200 layer 1 (t-12359): the ask binding written into a `claude_settings_asking` document, when it has an ask entry. Read by a
+/// node taking up a process that already read its hooks file at launch, so the running process keeps the binding it holds. Only a word
+/// [`ask_binding_word`] accepts is returned; anything else is ignored.
+pub fn ask_binding_in_settings(text: &str) -> Option<String> {
+    let doc: serde_json::Value = serde_json::from_str(text).ok()?;
+    let list = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_array()).cloned();
+    // An entry of another shape says nothing about the ones after it.
+    let commands = doc
+        .get("hooks")?
+        .as_object()?
+        .values()
+        .flat_map(|entries| list(Some(entries)).unwrap_or_default())
+        .flat_map(|entry| list(entry.get("hooks")).unwrap_or_default());
+    for hook in commands {
+        let Some(command) = hook.get("command").and_then(|c| c.as_str()) else {
+            continue;
+        };
+        let mut words = command.split_whitespace();
+        if words.any(|w| w == "--hook") {
+            let binding = words.next().unwrap_or("").trim_matches(['\'', '"']);
+            if ask_binding_word(binding) {
+                return Some(binding.to_string());
+            }
+        }
+    }
+    None
+}
+
 /// ADR-0200 layer 1: the binding and the hook's `timeout` (seconds) of `e`'s ask entry, when `e` is the kind's `permission` event and
 /// its words are ones `agora agent ask` takes (the event a word of `A-Za-z0-9_`, the session path one of `A-Za-z0-9_.`, both checked at
 /// the manifest's load too); `None` writes the report entry instead.
@@ -1195,5 +1223,36 @@ mod tests {
             load("method = \"config_file\"\npath = \"a\"\nextra = 1\n").is_err(),
             "unknown field"
         );
+    }
+
+    #[test]
+    fn a_taken_up_settings_document_yields_its_ask_binding_only() {
+        let manifest = Manifest::parse(
+            "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 49\n\
+             [process]\nlaunch = [\"k\"]\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\nask_max_s = 45\n\
+             [[hooks.event]]\nname = \"PermissionRequest\"\nstate = \"blocked\"\nask = \"permission\"\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nask = \"end\"\n",
+        )
+        .unwrap();
+        let spec = manifest.hooks.unwrap();
+        let asking = claude_settings_asking(
+            Some((&spec, HookShell::Posix)),
+            None,
+            Path::new("/usr/bin/agora"),
+            Some("abc123"),
+        );
+        assert_eq!(ask_binding_in_settings(&asking), Some("abc123".into()));
+        let plain = claude_settings(
+            Some((&spec, HookShell::Posix)),
+            None,
+            Path::new("/usr/bin/agora"),
+        );
+        assert_eq!(ask_binding_in_settings(&plain), None);
+        assert_eq!(ask_binding_in_settings("{}"), None);
+        assert_eq!(ask_binding_in_settings("not json"), None);
+        // Entries of another shape before the asking one do not hide it.
+        let odd = r#"{"hooks":{"A":1,"B":[{"x":1},{"hooks":[{"command":"a --hook"},{"command":"a --hook 'b1'"}]}]}}"#;
+        assert_eq!(ask_binding_in_settings(odd), Some("b1".into()));
     }
 }

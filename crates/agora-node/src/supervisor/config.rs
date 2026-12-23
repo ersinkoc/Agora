@@ -74,6 +74,34 @@ pub(crate) fn remove_hooks_files(dir: &Path, agent: &str) {
 /// How long [`remove_hooks_files`] keeps trying a file a run's grant still held: longer than the grant's own wait for its job (10 s).
 pub(crate) const HELD_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// t-12359: the permission ask binding in `agent`'s newest hooks file in `root`, for a take-up from the holder: the process it kept
+/// read that binding at its launch, so a new one in its place would refuse its questions (`binding`). Only the newest file counts: it is
+/// the one the process was started with, and an older one left behind says nothing about it. Read as the node's own file (never through
+/// a link, bounded), and only a word [`agora_adapters::inject::ask_binding_word`] accepts is used.
+pub(super) fn saved_ask_binding(root: &Path, agent: &str) -> Option<String> {
+    use std::io::Read as _;
+    const MAX: u64 = 1 << 20;
+    let fixed = format!("{agent}.json");
+    let newest = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n == fixed || is_hook_leaf_of(n, agent))
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .max()?
+        .1;
+    let mut text = String::new();
+    agora_platform::open_read_no_follow(&newest)
+        .ok()?
+        .take(MAX)
+        .read_to_string(&mut text)
+        .ok()?;
+    agora_adapters::inject::ask_binding_in_settings(&text)
+}
+
 impl Supervisor {
     /// ADR-0118 step 4: where each agent's hooks file is written (`<root>/<agent>.json`, readable by this user only and by that agent).
     pub fn set_hooks_root(&mut self, root: PathBuf) {
@@ -97,6 +125,7 @@ impl Supervisor {
         project: &str,
         kind: &str,
         endpoint: Option<&agora_adapters::inject::Endpoint>,
+        existing_binding: Option<&str>,
     ) -> Result<HookLaunch, SupervisorError> {
         let manifest = self.kinds.get(kind).map(|k| &k.manifest);
         let status = manifest.and_then(|m| {
@@ -181,13 +210,22 @@ impl Supervisor {
             return Ok(HookLaunch::default());
         }
         // ADR-0200 layer 1: a fresh binding for this launch's permission hook entry, minted only for a kind that has one, and written
-        // into that entry only. One that cannot be made leaves the entry a report (the tool's own dialog decides, as before) and the
-        // run with no binding, so no question of it is ever taken. A binding the writer then declines to put in (an event or session
-        // word it will not quote) stays with the run all the same: no hook holds it, so nothing can ask with it.
-        let ask_binding = hooks
+        // into that entry only. A run taken up from the holder (`existing_binding`) keeps the binding its process read at launch,
+        // since that is what its question carries (t-12359). One that cannot be made leaves the entry a report (the tool's own dialog
+        // decides, as before) and the run with no binding, so no question of it is ever taken. A binding the writer then declines to
+        // put in (an event or session word it will not quote) stays with the run all the same: no hook holds it, so nothing can ask.
+        let can_ask = hooks
             .and_then(agora_adapters::manifest::HooksSpec::permission_ask)
-            .and_then(|_| new_ask_binding().ok())
-            .filter(|b| agora_adapters::inject::ask_binding_word(b));
+            .is_some();
+        let ask_binding = can_ask
+            .then(|| {
+                existing_binding
+                    .filter(|b| agora_adapters::inject::ask_binding_word(b))
+                    .map(str::to_string)
+                    .or_else(|| new_ask_binding().ok())
+                    .filter(|b| agora_adapters::inject::ask_binding_word(b))
+            })
+            .flatten();
         let own = status.as_ref().and_then(|(spec, _)| own_status_line(spec));
         let status_config = status
             .as_ref()

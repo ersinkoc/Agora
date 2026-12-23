@@ -3153,6 +3153,147 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-12359: a run taken up from the holder keeps the ask binding its process read at launch, so its first permission question
+    /// still reaches the window.
+    #[test]
+    #[cfg(unix)]
+    fn a_taken_up_run_keeps_the_launch_ask_binding() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("ask-takeup");
+        sup.set_hooks_root(root.join("hooks"));
+        sup.set_launch_hook(Box::new(|launch| {
+            Some(agora_adapters::inject::Endpoint {
+                command: launch.worktree.join("agora"),
+                socket: launch.worktree.join("mesh.sock"),
+            })
+        }));
+        sup.register(
+            Manifest::parse(
+                "kind = \"asks\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 49\n[process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\"]\n\
+                 [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\nsession = \"session_id\"\nask_max_s = 45\n\
+                 [[hooks.event]]\nname = \"PermissionRequest\"\nstate = \"blocked\"\nask = \"permission\"\n\
+                 [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\nask = \"end\"\n",
+            )
+            .unwrap(),
+        );
+        let now = Instant::now();
+        let id = sup.start(&req(&repo, &root, "asks", "first"), now).unwrap();
+        let launch_binding = sup.ask_binding(&id).unwrap();
+        let token = sup.report_token(&id).unwrap();
+        let file = root.join("hooks").join(format!("{}.json", id.as_str()));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains(&format!("agent ask --hook '{launch_binding}'")),
+            "{text}"
+        );
+        // Control: the launch binding is accepted by ask_check now.
+        assert_eq!(
+            sup.ask_check(&id, &token, &launch_binding, "Bash", None, now)
+                .unwrap()
+                .ask_max_s,
+            45
+        );
+        // A take-up rewrites the hooks file for an endpoint made again at the same path; the process it kept still holds the
+        // binding it read at launch.
+        let entry = sup.agents.get(&id).unwrap();
+        let project = entry.agent.project.to_string();
+        let worktree = entry.worktree.clone();
+        let endpoint = agora_adapters::inject::Endpoint {
+            command: worktree.join("agora"),
+            socket: worktree.join("mesh.sock"),
+        };
+        let taken = sup
+            .extras_for(
+                &id,
+                "asks",
+                &project,
+                &worktree,
+                None,
+                Some(endpoint),
+                None,
+                false,
+            )
+            .unwrap();
+        assert_eq!(taken.ask_binding.as_deref(), Some(launch_binding.as_str()));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains(&format!("agent ask --hook '{launch_binding}'")),
+            "{text}"
+        );
+        sup.agents.get_mut(&id).unwrap().extras = taken;
+        assert_eq!(
+            sup.ask_check(
+                &id,
+                &token,
+                &launch_binding,
+                "Bash",
+                None,
+                now + std::time::Duration::from_millis(1)
+            )
+            .unwrap()
+            .ask_max_s,
+            45
+        );
+        // A new launch never keeps it.
+        let other = AgentId::new("agent-900");
+        let fresh = sup
+            .inject(&other, "asks", "p", &worktree, None)
+            .unwrap()
+            .ask_binding
+            .unwrap();
+        assert_ne!(fresh, launch_binding);
+        let again = sup.inject(&id, "asks", "p", &worktree, None).unwrap();
+        assert_ne!(again.ask_binding.unwrap(), launch_binding);
+        let _ = sup.stop(&id);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-13531: the binding a take-up keeps comes from the agent's newest hooks file alone: not from an older one left behind, not from
+    /// a newest one that can ask nothing, never through a link, never from another agent's.
+    #[test]
+    #[cfg(unix)]
+    fn a_take_up_reads_the_binding_of_its_own_newest_hooks_file_only() {
+        use super::super::config::saved_ask_binding;
+        let root = std::env::temp_dir().join(format!("agora-ask-newest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let asks = |b: &str| {
+            format!(
+                r#"{{"hooks":{{"PermissionRequest":[{{"hooks":[{{"type":"command","command":"'/a/agora' agent ask --hook '{b}' --event x"}}]}}]}}}}"#
+            )
+        };
+        let put = |name: &str, text: &str, age_s: u64| {
+            let path = root.join(name);
+            std::fs::write(&path, text).unwrap();
+            let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age_s);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        };
+        let kept = || saved_ask_binding(&root, "agent-1");
+        assert_eq!(kept(), None, "no file");
+        put("agent-1.json", &asks("old"), 60);
+        put("agent-12.json", &asks("other"), 0);
+        put("agent-12.0123456789abcdef.json", &asks("other"), 0);
+        assert_eq!(kept().as_deref(), Some("old"));
+        put("agent-1.0123456789abcdef.json", &asks("new"), 30);
+        assert_eq!(kept().as_deref(), Some("new"));
+        put("agent-1.fedcba9876543210.json", "{}", 10);
+        assert_eq!(kept(), None, "the newest asks nothing");
+        std::fs::remove_file(root.join("agent-1.fedcba9876543210.json")).unwrap();
+        std::fs::remove_file(root.join("agent-1.0123456789abcdef.json")).unwrap();
+        std::fs::remove_file(root.join("agent-1.json")).unwrap();
+        std::os::unix::fs::symlink(root.join("agent-12.json"), root.join("agent-1.json")).unwrap();
+        assert_eq!(kept(), None, "a link");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_verified_switch_keeps_the_old_id_when_the_report_or_owner_does_not_match() {
@@ -3261,6 +3402,82 @@ state = "idle"
         assert_eq!(sup.session_of(&a).as_deref(), Some(fresh));
         sup.stop(&a).unwrap();
         sup.stop(&b).unwrap();
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-10311: a run taken up from the holder before its first report may name the id its earlier node launched under; its Stop stand
+    /// is checked with the same token and launch-fork binding as its state reports.
+    #[test]
+    #[cfg(unix)]
+    fn a_forked_take_ups_first_stand_uses_the_launch_fork_binding() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("stand-fork");
+        sup.set_launch_hook(Box::new(|launch| {
+            Some(agora_adapters::inject::Endpoint {
+                command: launch.worktree.join("agora"),
+                socket: launch.worktree.join("mesh.sock"),
+            })
+        }));
+        let kind = Manifest::parse(
+            r#"
+kind = "stand-fork"
+display_name = "Stand fork"
+version = "1"
+min_engine = 34
+[process]
+launch = ["sh", "-c", "sleep 60"]
+[session]
+id_args = ["--session-id", "{session_id}"]
+[mcp]
+method = "env"
+[mcp.env]
+AGORA_MCP = "{mcp_command} mesh stdio"
+[hooks]
+format = "claude_settings_json"
+flag = ["--settings", "{hooks_file}"]
+[[hooks.event]]
+name = "Stop"
+state = "idle"
+mail = "stop"
+"#,
+        )
+        .unwrap();
+        sup.register(kind);
+        let now = Instant::now();
+        let a = sup
+            .start(&req(&repo, &root, "stand-fork", "one"), now)
+            .unwrap();
+        let held = sup.session_of(&a).unwrap();
+        let token = sup.report_token(&a).unwrap();
+        let fork = "ddb9504f-9777-4af4-8e90-56ce9153e1a8";
+        sup.take_launch_fork(&a, fork);
+        // Controls: the held session still stands, and a wrong token is refused even for the fork.
+        assert!(sup
+            .stand_facts(&a, Some((&token, Some(&held))), "Stop")
+            .is_ok());
+        assert_eq!(
+            sup.stand_facts(&a, Some(("wrong", Some(fork))), "Stop"),
+            Err("token")
+        );
+        // The forked run's first Stop stand names the id its earlier node launched under, before any report moved the held id.
+        assert!(sup
+            .stand_facts(&a, Some((&token, Some(fork))), "Stop")
+            .is_ok());
+        // Not when another agent holds that id by now.
+        sup.cfg.limits.max_agents = Some(2);
+        let b = sup
+            .start(&req(&repo, &root, "stand-fork", "two"), now)
+            .unwrap();
+        sup.agents.get_mut(&b).unwrap().agent.session = Some(fork.into());
+        assert_eq!(
+            sup.stand_facts(&a, Some((&token, Some(fork))), "Stop"),
+            Err("session")
+        );
+        let _ = sup.stop(&b);
+        let _ = sup.stop(&a);
         drop(sup);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -6697,7 +6914,7 @@ mod hook_settings_by_handle {
             socket: root.join("mesh.sock"),
         };
         let id = AgentId::new("agent-1");
-        let open = sup.hooks_for(&id, "p", "k", Some(&endpoint)).unwrap();
+        let open = sup.hooks_for(&id, "p", "k", Some(&endpoint), None).unwrap();
         assert!(open.hook_settings.is_none());
         assert!(
             open.read.contains(&hooks.join("agent-1.json")),
@@ -6711,7 +6928,7 @@ mod hook_settings_by_handle {
         });
         let other = hooks.join("agent-12.0123456789abcdef.json");
         std::fs::write(&other, "{}").unwrap();
-        let first = sup.hooks_for(&id, "p", "k", Some(&endpoint)).unwrap();
+        let first = sup.hooks_for(&id, "p", "k", Some(&endpoint), None).unwrap();
         let given = first.hook_settings.clone().unwrap();
         assert_eq!(given.root, hooks);
         assert_eq!(given.journal, root.join("data").join("hook-grants"));
@@ -6729,7 +6946,7 @@ mod hook_settings_by_handle {
             "the earlier unconfined file is removed"
         );
 
-        let second = sup.hooks_for(&id, "p", "k", Some(&endpoint)).unwrap();
+        let second = sup.hooks_for(&id, "p", "k", Some(&endpoint), None).unwrap();
         let again = second.hook_settings.unwrap();
         assert_ne!(again.names, given.names, "a fresh name at each start");
         assert!(!leaf.exists() && hooks.join(&again.names[0]).is_file());

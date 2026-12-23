@@ -1247,8 +1247,21 @@ impl Supervisor {
             ..Extras::default()
         };
         let socket = endpoint.as_ref().map(|e| e.socket.clone());
+        // t-12359: a take-up rewrites the hooks file for the process the holder kept, which read its launch's ask binding; keep that
+        // binding so its first permission question still reaches the window. A launch mints a new one; a restart of its process has the
+        // file and the binding of the run it follows, as before.
+        let existing_binding = (!fresh_shared)
+            .then_some(self.hooks_root.as_deref())
+            .flatten()
+            .and_then(|root| super::config::saved_ask_binding(root, id.as_str()));
         // ADR-0118 step 4: the hooks that report the agent's state, for a kind with `[hooks]`, with or without `[mcp]`.
-        let hooks = self.hooks_for(id, project, kind, endpoint.as_ref())?;
+        let hooks = self.hooks_for(
+            id,
+            project,
+            kind,
+            endpoint.as_ref(),
+            existing_binding.as_deref(),
+        )?;
         let hook_args = if hooks.hook_settings.is_some() {
             hooks.args.clone()
         } else {
