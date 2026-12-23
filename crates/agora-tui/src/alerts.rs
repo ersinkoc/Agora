@@ -52,7 +52,7 @@ pub fn shown(s: &Snapshot, a: &AgentSnapshot) -> Shown {
     if asks(s, &a.agent_id) {
         return Shown::NeedsYou;
     }
-    match AgentState::try_from(a.state).unwrap_or(AgentState::Unspecified) {
+    match crate::split::state_of(a) {
         AgentState::Working => Shown::Working,
         AgentState::Blocked => Shown::NeedsYou,
         AgentState::Idle => Shown::Idle,

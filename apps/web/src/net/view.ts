@@ -1747,7 +1747,10 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       : wt ? lastSegment(v.checkouts.get(wt.checkoutId)?.path ?? '') : '';
     const branch = selected?.branch || wt?.branch || '';
     // A closed agent is finished, whatever state it had when its machine lost it (a blocked one that ended is not waiting for anyone).
-    const state = !a.running ? 'finished' : waiting.has(id) ? 'needs-you' : uiState(a.state);
+    const known = uiState(a.state);
+    // F518971: a plain shell has no state for its machine to know. A new one is shown as idle (the hub starts every run there), so one its
+    // machine spoke of again after a restart is too (the terminal client's `state_of` as well).
+    const state = !a.running ? 'finished' : waiting.has(id) ? 'needs-you' : known === 'unknown' && a.kind === 'shell' && !a.runsInside ? 'idle' : known;
     const activity = shownActivity(v.activity, id, a.running, state);
     // ADR-0094: while a person runs an agent by hand in this Shell, the Shell is shown as that agent (its name and avatar), in its colour.
     const inside = a.running ? a.runsInside : undefined;

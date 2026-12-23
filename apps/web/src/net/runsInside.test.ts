@@ -55,6 +55,13 @@ describe('what runs inside a Shell', () => {
     expect(byId.get('n/c')?.runsInside).toBeUndefined();
   });
 
+  // F518971: it read "Idle" as a new run and "Unknown" once its machine restarted and said the state it does not know.
+  it('leaves a plain Shell without a known state idle, before and after its machine restarted', () => {
+    const agent = (agentId: string, more: object) => ({ agentId, nodeId: 'n', kind: 'shell', running: true, state: 0, ...more });
+    const s = fromSnapshot({ agents: [agent('n/a', {}), agent('n/b', { runsInside: 'codex' }), agent('n/c', { kind: 'codex' }), agent('n/d', { state: 1 }), agent('n/e', { running: false })] });
+    expect(Object.fromEntries(tiles(s).map((x) => [x.id, x.state]))).toEqual({ 'n/a': 'idle', 'n/b': 'unknown', 'n/c': 'unknown', 'n/d': 'working', 'n/e': 'finished' });
+  });
+
   it('checks kind ids and words them', () => {
     expect(insideKind('registry-qwen-code')).toBe(true);
     expect(insideKind('')).toBe(false);

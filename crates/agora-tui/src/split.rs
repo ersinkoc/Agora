@@ -68,8 +68,15 @@ fn name(n: &agora_protocol::v1::NodeSnapshot) -> &str {
     }
 }
 
-fn state_of(a: &AgentSnapshot) -> AgentState {
-    AgentState::try_from(a.state).unwrap_or(AgentState::Unspecified)
+pub(crate) fn state_of(a: &AgentSnapshot) -> AgentState {
+    match AgentState::try_from(a.state).unwrap_or(AgentState::Unspecified) {
+        // F518971: a plain shell has no state for its machine to know. A new one is shown as idle (the hub starts every run there), so
+        // one its machine spoke of again after a restart is too, in the window as well (`net/view.ts`).
+        AgentState::Unspecified if a.running && a.kind == "shell" && a.runs_inside.is_empty() => {
+            AgentState::Idle
+        }
+        state => state,
+    }
 }
 
 /// The part of a hub-wide id after `<node>/`.
@@ -1375,6 +1382,24 @@ mod tests {
         let mut grid = AlacrittyTerminal::new(Size { cols: 100, rows });
         grid.feed(f.as_bytes());
         (0..rows).map(|r| grid.line(r)).collect()
+    }
+
+    /// F518971: a running plain shell reads idle before and after its machine's restart; an agent run inside one, and any other kind,
+    /// whose state is not known says so.
+    #[test]
+    fn a_plain_shell_without_a_state_is_idle() {
+        let mut a = snapshot().agents[2].clone();
+        a.state = AgentState::Unspecified as i32;
+        assert_eq!(state_of(&a), AgentState::Idle);
+        for change in [
+            |a: &mut AgentSnapshot| a.runs_inside = "codex".into(),
+            |a: &mut AgentSnapshot| a.kind = "codex".into(),
+            |a: &mut AgentSnapshot| a.running = false,
+        ] {
+            let mut b = a.clone();
+            change(&mut b);
+            assert_eq!(state_of(&b), AgentState::Unspecified, "{b:?}");
+        }
     }
 
     /// ADR-0161: the inspector says what a working agent without a task is doing now, under its state.

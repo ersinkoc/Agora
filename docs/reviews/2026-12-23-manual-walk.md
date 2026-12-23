@@ -54,7 +54,8 @@ the real task and lease ids.
   It says the id as typed now; a test fails without the fix.
 - **`agora tui` in a home where nothing is set up** told the person to run it on the machine their Agora runs on. It now also says that `agora`
   sets one up.
-- **F518971, open:** a plain terminal reads "Idle" before that restart and "Unknown" after it (`docs/backlog/follow-ups.md`).
+- **F518971, fixed here:** a plain terminal read "Idle" as a new one and "Unknown" once Agora restarted on its machine, in the window and the
+  terminal client. It has no state to know, so it stays "Idle". An agent run by hand inside one still reads "Unknown" when its state is not known.
 
 ## Not tried
 
