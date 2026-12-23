@@ -458,10 +458,18 @@ pub(crate) mod tests {
         let port = l.local_addr().unwrap().port();
         let task = tokio::spawn(async move {
             let l = tokio::net::TcpListener::from_std(l).unwrap();
-            let (tcp, _) = l.accept().await.unwrap();
-            let Ok(tls) = acceptor.accept(tcp).await else {
-                return Vec::new();
-            };
+            // Preview can probe the ports of tests run inside an agent. Like the real hub,
+            // keep listening after a failed handshake until the test client authenticates.
+            let tls = tokio::time::timeout(READ_WITHIN * 2, async {
+                loop {
+                    let (tcp, _) = l.accept().await.unwrap();
+                    if let Ok(tls) = acceptor.accept(tcp).await {
+                        break tls;
+                    }
+                }
+            })
+            .await
+            .expect("no authenticated test client");
             let mut c = agora_protocol::ws::accept(tls).await.unwrap();
             let mut seen = Vec::new();
             if let Ok(Some(f)) = c.recv().await {
@@ -547,7 +555,8 @@ pub(crate) mod tests {
             notify_once(&url, &old.pem, &cert, &key, &record(2)).await,
             Outcome::CertificateRefused
         );
-        let _ = hub.await;
+        // This client never authenticates, so the listener is still waiting.
+        hub.abort();
     }
 
     #[test]
@@ -663,13 +672,19 @@ pub(crate) mod tests {
         let link = link_for(&dir, &url, before, &cert, &key);
         let mut last = std::collections::HashMap::new();
         let listener = if silent {
-            let listener = socket.listen(1).unwrap().into_std().unwrap();
+            let listener = socket.listen(8).unwrap().into_std().unwrap();
             let (_, busy) = old_hub_on(&old, None, None, listener.try_clone().unwrap());
             assert_eq!(
                 pass(&link, &mut last).await,
                 [(url.clone(), Outcome::NoAnswer)]
             );
             assert_eq!(busy.await.unwrap().len(), 1);
+            // A local port probe can be waiting ahead of the retry.
+            drop(
+                tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+                    .await
+                    .unwrap(),
+            );
             listener
         } else {
             assert_eq!(
