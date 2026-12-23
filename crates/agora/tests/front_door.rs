@@ -2197,6 +2197,112 @@ fn a_power_loss_takes_hub_node_and_agents_at_once_and_all_come_back_by_themselve
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// t-13524: agents that crashed wait for the node to start them again, 1 s after the first crash, then 2, then 4. The node stops inside
+/// that wait (`how`), which the test makes certain by crashing each agent three times and seeing both ends on disk first. Neither agent
+/// had finished and nobody stopped it: the next start offers both to Resume. (Terminal agents: a structured one that crashed never read as ended.)
+fn a_node_that_goes_while_crashed_agents_wait(tag: &str, how: fn(&Path)) {
+    if !agora_platform::HOLDER_BUILT || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let (home, repo) = node_home_with_an_adapter_kind(tag);
+    let probe = |file: &str| {
+        vec![
+            fake_agent().to_string_lossy().into_owned(),
+            "--probe-directory".into(),
+            home.join(file).to_string_lossy().into_owned(),
+        ]
+    };
+    let mut resume = probe("resume-{pid}.json");
+    resume.extend(["--resume".to_string(), "{session_id}".to_string()]);
+    let q = |v: Vec<String>| serde_json::to_string(&v).unwrap();
+    std::fs::write(
+        home.join("manifests/probe.toml"),
+        format!(
+            "kind = \"probe\"\ndisplay_name = \"probe\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = {}\n[resume]\nargv = {}\n[session]\nid_args = [\"--session-id\", \"{{session_id}}\"]\n",
+            q(probe("start-{pid}.json")),
+            q(resume)
+        ),
+    )
+    .unwrap();
+    let _down = DownAgents(home.clone());
+    let up = || {
+        let (code, out, err) = run(&home, &[]);
+        assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+        wait_for("the node", Duration::from_secs(30), || {
+            run(&home, &["agent", "list"]).0 == 0
+        });
+    };
+    let pid = |id: &str| {
+        ledger_entry(&home, id)
+            .and_then(|e| e["pid"].as_u64())
+            .and_then(|p| u32::try_from(p).ok())
+            .unwrap_or(0)
+    };
+    up();
+    let agents = [1, 2].map(|_| {
+        let (code, out, err) = run(
+            &home,
+            &["agent", "start", "probe", "--cwd", &repo.to_string_lossy()],
+        );
+        assert_eq!(code, 0, "{out}{err}");
+        agent_id_in(&out)
+    });
+    for crash in 1..=3 {
+        wait_for("both agents' processes", Duration::from_secs(30), || {
+            agents.iter().all(|id| {
+                pid(id) > 0 && ledger_entry(&home, id).is_some_and(|e| e["session_id"] != "")
+            })
+        });
+        for id in &agents {
+            kill_outright(pid(id));
+        }
+        wait_for(
+            &format!("crash {crash} of both on disk"),
+            Duration::from_secs(20),
+            || agents.iter().all(|id| pid(id) == 0),
+        );
+    }
+    how(&home);
+    let at_the_stop = agents.each_ref().map(|id| {
+        let e = ledger_entry(&home, id).unwrap();
+        assert_eq!(e["pid"], 0, "{id} was started again before the node went");
+        format!("{id} ended {} end {}", e["ended"], e["end"])
+    });
+    up();
+    let (_, list, _) = run(&home, &["agent", "list"]);
+    for id in &agents {
+        assert!(
+            list.lines()
+                .any(|l| l.starts_with(&format!("{id}\t")) && l.ends_with("\tinterrupted\tresume")),
+            "{id} is not offered to Resume; at the stop {at_the_stop:?}; now:\n{list}"
+        );
+    }
+    drop(_down);
+    let _ = std::fs::remove_dir_all(&*home);
+}
+
+#[test]
+fn an_agent_that_waits_for_its_restart_when_the_node_stops_is_offered_to_resume() {
+    a_node_that_goes_while_crashed_agents_wait("wait-stop", |home| {
+        let (code, out, err) = run(home, &["down"]);
+        assert_eq!(code, 0, "{out}{err}");
+    });
+}
+
+#[test]
+fn an_agent_that_waits_for_its_restart_when_the_node_is_killed_is_offered_to_resume() {
+    a_node_that_goes_while_crashed_agents_wait("wait-kill", |home| {
+        let supervisor = lock_pid(home, "node").unwrap();
+        let node = supervised_child(supervisor).unwrap();
+        kill_outright(supervisor);
+        // On some systems the supervisor's end takes the node with it.
+        if alive(node) {
+            let _ = std::panic::catch_unwind(|| kill_outright(node));
+        }
+        wait_for("the node's end", Duration::from_secs(20), || !alive(node));
+    });
+}
+
 /// t-13371: the Windows half of the test above. The end of a session reaches each process in the order of its shutdown level, the
 /// node's hidden window as WM_ENDSESSION and an agent's console as its end. Here the order is chosen: `agents_first` ends two agents
 /// 20 ms before the node's and its supervisor's windows hear the end, otherwise 20 ms after; a third agent is slow and is ended only
