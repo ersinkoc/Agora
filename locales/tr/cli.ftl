@@ -427,7 +427,7 @@ doctor-agent-unsafe = { $detail }: `{ $program }` Agora tarafından kurulmuş, a
 doctor-registry-kinds = Herkese açık ajan listesinden { $detail ->
         [one] 1 ajan
        *[other] { $detail } ajan
-    } biliniyor, Agora'da denenmedi; bunlardan { $ready } tanesi programını bu makinede buluyor. Penceredeki Ayarlar → Ajanlar hepsini listeler.
+    } biliniyor, Agora'da denenmedi; bunlardan { $ready } tanesi bu makinede başlayabiliyor, onların { $fetched } tanesi ajanı ilk başlatmada indirerek. Penceredeki Ayarlar → Ajanlar hepsini listeler.
 doctor-runner-folders-left = Herkese açık ajan listesindeki ajanların başladığı { $detail ->
         [one] 1 klasör
        *[other] { $detail } klasör

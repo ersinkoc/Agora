@@ -1524,8 +1524,8 @@ fn writable(dir: &Path) -> bool {
 /// with why: it could not be read (`manifest-invalid`), it is not an agent description in TOML (`manifest-parse`), a field of it is not
 /// valid (`manifest-field`, `$field`), or it needs a newer engine than this program has (`manifest-engine`, `$required`, `$supported`);
 /// its built-in kind, if any, stays. A missing folder is fine: the built-in kinds still load. The ACP registry's kinds (ADR-0092) are one
-/// line, `registry-kinds` (`$detail`: how many, `$ready`: how many find their program), not one per kind: there are dozens, most are
-/// not installed, and a missing one is not a problem. A registry kind whose program is broken or unsafe still gets its own line.
+/// line, `registry-kinds` (`$detail`: how many, `$ready`: how many find their program, `$fetched`: how many of those find only a package
+/// runner, which downloads the agent at its first start), not one per kind: there are dozens, most are not installed, and a missing one is not a problem. A registry kind whose program is broken or unsafe still gets its own line.
 /// #1133: the owner's `agents.registry` policy is said too: `registry-off` (all switched off) or `registry-denied` (`$detail`: how many
 /// the deny list switches off); a kind switched off is not counted or checked.
 fn manifests(
@@ -1537,7 +1537,8 @@ fn manifests(
 ) -> Vec<Check> {
     let (loaded, problems) = crate::manifests::load_with(dir, rules);
     let mut out = vec![check("manifests", Status::Ok, loaded.len().to_string())];
-    let (mut registry, mut registry_ready, mut denied) = (0usize, 0usize, 0usize);
+    let (mut registry, mut registry_ready, mut registry_fetched, mut denied) =
+        (0usize, 0usize, 0usize, 0usize);
     for l in loaded {
         // By origin: a hand-made kind is never switched off by the registry policy, whatever its name.
         if l.source == crate::manifests::Source::Registry
@@ -1572,6 +1573,8 @@ fn manifests(
         if from_registry {
             registry += 1;
             registry_ready += usize::from(installed);
+            registry_fetched +=
+                usize::from(installed && crate::manifests::fetches_at_start(&l.manifest));
         }
         let mut c = check(
             if installed {
@@ -1624,7 +1627,10 @@ fn manifests(
     }
     if registry > 0 {
         let mut c = check("registry-kinds", Status::Ok, registry.to_string());
-        c.args = vec![("ready", registry_ready.to_string())];
+        c.args = vec![
+            ("ready", registry_ready.to_string()),
+            ("fetched", registry_fetched.to_string()),
+        ];
         out.push(c);
     }
     if registry_policy.off {
@@ -2481,6 +2487,13 @@ mod tests {
         assert_eq!(registry.len(), 1);
         assert_eq!(registry[0].status, Status::Ok);
         assert!(registry[0].detail.parse::<usize>().unwrap() >= 40);
+        // F519302: those that only find a package runner are counted apart, never more than those that find a program.
+        let count = |name| {
+            let (_, v) = registry[0].args.iter().find(|(k, _)| *k == name).unwrap();
+            v.parse::<usize>().unwrap()
+        };
+        assert!(count("fetched") <= count("ready"));
+        assert_eq!(count("fetched") > 0, on_path("npx") || on_path("uvx"));
         assert!(!checks
             .iter()
             .any(|c| c.detail.starts_with(crate::manifests::REGISTRY_PREFIX)));

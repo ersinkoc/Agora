@@ -2440,6 +2440,26 @@ fn agent_list_lines(list: &v1::AgentListResult) -> Vec<String> {
     rows.into_iter().map(|(_, line)| line).collect()
 }
 
+/// One line of `agora agent kinds`: `KIND<TAB>NAME<TAB>installed|missing`, and a fourth column where there is more to say. The third
+/// column keeps its two words: scripts read it (docs/manual/scripting.md).
+fn kind_line(k: &v1::AgentKind) -> String {
+    let mut line = format!(
+        "{}\t{}\t{}",
+        k.kind,
+        k.display_name,
+        if k.installed { "installed" } else { "missing" }
+    );
+    // ADR-0069 Amendment B: the fixed folder off the node's PATH that holds the program of a missing kind.
+    if !k.found_outside.is_empty() {
+        line.push('\t');
+        line.push_str(&k.found_outside);
+    } else if k.installed && agora_adapters::registry_convert::is_package_runner(&k.program) {
+        // F519302: only the package runner (`npx`) is here; it downloads the agent at its first start.
+        line.push_str("\tdownloads");
+    }
+    line
+}
+
 /// `agora agent kinds`: the agents this node can start, and whether each is installed.
 fn agent_kinds(say: &Say, o: &Opts) -> ExitCode {
     let mut c = match connect(say, o) {
@@ -2454,18 +2474,7 @@ fn agent_kinds(say: &Say, o: &Opts) -> ExitCode {
                 say.out(key!("cli-agent-kinds-empty"), &[]);
             }
             for k in &list.kinds {
-                let mut line = format!(
-                    "{}\t{}\t{}",
-                    k.kind,
-                    k.display_name,
-                    if k.installed { "installed" } else { "missing" }
-                );
-                // ADR-0069 Amendment B: a fourth column names the fixed folder off the node's PATH that holds the program.
-                if !k.found_outside.is_empty() {
-                    line.push('\t');
-                    line.push_str(&k.found_outside);
-                }
-                if !out_line(&line) {
+                if !out_line(&kind_line(k)) {
                     break;
                 }
             }
@@ -2848,6 +2857,29 @@ mod unreachable_tests {
     /// The doctor's audit (2026-12-17): every doctor line that asks for a restart of the local service names the command a person
     /// runs (`agora down`, then `agora`, or its login service), not `agora node run`, which starts a second, unsupervised one beside a
     /// running service; and the Turkish lines say "yerel hizmet", not the internal "node".
+    #[test]
+    fn a_kind_that_is_downloaded_at_its_first_start_says_so_beside_installed() {
+        let line = |installed, program: &str, outside: &str| {
+            kind_line(&v1::AgentKind {
+                kind: "k".into(),
+                display_name: "K".into(),
+                installed,
+                program: program.into(),
+                found_outside: outside.into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(line(true, "claude", ""), "k\tK\tinstalled");
+        for runner in ["npx", "npx.cmd", "uvx"] {
+            assert_eq!(line(true, runner, ""), "k\tK\tinstalled\tdownloads");
+        }
+        assert_eq!(line(false, "npx", ""), "k\tK\tmissing");
+        assert_eq!(
+            line(false, "goose", "~/.local/bin"),
+            "k\tK\tmissing\t~/.local/bin"
+        );
+    }
+
     #[test]
     fn doctor_restart_advice_names_the_front_door() {
         for key in [

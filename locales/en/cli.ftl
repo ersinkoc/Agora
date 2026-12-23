@@ -437,7 +437,7 @@ doctor-agent-unsafe = { $detail }: `{ $program }` was installed by Agora, but it
 doctor-registry-kinds = { $detail ->
         [one] 1 agent
        *[other] { $detail } agents
-    } of the public agent list are known here, untested in Agora; { $ready } of them find their program on this machine. Settings → Agents in the window lists them all.
+    } of the public agent list are known here, untested in Agora; { $ready } of them can start on this machine, { $fetched } of those by downloading the agent at the first start. Settings → Agents in the window lists them all.
 doctor-runner-folders-left = { $detail ->
         [one] 1 folder
        *[other] { $detail } folders
