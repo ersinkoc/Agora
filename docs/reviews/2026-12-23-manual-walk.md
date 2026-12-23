@@ -20,6 +20,12 @@ The three choices and both questions of the first start, the first window's word
 (agents kept), `agora` again (agents back), `down --agents`, `update --check`, `service status` and `remove`, `hub backup`, `doctor`, and
 the exit codes 1, 2, 4 and 5 of `agora agent wait` or `prompt --wait` (0, 3 and 6 did not come up: a plain terminal never says a state).
 
+In the terminal client: the first screen, the commands (Ctrl K), the theme list (`t`), the board (`b`), the layouts (`1`, `4`), the details
+(`i`), starting (`s`, `f` with its trust message), leaving a tab (Ctrl+]). In a shell: `agora plugin new`, `pack` and `check`,
+`agora hub plugin add`, `list` and `remove`, `agora agent standby`, and the refusals of `team show`, `task checkpoint` and
+`node github connect` for things that are not there. From inside an agent: the examples of the mesh and board pages, run as printed with
+the real task and lease ids.
+
 ## Corrected on the pages
 
 | Page | It said | The program |
@@ -33,18 +39,26 @@ the exit codes 1, 2, 4 and 5 of `agora agent wait` or `prompt --wait` (0, 3 and 
 | README | places Needs you, Board, Changes, Office | Home, Agents, Projects, Team chat, Usage, Machines, Map |
 | scripting (both) | three columns of `agent kinds`; `status` for any hub and node; `events` ends with its reader | a fourth column on some lines; only what `agora` set up; it ends at its next line |
 | team, files (Turkish) | **Pano sorumlusu**, **Hub adresi** | **Görev listesi sorumlusu**; the field has no such name |
+| mesh (both) | nothing of `machine_load`, `task_create_subtask`, `team_status`, `team_role` | all four are offered to agents |
 
 `scripts/check-docs.sh` now checks the command names in `docs/manual` and its Turkish pages too.
+
+`crates/agora-mesh` has a test that both mesh pages name every tool.
 
 ## Faults of the program
 
 - **F518970, fixed here:** an agent stopped, or interrupted when its machine went down, and then started again was shown as Finished while it
   ran, once Agora restarted on its machine. The machine's record kept the earlier run's `done`. A test fails without the fix; the same steps by hand show it running now.
 - **`agora doctor`** said the first release address that answers is used. The one that names the newest version is. Corrected in both languages.
+- **F518972, fixed here:** `agora terminal attach agent-9` said "Agent t-agent-9 was not found", the machine's inner name of the terminal.
+  It says the id as typed now; a test fails without the fix.
+- **`agora tui` in a home where nothing is set up** told the person to run it on the machine their Agora runs on. It now also says that `agora`
+  sets one up.
 - **F518971, open:** a plain terminal reads "Idle" before that restart and "Unknown" after it (`docs/backlog/follow-ups.md`).
 
 ## Not tried
 
 - A real phone, Tailscale and a public address (one Mac, no second device); a passkey; the desktop app; the login entry itself, and an
   update to a newer release, in this walk. The update was tried separately on the same day, on another build.
-- A real coding agent: its sign-in and its questions. `docs/manual`'s mesh, plugins, keys and themes pages were compared by name only.
+- A real coding agent: its sign-in and its questions. A keybindings, theme or layout file of one's own in the terminal client (their examples
+  are read by tests); GitHub and team commands on a real project.

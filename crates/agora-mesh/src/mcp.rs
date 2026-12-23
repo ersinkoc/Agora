@@ -1189,6 +1189,25 @@ pub const TASK_RELEASE_TOOL: &str = "task_release";
 pub const TASK_RELEASE_REASON_BYTES: usize = 512;
 pub const SUBTASK_TOOL: &str = "task_create_subtask";
 
+/// `task_create_subtask` as `tools/list` names it.
+pub fn subtask_tool() -> Value {
+    json!({
+        "name": SUBTASK_TOOL,
+        "description": "Add a child task to a task on the project's shared board with Review enabled.",
+        "inputSchema": schema(
+            &[
+                ("parent_task_id", string("The parent task")),
+                ("title", string("Short title")),
+                ("detail", string("What needs doing")),
+                ("depends_on", strings("task_ids that must be done or wait in Review before this one starts")),
+                ("priority", task_priority_schema()),
+                ("labels", strings("Up to 8 labels, each at most 32 bytes")),
+            ],
+            &["parent_task_id", "title"],
+        ),
+    })
+}
+
 /// The `task_take_next` tool as `tools/list` names it (ADR-0131).
 pub fn take_next_tool() -> Value {
     json!({
@@ -1551,21 +1570,7 @@ impl McpConnection {
                     list.extend(jobs::tools());
                 }
                 if self.subtasks {
-                    list.push(json!({
-                        "name": SUBTASK_TOOL,
-                        "description": "Add a child task to a task on the project's shared board with Review enabled.",
-                        "inputSchema": schema(
-                            &[
-                                ("parent_task_id", string("The parent task")),
-                                ("title", string("Short title")),
-                                ("detail", string("What needs doing")),
-                                ("depends_on", strings("task_ids that must be done or wait in Review before this one starts")),
-                                ("priority", task_priority_schema()),
-                                ("labels", strings("Up to 8 labels, each at most 32 bytes")),
-                            ],
-                            &["parent_task_id", "title"],
-                        ),
-                    }));
+                    list.push(subtask_tool());
                 }
                 if self.take_next {
                     list.push(take_next_tool());
@@ -2055,6 +2060,43 @@ impl McpConnection {
 mod tests {
     use super::*;
     use crate::broker::AgentInfo;
+
+    /// t-13879: `agora manual mesh` names every tool an agent can be offered (four had been left out), in each language. The `job_*`
+    /// tools are the node's own and are described on the page's section on heavy jobs.
+    #[test]
+    fn the_manual_names_every_tool() {
+        let mut all = tools();
+        all.extend(spawn_tools());
+        all.extend(team_tools());
+        all.extend(quota_tools());
+        all.extend([
+            machine_load_tool(),
+            subtask_tool(),
+            project_notices_tool(),
+            preview_tool(),
+            take_next_tool(),
+            task_give_tool(),
+            task_transfer_tool(),
+            task_checkpoint_tool(),
+        ]);
+        let mut names: Vec<&str> = all.iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(names.len(), all.len());
+        names.extend(BOARD_TOOLS);
+        names.push(GITHUB_REPORT_TOOL);
+        for (page, text) in [
+            ("mesh.md", include_str!("../../../docs/manual/mesh.md")),
+            (
+                "tr/mesh.md",
+                include_str!("../../../docs/manual/tr/mesh.md"),
+            ),
+        ] {
+            let missing: Vec<_> = names
+                .iter()
+                .filter(|n| !text.contains(&format!("`{n}`")))
+                .collect();
+            assert!(missing.is_empty(), "docs/manual/{page}: {missing:?}");
+        }
+    }
 
     /// Every role ships in every language, as one non-empty paragraph, and the Turkish text is not the English one.
     #[test]

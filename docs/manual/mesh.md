@@ -20,12 +20,16 @@ the board, and **Workspaces** shows the project folders and locked files across 
 | `agents_list` | `project`, `scope` (`project` or `hub`) | each agent: `agent_id`, `kind`, `node`, `state`, `worktree`, `label`, `project`, and what it is doing |
 | `workspace_status` | none | who else works in your workspace and project, open tasks, held paths, a short `summary` |
 | `machines_list` | none | each machine: `id`, `online`, `os`, `build`, `agents_running`, `last_seen_ms` |
+| `machine_load` | none | how busy this machine is before a heavy run: its CPUs and memory, your project's agents on it with what each uses, the others as totals, and `busy` (`cpu`, `memory`). It decides nothing |
+| `team_status` | none | the project's leader, each agent's role and yours, and the team `version` |
+| `team_role` | `language` (`en` or `tr`), `include_specialist` | your role, its instructions and their author. A role grants nothing |
 | `send_message` | `to` (an `agent_id`, `MACHINE/AGENT_ID`, or `#channel`), `body`, `refs`, `reply_to`, `wake_feedback` (true asks for the last local wake estimate) | `message_id` |
 | `ask` | `to`, `question`, `timeout_s` (default 600) | the reply, or the error `mesh.timeout`; its `wake` is `unread` when nothing was going to wake that agent. See its `reach` in `agents_list` first: for `unread`, `send_message` is better |
 | `inbox` | `since` (a `message_id`), `limit` | messages: `message_id`, `from`, `body`, `refs`, `at`, `kind`, `reply_to`, `provenance` |
 | `inbox_wait` | `since`, `limit`, `timeout_s` (default 600, at least 5, at most 3600) | as `inbox`, as soon as a message arrives; `[]` when the time runs out. Only when the person or your task asked you to stay reachable for other agents, between tasks; then call it again with the last `message_id`. A person's prompt comes first; not inside a batch |
 | `task_list` | `status` (`open`, `claimed`, `review`, `done`), `task_id`, `before` (pass the previous page’s `next_before`) | tasks: `task_id`, `title`, `status`, `owner`, `depends_on`; a big board in part, with a second item saying what was left out |
 | `task_create` | `title`, `detail`, `depends_on`, `priority` (`none`, `low`, `normal`, `high`, `urgent`), `labels`, `reviews` (the task this one reviews; only where the board's writer has `team.v1`) | `task_id` |
+| `task_create_subtask` | `parent_task_id`, `title`, `detail`, `depends_on`, `priority`, `labels` | `task_id` of a new task under that one (at most three levels); needs a shared board with Review |
 | `task_release` | `task_id`, `reason` | `task_id` after reopening a task you hold |
 | `task_claim` | `task_id` | `ok`; a task must be open and its dependencies done |
 | `task_complete` | `task_id`, `summary`, `refs` | `ok` |

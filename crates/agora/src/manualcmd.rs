@@ -717,6 +717,10 @@ mod tests {
         // ADR-0088 and ADR-0156: listed where the node takes the preview and where the hub agreed the quota view.
         list.push(agora_mesh::mcp::preview_tool());
         list.extend(agora_mesh::mcp::quota_tools());
+        // ADR-0155, ADR-0197 and the project's shared board with Review: listed where the node or the board offers them.
+        list.extend(agora_mesh::mcp::team_tools());
+        list.push(agora_mesh::mcp::machine_load_tool());
+        list.push(agora_mesh::mcp::subtask_tool());
         list
     }
 
