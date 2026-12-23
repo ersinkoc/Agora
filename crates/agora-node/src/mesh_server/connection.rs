@@ -1564,7 +1564,8 @@ fn read_mesh_line(
             .is_ok();
     }
     if *long && (!idle || !reader.fill_buf()?.contains(&b'\n')) {
-        reader.get_ref().set_read_timeout(Some(POLL))?;
+        // A client that wrote and closed: what it wrote is still read (macOS refuses the timeout then).
+        reader.get_ref().set_read_timeout_or_closed(Some(POLL))?;
         *long = false;
     }
     reader.take(room).read_until(b'\n', line)

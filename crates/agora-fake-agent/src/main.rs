@@ -280,15 +280,21 @@ fn main() -> ExitCode {
                 command.arg("open-url");
                 command
             };
+            let log = std::env::var_os("AGORA_FAKE_OPEN_LOG");
+            // What it says when it fails, beside the log.
+            let said = log.clone().and_then(|mut name| {
+                name.push(".err");
+                std::fs::File::create(name).ok()
+            });
             let code = command
                 .arg(url)
                 .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
+                .stderr(said.map_or_else(std::process::Stdio::null, Into::into))
                 .status()
                 .ok()
                 .and_then(|s| s.code())
                 .unwrap_or(-1);
-            if let Some(log) = std::env::var_os("AGORA_FAKE_OPEN_LOG") {
+            if let Some(log) = log {
                 let _ = std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)

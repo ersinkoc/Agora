@@ -229,7 +229,13 @@ pub(crate) fn exchange(socket: &Path, text: &str, until: Instant) -> Option<Vec<
     let mut stream = agora_platform::local_connect_until(socket, until).ok()?;
     stream.set_write_timeout(Some(left()?)).ok()?;
     stream.write_all(text.as_bytes()).ok()?;
-    stream.set_read_timeout(Some(left()?)).ok()?;
+    read_answer(stream, left()?)
+}
+
+/// The answer line, waited for at most `wait`. The node closes the connection right after it, and macOS then refuses a new timeout:
+/// the answer is there to be read all the same.
+fn read_answer(stream: agora_platform::LocalStream, wait: Duration) -> Option<Vec<u8>> {
+    stream.set_read_timeout_or_closed(Some(wait)).ok()?;
     let mut answer = Vec::new();
     BufReader::new(stream)
         .take(MAX_ANSWER)
@@ -428,6 +434,35 @@ mod tests {
         assert_eq!(session_at(input, "n"), None);
         assert_eq!(session_at(input, "missing.path"), None);
         assert_eq!(session_at(b"not json", "session_id"), None);
+    }
+
+    /// A node that answered and closed before the command began to wait: macOS refuses the read timeout then, and `agora open-url` said
+    /// the node could not be reached (seen once in CI).
+    #[test]
+    fn an_answer_whose_connection_is_closed_already_is_read() {
+        let dir = std::env::temp_dir().join(format!("agora-repc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("a.sock");
+        let listener = agora_platform::local_listen(&socket).unwrap();
+        let mut client = agora_platform::local_connect(&socket).unwrap();
+        client.write_all(b"line\n").unwrap();
+        let mut served = listener.accept().unwrap();
+        let mut got = [0; 5];
+        served.read_exact(&mut got).unwrap();
+        served.write_all(b"answer\n").unwrap();
+        // Windows drops what the other end has not read when the pipe closes, so there the close waits for the read.
+        if cfg!(windows) {
+            let answer = std::thread::spawn(move || read_answer(client, BUDGET));
+            assert_eq!(answer.join().unwrap().as_deref(), Some(&b"answer\n"[..]));
+            drop(served);
+        } else {
+            drop(served);
+            assert_eq!(
+                read_answer(client, BUDGET).as_deref(),
+                Some(&b"answer\n"[..])
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

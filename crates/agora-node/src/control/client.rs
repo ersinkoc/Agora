@@ -223,7 +223,8 @@ impl Client {
         &mut self,
         timeout: Option<Duration>,
     ) -> io::Result<Option<Frame>> {
-        self.stream.set_read_timeout(timeout)?;
+        // A node that answered and closed: its last frames are still read (macOS refuses the timeout then).
+        self.stream.set_read_timeout_or_closed(timeout)?;
         let mut buf = vec![0u8; 16 * 1024];
         loop {
             match self.decoder.next_frame() {

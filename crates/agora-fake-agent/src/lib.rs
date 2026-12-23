@@ -63,7 +63,8 @@ pub struct Frame {
     #[serde(default)]
     pub statusline: Option<String>,
     /// ADR-0196 (B): after drawing, ask to open this address as a program the agent runs would (`agora open-url ADDRESS`, the same
-    /// program as `report`), and log its exit code (`AGORA_FAKE_OPEN_LOG`) as `OPEN[<code>]`.
+    /// program as `report`), and log its exit code (`AGORA_FAKE_OPEN_LOG`) as `OPEN[<code>]`; what it
+    /// writes to its standard error goes to that name with `.err`.
     #[serde(default)]
     pub open_url: Option<String>,
     /// T91: after drawing, sign in as a real agent does on its terminal: show this one-time code on the screen and keep it in the

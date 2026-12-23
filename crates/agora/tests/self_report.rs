@@ -608,8 +608,12 @@ delay_ms = 120000
         std::thread::sleep(Duration::from_millis(50));
     }
     let result = std::fs::read_to_string(&log).unwrap_or_default();
+    let mut err = log.clone().into_os_string();
+    err.push(".err");
+    let said = std::fs::read_to_string(&err).unwrap_or_default();
+    let _ = std::fs::remove_file(err);
     let _ = std::fs::remove_file(log);
-    assert_eq!(result, "OPEN[0]\n");
+    assert_eq!(result, "OPEN[0]\n", "{said}");
 }
 
 #[test]

@@ -15,7 +15,7 @@
 //! The wait is the node's: it ends the question at the card's own time and answers then; the tool ends the hook at its entry's
 //! timeout, or when the person answers in the terminal, and the node sees the connection close.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -30,8 +30,6 @@ const MAX_INPUT: u64 = 96 * 1024;
 /// The longest the command waits for the node's answer: past the longest card a node gives a hook (600 s, the manifest's
 /// `ask_max_s` bound), so the node's own end, not this one, is what normally ends the wait.
 const MAX_WAIT: Duration = Duration::from_secs(620);
-/// The longest answer line read back.
-const MAX_ANSWER: u64 = 4096;
 /// The longest binding taken from the command line (the node writes 32 hex digits).
 const MAX_BINDING: usize = 64;
 /// The hook event whose output is printed.
@@ -184,25 +182,6 @@ fn read_input(wait: Duration) -> Vec<u8> {
     rx.recv_timeout(wait).unwrap_or_default()
 }
 
-/// Sends `text` to `socket` and reads the answer line (at most [`MAX_ANSWER`] bytes), within `until`.
-fn exchange(socket: &Path, text: &str, until: Instant) -> Option<Vec<u8>> {
-    let left = || {
-        until
-            .checked_duration_since(Instant::now())
-            .filter(|d| !d.is_zero())
-    };
-    let mut stream = agora_platform::local_connect_until(socket, until).ok()?;
-    stream.set_write_timeout(Some(left()?)).ok()?;
-    stream.write_all(text.as_bytes()).ok()?;
-    stream.set_read_timeout(Some(left()?)).ok()?;
-    let mut answer = Vec::new();
-    BufReader::new(stream)
-        .take(MAX_ANSWER)
-        .read_until(b'\n', &mut answer)
-        .ok()?;
-    Some(answer)
-}
-
 /// The order of a report or question: the wall clock in microseconds.
 fn seq_now() -> u64 {
     SystemTime::now()
@@ -248,7 +227,7 @@ fn ask_on(
         &tool_input,
         session.as_deref(),
     );
-    let answer = exchange(socket, &text, Instant::now() + wait)?;
+    let answer = crate::reportcmd::exchange(socket, &text, Instant::now() + wait)?;
     output(decision_of(&answer)?)
 }
 
@@ -266,6 +245,7 @@ pub(crate) fn ask(args: &[String]) -> ExitCode {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader};
 
     fn args(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
