@@ -4,7 +4,11 @@ use super::*;
 
 impl<W: Write> Bridge<W> {
     pub(super) fn update(&mut self, u: &Value, replay_id: Option<&str>) -> io::Result<()> {
-        match u.get("sessionUpdate").and_then(Value::as_str).unwrap_or("") {
+        let what = u.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
+        if replay_id.is_none() && matches!(what, "tool_call" | "tool_call_update") {
+            self.calls.note(u);
+        }
+        match what {
             "agent_message_chunk" => {
                 if let Some(t) = u.pointer("/content/text").and_then(Value::as_str) {
                     let sid = replay_id.or(self.session.as_deref()).unwrap_or_default();
@@ -363,14 +367,8 @@ impl<W: Write> Bridge<W> {
                 let call = p.get("toolCall").cloned().unwrap_or(Value::Null);
                 // What the agent names is bounded before it goes anywhere: its request line may be as long as `MAX_LINE`, and every line the
                 // bridge builds from it (the approval request, the notice, the log) carries more than the agent's own did (F2737).
-                let action = clip(
-                    call.get("title")
-                        .and_then(Value::as_str)
-                        .or_else(|| call.get("kind").and_then(Value::as_str))
-                        .unwrap_or("permission"),
-                    APPROVAL_TEXT_MAX,
-                );
-                let detail = call.get("rawInput").map(short).unwrap_or_default();
+                let call = self.calls.asked(&call);
+                let action = call.action();
                 // (option id, name, kind) of every option with an id.
                 let options: Vec<(String, String, String)> = p
                     .get("options")
@@ -406,8 +404,16 @@ impl<W: Write> Bridge<W> {
                 };
                 let once = first("allow_once");
                 let reject = first("reject_once");
-                if once.is_none() && always.is_none() {
-                    // ADR-0101: nothing to allow, so nobody is asked: refused at once, and the person is told why.
+                // F518956: with several ways to allow once, Allow takes the first, and the card says so.
+                let names: Vec<&str> = options
+                    .iter()
+                    .filter(|(_, _, k)| k == "allow_once")
+                    .map(|(_, n, _)| n.as_str())
+                    .collect();
+                let choices = ask::Choices::of(&names);
+                if (once.is_none() && always.is_none()) || choices.is_err() {
+                    // ADR-0101: nothing to allow, or no true word on what an Allow would do, so nobody is asked: refused at once, and the
+                    // person is told why.
                     match &reject {
                         Some(option) => self.send_agent(&json!({"jsonrpc": "2.0", "id": request,
                             "result": {"outcome": {"outcome": "selected", "optionId": option}}})),
@@ -419,6 +425,7 @@ impl<W: Write> Bridge<W> {
                     self.notice("adapter.permission_unanswerable", &reason)?;
                     return Ok(());
                 }
+                let detail = call.detail(choices.ok().flatten().as_ref(), &self.calls.cwd);
                 let mut scopes = Vec::new();
                 if once.is_some() {
                     scopes.push("APPROVAL_SCOPE_ONCE");

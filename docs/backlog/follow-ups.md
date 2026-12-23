@@ -1054,3 +1054,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the node takes in the milliseconds between that second look and the write is still replaced. Closing it needs one lock both take.
 - **A browser's DevTools View is by design for `--remote-allow-origins=*` only; View opens the browser's own page** (ADR-0196 D3, t-11594, the leader, 2026-12-20; not built, not planned): the `Origin` a forward carries is the preview's, with a port assigned when the person opens it (or the app's loopback mirror), so no program can list it when it starts its browser, and an exact origin never matches in practice. A port the node found for `--remote-debugging-port=0` is the one listener of the browser's own process; if it were a wrong service, View opens that service's page, which the person sees. Reopen only if a real case shows otherwise.
 - **Fix the `allow_origins` comment in `schema/agora/v1/open_url.proto`** (ADR-0196 D3, t-11594): it says a window offers View "for `*` or its own origin"; View is for `*` only now. A comment only, but the schema directory needs the maintainer's OK: do it with the next schema step.
+- **A hook's or an L3 adapter's request can draw a choice of its own** (F518956, t-13509, agent-305's review): the window reads `choices` and
+  `allow_takes` at the top of a request's detail as the ACP bridge's word. The bridge moves an agent's own such keys under `request`; the node's
+  hook path (ADR-0200) and an L3 adapter pass the input as it is. Such an agent can only lie about its own question, its command stays beside
+  it, and Allow means what it always did. A way: the same envelope in the node's hook path.
+- **One `allow_once` and one `reject_once` can be a choice too** (ADR-0200 option D, t-13509): "The production one" and "The test one", where Deny
+  sends the second. The card names neither. Option D carries every option by its name; for ACP it needs the options on the adapter's
+  `approval/request` and the chosen one on `approval/resolve`, which ADR-0200's schema section does not list yet.

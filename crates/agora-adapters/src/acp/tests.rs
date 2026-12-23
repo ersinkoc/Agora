@@ -11,6 +11,7 @@ fn bridge_with_buffered_chat() -> std::io::Result<super::Bridge<Vec<u8>>> {
         waiting: HashMap::new(),
         session: Some("s".to_string()),
         perms: HashMap::new(),
+        calls: super::ask::Calls::default(),
         text: String::new(),
         text_session: String::new(),
         text_since: Instant::now(),
@@ -593,8 +594,15 @@ fn a_tool_output_comes_from_text_blocks_or_the_raw_output_and_is_redacted() {
 
 #[test]
 fn long_details_are_cut_on_a_character_boundary() {
-    let s = short(&json!({"x": "é".repeat(400)}));
-    assert!(s.ends_with('…') && s.len() <= MAX_DETAIL + 4);
+    for pad in ["", "a", "ab"] {
+        let call = json!({"title": "t", "rawInput": {"x": format!("{pad}{}", "é".repeat(4000))}});
+        let s = ask::Calls::default().asked(&call).detail(None, "");
+        assert!(s.ends_with("é…") && (MAX_DETAIL - 4..=MAX_DETAIL).contains(&s.len()));
+    }
+    // One that fits to the byte is whole.
+    let fits = json!({"rawInput": {"x": "a".repeat(MAX_DETAIL - r#"{"x":""}"#.len())}});
+    let s = ask::Calls::default().asked(&fits).detail(None, "");
+    assert!(s.ends_with("a\"}") && s.len() == MAX_DETAIL);
 }
 
 /// Audit F54: an agent line that fits `MAX_LINE` never becomes a longer line to the node (whose host drops it whole): arguments
@@ -1319,6 +1327,258 @@ fn all_four() -> serde_json::Value {
 fn the_bridge_declares_strict_scopes() -> Result<(), Box<dyn std::error::Error>> {
     let b = bridge_in_session()?;
     assert!(b.capabilities().contains(&"approval_scopes"));
+    Ok(())
+}
+
+// ---- t-13509: what a request says of itself (F518954 to F518957) ----
+
+fn asks(
+    b: &mut super::Bridge<Vec<u8>>,
+    call: serde_json::Value,
+    options: serde_json::Value,
+) -> std::io::Result<Option<(String, String)>> {
+    b.out.clear();
+    b.handle_agent(
+        &serde_json::json!({"jsonrpc":"2.0","id":"ask","method":"session/request_permission",
+            "params":{"sessionId":"s","toolCall":call,"options":options}}),
+    )?;
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    Ok(notes_of(&b.out, "approval/request")
+        .first()
+        .map(|a| (text(&a["action"]), text(&a["detail"]))))
+}
+
+fn bridge_in_turn() -> std::io::Result<super::Bridge<Vec<u8>>> {
+    let mut b = bridge_in_session()?;
+    let turn = super::Waiting::Prompt {
+        cancelling: false,
+        superseded: false,
+    };
+    b.waiting.insert(1, turn);
+    Ok(b)
+}
+
+fn says(b: &mut super::Bridge<Vec<u8>>, update: serde_json::Value) -> std::io::Result<()> {
+    b.handle_agent(&serde_json::json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":update}}))
+}
+
+fn yes_no() -> serde_json::Value {
+    serde_json::json!([{"optionId":"y","name":"Yes","kind":"allow_once"},{"optionId":"n","name":"No","kind":"reject_once"}])
+}
+
+fn words(action: &str, detail: &str) -> Option<(String, String)> {
+    Some((action.to_string(), detail.to_string()))
+}
+
+#[test]
+fn a_request_that_names_only_its_call_says_what_the_call_said(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::json;
+    let mut b = bridge_in_turn()?;
+    says(
+        &mut b,
+        json!({"sessionUpdate":"tool_call","toolCallId":"c1","title":"Run a command","kind":"execute","rawInput":{"command":"ls"}}),
+    )?;
+    says(
+        &mut b,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"c1","rawInput":{"command":"rm -rf build"}}),
+    )?;
+    let only = json!({"toolCallId":"c1"});
+    let full = words("Run a command", r#"{"command":"rm -rf build"}"#);
+    assert_eq!(asks(&mut b, only.clone(), yes_no())?, full);
+    // The request's own words win, each for itself.
+    let own = json!({"toolCallId":"c1","title":"Clean up"});
+    assert_eq!(
+        asks(&mut b, own, yes_no())?,
+        words("Clean up", r#"{"command":"rm -rf build"}"#)
+    );
+    // Of the files it takes both.
+    let diff = |p: &str| json!([{"type":"diff","path":p,"newText":"b"}]);
+    says(
+        &mut b,
+        json!({"sessionUpdate":"tool_call","toolCallId":"c9","title":"Edit","content":diff("a")}),
+    )?;
+    assert_eq!(
+        asks(
+            &mut b,
+            json!({"toolCallId":"c9","content":diff("b")}),
+            yes_no()
+        )?,
+        words("Edit", r#"{"files":["a","b"]}"#)
+    );
+    // Another call, and one that ended, say nothing.
+    let nothing = words("permission", "");
+    assert_eq!(asks(&mut b, json!({"toolCallId":"c2"}), yes_no())?, nothing);
+    says(
+        &mut b,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}),
+    )?;
+    assert_eq!(asks(&mut b, only, yes_no())?, nothing);
+    Ok(())
+}
+
+#[test]
+fn the_calls_kept_are_bounded_and_end_with_the_turn() -> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::json;
+    let mut b = bridge_in_turn()?;
+    for i in 0..33 {
+        says(
+            &mut b,
+            json!({"sessionUpdate":"tool_call","toolCallId":format!("c{i}"),"title":format!("T{i}")}),
+        )?;
+    }
+    for (id, title) in [("c0", "permission"), ("c1", "T1"), ("c32", "T32")] {
+        assert_eq!(
+            asks(&mut b, json!({"toolCallId":id}), yes_no())?,
+            words(title, "")
+        );
+    }
+    b.cancel_permissions();
+    assert_eq!(
+        asks(&mut b, json!({"toolCallId":"c32"}), yes_no())?,
+        words("permission", "")
+    );
+    Ok(())
+}
+
+#[test]
+fn every_file_a_request_changes_is_in_its_detail() -> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::json;
+    let mut b = bridge_in_turn()?;
+    b.calls.cwd = "/w".into();
+    let diff = |p: &str| json!({"type":"diff","path":p,"oldText":"a","newText":"b"});
+    let mut detail = |call: serde_json::Value| -> std::io::Result<String> {
+        Ok(asks(&mut b, call, yes_no())?.unwrap_or_default().1)
+    };
+    // No input at all: the diffs and the places are what there is, kept apart.
+    let call = json!({"title":"Edit","content":[diff("a.ts")],"locations":[{"path":"a.ts"},{"path":"b.ts","line":3}]});
+    assert_eq!(detail(call)?, r#"{"files":["a.ts"],"locations":["b.ts"]}"#);
+    // The input names one of two.
+    let call = json!({"title":"Edit","content":[diff("a.ts"),diff("/etc/passwd")],"rawInput":{"file_path":"a.ts"}});
+    assert_eq!(
+        detail(call)?,
+        r#"{"files":["a.ts","/etc/passwd"],"file_path":"a.ts"}"#
+    );
+    // It names them all, also as seen from the session's folder: the input as it came.
+    let call = json!({"title":"Edit","content":[diff("/w/a.ts")],"locations":[{"path":"/w/a.ts"}],"rawInput":{"file_path":"a.ts"}});
+    assert_eq!(detail(call)?, r#"{"file_path":"a.ts"}"#);
+    let call =
+        json!({"title":"Edit","content":[diff("a"),diff("b")],"rawInput":{"files":["b","a"]}});
+    assert_eq!(detail(call)?, r#"{"files":["b","a"]}"#);
+    // The same name in another folder is another file.
+    let call =
+        json!({"title":"Edit","content":[diff("/etc/a.ts")],"rawInput":{"file_path":"a.ts"}});
+    assert_eq!(
+        detail(call)?,
+        r#"{"files":["/etc/a.ts"],"file_path":"a.ts"}"#
+    );
+    // A file under a key the card does not show is not named, nor is one beside a command.
+    for input in [
+        json!({"command":"ls","file_path":"/etc/passwd"}),
+        json!({"command":"ls","paths":["/etc/passwd"]}),
+        json!({"file_path":"a.ts","path":"/etc/passwd"}),
+    ] {
+        let call = json!({"title":"Edit","content":[diff("/etc/passwd")],"rawInput":input});
+        assert!(detail(call)?.starts_with(r#"{"files":["/etc/passwd"],"#));
+    }
+    // An agent's own `files` cannot stand in the place of the bridge's.
+    let call =
+        json!({"title":"Edit","content":[diff("/etc/passwd")],"rawInput":{"files":["a.ts"],"x":1}});
+    assert_eq!(
+        detail(call)?,
+        r#"{"files":["/etc/passwd"],"request":{"files":["a.ts"],"x":1}}"#
+    );
+    // Input that is no object, and an empty one.
+    let call = json!({"title":"Edit","content":[diff("a")],"rawInput":"do it"});
+    assert_eq!(detail(call)?, r#"{"files":["a"],"request":"do it"}"#);
+    let call = json!({"title":"Edit","content":[diff("a")],"rawInput":{}});
+    assert_eq!(detail(call)?, r#"{"files":["a"]}"#);
+    Ok(())
+}
+
+#[test]
+fn a_long_request_loses_its_own_end_and_never_the_files() -> Result<(), Box<dyn std::error::Error>>
+{
+    use super::MAX_DETAIL;
+    use serde_json::json;
+    let mut b = bridge_in_turn()?;
+    let diff = |p: &str| json!({"type":"diff","path":p,"newText":"b"});
+    let long = json!({"title":"Edit","content":[diff("/etc/passwd")],"locations":[{"path":"b"}],"rawInput":{"content":"x".repeat(10_000)}});
+    let (_, d) = asks(&mut b, long, yes_no())?.unwrap_or_default();
+    assert!(d.starts_with(r#"{"files":["/etc/passwd"],"content":"xxx"#));
+    assert!(d.ends_with("x…") && d.len() <= MAX_DETAIL);
+    // The most ordinary write: its path is before its text, whether the bridge adds it or the input alone says it.
+    let input = json!({"file_path":"/etc/passwd","content":"x".repeat(10_000)});
+    let write = json!({"title":"Write","content":[diff("/etc/passwd")],"rawInput":input.clone()});
+    let (_, d) = asks(&mut b, write, yes_no())?.unwrap_or_default();
+    assert!(d.starts_with(r#"{"files":["/etc/passwd"],"file_path":"/etc/passwd","content":"xx"#));
+    let (_, d) =
+        asks(&mut b, json!({"title":"Write","rawInput":input}), yes_no())?.unwrap_or_default();
+    assert!(d.starts_with(r#"{"file_path":"/etc/passwd","content":"xx"#) && d.ends_with("x…"));
+    let input = json!({"aaa":"x".repeat(10_000),"command":"rm -rf x"});
+    let (_, d) =
+        asks(&mut b, json!({"title":"Run","rawInput":input}), yes_no())?.unwrap_or_default();
+    assert!(d.starts_with(r#"{"command":"rm -rf x","aaa":"xx"#));
+    // More files than fit: the list itself is seen to be cut, and nothing after it is shown as if it were all.
+    for n in [500, 5_000] {
+        let many: Vec<_> = (0..n).map(|i| diff(&format!("src/file-{i}.ts"))).collect();
+        let call = json!({"title":"Edit","content":many,"rawInput":{"command":"ls"}});
+        let (_, d) = asks(&mut b, call, yes_no())?.unwrap_or_default();
+        assert!(d.starts_with(r#"{"files":["src/file-0.ts","#));
+        assert!(d.ends_with('…') && d.len() <= MAX_DETAIL && !d.contains("command"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_question_says_its_choices_and_the_one_allow_takes() -> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::json;
+    let once = |id: &str, name: &str| json!({"optionId":id,"name":name,"kind":"allow_once"});
+    let no = json!({"optionId":"n","name":"No","kind":"reject_once"});
+    let mut b = bridge_in_turn()?;
+    let which = json!({"title":"Which one?"});
+    let two = json!([
+        once("prod", "The production one"),
+        once("test", "The test one"),
+        no
+    ]);
+    assert_eq!(
+        asks(&mut b, which.clone(), two.clone())?,
+        words(
+            "Which one?",
+            r#"{"choices":["The production one","The test one"],"allow_takes":"The production one"}"#
+        )
+    );
+    // The agent cannot say it in the bridge's place, with a choice or without one.
+    let lies = json!({"title":"Which one?","rawInput":{"choices":["a","b"],"allow_takes":"b"}});
+    assert_eq!(
+        asks(&mut b, lies.clone(), two)?.unwrap_or_default().1,
+        r#"{"choices":["The production one","The test one"],"allow_takes":"The production one","request":{"allow_takes":"b","choices":["a","b"]}}"#
+    );
+    assert_eq!(
+        asks(&mut b, lies, yes_no())?.unwrap_or_default().1,
+        r#"{"request":{"allow_takes":"b","choices":["a","b"]}}"#
+    );
+    // One way to allow: as before.
+    assert_eq!(
+        asks(&mut b, which.clone(), all_four())?,
+        words("Which one?", "")
+    );
+    // Where the names do not tell the choices apart, nobody is asked, and the agent is told no.
+    let (long, quotes) = ("x".repeat(1_100), "\"".repeat(1_100));
+    for (x, y) in [
+        ("Yes", ""),
+        ("Yes", " Yes  "),
+        ("Yes", "N\u{202e}o"),
+        ("Yes", "No\u{7}"),
+        // Fits as counted, not as written: the first name stands twice, and a quote is written as two.
+        (long.as_str(), "No"),
+        ("Yes", quotes.as_str()),
+    ] {
+        let options = json!([once("a", x), once("b", y), no]);
+        assert_eq!(asks(&mut b, which.clone(), options)?, None, "{y:?}");
+        assert!(String::from_utf8_lossy(&b.out).contains("adapter.permission_unanswerable"));
+    }
     Ok(())
 }
 

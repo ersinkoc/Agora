@@ -238,7 +238,7 @@ an overlong line being sent.
 | `session/update` `tool_call` and `tool_call_update` with `toolCallId` | With `chat.rich`: `chat/append` tool call with `callId`, `kind`, `status`, `locations` (at most 64) and `output`: the text blocks of `content`, or else `rawOutput`, cleaned as the node cleans a tool's output (escape sequences, control characters, unbalanced direction isolates) and with anything that looks like a secret replaced, then cut to 64 KiB (head and tail kept); arguments, plan steps and location paths are likewise cleaned as the node cleans them before the bridge cuts them (the secret removal is the same as for a stderr tail); only the fields the update carries are sent. A `diff` in `content` still becomes a diff item. Without `chat.rich`, or without an id, as before |
 | `session/update` `available_commands_update` | With `chat.rich`: `session/commands` (at most 100) |
 | `session/new` `configOptions` and `config_option_update` | With `chat.rich`: `session/config` (at most 64 options of 64 choices; the choices of a grouped select flattened). When the agent gave no `modes` (or no `models`) of its own, the mode (model) list of `session/options` is built from its option of category `mode` (`model`), and `session/set_option` then calls `session/set_config_option` on that option |
-| `session/request_permission` | `approval/request` (action: the tool call's title, detail: its input cut at 300 characters) and state `blocked` |
+| `session/request_permission` | `approval/request` (action: the tool call's title, else its kind, else `permission`; detail: its input with what the bridge adds, at most 4 KiB; see [What a permission request says](#what-a-permission-request-says)) and state `blocked` |
 | answer to `session/prompt` (stop reason) | state `idle`; the prompt itself set `working`. A turn that failed, was stopped by the agent or said nothing carries a reason (below) |
 | `session/update` `usage_update` | `usage/report` when the cost grew or the context's level or size changed: `costMicros` is how much the session's running cost grew since the last report (in micro-units of its `currency`, only when it grew), `model` the current model, tokens 0, `contextTokens` and `contextWindow` the update's `used` and `size` (ADR-0058) |
 | `session/new` `modes` and `models` | `session/options` (ADR-0058) right after the session started: `availableModes` (`id`, `name`, `description`) and `availableModels` (`modelId`, `name`, `description`), at most 200 of each, ids over 200 bytes dropped, names cut at 200 bytes and descriptions at 500; `currentModeId` and `currentModelId`. ADR-0090: `skipsPermissions` follows `agora_adapters::perm`, shared by the bridge and the node. ACP has no field for it, so the rule errs on the side of asking the user, in two parts. (1) A value whose description says `without asking` or `approve ... automatically`, whose id or name has the whole word `auto` (not for a model), or whose id or name (lowercase, letters and digits only) contains `bypass`, `yolo`, `danger`, `skippermission`, `nopermission`, `noapproval`, `fullaccess`, `autoapprove`, `autoaccept`, `acceptedits`, `acceptall` or `unsafe` skips. (2) In an option that is about permissions (ACP category `mode`, the older `modes` list, or an option id or name containing `permission`, `approval`, `approve`, `sandbox`, `autonomy`, `trust`, `safety` or `access`) a value is safe only when its id or name is one of `default`, `ask`, `askeachtime`, `askbeforeedits`, `plan`, `readonly`, `suggest`, `manual`, `normal`, `standard`, `confirm`, `build`, `code`, `architect`, `debug`, `review`, `chat`, `explain`, `orchestrator` and the like; any other value is flagged, so a name no list knows is not taken for safe. A boolean option about permissions is flagged whichever way it is set. A model or a reasoning level (`model`, `model_config`, `thought_level`) is never a permission option by its category alone; only the strong words of (1) flag it (not `auto` as a name, nor a description that merely has `approve` or `accept` and `automatically`). An option is about permissions only when it is category `mode`, is named exactly `mode` (or `agent mode`, `execution mode`, ...), or has `permission`, `approval`, `approve`, `sandbox`, `autonomy`, `confirm`, `allow` or `execution` in its name: a name that merely has `mode`, `access` or `trust` in it (`display mode`, `access token`) does not make its unknown values skipping. The ordinary modes `build`, `code`, `architect`, `debug`, `default`, `plan` are never flagged by name: only the adapter's flag or a description that says it skips or auto-approves does. The node applies the same rule itself to what any adapter reports, and an adapter's own flag is never cleared |
@@ -313,6 +313,31 @@ requests from the agent are refused (the agent works in its own worktree), and m
 endpoint like for any agent (the server the bridge passed in `session/new`). If the agent exits the bridge exits, which the node sees as the adapter exiting (restart policy as
 for L3); before that the bridge reports why (below). The bridge declares `approval_scopes` (ADR-0101), `usage`, `set_mode` and `set_model` among its capabilities, and to a node that said `chat.rich` also `thought`, `tool_status`, `plan_status`, `config`, `commands` and `turns`. The fake ACP agent (`agora-fake-agent --acp`) is the test double; real agents (Claude Code, Codex, WrongStack) need their
 manifests and fixtures from real accounts (P2-09).
+
+
+### What a permission request says
+
+The `detail` of an `approval/request` is what the person reads and what the decision is signed over, so the bridge puts it together from all
+the agent said of the call:
+
+- **What the request leaves out** (`title`, `kind`, `rawInput`, the diffs of `content`, `locations`) is taken from the call's own
+  `tool_call` and `tool_call_update` lines, by `toolCallId`; the request's own words win, and of the files both count. At most 32 open calls
+  of the running session are kept, the oldest forgotten first; a call goes when it ends, all of them with the turn. A later line never
+  changes a request already raised.
+- **`files`**: every path of the call's diffs, when the input does not show them all itself: as its one file (`file_path`, `filePath`,
+  `notebook_path`, `path` or `abs_path`, the first it has, and only without a `command`, `cmd`, `pattern`, `query`, `url` or `uri`, which a
+  card shows instead), whole or from the session's folder, or in a list `files`. An input too long to be whole shows none.
+  **`locations`**: the paths of its `locations` that neither shows; such a file may only be read.
+- **`choices`** and **`allow_takes`**: for a request with two or more `allow_once` options, the names of all of them in the agent's order, and
+  the one an Allow selects (the first). When that cannot be said truthfully (a name that is empty, reads the same as another or holds a
+  control character, or more than 2 KiB of them as written), nobody is asked: the request is refused with
+  `adapter.permission_unanswerable`, as one with nothing to allow is.
+
+These keys stand before the agent's own (`locations` after them) in one JSON object. An input that uses an added key itself, that has a key
+`allow_takes`, or that is no object stands whole under `request`, so nothing the agent wrote can take the place of what the bridge says. With
+nothing to add, the detail is the input alone. The input's own file and command stand before its other keys, so a cut takes a new file's text
+and not where it goes. The detail ends with "…" where it was cut; a list of files too long to be whole ends the detail
+there, so it never reads as complete.
 
 ### Turn and exit reasons
 

@@ -3481,13 +3481,41 @@ fn a_secret_in_an_approvals_action_and_detail_never_reaches_the_hub_event() {
 /// window's snapshot. The node's secret values are replaced before the cut, so a value across the cut leaves no piece on the card.
 #[test]
 fn an_agents_long_approval_words_are_bounded_on_the_card_after_redaction() {
+    use agora_node::approvals::MAX_AGENT_DETAIL_BYTES;
+    // The value starts a few bytes before the detail's cut, so a cut made before redaction would keep its first bytes.
+    let value = "SK-BOUNDARY-0123456789-ABCDEFGHIJ";
+    bounded_after_redaction(
+        "approval-long",
+        value,
+        &format!(
+            "{}{value}{}",
+            "d".repeat(MAX_AGENT_DETAIL_BYTES - 6),
+            "t".repeat(3 * MAX_AGENT_DETAIL_BYTES)
+        ),
+    );
+}
+
+/// t-13509: the ACP bridge cuts at the same length before the node sees the words, so a value may arrive as its first part only. The node
+/// takes that part away too: what stands beside the "…" of a cut is read as a piece of a value (`transcript::redact_text`).
+#[test]
+fn a_secret_the_bridge_cut_through_leaves_no_piece_on_the_card() {
+    use agora_node::approvals::MAX_AGENT_DETAIL_BYTES;
+    let value = "SK-BOUNDARY-0123456789-ABCDEFGHIJ";
+    for part in [6, value.len() - 1] {
+        let before = MAX_AGENT_DETAIL_BYTES - '\u{2026}'.len_utf8() - part;
+        let detail = format!("{}{}\u{2026}", "d".repeat(before), &value[..part]);
+        assert_eq!(detail.len(), MAX_AGENT_DETAIL_BYTES);
+        bounded_after_redaction(&format!("approval-part-{part}"), value, &detail);
+    }
+}
+
+fn bounded_after_redaction(name: &str, value: &str, detail: &str) {
     use agora_node::approvals::{MAX_AGENT_ACTION_BYTES, MAX_AGENT_DETAIL_BYTES};
     use v1::event::Body;
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let value = "SK-BOUNDARY-0123456789-ABCDEFGHIJ";
-    let e = env("approval-long");
+    let e = env(name);
     agora_node::credentials::SecretStore::in_data(&e.dir.join("data"))
         .set(
             "TOKEN",
@@ -3502,13 +3530,7 @@ fn an_agents_long_approval_words_are_bounded_on_the_card_after_redaction() {
     let n = node(&e, NodeLimits::default());
     let mut c = Client::connect(n.socket().unwrap()).unwrap();
     let s = started(ok(c.call(start_cmd("adapted"))));
-    // The value starts a few bytes before the detail's cut, so a cut made before redaction would keep its first bytes.
     let action = format!("run {}", "é".repeat(MAX_AGENT_ACTION_BYTES));
-    let detail = format!(
-        "{}{value}{}",
-        "d".repeat(MAX_AGENT_DETAIL_BYTES - 6),
-        "t".repeat(3 * MAX_AGENT_DETAIL_BYTES)
-    );
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
         attachment_ids: Vec::new(),
         agent_id: s.agent_id.clone(),

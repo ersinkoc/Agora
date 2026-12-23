@@ -39,6 +39,7 @@ use crate::host::MAX_LINE;
 use crate::perm::{self, Category};
 
 mod agent;
+mod ask;
 mod fit;
 mod node;
 mod redact;
@@ -63,7 +64,8 @@ const AGENT_WRITE_BYTES: usize = 8 * 1024 * 1024;
 const JOIN: Duration = Duration::from_millis(150);
 /// The most text one joined item holds: a chunk that would take it past this is sent in an item of its own (Audit F54).
 const JOIN_MAX: usize = 4096;
-const MAX_DETAIL: usize = 300;
+/// The longest detail of an approval, the "…" of a cut one included: what the node keeps of an agent's request (`MAX_AGENT_DETAIL_BYTES`).
+const MAX_DETAIL: usize = 4 * 1024;
 /// The longest tool title, option name or option id of a permission request that goes on to the node (F2737).
 const APPROVAL_TEXT_MAX: usize = 4096;
 /// The bytes of the agent's stderr kept for an exit report, and the most of them a report carries (after secrets are removed).
@@ -376,18 +378,6 @@ pub fn replace_diff(path: &str, old: Option<&str>, new: &str) -> String {
         }
     }
     out
-}
-
-fn short(v: &Value) -> String {
-    let s = v.to_string();
-    if s.len() <= MAX_DETAIL {
-        return s;
-    }
-    let mut end = MAX_DETAIL;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &s[..end])
 }
 
 /// The longest model id kept from the agent.
@@ -719,6 +709,8 @@ struct Bridge<W: Write> {
     waiting: HashMap<u64, Waiting>,
     session: Option<String>,
     perms: HashMap<String, Permission>,
+    /// What the running turn's open tool calls said of themselves, for a permission request that names only the call.
+    calls: ask::Calls,
     text: String,
     text_session: String,
     text_since: Instant,
@@ -1038,6 +1030,8 @@ impl<W: Write> Bridge<W> {
 
     /// Forgets every pending permission, answering each `cancelled` first: the agent still waits for those answers.
     fn cancel_permissions(&mut self) {
+        // The calls end with their turn (or session) too.
+        self.calls.clear();
         for permission in std::mem::take(&mut self.perms).into_values() {
             self.cancel_permission(permission.request);
         }
@@ -1524,6 +1518,7 @@ where
         waiting: HashMap::new(),
         session: None,
         perms: HashMap::new(),
+        calls: ask::Calls::default(),
         text: String::new(),
         text_session: String::new(),
         text_since: Instant::now(),

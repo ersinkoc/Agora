@@ -101,6 +101,7 @@ impl<W: Write> Bridge<W> {
                     .and_then(Value::as_str)
                     .unwrap_or(".")
                     .to_string();
+                self.calls.cwd = cwd.trim_end_matches('/').to_string();
                 let resume = params
                     .get("resumeSessionId")
                     .and_then(Value::as_str)
