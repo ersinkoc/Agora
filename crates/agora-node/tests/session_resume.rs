@@ -254,6 +254,11 @@ struct Env {
 
 impl Env {
     fn new(name: &str) -> Self {
+        // These nodes share one test process and skip the CLI's startup. Its 256 files on macOS can run out in parallel.
+        static FILES: std::sync::Once = std::sync::Once::new();
+        FILES.call_once(|| {
+            agora_platform::raise_open_files().expect("raise the test process's open file limit");
+        });
         let root = std::env::temp_dir().join(format!("resume-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("manifests")).unwrap();
