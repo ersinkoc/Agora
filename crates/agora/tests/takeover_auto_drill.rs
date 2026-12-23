@@ -92,6 +92,18 @@ fn wait(what: &str, within: Duration, mut ok: impl FnMut() -> bool) {
     }
 }
 
+/// The rig's own program file, a second name of the built one (a copy where that cannot be), so a drill may replace it as an update does.
+fn program(root: &Path) -> PathBuf {
+    let file = root.join("bin").join("agora");
+    if !file.exists() {
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        if std::fs::hard_link(AGORA, &file).is_err() {
+            std::fs::copy(AGORA, &file).unwrap();
+        }
+    }
+    file
+}
+
 /// A command of `home`'s machine: no login service anywhere, a scratch `HOME` and `XDG_CONFIG_HOME` beside it.
 fn agora(home: &Path, args: &[&str]) -> Command {
     let root = home.parent().unwrap();
@@ -119,7 +131,7 @@ fn agora(home: &Path, args: &[&str]) -> Command {
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();
-    let mut c = Command::new(AGORA);
+    let mut c = Command::new(program(root));
     c.args(args)
         .env("AGORA_HOME", home)
         .env("AGORA_LANG", "en")
@@ -298,7 +310,6 @@ impl Drop for Root {
 /// joined it, trusts the owner's key, holds a standby permission and keeps a standby copy that has caught up, and the owner's signed
 /// record whose takeover part lists both (laptop first), in force for a day. `hub` is the running hub.
 struct Rig {
-    _root: Root,
     hub_home: PathBuf,
     hub_dir: PathBuf,
     port: u16,
@@ -306,6 +317,8 @@ struct Rig {
     /// The nodes of the hub's own machine and of the two others, running (the hub knows a machine by its node's connection).
     _nodes: Vec<Proc>,
     machines: Vec<Machine>,
+    /// Last: fields are dropped in this order, and a machine's `agora down` needs its home.
+    _root: Root,
 }
 
 impl Rig {
@@ -526,7 +539,19 @@ impl Rig {
 #[test]
 #[ignore = "starts a hub, three nodes and two standbys; run by name under a scratch TMPDIR"]
 fn a1_a_killed_hub_is_taken_over_by_exactly_one_standby() {
-    let mut rig = Rig::new("a1");
+    killed_hub_is_taken_over("a1", false);
+}
+
+/// F518969: the same when an update replaced the program under the running standbys: Linux names the file they run "... (deleted)", and
+/// the takeover is started from the one that is there now.
+#[test]
+#[ignore = "starts a hub, three nodes and two standbys; run by name under a scratch TMPDIR"]
+fn a1_a_standby_whose_program_was_replaced_takes_over_too() {
+    killed_hub_is_taken_over("a1-replaced", true);
+}
+
+fn killed_hub_is_taken_over(name: &str, replaced: bool) {
+    let mut rig = Rig::new(name);
     rig.publish_part();
     // Both standbys have to have taken the part and opened their vote listener before the hub goes: a copy caught up with the record.
     let hub_db = rig.hub_db();
@@ -540,6 +565,11 @@ fn a1_a_killed_hub_is_taken_over_by_exactly_one_standby() {
                     == max(&hub_db, "SELECT MAX(pos) FROM events")
             },
         );
+    }
+    if replaced {
+        let root = rig.machines[0].home.parent().unwrap();
+        std::fs::remove_file(program(root)).unwrap();
+        program(root);
     }
     let killed = Instant::now();
     drop(rig.hub.take());
@@ -583,6 +613,11 @@ fn a1_a_killed_hub_is_taken_over_by_exactly_one_standby() {
             .is_file(),
         "the record of epoch 2"
     );
+    // Its hub is started last, after the record: the drill ends only then, or `agora down` finds none and the hub stays behind.
+    let lock = rig.machines[winner].home.join("run").join("hub.lock");
+    wait("the winner's hub starting", Duration::from_secs(30), || {
+        lock.exists()
+    });
 }
 
 /// Sends `signal` (`STOP`, `CONT`) to a process of the drill.

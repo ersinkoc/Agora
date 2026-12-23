@@ -1775,7 +1775,7 @@ fn start_takeover(won: &Won, args: Vec<String>) -> Result<u32, &'static str> {
     if !agora_platform::detached_outlives_service() {
         return Err("scope");
     }
-    let exe = std::env::current_exe().map_err(|_| "start")?;
+    let exe = agora_platform::own_program().map_err(|_| "start")?;
     let argv: Vec<String> = std::iter::once(exe.to_string_lossy().into_owned())
         .chain(args)
         .collect();
