@@ -230,6 +230,13 @@ fn missing_in(root: &Path, session: &str, deadline: Instant, limit: usize) -> bo
 /// name, so the glob's `/`-joined tail would be one name and match nothing; a name is therefore split on `/` too. A name read from a
 /// path never holds `/` elsewhere, so this changes nothing there.
 fn expand_no_follow(glob: &Path) -> Vec<PathBuf> {
+    expand_no_follow_until(glob, None).0
+}
+
+/// [`expand_no_follow`] until `deadline`, and whether it looked everywhere: false when the time ran out, a folder could not be read or
+/// one held more than is followed.
+fn expand_no_follow_until(glob: &Path, deadline: Option<Instant>) -> (Vec<PathBuf>, bool) {
+    let mut whole = true;
     let comps: Vec<String> = glob
         .components()
         .flat_map(|c| match c {
@@ -245,9 +252,9 @@ fn expand_no_follow(glob: &Path) -> Vec<PathBuf> {
     let Some(first_wild) = comps.iter().position(|c| c.contains('*')) else {
         // No wildcard: the one file, if it is a regular file itself.
         return if std::fs::symlink_metadata(glob).is_ok_and(|m| m.file_type().is_file()) {
-            vec![glob.to_path_buf()]
+            (vec![glob.to_path_buf()], true)
         } else {
-            Vec::new()
+            (Vec::new(), true)
         };
     };
     let root: PathBuf = comps[..first_wild].iter().collect();
@@ -256,6 +263,9 @@ fn expand_no_follow(glob: &Path) -> Vec<PathBuf> {
     for (i, name) in comps.iter().enumerate().skip(first_wild) {
         let mut next = Vec::new();
         for base in &level {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                return (next, false);
+            }
             if !name.contains('*') {
                 let p = base.join(name);
                 let kind = std::fs::symlink_metadata(&p).map(|m| m.file_type());
@@ -264,10 +274,18 @@ fn expand_no_follow(glob: &Path) -> Vec<PathBuf> {
                 }
                 continue;
             }
-            let Ok(rd) = std::fs::read_dir(base) else {
-                continue;
+            let rd = match std::fs::read_dir(base) {
+                Ok(rd) => rd,
+                Err(e) => {
+                    whole &= e.kind() == std::io::ErrorKind::NotFound;
+                    continue;
+                }
             };
-            for e in rd.flatten().take(MAX_ENTRIES) {
+            for (n, e) in rd.flatten().enumerate() {
+                if n >= MAX_ENTRIES {
+                    whole = false;
+                    break;
+                }
                 // `file_type` does not follow a link: a link is neither a folder nor a file here.
                 let Ok(t) = e.file_type() else { continue };
                 let fits = if i == last { t.is_file() } else { t.is_dir() };
@@ -277,6 +295,7 @@ fn expand_no_follow(glob: &Path) -> Vec<PathBuf> {
             }
         }
         if next.len() > MAX_FILES {
+            whole = false;
             // More than are followed: keep the most recently changed, where the sessions people come back to are.
             let mut timed: Vec<_> = next
                 .into_iter()
@@ -294,7 +313,7 @@ fn expand_no_follow(glob: &Path) -> Vec<PathBuf> {
         }
         level = next;
     }
-    level
+    (level, whole)
 }
 
 /// `*` matches any run of characters (including none) within a name; nothing else is special.
@@ -376,6 +395,91 @@ fn list_until(src: &Source, folder: &Path, only: Option<&str>, deadline: Instant
         }
     }
     out
+}
+
+/// Where the session a run says it changed to belongs (ADR-0190 Amendment F).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placed {
+    /// Its file names the folder, or one above it up to its checkout's root (a tool records that root for an agent started below it).
+    Here,
+    /// Its file names another folder.
+    Elsewhere,
+    /// No file names it yet: a new session.
+    New,
+    /// Not known: the look ran out of time or could not read everything.
+    Unknown,
+}
+
+/// Where session `id` belongs, by the files the kind keeps its sessions in, seen from `folder`. Only files called by the id are looked
+/// at, whatever else is there, for at most `budget`.
+pub fn placed(src: &Source, folder: &Path, id: &str, budget: Duration) -> Placed {
+    let deadline = Instant::now() + budget;
+    let glob = Path::new(src.glob);
+    let (Some(parent), Some(pattern)) = (glob.parent(), glob.file_name()) else {
+        return Placed::Unknown;
+    };
+    let pattern = pattern.to_string_lossy();
+    let ext = pattern.rsplit_once('.').map_or("", |(_, ext)| ext);
+    let name = format!("{id}.{ext}");
+    if !crate::session_files::argv_safe(id) || !wild(&pattern, &name) {
+        return Placed::Unknown;
+    }
+    let (found, whole) = expand_no_follow_until(&parent.join(&name), Some(deadline));
+    let canon: Vec<PathBuf> = std::fs::canonicalize(folder)
+        .map(|raw| vec![agora_platform::plain_spelling(raw.clone()), raw])
+        .unwrap_or_default();
+    // How many folders from the agent's up to its checkout's root (`.git` is a file in a worktree); only its own where there is none.
+    let up_to_root = folder
+        .ancestors()
+        .position(|dir| dir.join(".git").exists())
+        .map_or(1, |n| n + 1);
+    let mut elsewhere = false;
+    for file in &found {
+        match head_folder(file, src.spec) {
+            // Gone since it was listed: no file.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Placed::Unknown,
+            // Made a moment ago, with nothing in it yet.
+            Ok(None) => {}
+            Ok(Some(cwd)) => {
+                let within = |f: &Path| {
+                    let mut own = f.ancestors().take(up_to_root);
+                    own.any(|dir| same_folder(&cwd, dir, &[]))
+                };
+                if within(folder) || canon.iter().any(|c| within(c)) {
+                    return Placed::Here;
+                }
+                elsewhere = true;
+            }
+        }
+    }
+    match (elsewhere, whole) {
+        (true, _) => Placed::Elsewhere,
+        (false, true) => Placed::New,
+        (false, false) => Placed::Unknown,
+    }
+}
+
+/// The folder the session in `file` ran in, from its head; `None` when no whole line says it.
+fn head_folder(file: &Path, spec: &SessionsSpec) -> std::io::Result<Option<String>> {
+    let f = agora_platform::open_read_no_follow(file)?;
+    if !f.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut lines = BufReader::new(f.take(HEAD_BYTES));
+    let mut line = String::new();
+    while lines.read_line(&mut line)? > 0 && line.ends_with('\n') {
+        if let Ok(v) = serde_json::from_str::<Value>(line.trim_end()) {
+            let chosen = spec.select.as_ref().is_none_or(|sel| {
+                at(&v, &sel.path).and_then(Value::as_str) == Some(sel.equals.as_str())
+            });
+            if let (true, Some(cwd)) = (chosen, at(&v, &spec.cwd).and_then(Value::as_str)) {
+                return Ok(Some(cwd.to_string()));
+            }
+        }
+        line.clear();
+    }
+    Ok(None)
 }
 
 /// A file written to this recently by no agent of the node may be open in a terminal outside Agora (ADR-0154 decision 5).
@@ -534,6 +638,61 @@ pub fn check_pick(
 mod tests {
     use super::*;
     use agora_adapters::manifest::Manifest;
+
+    /// ADR-0190 Amendment F: where a session a host changed to belongs.
+    #[test]
+    fn a_session_is_placed_by_the_folder_its_file_names() {
+        let root = std::env::temp_dir().join(format!("agora-placed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let day = root.join("store/p/day");
+        let folder = root.join("repo/sub");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(root.join("repo/.git"), "gitdir: x\n").unwrap();
+        let spec: SessionsSpec = serde_json::from_value(serde_json::json!({
+            "glob": "{home}/store/*/*/sess_*.jsonl",
+            "select": {"path": "type", "equals": "session_start"},
+            "id": "id", "id_after": "/", "cwd": "checkout",
+        }))
+        .unwrap();
+        let glob = root.join("store/*/*/sess_*.jsonl").display().to_string();
+        let src = Source {
+            spec: &spec,
+            reply: None,
+            glob: &glob,
+        };
+        let write = |id: &str, cwd: &Path| {
+            let line = serde_json::json!({"type": "session_start", "id": id, "checkout": cwd});
+            std::fs::write(day.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
+        };
+        write("sess_here", &folder);
+        write("sess_root", &root.join("repo"));
+        write("sess_far", &root.join("other"));
+        write("sess_above", &root);
+        write("sess_near", &root.join("repo/subway"));
+        std::fs::write(day.join("sess_empty.jsonl"), "").unwrap();
+        let at = |id: &str| placed(&src, &folder, id, MAX_TIME);
+        assert_eq!(at("sess_here"), Placed::Here);
+        assert_eq!(at("sess_root"), Placed::Here);
+        assert_eq!(at("sess_far"), Placed::Elsewhere);
+        assert_eq!(at("sess_above"), Placed::Elsewhere, "above the checkout");
+        assert_eq!(at("sess_near"), Placed::Elsewhere);
+        assert_eq!(at("sess_empty"), Placed::New);
+        assert_eq!(at("sess_none"), Placed::New);
+        assert_eq!(at("other_form"), Placed::Unknown);
+        assert_eq!(at("sess_../x"), Placed::Unknown);
+        assert_eq!(
+            placed(&src, &folder, "sess_none", Duration::ZERO),
+            Placed::Unknown,
+            "no time"
+        );
+        std::fs::remove_file(root.join("repo/.git")).unwrap();
+        assert_eq!(at("sess_root"), Placed::Elsewhere, "no checkout");
+        assert_eq!(at("sess_here"), Placed::Here);
+        std::fs::remove_dir_all(root.join("store")).unwrap();
+        assert_eq!(at("sess_none"), Placed::New, "no store yet");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     const CLAUDE: &str = r#"kind = "k"
 display_name = "K"

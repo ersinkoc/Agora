@@ -291,12 +291,12 @@ fn a_host_s_events_say_its_state_and_only_its_own_process_gets_its_mail() {
         got[10].1["result"].get("mail").is_none(),
         "the fourth stop in a row is let through: {got:?}"
     );
-    // ADR-0118 decision 6 as for any kind that learns its id: the host's `session_start` binds the first conversation it names, and
-    // never another one afterwards.
+    // The host's `session_start` binds the first conversation it names (ADR-0118 decision 6), and a later one changes it (ADR-0190
+    // Amendment F; `host_sessions.rs`).
     assert_eq!(got[11].0, "report:session_start");
     assert_eq!(got[11].1["result"]["accepted"], true, "{got:?}");
-    assert_eq!(got[12].1["error"]["data"]["reason"], "session", "{got:?}");
-    assert_eq!(session.as_deref(), Some("sess_host1"));
+    assert_eq!(got[12].1["result"]["accepted"], true, "{got:?}");
+    assert_eq!(session.as_deref(), Some("sess_other"));
     assert_eq!(got[13].0, "report:a_newer_tool_s_event");
     assert_eq!(got[13].1["result"]["accepted"], true, "{got:?}");
     assert_eq!(

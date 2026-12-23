@@ -3675,6 +3675,34 @@ mod hook_ask_taker_tests {
             );
             assert_eq!(approvals.pending_count(), 1, "the previous card withdrawn");
         }
+        // ADR-0190 Amendment F: a new conversation withdraws the card of the one before; nothing is answered to it there.
+        let pid = supervisor.lock().unwrap().report_root(&a);
+        let token = "t".repeat(64);
+        let switch = |session: &str, seq: u64| {
+            let report = crate::supervisor::HookReport {
+                token: &token,
+                state: "idle",
+                seq,
+                session: Some(session),
+            };
+            taker.host_switched(&a, pid, &report)
+        };
+        assert_eq!(switch("sess_a", 1), Ok(false), "none held: no change");
+        supervisor
+            .lock()
+            .unwrap()
+            .report_session(&a, "sess_a")
+            .unwrap();
+        assert_eq!(switch("sess_a", 2), Ok(false), "the same one");
+        assert_eq!(approvals.pending_count(), 1);
+        assert_eq!(switch("sess_b", 3), Ok(true));
+        assert_eq!(approvals.pending_count(), 0);
+        assert_eq!(host_asks.open_count(), 0);
+        assert_eq!(switch("sess_c", 3), Ok(false), "an older report");
+        assert_eq!(
+            supervisor.lock().unwrap().session_of(&a).as_deref(),
+            Some("sess_b")
+        );
         drop(taker);
         let _ = supervisor.lock().unwrap().stop(&a);
         let _ = std::fs::remove_dir_all(&root);

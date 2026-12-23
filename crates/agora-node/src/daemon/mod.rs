@@ -939,6 +939,58 @@ impl HookReports {
         Ok(())
     }
 
+    /// ADR-0190 Amendment F: whether `report`, a host's `session_start`, changed the run's conversation and was taken so. A session whose
+    /// file names another folder, one not found out about in time and every report [`crate::supervisor::Supervisor::host_switch`] does
+    /// not allow change nothing: the report is then judged as any other (and refused as `session`). An open card of the earlier
+    /// conversation is withdrawn.
+    fn host_switched(
+        &self,
+        agent: &AgentId,
+        peer: Option<u32>,
+        report: &crate::supervisor::HookReport<'_>,
+    ) -> Result<bool, &'static str> {
+        use crate::session_list::{placed, Placed};
+        let lock = || self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+        let (Some(asked), Some(session)) =
+            (lock().host_switch(agent, report, peer), report.session)
+        else {
+            return Ok(false);
+        };
+        let place = asked
+            .store
+            .as_ref()
+            .map(|store| placed(&store.source(), &asked.folder, session, HOST_SESSION_LOOK));
+        if matches!(place, Some(Placed::Elsewhere | Placed::Unknown)) {
+            return Ok(false);
+        }
+        if self
+            .audit_session_candidate(agent, "host", &asked.previous)
+            .is_err()
+        {
+            return Ok(false);
+        }
+        let mut sup = lock();
+        // The run may have ended, or changed again, while its session was looked for.
+        if sup
+            .host_switch(agent, report, peer)
+            .is_none_or(|now| now.previous != asked.previous)
+            || self
+                .events
+                .ledger
+                .get()
+                .is_some_and(|ledger| ledger.other_interrupted_session(agent.as_str(), session))
+        {
+            return Ok(false);
+        }
+        let events =
+            sup.report_verified_session_switch(agent, report, Instant::now(), &asked.previous)?;
+        let views = sup.list();
+        drop(sup);
+        self.host_asks.supersede(agent, None);
+        self.events.supervisor_events(&events, &views);
+        Ok(true)
+    }
+
     /// Persist the prior id before adoption, outside the supervisor lock. The line
     /// records a verified candidate, since the final ownership check can still refuse it.
     fn audit_session_candidate(
@@ -1013,6 +1065,9 @@ impl HookReports {
         admitted.then_some(host).ok_or("process")
     }
 }
+
+/// ADR-0190 Amendment F: how long the node looks for the file of a session a host changed to, before it answers the report.
+const HOST_SESSION_LOOK: Duration = Duration::from_millis(500);
 
 /// ADR-0118 T80 and ADR-0158: whether `peer` is the agent's process `root` or runs below it; an agent with no process here (`root`
 /// `None`) admits any. A peer that cannot be read is never inside. The walk climbs parents, never lists the tree.
@@ -1303,6 +1358,12 @@ impl crate::mesh_server::StateReports for HookReports {
         };
         if let Some(start) = ask.session_start {
             self.accept_session_start(agent, peer, report, start, ask.arrived + ask.within)?;
+            return Ok(None);
+        }
+        if host.is_some()
+            && ask.event == "session_start"
+            && self.host_switched(agent, peer, report)?
+        {
             return Ok(None);
         }
         let facts = self

@@ -1152,7 +1152,9 @@ before its answer, or of a program that answers no version, runs as the screen k
 - **Its mail** rides on the answers of `turn_start` and `tool_end` (as a context hook's) and `turn_end` (as a `Stop` hook's), under the
   rules of ADR-0175, counts and words only. Those events, and `agora/notify_ack`, are taken only from the process the node started,
   never from one it started in turn (`process`).
-- **Its session** is the first one it reports; another id in the same run is refused `session`.
+- **Its session** is the first one it reports. A later `session_start` of the started process itself that names another id moves it
+  there (`/new`, `/resume`; ADR-0190 Amendment F), unless another agent holds that id or the session's file names another folder. Any
+  other report with an id the node does not hold is refused `session`.
 - **What it runs** (ADR-0190 Amendment A, version 2): a run told `AGORA_HOST_PROTOCOL=2` may add `provider`, `model` and `effort` (each a
   string; empty: not known now) to `session_start` and to any later report once one changed, `route_changed` among them (a version 2
   event: the state its line says, no mail). Only a line that names an `event` carries them; on a plain report line they are ignored. They are taken only from the process the node started (from a process below it the report

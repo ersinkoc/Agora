@@ -272,7 +272,7 @@ All four as recommended ("hepsine önerdiklerin ile evet", relayed by agent-224)
   `wrongstack.cmd`; agent-134 on WHITE), so the started process is the one that reports. Whether the tool's own process, and not a
   worker it starts, opens the connection is for its developer to confirm.
 - **Sessions.** A host binds the first session id it reports by ADR-0118 decision 6, as any kind that learns its id, and never takes
-  another one afterwards. ADR-0118 Amendment B's switch in the middle of a run (`resume`, `clear`) needs a proof that the new id is
+  another one afterwards (**since Amendment F it follows a new one**). ADR-0118 Amendment B's switch in the middle of a run (`resume`, `clear`) needs a proof that the new id is
   this run's, which WrongStack's session layout does not give yet (its ids are read from file contents, not chosen by the node or
   named by the file): not taken; a follow-up.
 - **No stand for a host.** A report line asking to stand by (`stand_s`) from a host-mode run is refused `event`: standing by is the
@@ -909,3 +909,79 @@ wake, a new run.
 ### Question for the maintainer
 
 Build it with the new field (decision 4)? Recommended: yes. This includes the schema step.
+
+## Amendment F. A host-mode run may change its conversation (t-13516)
+
+Status: Accepted 2026-12-22 (the maintainer: "wrongstack evet", relayed by blackview/agent-305; proposed the same day by
+gmktec-ubuntu/agent-69). The folder check in point 2 came after the question and only narrows the rule.
+
+### What happens today
+
+A host keeps the first session id it reports, and every report that names another one is refused whole (the build note of slices 2 and
+3, "Sessions"). WrongStack's id changes when the person uses `/new`, `/clear`, `/resume`, a session or project
+picker, or a fork in it, never by itself (1.8.20, read by white/agent-176). Seen on blackview on 2026-12-22: a run changed
+its session 22 seconds after its start, and for the rest of the run the node took none of its reports. The person and the other agents
+then lose, without a word anywhere:
+
+- its state from its own reports (working, idle, waiting for an approval);
+- the line that mail waits, inside a turn and at its end: three direct messages stayed unread for more than an hour;
+- the approval and question cards of Amendment C, and the provider, model and effort of Amendment A, which are read only from a report
+  the node took;
+- the right conversation after a restart: Resume opens the first session, here an empty one.
+
+### What the rule protects, and why a host is another case
+
+ADR-0118 decision 6 drops reports about another conversation because a hook is a child process: a nested `claude -p` or a subagent
+inherits the run's token and would report about itself. Claude Code follows a `/clear` or `/resume` since ADR-0118 Amendment B, once the
+node has shown that the hook belongs to the primary session. A host reports by itself, with no child between. The node already knows
+whether a line comes from the very process it started (`peer == report_root`, decision 6 of this record), which a child cannot forge.
+
+### The rule
+
+1. A `session_start` of a run in host mode that names another session id is taken, and the node holds the new id from then on, when all
+   of these hold: it comes from the process the node started, never from one below it; it carries the run's token; its `seq` is above the
+   last one taken; the id is one that may go on a command line; and no other agent of this node holds it, running or waiting to be
+   resumed.
+2. When the kind's `[sessions]` says where its conversations are kept, the node first looks for the named session's file, for at most
+   half a second and without the supervisor's lock. A file that names another folder keeps the held id. The agent's own folders are the
+   one it runs in and those above it up to its checkout's root, which is what WrongStack records, a worktree's own root included. A look
+   that fails or runs out of time keeps the held id too. No file, or one with nothing in it yet, is a new session. The checks of point 1
+   are made again after the look, so a run that ended or changed again meanwhile keeps what it has.
+3. Otherwise it is refused as `session`, as today; so is any other event that names an id the node does not hold.
+4. The held id and the report are taken together, under one lock. The earlier id goes to the owner-only audit that Amendment B of
+   ADR-0118 uses. An open approval or question card of the earlier conversation is withdrawn.
+5. Kinds with hooks are unchanged.
+
+### What it does not check
+
+ADR-0118 Amendment B also asks that a resumed transcript exists. This amendment does not: a new session may have no file yet, and the
+report comes from the program itself. What that leaves open: the program could name another conversation of the same person in the same
+folder, and a later Resume would open that one. It runs with the person's rights and can open that conversation itself, so it gains
+nothing it does not have. A confined run stays confined after a Resume.
+
+### A switch to another project inside WrongStack
+
+Tried with 1.8.20 on Linux on 2026-12-22, in a scratch home with no account and a stand-in for the node's socket:
+
+- `/project` starts a second `wstack` below the first, without `--from-agora`. It reports nothing, and the first process keeps its
+  session. The held id stays right; Agora hears nothing of the work in the other project.
+- WrongStack's own project picker goes on in the same process and reports the new session (read in its source by white/agent-176, not
+  tried). Its file names the other folder, so the held id stays (point 2), and that run's reports are refused until it comes back. The
+  agent's chat says that its conversation changed, as for any refused id.
+- `wstack --resume` from the agent's folder does not find another project's session and ends. So holding it would cost the person the
+  Resume; that is why point 2 looks.
+- At `/new` and `/clear` the new session's file already names its folder when the report comes.
+
+### Tests
+
+With the fake host: a new session, then `tool_end` with mail waiting; a resume of an older id; an id another live agent holds; the same
+report from a child; an older `seq`; another event that names a new id; a node restart that resumes the second session, not the first; and
+a new session while an approval card of the first one is open: the card ends, and no answer to it reaches the new session.
+
+### Considered
+
+- **Take the report, keep the old id.** Mail and state would come back, but Resume would still open the wrong conversation.
+- **Follow any event of the started process.** It would also heal a run whose `session_start` was lost, for instance while the node was
+  away. The program sends one at each change, so the narrower rule is enough for the normal case; a lost one leaves the run as it is
+  today until its next change.
+- **Require the session's file**, as for Claude Code. It fails for a session that has no file yet.

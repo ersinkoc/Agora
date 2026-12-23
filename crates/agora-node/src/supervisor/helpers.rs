@@ -725,6 +725,16 @@ pub struct HookReport<'a> {
     pub session: Option<&'a str>,
 }
 
+/// ADR-0190 Amendment F: a change of conversation a host-mode run asks for ([`Supervisor::host_switch`]).
+pub(crate) struct HostSwitch {
+    /// The session id held until then.
+    pub previous: String,
+    /// The agent's folder.
+    pub folder: std::path::PathBuf,
+    /// Where the kind keeps its sessions, when it says so.
+    pub store: Option<crate::session_list::Owned>,
+}
+
 /// ADR-0175 decision 1 (t-6330): what [`Supervisor::hook_mail_facts`] gives of an agent for the mail step of its hook's report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HookMailFacts {

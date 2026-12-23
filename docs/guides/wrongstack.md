@@ -282,6 +282,6 @@ These are the project's rules for people and agents that work beside a WrongStac
 - **WrongStack's list of variables to remove.** It must never take in `AGORA_OPEN_URL_SOCKET` or `AGORA_OPEN_URL_TOKEN`: that would cut
   its tools off from offering links (section 5).
 - **Session hosts outlive their agents.** `wrongstack-desktop-native --session-host` processes stay after their agent was stopped.
-- **A session switch in the middle of a run.** `/clear`, `/resume` and a project switch change WrongStack's session, and since 1.8.19 it
-  reports the new id at once. Agora does not follow it yet: the run keeps the first session id it reported, because WrongStack's session
-  files do not prove that a new id belongs to this run (ADR-0190 build note, slices 2 and 3).
+- **A switch to another project in the middle of a run.** Agora follows `/new`, `/clear` and `/resume` to the new conversation
+  (ADR-0190 Amendment F). It does not follow a switch to another project: the agent keeps its folder. After `/project` (seen with
+  1.8.20) or the project picker, Agora hears nothing of the work there: start a WrongStack agent in that project instead.

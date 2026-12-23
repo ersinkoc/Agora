@@ -198,7 +198,11 @@ impl Supervisor {
     pub(crate) fn set_host_protocol_for_test(&mut self, id: &AgentId, protocol: Option<u32>) {
         if let Some(entry) = self.agents.get_mut(id) {
             if let Some(terminal) = entry.terminal.take() {
-                entry.terminal = Some(terminal.with_host_protocol(protocol));
+                entry.terminal = Some(
+                    terminal
+                        .with_host_protocol(protocol)
+                        .with_run_tokens(Some("t".repeat(64)), None),
+                );
             }
         }
     }
@@ -369,6 +373,41 @@ impl Supervisor {
         Ok((previous, entry.worktree.clone(), source))
     }
 
+    /// ADR-0190 Amendment F: the change of conversation `report`, a `session_start` of `id`'s run in host mode, asks for: the id held now,
+    /// the agent's folder and where its kind keeps its sessions. `None` when it asks for none, or may not: only the process the node
+    /// started changes it (`peer`), with the run's token, to an id no other agent holds. The caller looks for the session's folder without
+    /// the supervisor and asks again before it takes the report.
+    pub(crate) fn host_switch(
+        &self,
+        id: &AgentId,
+        report: &HookReport<'_>,
+        peer: Option<u32>,
+    ) -> Option<HostSwitch> {
+        let entry = self.agents.get(id)?;
+        let terminal = entry.terminal.as_ref()?;
+        terminal.host_protocol()?;
+        let previous = entry.agent.session.clone()?;
+        let session = report.session.filter(|s| *s != previous)?;
+        let run = &entry.report_run;
+        if self.self_report_off
+            || !same_token(terminal.report_token()?, report.token)
+            || peer != Some(terminal.pid())
+            || !crate::session_files::argv_safe(session)
+            || (run.launch == Some(terminal.launch()) && report.seq <= run.last_seq)
+            || self.session_held_elsewhere(id, session)
+        {
+            return None;
+        }
+        let store = self
+            .sessions_source(&entry.agent.kind, &self.account_choice(Some(id)))
+            .ok()?;
+        Some(HostSwitch {
+            previous,
+            folder: entry.worktree.clone(),
+            store,
+        })
+    }
+
     /// t-10311: `id`, just taken up from the holder, may run under `session`, the id the node before launched it under (forked from
     /// the session the ledger holds) and ended before it recorded ([`crate::ledger::Entry::launch_fork_of_held`]). Bound to the
     /// terminal taken up: the run's own report naming it moves the held id there ([`Self::report_hook`]); a later run of the agent
@@ -503,9 +542,10 @@ impl Supervisor {
             let switch = switch_from.is_some_and(|old| {
                 held == Some(old)
                     && old != sid
-                    && node_chooses
                     && !another_holds
-                    && crate::session_files::is_uuid(sid)
+                    // ADR-0190 Amendment F: a host names its own id, whatever its form (checked by [`Self::host_switch`]).
+                    && (host && crate::session_files::argv_safe(sid)
+                        || node_chooses && crate::session_files::is_uuid(sid))
             });
             // t-10311: the run's own report names the id it was launched under, forked from the held one, by a node that ended before
             // it recorded the run: the held id moves there with the pair, as that node's tick would have written it. The node chose that
