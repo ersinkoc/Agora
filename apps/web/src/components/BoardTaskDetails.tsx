@@ -211,7 +211,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
       </label>}
     </fieldset>
     {problem && <p className="m-0 text-sm text-danger" role="alert">{t(problem)}</p>}
-    {paused && <p className="m-0 text-sm text-needs-you" role="status" data-board-editor-paused={paused}>{t(paused, pausedArgs)}</p>}
+    {paused && <p className="m-0 text-sm text-muted" role="status" data-board-editor-paused={paused}>{t(paused, pausedArgs)}</p>}
     <div className="flex flex-wrap justify-end gap-2">
       {/* F518905: Cancel stays the way out while a save is on its way; a failure then is said on the board. */}
       <Button onClick={onCancel}>{t('give-cancel')}</Button>
@@ -451,7 +451,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, go
   const nameOf = (id: string) => give?.agents.find(agent => agent.id === id)?.name ?? id;
   const former = useFormerLeader(board);
   return <fieldset disabled={!!paused} className="m-0 grid min-w-0 gap-4 border-0 p-0" data-board-details-paused={paused}>
-    {paused && <p className="m-0 text-sm text-needs-you" role="status">{t(paused)}</p>}
+    {paused && <p className="m-0 text-sm text-muted" role="status">{t(paused)}</p>}
     <Holder task={task} onOpened={onOpened} />
     <TaskFlowSection flowKey={flowKey(board)} task={task} />
     {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}

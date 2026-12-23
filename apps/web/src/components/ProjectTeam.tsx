@@ -267,7 +267,7 @@ function StartRoleDialog({ onPick, onClose, source, away }: { source?: BriefSour
           <RoleBrief source={source} role={role} value={briefs[role] ?? ''} change={value => setBriefs({ ...briefs, [role]: value })} />
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={onClose}>{t('team-cancel')}</Button>
-            {away && <span className="text-caption text-needs-you" role="status" data-team-start-away="">{t('link-offline')}</span>}
+            {away && <span className="text-caption text-muted" role="status" data-team-start-away="">{t('link-offline')}</span>}
             <Button variant="primary" data-team-start-continue="" disabled={away} onClick={() => { if (!away) onPick(role, briefs[role] ?? ''); }}>{t('team-start-continue')}</Button>
           </div>
         </div>
@@ -548,7 +548,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   // `data-team-version`: the team's version this window holds, which a change it sends expects (e2e-team waits for the writer's).
   return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId} data-team-version={team?.version ?? ''}>
     {/* F518996: while the link is away the tab is shown as it was, its changes off; dialogs (portals) keep what was typed in them. */}
-    {source?.away && <p className="m-0 text-sm text-needs-you" role="status" data-team-away="">{t('link-offline')}</p>}
+    {source?.away && <p className="m-0 text-sm text-muted" role="status" data-team-away="">{t('link-offline')}</p>}
     <fieldset disabled={!!source?.away} className="contents">
     <p className="m-0 text-xs text-muted">{t('team-intro')}</p>
     {act && send && specialists && <PartBoundary><Suspense fallback={null}>
