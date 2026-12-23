@@ -170,12 +170,18 @@ fn logged(node: &Node, id: &str) -> (u64, u64) {
         .fold((0, 0), |(i, o), (a, b)| (i + a, o + b))
 }
 
+/// The test process's `HOME`, which each case sets for the node to read `{home}` from: the cases take turns, since two at once read
+/// each other's files (one node looked in the other case's home and never saw its usage). HOME is not given back: only they read it.
+static HOME_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// One kept agent of kind `k` whose usage file the fake agent starts (1 in, 1 out); `keep` says whether the node's kept reads are there
 /// at the restart. Returns the logged total after the lines (2, 3) before the restart, (4, 4) while the node is away and (5, 7) after.
 fn over_a_restart(tag: &str, keep: bool) -> Option<(u64, u64)> {
     if !holder_here() || !agora_platform::PTY_SUPPORTED {
         return None;
     }
+    // A case that failed while holding it leaves nothing behind that the next one needs.
+    let _turn = HOME_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let script_dir =
         std::env::temp_dir().join(format!("agora-usage-restart-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&script_dir);
