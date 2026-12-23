@@ -147,7 +147,7 @@ pub trait SessionApi: Send + Sync {
     }
 
     /// `GET /api/audit?since=<ms>&who=<id>&limit=<n>` (ADR-0049): the audit trail as a JSON array, for the owner only. Hubs without
-    /// sessions answer 404.
+    /// sessions answer 404. `who` is percent-encoded: a person's id keeps the letters of their name (F519062).
     fn audit(&self, _bearer: Option<&str>, _query: &str) -> (u16, String) {
         (404, String::new())
     }

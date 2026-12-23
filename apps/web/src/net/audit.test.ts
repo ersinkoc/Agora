@@ -15,8 +15,33 @@ describe('audit', () => {
     expect(r.ok && r.rows.map((x) => x.id)).toEqual([2, 1]);
     // A row from a hub that predates sessions in the trail has none.
     expect(r.ok && r.rows.map((x) => x.session)).toEqual(['a1b2c3', '']);
-    await loadAudit('tok', 'a b&c', f);
-    expect(seen).toBe('/api/audit?limit=500');
+    // F519062: text no id can come of is nobody's: no rows, and the hub is not asked for everyone's.
+    seen = '';
+    expect(await loadAudit('tok', '&', f)).toEqual({ ok: true, rows: [] });
+    expect(seen).toBe('');
+  });
+  // F519062: a person's id keeps the letters of their name ("Ayşe K." is `ayşe-k` on the hub), sent percent-encoded.
+  it('asks for a person whose id has letters beyond ASCII', async () => {
+    let seen = '';
+    const f = (async (url: string) => { seen = url; return new Response('[]'); }) as unknown as typeof fetch;
+    await loadAudit('tok', 'ayşe-k', f);
+    expect(seen).toBe('/api/audit?limit=500&who=ay%C5%9Fe-k');
+  });
+  // F519062: the Person field is free text; what is typed is made into an id as the hub makes one of a name (`Users::add`).
+  it('asks for the id the hub made of the name typed', async () => {
+    let seen = '';
+    const f = (async (url: string) => { seen = url; return new Response('[]'); }) as unknown as typeof fetch;
+    const who = async (typed: string) => { seen = ''; await loadAudit('tok', typed, f); return seen ? decodeURIComponent(new URL(seen, 'http://h').searchParams.get('who') ?? '') : undefined; };
+    expect(await who('Ayşe K.')).toBe('ayşe-k');
+    expect(await who('AYŞE-K')).toBe('ayŞe-k'); // only ASCII is lowered, as on the hub
+    expect(await who('Ays\u0327e K.')).toBe('ayşe-k'); // a decomposed ş, as text pasted from a Mac may hold
+    expect(await who('Eda ')).toBe('eda');
+    expect(await who('EDA')).toBe('eda');
+    expect(await who('eda-2')).toBe('eda-2');
+    expect(await who('a b&c')).toBe('a-b-c');
+    // Nothing an id can come of: nobody's, and the hub is not asked.
+    expect(await who('..')).toBeUndefined();
+    expect(await loadAudit('tok', ' - ', f)).toEqual({ ok: true, rows: [] });
   });
   // K14: a minute of terminal input is written when the minute closes and says when it began; by time, it sits where it happened.
   it('orders by time, not by order of writing, and keeps a rolled-up minute\'s count', async () => {

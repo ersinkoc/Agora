@@ -1,0 +1,1 @@
+- Activity's Person filter finds a person by their name as people type it, also with letters such as ş or ü ("Ayşe K." finds `ayşe-k`), and text no name can be shows no rows instead of everyone's (t-13705).

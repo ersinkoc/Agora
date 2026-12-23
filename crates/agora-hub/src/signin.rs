@@ -92,6 +92,29 @@ pub struct SessionRow {
     pub current: bool,
 }
 
+/// A query value with its `%XX` escapes decoded, as UTF-8 (F519062). A `%` not followed by two hex digits, or bytes that are not UTF-8,
+/// make it `None`; nothing else (a `+` either) is changed.
+fn percent_decoded(v: &str) -> Option<String> {
+    let bytes = v.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b == b'%' {
+            let hex = bytes.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            // Two ASCII hex digits: both the str and the number are always there.
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 fn new_token() -> Result<String, SignInError> {
     let mut raw = [0u8; 16];
     getrandom::getrandom(&mut raw).map_err(|e| SignInError::Store(e.to_string()))?;
@@ -641,13 +664,15 @@ impl crate::web::SessionApi for HubSessions {
             match pair.split_once('=') {
                 Some(("since", v)) => since = v.parse().unwrap_or(0),
                 Some(("limit", v)) => limit = v.parse().unwrap_or(500).clamp(1, 5000),
-                Some(("who", v)) if v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {
-                    who = Some(v);
-                }
+                // F519062: a person's id keeps the letters of their name (`Users::add`: "Ayşe K." is `ayşe-k`), sent percent-encoded.
+                Some(("who", v)) => match percent_decoded(v) {
+                    Some(v) if v.chars().all(|c| c.is_alphanumeric() || c == '-') => who = Some(v),
+                    _ => return (400, String::new()),
+                },
                 _ => return (400, String::new()),
             }
         }
-        match crate::audit::Audit::new(self.hub.store()).list(since, who, limit) {
+        match crate::audit::Audit::new(self.hub.store()).list(since, who.as_deref(), limit) {
             Ok(rows) => (
                 200,
                 serde_json::Value::Array(rows.iter().map(crate::audit::json_value).collect())

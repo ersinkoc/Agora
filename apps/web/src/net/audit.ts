@@ -10,8 +10,24 @@ export interface AuditRow { id: number; atMs: number; who: string; session: stri
 
 export type AuditResult = { ok: true; rows: AuditRow[] } | { ok: false; reason: 'owner-only' | 'signed-out' | 'failed' };
 
+// F519062: a person's id is made of the letters and digits of their name and dashes (the hub's `Users::add`: "Ayşe K." is `ayşe-k`).
+const LETTER_OR_DIGIT = /^[\p{Alphabetic}\p{N}]$/u;
+
+/** What a person typed into Person as the id the hub made of that name (`Users::add`): trimmed, composed (a ş pasted from a Mac may
+ *  be an s and a separate cedilla), ASCII letters lowered (only those, as on the hub), anything not a letter or digit a dash, dashes off
+ *  both ends. Empty when no id can come of it. A second person of one name is `eda-2`: typed so, it is asked so. */
+export function personId(typed: string): string {
+  return [...typed.trim().normalize('NFC')]
+    .map((c) => (LETTER_OR_DIGIT.test(c) ? c.replace(/[A-Z]/, (u) => u.toLowerCase()) : '-'))
+    .join('')
+    .replace(/^-+|-+$/g, '');
+}
+
 export async function loadAudit(token: string, who: string, fetcher: typeof fetch = (...a) => fetch(...a)): Promise<AuditResult> {
-  const query = /^[a-z0-9-]+$/i.test(who) ? `?limit=500&who=${who}` : '?limit=500';
+  // What was typed, as the id the hub made of that name; text no id can come of is nobody's: no rows, never everyone's.
+  const id = personId(who);
+  if (who.trim() && !id) return { ok: true, rows: [] };
+  const query = id ? `?limit=500&who=${encodeURIComponent(id)}` : '?limit=500';
   let res: Response;
   try {
     res = await fetcher(`/api/audit${query}`, { headers: { authorization: `Bearer ${token}` } });

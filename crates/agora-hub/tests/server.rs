@@ -3772,6 +3772,26 @@ async fn only_the_owner_can_read_the_audit_trail_over_http() {
     );
     assert_eq!(get_audit(addr, Some(&owner), "?bogus=1").await.0, 400);
     assert_eq!(get_audit(addr, Some(&owner), "?who=a%20b").await.0, 400);
+    // F519062: a person's id keeps the letters of their name, and a window sends it percent-encoded; a broken escape is refused.
+    let ayse = Users::new(hub.store())
+        .add("Ayşe K.", Role::Viewer, now)
+        .unwrap();
+    assert_eq!(ayse.id, "ayşe-k");
+    audit
+        .record(now, &ayse.id, "AgentStop", "machine", "ok")
+        .unwrap();
+    let (status, body) = get_audit(addr, Some(&owner), "?who=ay%C5%9Fe-k").await;
+    assert_eq!(status, 200, "{body}");
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
+    let who: Vec<&str> = rows.iter().map(|r| r["who"].as_str().unwrap()).collect();
+    assert_eq!(who, ["ayşe-k"]);
+    for broken in ["?who=ay%C5", "?who=a%zzb", "?who=a%2", "?who=a%+fb"] {
+        assert_eq!(
+            get_audit(addr, Some(&owner), broken).await.0,
+            400,
+            "{broken}"
+        );
+    }
 }
 
 async fn forget_agent(client: &mut Conn<TcpStream>, id: &str) -> v1::CommandResponse {
