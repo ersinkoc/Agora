@@ -18,13 +18,14 @@ you should see, see the [guides](guides/README.md).
    ```
    `1` asks once more whether other machines of yours may connect (`y` makes the hub listen on your network, with this machine's
    name and addresses in its certificate; the default keeps it on this machine only). `2` keeps it on this machine. `3` asks for the hub's address and joins it
-   (the next section). The answer is kept in
+   (the next section). For a new local setup, Agora also asks whether to bring agents back after a restart. Press Enter for yes. Your choices are kept in
    `~/.agora/machine.toml` (readable by you only, never a secret).
    On Windows, the first start on your network shows Windows Firewall's prompt once: allow Agora on private networks, or other
    machines cannot reach the hub. `agora doctor` says whether the firewall lets them in. It reads the stored rules: it does not
    know whether Windows put your current network on private or public, and it does not see another firewall.
-3. **Use it.** `agora` starts the hub and this machine's node in the background (if they are not running), connects the node to
-   the hub, and opens the terminal client signed in; no code to copy. `agora web` opens the browser instead, signed in (the browser
+3. **Use it.** For choices 1 and 2, `agora` starts the local service and the hub if needed and connects them. Unless you saved a choice,
+   it opens the browser on a desktop or the terminal client over SSH or on Linux without a display. You are signed in automatically.
+   Use `agora web` to choose the browser for this run (the browser
    warns about the hub's own certificate: accept it for this address after checking the fingerprint, `agora hub fingerprint`, but do
    not add the hub's certificate authority to the device's trusted certificates, which would let it vouch for every site; `agora
    remote tailscale --serve` gives a certificate browsers trust, with no warning); over SSH, on Linux without a display, in CI or with `AGORA_NO_BROWSER`
@@ -46,21 +47,21 @@ no screen runs it with `agora --ui none`. The steps, for a VPS with Tailscale or
 
 On the machine that runs the hub, open it for new machines, then on the new machine type the hub's address and compare one number:
 
-1. **On the hub's machine:** `agora pair open`. It says "Your hub is open for new machines for 10 minutes" and what to type next, and stays on your screen to
+1. **On the hub's machine:** `agora pair open`. It says "Your Agora is open for new machines for 10 minutes" and what to type next, and stays on your screen to
    answer. What it tells you to type is an address the hub listens on and its certificate names (and the others it also answers at); the certificate's names
    (such as this computer's name) are listed as names that may also reach it, depending on your network. A hub that listens on this computer only (`127.0.0.1`,
    when you answered no to "Let other machines of yours connect?") says that another machine cannot reach it and how to change that: listen on this computer's
    address on your network, for example `agora --listen 192.168.1.20:7443`, then `agora down` and `agora`, then `agora pair open` again. `0.0.0.0:7443` instead
    listens on every IPv4 interface, a public one too if the computer has one. Until then it offers only a join from this same computer. Run it in a terminal: it reads your answer from the keyboard only, never from a pipe or a script. `--minutes N` (1 to 10) opens it for less.
 2. **On the new machine:** `agora join`. It listens for about three seconds for a hub that is open for new machines on your network and, when it finds one,
-   asks you, at a terminal, `Found the hub "desk" at 192.168.1.20:7443. Its fingerprint is 566A D067 41A8 B995 CD07 C464. Compare it with what `agora pair open` shows on the hub`: answer `y` only
+   asks you to compare fingerprints. For example, it may show “Found your Agora "desk" at 192.168.1.20:7443. Its fingerprint is 566A D067 41A8 B995 CD07 C464.” Answer `y` only
    if it is exactly the same as the fingerprint the hub's screen shows (`agora pair open` and `agora pair status` print it). With more than one hub it lists them and asks which one matches; without a
    terminal it stops and asks for the address. If it finds none, give the address yourself: `agora join HUB-ADDRESS`, for example
    `agora join desk.lan:7443` (the hub's name or address on your network, and its port; the port defaults to 7443). Some networks (guest Wi-Fi, some VPNs) do not
    carry the search; the address always works. What is found is only an address to try: nothing is trusted because a hub answered. The machine then joins only a hub whose certificate
    authority has the fingerprint you confirmed. That comparison is what protects you from a machine on your network that pretends to be your hub: the number in the next step
    cannot, because such a machine would simply approve itself. Choice 3 of `agora`'s first
-   question asks for the address. The new machine prints one line, for example `Number 482-193. Approve this machine on the hub...`, and waits.
+   question asks for the address. The new machine prints one line, for example `Number 482-193. Approve this machine on your Agora: your Agora shows the same number. Waiting for the owner...`, and waits.
 3. **Back on the hub's machine** the screen shows `New machine "laptop" (linux, 192.168.1.50) wants to join. Number 482-193.` Approve only if the two numbers are
    the same: look at both, then type `y` and Enter (a key pressed less than a second after the question is ignored). Anything else denies it. (If the hub already has a machine of that name it asks whether to replace it.)
 4. The new machine says `Joined. This machine is "laptop"` with the fingerprint of the hub's certificate authority (the one `agora hub fingerprint` shows),
@@ -78,9 +79,9 @@ Closing or killing the window changes nothing: the hub, the node and your agents
 window again.
 
 - `agora status`: what runs (process, version, address, data folder, connected hub, agents running, log files), and whether the
-  hub or the node crashed and was started again. With a hub record it says so (`hub record: epoch 1, record 3, confirmed by your
+  hub or the node crashed and was started again. With a hub record it says so (`Saved address: epoch 1, record 3, confirmed by your
   device web-…`). After the owner moved the hub to another machine, a machine that has not reached the new hub yet says
-  `following the hub of epoch 2 (mac), not reached yet: this machine refuses the hub before it and keeps trying this one`;
+  `following your Agora of epoch 2 (mac), not reached yet: this machine refuses your Agora before it and keeps trying this one`;
   `agora node follow FILE` (the record file the takeover wrote) helps one that cannot find it.
 - `agora down` stops the standby if present, then the node and the hub. On Linux, macOS and Windows, agents held by the keeper
   (`agora hold`, ADR-0079) keep running. `agora status` counts them while the node is down and `agora` brings them back into the window.
