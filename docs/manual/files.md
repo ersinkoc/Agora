@@ -45,7 +45,7 @@ Never edit these. They hold keys, certificates and the node's own state.
 | `link/` | this machine's certificate for the hub, from `agora join` or `agora node enroll` |
 | `hub/` | default folder for the hub's database and keys on the machine running the hub |
 | `hub/ca.pem` | the public certificate of your Agora's certificate authority. `agora hub ca path` locates it. Keep the private key `hub/ca.key` on this machine |
-| `hub/backups/` | `agora hub backup` saves a database copy here and keeps the newest seven by default. The copy excludes separate key files. Use `agora hub backup FILE` to choose a destination |
+| `hub/backups/` | `agora hub backup` saves a database copy here and keeps the newest seven automatic copies by default. The copy excludes separate key files. Use `agora hub backup FILE` with a distinct name, not Agora's `hub-<timestamp>.db` form, for a copy the automatic clean-up leaves alone |
 | `logs/hub.log`, `logs/node.log` | logs; one over 5 MiB at a start is renamed to `.1` |
 | `worktrees/` | git worktrees made for agents (`agora agent start KIND --worktree`) |
 | `agents/` | programs installed by `agora agent install NAME --list FILE --root-key KEY` |

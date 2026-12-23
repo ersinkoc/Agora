@@ -3611,6 +3611,20 @@ pub(crate) fn new_enrollment_code(dir: &Path) -> Result<String, String> {
 const BACKUP_PREFIX: &str = "hub-";
 const DEFAULT_KEEP: usize = 7;
 
+/// The one name Agora gives an automatic backup, since backup retention was added.
+fn automatic_backup_name(at_ms: u64) -> String {
+    format!("{BACKUP_PREFIX}{at_ms:013}.db")
+}
+
+/// An exact name from [`automatic_backup_name`]. A person's `hub-special.db` or
+/// `hub-2026.db` must not count against retention or be removed by it.
+fn is_automatic_backup_name(name: &str) -> bool {
+    name.strip_prefix(BACKUP_PREFIX)
+        .and_then(|stamp| stamp.strip_suffix(".db"))
+        .and_then(|stamp| stamp.parse::<u64>().ok())
+        .is_some_and(|at_ms| automatic_backup_name(at_ms) == name)
+}
+
 /// `agora hub backup [FILE] [--keep N]`: an online, consistent copy of the hub database. Without FILE it goes to
 /// `<hub dir>/backups/hub-<unix ms>.db` and only the newest `--keep` (default 7) of those are kept.
 pub fn hub_backup(say: &Say, o: &Opts) -> ExitCode {
@@ -3625,7 +3639,7 @@ pub fn hub_backup(say: &Say, o: &Opts) -> ExitCode {
         }
         let backups = dir.join("backups");
         std::fs::create_dir_all(&backups).map_err(|e| e.to_string())?;
-        let dest = backups.join(format!("{BACKUP_PREFIX}{:013}.db", server::now_ms()));
+        let dest = backups.join(automatic_backup_name(server::now_ms()));
         store.backup_to(&dest).map_err(|e| e.to_string())?;
         prune_backups(&backups, o.keep.unwrap_or(DEFAULT_KEEP));
         Ok(dest)
@@ -3646,14 +3660,21 @@ pub fn hub_backup(say: &Say, o: &Opts) -> ExitCode {
 }
 
 /// Deletes all but the newest `keep` automatic backups (the zero-padded timestamp makes names sort by age).
+/// A folder or link is never an automatic backup; hand-named files outside
+/// [`automatic_backup_name`]'s exact form are never counted or touched.
 fn prune_backups(dir: &Path, keep: usize) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
     let mut names: Vec<_> = rd
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with(BACKUP_PREFIX) && n.ends_with(".db"))
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
+            let name = entry.file_name().into_string().ok()?;
+            is_automatic_backup_name(&name).then_some(name)
+        })
         .collect();
     names.sort();
     let drop = names.len().saturating_sub(keep.max(1));
@@ -5933,20 +5954,37 @@ mod tests {
     fn only_the_newest_automatic_backups_are_kept() {
         let dir = std::env::temp_dir().join(format!("agora-prune-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for i in 1..=5u32 {
-            std::fs::write(dir.join(format!("hub-{i:013}.db")), "x").unwrap();
+        for i in 1..=8u64 {
+            std::fs::write(dir.join(automatic_backup_name(i)), "auto").unwrap();
+        }
+        for name in ["hub-000.db", "hub-2026.db", "hub-special.db"] {
+            std::fs::write(dir.join(name), "mine").unwrap();
         }
         std::fs::write(dir.join("notes.txt"), "mine").unwrap();
-        prune_backups(&dir, 2);
+        let folder = automatic_backup_name(9);
+        std::fs::create_dir(dir.join(&folder)).unwrap();
+        let link = automatic_backup_name(0);
+        let linked = agora_platform::symlink_file(&dir.join("notes.txt"), &dir.join(&link)).is_ok();
+
+        prune_backups(&dir, 7);
         let mut left: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
         left.sort();
-        assert_eq!(
-            left,
-            ["hub-0000000000004.db", "hub-0000000000005.db", "notes.txt"]
-        );
+        let mut expected: Vec<_> = (2..=8).map(automatic_backup_name).collect();
+        expected.extend([
+            "hub-000.db".into(),
+            "hub-2026.db".into(),
+            "hub-special.db".into(),
+            "notes.txt".into(),
+            folder,
+        ]);
+        if linked {
+            expected.push(link);
+        }
+        expected.sort();
+        assert_eq!(left, expected);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

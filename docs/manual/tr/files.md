@@ -45,7 +45,7 @@ Bunları hiçbir zaman düzenlemeyin. Anahtarları, sertifikaları ve yerel hizm
 | `link/` | Makinenin `agora join` veya `agora node enroll` ile aldığı Agora bağlantı sertifikası |
 | `hub/` | Agora’nın çalıştığı makinedeki veritabanı ve anahtarların varsayılan klasörü |
 | `hub/ca.pem` | Agora’nızın sertifika yetkilisinin herkese açık sertifikası. Konumunu `agora hub ca path` ile bulun. `hub/ca.key` özel anahtarını bu makinede tutun. |
-| `hub/backups/` | `agora hub backup` veritabanı kopyasını burada saklar. Varsayılan olarak son yedi kopya tutulur. Ayrı anahtar dosyaları kopyaya girmez. Hedefi `agora hub backup FILE` ile seçin. |
+| `hub/backups/` | `agora hub backup` veritabanı kopyasını burada saklar. Varsayılan olarak otomatik alınan son yedi kopya tutulur. Ayrı anahtar dosyaları kopyaya girmez. Otomatik temizliğin dokunmayacağı bir kopya için `agora hub backup FILE` kullanın ve Agora'nın `hub-<zaman damgası>.db` biçiminden farklı bir ad seçin. |
 | `logs/hub.log`, `logs/node.log` | Günlükler. Başlangıçta 5 MiB’ı aşan dosyanın adına `.1` eklenir. |
 | `worktrees/` | Ajanlar için oluşturulan Git çalışma ağaçları (`agora agent start KIND --worktree`) |
 | `agents/` | `agora agent install NAME --list FILE --root-key KEY` ile kurulan programlar |

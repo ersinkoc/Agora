@@ -13,6 +13,7 @@ Short, step-by-step guides for people new to Agora, in the order you will need t
 8. [Your first flow, in Turkish](flow-trial-tr.md): set up one flow of a developer and a reviewer and try it on a single card.
 9. [Let a machine take part in a flow](flow-permission.md): the machine's own **Flow permission**, and two machines with the same name.
 10. [Back up and manage your hub](hub-operations.md): restore a backup, move the database or recover from an export.
+    [Türkçe rehber](hub-operations-tr.md).
 11. [See your plan limits in Usage](usage-plan-limits.md): what a card shows, and one login on several machines.
 12. [Save a conversation as a Markdown file](conversation-download.md): History, what is in the file and how long it can be.
 13. [Tell your machines and projects apart by colour](frame-colours.md): choose a frame colour and keep it on your devices.

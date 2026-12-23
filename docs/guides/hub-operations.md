@@ -27,7 +27,9 @@ for example `agora hub ca path --hub-dir 'D:\Team files\hub'`.
 
 1. While the hub is running, run `agora hub backup` and save the path it prints. The hub keeps the newest
    seven backups it names itself by default. For a copy you keep yourself, use `agora hub backup FILE` with
-   a new filename. Keep the copy private: it holds the whole hub database, including history, approvals, audit records,
+   a new filename, such as `my-hub-before-move.db`; do not use Agora's automatic `hub-<timestamp>.db` name form.
+   Automatic clean-up counts only files with that timestamp form, and leaves differently named copies in the same folder alone.
+   Keep the copy private: it holds the whole hub database, including history, approvals, audit records,
    sign-in sessions and pending one-time code hashes, password and metrics-token hashes, and settings. The database
    backup leaves out separate files such as the certificate authority's private key.
    For a backup made by Agora 0.3.95 or earlier on Linux or macOS, check its permissions with `ls -l FILE`; if anyone
@@ -58,15 +60,23 @@ If you kept the original `ca.pem` and `ca.key` files too, put both into a fresh 
 `agora hub restore FILE --hub-dir DIR`. Carry those files by hand as in the
 [certificate transfer instructions](../design/backup-restore.md); this keeps the machines' certificate trust.
 Start the restored hub at its old address if you can. At a new address, arrange for the machines to follow it.
+In a scratch restore with the original authority and the same address, a running node reconnected without a restart,
+and its running fake agent stayed active.
 
 If the old computer and its certificate authority files are gone, a database backup still holds your Agora's data.
 Make sure the old hub is out of service. On the replacement, run `agora hub import FILE --hub-dir DIR` into a fresh hub
 folder, then start the hub at an address your machines can reach. The command says that a new certificate authority
 will be made. Compare its fingerprint with `agora hub fingerprint`, sign in again, and
-[join every machine again](add-a-machine.md). A running node keeps its agents while the hub is away. Give each joined
-machine up to a minute to reconnect without restarting its node. Changes made after the backup may be missing from the
+[join every machine again](add-a-machine.md). A running node keeps its agents while the hub is away. Check whether each
+joined machine comes online. When the replacement has a new address and certificate authority, a node already running
+on the machine may keep dialing the old address after joining. On that machine run `agora down`, then `agora` to use
+the new link; if a login service runs the node, restart that service instead. In a scratch recovery, the same fake
+agent stayed running through this restart and the node came online. Check the
+[confinement limits](keep-confined-agents-running.md) for your agents. Changes made after the backup may be missing from the
 database until the machines resend what they kept.
 The old browser certificate trust does not cover the new authority: verify the new fingerprint before signing in.
+Before joining a machine to someone else's Agora, know that it brings its kept activity history with it.
+That history can include project and folder names, task and message text, and approval details.
 After import, check `agora hub standby list` and `agora status` on the standby machine; allow and enable its copy again
 if it is not following. Confirm the new reachable address as the owner and check `agora hub record` before relying on
 a later takeover.
