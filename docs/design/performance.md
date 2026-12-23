@@ -1249,8 +1249,19 @@ it 46–68 ms (median 55).
   median of 55 to 44 ms. Parsing the 48 in parallel threads saved only 2–7 ms (two heavy files in one share) and was not kept.
 - **The rest, about 20 ms:** the ledger and event store (3–8 ms), the mesh server (5–7 ms), the update settings (about 7 ms).
 
-The first start after a boot is the row still missed. What it spends is not known until it is measured after a reboot. The warm split
-suggests where to look: the first `git.exe` launches and Defender's first scan of each program.
+The first start after a boot is still over budget in the only cold sample. The 2 760 ms is a single interval.
+In both the measured revision (`0b7295d1`) and `7979a7389`, [footprint](../../bench/src/footprint.rs) runs
+`git init`, `git add` and `git commit` in the test repository **before** starting the clock. It times
+`Node::start` in the benchmark process, connecting to the local service and receiving a successful `ProjectList`
+answer. It stops timing before opening any of the 50 terminals. Checkout discovery runs inside the interval,
+but those Git calls are not the first launches of Git in this run. Neither the warm split nor the cold total
+identifies which step was slow.
+
+On the next authorised cold measurement, keep the same fixture and timer. Record elapsed times in memory at
+node entry, before and after manifest loading and checkout discovery, when the control server starts, when
+`Node::start` returns, after connecting and after the reply. Print them after the timer stops. Compare the
+first run and an immediate repeat of the same build with the same terminal count. Keep the 200 ms budget
+on the entire interval.
 
 ### Measured on Linux for 0.3.87 (gmktec, 2026-12-19, t-10967)
 
