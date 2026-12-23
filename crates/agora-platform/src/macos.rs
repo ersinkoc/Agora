@@ -221,6 +221,21 @@ pub(crate) fn clock() -> Option<u64> {
     now.ok().and_then(|d| u64::try_from(d.as_micros()).ok())
 }
 
+/// See [`crate::sleep_counting_ms`].
+pub(crate) fn sleep_counting_ms() -> Option<u64> {
+    // SAFETY: an all-zero timespec is a valid buffer for the kernel to fill.
+    let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+    // SAFETY: a live timespec.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_RAW, &mut now) } != 0 {
+        return None;
+    }
+    let (secs, nanos) = (
+        u64::try_from(now.tv_sec).ok()?,
+        u64::try_from(now.tv_nsec).ok()?,
+    );
+    Some(secs * 1_000 + nanos / 1_000_000)
+}
+
 impl Table {
     /// Every process of the reading.
     pub(crate) fn pids(&self) -> impl Iterator<Item = u32> + '_ {

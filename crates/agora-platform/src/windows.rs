@@ -3196,6 +3196,12 @@ fn cpu_ticks(idle: u64, kernel: u64, user: u64) -> (u64, u64) {
     (total.saturating_sub(idle), total)
 }
 
+/// See [`crate::sleep_counting_ms`]: the tick count since the start, sleep included, exact to about 16 ms.
+pub(crate) fn sleep_counting_ms() -> Option<u64> {
+    // SAFETY: a plain call with no arguments.
+    Some(unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() })
+}
+
 /// See [`crate::machine_stats`]: `GetSystemTimes` (summed over every CPU, in 100 ns units), every processor group's active CPUs, and
 /// `GlobalMemoryStatusEx` (`ullAvailPhys` is what the system can give without swapping).
 pub(crate) fn machine_stats() -> io::Result<crate::MachineStats> {

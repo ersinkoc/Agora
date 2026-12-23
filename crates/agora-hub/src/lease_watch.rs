@@ -271,13 +271,17 @@ impl Observer {
 
 /// The hub lease's gate (S4): written by the watch after each look, read by the serve paths with no lock and no store read. How old the
 /// last look is, is measured on the monotonic clock from the gate's own start (agent-224's S4 review): a wall clock set back by NTP
-/// must not keep a stalled watch's look fresh (fail open), nor a jump forward pause the hub for nothing.
+/// must not keep a stalled watch's look fresh (fail open), nor a jump forward pause the hub for nothing. That clock stands still while a
+/// machine on Linux or macOS sleeps, so the age is also measured on one that does not (F518960,
+/// [`agora_platform::sleep_counting_ms`]): a hub that wakes serves nothing until the watch has looked again.
 #[derive(Debug)]
 pub struct LeaseGate {
     enforced: AtomicBool,
     serves: AtomicBool,
     /// When the last look was set, in monotonic ms since `base`.
     looked_ms: AtomicU64,
+    /// The same on the clock that counts sleep; 0 when that clock could not be read.
+    looked_boot_ms: AtomicU64,
     base: Instant,
 }
 
@@ -287,6 +291,7 @@ impl Default for LeaseGate {
             enforced: AtomicBool::new(false),
             serves: AtomicBool::new(false),
             looked_ms: AtomicU64::new(0),
+            looked_boot_ms: AtomicU64::new(0),
             base: Instant::now(),
         }
     }
@@ -297,13 +302,21 @@ impl LeaseGate {
         u64::try_from(at.saturating_duration_since(self.base).as_millis()).unwrap_or(u64::MAX)
     }
 
-    /// The last look: whether the lease is enforced and whether the hub serves, set now.
+    /// The last look: whether the lease is enforced and whether the hub serves, set now by a look that began now.
     pub fn set(&self, enforced: bool, serves: bool) {
-        self.set_at(enforced, serves, Instant::now());
+        self.set_looked(enforced, serves, agora_platform::sleep_counting_ms());
     }
 
-    /// [`Self::set`] at `at` on the monotonic clock (tests).
-    pub fn set_at(&self, enforced: bool, serves: bool, at: Instant) {
+    /// [`Self::set`] by a look that began at `began_ms` on the clock that counts sleep: a machine that slept during the look heard its
+    /// answers before the sleep, so the look is as old as its start.
+    fn set_looked(&self, enforced: bool, serves: bool, began_ms: Option<u64>) {
+        self.set_with(enforced, serves, Instant::now(), began_ms);
+    }
+
+    /// [`Self::set`] at `at` on the monotonic clock and `boot_ms` on the one that counts sleep.
+    fn set_with(&self, enforced: bool, serves: bool, at: Instant, boot_ms: Option<u64>) {
+        self.looked_boot_ms
+            .store(boot_ms.unwrap_or(0), Ordering::Release);
         self.serves.store(serves, Ordering::Release);
         self.looked_ms.store(self.since_base(at), Ordering::Release);
         self.enforced.store(enforced, Ordering::Release);
@@ -318,25 +331,40 @@ impl LeaseGate {
     }
 
     /// Whether the hub serves no window and no machine now (`hub.lease_lapsed`): the lease is enforced, and the last look heard
-    /// less than a majority or is older than [`STALE_MS`] on the monotonic clock.
+    /// less than a majority or is older than [`STALE_MS`] on the monotonic clock or on the one that counts sleep.
+    /// When that second clock cannot be read, the monotonic one alone decides, so a sleep goes unseen for up to one look.
     pub fn lapsed(&self) -> bool {
-        self.lapsed_at(Instant::now())
+        self.lapsed_with(Instant::now(), agora_platform::sleep_counting_ms)
     }
 
     /// [`Self::lapsed`] at `now` on the monotonic clock (tests).
     pub fn lapsed_at(&self, now: Instant) -> bool {
+        self.lapsed_with(now, || None)
+    }
+
+    /// Whether the last look is too old on the clock that counts sleep. A clock that cannot be read says nothing.
+    fn slept_past(&self, boot_ms: Option<u64>) -> bool {
+        let looked = self.looked_boot_ms.load(Ordering::Acquire);
+        looked > 0 && boot_ms.is_some_and(|now| now.saturating_sub(looked) > STALE_MS)
+    }
+
+    /// `boot_ms` is read only while the lease is enforced.
+    fn lapsed_with(&self, now: Instant, boot_ms: impl FnOnce() -> Option<u64>) -> bool {
         self.enforced.load(Ordering::Acquire)
             && (!self.serves.load(Ordering::Acquire)
                 || self
                     .since_base(now)
                     .saturating_sub(self.looked_ms.load(Ordering::Acquire))
-                    > STALE_MS)
+                    > STALE_MS
+                || self.slept_past(boot_ms()))
     }
 }
 
 /// One look at `hub`: the machines holding a grant in force now, and when each one's replication connection last sent a frame, on the
 /// monotonic clock counted from `base`. Reads the store (the grants' certificates and signers): off the runtime.
 pub fn look(hub: &Hub, observer: &mut Observer, base: Instant, now_wall_ms: u64) -> bool {
+    // Before anything is read: see `LeaseGate::set_looked`.
+    let began_ms = agora_platform::sleep_counting_ms();
     let now = Instant::now();
     let mono = |at: Instant| {
         u64::try_from(at.saturating_duration_since(base).as_millis()).unwrap_or(u64::MAX)
@@ -362,7 +390,8 @@ pub fn look(hub: &Hub, observer: &mut Observer, base: Instant, now_wall_ms: u64)
     let due = observer.look(&members, enforced.as_ref(), &heard, mono(now), now_wall_ms);
     let seen = observer.observed();
     let before = hub.lease_gate().state();
-    hub.lease_gate().set(seen.enforced, seen.would_serve);
+    hub.lease_gate()
+        .set_looked(seen.enforced, seen.would_serve, began_ms);
     if let Some(change) = audited_change(before, seen, observer.change()) {
         hub.record_lease_change(change, now_wall_ms);
     }
@@ -746,17 +775,17 @@ mod tests {
             !g.lapsed_at(t0),
             "a new hub, nothing looked at: not enforced"
         );
-        g.set_at(false, false, t0);
+        g.set_with(false, false, t0, None);
         assert!(!g.lapsed_at(at(3_600 * S)), "not enforced: never refused");
-        g.set_at(true, true, t0);
+        g.set_with(true, true, t0, None);
         assert!(!g.lapsed_at(at(STALE_MS)));
         assert!(
             g.lapsed_at(at(STALE_MS + 1)),
             "a stale look counts as lapsed"
         );
-        g.set_at(true, false, at(S));
+        g.set_with(true, false, at(S), None);
         assert!(g.lapsed_at(at(S)));
-        g.set_at(true, true, at(2 * S));
+        g.set_with(true, true, at(2 * S), None);
         assert!(!g.lapsed_at(at(2 * S)));
     }
 
@@ -769,12 +798,39 @@ mod tests {
         let g = LeaseGate::default();
         let t0 = Instant::now();
         // The watch looked once and then stalled; whatever the wall clock does meanwhile, the gate never reads it.
-        g.set_at(true, true, t0);
+        g.set_with(true, true, t0, None);
         assert!(!g.lapsed_at(t0 + Duration::from_millis(STALE_MS)));
         assert!(g.lapsed_at(t0 + Duration::from_millis(STALE_MS + 1)));
         // A fresh look after the wall clock jumped a day ahead is fresh.
-        g.set_at(true, true, t0 + Duration::from_millis(10 * S));
+        g.set_with(true, true, t0 + Duration::from_millis(10 * S), None);
         assert!(!g.lapsed_at(t0 + Duration::from_millis(10 * S + 1_000)));
+    }
+
+    /// F518960: a machine that slept stops the monotonic clock with it, so the last look seems fresh on that one; the clock that counts
+    /// sleep says it is not, and the hub serves nothing until the watch looked again.
+    #[test]
+    fn a_look_from_before_a_sleep_reads_lapsed() {
+        let g = LeaseGate::default();
+        let t0 = Instant::now();
+        let boot = 50 * S;
+        g.set_with(true, true, t0, Some(boot));
+        assert!(!g.lapsed_with(t0, || Some(boot + STALE_MS)));
+        let woke = boot + 8 * 3_600 * S;
+        assert!(g.lapsed_with(t0, || Some(woke)), "woken, not looked yet");
+        assert!(!g.lapsed_with(t0, || None), "the clock cannot be read");
+        g.set_with(true, true, t0, Some(woke + S));
+        assert!(!g.lapsed_with(t0, || Some(woke + S)), "looked again");
+        // Slept during the look: it began before the sleep and was set after it.
+        let now = agora_platform::sleep_counting_ms().unwrap();
+        let began = now.saturating_sub(STALE_MS + S).max(1);
+        g.set_looked(true, true, Some(began));
+        assert!(g.lapsed());
+        // Not enforced: never refused, and that clock is not read.
+        g.set_with(false, true, t0, Some(boot));
+        assert!(!g.lapsed_with(t0, || unreachable!()));
+        // The real clocks: a look just now is fresh.
+        g.set(true, true);
+        assert!(!g.lapsed());
     }
 
     #[test]

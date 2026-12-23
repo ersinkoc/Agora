@@ -4973,6 +4973,23 @@ pub fn process_clock() -> Option<u64> {
     }
 }
 
+/// Milliseconds on a clock that goes on while the machine sleeps, which `Instant` does not on Linux and macOS, and that setting the wall
+/// clock does not move. Its start means nothing: compare two readings of one boot. `None` when it cannot be read.
+pub fn sleep_counting_ms() -> Option<u64> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        procinfo::sleep_counting_ms()
+    }
+    #[cfg(windows)]
+    {
+        windows::sleep_counting_ms()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        None
+    }
+}
+
 /// The processes now in session `session` (the pid of the process that made it), but those that cannot be read (ended, or another
 /// user's). `Unsupported` where there are no sessions.
 pub fn session_members(session: u32) -> io::Result<Vec<ProcessIdentity>> {
@@ -8069,6 +8086,25 @@ mod opened_path_tests {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod procinfo_tests {
     use super::*;
+
+    /// F518960: it goes on with `Instant` while the machine is awake (that it counts sleep is the systems' word: no test sleeps a machine).
+    #[test]
+    fn the_clock_that_counts_sleep_goes_on() {
+        let (a, at) = (
+            crate::sleep_counting_ms().unwrap(),
+            std::time::Instant::now(),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let (b, passed) = (
+            crate::sleep_counting_ms().unwrap(),
+            at.elapsed().as_millis(),
+        );
+        // A tick of 16 ms on Windows.
+        assert!(
+            b - a >= 40 && u128::from(b - a) <= passed + 1_000,
+            "{a} {b} {passed}"
+        );
+    }
 
     #[test]
     fn own_process_stats_are_plausible_and_cpu_time_grows() {
