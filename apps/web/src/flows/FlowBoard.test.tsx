@@ -165,6 +165,18 @@ describe('a flow on the board (t-6005)', () => {
     }
   });
 
+  // F518990: "Checking" says a check is out (`running`); a run that only stands at its check waits.
+  it('says a check only while one is out', () => {
+    mount(fixedFlowSource('p', AT), <><FlowRunLine flowKey="p" run={{ ...runs.get(2)!, state: 'running' }} />
+      <FlowRunLine flowKey="p" run={{ ...runs.get(2)!, state: 'waiting' }} /></>);
+    const [running, waiting] = [...host.querySelectorAll('[data-flow-run]')];
+    expect(running!.textContent).toBe('Checking: cargo test');
+    expect(running!.className).toContain('flow-run--working');
+    expect(waiting!.textContent).toBe('Waiting');
+    expect(waiting!.className).toContain('flow-run--plain');
+    expect(waiting!.getAttribute('title')).toBe('Flow lead-dev-review, step 4: Check:');
+  });
+
   it('gives a board’s dialog a Flow tab, after Team, where flows are offered, and opens it from the flow line (t-6003)', () => {
     mount(fixedFlowSource('p', AT), <BoardView board={board} onClose={() => {}} />);
     const tabs = () => [...document.querySelectorAll('[data-project-tab]')].map((x) => x.getAttribute('data-project-tab'));

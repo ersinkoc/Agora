@@ -177,7 +177,10 @@ export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: re
       const give = flow.steps.slice(0, index).reverse().find((s) => s.kind === 'give');
       return give && give.kind === 'give' ? { text: t('flow-run-with', { who: slotWord(give.slot, bindings) }), tone: 'plain', icon: 'wait', title } : { text: t('flow-run-waiting'), tone: 'plain', icon: 'wait', title };
     }
-    case 'check': return { text: t('flow-run-checking', { command: visible(commandLine(step.argv)) }), tone: 'working', icon: 'check', title };
+    // F518990: a check out is `running`; a run that stands at its check without one (its machine away after a resume) only waits.
+    case 'check': return run.state === 'running'
+      ? { text: t('flow-run-checking', { command: visible(commandLine(step.argv)) }), tone: 'working', icon: 'check', title }
+      : { text: t('flow-run-waiting'), tone: 'plain', icon: 'check', title };
     case 'ask': return { text: t(step.on === 'review' ? 'flow-run-your-review' : 'flow-run-waiting-you'), tone: 'needs', icon: 'ask', title };
     default: return { text: t('flow-run-moving'), tone: 'plain', icon: step.kind, title };
   }
