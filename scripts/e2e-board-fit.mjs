@@ -84,8 +84,10 @@ const MEASURE = () => {
       if (!shown(card)) continue;
       out.cards += 1;
       // 3. t-4477 (R6-3), t-4499 (R7-1): a holder chip names its agent whole: two holders cut to "claude · …" and "claude-c…" can
-      //    not be told apart. The columns wrap two by two before a chip would cut its name.
-      for (const label of card.querySelectorAll('[data-board-holder] > span[title]')) {
+      //    not be told apart. The columns wrap two by two before a chip would cut its name. Only the name: the state's ring has a title too,
+      //    and while it turns, its box's empty corners count as overflow (t-13513).
+      for (const label of card.querySelectorAll('[data-board-holder] > span[title]:not(.state-ring)')) {
+        out.names = (out.names ?? 0) + 1;
         if (label.scrollWidth > label.clientWidth + 1) out.problems.push(`${column}: the holder chip shows ${Math.round(r(label).width)} of ${label.scrollWidth} px of "${label.title}"`);
       }
       for (const e of card.querySelectorAll('*')) {
@@ -123,6 +125,7 @@ try {
         const where = `${scheme} ${width} sidebar ${sidebar ? 'open' : 'closed'}`;
         console.log(`${where}: board ${m.board} px, ${m.columns} columns, ${m.cards} cards, ${m.parts} parts, ${m.problems.length} problems`);
         if (!m.cards || !m.parts) fail(`${where}: nothing to measure (${JSON.stringify(m)})`);
+        if (!m.names) fail(`${where}: no holder's name to measure`);
         if (m.rows !== 1) fail(`${where}: the columns are ${m.rows} rows, not one`);
         if (m.columns > 1 && m.narrowest < Math.max(280, 20 * m.rem) - 0.5) fail(`${where}: a column is ${m.narrowest} px, under the column minimum`);
         if (m.fade.end !== m.fade.more) fail(`${where}: the row's end fade is ${m.fade.end ? 'on' : 'off'} while ${m.fade.more ? 'more' : 'nothing more'} lies past it`);
