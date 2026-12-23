@@ -14,8 +14,8 @@ try {
   run(['agent', 'start', 'fake-adapter', '--cwd', proj]);
   await page.evaluate(() => localStorage.setItem('ui.language', 'en'));
   await page.reload();
-  // On a phone what is open stands on a history entry of its own, taken off a moment after it closed (net/backCloses.ts): an address set
-  // before that step back has arrived is undone by it.
+  // On a phone what is open stands on a history entry of its own, taken off a moment after it closed (net/backCloses.ts): let that
+  // traversal finish between independent checks. The second-tap race itself is covered in backCloses.test.tsx.
   const go = async path => {
     await page.waitForFunction(() => !history.state?.agoraSheet);
     await page.evaluate(path => { location.hash = '#/' + path; }, path);

@@ -102,3 +102,67 @@ it('leaves Back alone in a window that is not a phone', async () => {
   await back();
   expect([open(), location.hash]).toEqual([['start'], '#/before']);
 });
+
+it.each([-2, -1])('keeps a second tap while a sheet is closing (history.go(%i))', async distance => {
+  act(() => root.render(<Window />));
+  act(() => show(['start']));
+  await settled();
+  // Hold the traversal while the second tap creates an entry. The step can land on the underlying page or the sheet.
+  const step = vi.spyOn(history, 'back').mockImplementationOnce(() => {});
+  try {
+    act(() => show([]));
+    await settled();
+    expect(step).toHaveBeenCalledTimes(1);
+    location.hash = '#/agents';
+    await settled();
+    history.go(distance);
+    await settled();
+    await settled();
+    expect(location.hash).toBe('#/agents');
+    await back();
+    expect(location.hash).toBe('#/here');
+    await back();
+    expect(location.hash).toBe('#/before');
+  } finally { step.mockRestore(); }
+});
+
+it('keeps another sheet opened before the step arrives, then Back closes it', async () => {
+  act(() => root.render(<Window />));
+  act(() => show(['first']));
+  await settled();
+  const step = vi.spyOn(history, 'back').mockImplementationOnce(() => {});
+  try {
+    act(() => show([]));
+    await settled();
+    expect(step).toHaveBeenCalledTimes(1);
+    act(() => show(['second']));
+    await settled();
+    await back();
+    expect([open(), location.hash]).toEqual([['second'], '#/here']);
+    await back();
+    expect([open(), location.hash]).toEqual([[], '#/here']);
+    await back();
+    expect(location.hash).toBe('#/before');
+  } finally { step.mockRestore(); }
+});
+
+it('can close the next sheet when the browser dropped a previous step', async () => {
+  act(() => root.render(<Window />));
+  act(() => show(['first']));
+  await settled();
+  const step = vi.spyOn(history, 'back').mockImplementationOnce(() => {});
+  try {
+    act(() => show([]));
+    await settled();
+    expect(step).toHaveBeenCalledTimes(1);
+    act(() => show(['second']));
+    await settled();
+    act(() => show([]));
+    await settled();
+    await settled();
+    expect(step).toHaveBeenCalledTimes(2);
+    expect(location.hash).toBe('#/here');
+    await back();
+    expect(location.hash).toBe('#/before');
+  } finally { step.mockRestore(); }
+});

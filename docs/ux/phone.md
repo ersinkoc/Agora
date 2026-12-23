@@ -15,7 +15,8 @@ pinch zoom stays on.
 
 The phone's own **Back** closes what is open over the page (a dialog, a sheet, a menu, an agent's Files or Changes) and stays on the page,
 the top one first, by the rules Escape has there: a dialog that is busy stays. Only with nothing open does it leave the page
-(`net/backCloses.ts`, t-11990, t-13424).
+(`net/backCloses.ts`, t-11990, t-13424). If a second tap opens a page while the browser is still closing a sheet,
+that page stays open. One Back returns to the page underneath the sheet (t-13876).
 
 ## The flow
 

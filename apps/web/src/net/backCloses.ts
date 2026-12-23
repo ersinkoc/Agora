@@ -12,6 +12,7 @@ let leaving = false;
  *  off a moment later (`stand`); a browser drops a load that has begun when such a step comes. Not told by `beforeunload`, which an
  *  iPhone does not send. */
 export function loadAddress(href: string, w: Window = window): void {
+  pendingStep = undefined;
   leaving = true;
   w.location.assign(href);
 }
@@ -25,6 +26,9 @@ const ABOVE = 'agoraSheetAbove';
 let seq = Date.now();
 let here = 0;
 let hereSheet = false;
+// A close requested Back, but the browser has yet to reach the page beneath the sheet (t-13876).
+let underSheet = 0;
+let pendingStep: { sheet: number; page: number; hash?: string } | undefined;
 const above = new Set<number>();
 const state = () => (history.state as Record<string, unknown> | null) ?? {};
 const onSheetEntry = () => !!state()[SHEET_STATE];
@@ -50,9 +54,22 @@ function follow() {
       // A new entry: a page opened from here. Remembered when here was a sheet's entry, for a Forward onto it later.
       mark({ [SEQ]: ++seq });
       if (fromSheet) above.add(from);
+      if (pendingStep) pendingStep.hash = location.hash;
     }
     here = seqOf() ?? 0;
     hereSheet = onSheetEntry();
+    if (pendingStep && now !== undefined) {
+      const { sheet, page, hash } = pendingStep;
+      pendingStep = undefined;
+      // This step belonged to the previous sheet. Give its replacement a fresh entry, without sending it Escape.
+      if (now === page && openSheets > 0) { stand(); return; }
+      // A second tap opened a page before our step arrived. Keep that page, with one Back to the page underneath.
+      if (hash !== undefined && (now === sheet || now === page) && !leaving) {
+        if (now === sheet) history.forward();
+        else location.hash = hash;
+        return;
+      }
+    }
     if (openSheets > 0) {
       // Back from the entry of what is open closes the top of it. Whatever is still open then (a dialog under it, one that asks first or
       // is busy) stands on an entry of its own again, so the next Back does not leave the page under it either.
@@ -90,11 +107,18 @@ function stand(): void {
   if (openSheets > 0 && !onSheetEntry()) {
     // The page's own entry may have come without an event (replaceState, pushState), so without a number: Back onto it would look new.
     if (seqOf() === undefined) mark({ [SEQ]: ++seq });
+    underSheet = seqOf() ?? 0;
     const { [ABOVE]: _, ...below } = state();
     history.pushState({ ...below, [SHEET_STATE]: true, [SEQ]: ++seq }, '');
     here = seq;
     hereSheet = true;
-  } else if (openSheets === 0 && onSheetEntry()) history.back();
+  } else if (openSheets === 0 && onSheetEntry() && !pendingStep) {
+    const step = { sheet: here, page: underSheet };
+    pendingStep = step;
+    // A cancelled navigation may drop the step entirely. Never treat a later Back as ours indefinitely.
+    setTimeout(() => { if (pendingStep === step) pendingStep = undefined; }, 1000);
+    history.back();
+  }
 }
 
 /** On a phone (`on`), Back closes what is open over the page and stays on the page (t-11990 for an agent's sheet; F518532 and F518534 for
@@ -111,7 +135,10 @@ export function useBackCloses(on: boolean): void {
         stand();
       }
       // A moment later: one that another replaces keeps the entry, and one whose action opened a page is under that page's entry.
-      else if (was > 0 && openSheets === 0) setTimeout(stand, 0);
+      else if (was > 0 && openSheets === 0) {
+        pendingStep = undefined; // A new dismissal can try again even if the previous step never arrived.
+        setTimeout(stand, 0);
+      }
     };
     look();
     // Only the body's own children come and go here (never what a terminal draws); one that closes with an animation says so first.
