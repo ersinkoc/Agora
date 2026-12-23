@@ -448,6 +448,9 @@ struct ReadMark {
     also: BTreeSet<u64>,
 }
 
+/// t-14036: how many items a machine holds in a full inbox before one of them makes room for a machine that holds none there.
+const GIVES_A_PLACE: usize = 8;
+
 /// ADR-0147: the most single numbers a read mark keeps above its `upto` (the oldest go first).
 const READ_ALSO_MAX: usize = 64;
 
@@ -1087,20 +1090,10 @@ impl Mesh {
                 return Ok(id);
             }
         } else {
-            // F2530: a full inbox makes room for another machine's post only by dropping that machine's own oldest post, never
-            // another sender's message; with none of its posts there, the post is refused (before it counts against any rate).
-            let full = self
-                .inboxes
-                .ordinary(&recipient.id)
-                .is_some_and(|inbox| inbox.len() >= self.limits.inbox_capacity);
-            let own_oldest = full
-                .then(|| self.oldest_from_machine(&recipient.id, origin))
-                .flatten();
-            if full && own_oldest.is_none() {
-                return Err(MeshError::RateLimited);
-            }
+            // Refused before it counts against any rate when the inbox has no room for it.
+            let place = self.place_for_machine(&recipient.id, origin)?;
             self.check_machine_rate(origin, &sender, now_ms)?;
-            if let Some(at) = own_oldest {
+            if let Some(at) = place {
                 self.inboxes.remove_at(&recipient.id, at);
             }
         }
@@ -2034,6 +2027,49 @@ impl Mesh {
         })
     }
 
+    /// Which item of `agent`'s inbox goes for a post from the machine `origin`; `None` while there is room. In a full inbox
+    /// (t-14036, F2530):
+    /// 1. the oldest item the agent was already handed: nobody loses anything unread;
+    /// 2. else the machine's own oldest one, so a flood displaces only itself;
+    /// 3. else, for a machine that holds none there, the oldest one of the machine that holds most, when that is at least
+    ///    [`GIVES_A_PLACE`]: a machine that just joined can be heard, and costs the others one place, since from then on 2. applies.
+    ///    What the hub says and what people wrote is never given away.
+    ///
+    /// Else the post is refused.
+    fn place_for_machine(&self, agent: &AgentId, origin: &str) -> Result<Option<usize>, MeshError> {
+        let Some(inbox) = self
+            .inboxes
+            .ordinary(agent)
+            .filter(|inbox| inbox.len() >= self.limits.inbox_capacity)
+        else {
+            return Ok(None);
+        };
+        let mark = self.read_marks.get(agent);
+        let handed = |m: &Message| {
+            mark.zip(inbox_message_number(&m.id))
+                .is_some_and(|(mark, n)| n <= mark.upto || mark.also.contains(&n))
+        };
+        if let Some(at) = inbox
+            .iter()
+            .position(handed)
+            .or_else(|| self.oldest_from_machine(agent, origin))
+        {
+            return Ok(Some(at));
+        }
+        // Per machine: how many it holds and where its oldest is.
+        let mut held: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        for (at, m) in inbox.iter().enumerate() {
+            if m.provenance.node != "hub" {
+                held.entry(&m.provenance.node).or_insert((0, at)).0 += 1;
+            }
+        }
+        held.into_values()
+            .filter(|(count, _)| *count >= GIVES_A_PLACE)
+            .max_by_key(|(count, _)| *count)
+            .map(|(_, oldest)| Some(oldest))
+            .ok_or(MeshError::RateLimited)
+    }
+
     /// F2530: once a window, forgets the senders and machines with nothing in the window, so a name seen once is not kept for good.
     fn sweep_rates(&mut self, now_ms: u64) {
         let window = self.limits.window_ms;
@@ -2843,18 +2879,9 @@ impl Mesh {
             return Err(MeshError::IdsUnreserved);
         }
         let sender = AgentId::new(format!("{origin}/{from_agent}"));
-        let full = self
-            .inboxes
-            .ordinary(&recipient)
-            .is_some_and(|inbox| inbox.len() >= self.limits.inbox_capacity);
-        let own_oldest = full
-            .then(|| self.oldest_from_machine(&recipient, origin))
-            .flatten();
-        if full && own_oldest.is_none() {
-            return Err(MeshError::RateLimited);
-        }
+        let place = self.place_for_machine(&recipient, origin)?;
         self.check_machine_rate(origin, &sender, now_ms)?;
-        if let Some(at) = own_oldest {
+        if let Some(at) = place {
             self.inboxes.remove_at(&recipient, at);
         }
         let reply_to = self.remote_reply_to(origin, link, here);
@@ -5864,6 +5891,141 @@ mod tests {
         m.send_message(&id("a"), "b", "local", &[], None, 3)
             .unwrap();
         assert_eq!(bodies(&m), ["d17", "d18", "d19", "local"]);
+    }
+
+    /// t-14036: a machine that just joined reaches an agent whose inbox is full of unread items: it costs the machine that holds most
+    /// one place, once, and never what the hub or a person said.
+    #[test]
+    fn a_machine_with_nothing_in_a_full_inbox_gets_one_place_there() {
+        let mut m = Mesh::new(Limits {
+            inbox_capacity: 14,
+            ..Limits::default()
+        });
+        m.register(agent("a", "p", "laptop"));
+        m.register(agent("b", "p", "server"));
+        m.deliver_person("person:ayse", "Ay\u{15f}e", &id("b"), "from a person", 0)
+            .unwrap();
+        m.deliver_remote("hub", "board", &id("b"), "from the board", &[], 0)
+            .unwrap();
+        m.send_message(&id("a"), "b", "l0", &[], None, 0).unwrap();
+        m.send_message(&id("a"), "b", "l1", &[], None, 0).unwrap();
+        for i in 0..10 {
+            m.deliver_remote("desk", "x", &id("b"), &format!("d{i}"), &[], 1)
+                .unwrap();
+        }
+        let bodies = |m: &Mesh| -> Vec<String> {
+            let page = m.inbox(&id("b"), None, 20).unwrap();
+            page.iter().map(|x| x.body.clone()).collect()
+        };
+        let before = bodies(&m);
+        assert_eq!(before.len(), 14);
+        m.deliver_remote("win", "w", &id("b"), "w0", &[], 2)
+            .unwrap();
+        let mut want = before.clone();
+        want.retain(|x| x != "d0");
+        want.push("w0".into());
+        assert_eq!(bodies(&m), want, "the oldest of the machine with most");
+        // From then on it displaces only itself, and so does the one with most.
+        for i in 1..5 {
+            m.deliver_remote("win", "w", &id("b"), &format!("w{i}"), &[], 3)
+                .unwrap();
+        }
+        want.pop();
+        want.push("w4".into());
+        assert_eq!(bodies(&m), want);
+        // The next one that comes takes from desk again; at seven nobody gives a place any more.
+        for name in ["n1", "n2"] {
+            m.deliver_remote(name, "x", &id("b"), name, &[], 4).unwrap();
+        }
+        let desk = |m: &Mesh| bodies(m).iter().filter(|x| x.starts_with('d')).count();
+        assert_eq!(desk(&m), 7);
+        assert_eq!(
+            m.deliver_remote("n3", "x", &id("b"), "n3", &[], 4),
+            Err(MeshError::RateLimited)
+        );
+        assert!(bodies(&m).starts_with(&["from a person".into(), "from the board".into()]));
+    }
+
+    /// t-14036: what the agent was already handed goes first, whoever sent it, and nothing unread does while there is some of it.
+    #[test]
+    fn a_full_inbox_gives_up_what_was_read_before_anything_unread() {
+        let mut m = Mesh::new(Limits {
+            inbox_capacity: 4,
+            ..Limits::default()
+        });
+        m.register(agent("a", "p", "laptop"));
+        m.register(agent("b", "p", "server"));
+        m.deliver_remote("desk", "x", &id("b"), "d0", &[], 0)
+            .unwrap();
+        let mut ids = Vec::new();
+        for i in 0..3 {
+            ids.push(
+                m.send_message(&id("a"), "b", &format!("l{i}"), &[], None, 0)
+                    .unwrap(),
+            );
+        }
+        let n = |i: usize| inbox_message_number(&ids[i]).unwrap();
+        // Handed alone, as an `ask`'s answer is: the older ones stay unread.
+        m.mark_read_one(&id("b"), n(1));
+        let bodies = |m: &Mesh| -> Vec<String> {
+            let page = m.inbox(&id("b"), None, 10).unwrap();
+            page.iter().map(|x| x.body.clone()).collect()
+        };
+        m.deliver_remote("desk", "x", &id("b"), "d1", &[], 1)
+            .unwrap();
+        assert_eq!(bodies(&m), ["d0", "l0", "l2", "d1"], "not desk's own d0");
+        m.mark_read_upto(&id("b"), n(0));
+        m.deliver_remote("win", "w", &id("b"), "w0", &[], 2)
+            .unwrap();
+        assert_eq!(bodies(&m), ["l0", "l2", "d1", "w0"]);
+        m.deliver_remote("win", "w", &id("b"), "w1", &[], 2)
+            .unwrap();
+        assert_eq!(bodies(&m), ["l2", "d1", "w0", "w1"]);
+        // Nothing read is left: the machine's own oldest goes, as before.
+        m.deliver_remote("win", "w", &id("b"), "w2", &[], 2)
+            .unwrap();
+        assert_eq!(bodies(&m), ["l2", "d1", "w1", "w2"]);
+    }
+
+    /// t-14036: agents that ran for a day on several machines, each with a full inbox at the real limit: one that has read everything,
+    /// one that has read nothing, one filled by its own machine alone. A machine that joins later reaches every one of them.
+    #[test]
+    fn a_machine_that_joins_later_reaches_every_full_inbox() {
+        let cap = Limits::default().inbox_capacity;
+        for (here, from, read) in [
+            ("one", vec!["two", "three", "four"], true),
+            ("two", vec!["one", "three", "four"], false),
+            ("three", vec!["three"], false),
+        ] {
+            let mut m = Mesh::new(Limits::default());
+            m.register(agent("b", "p", here));
+            m.register(agent("c", "p", here));
+            let mut last = String::new();
+            for i in 0..cap {
+                // A minute apart, so no rate is met.
+                let at = i as u64 * 60_000;
+                let node = from[i % from.len()];
+                last = if node == here {
+                    m.send_message(&id("c"), "b", "old", &[], None, at).unwrap()
+                } else {
+                    m.deliver_remote(node, "x", &id("b"), "old", &[], at)
+                        .unwrap()
+                };
+            }
+            if read {
+                m.mark_read_upto(&id("b"), inbox_message_number(&last).unwrap());
+            }
+            let now = cap as u64 * 60_000;
+            for i in 0..3 {
+                m.deliver_remote("aero", "agent-5", &id("b"), &format!("hello {i}"), &[], now)
+                    .unwrap_or_else(|e| panic!("{here}: {e:?}"));
+            }
+            let page = m.inbox(&id("b"), None, cap + 1).unwrap();
+            assert_eq!(page.len(), cap, "{here}");
+            assert_eq!(page.last().unwrap().body, "hello 2");
+            let kept = page.iter().filter(|x| x.body == "old").count();
+            assert_eq!(kept, if read { cap - 3 } else { cap - 1 }, "{here}");
+        }
     }
 
     #[test]

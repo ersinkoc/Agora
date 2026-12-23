@@ -735,26 +735,7 @@ pub(super) fn board_for_node(
         Verdict::Done { result, is_error } => bounded_board_result(result.to_string(), is_error),
     };
     if let Some(f) = a.fanout {
-        // Best effort, like any mesh post: a receiver that is gone just does not get its copy.
-        for (to_node, to_agent) in f.targets {
-            let post = v1::CommandRequest {
-                request_id: String::new(),
-                idempotency_key: String::new(),
-                target_node: String::new(),
-                command: Some(command_request::Command::MeshPost(v1::MeshPost {
-                    to: to_agent,
-                    body: f.body.clone(),
-                    origin: f.from_node.clone(),
-                    from_agent: f.from_agent.clone(),
-                    refs: f.refs.clone(),
-                    // ADR-0147 Amendment B (t-3966): every copy carries the post's one id, so a window counts the post once.
-                    post_id: f.post_id.clone(),
-                    ..Default::default()
-                })),
-            };
-            let _ = hub.router().send(&to_node, post);
-        }
-        let _ = answers.send(ok(true, result, is_error));
+        carry_channel_post(hub, f, ok(true, result, is_error), open, answers);
         return;
     }
     if let Some(give) = a.give {
@@ -830,6 +811,101 @@ pub(super) fn board_for_node(
             )
         };
         let _ = answers.send(resp);
+    });
+}
+
+/// t-14036: how long a channel post waits for the machines' answers before its poster is told. A machine files a copy at once.
+const CHANNEL_ANSWERS: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// t-14036: the most agents a channel post's answer names as not reached.
+const CHANNEL_NAMES: usize = 100;
+
+/// A `#channel` post's copies, one for each receiver, and the poster's tool result: `told` when no machine refused its copy, else also
+/// which agents did not get it and why (`not_delivered`), so a post is never lost without a word (t-14036). A machine that has not
+/// answered within [`CHANNEL_ANSWERS`] is not named: its copy may have arrived. With [`MAX_NODE_POSTS`] answers waited for, `told` is
+/// answered at once.
+fn carry_channel_post(
+    hub: &Arc<Hub>,
+    f: crate::board::Fanout,
+    told: v1::CommandResponse,
+    open: &Arc<std::sync::atomic::AtomicUsize>,
+    answers: tokio::sync::mpsc::UnboundedSender<v1::CommandResponse>,
+) {
+    use std::sync::atomic::Ordering;
+    let all = f.targets.len();
+    let mut lost: Vec<(String, String)> = Vec::new();
+    let mut waiting = Vec::new();
+    for (to_node, to_agent) in f.targets {
+        let name = format!("{to_node}/{to_agent}");
+        let post = v1::CommandRequest {
+            request_id: String::new(),
+            idempotency_key: String::new(),
+            target_node: String::new(),
+            command: Some(command_request::Command::MeshPost(v1::MeshPost {
+                to: to_agent,
+                body: f.body.clone(),
+                origin: f.from_node.clone(),
+                from_agent: f.from_agent.clone(),
+                refs: f.refs.clone(),
+                // ADR-0147 Amendment B (t-3966): every copy carries the post's one id, so a window counts the post once.
+                post_id: f.post_id.clone(),
+                ..Default::default()
+            })),
+        };
+        match hub.router().send(&to_node, post) {
+            Ok(reply) => waiting.push((name, reply)),
+            Err(e) => lost.push((name, e.code.as_str().to_string())),
+        }
+    }
+    let answer = move |lost: Vec<(String, String)>| {
+        if lost.is_empty() {
+            return told;
+        }
+        let names: Vec<serde_json::Value> = lost
+            .iter()
+            .take(CHANNEL_NAMES)
+            .map(|(agent, code)| serde_json::json!({"agent": agent, "code": code}))
+            .collect();
+        let (result_json, is_error) = bounded_board_result(
+            agora_mesh::mcp::ok_tool_result(&serde_json::json!({
+                "delivered_to": all.saturating_sub(lost.len()),
+                "not_delivered": names,
+            }))
+            .to_string(),
+            false,
+        );
+        v1::CommandResponse {
+            request_id: told.request_id,
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::BoardResult(v1::BoardResult {
+                    shared: true,
+                    result_json,
+                    is_error,
+                })),
+            })),
+        }
+    };
+    if waiting.is_empty() || open.load(Ordering::Relaxed) >= MAX_NODE_POSTS {
+        let _ = answers.send(answer(lost));
+        return;
+    }
+    open.fetch_add(1, Ordering::Relaxed);
+    let open = Arc::clone(open);
+    tokio::spawn(async move {
+        let until = tokio::time::Instant::now() + CHANNEL_ANSWERS;
+        for (name, reply) in waiting {
+            // Else filed, no answer yet, or the machine went away meanwhile: nothing certain to say.
+            if let Ok(Ok(v1::CommandResponse {
+                result: Some(command_response::Result::Err(e)),
+                ..
+            })) = tokio::time::timeout_at(until, reply).await
+            {
+                lost.push((name, e.code));
+            }
+        }
+        open.fetch_sub(1, Ordering::Relaxed);
+        lost.sort();
+        let _ = answers.send(answer(lost));
     });
 }
 
@@ -1177,6 +1253,92 @@ mod give_tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// t-14036: a channel post says which agents did not get their copy, by name and with the machine's own code; with none refused it
+    /// answers what it always did. A machine that says nothing is not waited for long and not named.
+    #[tokio::test(start_paused = true)]
+    async fn a_channel_post_names_the_agents_that_refused_their_copy() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (_n1, mut to_n1) = hub.router().register_with_capabilities("n1", Vec::new());
+        let (_n2, mut to_n2) = hub.router().register_with_capabilities("n2", Vec::new());
+        let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let post = |targets: &[(&str, &str)]| crate::board::Fanout {
+            from_node: "n3".into(),
+            from_agent: "x".into(),
+            targets: targets
+                .iter()
+                .map(|(n, a)| (n.to_string(), a.to_string()))
+                .collect(),
+            body: "[#project] hi".into(),
+            refs: Vec::new(),
+            post_id: "0".repeat(32),
+        };
+        let told = |n: usize| v1::CommandResponse {
+            request_id: "r-1".into(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::BoardResult(v1::BoardResult {
+                    shared: true,
+                    result_json: agora_mesh::mcp::ok_tool_result(
+                        &serde_json::json!({ "delivered_to": n }),
+                    )
+                    .to_string(),
+                    is_error: false,
+                })),
+            })),
+        };
+        let full = Error::new(ErrorCode::MeshRateLimited).to_info();
+        let done = v1::CommandOk { result: None };
+        // (what n1's agent answers, what n2's does (`None`: nothing), what the poster is told)
+        let cases = [
+            (
+                command_response::Result::Ok(done.clone()),
+                Some(command_response::Result::Ok(done.clone())),
+                serde_json::json!({"delivered_to": 2}),
+            ),
+            (
+                command_response::Result::Err(full.clone()),
+                Some(command_response::Result::Ok(done.clone())),
+                serde_json::json!({"delivered_to": 1, "not_delivered": [{"agent": "n1/a", "code": "mesh.rate_limited"}]}),
+            ),
+            (
+                command_response::Result::Err(full),
+                None,
+                serde_json::json!({"delivered_to": 1, "not_delivered": [{"agent": "n1/a", "code": "mesh.rate_limited"}]}),
+            ),
+        ];
+        for (one, two, want) in cases {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let from = tokio::time::Instant::now();
+            carry_channel_post(&hub, post(&[("n1", "a"), ("n2", "b")]), told(2), &open, tx);
+            assert_eq!(open.load(std::sync::atomic::Ordering::Relaxed), 1);
+            let silent = two.is_none();
+            let mut kept = Vec::new();
+            for (link, what) in [(&mut to_n1, Some(one)), (&mut to_n2, two)] {
+                let Some(ToNode::Command { request, reply, .. }) = link.recv().await else {
+                    panic!("no copy")
+                };
+                match what {
+                    Some(r) => {
+                        let _ = reply.send(v1::CommandResponse {
+                            request_id: request.request_id.clone(),
+                            result: Some(r),
+                        });
+                    }
+                    None => kept.push(reply),
+                }
+            }
+            assert_eq!(result(rx.recv().await.unwrap()), (false, want));
+            assert_eq!(from.elapsed() >= CHANNEL_ANSWERS, silent);
+            assert_eq!(open.load(std::sync::atomic::Ordering::Relaxed), 0);
+        }
+        // A machine without a link is said at once, with nothing waited for.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        carry_channel_post(&hub, post(&[("n9", "z")]), told(1), &open, tx);
+        let (is_error, value) = result(rx.recv().await.unwrap());
+        assert!(!is_error);
+        assert_eq!(value["delivered_to"], 0);
+        assert_eq!(value["not_delivered"][0]["agent"], "n9/z");
     }
 
     /// t-2128 S7c: the give goes to the target's machine as the `TaskDispatch` the board decided on, and that machine's answer becomes
