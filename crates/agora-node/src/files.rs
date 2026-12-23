@@ -497,8 +497,9 @@ impl Files {
     /// - `max_read` is also the largest write, checked before anything is created.
     ///
     /// A folder inside the worktree that is itself a link is refused for writes (reads follow it): a write never goes through one.
-    /// A new file is `0o600`; a replaced file keeps its owner permission bits and read/execute for others, never write for group or
-    /// other. Owner, group and extended attributes are not preserved. Folders created for the path stay if a later step fails.
+    /// A new file is at most `0o600` after umask. A replacement keeps the old owner bits and group/other read and
+    /// execute, never group or other write. A mount that cannot set Unix permissions may leave a stricter mode.
+    /// Owner, group and extended attributes are not preserved. Folders created for the path stay if a later step fails.
     pub fn write(
         &self,
         rel: &str,
@@ -594,10 +595,9 @@ impl Files {
             return Err(FilesError::Secret(rel.to_string()));
         }
 
-        let mode = match dir.entry(file_name).map_err(confined)? {
-            None => 0o600,
-            // Group and other never get write, whatever the old file had (or the umask allows).
-            Some(e) if e.kind == agora_platform::EntryKind::File => e.mode & 0o755,
+        let old_mode = match dir.entry(file_name).map_err(confined)? {
+            None => None,
+            Some(e) if e.kind == agora_platform::EntryKind::File => Some(e.mode),
             Some(e) if e.kind == agora_platform::EntryKind::Link => return Err(outside()),
             Some(_) => return Err(FilesError::NotFound(rel.to_string())),
         };
@@ -610,7 +610,8 @@ impl Files {
                 std::process::id(),
                 TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
-            match dir.create_new(&temp, mode) {
+            // While writing, grant at most the old owner's read/write bits.
+            match dir.create_new(&temp, old_mode.unwrap_or(0o600) & 0o600) {
                 Ok(file) => {
                     break PendingFile {
                         dir: &dir,
@@ -628,6 +629,9 @@ impl Files {
             use std::io::Write;
             let file = pending.file.as_mut().ok_or(std::io::ErrorKind::Other)?;
             file.write_all(bytes)?;
+            if let Some(mode) = old_mode {
+                agora_platform::ConfinedDir::set_replacement_mode(file, mode)?;
+            }
             file.sync_all()?;
             hook(WriteStep::BeforeCommit);
             dir.rename_over(file, &pending.name, file_name)
@@ -1299,6 +1303,73 @@ mod tests {
         assert_eq!(
             only_files_under(&d.join("wt")),
             vec!["README.md", "src/a.rs", "src/b.rs"]
+        );
+    }
+
+    // The mask is process-wide. Set it in a shell that runs just this test, never in the shared test process.
+    #[cfg(unix)]
+    #[test]
+    fn replacement_modes_ignore_the_creation_mask() {
+        use std::os::unix::fs::PermissionsExt;
+        const MASK: &str = "AGORA_TEST_FILES_UMASK";
+        let Ok(mask) = std::env::var(MASK) else {
+            for mask in ["0000", "0022", "0077", "0277"] {
+                let out = std::process::Command::new("/bin/sh")
+                    .args(["-c", r#"umask "$1" && exec "$2" --exact files::tests::replacement_modes_ignore_the_creation_mask"#, "sh", mask])
+                    .arg(std::env::current_exe().unwrap())
+                    .env(MASK, mask)
+                    .output()
+                    .unwrap();
+                assert!(
+                    out.status.success(),
+                    "umask {mask}: {}",
+                    String::from_utf8_lossy(&out.stdout)
+                );
+            }
+            return;
+        };
+
+        let d = tmp();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).unwrap();
+        let f = Files::open(&d, 1024).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        for (old, want) in [
+            (0o750, 0o750),
+            (0o666, 0o644),
+            (0o444, 0o444),
+            (0, 0),
+            (0o777, 0o755),
+        ] {
+            let path = d.join("old");
+            fs::write(&path, b"old").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(old)).unwrap();
+            f.write_with(
+                "old",
+                b"new",
+                &AgentId::new("a"),
+                &LeaseTable::new(),
+                0,
+                &mut |step| {
+                    if matches!(step, WriteStep::BeforeCommit) {
+                        // Even after the mode check, the old name is untouched until rename.
+                        assert_eq!(mode(&path), old);
+                        let temp = fs::read_dir(&d)
+                            .unwrap()
+                            .flatten()
+                            .find(|e| e.file_name().to_string_lossy().starts_with(".agora-write-"))
+                            .unwrap();
+                        assert_eq!(mode(&temp.path()), want, "before rename, old {old:o}");
+                    }
+                },
+            )
+            .unwrap();
+            assert_eq!(mode(&path), want, "after rename, old {old:o}");
+            fs::remove_file(&path).unwrap();
+        }
+        write_plain(&f, "new", b"new").unwrap();
+        assert_eq!(
+            mode(&d.join("new")),
+            if mask == "0277" { 0o400 } else { 0o600 }
         );
     }
 

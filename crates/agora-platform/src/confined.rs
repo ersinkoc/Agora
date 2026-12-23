@@ -181,6 +181,16 @@ impl ConfinedDir {
         imp::create_new(&self.dir, name, mode)
     }
 
+    /// Keep the old owner bits and group/other read and execute before rename. Filesystems
+    /// without mutable Unix permissions may leave fewer bits. Windows uses its own ACLs.
+    pub fn set_replacement_mode(file: &File, old: u32) -> io::Result<()> {
+        #[cfg(unix)]
+        imp::set_replacement_mode(file, old & 0o755)?;
+        #[cfg(not(unix))]
+        let _ = (file, old);
+        Ok(())
+    }
+
     /// Renames the file `file` (just made by [`Self::create_new`] as `from`) to `to` inside this folder, replacing a file already
     /// there (a link at `to` is replaced as itself, never followed). Atomic on both systems. On Unix `from` must still be the file `file`
     /// (device and inode compared, regular file), else [`not_confined`] and nothing is renamed.
@@ -435,6 +445,46 @@ mod imp {
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
+
+    // A mount can report fixed permissions and refuse chmod. Only tolerate a known refusal
+    // when the open file already has no more than the allowed bits, including no special bits.
+    fn safe_mode_refusal(code: Option<i32>, actual: u32, wanted: u32) -> bool {
+        code.is_some_and(|c| [libc::EPERM, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&c))
+            && actual & !wanted == 0
+    }
+
+    #[test]
+    fn only_a_mode_refusal_within_the_allowed_bits_is_tolerated() {
+        for (code, actual, allowed) in [
+            (Some(libc::EPERM), 0o750, true),
+            (Some(libc::ENOTSUP), 0o700, true),
+            (Some(libc::EOPNOTSUPP), 0o600, true),
+            (Some(libc::EPERM), 0o777, false),
+            (Some(libc::EPERM), 0o751, false),
+            (Some(libc::ENOTSUP), 0o4750, false),
+            (Some(libc::EIO), 0o600, false),
+            (None, 0o600, false),
+        ] {
+            assert_eq!(safe_mode_refusal(code, actual, 0o750), allowed);
+        }
+    }
+
+    pub(super) fn set_replacement_mode(file: &File, wanted: u32) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let bits = || file.metadata().map(|m| m.permissions().mode() & 0o7777);
+        if bits()? == wanted {
+            return Ok(());
+        }
+        let result = file.set_permissions(std::fs::Permissions::from_mode(wanted));
+        let actual = bits()?;
+        match result {
+            Err(e) if safe_mode_refusal(e.raw_os_error(), actual, wanted) => Ok(()),
+            Err(e) => Err(e),
+            // Some mounts silently ignore chmod. Never publish wider permissions.
+            Ok(()) if actual & !wanted != 0 => Err(io::ErrorKind::PermissionDenied.into()),
+            Ok(()) => Ok(()),
+        }
+    }
 
     fn cname(name: &OsStr) -> io::Result<CString> {
         CString::new(name.as_bytes()).map_err(|_| refused())

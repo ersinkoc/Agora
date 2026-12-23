@@ -8,11 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **Check replacement permissions with a restrictive umask** (t-13417). On Linux at `bb9f8f66d`, the same
-  `agora-node` test binary passed both `files::tests::a_replaced_file_keeps_its_permission_bits` and
-  `modes_never_give_group_or_other_write` under `0022`. Under `0077`, replacing files yielded `0700` and
-  `0600` where the tests expected `0750` and `0644`. Check which bits replacement should preserve while
-  keeping new files private and excluding group and other write access.
+- **Decide how to explain a refused replacement on a volume with fixed permissions** (t-13631).
+  Before enabling `files.write`, decide what the window should say if a volume reports every file as
+  writable by everyone and cannot store the narrower mode required by T53. The writer refuses the
+  replacement before rename. The mode decision has unit coverage, with no run on a real FAT volume.
 
 - **A window checking its session can hold a runtime worker** (t-13504). During a slow node commit a command waited
   6,008 ms for the store. The single-worker test
