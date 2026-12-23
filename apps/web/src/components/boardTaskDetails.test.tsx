@@ -7,6 +7,7 @@ import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { BOARD_EDIT_CAPABILITY, BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, boardEditApi, boardEditError, machineBoardEditApi, waitsForReview, type BoardEditApi } from '../net/boardEdit';
 import { boardFinishMessage } from '../net/boardFinish';
+import { clearReloadDrafts } from '../net/reloadDrafts';
 import { giveAsk, giveRequest } from '../net/give';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardEditContext, BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
@@ -542,4 +543,50 @@ it('resets TaskEditor busy state and ignores stale edit completion when projectI
   await act(async () => { form2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   expect(edit).toHaveBeenCalledTimes(2);
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+// F518905: while a new task's save is on its way, Escape and a click outside do not close the editor; Cancel does, and a failure after it is
+// said on the board until dismissed (and forgotten with the drafts at a sign-out).
+it('keeps the task editor open while its save is on its way, except by Cancel, and says a failure after Cancel on the board', async () => {
+  let fail: (e: unknown) => void = () => {};
+  const edit = vi.fn(() => new Promise<void>((_, reject) => { fail = reject; }));
+  render(board([task('t-1')]), { edit });
+  await click('Add task');
+  const form = document.querySelector('form')!;
+  await act(async () => { inputValue(form.querySelector('input')!, 'Verify release'); });
+  await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(edit).toHaveBeenCalledOnce();
+  const dialog = () => document.querySelector('[data-board-task-dialog]');
+  await act(async () => { dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+  expect(dialog()).not.toBeNull();
+  // The dialog listens for a press outside from its next turn on (Radix registers it in a timeout).
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+    // jsdom has no PointerEvent: a MouseEvent with the pointer's fields is what React and Radix read (menuInDialog.test.tsx).
+    const press = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperty(press, 'pointerType', { value: 'mouse' });
+    document.body.dispatchEvent(press);
+  });
+  expect(dialog()).not.toBeNull();
+  await click('Cancel');
+  expect(dialog()).toBeNull();
+  await act(async () => { fail({ code: 'rate.limited' }); for (let i = 0; i < 5; i++) await Promise.resolve(); });
+  const notice = document.querySelector('[data-board-late-edits]');
+  expect(notice?.textContent).toContain('“Verify release” was not added');
+  await click('Dismiss');
+  expect(document.querySelector('[data-board-late-edits]')).toBeNull();
+});
+
+it('leaves no late failure of one person to the next after the drafts were forgotten (F518905)', async () => {
+  let fail: (e: unknown) => void = () => {};
+  const edit = vi.fn(() => new Promise<void>((_, reject) => { fail = reject; }));
+  render(board([task('t-1')]), { edit });
+  await click('Add task');
+  const form = document.querySelector('form')!;
+  await act(async () => { inputValue(form.querySelector('input')!, 'Private plan'); });
+  await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  await click('Cancel');
+  clearReloadDrafts();
+  await act(async () => { fail({ code: 'rate.limited' }); for (let i = 0; i < 5; i++) await Promise.resolve(); });
+  expect(document.querySelector('[data-board-late-edits]')).toBeNull();
 });

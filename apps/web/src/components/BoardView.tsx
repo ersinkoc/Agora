@@ -35,7 +35,7 @@ import { flowKey as flowKeyOf, useProjectFlow } from '../flows/flowSource';
 import { hubNow } from '../net/hubClock';
 import { ArchiveDone, archivableDone } from './ArchiveDone';
 import { boardEditError, PRIORITIES, priorityKey, waitsForReview, type BoardEditApi } from '../net/boardEdit';
-import { BoardEditContext, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
+import { BoardEditContext, BoardLateEdits, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
 import { BoardRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
 import { FoldedLane, LaneEdge, LaneFold, laneStyle } from './BoardLaneFrame';
@@ -709,6 +709,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   </Button>;
   const lookup = api?.byId && api.read && <Button onClick={event => setDialog({ lookup: true, trigger: event.currentTarget })}>{t('board-task-find')}</Button>;
   if (board.tasks.length === 0) return <div ref={root} tabIndex={-1} className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
+    <BoardLateEdits projectId={board.projectId} />
     <EmptyState icon="board" title={t('board-view-empty-title')} line={emptyLine(board)} action={add || lookup} />
     {activeDialog}
   </div>;
@@ -732,6 +733,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
       }}
       onClickCapture={event => { if (drag.ignoreClick.current) { event.preventDefault(); event.stopPropagation(); } }}>
       <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />
+      <BoardLateEdits projectId={board.projectId} />
       {onOpenFlow && <BoardFlowLine flowKey={flowKeyOf(board)} tasks={board.tasks} onOpen={onOpenFlow} />}
       {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={id => { setReviewMove(undefined); setLaneTab(id); }} />}
       {moveStatus && <p role="status" className="m-0 px-3 text-caption text-muted">{moveStatus}</p>}

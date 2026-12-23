@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { TaskRefText } from './TaskRef';
-import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
 import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi, type ClaimRevision, type FinishTarget } from '../net/boardEdit';
@@ -17,7 +17,8 @@ import { STAGE_TODO } from './boardColumns';
 import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
-import { AgentAvatar, Button, RoleBadge, StatusPill, Tag } from './kit';
+import { AgentAvatar, Button, Callout, RoleBadge, StatusPill, Tag } from './kit';
+import { draftsCleared } from '../net/reloadDrafts';
 import { restoreDialogFocus } from './kit/dialogFocus';
 import { useAgentRoles } from './useAgentRole';
 import { useFormerLeader } from './useFormerLeader';
@@ -70,6 +71,32 @@ export function taskIsStale(task: BoardTaskModel, now: number): boolean {
 }
 
 type Detail = agora.v1.TaskReadResult.$Properties;
+
+/** F518905: whether the task editor's save is on its way, told to its dialog, which then does not close by Escape or a click outside. */
+const EditorSaving = createContext<((on: boolean) => void) | undefined>(undefined);
+
+// F518905: a save the person left by Cancel while it was on its way, that then failed: said on the board until dismissed. The drafts'
+// forgetting (sign-out, Lock) leaves the next person none of them.
+type LateEdit = { id: number; era: number; projectId: string; title: string; created: boolean; problem: string };
+let lateEdits: readonly LateEdit[] = [];
+let lateId = 0;
+const lateListeners = new Set<() => void>();
+const lateChanged = (next: readonly LateEdit[]) => { lateEdits = next; lateListeners.forEach(l => l()); };
+function noteLateEdit(edit: Omit<LateEdit, 'id' | 'era'>) { lateChanged([...lateEdits, { ...edit, id: ++lateId, era: draftsCleared() }].slice(-5)); }
+const subscribeLate = (l: () => void) => { lateListeners.add(l); return () => { lateListeners.delete(l); }; };
+
+export function BoardLateEdits({ projectId }: { projectId: string }) {
+  const all = useSyncExternalStore(subscribeLate, () => lateEdits, () => lateEdits);
+  const mine = all.filter(e => e.projectId === projectId && e.era === draftsCleared());
+  if (mine.length === 0) return null;
+  return <div className="grid gap-2 px-3 pt-3" data-board-late-edits="">
+    {mine.map(e => <Callout key={e.id} tone="danger" icon="warn"
+      title={t(e.created ? 'board-task-late-add' : 'board-task-late-save', { title: visible(e.title).trim() || t('board-task-untitled') })}
+      actions={<Button size="sm" onClick={() => lateChanged(lateEdits.filter(x => x.id !== e.id))}>{t('board-task-late-dismiss')}</Button>}>
+      {t(e.problem)}
+    </Callout>)}
+  </div>;
+}
 type Draft = { title: string; detail: string; priority: agora.v1.TaskPriority; labels: string; dependsOn: string[] };
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
@@ -91,6 +118,10 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const genRef = useRef(0);
+  const saving = useContext(EditorSaving);
+  useEffect(() => { saving?.(pending); }, [saving, pending]);
+  useEffect(() => () => saving?.(false), [saving]);
+  const era = useRef(draftsCleared());
   useEffect(() => {
     genRef.current++;
     busy.current = false;
@@ -131,6 +162,8 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
       onDone();
     } catch (error) {
       if (genRef.current === gen) setProblem(boardEditError(error));
+      // F518905: left by Cancel while it was on its way: said on the board.
+      else if (era.current === draftsCleared()) noteLateEdit({ projectId: board.projectId, title, created: !task?.taskId, problem: boardEditError(error) });
     } finally {
       if (genRef.current === gen) {
         busy.current = false;
@@ -173,7 +206,8 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
     </fieldset>
     {problem && <p className="m-0 text-sm text-danger" role="alert">{t(problem)}</p>}
     <div className="flex flex-wrap justify-end gap-2">
-      <Button disabled={pending} onClick={onCancel}>{t('give-cancel')}</Button>
+      {/* F518905: Cancel stays the way out while a save is on its way; a failure then is said on the board. */}
+      <Button onClick={onCancel}>{t('give-cancel')}</Button>
       <Button type="submit" variant="primary" disabled={pending}>{t(task ? 'board-task-save' : 'board-task-add')}</Button>
     </div>
   </form>;
@@ -500,6 +534,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   const [found, setFound] = useState<string>();
   const picked = task ?? (found ? { id: found, taskId: found, title: t('board-task-by-id', { id: found }), status: 'open' as const, owner: '' } : undefined);
   const title = picked ? visible(picked.title).trim() || t('board-task-untitled') : (lookup ? t('board-task-find') : todo ? t('board-task-add-to', { column: t('board-col-todo') }) : t('board-task-add'));
+  const [saving, setSaving] = useState(false);
   let body: ReactNode;
   if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} />;
   else if (lookup) body = <TaskLookup onPick={setFound} />;
@@ -510,7 +545,9 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
       <Dialog.Content data-board-task-dialog="" aria-describedby={undefined} ref={content}
         // t-10886: the keyboard starts on Close, as it did before the task's number (a button, to copy it) came first in the header.
         onOpenAutoFocus={event => { if (close.current) { event.preventDefault(); close.current.focus(); } }}
-        onEscapeKeyDown={event => { if (belowAnotherDialog(content.current)) event.preventDefault(); }}
+        onEscapeKeyDown={event => { if (saving || belowAnotherDialog(content.current)) event.preventDefault(); }}
+        // F518905: a save on its way is not left by a click outside either; Cancel and Close still leave it.
+        onInteractOutside={event => { if (saving) event.preventDefault(); }}
         onKeyDown={event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) event.stopPropagation(); }}
         onCloseAutoFocus={event => {
           if (navigated.current) { event.preventDefault(); return; }
@@ -525,7 +562,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
           </div>
           <Dialog.Close ref={close} className="ide-iconbtn" aria-label={t('diff-close')}><Icon name="close" /></Dialog.Close>
         </header>
-        {body}
+        <EditorSaving.Provider value={setSaving}>{body}</EditorSaving.Provider>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;

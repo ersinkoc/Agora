@@ -1,0 +1,1 @@
+- While a new or changed task is being saved, Escape or a click outside no longer closes the editor; Cancel still does, and if the save then fails the board says so.
