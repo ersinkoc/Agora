@@ -189,13 +189,22 @@ export function askSays(detail: string): AskSays {
   return saysOf((s.startsWith('{') && ownKeys(s)?.entries) || new Map());
 }
 
+// The start of a JSON text whose end was cut off, without an escape the cut went through (at most `\\ud83d\\udc` of a pair).
+function cutString(text: string): string | undefined {
+  for (let end = text.length; end >= Math.max(1, text.length - 12); end--) {
+    try { const v: unknown = JSON.parse(`${text.slice(0, end)}"`); if (typeof v === 'string' && !/[\ud800-\udbff]$/.test(v)) return v; } catch { /* the cut is inside an escape */ }
+  }
+  return undefined;
+}
+
 /** An approval's detail in words, and the names of what those words leave out (F518952), both from one reading of it.
  *
  *  A chat agent's detail is its raw input as JSON, often cut with "…"; when it reads as an object the window shows its command or file.
  *  Anything else is shown exactly as it came, and then nothing is left out. `left` names every other key of the object but an empty one
  *  (null) and the agent's own `description` where that is plain text, which most agents always send. What `askSays` reads is drawn beside
- *  the words, so it is in neither. */
-export function readDetail(detail: string): { text: string; left: string[] } {
+ *  the words, so it is in neither. `plan` (F518957): the words are the agent's plan, as far as it came ("…" where it was cut), for the card to
+ *  draw as a text of its own; a request with a command or a file is never one. */
+export function readDetail(detail: string): { text: string; left: string[]; plan?: true } {
   const asCame = { text: detail, left: [] };
   const s = detail.trim();
   if (!s.startsWith('{')) return asCame;
@@ -210,6 +219,14 @@ export function readDetail(detail: string): { text: string; left: string[] } {
     ...(cut && !(cut === 'description' && cutText.startsWith('"')) ? [cut] : []),
   ];
   const { subject, key } = pickSubject(Object.fromEntries(entries), true);
+  // A command or a file whose value was cut is still what the request is about.
+  const cutSubject = !!cut && cut !== 'description' && SUBJECTS.some(([k]) => k === cut);
+  if ((!subject || key === 'description') && !cutSubject) {
+    const whole = entries.get('plan');
+    const part = cut === 'plan' && cutText.startsWith('"') ? cutString(cutText) : undefined;
+    if (typeof whole === 'string' && whole.trim()) return { text: whole, left: without(['plan']), plan: true };
+    if (part?.trim()) return { text: `${part}…`, left: without(['plan']).filter((k) => k !== 'plan'), plan: true };
+  }
   if (cut !== undefined) {
     // A cut command is never replaced by a later key, and only a text that came whole is shown in its place.
     const order = SUBJECTS.map(([k]) => k);

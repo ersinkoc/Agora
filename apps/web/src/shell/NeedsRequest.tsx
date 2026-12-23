@@ -16,7 +16,7 @@
 // head the card, the lines are one box, and with lines drawn the input as it came ("Full request") sits in the card's foot, under the
 // answers. Display only: the answers, their guards and their order are unchanged.
 import { useId, useMemo, type ReactNode } from 'react';
-import { AskChoices, AskFiles, CutNote, FullRequest, LeftOut, SaysNothing, type RequestAgent } from '../components/ApprovalCard';
+import { AskChoices, AskFiles, AskWords, CutNote, FullRequest, LeftOut, SaysNothing, type RequestAgent } from '../components/ApprovalCard';
 import { AlwaysNote, AlwaysOnly, alwaysNoteId } from '../components/AllowAlways';
 import { AnswerButtons, askKind, askTitle } from '../components/ApprovalRequest';
 import { useAskTimes } from '../components/AskTimes';
@@ -30,7 +30,7 @@ import type { StartChoice } from '../components/StartApproval';
 import { t } from '../i18n';
 import { approvalName } from '../net/approvalText';
 import { editDiff } from '../net/editDiff';
-import { detailText } from '../net/tool';
+import { detailText, readDetail } from '../net/tool';
 import { visible, type ApprovalModel } from '../net/view';
 
 export type NeedsResolve = (approved: boolean, choice?: StartChoice, always?: boolean) => AnswerResult;
@@ -59,8 +59,6 @@ function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Pa
   const isEdit = askKind(x) === 'edit';
   const diff = useMemo(() => (isEdit && x.detail ? editDiff(x.detail) : undefined), [isEdit, x.detail]);
   const name = visible(agent?.name || approvalName(x));
-  const d = x.detail ? detailText(x.detail) : '';
-  const ask = visible(d ? `${x.action} · ${d}` : x.action);
   const sent = guard.status(x.id) === 'sent';
   const off = { disabled: guard.stale, 'aria-disabled': !guard.canAnswer(x.id) || undefined, 'aria-describedby': guard.stale ? why : undefined };
   const answer = onResolve ? (ok: boolean, always?: boolean) => guard.answer(x.id, () => (always ? onResolve(true, undefined, true) : onResolve(ok))) : undefined;
@@ -78,11 +76,11 @@ function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Pa
           <Icon name="chevron" className="rtl:rotate-180" /></button>}
       </header>
       <div className="needs-page__card" data-needs-card="">
-        {diff ? <EditDiffView diff={diff} /> : <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>}
+        {diff ? <EditDiffView diff={diff} /> : <AskWords approval={x} />}
         <SaysNothing approval={x} />
         {x.detail && !diff && <AskFiles detail={x.detail} />}
         {x.detail && !diff && <LeftOut detail={x.detail} />}
-        {x.detail && !diff && <FullRequest detail={x.detail} open />}
+        {x.detail && !diff && <FullRequest detail={x.detail} open={!readDetail(x.detail).plan} />}
         <CutNote approval={x} />
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
         <AlwaysOnly approval={x} />

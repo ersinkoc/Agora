@@ -35,6 +35,10 @@ for the kind of ask, the agent's avatar and the same order of buttons everywhere
   never in their place: "It changes:" with the files, where the agent's own words do not show them all; and for an agent that asks to choose
   between several answers, their list and "Allow answers: The production one" right above the button. A request that is only the bare name of a
   kind of call says "The agent did not say what it wants to do." and is not answered from a row.
+- **A plan is read as a text** (F518957): a request whose words are a `plan` (an agent leaving its planning mode) shows the plan under its title,
+  its lines as the agent wrote them, hidden characters as codes and no formatting drawn, all of it that came. One that was cut ends in "…" with
+  "Part of the agent's request was shortened". Rows and the side panel
+  (which holds a long one in a box) lead to it with Review; the answers are always under the text, never beside it.
 - **In a row:** the row and the dialog offer Allow and Deny only for what `decidableInline`
   shows whole; anything else has **Review**.
 - **The side panel's card follows Home's rule** (t-4475, R6-1, agent-191's decision on the round 5 close audit): Allow (and Allow

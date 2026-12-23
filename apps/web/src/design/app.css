@@ -1745,6 +1745,9 @@
   /* F518952: what the ask's short form leaves out, named under it. */
   .approval-req__left { @apply m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 text-xs text-ink; }
   .approval-req__left > code { @apply max-w-full break-all rounded-xs font-mono; padding: 0 0.25rem; background: color-mix(in oklab, var(--text) 7%, transparent); }
+  /* F518957: a plan is read, so it is text, not a chip; all of it, in its place (the card scrolls, not a box in it). */
+  .approval-req__plan { @apply min-w-0 rounded-xs text-ink; padding: 0.5rem 0.625rem; background: color-mix(in oklab, var(--text) 5%, transparent); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .approval-req__plan--brief { max-height: 12rem; overflow-y: auto; }
   .approval-req__choices { @apply flex min-w-0 flex-col gap-1 text-xs text-ink; }
   .approval-req__choices > ul { @apply m-0 list-disc break-words ps-5; }
   .approval-req__takes { @apply m-0 break-words font-semibold; }

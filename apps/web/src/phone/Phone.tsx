@@ -51,7 +51,7 @@ import type { WorkspaceFiles } from '../net/files';
 import { StartApproval, type StartChoice } from '../components/StartApproval';
 import { PreviewPane } from '../components/PreviewPane';
 import { kindOf } from '../components/AgentTile';
-import { AskChoices, AskFiles, CutNote, SaysNothing } from '../components/ApprovalCard';
+import { AskChoices, AskFiles, AskWords, CutNote, FullRequest, LeftOut, SaysNothing } from '../components/ApprovalCard';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../components/ApprovalRequest';
 import { ApprovalTrustNotice } from '../components/TrustHint';
 import { EditCounts, EditDiffView } from '../components/EditDiffView';
@@ -74,7 +74,7 @@ import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { BoardModel, MessageModel } from '../net/view';
 import { heldFiles } from '../net/fileview';
 import { askLine, decidableInline, emptyKind } from '../net/fleet';
-import { detailText } from '../net/tool';
+import { detailText, readDetail } from '../net/tool';
 import { AskTimes } from '../components/AskTimes';
 import { FleetEmpty } from '../components/FleetConsole';
 import { PairCards, PairRecentList, PairWindowControl, type PairingUi } from '../components/Pairing';
@@ -197,6 +197,7 @@ function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: { ask: 
   const off = { disabled: stale, 'aria-disabled': !guard.canAnswer(x.id) || undefined, 'aria-describedby': stale ? why : undefined };
   // Pure and bounded (EDIT_LINE_LIMIT); after the early returns above, so not a hook.
   const diff = askKind(x) === 'edit' && x.detail ? editDiff(x.detail) : undefined;
+  const plan = !diff && x.detail ? readDetail(x.detail).plan : undefined;
   // One inline line, "laptop · asked 8 min ago" (t-4479: as Needs you says it): the separator is text, drawn only when both parts are (t-4419's line had the title's flex gap
   // and a CSS dot after the machine, and a dot after an empty machine).
   const m = machine.trim();
@@ -238,13 +239,14 @@ function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: { ask: 
           {stale && !docked && <p id={why} className="phone-card__why m-0">{t('fleet-stale-no-answer')}</p>}
           {sent && <p role="status" className="phone-card__why m-0">{t('approval-sent')}</p>}
         </> : undefined}>
-        <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{visible(x.action)}</span></p>
+        {plan ? <AskWords approval={x} /> : <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{visible(x.action)}</span></p>}
         {/* t-4362 (a)'s follow-up: an edit whose input reads whole as a known shape is drawn as its lines, as Needs you's frame does
             (`editDiff` of the request's own input only), with the input as it came one tap away; anything else is the input as it came. */}
         {diff ? <>
           <EditDiffView diff={diff} />
           <details className="phone-card__full"><summary>{t('approval-full-request')}</summary><pre className="phone-card__detail">{visible(x.detail)}</pre></details>
-        </> : x.detail && <pre className="phone-card__detail">{visible(x.detail)}</pre>}
+        </> : plan ? <><LeftOut detail={x.detail} /><FullRequest detail={x.detail} /></>
+          : x.detail && <pre className="phone-card__detail">{visible(x.detail)}</pre>}
         <CutNote approval={x} />
         <SaysNothing approval={x} />
         {x.detail && !diff && <AskFiles detail={x.detail} />}

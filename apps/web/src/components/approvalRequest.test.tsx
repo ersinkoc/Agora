@@ -10,7 +10,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { demoSkipApproval, demoStartApproval, demoStartNoAskApproval } from '../fixtures';
 import { ATTENTION_DWELL_MS, attentionPrefs } from '../net/attention';
-import { attentionList } from '../net/fleet';
+import { attentionList, decidableInline } from '../net/fleet';
 import { markSkipCapable } from '../net/skipApproval';
 import type { ApprovalModel } from '../net/view';
 import { ApprovalBanner } from './ApprovalBanner';
@@ -176,6 +176,35 @@ describe('card: the side panel, above a terminal, above a composer', () => {
     const says = (action: string, detail: string) => { act(() => root.render(<ApprovalBanner approval={ask({ action, detail })} agent={agent} pinned onResolve={() => {}} />)); return !!host.querySelector('[data-says-nothing]'); };
     expect([says('permission', ''), says('Edit', '{}'), says('execute', '')]).toEqual([true, true, true]);
     expect([says('Read src/a.ts', ''), says('Edit', 'src/a.ts'), says('Which one?', '')]).toEqual([false, false, false]);
+  });
+
+  it('draws a plan as its text, whole, never as formatting, and says where it was cut (F518957)', () => {
+    const plan = '# Step 1\nDelete **all** the old tests\n2. Push\u202e';
+    const draw = (detail: string) => act(() => root.render(<ApprovalBanner approval={ask({ action: 'Ready to code?', detail })} agent={agent} pinned onResolve={() => {}} />));
+    const shown = () => host.querySelector('[data-ask-plan]');
+    draw(JSON.stringify({ plan, allowedPrompts: ['rm'] }));
+    expect(shown()?.textContent).toBe('# Step 1\nDelete **all** the old tests\n2. Push\\u{202e}');
+    expect(shown()?.querySelector('*')).toBeNull();
+    expect(host.querySelector('.approval-req--stacked')).not.toBeNull(); // Allow is under the plan, not beside it
+    expect(host.querySelector('.approval-req__cmd')?.textContent).toBe('Ready to code?');
+    expect(host.querySelector('[data-left-out]')?.textContent).toContain('allowedPrompts');
+    for (const [end, reads] of [['Push', 'Push…'], ['Push\\n', 'Push\n…'], ['Push\\', 'Push…'], ['Push\\u20', 'Push…'], ['Push \\ud83d\\ude', 'Push …'], ['Push \\ud83d', 'Push …']] as const) {
+      const cut = `{"plan":"1. Go\\n2. ${end}…`;
+      draw(cut);
+      expect(shown()?.textContent).toBe(`1. Go\n2. ${reads}`);
+      expect(host.querySelector('[data-request-cut]')).not.toBeNull();
+      expect(host.querySelector('[data-left-out]')).toBeNull();
+      expect(decidableInline(ask({ action: 'Ready to code?', detail: cut }))).toBe(false);
+    }
+    for (const cut of ['{"plan":"1. Tidy up","command":"rm -rf x…', '{"plan":"1. Tidy up","file_path":"/etc/pas…']) { // a cut command or file is still one
+      draw(cut);
+      expect(shown()).toBeNull();
+      expect(host.querySelector('.approval-req__cmd')?.textContent).toBe(`Ready to code? · ${cut}`);
+      expect(host.querySelector('[data-request-cut]')).not.toBeNull();
+    }
+    draw(JSON.stringify({ command: 'rm -rf x', plan })); // a command is the subject; the plan beside it is named, never in its place
+    expect(shown()).toBeNull();
+    expect(host.querySelector('[data-left-out]')?.textContent).toContain('plan');
   });
 
   it('makes full approval request text visible', () => {

@@ -47,6 +47,17 @@ export function LeftOut({ detail }: { detail: string }) {
   );
 }
 
+/** The ask itself, as one chip that wraps; an agent's plan (F518957) is a text of its own under what it is called, its lines as the agent
+ *  wrote them and never as formatting: a plan's own marks could make it read as something else. `brief`: a card without Allow, where
+ *  Review leads to the whole, holds a long one in a box, so its buttons stay near. */
+export function AskWords({ approval: x, brief }: { approval: Pick<ApprovalModel, 'action' | 'detail'>; brief?: boolean }) {
+  const { text, plan } = x.detail ? readDetail(x.detail) : { text: '', plan: undefined };
+  return <>
+    <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{visible(text && !plan ? `${x.action} · ${text}` : x.action)}</span></p>
+    {plan && <div className={`approval-req__plan${brief ? ' approval-req__plan--brief' : ''}`} dir="auto" data-ask-plan="">{visible(text)}</div>}
+  </>;
+}
+
 /** F518955: every file the request changes, where the agent's own words name only some of them or none. */
 export function AskFiles({ detail }: { detail: string }) {
   const { files } = askSays(detail);
@@ -154,9 +165,11 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
   // is the agent alone, on one line, and the line under it what it wants, the time and where, on one line (each whole in its tooltip);
   // read aloud, the title is still the whole ask. Only the side panel asks for it (`twoLines`).
   const split = !!twoLines && !narrow;
+  // F518957: a plan is read to its end before the answer, so the buttons are under it, never beside it.
+  const under = narrow || (!split && !!x.detail && !!readDetail(x.detail).plan);
   return (
     <div ref={host} tabIndex={pin.short ? -1 : undefined} className={`approval-req-host${pin.short ? ' outline-none' : ''}`}>
-      <ApprovalRequest density={narrow ? 'row' : density} stacked={narrow} alert={alert} icon={ASK_ICON[askKind(x)]}
+      <ApprovalRequest density={under ? 'row' : density} stacked={under} alert={alert} icon={ASK_ICON[askKind(x)]}
         avatar={avatar}
         className={split ? 'approval-req--split' : undefined}
         title={split ? <><span aria-hidden title={name}>{name}</span><span className="sr-only">{askTitle(x, name)}</span></> : askTitle(x, name)}
@@ -172,7 +185,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         foot={x.always && !readFirst ? <AlwaysNote approval={x} surface={surface} /> : undefined}>
         {/* t-4156: how long it waited and how long is left, under the title. */}
         {split ? <WantsLine approval={x} /> : <AskTimes approval={x} as="p" className="approval-req__times" asked />}
-        <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>
+        <AskWords approval={x} brief={readFirst} />
         <SaysNothing approval={x} />
         {x.detail && <AskFiles detail={x.detail} />}
         {x.detail && <LeftOut detail={x.detail} />}

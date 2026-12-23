@@ -120,4 +120,12 @@ describe("the phone's short request card (t-4419)", () => {
     };
     expect([cut('n1/c1', '{"files":["src/a.ts","src/b…'), cut('n1/c2', '{"files":["src/a.ts","src/b.ts"]}')]).toEqual([true, false]);
   });
+
+  it("draws a plan as its text, with the input as it came one tap away (F518957)", () => {
+    draw(ask({ id: 'n1/pl', action: 'Ready to code?', detail: JSON.stringify({ plan: '1. Go\n2. Push' }) }));
+    if (buttons().some((b) => b.textContent === 'Review')) review();
+    expect(card().querySelector('[data-ask-plan]')?.textContent).toBe('1. Go\n2. Push');
+    expect(card().querySelector('.phone-card__detail')).toBeNull();
+    expect(card().querySelector('details')?.hasAttribute('open')).toBe(false);
+  });
 });
