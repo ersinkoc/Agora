@@ -4,7 +4,7 @@
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{ExitCode, Stdio};
 
 use agora_adapters::package::{self, PackageError};
 use agora_adapters::registry::{self, RegistryError};
@@ -41,12 +41,16 @@ fn curl(url: &str) -> Result<Vec<u8>, String> {
     if !url_allowed(url) {
         return Err("the registry address must be https".into());
     }
-    let out = Command::new("curl")
+    // t-10322: `url_allowed` is a check of the first address only. The release files' rule holds for the rest: https stays https, over
+    // other hosts too (the signature decides). A registry on this machine, over http, may send on to https alone, since `curl` cannot
+    // be told that another http address must be on this machine too.
+    let out = crate::releasehost::release_curl(url)
         .args([
-            "--fail",
-            "--silent",
             "--show-error",
-            "--location",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            "5",
             "--max-time",
             "300",
         ])

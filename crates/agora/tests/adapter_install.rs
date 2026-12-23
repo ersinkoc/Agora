@@ -323,3 +323,183 @@ fn a_package_that_does_not_match_its_index_or_its_key_changes_nothing() {
     assert!(!manifests.join("demo.toml").exists() && !home.join("adapters").exists());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Asks for each of the three files of `demo` and says what a registry answers: the file, or `moved` for the one named `which`.
+/// With `tls` it speaks HTTPS. Counts the requests it was asked.
+fn serve_moved(
+    files: HashMap<String, Vec<u8>>,
+    which: Option<(&'static str, String)>,
+    tls: Option<Arc<rustls::ServerConfig>>,
+) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(s) = stream else { break };
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let answer = |s: &mut dyn ReadWrite| {
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = req.split_whitespace().nth(1).unwrap_or("/");
+                let (head, body) = match (&which, files.get(path)) {
+                    (Some((end, to)), _) if path.ends_with(end) => {
+                        (format!("302 Found\r\nLocation: {to}{path}"), &[][..])
+                    }
+                    (_, Some(body)) => ("200 OK".to_string(), &body[..]),
+                    _ => ("404 Not Found".to_string(), &[][..]),
+                };
+                let head = format!(
+                    "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(&[head.as_bytes(), body].concat());
+                let _ = s.flush();
+            };
+            match &tls {
+                None => answer(&mut { s }),
+                Some(config) => {
+                    let conn = rustls::ServerConnection::new(config.clone()).unwrap();
+                    let mut stream = rustls::StreamOwned::new(conn, s);
+                    answer(&mut stream);
+                    stream.conn.send_close_notify();
+                    let _ = stream.flush();
+                }
+            }
+        }
+    });
+    (port, asked)
+}
+
+trait ReadWrite: Read + Write {}
+impl<T: Read + Write> ReadWrite for T {}
+
+/// The files of a registry with the package `demo`, and its root key.
+fn demo_files() -> (HashMap<String, Vec<u8>>, String) {
+    let (root, acme, pkg) = (key(), key(), package());
+    let payload = serde_json_string(&acme, &sha256_hex(&pkg), false);
+    let sig = hex(root.sign(payload.as_bytes()).as_ref());
+    let index = format!("{{\"payload\":{},\"sig\":\"{sig}\"}}", json_quote(&payload));
+    let files = HashMap::from([
+        ("/index.json".to_string(), index.into_bytes()),
+        (
+            "/packages/demo-1.0.0.sig".to_string(),
+            hex(acme.sign(&pkg).as_ref()).into_bytes(),
+        ),
+        ("/packages/demo-1.0.0.tar".to_string(), pkg),
+    ]);
+    (files, hex(root.public_key().as_ref()))
+}
+
+/// `adapter install demo` from `base` in a home of its own: whether it was installed, and what was said.
+fn install_from(tag: &str, base: &str, root: &str, ca: Option<&Path>) -> (bool, String) {
+    let dir = scratch(tag);
+    let (home, manifests) = (dir.join("home"), dir.join("manifests"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(dir.join("root.key"), root).unwrap();
+    let mut c = Command::new(AGORA);
+    c.args([
+        "adapter",
+        "install",
+        "demo",
+        "--registry",
+        base,
+        "--root-key",
+    ])
+    .arg(dir.join("root.key"))
+    .arg("--manifests")
+    .arg(&manifests)
+    .env("AGORA_HOME", &home)
+    .env("LC_ALL", "en")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    if let Some(ca) = ca {
+        c.env("CURL_CA_BUNDLE", ca);
+    }
+    let mut child = c.spawn().unwrap();
+    // It may have ended before it asked.
+    let _ = child.stdin.take().unwrap().write_all(b"y\n");
+    let o = child.wait_with_output().unwrap();
+    let there = manifests.join("demo.toml").exists();
+    assert_eq!(there, o.status.success());
+    let _ = std::fs::remove_dir_all(&dir);
+    let said = [o.stdout, o.stderr].concat();
+    (there, String::from_utf8_lossy(&said).into_owned())
+}
+
+const THREE: [&str; 3] = ["index.json", ".tar", ".sig"];
+
+/// t-10322: the address of a registry is checked (https, or http on this machine), and a redirect must not lead around that.
+#[test]
+fn a_redirect_to_http_is_not_followed() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let (files, root) = demo_files();
+    let (other, asked) = serve_moved(files.clone(), None, None);
+    for (n, which) in THREE.into_iter().enumerate() {
+        let to = format!("http://127.0.0.1:{other}");
+        let (port, _) = serve_moved(files.clone(), Some((which, to)), None);
+        let base = format!("http://127.0.0.1:{port}");
+        let (installed, said) = install_from(&format!("moved{n}"), &base, &root, None);
+        assert!(!installed, "{which}: {said}");
+    }
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// An https registry: every file may come from another https host, none over http. Unix only: `curl` on Windows takes its trusted
+/// certificates from the system.
+#[cfg(unix)]
+#[test]
+fn an_https_registry_stays_on_https() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let made = rcgen::generate_simple_self_signed(["localhost".to_string()]).unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![made.cert.der().clone()],
+        rustls::pki_types::PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap(),
+    )
+    .unwrap();
+    let tls = Arc::new(config);
+    let dir = scratch("ca");
+    let ca = dir.join("ca.pem");
+    std::fs::write(&ca, made.cert.pem()).unwrap();
+    let (files, root) = demo_files();
+    let (plain, plain_asked) = serve_moved(files.clone(), None, None);
+    let (safe, safe_asked) = serve_moved(files.clone(), None, Some(tls.clone()));
+    for (n, which) in THREE.into_iter().enumerate() {
+        for (to, want) in [
+            (format!("https://localhost:{safe}"), true),
+            (format!("http://localhost:{plain}"), false),
+        ] {
+            let (port, _) = serve_moved(files.clone(), Some((which, to)), Some(tls.clone()));
+            let base = format!("https://localhost:{port}");
+            let tag = format!("tls{n}{want}");
+            let (installed, said) = install_from(&tag, &base, &root, Some(&ca));
+            assert_eq!(installed, want, "{which}: {said}");
+        }
+    }
+    let asked = |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!((asked(&safe_asked), asked(&plain_asked)), (3, 0));
+    // One that sends to itself again and again is given up: the first request and five more.
+    let (port, circle) = serve_moved(
+        files,
+        Some(("index.json", String::new())),
+        Some(tls.clone()),
+    );
+    let base = format!("https://localhost:{port}");
+    let (installed, said) = install_from("circle", &base, &root, Some(&ca));
+    assert!(!installed, "{said}");
+    assert_eq!(asked(&circle), 6, "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
