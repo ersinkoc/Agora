@@ -976,15 +976,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   between synchronous ticks. Measure the ticks and shell starts under load. Is this only the test's clock, or
   does a person also wait that long for a restarting agent? Keep all four launches and the session chain check.
 
-- **Two hub tests depend on time outside their control** (WHITE, 2026-12-23, t-13514 with t-13504).
-  In a full parallel run, `verifies_f383_password_lockout_deadline_boundaries` got 2 ms left instead of 1.
-  Its wall time is scripted, but the monotonic clock still advances between calls. A 1 ms advance in the
-  original test on `7979a7389` reproduced the same mismatch. Use the existing test clock for both readings.
-  Alone, 110/110 passed on the original and 107/110 on the combined tree.
+- **A hub test depends on time outside its control** (WHITE, 2026-12-23, t-13514 with t-13504).
   `the_hubs_own_standstill_is_not_the_peers_silence` timed out after its deliberate pause. A second stall over
   150 ms resets the 900 ms silence interval. Six extra 225 ms stalls on the original reproduced the timeout.
-  Both trees passed 10/10 alone. Record the gaps if it recurs. Neither control proves the scheduling of the
-  original failures. Both passed in the full four-thread run (1 923 passed, 31 ignored).
+  Alone it passed 10/10. Record the gaps if it recurs. The control does not prove the scheduling of the original failure.
 - **The phone sheet's Forward test failed once under load** (WHITE, 2026-12-23, t-13718). In the whole four-worker vitest run on
   `8e62281cd` with t-13718, `src/components/agentSheet.test.tsx` "keeps Forward onto the entry of a sheet that closed on its own
   where it was" saw `onEntry()` true at line 146 after `settled()`. It passed 3 of 3 alone and 3 of 3 beside reachable; t-13718
@@ -1178,3 +1173,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   say it now. The window's update button still ends without a word on why the version stays: its machine card would need the state of the
   root updater from the node (a new field, so an ADR). An option for the updater itself: a systemd timer beside the path unit, which needs no
   inotify instance and takes a waiting release up within its period; it makes the root setup larger, so it is not done.
+- **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
+  session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
+  the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
