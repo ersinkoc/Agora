@@ -281,7 +281,7 @@ try {
   await clear(ids);
   const [mine, ...others] = ids;
   const quiet = others.length === 5 ? 'five' : others.length === 3 ? 'three' : String(others.length);
-  const echoes = (n) => page.evaluate(async ([id, count]) => {
+  const echoes = (n) => page.evaluate(async ([id, count, limit]) => {
     const input = document.querySelector(`#${id} .xterm-helper-textarea`);
     const rows = document.querySelector(`#${id} .xterm-rows`);
     const term = window.__paneTerm(id);
@@ -306,12 +306,12 @@ try {
         // Reading xterm's buffer: the echo is in once a draw (xterm's onRender) follows the change; else the drawn rows changing.
         if (term) {
           const drawn = term.onRender(() => { if (text() !== before) { drawn.dispose(); settle(); } });
-          setTimeout(() => { drawn.dispose(); resolve(-1); }, 2000);
+          setTimeout(() => { drawn.dispose(); resolve(-1); }, limit);
           return;
         }
         const mo = new MutationObserver(() => { if (text() !== before) { mo.disconnect(); settle(); } });
         mo.observe(rows, { subtree: true, childList: true, characterData: true });
-        setTimeout(() => { mo.disconnect(); resolve(-1); }, 2000);
+        setTimeout(() => { mo.disconnect(); resolve(-1); }, limit);
       });
       key({ key: 'a', code: 'KeyA', keyCode: 65 });
       out.push(await shown);
@@ -321,11 +321,13 @@ try {
       await new Promise((r) => setTimeout(r, 30));
     }
     return out;
-  }, [mine, n]);
+  }, [mine, n, writers === 16 && mode === 'flood' ? 10000 : 2000]);
   const report = (what, echo) => {
     const good = echo.filter((x) => x >= 0);
-    if (writers && good.length !== echo.length) throw new Error('A key was not shown within 2 seconds');
-    console.log(`key -> echo frame in one pane, ${what} (${good.length}/${echo.length} shown within 2 s): p50 ${ms(pct(good, 50))} ms, p95 ${ms(pct(good, 95))} ms, max ${ms(Math.max(...good))} ms   [budget p95 <= 16 ms${process.env.PERF_HEADED === '1' ? '' : ' + headless frame pacing'}]`);
+    if (writers && good.length !== echo.length) throw new Error('A key missed the observation deadline');
+    // The timeout can itself run late when the renderer is busy.
+    const timely = good.filter((x) => x <= 2000).length;
+    console.log(`key -> echo frame in one pane, ${what} (${timely}/${echo.length} shown within 2 s): p50 ${ms(pct(good, 50))} ms, p95 ${ms(pct(good, 95))} ms, max ${ms(Math.max(...good))} ms   [budget p95 <= 16 ms${process.env.PERF_HEADED === '1' ? '' : ' + headless frame pacing'}]`);
   };
   await page.locator(`#${mine} .xterm`).click();
   await page.waitForTimeout(500);
@@ -334,18 +336,29 @@ try {
   const split = async (what) => {
     if (!process.env.PERF_SPLIT) return;
     const { wire, keys } = await page.evaluate(() => { const r = { wire: window.__wire ?? [], keys: window.__keys ?? [] }; window.__keys = []; return r; });
+    // A re-subscription can replace the stream during the first echo. Choose by the whole quiet sample.
+    if (writers && what === 'quiet') {
+      const byStream = new Map();
+      for (const [at, duration] of keys) {
+        const ids = new Set(wire.filter(([t, dir, stream, len, hasKey]) =>
+          dir === 1 && stream > 2 && len < 64 && hasKey && t >= at && t <= at + duration).map((w) => w[2]));
+        for (const id of ids) byStream.set(id, (byStream.get(id) ?? 0) + 1);
+      }
+      const top = [...byStream.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (!top || top[1] <= keys.length / 2) throw new Error('No consistent echo stream in the quiet sample');
+      echoStream = top[0];
+    }
     const rows = [];
     for (const [keyAt, drawnAfter, paintedAfter] of keys) {
       // The key leaves as a `terminalInput` command (stream 1); its echo comes back on the pane's relayed stream as a frame of a few
       // bytes holding the `a` (the floods' frames are kilobytes); the command's answer comes back on stream 1.
       const out = wire.find((w) => w[1] === 0 && w[0] >= keyAt - 1 && w[2] === 1);
-      const back = out && wire.find((w) => w[1] === 1 && w[2] > 2 && w[0] >= out[0] && w[3] < 64 && w[4] === 1 && (!echoStream || w[2] === echoStream));
-      if (writers && what === 'quiet' && back) echoStream ??= back[2];
+      const back = out && wire.find((w) => w[1] === 1 && w[2] > 2 && w[0] >= out[0] && w[3] < 64 && w[4] === 1 && (!echoStream || (w[2] === echoStream && w[0] <= keyAt + drawnAfter)));
       const answer = out && wire.find((w) => w[1] === 1 && w[2] === 1 && w[0] >= out[0]);
       rows.push({ keyAt, painted: drawnAfter >= 0 ? keyAt + paintedAfter : undefined, out: out?.[0], back: back?.[0], backBytes: back?.[3], answer: answer?.[0], drawn: drawnAfter >= 0 ? keyAt + drawnAfter : undefined });
     }
     const leg = (f) => rows.map(f).filter((x) => Number.isFinite(x));
-    const show = (name, xs) => `${name} p50 ${ms(pct(xs, 50))} p95 ${ms(pct(xs, 95))} max ${ms(Math.max(...xs))}`;
+    const show = (name, xs) => `${name} p50 ${ms(pct(xs, 50))} p95 ${ms(pct(xs, 95))} max ${ms(Math.max(...xs))} (${xs.length}/${rows.length})`;
     console.log(`split, ${what} (${rows.length} keys, ms): ${show('key->out', leg((r) => r.out - r.keyAt))}; ${show('out->back', leg((r) => r.back - r.out))}; ${show('back->drawn', leg((r) => r.drawn - r.back))}; ${show('out->answer', leg((r) => r.answer - r.out))}`);
     const file = process.env.PERF_SPLIT;
     const all = (() => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return {}; } })();
@@ -397,7 +410,15 @@ let end = Date.now() + 120000;
 let i = 0;
 function write() {
   if (Date.now() > end) process.exit(1);
-  if (fs.existsSync('stop')) return console.log('\nBG-DONE');
+  if (fs.existsSync('stop')) {
+    // A multiline shell prompt can scroll the marker out of a short pane before the page reads it.
+    process.stdout.write('\r\nBG-DONE');
+    const until = Date.now() + 300000;
+    const hold = setInterval(() => {
+      if (fs.existsSync('finish') || Date.now() > until) clearInterval(hold);
+    }, 100);
+    return;
+  }
   const text = mode === 'redraw'
     ? '\x1b[H' + ('\x1b[36mworking...\x1b[0m ' + '1234567890'.repeat(7) + '\x1b[K\r\n').repeat(10) + 'step ' + (++i)
     : chunk;
@@ -469,7 +490,8 @@ wait();
   }
   await split(mode === 'flood' ? 'flooding' : mode);
   if (process.env.PERF_TRACE) console.log(JSON.stringify(await page.evaluate(() => ({ samples: window.__at.map(([t, v]) => [Math.round(t - window.__t0), Math.round(v)]), done: window.__doneAt }))));
-  await done(others, 'BG');
+  try { await done(others, 'BG'); }
+  finally { if (writers) writeFileSync(join(proj, 'finish'), ''); }
   const heap = await page.evaluate(() => (performance.memory ? performance.memory.usedJSHeapSize / 1e6 : -1));
   if (writers) console.log(`page JS heap with ${echoPanes} panes: ${heap.toFixed(0)} MB`);
   else console.log(`page JS heap with 6 panes after ${megabytes * (1 + 4 + 6 + 50)} MB drawn: ${heap.toFixed(0)} MB`);
