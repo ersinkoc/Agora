@@ -118,6 +118,8 @@ export interface PanelState {
 /** The forwards this person opened, the machines' suggestions, and what the window needs to draw them. */
 export interface PreviewState {
   readonly forwards: readonly Forward[];
+  /** Keys (node/id) the hub has announced, as opposed to a machine's command reply. */
+  readonly announced?: ReadonlySet<string>;
   readonly suggestions: readonly PreviewSuggestion[];
   /** This browser's device: only the forwards it opened can be entered from here. */
   readonly device?: string;

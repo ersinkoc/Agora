@@ -78,6 +78,8 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   }, [chosenOffline, machineChoice]);
   const [port, setPort] = useState('');
   const [hours, setHours] = useState<number>(DEFAULT_HOURS);
+  const fresh = useRef<{ key: string; until: number } | undefined>(undefined);
+  const [waiting, setWaiting] = useState<{ key: string; until: number }>();
   const [entryAttempt, setEntryAttempt] = useState(0);
   // ADR-0194: inside the desktop app a preview enters through a loopback mirror the app opens; an app that cannot (older, or the mirror
   // was refused) sends previews to the person's browser as before (ADR-0048 Amendment B).
@@ -151,6 +153,28 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     bridge.cancel();
     document.getElementById(`${id}-inspect`)?.focus();
   };
+  // The node can answer Open before the hub has recorded PreviewChanged. Only that new
+  // forward can wait for its announcement. A second refusal is final until the person retries.
+  const announced = !!currentKey && state?.announced?.has(currentKey);
+  useEffect(() => {
+    if (!waiting) return;
+    if (waiting.key !== currentKey || !hasStateAndActions || closing === currentKey) {
+      setWaiting(undefined);
+      return;
+    }
+    if (announced) {
+      setWaiting(undefined);
+      setEntryAttempt((a) => a + 1);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setWaiting(undefined);
+      setError('preview-error-unknown');
+      setRefused(waiting.key);
+    }, Math.max(0, waiting.until - Date.now()));
+    return () => clearTimeout(timer);
+  }, [waiting, currentKey, hasStateAndActions, closing, announced]);
+
   // Shown: now the machines are asked which forwards they hold (`usePreviews`).
   useEffect(() => { if (hasActions) actionsRef.current?.want?.(); }, [hasActions]);
   // Shown: the suggestions on it are seen (More ⋯ drops its dot).
@@ -174,6 +198,12 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     let live = true;
     void (desktop ? act.enter(f, true) : act.enter(f)).then(async (r) => {
       if (!live) return;
+      const opened = fresh.current;
+      fresh.current = undefined;
+      if (!r.ok && r.code === 'preview.unknown' && opened?.key === keyOf(f) && opened.until > Date.now()) {
+        setWaiting(opened);
+        return;
+      }
       if (!r.ok) { setErrorMachine(f.node); setError(previewErrorKey(r.code, r.reason)); setRefused(keyOf(f)); return; }
       let next = { key: keyOf(f), url: entryUrl(hostname, r.port, r.ticket), port: r.port, n: 0 } as NonNullable<typeof src>;
       if (desktop) {
@@ -208,7 +238,9 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     isCurrent={(target) => bridge.reviewIsCurrent(target)} cancel={cancelReview}
     agents={fleet} machines={machines} feedback={actions.feedback} />;
 
-  const choose = (key?: string) => {
+  const choose = (key?: string, opened = false) => {
+    fresh.current = opened && key ? { key, until: Date.now() + 5000 } : undefined;
+    setWaiting(undefined);
     bridge.invalidate();
     setChosen(key);
     setSrc(undefined);
@@ -236,7 +268,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
       const r = await actions.open(n, p, duration * 3600);
       if (!mounted.current || genRef.current !== gen) return;
       if (!r.ok) { setErrorMachine(n); setError(previewErrorKey(r.code, r.reason)); return; }
-      choose(keyOf(r.forward));
+      choose(keyOf(r.forward), true);
       setPort('');
     } catch {
       if (mounted.current && genRef.current === gen) setError('preview-unavailable');

@@ -1,0 +1,1 @@
+- A preview opened from a suggestion or by entering a port now waits up to five seconds for the hub to learn about it. A fast click could say the preview had ended while it was still opening (t-13525).

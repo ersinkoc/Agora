@@ -40,6 +40,84 @@ const fillPort = async (value: string) => {
 };
 
 describe('the Preview pane', () => {
+  const unknown = { ok: false as const, code: 'preview.unknown', reason: '' };
+  const announced = () => state({ forwards: [fwd()], announced: new Set(['mac/fwd-1']) });
+  const openNew = async (a: PreviewActions) => {
+    await render(state(), a);
+    await fillPort('5173');
+    await act(async () => { button('Open')!.click(); });
+    expect(a.open).toHaveBeenCalledOnce();
+  };
+
+  it('enters once more when the Open reply beat the hub announcement', async () => {
+    const a = actions({ enter: vi.fn<PreviewActions['enter']>().mockResolvedValueOnce(unknown)
+      .mockResolvedValue({ ok: true, port: 7451, ticket: 'T' }) });
+    await openNew(a);
+    await render(state({ forwards: [fwd()] }), a);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain('Opening the preview');
+    await render(state({ forwards: [fwd()], announced: new Set(['other/fwd-1']) }), a);
+    expect(a.enter).toHaveBeenCalledOnce();
+    await render(announced(), a);
+    await render(announced(), a);
+    expect(a.enter).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('iframe')).not.toBeNull();
+  });
+
+  it('enters only once when the hub already knows the new forward', async () => {
+    const a = actions();
+    await openNew(a);
+    await render(announced(), a);
+    await render(announced(), a);
+    expect(a.enter).toHaveBeenCalledOnce();
+    expect(host.querySelector('iframe')).not.toBeNull();
+  });
+
+  it('stops waiting when the fresh forward ends', async () => {
+    const a = actions({ enter: vi.fn(async () => unknown) });
+    await openNew(a);
+    await render(state({ forwards: [fwd()] }), a);
+    await render(state(), a);
+    expect(a.enter).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('iframe')).toBeNull();
+  });
+
+  it('reports the original refusal after five seconds without an announcement', async () => {
+    vi.useFakeTimers();
+    try {
+      const a = actions({ enter: vi.fn(async () => unknown) });
+      await openNew(a);
+      await render(state({ forwards: [fwd()] }), a);
+      await act(async () => { vi.advanceTimersByTime(4999); });
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      await act(async () => { vi.advanceTimersByTime(1); });
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('That preview has ended.');
+      await render(announced(), a);
+      expect(a.enter).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not retry a refusal of an existing forward', async () => {
+    const a = actions({ enter: vi.fn(async () => unknown) });
+    await render(state({ forwards: [fwd()] }), a);
+    await act(async () => { button('View')!.click(); });
+    await render(announced(), a);
+    expect(a.enter).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('That preview has ended.');
+  });
+
+  it('shows a second refusal without waiting again', async () => {
+    const a = actions({ enter: vi.fn(async () => unknown) });
+    await openNew(a);
+    await render(state({ forwards: [fwd()] }), a);
+    await render(announced(), a);
+    await render(announced(), a);
+    expect(a.enter).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('That preview has ended.');
+  });
+
+
   // ADR-0067 Amendment A, A6: a window open at a way in says why a preview cannot open, and does not ask the hub for one.
   it('says why a preview cannot open at a tailnet name, without asking', async () => {
     const a = actions();

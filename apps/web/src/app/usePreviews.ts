@@ -97,7 +97,7 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
       (agentId) => live.agents?.get(agentId)?.running)
       .filter((s) => !dismissed.has(suggestionKey(s)));
     return {
-      state: { forwards, suggestions, offers, browsers: live.browsers ?? [], unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), seenMs, device: device?.id, hostname: window.location.hostname },
+      state: { forwards, announced: seen, suggestions, offers, browsers: live.browsers ?? [], unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), seenMs, device: device?.id, hostname: window.location.hostname },
       actions: {
         take: async (o: OpenUrlOffer) => {
           try {
