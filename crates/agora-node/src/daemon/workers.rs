@@ -2194,6 +2194,22 @@ fn project_of_held(
         .map(|(_, p)| p)
 }
 
+/// Says in the node's log which kept agent held up the start for a second or longer, when its turn is over (t-13820).
+struct TakeUpTurn(String, std::time::Instant);
+
+impl Drop for TakeUpTurn {
+    fn drop(&mut self) {
+        let took = self.1.elapsed();
+        if took >= Duration::from_secs(1) {
+            crate::log_line!(
+                "start: {} took {:.1} s to take up",
+                self.0,
+                took.as_secs_f32()
+            );
+        }
+    }
+}
+
 /// ADR-0079 decisions 4 and 9: attaches to the node's holder if one runs, and puts back every agent it kept running that the ledger
 /// says it holds (the same holder, by pid and start time). Whatever is not put back is **ended through the holder**, never left
 /// attached and unread: the attach made the holder stop reading each terminal and forget its buffer, and the node drops what it does
@@ -2226,6 +2242,7 @@ pub(super) fn take_up_held(
     let mut kept_unnamed = false;
     for h in held {
         let id = h.info.info.agent.clone();
+        let _turn = TakeUpTurn(id.clone(), std::time::Instant::now());
         let running = matches!(h.info.info.state, Held::Running);
         let entry = ledger.get(&id);
         let theirs = entry
@@ -2384,6 +2401,7 @@ pub(super) fn take_up_held(
     let mut ended_pipes = Vec::new();
     for p in pipes {
         let id = p.info.agent.clone();
+        let _turn = TakeUpTurn(id.clone(), std::time::Instant::now());
         let running = matches!(p.info.state, Held::Running);
         let entry = ledger.get(&id);
         let theirs = entry

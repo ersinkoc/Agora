@@ -1318,6 +1318,16 @@ fn worktree_failure_with(dir: &Path, mut git: Command) -> &'static str {
     "no_checkout"
 }
 
+/// The root of the checkout `path` is in, for a caller that needs only that: read from the folders themselves, as every Git command's
+/// pin is ([`pin`]), so no Git runs for it (t-13820: a node's start asks this for each agent it takes up again). `None` outside a
+/// checkout, and for one whose `.git` is refused.
+pub(crate) fn checkout_root(path: &Path) -> Option<PathBuf> {
+    match pin(path) {
+        Pin::Refused | Pin::Moved => None,
+        Pin::Dirs(_, _, work, _) | Pin::Plain(_, work, ..) => Some(work),
+    }
+}
+
 fn compute_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
     // The identity queries are asked at `path` side by side with the root query. When `path` is the checkout's root (a project's own
     // folder, as a rule) those are the answers asked at the root, and the start saves one serial git round (about 50 ms each on
@@ -3540,6 +3550,41 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             .expect("diff after adoption")
             .contains("+reference clone change"));
         forget_made_worktree(&work);
+    }
+
+    /// t-13820: the root without a Git process is the one Git says, from a subfolder and in a linked worktree too, and a repository with
+    /// no commit yet has one as well; a folder outside any checkout has none.
+    #[test]
+    fn the_root_read_from_the_folders_is_the_checkouts() {
+        let repo = Repo::new(None);
+        let nested = repo.dir.join("src").join("deep");
+        fs::create_dir_all(&nested).expect("nested folder");
+        for at in [&repo.dir, &nested] {
+            let said = discover_checkout(at).expect("checkout").root;
+            assert_eq!(checkout_root(at), Some(said), "{}", at.display());
+        }
+        let linked = repo.dir.with_extension("linked");
+        repo.git(&[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &linked.to_string_lossy(),
+        ]);
+        let said = discover_checkout(&linked).expect("linked").root;
+        assert_eq!(checkout_root(&linked), Some(said));
+        let _ = fs::remove_dir_all(&linked);
+
+        let plain = repo.dir.with_extension("plain");
+        fs::create_dir_all(&plain).expect("folder");
+        assert_eq!(checkout_root(&plain), None, "outside a checkout");
+        let _ = fs::remove_dir_all(&plain);
+
+        let unborn = Repo::unborn();
+        let sub = unborn.dir.join("sub");
+        fs::create_dir_all(&sub).expect("folder");
+        assert!(discover_checkout(&sub).is_err(), "no commit yet");
+        assert_eq!(checkout_root(&sub), Some(unborn.dir.clone()));
     }
 
     #[test]

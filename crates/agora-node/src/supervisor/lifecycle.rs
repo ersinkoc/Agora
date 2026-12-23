@@ -1789,8 +1789,7 @@ impl Supervisor {
                 IntegrationLevel::L3Adapter,
             );
             agent.session = r.session;
-            let checkout_root =
-                git::discover_checkout(&r.folder).map_or_else(|_| r.folder.clone(), |c| c.root);
+            let checkout_root = adapter_root(&r.folder);
             self.adapters.insert(
                 r.id,
                 AdapterEntry {

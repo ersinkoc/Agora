@@ -2135,7 +2135,11 @@ fn kept_in_a_picked_repository(
     tag: &str,
     change: impl FnOnce(&Path),
 ) -> (Rig, Vec<(String, u32, String)>) {
-    let rig = Rig::new(tag, &up_and_wait());
+    kept_in(Rig::new(tag, &up_and_wait()), change)
+}
+
+/// [`kept_in_a_picked_repository`] for a rig made before.
+fn kept_in(rig: Rig, change: impl FnOnce(&Path)) -> (Rig, Vec<(String, u32, String)>) {
     plain_git(&rig.folder, &["init", "-q", "-b", "main"]);
     std::fs::write(rig.folder.join("a.txt"), "one\n").expect("file");
     plain_git(&rig.folder, &["add", "-A"]);
@@ -2255,14 +2259,18 @@ fn a_git_that_does_not_answer_holds_up_no_take_up() {
         return;
     }
     let _serial = serial();
-    let (rig, agents) = kept_in_a_picked_repository("pick-slow", |_| {});
+    // Agents with a mesh settings file, which the take-up writes again in the node's own folder, here inside a repository as well.
+    let rig = mesh_rig("pick-slow");
+    plain_git(&rig.root, &["init", "-q", "-b", "main"]);
+    plain_git(&rig.root, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let (rig, agents) = kept_in(rig, |_| {});
     let bin = rig.root.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
     let (git, asked) = (bin.join("git"), rig.root.join("asked"));
     std::fs::write(
         &git,
         format!(
-            "#!/bin/sh\necho \"$@\" >> '{}'\nexec sleep 20\n",
+            "#!/bin/sh\necho \"$@\" >> '{}'\n[ \"$1\" = here ] && exit 0\nexec sleep 20\n",
             asked.display()
         ),
     )
@@ -2274,13 +2282,32 @@ fn a_git_that_does_not_answer_holds_up_no_take_up() {
         before.0.as_deref().unwrap_or_default(),
     ));
     std::env::set_var("PATH", std::env::join_paths(path).expect("path"));
+    // This Git is the one the node would ask, and it writes down that it was asked: without that an empty list proves nothing.
+    let here = agora_platform::git_command().arg("here").status();
+    assert!(here.expect("git").success());
+    assert_eq!(std::fs::read_to_string(&asked).expect("asked"), "here\n");
+    std::fs::remove_file(&asked).expect("asked");
     let start = Instant::now();
     let node = rig.node();
     let took = start.elapsed();
     drop(before);
     let asked = std::fs::read_to_string(&asked).unwrap_or_default();
-    assert!(took < Duration::from_secs(15), "{took:?}, asked: {asked}");
+    // A busy disk alone can make a start this long (26 s seen): only one that asked Git and waited for it is the fault looked for here.
+    assert!(
+        asked.is_empty() || took < Duration::from_secs(15),
+        "{took:?}, asked: {asked}"
+    );
     assert_all_kept(&node, &agents);
+    for (id, ..) in &agents {
+        let config = rig
+            .root
+            .join("worktrees/.sessions")
+            .join(format!("resume-{id}"));
+        assert!(
+            config.join(".agora-mcp.json").is_file(),
+            "{id} has no settings file"
+        );
+    }
 }
 
 /// Turns Windows confinement on (`AGORA_WINDOWS_CONFINEMENT=1`, off by default) for one test, and off again when dropped.

@@ -916,8 +916,7 @@ impl Supervisor {
             ) {
                 return Err(SupervisorError::PublisherRevoked(req.kind.clone(), p));
             }
-            let root =
-                git::discover_checkout(&worktree).map_or_else(|_| worktree.clone(), |c| c.root);
+            let root = adapter_root(&worktree);
             let mesh = self.adapter_mesh(&id, &req.kind, &project.to_string(), &worktree);
             let enforceable = self
                 .sandbox

@@ -604,6 +604,12 @@ pub(super) fn reason_among(
     Err(e)
 }
 
+/// The project root an adapter's session is told for an agent in `folder`: its checkout's, or the folder itself outside one. A start and
+/// a take-up both ask here, so they name the same root for one agent (t-13820).
+pub(super) fn adapter_root(folder: &Path) -> PathBuf {
+    git::checkout_root(folder).unwrap_or_else(|| folder.to_path_buf())
+}
+
 /// Writes `contents` at `path`, which must be inside `worktree`, without ever following a symlink: a repository can
 /// contain `.mcp.json -> ~/.ssh/authorized_keys`, and writing "through" it would let a checkout overwrite the user's
 /// files. Every directory between the worktree and the file must be a real directory (created if missing), and an
@@ -656,9 +662,9 @@ pub(super) fn write_in_worktree(
     f.write_all(contents.as_bytes())?;
     // Keep the injected file out of `git status`: it is the node's, not the agent's work.
     // Exclude patterns are anchored at the Git root, even when the session starts in a nested folder.
-    if let Ok(checkout) = git::discover_checkout(worktree) {
+    if let Some(root) = git::checkout_root(worktree) {
         if let (Ok(root), Ok(file)) = (
-            agora_platform::canonicalize_plain(&checkout.root),
+            agora_platform::canonicalize_plain(&root),
             agora_platform::canonicalize_plain(&target),
         ) {
             if let Ok(relative) = file.strip_prefix(&root) {

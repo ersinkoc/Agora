@@ -2,6 +2,30 @@
 
 use super::*;
 
+/// The checkouts of a node's own projects, in their order: four at a time (t-13820), since Git reads each one's whole history for it and
+/// the node's control socket waits for them all. A thread that cannot be started is no error: that one is asked here.
+fn checkouts_of(projects: &[PathBuf]) -> Vec<Result<git::CheckoutInfo, git::GitError>> {
+    let mut found = Vec::with_capacity(projects.len());
+    for four in projects.chunks(4) {
+        std::thread::scope(|s| {
+            let asked: Vec<_> = four
+                .iter()
+                .map(|p| {
+                    let thread = std::thread::Builder::new()
+                        .spawn_scoped(s, move || git::discover_checkout(p))
+                        .ok();
+                    (p, thread)
+                })
+                .collect();
+            for (p, thread) in asked {
+                let answer = thread.and_then(|t| t.join().ok());
+                found.push(answer.unwrap_or_else(|| git::discover_checkout(p)));
+            }
+        });
+    }
+    found
+}
+
 impl Node {
     pub fn start(cfg: &NodeConfig) -> Result<Self, NodeError> {
         Self::start_with_event_cap(cfg, EVENT_BUFFER_BYTES)
@@ -54,6 +78,8 @@ impl Node {
         max_bytes: u64,
         holder: Option<crate::holder::HolderSetup>,
     ) -> Result<Self, NodeError> {
+        let began = Instant::now();
+        let mut taking_up = Duration::ZERO;
         private_node_dir(&cfg.data_dir)?;
         // F2040: this node owns its data folder before it reads or writes anything in it (the ledger, the event log, the mesh's files)
         // or brings an agent back: a second node on the same home fails here, never after it acted for the running one.
@@ -272,11 +298,11 @@ impl Node {
 
         let mut projects = Vec::new();
         let mut missing_projects = Vec::new();
-        for p in &cfg.projects {
+        for (p, found) in cfg.projects.iter().zip(checkouts_of(&cfg.projects)) {
             // A project folder that is not a checkout the node can open any more (moved, deleted, its `.git` gone, or no commit yet)
             // does not stop the node: the others keep working, and the node says which one is missing (t-3228 follow-up, agent-191's
             // decision). It is left out of the node's projects, so no agent starts in it (`project.not_found`).
-            let Ok(info) = git::discover_checkout(p) else {
+            let Ok(info) = found else {
                 crate::log_line!(
                     "project {}: not a git checkout this node can open; the node runs without it",
                     p.display()
@@ -387,7 +413,9 @@ impl Node {
         let mut holder_confined = crate::holder::HolderConfined::new(hold_confined, None);
         if let Some(setup) = holder {
             let hub = Arc::new(crate::holder::HolderHub::new(setup));
+            let from = Instant::now();
             taken_up = take_up_held(&hub, &mut sup, &ledger, cfg, &spawn_record.rows_now());
+            taking_up = from.elapsed();
             holder_confined =
                 crate::holder::HolderConfined::new(hold_confined, Some(Arc::clone(&hub)));
             // t-13472: by the ledger, this keeper and the process (its pid and start time), never by the name alone.
@@ -1507,6 +1535,13 @@ impl Node {
         let mail_ctx = Arc::clone(&ctx);
         let commands = Arc::clone(&ctx);
         let server = ControlServer::start(&cfg.socket, ctx)?;
+        // t-13820: an update that keeps a machine away for long says here where the time went.
+        crate::log_line!(
+            "start: {:.1} s until the control socket, {:.1} s of it for {} kept agents",
+            began.elapsed().as_secs_f32(),
+            taking_up.as_secs_f32(),
+            taken_up.len()
+        );
 
         let ticker = {
             let (sup, ev, stop, node_id, mesh, approvals, chat, spawner) = (
