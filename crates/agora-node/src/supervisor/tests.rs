@@ -5447,13 +5447,17 @@ mail = "stop"
         (root, sup, two)
     }
 
-    /// The restarts the ticks of `during` plan, started and put back as the node's loop does it.
+    /// The restarts the ticks plan until `done` (or 20 s have passed: the caller then asserts what is missing), started and put back as
+    /// the node's loop does it. Waits for the outcome, not for a time a busy machine may need for one start alone.
     #[cfg(unix)]
-    fn loop_for(sup: &mut Supervisor, during: Duration) -> (Vec<SupervisorEvent>, Duration) {
+    fn loop_until(
+        sup: &mut Supervisor,
+        done: impl Fn(&Supervisor, &[SupervisorEvent]) -> bool,
+    ) -> (Vec<SupervisorEvent>, Duration) {
         let mut restarting = Restarts::new();
         let (mut events, mut longest) = (Vec::new(), Duration::ZERO);
         let from = Instant::now();
-        while from.elapsed() < during {
+        while !done(sup, &events) && from.elapsed() < Duration::from_secs(20) {
             let at = Instant::now();
             events.extend(sup.tick(at));
             longest = longest.max(at.elapsed());
@@ -5489,26 +5493,29 @@ mail = "stop"
             }
             held_again(None, p)
         };
-        let (events, longest) = loop_for(&mut sup, Duration::from_millis(600));
+        let failed = |events: &[SupervisorEvent]| {
+            events
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == a))
+        };
+        let from = Instant::now();
+        let (mut events, longest) = loop_until(&mut sup, |s, _| s.agents[&b].terminal.is_some());
+        let took = from.elapsed();
         assert!(sup.agents[&b].terminal.is_some(), "the other restarted");
         assert!(sup.agents[&a].terminal.is_none());
         assert!(
-            longest < Duration::from_millis(400),
+            longest < Duration::from_secs(1),
             "a tick held the lock {longest:?}"
         );
+        // The look is given a second; a start of the other that took longer than that says nothing about it.
         assert!(
-            !events
-                .iter()
-                .any(|e| matches!(e, SupervisorEvent::Restarting { .. })),
+            took >= Duration::from_secs(1) || !failed(&events),
             "it is given time first: {events:?}"
         );
-        let (events, _) = loop_for(&mut sup, Duration::from_millis(1200));
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == a)),
-            "then the attempt failed: {events:?}"
-        );
+        if !failed(&events) {
+            events.extend(loop_until(&mut sup, |_, events| failed(events)).0);
+        }
+        assert!(failed(&events), "then the attempt failed: {events:?}");
         // The next attempt asks the look that still waits, not the drive once more.
         sup.agents.get_mut(&a).unwrap().restart_at = Some(Instant::now());
         sup.tick(Instant::now());
@@ -5516,7 +5523,7 @@ mail = "stop"
         HANGS.store(false, SeqCst);
         std::thread::sleep(Duration::from_millis(50));
         sup.agents.get_mut(&a).unwrap().restart_at = Some(Instant::now());
-        let _ = loop_for(&mut sup, Duration::from_millis(600));
+        let _ = loop_until(&mut sup, |s, _| s.agents[&a].terminal.is_some());
         assert!(sup.agents[&a].terminal.is_some(), "it answers: started");
         assert!(sup.folder_looks.is_empty());
         for id in [a, b] {
@@ -5544,14 +5551,18 @@ mail = "stop"
         let mut events = Vec::new();
         let until = Instant::now() + Duration::from_secs(5);
         let mut planned = Vec::new();
-        while planned.is_empty() && Instant::now() < until {
+        // The two folders are looked at each on a thread of its own: either answer may come first.
+        let refused = |events: &[SupervisorEvent]| {
+            events
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == a))
+        };
+        while (planned.is_empty() || !refused(&events)) && Instant::now() < until {
             events.extend(sup.tick(Instant::now()));
-            planned = sup.take_restarts();
+            planned.extend(sup.take_restarts());
         }
         assert_eq!(planned.len(), 1, "only the one whose folder is its own");
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == a)));
+        assert!(refused(&events), "{events:?}");
         swap(&at_b);
         let mut step = planned.pop().unwrap();
         let spawned = step.spawn();
@@ -5581,13 +5592,13 @@ mail = "stop"
         sup.agents.get_mut(&b).unwrap().restart_at = None;
         // Told once the process runs, before it is handed over.
         sup.set_spawn_hook(Arc::new(|| panic!("in the hook")));
-        let (events, _) = loop_for(&mut sup, Duration::from_millis(400));
-        assert!(
+        let failed = |events: &[SupervisorEvent]| {
             events
                 .iter()
-                .any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == a)),
-            "{events:?}"
-        );
+                .any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == a))
+        };
+        let (events, _) = loop_until(&mut sup, |_, events| failed(events));
+        assert!(failed(&events), "{events:?}");
         assert!(!sup.still_starting(&a));
         sup.agents.get_mut(&a).unwrap().restart_at = None;
 

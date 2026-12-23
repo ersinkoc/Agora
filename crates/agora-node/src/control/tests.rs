@@ -1135,6 +1135,12 @@ mod idempotency_tests {
         };
         let id = AgentId::new(&s.agent_id);
         // The prompt reached the program: its output is on the terminal (the shell echoes the line, then runs it).
+        // A line typed before the shell showed its first prompt has the prompt in front of what it printed.
+        let said = |screen: &str| {
+            screen
+                .lines()
+                .any(|l| l.trim().trim_start_matches("$ ") == "f346-ok")
+        };
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
         let ran = loop {
             let screen = n
@@ -1143,15 +1149,12 @@ mod idempotency_tests {
                 .terminal(&id)
                 .map(|t| t.snapshot().lines.join("\n"))
                 .unwrap_or_default();
-            if screen.lines().any(|l| l.trim() == "f346-ok") || std::time::Instant::now() > end {
+            if said(&screen) || std::time::Instant::now() > end {
                 break screen;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
-        assert!(
-            ran.lines().any(|l| l.trim() == "f346-ok"),
-            "the prompt never ran:\n{ran}"
-        );
+        assert!(said(&ran), "the prompt never ran:\n{ran}");
         n.ctx.sup().stop(&id).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }

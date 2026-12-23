@@ -2249,7 +2249,9 @@ fn test_take_up_unconfined() -> bool {
 fn test_end_after_take_ups(taken_up: usize) {
     if let Some(file) = std::env::var_os("AGORA_TEST_END_AFTER_TAKE_UPS") {
         let _ = std::fs::write(file, taken_up.to_string());
-        std::process::abort();
+        // Not an abort: where the system collects crash reports, that kept the dead node, and with it the data folder's lock, for a
+        // second, and the next node found the folder taken. An exit code this soon also keeps the supervisor from starting it again.
+        std::process::exit(1);
     }
 }
 

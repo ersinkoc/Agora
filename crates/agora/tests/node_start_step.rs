@@ -993,7 +993,7 @@ fn a_node_that_ends_before_it_wrote_its_take_ups_down_loses_and_doubles_no_agent
         pids.push(pid);
     }
     service.down_keeping_agents();
-    // This node takes all three up and ends before the ledger says so; its supervisor starts it again, to the same end, until stopped.
+    // This node takes all three up and ends before the ledger says so; an end this soon is not started again.
     let marker = dir.join("taken-up");
     let mut supervisor = Command::new(node_program())
         .args(["supervise", "node", "--home"])
