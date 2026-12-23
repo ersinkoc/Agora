@@ -103,7 +103,7 @@ export function BoardLateEdits({ projectId }: { projectId: string }) {
 type Draft = { title: string; detail: string; priority: agora.v1.TaskPriority; labels: string; dependsOn: string[] };
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
-function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused }: {
+function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused, pausedArgs }: {
   board: BoardModel;
   task?: BoardTaskModel;
   /** A new task's stage (`TaskStage`): To do from its column's add; absent, the Backlog. */
@@ -114,6 +114,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
   edit: NonNullable<BoardEditApi['edit']>;
   /** F518994: why it cannot be saved now (the link is away, or the task was deleted meanwhile); what is typed stays and can be copied. */
   paused?: string;
+  pausedArgs?: Record<string, string>;
 }) {
   const [draft, setDraft] = useState<Draft>(() => ({
     title: task?.title ?? '', detail: detail?.detail ?? '', priority: task?.fields?.priority ?? 0,
@@ -210,7 +211,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
       </label>}
     </fieldset>
     {problem && <p className="m-0 text-sm text-danger" role="alert">{t(problem)}</p>}
-    {paused && <p className="m-0 text-sm text-needs-you" role="status" data-board-editor-paused={paused}>{t(paused)}</p>}
+    {paused && <p className="m-0 text-sm text-needs-you" role="status" data-board-editor-paused={paused}>{t(paused, pausedArgs)}</p>}
     <div className="flex flex-wrap justify-end gap-2">
       {/* F518905: Cancel stays the way out while a save is on its way; a failure then is said on the board. */}
       <Button onClick={onCancel}>{t('give-cancel')}</Button>
@@ -346,7 +347,11 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, go
     setReason('');
     return () => { genRef.current++; busy.current = false; };
   }, [projectId, taskId]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (task.status !== 'open') setEditing(undefined); }, [task.status]);
+  // F518995: a task that leaves Open while it is being edited (taken, finished or sent to review elsewhere) no longer drops the editor and
+  // its words: the edit is paused for good, and only Cancel ends it, so nothing is saved over what changed.
+  const [left, setLeft] = useState<BoardTaskModel['status']>();
+  useEffect(() => { if (task.status !== 'open' && editing) setLeft(task.status); }, [task.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!editing) setLeft(undefined); }, [editing]);
   useEffect(() => {
     if (!read) return;
     let live = true;
@@ -420,7 +425,15 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, go
 
   // F518994: while the link is away, or the task is gone, the editor keeps what was typed with Save off and says why.
   const paused = gone ? 'board-task-gone-meanwhile' : api.away ? 'link-offline' : undefined;
-  if (editing && (canEdit || paused) && edit) return <TaskEditor board={board} task={editing.task} detail={editing.detail} edit={edit} paused={paused}
+  // F518995: taken while it was being edited (no longer open): the editor alone stays with what was typed, Save off; nothing is saved over
+  // the claim. Cancel goes back to the task as it is now.
+  // In the same render as the change, before the latch's effect: the editor must not unmount for one render (it would lose its words).
+  const leftAs = left ?? (editing && task.status !== 'open' ? task.status : undefined);
+  const taken = !paused && !!editing && !!leftAs;
+  const byWhom = leftAs === 'claimed' && !!task.owner;
+  const editorPaused = paused ?? (taken ? (leftAs === 'claimed' ? (byWhom ? 'board-task-taken-meanwhile-by' : 'board-task-taken-meanwhile') : 'board-task-closed-meanwhile') : undefined);
+  if (editing && (canEdit || editorPaused) && edit) return <TaskEditor board={board} task={editing.task} detail={editing.detail} edit={edit} paused={editorPaused}
+    {...(taken && byWhom ? { pausedArgs: { who: visible(task.owner) } } : {})}
     onDone={() => { setEditing(undefined); setRetry(value => value + 1); }} onCancel={() => setEditing(undefined)} />;
   const claimChanged = (confirm?.kind === 'take-back' && !!state && revision?.toString() !== confirm.revision.toString())
     || (confirm?.kind === 'finish' && !!state && (task.status !== confirm.status
