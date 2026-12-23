@@ -2154,6 +2154,29 @@ fn on_ask_a_prompt_queued_at_the_restart_is_dropped_once_and_said() {
         1,
         "{pages:?}"
     );
+    // t-13898: the window reads the conversation through the node's command, also for an agent the restart left interrupted: the
+    // notice and its words are there, not `agent.not_found`.
+    let answer = e
+        .client()
+        .call(Cmd::ChatHistory(v1::ChatHistory {
+            agent_id: adapter.clone(),
+            before_entry_id: u64::MAX,
+            limit: 50,
+        }))
+        .unwrap();
+    let Ok(v1::CommandOk {
+        result: Some(Ok_::ChatHistory(page)),
+    }) = answer
+    else {
+        panic!("not a page: {answer:?}");
+    };
+    assert!(
+        page.entries
+            .iter()
+            .any(|x| x.code == DROPPED && x.text == later),
+        "the window reads the notice with its words: {:?}",
+        page.entries
+    );
     e.start();
     assert!(
         e.node().chat.snapshot(&id).is_empty(),
