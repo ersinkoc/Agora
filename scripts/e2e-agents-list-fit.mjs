@@ -172,6 +172,22 @@ try {
       await ctx.close();
     }
   }
+  // t-13658: the counts grow while the head keeps its width (CI run 51255152750 waited 30 s for a fold that never came): they fold all the
+  // same, and never squeeze the project's name.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+    const page = await ctx.newPage();
+    await page.goto(`${base}?w=480`);
+    const head = page.locator('[data-project-row="id:portal"]');
+    await head.waitFor();
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 300))));
+    const before = await head.evaluate((h) => ({ width: h.offsetWidth, folded: !!h.querySelector('[data-folded]') }));
+    await head.evaluate((h) => { h.querySelector('[data-group-counts-wide]').style.paddingInlineStart = '360px'; });
+    const folded = await head.locator('[data-group-counts-one]').waitFor({ timeout: 3000 }).then(() => true, () => false);
+    const width = await head.evaluate((h) => h.offsetWidth);
+    check(!before.folded && folded && width === before.width, `the counts fold when they grow and the head does not (folded before ${before.folded}, after ${folded}; head ${before.width} -> ${width} px)`);
+    await ctx.close();
+  }
 } finally {
   await browser.close();
   await server.close();

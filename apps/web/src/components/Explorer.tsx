@@ -132,7 +132,8 @@ const DefaultFace = memo(function DefaultFace({ agent: a, number, role, doing, a
 // A group's head counts what needs you and what works, so a folded group still says it (with the project's spread, `×N`, when it is open
 // on several machines). t-4238: where all the counts and the name's floor (data-group-name's min-width) do not both fit in the head, the
 // counts fold into one: what needs you, with its shape, else how many agents. Their words are the tooltip and a screen reader's. The head
-// is measured when its size changes (one observer per group head, not per agent); unmeasured (no layout yet) it shows all the counts.
+// is measured when its size or its counts' changes (one observer per group head, not per agent); unmeasured (no layout yet) it shows all
+// the counts.
 function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; spread?: ProjectSpread }) {
   const live = list.filter((a) => !a.closed);
   const needs = live.filter((a) => a.state === 'needs-you').length;
@@ -171,6 +172,8 @@ function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; sp
     const stopFonts = onFontsLoaded(measure);
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined;
     observer?.observe(head);
+    // The counts can grow while the head keeps its box: then only their own size says so (t-13658). The icons beside them have one size.
+    observer?.observe(counts);
     return () => { stopFonts(); observer?.disconnect(); };
   }, [words]);
   return <span ref={ref} className="flex flex-none items-center text-xs font-normal text-ink" title={words} data-group-counts data-folded={fold ? 'true' : undefined}>

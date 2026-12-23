@@ -902,6 +902,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   light draws folded correctly (10 normal, 10 with 4× CPU slowdown, 5 with the font delayed 1.7 s, 5 with both). On the
   277 px row, the full counts grew from 136 to 141 px as the font arrived and folded without a resize. Capture the row,
   font state and counts width at the next timeout before changing the wait or the measurement.
+  Again in CI on 2026-12-23 (run 51255152750, plugin desktop dark). The head measured again only when its own box, its words or
+  the fonts changed, never when the counts alone grew; fixed with a browser check (t-13658). Whether that was the cause here and in the
+  cards-theme case above is not shown: remove both rows after ten clean CI or container runs.
 - `E2E_ENGINE=webkit node scripts/e2e-agent-use.mjs` on Linux (2026-12-22, t-12872) measured five controls under
   2 px just after switching to 480 px, once in three runs of the same build. The row was already flex and the next
   check found all three sort buttons. Both repeats measured zero tiny controls. On blackview
