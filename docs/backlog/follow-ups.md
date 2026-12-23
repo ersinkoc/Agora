@@ -17,6 +17,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   its own downloader. Apply the HTTPS redirect rule there too, keeping the local HTTP test path. Cover the index,
   archive and signature. The separate agent installer already requires HTTPS and allows no redirects in
   `crates/agora-adapters/src/agent_install.rs`.
+- **Paging back ends early after a moved conversation's older file was deleted** (t-13531). When the chat view already held turns of
+  the older file and that file is deleted then, a page further back finds it gone and says the history ends, although the newer file
+  still has copies of those turns. A page could show copies of a deleted file whose place is before what the live view holds.
 - **What a phone still loses when it drops the page** (t-13424). The words of the chat on screen come back; a draft of a chat already
   left and images waiting to be sent do not. A message held by a silent link also says nothing for about 10 seconds. None of it was
   tried on a real phone. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).

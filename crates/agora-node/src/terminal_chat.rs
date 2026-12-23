@@ -26,7 +26,8 @@
 //! `agent.transcript_unavailable` with its `reason`; the terminal is unaffected. An agent whose run has no bound file yet (it has
 //! just started) has an empty conversation until the usage reader binds one.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
@@ -93,6 +94,8 @@ struct Follow {
     skipping: bool,
     /// The highest id kept in the ring.
     last_id: u64,
+    /// The files (indexes into `known`) the ring was given turns from.
+    shown: BTreeSet<usize>,
     /// The notice given for the file read now, so it is given once.
     noticed: bool,
     /// The id of the first piece of the run's first file, once [`first_piece`] found it (it is then numbered `position(1, 0)`).
@@ -151,6 +154,7 @@ impl TerminalChats {
                         carry: Vec::new(),
                         skipping: false,
                         last_id: 0,
+                        shown: BTreeSet::new(),
                         noticed: false,
                         first: None,
                         opened_ms: now_ms,
@@ -248,6 +252,9 @@ impl TerminalChats {
         let mut too_long = false;
         // The run's earlier file this one begins with copies of, if any (t-12392): the newest of them when the conversation moved twice.
         let mut moved_from: Option<usize> = None;
+        let (known, shown) = (f.known.clone(), f.shown.clone());
+        let glob = f.glob.clone();
+        let run = Run::new(f.format, &known, &glob, &shown);
         // Where the file's complete lines end (after its last line break): a last line with no line break yet is read by the ticks.
         // A partial line can span multiple steps. Locate its start without saving any of its
         // bytes here. The live reader will pick it up at the usual rate.
@@ -297,7 +304,7 @@ impl TerminalChats {
             while let Some(n) = buf[at..].iter().position(|&b| b == b'\n') {
                 let line = &buf[at..at + n];
                 if line.len() <= MAX_LINE {
-                    match self.read(f, ordinal, start + at as u64, line) {
+                    match self.read(f, &run, ordinal, start + at as u64, line) {
                         Ok(own) => pieces.extend(own),
                         Err(k) => {
                             copies = true;
@@ -328,7 +335,7 @@ impl TerminalChats {
         // of which only those the ring keeps become plans.
         let primer = if end > 0 {
             prime(&mut file, end, &tail, |at, line| {
-                self.read(f, ordinal, at, line).unwrap_or_else(|k| {
+                self.read(f, &run, ordinal, at, line).unwrap_or_else(|k| {
                     moved_from = moved_from.max(Some(k));
                     Vec::new()
                 })
@@ -358,6 +365,7 @@ impl TerminalChats {
         let keep_from = pieces.len().saturating_sub(MAX_ENTRIES);
         for piece in pieces.iter().skip(keep_from) {
             self.keep(agent, f, piece, now_ms);
+            f.shown.insert(i);
         }
         f.offset = complete_end.unwrap_or(len);
         f.skipping = skip_last;
@@ -397,6 +405,9 @@ impl TerminalChats {
             f.carry = buf;
             return self.unavailable(agent, f, "unreadable", now_ms);
         }
+        let (known, shown) = (f.known.clone(), f.shown.clone());
+        let glob = f.glob.clone();
+        let run = Run::new(f.format, &known, &glob, &shown);
         let mut at = 0usize;
         while let Some(n) = buf[at..].iter().position(|&b| b == b'\n') {
             let line_start = f.offset;
@@ -411,13 +422,16 @@ impl TerminalChats {
                 self.unavailable(agent, f, "too_long", now_ms);
                 continue;
             }
-            let pieces = self.read(f, ordinal, line_start, line).unwrap_or_default();
+            let pieces = self
+                .read(f, &run, ordinal, line_start, line)
+                .unwrap_or_default();
             let mut pieces = f.tasks.fold(pieces, 0, usize::MAX);
             if ordinal == 1 {
                 number_first(&mut pieces, &mut f.first, &path, &f.glob, f.format, &f.spec);
             }
             for piece in pieces {
                 self.keep(agent, f, &piece, now_ms);
+                f.shown.insert(i);
             }
         }
         let rest = &buf[at..];
@@ -464,7 +478,7 @@ impl TerminalChats {
             return Ok((Vec::new(), false));
         };
         // What the read needs, taken under the reading's lock and read without it, so a tick is never held up by a page.
-        let (known, format, spec, glob, now_at, mut first) = {
+        let (known, format, spec, glob, now_at, mut first, shown) = {
             let f = follow.lock().unwrap_or_else(|e| e.into_inner());
             (
                 f.known.clone(),
@@ -473,6 +487,7 @@ impl TerminalChats {
                 f.glob.clone(),
                 f.file.map(|i| (i as u64 + 1, f.offset)),
                 f.first,
+                f.shown.clone(),
             )
         };
         let (mut ordinal, mut end, below) = if before == 0 {
@@ -489,6 +504,7 @@ impl TerminalChats {
         };
         // Pieces become fewer entries (a result joins its call), so twice the page is looked for.
         let want = limit.saturating_mul(2);
+        let run = Run::new(format, &known, &glob, &shown);
         let mut budget = REACH;
         let mut pieces: Vec<Piece> = Vec::new();
         let mut more;
@@ -508,10 +524,8 @@ impl TerminalChats {
                 below,
                 &mut budget,
                 want - pieces.len(),
-                format,
                 &spec,
-                &glob,
-                &known,
+                &run,
             );
             let (mut got, at_start) = match found {
                 Ok(x) => x,
@@ -565,6 +579,7 @@ impl TerminalChats {
     fn read(
         &self,
         f: &Follow,
+        run: &Run,
         ordinal: u64,
         offset: u64,
         line: &[u8],
@@ -572,7 +587,7 @@ impl TerminalChats {
         let (Some(id), Ok(text)) = (position(ordinal, offset), std::str::from_utf8(line)) else {
             return Ok(Vec::new());
         };
-        line_pieces(f.format, text, id, &f.spec, &f.known)
+        line_pieces(text, id, &f.spec, run)
     }
 
     /// Keeps a piece in the agent's ring, unless an earlier look kept it.
@@ -619,25 +634,91 @@ fn reason_of(e: &std::io::Error) -> &'static str {
     }
 }
 
-/// The pieces of one line, or `Err` with the index in `known` of the run's own file it is a copy from (t-12392): Claude Code moves a
-/// running conversation into a new file that begins with copies of the old file's records, and both files are the run's, so each turn
-/// is shown once, from where it was first written. A copy of a session the run does not read (a conversation it was resumed from) is
-/// shown as before. A line that is no copy costs one search for the mark.
-fn line_pieces(
+/// The run's files, as the reader of one of them asks about a copied line (t-12392); made for each read, so what it found of a file is
+/// true for that read only.
+struct Run<'a> {
     format: Format,
-    text: &str,
-    id: u64,
-    spec: &ReplySpec,
-    known: &[PathBuf],
-) -> Result<Vec<Piece>, usize> {
-    let text = text.trim_end_matches('\r');
-    if let Some(from) = copied_from(format, text) {
-        let own = |p: &PathBuf| p.file_stem().is_some_and(|s| s == from.as_str());
-        if let Some(k) = known.iter().position(own) {
-            return Err(k);
+    known: &'a [PathBuf],
+    glob: &'a str,
+    /// The files whose turns the ring already has.
+    shown: &'a BTreeSet<usize>,
+    /// Per (file read, earlier file): where the copies in the first of the second are to be shown from, once asked.
+    from: RefCell<HashMap<(usize, usize), Option<usize>>>,
+}
+
+impl<'a> Run<'a> {
+    fn new(
+        format: Format,
+        known: &'a [PathBuf],
+        glob: &'a str,
+        shown: &'a BTreeSet<usize>,
+    ) -> Self {
+        Self {
+            format,
+            known,
+            glob,
+            shown,
+            from: RefCell::default(),
         }
     }
-    Ok(read_line(format, text, id, spec))
+
+    /// Whether the file `k` was deleted. Any other failure (no right to it, too many open files, a link) says nothing about its turns:
+    /// they are still that file's.
+    fn gone(&self, k: usize) -> bool {
+        matches!(open_bound(&self.known[k], self.glob), Err("gone"))
+    }
+
+    /// The file that shows what `reading` copied from `k`; `None`: `reading` itself, since `k` was deleted (Claude Code cleans up old
+    /// sessions) and those turns would be lost. Never when the ring has turns of `k`, or they would be there twice; and when a file
+    /// between the two holds the same copies (a conversation moved twice), that one shows them.
+    fn shown_from(&self, reading: usize, k: usize) -> Option<usize> {
+        *self
+            .from
+            .borrow_mut()
+            .entry((reading, k))
+            .or_insert_with(|| {
+                if self.shown.contains(&k) || !self.gone(k) {
+                    return Some(k);
+                }
+                (k + 1..reading).find(|&between| self.copies_from(between, k))
+            })
+    }
+
+    /// Whether the file `i` begins with copies from `k`, by its first [`STEP`].
+    fn copies_from(&self, i: usize, k: usize) -> bool {
+        let Ok(file) = open_bound(&self.known[i], self.glob) else {
+            return false;
+        };
+        let lines = std::io::BufReader::new(file.take(STEP)).split(b'\n');
+        lines.map_while(Result::ok).any(|line| {
+            std::str::from_utf8(&line).is_ok_and(|text| {
+                copied_from(self.format, text.trim_end_matches('\r'))
+                    .is_some_and(|from| self.index_of(&from) == Some(k))
+            })
+        })
+    }
+
+    /// The run's file of the session `id`.
+    fn index_of(&self, id: &str) -> Option<usize> {
+        self.known
+            .iter()
+            .position(|p| p.file_stem().is_some_and(|s| s == id))
+    }
+}
+
+/// The pieces of one line, or `Err` with the index of the run's own file that shows it (t-12392): Claude Code moves a running
+/// conversation into a new file that begins with copies of the old file's records, and both files are the run's, so each turn is shown
+/// once, from where it was first written, or from the earliest file that still has it ([`Run::shown_from`]). A copy of a session the
+/// run does not read (a conversation it was resumed from) is shown as before. A line that is no copy costs one search for the mark.
+fn line_pieces(text: &str, id: u64, spec: &ReplySpec, run: &Run) -> Result<Vec<Piece>, usize> {
+    let text = text.trim_end_matches('\r');
+    if let Some(k) = copied_from(run.format, text).and_then(|from| run.index_of(&from)) {
+        let reading = usize::try_from(place(id).0).unwrap_or(0).saturating_sub(1);
+        if let Some(shows) = run.shown_from(reading, k) {
+            return Err(shows);
+        }
+    }
+    Ok(read_line(run.format, text, id, spec))
 }
 
 /// The fixed start of a `[usage.file]` glob (`{home}` put in): its folders before the first one with a `*`, as the file system
@@ -789,7 +870,7 @@ fn names_a_task_tool(line: &[u8]) -> bool {
 /// whether the file's start was reached. The line `end` falls inside of is read whole, so a page that begins after its first piece
 /// still gets the ones before. A line longer than [`MAX_LINE`] is left out. The file is opened as the live view opens it
 /// ([`open_bound`]); a refusal or a read that fails is the notice's reason.
-/// `known`: the run's files. A step that holds only copies of their records ([`line_pieces`]) counts as the file's start: a moved file
+/// `run`: the run's files. A step that holds only copies of their records ([`line_pieces`]) counts as the file's start: a moved file
 /// begins with its copies, so nothing of its own comes before them, and the page goes on in the earlier file.
 #[allow(clippy::too_many_arguments)]
 fn older(
@@ -799,12 +880,10 @@ fn older(
     below: u64,
     budget: &mut u64,
     want: usize,
-    format: Format,
     spec: &ReplySpec,
-    glob: &str,
-    known: &[PathBuf],
+    run: &Run,
 ) -> Result<(Vec<Piece>, bool), &'static str> {
-    let mut file = open_bound(path, glob)?;
+    let mut file = open_bound(path, run.glob)?;
     let len = file.metadata().map_err(|e| reason_of(&e))?.len();
     let mut end = end.min(len);
     // The rest of the line `end` falls inside of, up to its line break (none: it is not ended yet, and is left out).
@@ -848,7 +927,7 @@ fn older(
                     position(ordinal, start + at as u64),
                     std::str::from_utf8(line),
                 ) {
-                    match line_pieces(format, text, id, spec, known) {
+                    match line_pieces(text, id, spec, run) {
                         Ok(own) => pieces.extend(own.into_iter().filter(|p| p.id < below)),
                         Err(_) => copies = true,
                     }
@@ -2347,6 +2426,67 @@ mod tests {
         );
     }
 
+    /// t-12392: Claude Code cleans up the earlier session file; the turns copied into the moved file still show, as its own.
+    #[test]
+    fn a_moved_conversation_shows_its_copies_when_the_earlier_file_is_gone() {
+        let r = rig("moved-gone");
+        let launch = r.file.file_stem().unwrap().to_string_lossy().into_owned();
+        append(
+            &r,
+            &(person("before the move") + "\n" + &agent_text("old answer") + "\n"),
+        );
+        let moved = r.dir.join("z-moved.jsonl");
+        std::fs::write(
+            &moved,
+            format!(
+                "{}\n{}\n{}\n{}\n",
+                copy_of(&person("before the move"), &launch),
+                copy_of(&agent_text("old answer"), &launch),
+                person("after the move"),
+                agent_text("new answer")
+            ),
+        )
+        .unwrap();
+        // The earlier file is gone, but the run's bound files still name it.
+        std::fs::remove_file(&r.file).unwrap();
+        r.files.set(HashMap::from([(
+            r.agent.clone(),
+            vec![r.file.clone(), moved],
+        )]));
+        open(&r);
+        let ring = r.board.snapshot(&r.agent);
+        let shown: Vec<&str> = ring
+            .iter()
+            .filter(|e| e.kind != ChatKind::Notice as i32)
+            .map(|e| e.text.as_str())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "before the move",
+                "old answer",
+                "after the move",
+                "new answer"
+            ]
+        );
+        let all = all_pages(&r, 0);
+        let pages: Vec<&str> = all
+            .iter()
+            .filter(|e| e.kind != ChatKind::Notice as i32)
+            .map(|e| e.text.as_str())
+            .rev()
+            .collect();
+        assert_eq!(
+            pages,
+            [
+                "before the move",
+                "old answer",
+                "after the move",
+                "new answer"
+            ]
+        );
+    }
+
     /// t-12392: a view opened only after the move shows the earlier file's turns and its plan once each, and the task list goes on from
     /// the earlier file: a change after the move still finds the tasks made before it.
     #[test]
@@ -2424,6 +2564,103 @@ mod tests {
         let texts = |e: &[ChatEntry]| e.iter().map(|e| e.text.clone()).collect::<Vec<_>>();
         assert_eq!(texts(&ring), ["one", "two", "three"]);
         assert_eq!(texts(&all_pages(&r, 0)), ["three", "two", "one"]);
+    }
+
+    /// t-13531: moved twice, and the first file deleted: its turns are in both later files, and shown once, from the earlier of the two.
+    #[test]
+    fn a_conversation_moved_twice_shows_each_turn_once_when_its_first_file_is_gone() {
+        let r = rig("moved-twice-gone");
+        let launch = r.file.file_stem().unwrap().to_string_lossy().into_owned();
+        let (one, two) = (person("one"), person("two"));
+        let second = r.dir.join("y-moved.jsonl");
+        let third = r.dir.join("z-moved.jsonl");
+        std::fs::write(&second, format!("{}\n{two}\n", copy_of(&one, &launch))).unwrap();
+        std::fs::write(
+            &third,
+            format!(
+                "{}\n{}\n{}\n",
+                copy_of(&one, &launch),
+                copy_of(&two, "y-moved"),
+                person("three")
+            ),
+        )
+        .unwrap();
+        r.files.set(HashMap::from([(
+            r.agent.clone(),
+            vec![r.file.clone(), second, third],
+        )]));
+        std::fs::remove_file(&r.file).unwrap();
+        open(&r);
+        let texts = |e: &[ChatEntry]| {
+            e.iter()
+                .filter(|e| e.kind != ChatKind::Notice as i32)
+                .map(|e| e.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&r.board.snapshot(&r.agent)), ["one", "two", "three"]);
+        assert_eq!(texts(&all_pages(&r, 0)), ["three", "two", "one"]);
+    }
+
+    /// t-13531: the first file's turns were shown, then it was deleted, then the conversation moved: the copies are not shown again.
+    #[test]
+    fn a_file_deleted_after_its_turns_were_shown_does_not_show_them_twice() {
+        let r = rig("moved-shown-gone");
+        let launch = r.file.file_stem().unwrap().to_string_lossy().into_owned();
+        append(&r, &(person("one") + "\n"));
+        open(&r);
+        let _follow = r.board.follow(&r.agent);
+        r.chats.tick(10);
+        let moved = r.dir.join("z-moved.jsonl");
+        std::fs::write(
+            &moved,
+            format!("{}\n{}\n", copy_of(&person("one"), &launch), person("two")),
+        )
+        .unwrap();
+        std::fs::remove_file(&r.file).unwrap();
+        r.files.set(HashMap::from([(
+            r.agent.clone(),
+            vec![r.file.clone(), moved],
+        )]));
+        r.chats.tick(20);
+        r.chats.tick(30);
+        let shown: Vec<String> = r
+            .board
+            .snapshot(&r.agent)
+            .iter()
+            .filter(|e| e.kind != ChatKind::Notice as i32)
+            .map(|e| e.text.clone())
+            .collect();
+        assert_eq!(shown, ["one", "two"]);
+    }
+
+    /// t-13531: only a deleted file gives its turns away. One that cannot be read for another reason (here a link in its place) keeps
+    /// them: it may be readable again at the next look.
+    #[test]
+    #[cfg(unix)]
+    fn a_file_that_only_cannot_be_read_now_keeps_its_turns() {
+        let r = rig("moved-unreadable");
+        let launch = r.file.file_stem().unwrap().to_string_lossy().into_owned();
+        let moved = r.dir.join("z-moved.jsonl");
+        std::fs::write(
+            &moved,
+            format!("{}\n{}\n", copy_of(&person("one"), &launch), person("two")),
+        )
+        .unwrap();
+        std::fs::remove_file(&r.file).unwrap();
+        std::os::unix::fs::symlink(&moved, &r.file).unwrap();
+        r.files.set(HashMap::from([(
+            r.agent.clone(),
+            vec![r.file.clone(), moved],
+        )]));
+        open(&r);
+        let shown: Vec<String> = r
+            .board
+            .snapshot(&r.agent)
+            .iter()
+            .filter(|e| e.kind != ChatKind::Notice as i32)
+            .map(|e| e.text.clone())
+            .collect();
+        assert_eq!(shown, ["two"]);
     }
 
     /// t-12392: more copies than one page may read ([`REACH`]) do not look like the start of the conversation: the page goes on in the
