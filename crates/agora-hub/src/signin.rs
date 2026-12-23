@@ -461,7 +461,8 @@ const PASSWORD_JOBS: usize = 2;
 /// What a failed sign-in step leaves in the audit trail (the owner sees why; the client never does).
 const WRONG_CODE: &str = "signin.wrong_code";
 const WRONG_PASSWORD: &str = "signin.wrong_password";
-pub(crate) const LOCKED_OUT: &str = "signin.locked_out";
+const LOCKED_OUT: &str = "signin.locked_out";
+const PASSKEY_REFUSED: &str = "signin.passkey_refused";
 
 impl HubSessions {
     pub fn new(hub: Arc<crate::hub::Hub>) -> Self {
@@ -527,6 +528,7 @@ impl HubSessions {
                 how,
                 who: "-".to_string(),
                 session: String::new(),
+                outcome: LOCKED_OUT,
             },
             client.bucket(),
             &format!("{how} {}", client.describe()),
@@ -985,6 +987,7 @@ impl HubSessions {
                             how: "",
                             who: access.user.clone(),
                             session: access.session.clone(),
+                            outcome: LOCKED_OUT,
                         },
                         client.bucket(),
                         &client.describe(),
@@ -1179,12 +1182,17 @@ impl HubSessions {
                         Err(_) => (500, String::new()),
                     },
                     Err(pk::PasskeyError::Refused) => {
-                        self.audit_failure(
-                            "sign_in",
-                            "passkey",
-                            client,
+                        self.hub.passkey_refused(
+                            Step {
+                                action: "sign_in",
+                                how: "passkey",
+                                who: "-".to_string(),
+                                session: String::new(),
+                                outcome: PASSKEY_REFUSED,
+                            },
+                            client.bucket(),
+                            &format!("passkey {}", client.describe()),
                             now,
-                            "signin.passkey_refused",
                         );
                         (401, String::new())
                     }
@@ -2224,6 +2232,42 @@ mod tests {
                 .filter(|r| r.outcome == WRONG_CODE)
                 .count();
             assert_eq!(wrong, 2 * ADDRESS_FREE_FAILURES as usize);
+        }
+
+        #[tokio::test]
+        async fn refused_passkeys_from_many_addresses_are_a_few_rows_that_add_up() {
+            let (hub, api) = hub();
+            let assertion = serde_json::json!({
+                "id": "x", "authenticatorData": "AA", "clientDataJSON": "AA", "signature": "AA"
+            });
+            // 200 addresses, none of them past its own limit: each try is refused as wrong, not as too many.
+            for last in 0..200 {
+                for _ in 0..ADDRESS_FREE_FAILURES {
+                    let r = api
+                        .passkey("login-finish", None, "hub.example", &away(last), &assertion)
+                        .await;
+                    assert_eq!(r.0, 401);
+                }
+            }
+            let rows = |hub: &crate::hub::Hub| {
+                let mut said = 0;
+                let mut n = 0;
+                for r in crate::audit::Audit::new(hub.store())
+                    .list(0, None, 5_000)
+                    .unwrap()
+                {
+                    let rest = r.outcome.strip_prefix(PASSKEY_REFUSED).unwrap();
+                    n += 1;
+                    said += rest
+                        .strip_prefix("[count=")
+                        .and_then(|c| c.strip_suffix(']'))
+                        .map_or(1, |c| c.parse::<u64>().unwrap());
+                }
+                (said, n)
+            };
+            assert_eq!(rows(&hub), (5, 5));
+            hub.flush_refused_sign_ins(std::time::Instant::now(), 1, true);
+            assert_eq!(rows(&hub), (1_000, 5 + 64 + 1));
         }
 
         #[tokio::test]

@@ -1915,7 +1915,7 @@ impl Hub {
     }
 
     /// A sign-in step refused because its address (or the hub) is locked out: a row at once for the first, a count for the ones after it
-    /// ([`crate::refused_signins`]). `place` is what the first row names.
+    /// ([`crate::refused_signins`]). `place` is what a row of its own names.
     pub(crate) fn sign_in_locked_out(
         &self,
         step: crate::refused_signins::Step,
@@ -1924,42 +1924,68 @@ impl Hub {
         now_ms: u64,
     ) {
         let now = std::time::Instant::now();
-        let first = self
-            .refused_signins
+        if self.refused_sign_ins().refused(step.clone(), from, now) {
+            self.write_refused_sign_in(step, from, place, now, now_ms);
+        }
+    }
+
+    /// A passkey that proved nothing: a few rows a minute for the whole hub, a count for the ones after them.
+    pub(crate) fn passkey_refused(
+        &self,
+        step: crate::refused_signins::Step,
+        from: std::net::IpAddr,
+        place: &str,
+        now_ms: u64,
+    ) {
+        let now = std::time::Instant::now();
+        if self
+            .refused_sign_ins()
+            .passkey_refused(step.clone(), from, now)
+        {
+            self.write_refused_sign_in(step, from, place, now, now_ms);
+        }
+    }
+
+    fn refused_sign_ins(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::refused_signins::RefusedSignIns> {
+        self.refused_signins
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .refused(step.clone(), from, now);
-        if !first {
-            return;
-        }
+    }
+
+    /// One refusal's own row; one the store refuses is counted for the next row instead.
+    fn write_refused_sign_in(
+        &self,
+        step: crate::refused_signins::Step,
+        from: std::net::IpAddr,
+        place: &str,
+        now: std::time::Instant,
+        now_ms: u64,
+    ) {
         let written = crate::audit::Audit::new(&self.store).record_in(
             &step.session,
             now_ms,
             &step.who,
             step.action,
             place,
-            crate::signin::LOCKED_OUT,
+            step.outcome,
         );
         if written.is_err() {
-            // Not lost: the next row counts it.
-            let key = crate::refused_signins::Key {
-                step,
-                from: Some(from),
-            };
-            self.refused_signins
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .add(key, 1, now);
+            self.refused_sign_ins().add(
+                crate::refused_signins::Key {
+                    step,
+                    from: Some(from),
+                },
+                1,
+                now,
+            );
         }
     }
 
     /// Whether any refused sign-in is being counted, so the tick has something to do.
     pub(crate) fn counts_refused_sign_ins(&self) -> bool {
-        !self
-            .refused_signins
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_empty()
+        !self.refused_sign_ins().is_empty()
     }
 
     /// Writes the refused sign-ins counted for a minute (`all`: every count), one row for each address and step. A row the store
@@ -1970,15 +1996,11 @@ impl Hub {
         now_ms: u64,
         all: bool,
     ) -> usize {
-        let due = self
-            .refused_signins
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take(now, all);
+        let due = self.refused_sign_ins().take(now, all);
         let audit = crate::audit::Audit::new(&self.store);
         let mut written = 0;
         for (key, count) in due {
-            let outcome = format!("{}[count={count}]", crate::signin::LOCKED_OUT);
+            let outcome = format!("{}[count={count}]", key.step.outcome);
             match audit.record_in(
                 &key.step.session,
                 now_ms,
@@ -1988,11 +2010,7 @@ impl Hub {
                 &outcome,
             ) {
                 Ok(_) => written += 1,
-                Err(_) => self
-                    .refused_signins
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .add(key, count, now),
+                Err(_) => self.refused_sign_ins().add(key, count, now),
             }
         }
         written
