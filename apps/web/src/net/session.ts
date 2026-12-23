@@ -172,7 +172,7 @@ export async function endSession(token: string, fetcher: typeof fetch = fetch): 
   } catch { /* the hub is unreachable: the session ends when it expires */ }
 }
 
-export type PasswordResult = { ok: true } | { ok: false; reason: 'refused' | 'too-many' | 'too-short' | 'busy' | 'failed' };
+export type PasswordResult = { ok: true } | { ok: false; reason: 'refused' | 'too-many' | 'too-short' | 'busy' | 'failed' | 'unanswered' };
 
 const passwordReply = async (r: Response): Promise<PasswordResult> => {
   if (r.ok) return { ok: true };
@@ -192,7 +192,9 @@ export async function setPassword(token: string, password: string, current?: str
       body: JSON.stringify(current ? { password, current } : { password }),
     }));
   } catch {
-    return { ok: false, reason: 'failed' };
+    // F519012: no answer came back. It may never have been sent, or your Agora changed the password and the answer was lost (every
+    // other window then signed out): unknown either way, so it is not said to have failed.
+    return { ok: false, reason: 'unanswered' };
   }
 }
 

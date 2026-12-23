@@ -3,7 +3,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
+import { setPassword } from '../net/session';
 import { SignInPage } from '../screens';
 import { DevicePage } from '../pages/DevicePage';
 import { Console } from './Console';
@@ -102,4 +103,49 @@ describe('screen password in the window', () => {
     }
   });
 
+});
+
+// F519012 (t-14027): a password change whose answer is lost (sent or not, unknown) says the password may have been changed, never that
+// your Agora was not reached; an answer that says it failed still says so.
+describe('a lost answer to a screen password change', () => {
+  beforeEach(() => setLanguage('en'));
+  it('is not said to have failed', async () => {
+    let reached = false;
+    expect(await setPassword('tok', 'new-password-1', 'old-password-1', (async () => { reached = true; throw new TypeError('Failed to fetch'); }) as typeof fetch))
+      .toEqual({ ok: false, reason: 'unanswered' });
+    expect(reached).toBe(true);
+    expect(await setPassword('tok', 'new-password-1', 'old-password-1', (async () => new Response('', { status: 500 })) as typeof fetch))
+      .toEqual({ ok: false, reason: 'failed' });
+    expect(t('password-unanswered')).not.toBe(t('password-failed'));
+    expect(t('password-unanswered')).toContain('may have been changed');
+  });
+  // The first password (none set before): a lost answer there means every other window may be asked for the password just typed.
+  it('is said the same way for a first password, in the form', async () => {
+    let sent: unknown;
+    const lost = (async (_url: unknown, init?: RequestInit) => { sent = JSON.parse(String(init?.body)); throw new TypeError('Failed to fetch'); }) as typeof fetch;
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const onSet = vi.fn((password: string, current?: string) => setPassword('tok', password, current, lost));
+    const button = (text: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === text)!;
+    const field = (name: string) => host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+    const fill = (name: string, value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field(name), value);
+      field(name).dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    try {
+      act(() => root.render(<ScreenPasswordSettings passwordSet={false} onSet={onSet} idle={0} onIdle={() => {}} />));
+      act(() => button('Set password…').click());
+      expect(field('current')).toBeNull();
+      fill('new', 'first fixture password');
+      fill('again', 'first fixture password');
+      await act(async () => { button('Set password').click(); });
+      expect(onSet).toHaveBeenCalledWith('first fixture password', undefined);
+      expect(sent).toEqual({ password: 'first fixture password' });
+      expect(host.querySelector('[role=alert]')?.textContent).toBe(t('password-unanswered'));
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
 });

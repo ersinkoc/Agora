@@ -332,6 +332,7 @@ password-busy = Your Agora is busy. Try again in a moment.
 password-too-short = Use at least { $min } characters.
 password-mismatch = The two passwords do not match.
 password-failed = Could not reach your Agora. Try again.
+password-unanswered = Your Agora did not answer, so the password may have been changed. If it is asked for, try the new one.
 idle-lock = Lock this window when idle
 idle-lock-off = Never
 idle-lock-minutes = After { $minutes } minutes

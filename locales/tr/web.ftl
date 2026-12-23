@@ -320,6 +320,7 @@ password-busy = Agora'nız şu anda yoğun. Birazdan yeniden deneyin.
 password-too-short = En az { $min } karakter kullanın.
 password-mismatch = İki parola aynı değil.
 password-failed = Agora'nıza ulaşılamadı. Yeniden deneyin.
+password-unanswered = Agora'nız yanıt vermedi, parola değişmiş olabilir. Sorulursa yenisini deneyin.
 idle-lock = Kullanılmadığında bu pencereyi kilitle
 idle-lock-off = Hiçbir zaman
 idle-lock-minutes = { $minutes } dakika sonra
