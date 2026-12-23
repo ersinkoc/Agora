@@ -5398,6 +5398,259 @@ mail = "stop"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-13901: two terminal agents of a kind that notes where it ran, both due to restart, in the folders `a` and `b`, with the node's
+    /// loop left to start their restarts.
+    #[cfg(unix)]
+    fn two_due_in_folders(name: &str) -> (PathBuf, Supervisor, [(AgentId, PathBuf); 2]) {
+        let (root, _repo, mut sup) = rig(name);
+        sup.cfg.limits.max_agents = None;
+        sup.cfg.restart = RestartPolicy {
+            max_restarts: 3,
+            ..RestartPolicy::default()
+        };
+        let launch = serde_json::to_string(&[
+            "sh",
+            "-c",
+            &format!("pwd -P >> '{}'; exec sleep 60", root.join("ran").display()),
+        ])
+        .unwrap();
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n"
+            ))
+            .unwrap(),
+        );
+        sup.set_defer_restarts(true);
+        let two = ["a", "b"].map(|n| {
+            let folder = agora_platform::canonicalize_plain(&root).unwrap().join(n);
+            std::fs::create_dir_all(&folder).unwrap();
+            let id = AgentId::new(format!("agent-{n}"));
+            sup.restore(Restore {
+                account: None,
+                picked: false,
+                id: id.clone(),
+                kind: "k".into(),
+                project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+                folder: folder.clone(),
+                directory: true,
+                branch: String::new(),
+                session: None,
+                carry_on: false,
+                private_config: None,
+                fork_of: None,
+                moved: None,
+            })
+            .unwrap();
+            sup.agents.get_mut(&id).unwrap().restart_at = Some(Instant::now());
+            (id, folder)
+        });
+        (root, sup, two)
+    }
+
+    /// The restarts the ticks of `during` plan, started and put back as the node's loop does it.
+    #[cfg(unix)]
+    fn loop_for(sup: &mut Supervisor, during: Duration) -> (Vec<SupervisorEvent>, Duration) {
+        let mut restarting = Restarts::new();
+        let (mut events, mut longest) = (Vec::new(), Duration::ZERO);
+        let from = Instant::now();
+        while from.elapsed() < during {
+            let at = Instant::now();
+            events.extend(sup.tick(at));
+            longest = longest.max(at.elapsed());
+            restarting.begin(sup.take_restarts());
+            for (step, spawned) in restarting.take(Duration::from_millis(50)) {
+                assert!(sup
+                    .put_back_restart(step, spawned, Instant::now(), &mut events)
+                    .is_none());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (events, longest)
+    }
+
+    /// t-13901: an agent due to restart whose folder does not answer holds up neither the lock nor another agent's restart; the attempt
+    /// counts as failed, and the agent starts again once the folder answers.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_does_not_answer_holds_up_no_other_agents_restart() {
+        static HANGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        static LOOKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        use std::sync::atomic::Ordering::SeqCst;
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, mut sup, [(a, _), (b, _)]) = two_due_in_folders("t13901-hangs");
+        sup.folder_opener = |p| {
+            if p.ends_with("a") {
+                LOOKS.fetch_add(1, SeqCst);
+                while HANGS.load(SeqCst) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            held_again(None, p)
+        };
+        let (events, longest) = loop_for(&mut sup, Duration::from_millis(600));
+        assert!(sup.agents[&b].terminal.is_some(), "the other restarted");
+        assert!(sup.agents[&a].terminal.is_none());
+        assert!(
+            longest < Duration::from_millis(400),
+            "a tick held the lock {longest:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::Restarting { .. })),
+            "it is given time first: {events:?}"
+        );
+        let (events, _) = loop_for(&mut sup, Duration::from_millis(1200));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == a)),
+            "then the attempt failed: {events:?}"
+        );
+        // The next attempt asks the look that still waits, not the drive once more.
+        sup.agents.get_mut(&a).unwrap().restart_at = Some(Instant::now());
+        sup.tick(Instant::now());
+        assert_eq!(LOOKS.load(SeqCst), 1);
+        HANGS.store(false, SeqCst);
+        std::thread::sleep(Duration::from_millis(50));
+        sup.agents.get_mut(&a).unwrap().restart_at = Some(Instant::now());
+        let _ = loop_for(&mut sup, Duration::from_millis(600));
+        assert!(sup.agents[&a].terminal.is_some(), "it answers: started");
+        assert!(sup.folder_looks.is_empty());
+        for id in [a, b] {
+            sup.stop(&id).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-13901 keeps F1020: a link swapped in for an agent's selected folder is never followed at a restart, whether it was there when the
+    /// folder was looked at or came between the look and the start.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_swapped_in_for_the_folder_is_not_followed_by_a_restart_of_the_loop() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, mut sup, [(a, at_a), (b, at_b)]) = two_due_in_folders("t13901-link");
+        let theirs = root.join("theirs");
+        std::fs::create_dir_all(&theirs).unwrap();
+        let swap = |at: &std::path::Path| {
+            std::fs::rename(at, at.with_extension("was")).unwrap();
+            std::os::unix::fs::symlink(&theirs, at).unwrap();
+        };
+        swap(&at_a);
+        let mut events = Vec::new();
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut planned = Vec::new();
+        while planned.is_empty() && Instant::now() < until {
+            events.extend(sup.tick(Instant::now()));
+            planned = sup.take_restarts();
+        }
+        assert_eq!(planned.len(), 1, "only the one whose folder is its own");
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == a)));
+        swap(&at_b);
+        let mut step = planned.pop().unwrap();
+        let spawned = step.spawn();
+        assert!(
+            matches!(spawned, Err(SupervisorError::FolderMoved)),
+            "swapped after the look: refused at the start"
+        );
+        assert!(sup
+            .put_back_restart(step, spawned, Instant::now(), &mut events)
+            .is_none());
+        for id in [&a, &b] {
+            assert!(sup.agents[id].terminal.is_none());
+        }
+        assert!(!root.join("ran").exists(), "nothing ran anywhere");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-13901: a restart that is just starting when the node's loop ends is waited for (shortly) and its process is ended before the loop
+    /// is gone, as the program may end right after; one whose start panics is a failed attempt, not an agent that starts for ever.
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_begun_as_the_loop_ends_is_ended_and_a_panic_is_a_failed_start() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, mut sup, [(a, _), (b, _)]) = two_due_in_folders("t13901-ends");
+        sup.agents.get_mut(&b).unwrap().restart_at = None;
+        // Told once the process runs, before it is handed over.
+        sup.set_spawn_hook(Arc::new(|| panic!("in the hook")));
+        let (events, _) = loop_for(&mut sup, Duration::from_millis(400));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::Restarting { agent, .. } if *agent == a)),
+            "{events:?}"
+        );
+        assert!(!sup.still_starting(&a));
+        sup.agents.get_mut(&a).unwrap().restart_at = None;
+
+        let pid_file = root.join("pid");
+        let argv = [
+            "sh".to_string(),
+            "-c".into(),
+            format!(
+                "echo $$ > '{0}.new'; mv '{0}.new' '{0}'; exec sleep 60",
+                pid_file.display()
+            ),
+        ];
+        let at = pid_file.clone();
+        sup.set_spawn_hook(Arc::new(move || {
+            let _ = pid_in(&at);
+            std::thread::sleep(Duration::from_millis(300));
+        }));
+        sup.kinds.get_mut("k").unwrap().manifest.process.launch = argv.to_vec();
+        sup.agents.get_mut(&b).unwrap().restart_at = Some(Instant::now());
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut planned = Vec::new();
+        while planned.is_empty() && Instant::now() < until {
+            sup.tick(Instant::now());
+            planned = sup.take_restarts();
+        }
+        assert_eq!(planned.len(), 1);
+        let mut restarting = Restarts::new();
+        restarting.begin(planned);
+        let pid = pid_in(&pid_file);
+        assert!(restarting.take(Duration::ZERO).is_empty(), "still starting");
+        drop(restarting);
+        assert!(!sup.still_starting(&b));
+        wait_for("the restart's process runs on without a loop", || {
+            !agora_platform::process_exists(pid)
+        });
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-13901: a restart whose adapter answers late does not make the node's loop wait, and one that starts after the loop is over is
+    /// ended: nobody puts it back.
+    #[test]
+    fn a_slow_restart_does_not_hold_the_loop_and_is_ended_with_it() {
+        let (root, id, pid_file, sup, step) = restart_planned("restart-slow-loop");
+        let mut restarting = Restarts::new();
+        let from = Instant::now();
+        restarting.begin(vec![step]);
+        assert!(restarting.take(Duration::from_millis(50)).is_empty());
+        assert!(restarting.take(Duration::ZERO).is_empty());
+        assert!(
+            from.elapsed() < Duration::from_millis(1500),
+            "its handshake takes 2 s: {:?}",
+            from.elapsed()
+        );
+        let pid = pid_in(&pid_file);
+        drop(restarting);
+        wait_for("the restart's adapter runs on without a loop", || {
+            !agora_platform::process_exists(pid)
+        });
+        assert!(!sup.still_starting(&id));
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-6088 B1b, measured (`--ignored measure_the_lock_held_by_a_folder_launch --nocapture`): how long an AgentLaunch of an adapter
     /// whose session's start answers 2 s late holds the lock in its folder, all of it under the lock ("under",
     /// `start_selected_with_options`, as before) or in steps ("without"). 4 launches each, interleaved twice.

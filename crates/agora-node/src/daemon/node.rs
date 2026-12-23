@@ -1672,6 +1672,7 @@ impl Node {
                     let mut reach_feed = crate::reach_feed::ReachFeed::new();
                     let mut start_grants_write_failed = false;
                     let mut start_grants_looked: Option<Instant> = None;
+                    let mut restarting = crate::supervisor::Restarts::new();
                     while !stop.load(Ordering::Acquire) {
                         // A seven-to-thirty-day grant needs a steady-end check only every ten seconds; each start checks its own
                         // steady end. Between looks this is one Instant comparison, no grant lock or disk work on the 100 ms tick.
@@ -1767,10 +1768,18 @@ impl Node {
                         }
                         // t-6088 B3b: the restarts the tick planned, their processes started with the lock let go (an adapter's
                         // handshake takes seconds), each put back under it; what a put-back refuses is ended once it is let go.
-                        if !restarts.is_empty() {
+                        // t-13901: each on a thread of its own, so one that takes long holds up neither the others nor this loop; one
+                        // that starts at once is put back in this pass, the others in a later one.
+                        let wait = if restarts.is_empty() {
+                            Duration::ZERO
+                        } else {
+                            RESTART_WAIT
+                        };
+                        restarting.begin(restarts);
+                        let begun = restarting.take(wait);
+                        if !begun.is_empty() {
                             let mut left = Vec::new();
-                            for mut step in restarts {
-                                let spawned = step.spawn();
+                            for (step, spawned) in begun {
                                 let mut s = sup.lock().unwrap_or_else(|e| e.into_inner());
                                 left.extend(s.put_back_restart(
                                     step,

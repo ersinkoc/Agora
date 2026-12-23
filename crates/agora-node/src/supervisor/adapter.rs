@@ -41,7 +41,33 @@ impl Supervisor {
                     continue;
                 }
             }
-            self.restart_adapter(&id, now, events);
+            // t-13901: as for a terminal agent (`restart_when_its_folder_answers`).
+            if !self.defer_restarts {
+                self.restart_adapter(&id, now, events);
+                continue;
+            }
+            let Some((path, selected)) = self
+                .adapters
+                .get(&id)
+                .map(|e| (e.worktree.clone(), e.folder.clone()))
+            else {
+                continue;
+            };
+            match self.look_at_folder(
+                &id,
+                selected.as_deref().unwrap_or(&path),
+                selected.is_some(),
+            ) {
+                Looked::Answered(folder) => self.restart_adapter_in(&id, now, events, Some(folder)),
+                Looked::NotYet => {}
+                Looked::Silent => {
+                    if let Some(e) = self.adapters.get_mut(&id) {
+                        e.restart_at = None;
+                        e.restarts += 1;
+                        schedule_adapter_restart(&id, e, now, &policy, None, events);
+                    }
+                }
+            }
         }
         let sent = Arc::clone(&self.sent);
         // P2-16 (security review of #1244, F3): the queued prompts that are due go out after every adapter's reports of this tick were
@@ -416,15 +442,27 @@ impl Supervisor {
         now: Instant,
         events: &mut Vec<SupervisorEvent>,
     ) {
+        self.restart_adapter_in(id, now, events, None);
+    }
+
+    /// [`Self::restart_adapter`]; `looked`: its selected folder as it was found before ([`Self::look_at_folder`]), else it is held here.
+    fn restart_adapter_in(
+        &mut self,
+        id: &AgentId,
+        now: Instant,
+        events: &mut Vec<SupervisorEvent>,
+        looked: Option<Result<Option<agora_platform::HeldFolder>, SupervisorError>>,
+    ) {
         let policy = self.cfg.restart;
         // F1023: a selected folder is held again; an adapter is started, and given its folder, by path, so the folder must be where
         // it was held right before the start and after it (as at its first start, F1012; `launch_adapter`).
-        let held = self
-            .adapters
-            .get(id)
-            .and_then(|e| e.folder.as_deref())
-            .map(|p| held_again(None, p))
-            .transpose();
+        let held = looked.unwrap_or_else(|| {
+            self.adapters
+                .get(id)
+                .and_then(|e| e.folder.as_deref())
+                .map(|p| held_again(None, p))
+                .transpose()
+        });
         // ADR-0134: the account is decided once for this attempt; one that cannot be used fails it, which counts and backs off like a
         // crash (never a start with the agent's ordinary configuration). Its folder (Amendment A) and its variable come from it.
         let account = self

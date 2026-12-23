@@ -867,6 +867,7 @@ impl Supervisor {
             self.tick_agent(&id, now, &mut events);
         }
         self.poll_adapters(now, &mut events, false);
+        self.drop_old_looks();
         self.keep_terminal_modes(now);
         // t-11636 slice 4b: kept agents that ended have their grants taken back once their jobs are over (an empty list costs a lock).
         if let Some(hub) = &self.holder {
@@ -1060,7 +1061,7 @@ impl Supervisor {
             .is_some_and(|e| e.restart_at.is_some_and(|t| now >= t));
         if due {
             if !crate::stop_or_shutdown() {
-                self.restart(id, now, events);
+                self.restart_when_its_folder_answers(id, now, events);
             }
             return;
         }
@@ -1284,11 +1285,55 @@ impl Supervisor {
             };
     }
 
+    /// t-13901: the restart of a terminal agent that is due. In the node (its loop starts what the tick plans) its folder is looked at
+    /// first, without waiting for a drive that does not answer: such an attempt failed, and the next comes with the usual backoff.
+    fn restart_when_its_folder_answers(
+        &mut self,
+        id: &AgentId,
+        now: Instant,
+        events: &mut Vec<SupervisorEvent>,
+    ) {
+        if !self.defer_restarts {
+            return self.restart(id, now, events);
+        }
+        let Some((path, selected)) = self
+            .agents
+            .get(id)
+            .map(|e| (e.worktree.clone(), e.folder.clone()))
+        else {
+            return;
+        };
+        let looked =
+            self.look_at_folder(id, selected.as_deref().unwrap_or(&path), selected.is_some());
+        match looked {
+            Looked::Answered(folder) => self.restart_in(id, now, events, Some(folder)),
+            Looked::NotYet => {}
+            Looked::Silent => {
+                if let Some(entry) = self.agents.get_mut(id) {
+                    entry.restart_at = None;
+                    entry.restarts += 1;
+                    could_not_start(id, entry, &self.cfg.restart, now, events);
+                }
+            }
+        }
+    }
+
     pub(super) fn restart(
         &mut self,
         id: &AgentId,
         now: Instant,
         events: &mut Vec<SupervisorEvent>,
+    ) {
+        self.restart_in(id, now, events, None);
+    }
+
+    /// [`Self::restart`]; `looked`: its selected folder as it was found before ([`Self::look_at_folder`]), else it is held here.
+    fn restart_in(
+        &mut self,
+        id: &AgentId,
+        now: Instant,
+        events: &mut Vec<SupervisorEvent>,
+        looked: Option<Result<Option<agora_platform::HeldFolder>, SupervisorError>>,
     ) {
         let Some(entry) = self.agents.get(id) else {
             return;
@@ -1340,10 +1385,8 @@ impl Supervisor {
             self.argv_for_resume(&kind, source.as_deref(), false, fresh_next);
         self.notify_run(id, "", None);
         // F1020: a selected folder is held again, so a restart never follows a link swapped in for it since the agent started.
-        let planned = folder
-            .as_deref()
-            .map(|p| held_again(None, p))
-            .transpose()
+        let planned = looked
+            .unwrap_or_else(|| folder.as_deref().map(|p| held_again(None, p)).transpose())
             .and_then(|held| {
                 if let Some(hook) = &self.restart_prompt_hook {
                     let pinned = hook(id, &project, &kind)?;
@@ -1450,24 +1493,7 @@ impl Supervisor {
                 events.extend(session_report(&entry.agent));
                 self.publish_run(id);
             }
-            Err(_) => {
-                // Could not even start: count it as a failed attempt and back off again.
-                if entry.restarts < self.cfg.restart.max_restarts {
-                    let after = self.cfg.restart.delay(entry.restarts);
-                    entry.restart_at = Some(now + after);
-                    events.push(SupervisorEvent::Restarting {
-                        agent: id.clone(),
-                        attempt: entry.restarts + 1,
-                        after,
-                    });
-                } else {
-                    entry.gave_up = true;
-                    events.push(SupervisorEvent::GaveUp {
-                        agent: id.clone(),
-                        exit_code: None,
-                    });
-                }
-            }
+            Err(_) => could_not_start(id, entry, &self.cfg.restart, now, events),
         }
     }
 
@@ -2662,5 +2688,30 @@ mod profile_tests {
             let got = look(&r.sup, Some(wrong));
             assert!(got.git_config.is_none(), "{wrong:?}");
         }
+    }
+}
+
+/// A terminal agent's restart whose process could not even start: a failed attempt, tried again after the backoff or given up.
+fn could_not_start(
+    id: &AgentId,
+    entry: &mut Entry,
+    policy: &RestartPolicy,
+    now: Instant,
+    events: &mut Vec<SupervisorEvent>,
+) {
+    if entry.restarts < policy.max_restarts {
+        let after = policy.delay(entry.restarts);
+        entry.restart_at = Some(now + after);
+        events.push(SupervisorEvent::Restarting {
+            agent: id.clone(),
+            attempt: entry.restarts + 1,
+            after,
+        });
+    } else {
+        entry.gave_up = true;
+        events.push(SupervisorEvent::GaveUp {
+            agent: id.clone(),
+            exit_code: None,
+        });
     }
 }

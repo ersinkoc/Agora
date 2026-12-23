@@ -48,6 +48,8 @@ use workers::*;
 pub use workers::{load_manifests, DRAIN_WAIT, LOCK_RETRY_UNTIL, LOCK_WAIT, LOOP_WAIT};
 
 const TICK: Duration = Duration::from_millis(100);
+/// How long a pass of the supervision loop waits for the restarts it began (t-13901); one that takes longer is put back by a later pass.
+const RESTART_WAIT: Duration = Duration::from_millis(50);
 
 /// t-13731: rests `time` between two looks of a background thread, in one sleep: a thread that woke every 100 ms only to see `stop`
 /// kept an idle laptop's processor from its deep sleep. Whoever sets `stop` unparks the thread after it ([`Node`]'s drop does).

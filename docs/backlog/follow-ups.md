@@ -71,9 +71,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A wait that is open while Agora restarts ends in a bare error** (seen by four agents at the 0.3.96 update). `inbox_wait` returns
   "error" when the node or the hub goes away. The next `inbox` from the same cursor has every message, so nothing is lost. The bridge could
   answer an empty list, as at a timeout, or a code that says to call again.
-- **A restart or Resume of an agent on a drive that hangs can hold up the node** (t-13884, by reading). A start no longer waits for such a
-  folder, but `launch::held_again` opens the selected folder of an agent under the supervisor's lock before a restart or a Resume, and the
-  node's loop starts the restarts one after another, so a program whose folder does not answer keeps the later ones waiting.
+- **`mesh_notice` `a_dialog_on_screen_gets_nothing_typed` failed once** (gmktec, 2026-12-23, in the whole agora-node suite): no skipped try
+  within 30 s. Green 24 of 24 alone, eight at a time, and in three whole runs of its file side by side. Cause unknown.
 - **The tests of agents' own scopes fail now and then when the file runs whole** (seen on gmktec, 3 of 8 runs of `split_start_tests`).
   `a_stop_ends_what_left_the_agents_group_in_its_own_scope`, `a_stop_spares_a_shared_helper_only_when_the_kind_opts_out` and two more. By
   reading: whether scopes work is one answer for the whole process, and a test whose scoped program ends at once has it checked again,

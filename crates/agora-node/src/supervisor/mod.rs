@@ -47,7 +47,8 @@ pub(crate) use config::{hook_journal, remove_hooks_files};
 pub(crate) use kept::kept_start_on;
 pub use report::MeshRoot;
 mod restart;
-use restart::{RestartWhat, RestartedTerminal};
+pub(crate) use restart::Restarts;
+use restart::{Looked, RestartWhat, RestartedTerminal};
 mod resume;
 mod sign_in;
 mod spawn_plan;
@@ -2195,6 +2196,9 @@ pub struct Supervisor {
     cancelled_starts: BTreeSet<AgentId>,
     /// t-6088 B3b: the node's loop starts the restarts the tick plans ([`Supervisor::set_defer_restarts`]); these are the last tick's.
     defer_restarts: bool,
+    /// t-13901: the looks at the folders of agents due to restart, and how one is opened (a test gives one that does not answer).
+    folder_looks: BTreeMap<AgentId, restart::FolderLook>,
+    folder_opener: fn(&Path) -> Result<agora_platform::HeldFolder, SupervisorError>,
     /// ADR-0118 Amendment D: until when this tick's restarts may still look for forked sessions' conversations ([`FORK_LOOK`] in all,
     /// set at the start of each tick), so a storm of restarts never holds the lock longer than that.
     fork_look_until: Instant,
@@ -2291,6 +2295,8 @@ impl Supervisor {
             spawning: Arc::default(),
             cancelled_starts: BTreeSet::new(),
             defer_restarts: false,
+            folder_looks: BTreeMap::new(),
+            folder_opener: |p| held_again(None, p),
             fork_look_until: Instant::now(),
             restarts_due: Vec::new(),
             shut_down: false,

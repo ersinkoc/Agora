@@ -446,7 +446,7 @@ between rounds. These small samples cannot establish a change of that size relia
 
 **Why the supervisor still checks every 100 ms.** Each pass checks exits, scheduled restarts, adapters
 and terminal state. It takes a snapshot of agents, processes, usage and session targets under the lock,
-then records changes, launches planned restarts outside the lock and handles pending messages, approvals,
+then records changes, launches planned restarts outside the lock, each on its own thread, and handles pending messages, approvals,
 jobs and writes. Notices and resource readings have separate deadlines. A future design could wake on
 process exit, adapter output or a new request and wait at most until the next deadline. That requires
 signals from the holder as well as local processes, and must preserve shutdown, retry and restart timing.
