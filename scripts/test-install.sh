@@ -133,6 +133,12 @@ install() {
         printf '#!/bin/sh\necho "Agora %s"\n' "$old" > "$T/dir/agora"
         chmod 755 "$T/dir/agora"
     fi
+    # ADR-0188 (S3): another program named `wing` already in the folder, when a case says so.
+    if [ "${T_WING:-}" = link ]; then
+        ln -s agora "$T/dir/wing"
+    elif [ -n "${T_WING:-}" ]; then
+        printf '%s\n' "$T_WING" > "$T/dir/wing"
+    fi
     # The desktop app is left out unless a case asks for it (AGORA_DESKTOP=auto is the script's default); the graphical session is
     # none unless T_DISPLAY (a display) or T_SESSIONS (a folder of session files) says so.
     PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
@@ -205,6 +211,45 @@ if [ -e "$1" ] || ! grep -q 'simulated full disk' "$T/out"; then
     echo "FAIL a failed copy should leave no partial file"
     failures=$((failures + 1))
 fi
+# ADR-0188 (S3): the second name `wing` is a link to the program beside it; a second install keeps it; another program's `wing` is left
+# as it is, and named.
+second_name_case() { # case, wanted: link or kept
+    if [ "$2" = link ]; then
+        if [ -L "$T/dir/wing" ] && [ "$(readlink "$T/dir/wing")" = agora ] && [ "$("$T/dir/wing" --version)" = "Agora 0.3.51" ]; then
+            echo "ok   $1"
+            return
+        fi
+    elif [ ! -L "$T/dir/wing" ] && [ "$(cat "$T/dir/wing")" = "another program" ] \
+        && grep -q "note: $T/dir/wing is another program and was left as it is" "$T/out"; then
+        echo "ok   $1"
+        return
+    fi
+    echo "FAIL $1"
+    find "$T/dir" -ls | sed 's/^/     /'
+    sed 's/^/     /' "$T/out"
+    failures=$((failures + 1))
+}
+code=$(install "" --version 0.3.51)
+[ "$code" = 0 ] || echo "FAIL the install for the second name exited $code"
+second_name_case "the install makes the second name wing, a link to agora" link
+code=$(T_WING="link" install "0.3.40" --version 0.3.51)
+[ "$code" = 0 ] || echo "FAIL the install over an earlier one exited $code"
+second_name_case "an install over an earlier one keeps its link" link
+code=$(T_WING="another program" install "" --version 0.3.51)
+[ "$code" = 0 ] || echo "FAIL the install beside another wing exited $code"
+second_name_case "another program's wing is left as it is, and named" kept
+printf '#!/bin/sh\necho theirs\n' > "$T/fake/wing"
+chmod 755 "$T/fake/wing"
+code=$(install "" --version 0.3.51)
+if [ "$code" = 0 ] && [ ! -e "$T/dir/wing" ] && [ ! -L "$T/dir/wing" ] \
+    && grep -q "note: another program is named wing ($T/fake/wing)" "$T/out"; then
+    echo "ok   another program's wing elsewhere on PATH: no second name is made, and it is named"
+else
+    echo "FAIL another program's wing elsewhere on PATH (exit $code)"
+    sed 's/^/     /' "$T/out"
+    failures=$((failures + 1))
+fi
+rm "$T/fake/wing"
 
 # The genuine manifest of 0.3.51, with an older signed program served under its tag.
 genuine=$(sha "$T/host/v0.3.51/$name")

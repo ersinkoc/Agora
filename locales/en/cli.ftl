@@ -9,8 +9,8 @@ cli-usage =
       agora down [--agents]
       agora service install|remove|status
       agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs
-      agora node run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]
-      agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
+      agora wing run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]
+      agora wing trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start KIND [--cwd PATH] [--worktree] [--project NAME] [--name NAME] [--setting ID=VALUE]... [--option ID]... [--prompt TEXT] [--accept-project-id-change] [--socket PATH]
       agora project init [--cwd PATH] [--socket PATH]
       agora agent stop AGENT_ID [--socket PATH]
@@ -24,7 +24,7 @@ cli-usage =
       agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR]
       agora open-url ADDRESS
       agora terminal attach AGENT_ID [--socket PATH]
-      agora node stdio [--socket PATH]
+      agora wing stdio [--socket PATH]
       agora mesh stdio --socket PATH
       agora hub run [--listen ADDR] [--hub-dir DIR] [--name HOST]... [--web DIR] [--metrics] [--preview-ports FIRST-LAST]
       agora hub code [--hub-dir DIR]
@@ -60,7 +60,7 @@ cli-usage =
       agora hub record [--takeover-off | --takeover MACHINE[,…] [--voter MACHINE[,…]] --days N [--yes]] [--hub-dir DIR]
       agora hub takeover --from FILE [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME] [--hub-dir DIR]
       agora hub takeover --from-standby [--listen ADDR] [--name N]... [--yes --old-hub NAME [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DIR]
-      agora node follow FILE [--yes --fingerprint FP]
+      agora wing follow FILE [--yes --fingerprint FP]
       agora hub import FILE [--replace] [--hub-dir DIR]
       agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]
       agora hub machines rename ID "Name" [--hub-dir DIR]   (an empty name shows the host name again)
@@ -78,16 +78,16 @@ cli-usage =
       agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]
       agora task take-back TASK_ID --project PROJECT_ID [--board MACHINE] [--claim N] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
-      agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
+      agora wing enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
       agora panel
-      agora node trust DEVICE_ID PUBLIC_KEY_HEX [--data DIR]
-      agora node trust --from-hub [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]
-      agora node untrust DEVICE_ID [--data DIR]
-      agora node typing ask | free | status [--data DIR]
-      agora node flow status | off | give | give_and_check [--data DIR]
-      agora node secret set NAME | list | remove NAME [--data DIR]
-      agora node reset-buffer [--data DIR]
-      agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]
+      agora wing trust DEVICE_ID PUBLIC_KEY_HEX [--data DIR]
+      agora wing trust --from-hub [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]
+      agora wing untrust DEVICE_ID [--data DIR]
+      agora wing typing ask | free | status [--data DIR]
+      agora wing flow status | off | give | give_and_check [--data DIR]
+      agora wing secret set NAME | list | remove NAME [--data DIR]
+      agora wing reset-buffer [--data DIR]
+      agora wing account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]
       agora history purge [--data DIR]
       agora workspaces [--data DIR] [--worktrees DIR] [--socket PATH]
       agora workspaces clean [--older-than 7d] [--dry-run] [--data DIR] [--worktrees DIR] [--socket PATH]
@@ -96,7 +96,8 @@ cli-usage =
       agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME
       agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]
       agora agent source add FILE
-      agora node github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]
+      agora wing github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]
+      `agora node …` is the earlier name of `agora wing …`; both always work.
       agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
       agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]
       agora manual [TOPIC] [--json]
@@ -184,6 +185,7 @@ cli-plugin-out-inside = The package would be written into { $folder } itself ({ 
 cli-plugin-hashes-written = Wrote the files' hashes into { $folder }/agora-plugin.json.
 cli-plugin-packed = Packed { $folder } into { $out } ({ $bytes } bytes).
 cli-plugin-watching = Packing { $folder } again on every change. Ctrl+C stops.
+cli-usage-node-earlier = `agora node …` is the earlier name of `agora wing …`; both always work.
 cli-usage-all = All commands: agora --help
 cli-unknown-command = Unknown command “{ $word }”.
 cli-did-you-mean = Did you mean `agora { $name }`?
@@ -1085,6 +1087,7 @@ doctor-host-protocol = { $mode ->
        *[no_common_version] speaks no host protocol version this Agora speaks
     }.
 }
+doctor-second-name-stale = { $detail } beside this program is not this program (an earlier version's copy that was not renewed, or another program); agora works the same. If it is an earlier Agora's, delete it and run the installer again.
 doctor-release-host = { $why ->
     [flag] Releases are looked for at { $detail } (set by --release-url).
     [env] Releases are looked for at { $detail } (set by the AGORA_RELEASE_URL variable).
@@ -1099,6 +1102,10 @@ cli-update-root-step-done = The copy the local service runs is already this vers
 cli-update-desktop-app = The Agora app on this machine ({ $app }) updates separately. If it is older than { $version }, install { $version }'s installer: { $url } (its .sha256 and .sig are beside it). `agora update` installs nothing there itself.
 cli-update-desktop-app-older = The Agora app on this machine ({ $app }) is { $have } and updates separately. Install { $version }'s installer: { $url } (its .sha256 and .sig are beside it). `agora update` installs nothing there itself.
 cli-update-done = Updated to Agora { $version }. Running agents keep going; restart the local service to use the new version (agora down, then agora; or restart its login service).
+cli-update-second-name-made = { $file } was made: `wing` is a second name of this program, so `wing run` is `agora wing run`.
+cli-update-second-name-not-made = The second name `wing` could not be made beside agora; agora works the same.
+cli-update-second-name-not-renewed = { $file } could not be renewed with the update; agora works the same. To make it again, delete it and run the installer.
+cli-update-second-name-stale = { $file } is not this program (an earlier version's copy that was not renewed, or another program), so the update left it as it is; agora works the same. If it is an earlier Agora's, delete it and run the installer again.
 cli-update-hub-kept = This machine runs your Agora, so it also keeps release { $version } for your other machines: { $count } program(s), { $megabytes } MB on this disk, checked against its signed list. It keeps the newest three releases of each channel. Your other machines can update to it from the window.
 cli-update-hub-keep-failed = This machine runs your Agora, but release { $version } could not be kept for your other machines ({ $reason }). To keep it, run `agora hub releases add { $version }` here.
 cli-update-agent-list-refused = The list of agents to install that comes with Agora { $version } was not kept ({ $reason }); the list this machine had stays as it was.

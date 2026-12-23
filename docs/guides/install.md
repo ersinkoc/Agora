@@ -237,7 +237,17 @@ redirect must also use HTTPS. An explicitly configured HTTP mirror may use HTTP 
 A local release folder named with `--release-url file:///…` reads files directly and follows no redirects.
 
 Run `agora update` on the hub machine first, then on each connected machine. Update the desktop app
-separately using the installer or the script above. For the browser trust option and terminal link panels,
+separately using the installer or the script above.
+
+The program has a second name, `wing`, installed beside it: on Linux and macOS a link to `agora`, on Windows `wing.exe`, which
+the installer and `agora update` renew with `agora.exe`. `wing run` is `agora wing run`, and every other command works the same
+under either name. The installer and `agora update` make it only where no other program named `wing` is in that folder or
+on your PATH, and never replace one; they say so, and `agora` works the same. After
+an update back to a release older than the second name, `wing` gives that release's usage error: type `agora` instead.
+On Windows `wing.exe` is a hard link or a copy of `agora.exe`, not a link that follows it: if an update could not renew it (an
+antivirus or a locked file), it stays the older program and later updates leave it as another program's: on Windows each
+update and `agora doctor` name it. Delete `wing.exe` and run the installer again to make it anew. Started as `wing`, the program acts on the
+`agora` beside it only when that file is this program (the same bytes); another program's `agora` there is never updated. For the browser trust option and terminal link panels,
 use 0.3.77 or later on both sides.
 
 A command-line update downloads into a private folder under `~/.agora/update-work` (or `$AGORA_HOME/update-work`).
@@ -417,8 +427,9 @@ Stop the command-line program before removing it. The Windows desktop app is a s
 
 1. **Stop it.** Run `agora service remove` if Agora starts when you log in, then `agora down --agents` to stop any agents
    still running through the keeper.
-2. **Delete the program.** On Linux and macOS, delete `~/.local/bin/agora` (or the folder named on the `Installed ...` line the
-   installer printed). On Linux also delete `~/.local/bin/agora-desktop-linux-x86_64.AppImage`. On macOS delete `Agora.app` from
+2. **Delete the program.** On Linux and macOS, delete `~/.local/bin/agora` and its second name `~/.local/bin/wing`, a link
+   to it (or both in the folder named on the `Installed ...` line the installer printed). A `wing` that is no link to `agora` is another
+   program: leave it. On Linux also delete `~/.local/bin/agora-desktop-linux-x86_64.AppImage`. On macOS delete `Agora.app` from
    `/Applications` or `~/Applications`. On Windows, use `(Get-Command agora.exe).Source` to locate the program before removing it.
    Remove the installation folder only if it is dedicated to Agora. Keep unrelated files in a shared tools folder. If you also
    installed the desktop app, close it and uninstall it separately from **Settings → Apps → Installed apps**.

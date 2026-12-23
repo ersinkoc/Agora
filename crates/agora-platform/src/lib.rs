@@ -5298,8 +5298,110 @@ pub fn command(program: &str, child_path: Option<&std::ffi::OsStr>) -> std::proc
 /// names a program whose file was replaced while it runs (`agora update`, an install) `<path> (deleted)`: a path that no longer exists,
 /// which every agent then failed to run (`/bin/sh: ... agora (deleted): not found`). The path without that word, where the replacement
 /// now is, is given instead when a file is there; anything else as the system says it.
+///
+/// ADR-0188 decision 4 (S3): the program's name is `agora`; `wing` is a second name for it (a symlink, or a hard link on Windows), and a
+/// file of that name is never what another process is given or what an update replaces. Linux names the file a symlink leads to, but
+/// macOS and Windows name the file the program was started by, so a program started as `wing` is given by its `agora` beside it
+/// ([`by_program_name`]). One started by any other name, `agora` itself through a link included, is given as before.
 pub fn own_program() -> io::Result<PathBuf> {
-    std::env::current_exe().map(undeleted)
+    let exe = std::env::current_exe().map(undeleted)?;
+    if !file_named(&exe, SECOND_NAME) {
+        return Ok(exe);
+    }
+    // Started as the second name: the answer compares two files' bytes (`by_program_name`), so it is found once a run, and the program
+    // keeps one answer even when an update replaces the file beside it meanwhile.
+    static SECOND: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    Ok(SECOND.get_or_init(|| by_program_name(exe)).clone())
+}
+
+/// ADR-0188 decision 4: the program's own name, the one updates replace and other processes are given.
+pub const PROGRAM_NAME: &str = "agora";
+/// ADR-0188 decision 4: the program's second name, installed beside it.
+pub const SECOND_NAME: &str = "wing";
+/// ADR-0188 (S3): whether the installer makes the second name a symlink to the program (Linux, macOS), which follows it by itself;
+/// elsewhere (Windows) it is a hard link or a copy, renewed with the program, so a `wing` file of other bytes beside it is a stale copy.
+/// Where it is a symlink, a plain file named `wing` is another program by construction.
+pub const SECOND_NAME_IS_LINK: bool = cfg!(unix);
+
+/// ADR-0188 (S3): makes the second name beside `program`, where nothing of that name is: a symlink on Unix, elsewhere a hard link, or a
+/// copy where the folder has none. Whatever is there already is never written over (an error says so).
+pub fn make_second_name(program: &std::path::Path) -> io::Result<PathBuf> {
+    let second = program.with_file_name(format!("{SECOND_NAME}{}", std::env::consts::EXE_SUFFIX));
+    #[cfg(unix)]
+    {
+        let name = program
+            .file_name()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        std::os::unix::fs::symlink(name, &second)?;
+    }
+    #[cfg(not(unix))]
+    if let Err(e) = std::fs::hard_link(program, &second) {
+        if e.kind() == io::ErrorKind::AlreadyExists {
+            return Err(e);
+        }
+        let mut from = std::fs::File::open(program)?;
+        let mut to = std::fs::File::create_new(&second)?;
+        if let Err(e) = io::copy(&mut from, &mut to) {
+            // Ours: `create_new` made it just now.
+            drop(to);
+            let _ = std::fs::remove_file(&second);
+            return Err(e);
+        }
+    }
+    Ok(second)
+}
+
+/// Whether `path` is a file named `name`: without the system's program suffix, or with `.exe`, letter case aside.
+pub fn file_named(path: &std::path::Path, name: &str) -> bool {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case(name))
+        && path
+            .extension()
+            .is_none_or(|e| e.to_str().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
+}
+
+/// [`own_program`]'s path for a program started as [`SECOND_NAME`]: the [`PROGRAM_NAME`] file beside it when that file is this program
+/// (the same bytes: a hard link, a copy, or what a link leads to), else the file its links lead to when that one has the program's name;
+/// anything else as it is. Another program's `agora` beside a `wing` is never given: an update or a service would act on that file.
+fn by_program_name(path: PathBuf) -> PathBuf {
+    if !file_named(&path, SECOND_NAME) {
+        return path;
+    }
+    let beside = path.with_file_name(format!("{PROGRAM_NAME}{}", std::env::consts::EXE_SUFFIX));
+    if beside.is_file() && same_bytes(&path, &beside) {
+        return beside;
+    }
+    match std::fs::canonicalize(&path) {
+        Ok(real) if file_named(&real, PROGRAM_NAME) => real,
+        _ => path,
+    }
+}
+
+/// ADR-0188 (S3): whether the files at `a` and `b` (links followed) hold the same bytes: the same length, then compared a block at a time.
+/// A file that cannot be read is not the same.
+pub fn same_bytes(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::io::Read;
+    let (Ok(mut a), Ok(mut b)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+        return false;
+    };
+    match (a.metadata(), b.metadata()) {
+        (Ok(x), Ok(y)) if x.is_file() && y.is_file() && x.len() == y.len() => {}
+        _ => return false,
+    }
+    let (mut x, mut y) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let Ok(n) = a.read(&mut x) else {
+            return false;
+        };
+        if n == 0 {
+            // Equal lengths: `b` must end here too.
+            return b.read(&mut y[..1]).is_ok_and(|m| m == 0);
+        }
+        if b.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] {
+            return false;
+        }
+    }
 }
 
 /// `path` without the ` (deleted)` Linux adds to a replaced program's path, when a file is at the path without it.
@@ -6264,9 +6366,11 @@ pub const NETWORK_SEND_NEEDS_PERMISSION: bool = cfg!(target_os = "macos");
 pub fn firewall_reach(pid: Option<u32>, ports: &[(u8, u16)]) -> Option<(PathBuf, firewall::Reach)> {
     #[cfg(windows)]
     {
+        // ADR-0188 (S3): a hub started as `wing` is weighed as the program the rules name, its `agora.exe`.
         let program = pid
             .and_then(|p| winproc::image_path(p).ok())
-            .or_else(|| std::env::current_exe().ok())?;
+            .or_else(|| std::env::current_exe().ok())
+            .map(by_program_name)?;
         let reach = windows::firewall_reach(&program, ports).ok()?;
         Some((program, reach))
     }
@@ -9164,8 +9268,110 @@ mod program_name_tests {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod own_program_tests {
-    use super::undeleted;
+    use super::{by_program_name, file_named, undeleted};
     use std::path::PathBuf;
+
+    /// ADR-0188 (S3): a program started as `wing` is given by its `agora` beside it, or the `agora` its link leads to; `agora`, and
+    /// any other name, as before.
+    #[test]
+    fn a_program_started_by_its_second_name_is_given_by_its_own() {
+        let dir = std::env::temp_dir().join(format!("agora-second-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::create_dir_all(dir.join("alone")).unwrap();
+        let exe = std::env::consts::EXE_SUFFIX;
+        let agora = dir.join("bin").join(format!("agora{exe}"));
+        std::fs::write(&agora, b"program").unwrap();
+        // The program itself, and a name that is neither.
+        assert_eq!(by_program_name(agora.clone()), agora);
+        let other = dir.join("bin").join(format!("other{exe}"));
+        std::fs::write(&other, b"x").unwrap();
+        assert_eq!(by_program_name(other.clone()), other);
+        // A hard link beside it (Windows' form), in any letter case: the program beside it.
+        let wing = dir.join("bin").join(format!("wing{exe}"));
+        std::fs::hard_link(&agora, &wing).unwrap();
+        assert_eq!(by_program_name(wing.clone()), agora);
+        let upper = dir.join("bin").join(format!("WING{}", exe.to_uppercase()));
+        // (The same file on a system whose names ignore letter case; a link of its own elsewhere, as its bytes are compared.)
+        if !upper.exists() {
+            std::fs::hard_link(&agora, &upper).unwrap();
+        }
+        assert_eq!(by_program_name(upper), agora);
+        // A copy of it (where the folder has no hard links): the program beside it.
+        let copies = dir.join("copies");
+        std::fs::create_dir_all(&copies).unwrap();
+        let (copied, copy) = (
+            copies.join(format!("agora{exe}")),
+            copies.join(format!("wing{exe}")),
+        );
+        std::fs::write(&copied, b"program").unwrap();
+        std::fs::write(&copy, b"program").unwrap();
+        assert_eq!(by_program_name(copy), copied);
+        // Another program's `agora` beside a `wing` (other bytes, or another length): never given; the `wing` stays itself.
+        let foreign = dir.join("foreign");
+        std::fs::create_dir_all(&foreign).unwrap();
+        let wing_copy = foreign.join(format!("wing{exe}"));
+        std::fs::write(&wing_copy, b"program").unwrap();
+        for bytes in [&b"progrAm"[..], b"another program", b""] {
+            std::fs::write(foreign.join(format!("agora{exe}")), bytes).unwrap();
+            assert_eq!(by_program_name(wing_copy.clone()), wing_copy, "{bytes:?}");
+        }
+        // A `wing` that is no link of it and has no program beside it stays itself.
+        let alone = dir.join("alone").join(format!("wing{exe}"));
+        std::fs::write(&alone, b"another program").unwrap();
+        assert_eq!(by_program_name(alone.clone()), alone);
+        assert!(file_named(&agora, "agora") && file_named(&wing, "WING"));
+        assert!(!file_named(&dir.join("agora.sh"), "agora"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0188 (S3): the second name is made only where nothing has it, and is the program.
+    #[test]
+    fn the_second_name_is_made_and_never_written_over() {
+        let dir = std::env::temp_dir().join(format!("agora-second-made-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = std::env::consts::EXE_SUFFIX;
+        let agora = dir.join(format!("agora{exe}"));
+        std::fs::write(&agora, b"program").unwrap();
+        let made = super::make_second_name(&agora).unwrap();
+        assert_eq!(made, dir.join(format!("wing{exe}")));
+        assert_eq!(std::fs::read(&made).unwrap(), b"program");
+        assert_eq!(by_program_name(made.clone()), agora);
+        std::fs::remove_file(&made).unwrap();
+        std::fs::write(&made, b"another program").unwrap();
+        assert!(super::make_second_name(&agora).is_err());
+        assert_eq!(std::fs::read(&made).unwrap(), b"another program");
+        assert_eq!(std::fs::read(&agora).unwrap(), b"program");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0188 (S3), Unix: `wing` is a symlink. Beside the program, or in another folder, it is given by the program; one that leads to
+    /// another program stays itself.
+    #[cfg(unix)]
+    #[test]
+    fn a_second_name_that_is_a_symlink_is_given_by_the_program_it_leads_to() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("agora-second-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["bin", "elsewhere", "foreign"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let agora = dir.join("bin/agora");
+        std::fs::write(&agora, b"program").unwrap();
+        symlink("agora", dir.join("bin/wing")).unwrap();
+        assert_eq!(by_program_name(dir.join("bin/wing")), agora);
+        symlink(&agora, dir.join("elsewhere/wing")).unwrap();
+        let real = std::fs::canonicalize(&agora).unwrap();
+        assert_eq!(by_program_name(dir.join("elsewhere/wing")), real);
+        std::fs::write(dir.join("foreign/ide"), b"another program").unwrap();
+        symlink("ide", dir.join("foreign/wing")).unwrap();
+        assert_eq!(
+            by_program_name(dir.join("foreign/wing")),
+            dir.join("foreign/wing")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A program whose file was replaced while it ran is given by the path where the replacement is (Linux says `<path> (deleted)`);
     /// a path without the word, or one whose plain path has no file, stays as it is.

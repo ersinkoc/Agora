@@ -35,6 +35,8 @@ BIN=agora
 # The older repository first until the move to the new one is done (then this list is flipped): an install that cannot check signatures
 # (no ssh-keygen, --unsigned) takes the first address that answers, and the "run again" hint names the repository that has this file.
 REPOS='ersinkoc/Agora agorawing/agora'
+# ADR-0188 (S3): the program's second name, a link to it in the same folder.
+SECOND=wing
 # The desktop app's name (its macOS bundle is $APP_NAME.app).
 APP_NAME=Agora
 # docs/security/release-key.pub (scripts/check-docs.sh keeps the two the same).
@@ -300,6 +302,7 @@ install_main() {
     # A new file beside the old one, then a rename: a running Agora keeps its program until it restarts.
     install_executable "$name" "$BIN" || die "could not write $dir/$BIN (nothing was installed)"
     say "Installed $dir/$BIN ($("$dir/$BIN" --version 2>/dev/null || echo "$version"))"
+    second_name
 
     if [ -n "$previous" ] && [ "$previous" != "$dir/$BIN" ]; then
         say "note: another $BIN is at $previous; whichever folder comes first in PATH wins"
@@ -609,6 +612,28 @@ older_than() {
 # Whether this ssh-keygen checks signatures (`-Y`, OpenSSH 8.1 and newer); an older one says "illegal option -- Y".
 keygen_signs() {
     ! ssh-keygen -Y verify < /dev/null 2>&1 | grep -q 'option -- Y'
+}
+
+# ADR-0188 (S3): the second name, `$SECOND`, a symlink to the program beside it. Made only where no `$SECOND` is, here or
+# on PATH, or where the one here is already this link (an update keeps it: it follows the rename); another program's `$SECOND` is never replaced, and is named.
+second_name() {
+    link="$dir/$SECOND"
+    if [ -L "$link" ] && [ "$(readlink "$link")" = "$BIN" ]; then
+        :
+    elif [ -e "$link" ] || [ -L "$link" ]; then
+        say "note: $link is another program and was left as it is; $BIN works the same"
+        return 0
+    elif found=$(command -v "$SECOND" 2> /dev/null) && [ -n "$found" ]; then
+        say "note: another program is named $SECOND ($found), so no second name was made; $BIN works the same"
+        return 0
+    elif ! ln -s "$BIN" "$link" 2> /dev/null; then
+        say "note: $link could not be made; $BIN works the same"
+        return 0
+    fi
+    found=$(command -v "$SECOND" 2> /dev/null || true)
+    if [ -n "$found" ] && [ "$found" != "$link" ]; then
+        say "note: the $SECOND at $found comes first in PATH and is not this one; $BIN works the same"
+    fi
 }
 
 # Whether `$1` belongs to this user (POSIX `test` has no `-O`).

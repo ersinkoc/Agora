@@ -288,6 +288,19 @@ try {
         Publish 0.3.51 0.3.51
         Install-Case $shell '' @('-Version', '0.3.51')
         Expect 'a signed release with its manifest installs' ok 'Agora 0.3.51'
+        # ADR-0188 (S3): the second name wing.exe is the program too; an install over an earlier one renews it; another program's
+        # wing.exe is left as it is, and named.
+        Expect 'the install makes the second name wing.exe, the program' ok 'Agora 0.3.51' (Join-Path $script:run 'dir\wing.exe')
+        Install-Case $shell '0.3.40' @('-Version', '0.3.51') -setup { param($r) Copy-Item -LiteralPath "$r\dir\agora.exe" -Destination "$r\dir\wing.exe" }
+        Expect 'an install over an earlier one renews its wing.exe' ok 'Agora 0.3.51' (Join-Path $script:run 'dir\wing.exe')
+        Install-Case $shell '' @('-Version', '0.3.51') -setup { param($r) Set-Content -LiteralPath "$r\dir\wing.exe" -Value 'another program' }
+        Expect-Text "another program's wing.exe is left as it is, and named" "is another program and was left as it is"
+        $kept = Get-Content -LiteralPath (Join-Path $script:run 'dir\wing.exe') -Raw
+        if ($kept.Trim() -ne 'another program') { Write-Host "FAIL [$shell] another program's wing.exe was changed"; $script:failures++ }
+        # Another program's wing elsewhere on PATH: ours could hide it, so none is made, and it is named.
+        Install-Case $shell '' @('-Version', '0.3.51') -setup { param($r) Set-Content -LiteralPath "$r\cwd\wing.cmd" -Value '@echo theirs'; $env:Path = "$env:Path;$r\cwd" }
+        Expect-Text "another program's wing elsewhere on PATH is named" 'so no second name was made'
+        if (Test-Path -LiteralPath (Join-Path $script:run 'dir\wing.exe')) { Write-Host "FAIL [$shell] a second name was made although another program has it"; $script:failures++ }
 
         $genuine = Get-Sha (Join-Path $hostDir "v0.3.51\$name")
         Publish 0.3.51 0.3.40 0.3.51 $genuine

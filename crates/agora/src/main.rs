@@ -340,6 +340,12 @@ impl Say {
         let Some(first) = words.next() else {
             return Vec::new();
         };
+        // ADR-0188 decision 4: `agora node` is the earlier name of `agora wing`; its help is the wing lines.
+        let first = if first == "node" {
+            "wing"
+        } else {
+            first.as_str()
+        };
         let named = |line: &str, word: &str| {
             line.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
                 .any(|w| w == word)
@@ -367,7 +373,14 @@ impl Say {
         } else {
             narrowed
         };
-        shown.into_iter().map(str::to_owned).collect()
+        let mut lines: Vec<String> = shown.into_iter().map(str::to_owned).collect();
+        if first == "wing" && !lines.is_empty() {
+            lines.push(format!(
+                "  {}",
+                self.text(key!("cli-usage-node-earlier"), &[])
+            ));
+        }
+        lines
     }
 
     /// What a mistyped command prints after its error: the usage of that command, and where the page of all of them is.
@@ -392,20 +405,24 @@ impl Say {
     }
 
     fn usage_error(&self) {
-        let args: Vec<String> = std::env::args().skip(1).collect();
+        let wing = started_as_wing();
+        let args = as_typed(std::env::args().skip(1).collect(), wing);
         err_line(&usage_at(
-            &self.usage_text(&args),
+            &usage_as(&self.usage_text(&args), wing),
             usage_width(&std::io::stderr()),
         ));
     }
 
-    fn help(&self, asked: &[String]) {
+    fn help(&self, asked: &[String], wing: bool) {
         let text = if self.usage_lines(asked).is_empty() {
             self.text(key!("cli-usage"), &[])
         } else {
             self.usage_text(asked)
         };
-        out_line(&usage_at(&text, usage_width(&std::io::stdout())));
+        out_line(&usage_at(
+            &usage_as(&text, wing),
+            usage_width(&std::io::stdout()),
+        ));
     }
 
     fn unknown_command(&self, word: &str) {
@@ -894,12 +911,14 @@ fn main() -> ExitCode {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("open-url")) {
         return openurlcmd::open_url(&say, std::env::args_os().skip(2));
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // ADR-0188 (S3): started by the second name `wing`, `wing run` is `agora wing run`, and the help says `wing`.
+    let wing = started_as_wing();
+    let args = as_typed(std::env::args().skip(1).collect(), wing);
     if matches!(
         args.first().map(String::as_str),
         Some("--help" | "-h" | "help")
     ) {
-        say.help(&[]);
+        say.help(&[], wing);
         return ExitCode::SUCCESS;
     }
     if matches!(
@@ -913,7 +932,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if wants_command_help(&args) {
-        say.help(&args[..args.len() - 1]);
+        say.help(&args[..args.len() - 1], wing);
         return ExitCode::SUCCESS;
     }
     let Some((words, opts)) = split(&args) else {
@@ -956,12 +975,85 @@ pub(crate) fn split(args: &[String]) -> Option<(Vec<&str>, Opts)> {
     parse(rest).map(|opts| (words, opts))
 }
 
+/// ADR-0188 decision 4 (S3): the words that follow `agora node`, which `agora wing` takes the same.
+pub(crate) const NODE_WORDS: [&str; 13] = [
+    "run",
+    "enroll",
+    "trust",
+    "untrust",
+    "follow",
+    "typing",
+    "flow",
+    "trust-alternates",
+    "secret",
+    "account",
+    "github",
+    "stdio",
+    "reset-buffer",
+];
+
+/// ADR-0188 decision 4 (S3): `agora wing <word>` is `agora node <word>`, one handler for both names, and `agora wing status` is
+/// `agora status`. `agora node` stays an alias forever: the route table keeps its words, and nothing else changes here.
+pub(crate) fn wing_words<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    match *words {
+        ["wing", "status"] => vec!["status"],
+        ["wing", word] if NODE_WORDS.contains(&word) => vec!["node", word],
+        _ => words.to_vec(),
+    }
+}
+
+/// ADR-0188 decision 4 (S3): whether this program was started by its second name, `wing`: its argv[0] (the name it was started by),
+/// not the file it runs from, which a symlink resolves on Linux. Only the reading of its words and the help depend on it.
+fn started_as_wing() -> bool {
+    std::env::args_os().next().is_some_and(|a| {
+        agora_platform::file_named(std::path::Path::new(&a), agora_platform::SECOND_NAME)
+    })
+}
+
+/// ADR-0188 (S3): the words as typed under the second name. A node word first (`wing run`, `wing trust`) is the wing command's short
+/// form, `agora wing run`; every other line (`wing status`, `wing agent list`, `wing wing run`) is the program's as typed.
+pub(crate) fn as_typed(mut args: Vec<String>, wing: bool) -> Vec<String> {
+    if wing
+        && args
+            .first()
+            .is_some_and(|w| NODE_WORDS.contains(&w.as_str()))
+    {
+        args.insert(0, "wing".to_string());
+    }
+    args
+}
+
+/// ADR-0188 (S3): usage text as the second name shows it. A line's leading command `agora wing X` reads `wing X` and any other `agora`
+/// reads `wing`, so the page names what the person can type; the text itself stays one Fluent message.
+pub(crate) fn usage_as(text: &str, wing: bool) -> String {
+    if !wing {
+        return text.to_string();
+    }
+    text.lines()
+        .map(|line| {
+            let (pad, rest) = line.split_at(line.len() - line.trim_start().len());
+            let rest = if let Some(r) = rest.strip_prefix("agora wing ") {
+                format!("wing {r}")
+            } else if let Some(r) = rest.strip_prefix("agora ") {
+                format!("wing {r}")
+            } else if rest == "agora" {
+                "wing".to_string()
+            } else {
+                rest.replace(" agora --help", " wing --help")
+            };
+            format!("{pad}{rest}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// What a command runs, given how to say things and its options.
 pub(crate) type Run<'a> = Box<dyn FnOnce(&Say, &Opts) -> ExitCode + 'a>;
 
 /// The command the words name, or `None` when they name none (the usage page). Nothing runs here.
 pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
-    let run: Run<'a> = match *words {
+    let words = wing_words(words);
+    let run: Run<'a> = match *words.as_slice() {
         // ADR-0062: plain `agora` brings this machine's Agora up and opens it.
         [] => Box::new(frontdoor::front_door),
         ["web"] => Box::new(|say, _| frontdoor::web(say)),
@@ -1248,6 +1340,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("root-update-service-folder", _) => key!("doctor-root-update-service-folder"),
         ("host-protocol", _) => key!("doctor-host-protocol"),
         ("host-events-unknown", _) => key!("doctor-host-events-unknown"),
+        ("second-name-stale", _) => key!("doctor-second-name-stale"),
         ("release-host", _) => key!("doctor-release-host"),
         ("release-host-http", _) => key!("doctor-release-host-http"),
         ("pty", Status::Ok) => key!("doctor-pty"),
@@ -1491,6 +1584,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     // ADR-0151 decision 4: the AppArmor profile that gives confined agents namespaces names a program an update moved.
     checks.extend(confinementcmd::doctor());
     checks.extend(rootstepcmd::doctor());
+    checks.extend(update::second_name_doctor());
     checks.extend(releasehost::doctor(o));
     // Certificates last 90 days and renew themselves (ADR-0085): the days left, and what a refused renewal needs.
     checks.extend(certs::checks_now(&hubcli::link_dir(), &hubcli::hub_dir(o)));
@@ -3314,9 +3408,15 @@ mod usage_page_tests {
             if NOT_FOR_PEOPLE_COMMANDS.contains(&c[0].as_str()) {
                 continue;
             }
+            // ADR-0188: the page shows `agora node`'s commands under their main word, `agora wing`.
+            let first = if c[0] == "node" {
+                "wing"
+            } else {
+                c[0].as_str()
+            };
             let found = usage.iter().any(|l| {
                 let mut w = l.split_whitespace().skip(1);
-                w.next() == Some(c[0].as_str()) && c.iter().skip(1).all(|x| has_word(l, x))
+                w.next() == Some(first) && c.iter().skip(1).all(|x| has_word(l, x))
             }) || (c.len() == 1 && c[0].is_empty());
             if !found {
                 missing.push(format!("command: agora {}", c.join(" ")));
@@ -3330,10 +3430,10 @@ mod usage_page_tests {
                 missing.push(format!("flag: {f}"));
             }
         }
-        // `agora node github` takes its operation as a word after the command, outside `route`.
+        // `agora wing github` takes its operation as a word after the command, outside `route`.
         let github = usage
             .iter()
-            .find(|l| l.starts_with("agora node github"))
+            .find(|l| l.starts_with("agora wing github"))
             .unwrap();
         let ops = source_of(
             include_str!("githubcmd.rs"),
@@ -3350,10 +3450,40 @@ mod usage_page_tests {
             .join("\n");
         for op in quoted(&arms) {
             if !has_word(github, &op) {
-                missing.push(format!("command: agora node github {op}"));
+                missing.push(format!("command: agora wing github {op}"));
             }
         }
         assert!(missing.is_empty(), "not on the usage page: {missing:#?}");
+    }
+
+    /// ADR-0188 (S3): `agora wing` and `agora node` take the same words to one handler, `agora wing status` is `agora status`,
+    /// and none of them is a first word of its own, so the second name `wing` can take them first (`wing run`).
+    #[test]
+    fn wing_and_node_name_the_same_commands() {
+        use super::{parse, route, wing_words, NODE_WORDS};
+        let opts = parse(&[]).unwrap();
+        for word in NODE_WORDS {
+            assert_eq!(wing_words(&["wing", word]), ["node", word]);
+            assert_eq!(wing_words(&["node", word]), ["node", word]);
+            assert!(route(&["wing", word], &opts).is_some(), "agora wing {word}");
+            assert!(route(&["node", word], &opts).is_some(), "agora node {word}");
+        }
+        assert_eq!(wing_words(&["wing", "status"]), ["status"]);
+        assert!(route(&["wing", "status"], &opts).is_some());
+        assert!(route(&["wing", "bogus"], &opts).is_none());
+        assert!(route(&["wing"], &opts).is_none());
+        // Every `node` arm of the table is one of these words, and they are exactly its `node` arms.
+        let node: BTreeSet<String> = commands()
+            .into_iter()
+            .filter(|c| c[0] == "node")
+            .map(|c| c[1].clone())
+            .collect();
+        let words: BTreeSet<String> = NODE_WORDS.iter().map(|w| w.to_string()).collect();
+        assert_eq!(node, words);
+        let first: BTreeSet<String> = commands().into_iter().map(|c| c[0].clone()).collect();
+        for word in NODE_WORDS {
+            assert!(!first.contains(word), "{word} is a first word too");
+        }
     }
 }
 
@@ -3436,6 +3566,68 @@ mod usage_for_tests {
             let text = say.usage_text(&args(&[word]));
             assert!(text.contains(line), "{word}: {text}");
         }
+    }
+
+    /// ADR-0188 (S3): the help of `agora node` and of `agora wing` is the wing lines, then the line that says both names always work;
+    /// no other command's help says it.
+    #[test]
+    fn the_node_and_wing_help_show_the_wing_lines_and_the_earlier_name() {
+        for say in [Say(Catalog::english()), Say(Catalog::turkish())] {
+            let earlier = say.text(key!("cli-usage-node-earlier"), &[]);
+            for asked in [
+                &["node"][..],
+                &["wing"],
+                &["node", "trust"],
+                &["wing", "trust"],
+            ] {
+                let text = say.usage_text(&args(asked));
+                assert!(text.contains("agora wing trust"), "{asked:?}: {text}");
+                assert!(!text.contains("agora node trust"), "{asked:?}: {text}");
+                assert!(text.contains(&earlier), "{asked:?}: {text}");
+            }
+            assert!(!say.usage_text(&args(&["hub"])).contains(&earlier));
+            assert!(say.text(key!("cli-usage"), &[]).contains(&earlier));
+        }
+    }
+
+    /// ADR-0188 (S3): under the second name a node word first is the wing command's short form, and the help says `wing`; under any
+    /// other name nothing changes.
+    #[test]
+    fn the_second_name_reads_wing_run_and_shows_wing_in_its_help() {
+        assert_eq!(
+            as_typed(args(&["run", "--resume", "auto"]), true),
+            args(&["wing", "run", "--resume", "auto"])
+        );
+        assert_eq!(
+            as_typed(args(&["trust", "--from-hub"]), true)[..2],
+            args(&["wing", "trust"])
+        );
+        for same in [
+            &["status"][..],
+            &["agent", "list"],
+            &["wing", "run"],
+            &["node", "run"],
+            &[],
+        ] {
+            assert_eq!(as_typed(args(same), true), args(same));
+        }
+        assert_eq!(as_typed(args(&["run"]), false), args(&["run"]));
+        let say = say();
+        let page = usage_as(&say.text(key!("cli-usage"), &[]), true);
+        assert!(page.contains("  wing run [--socket PATH]"), "{page}");
+        assert!(page.contains("  wing hub run"), "{page}");
+        assert!(
+            !page.lines().any(|l| l.trim_start().starts_with("agora ")),
+            "{page}"
+        );
+        let narrowed = usage_as(&say.usage_text(&as_typed(args(&["trust"]), true)), true);
+        assert!(narrowed.contains("  wing trust DEVICE_ID"), "{narrowed}");
+        assert!(narrowed.contains("wing --help"), "{narrowed}");
+        assert!(
+            narrowed.contains(&say.text(key!("cli-usage-node-earlier"), &[])),
+            "{narrowed}"
+        );
+        assert_eq!(usage_as("  agora wing run", false), "  agora wing run");
     }
 
     #[test]

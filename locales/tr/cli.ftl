@@ -9,8 +9,8 @@ cli-usage =
       agora down [--agents]
       agora service install|remove|status
       agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs
-      agora node run [--socket YOL] [--manifests DİZİN] [--project YOL]... [--data DİZİN] [--worktrees DİZİN] [--resume auto]
-      agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
+      agora wing run [--socket YOL] [--manifests DİZİN] [--project YOL]... [--data DİZİN] [--worktrees DİZİN] [--resume auto]
+      agora wing trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start TÜR [--cwd YOL] [--worktree] [--project AD] [--name AD] [--setting KİMLİK=DEĞER]... [--option KİMLİK]... [--prompt METİN] [--accept-project-id-change] [--socket YOL]
       agora project init [--cwd YOL] [--socket YOL]
       agora agent stop AJAN_KİMLİĞİ [--socket YOL]
@@ -24,7 +24,7 @@ cli-usage =
       agora agent explain TÜR --file EKRAN [--size SÜTUNxSATIR] [--manifests KLASÖR]
       agora open-url ADRES
       agora terminal attach AJAN_KİMLİĞİ [--socket YOL]
-      agora node stdio [--socket YOL]
+      agora wing stdio [--socket YOL]
       agora mesh stdio --socket YOL
       agora hub run [--listen ADDR] [--hub-dir DIR] [--name HOST]... [--web DIR] [--metrics] [--preview-ports FIRST-LAST]
       agora hub code [--hub-dir DIR]
@@ -60,7 +60,7 @@ cli-usage =
       agora hub record [--takeover-off | --takeover MAKİNE[,…] [--voter MAKİNE[,…]] --days N [--yes]] [--hub-dir DİZİN]
       agora hub takeover --from DOSYA [--listen ADRES] [--name AD]... [--replace] [--yes --old-hub AD] [--hub-dir DİZİN]
       agora hub takeover --from-standby [--listen ADRES] [--name AD]... [--yes --old-hub AD [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DİZİN]
-      agora node follow DOSYA [--yes --fingerprint FP]
+      agora wing follow DOSYA [--yes --fingerprint FP]
       agora hub import DOSYA [--replace] [--hub-dir DİZİN]
       agora hub machines [forget AD | forget --old] [--refuse-return] [--yes] [--hub-dir DİZİN]
       agora hub machines rename KİMLİK "Ad" [--hub-dir DİZİN]   (boş ad yeniden ana makine adını gösterir)
@@ -78,16 +78,16 @@ cli-usage =
       agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]
       agora task take-back TASK_ID --project PROJECT_ID [--board MACHINE] [--claim N] [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
-      agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
+      agora wing enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
       agora panel
-      agora node trust CİHAZ_ID AÇIK_ANAHTAR_HEX [--data DİZİN]
-      agora node trust --from-hub [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace] [--data DİZİN]
-      agora node untrust CİHAZ_ID [--data DİZİN]
-      agora node typing ask | free | status [--data DİZİN]
-      agora node flow status | off | give | give_and_check [--data DİZİN]
-      agora node secret set AD | list | remove AD [--data DİZİN]
-      agora node reset-buffer [--data DİZİN]
-      agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]
+      agora wing trust CİHAZ_ID AÇIK_ANAHTAR_HEX [--data DİZİN]
+      agora wing trust --from-hub [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace] [--data DİZİN]
+      agora wing untrust CİHAZ_ID [--data DİZİN]
+      agora wing typing ask | free | status [--data DİZİN]
+      agora wing flow status | off | give | give_and_check [--data DİZİN]
+      agora wing secret set AD | list | remove AD [--data DİZİN]
+      agora wing reset-buffer [--data DİZİN]
+      agora wing account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]
       agora history purge [--data DİZİN]
       agora workspaces [--data DİZİN] [--worktrees DİZİN] [--socket YOL]
       agora workspaces clean [--older-than 7d] [--dry-run] [--data DİZİN] [--worktrees DİZİN] [--socket YOL]
@@ -96,7 +96,8 @@ cli-usage =
       agora adapter install AD [--registry URL] [--root-key DOSYA] [--yes] | update [AD] | list | remove AD
       agora agent install AD --list DOSYA [--root-key HEX|DOSYA] [--go-back]
       agora agent source add DOSYA
-      agora node github forget EYLEM | connect | disconnect | post-commit [--project AD|YOL]
+      agora wing github forget EYLEM | connect | disconnect | post-commit [--project AD|YOL]
+      `agora node …`, `agora wing …` komutunun önceki adıdır; ikisi de her zaman çalışır.
       agora plugin new KİMLİK [KLASÖR] | check KLASÖR|DOSYA | pack KLASÖR [--out DOSYA] [--write-hashes] [--watch]
       agora doctor [--data DİZİN] [--manifests DİZİN] [--socket YOL] [--hub-dir DİZİN] [--release-url URL]
       agora manual [KONU] [--json]
@@ -181,6 +182,7 @@ cli-plugin-out-inside = Paket { $folder } klasörünün kendi içine yazılırd�
 cli-plugin-hashes-written = Dosyaların karmaları { $folder }/agora-plugin.json içine yazıldı.
 cli-plugin-packed = { $folder }, { $out } içine paketlendi ({ $bytes } bayt).
 cli-plugin-watching = { $folder } her değişiklikte yeniden paketleniyor. Durdurmak için Ctrl+C.
+cli-usage-node-earlier = `agora node …`, `agora wing …` komutunun önceki adıdır; ikisi de her zaman çalışır.
 cli-usage-all = Tüm komutlar: agora --help
 cli-unknown-command = Bilinmeyen komut “{ $word }”.
 cli-did-you-mean = `agora { $name }` demek istediniz mi?
@@ -1026,6 +1028,7 @@ doctor-host-protocol = { $mode ->
        *[no_common_version] bu Agora'nın konuştuğu bir host protokol sürümü konuşmuyor
     }.
 }
+doctor-second-name-stale = Bu programın yanındaki { $detail } bu program değil (yenilenmemiş eski bir sürüm kopyası ya da başka bir program); agora aynı şekilde çalışır. Eski bir Agora'nınsa silin ve kurulum betiğini yeniden çalıştırın.
 doctor-release-host = { $why ->
     [flag] Sürümler { $detail } adresinde aranır (--release-url ile belirlendi).
     [env] Sürümler { $detail } adresinde aranır (AGORA_RELEASE_URL değişkeniyle belirlendi).
@@ -1040,6 +1043,10 @@ cli-update-root-step-done = Yerel hizmetin çalıştırdığı kopya zaten bu s�
 cli-update-desktop-app = Bu makinedeki Agora uygulaması ({ $app }) ayrı güncellenir. { $version } sürümünden eskiyse { $version } kurulum dosyasını kurun: { $url } (.sha256 ve .sig dosyaları yanında). `agora update` orada kendisi bir şey kurmaz.
 cli-update-desktop-app-older = Bu makinedeki Agora uygulaması ({ $app }) { $have } sürümünde ve ayrı güncellenir. { $version } kurulum dosyasını kurun: { $url } (.sha256 ve .sig dosyaları yanında). `agora update` orada kendisi bir şey kurmaz.
 cli-update-done = Agora { $version } sürümüne güncellendi. Çalışan ajanlar çalışmaya devam eder; yeni sürümü kullanmak için yerel hizmeti yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmetini yeniden başlatın).
+cli-update-second-name-made = { $file } oluşturuldu: `wing` bu programın ikinci adıdır, yani `wing run` ile `agora wing run` aynıdır.
+cli-update-second-name-not-made = İkinci ad `wing`, agora'nın yanında oluşturulamadı; agora aynı şekilde çalışır.
+cli-update-second-name-not-renewed = { $file } güncellemeyle yenilenemedi; agora aynı şekilde çalışır. Yeniden oluşturmak için silin ve kurulum betiğini çalıştırın.
+cli-update-second-name-stale = { $file } bu program değil (yenilenmemiş eski bir sürüm kopyası ya da başka bir program), bu yüzden güncelleme onu olduğu gibi bıraktı; agora aynı şekilde çalışır. Eski bir Agora'nınsa silin ve kurulum betiğini yeniden çalıştırın.
 cli-update-hub-kept = Bu makine Agora'nızı çalıştırıyor, bu yüzden { $version } sürümünü diğer makineleriniz için de tutuyor: { $count } program, bu diskte { $megabytes } MB, imzalı listesine göre denetlendi. Her kanalın en yeni üç sürümünü tutar. Diğer makineleriniz pencereden ona güncellenebilir.
 cli-update-hub-keep-failed = Bu makine Agora'nızı çalıştırıyor, ama { $version } sürümü diğer makineleriniz için tutulamadı ({ $reason }). Tutmak için burada `agora hub releases add { $version }` çalıştırın.
 cli-update-agent-list-refused = Agora { $version } ile gelen kurulabilir ajan listesi saklanmadı ({ $reason }); bu makinedeki liste olduğu gibi kalıyor.

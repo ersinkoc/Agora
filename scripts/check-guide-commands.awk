@@ -5,7 +5,7 @@ NR == FNR {
     else if (/^[^[:space:]]/) usage = 0
     if (usage && $1 == "agora") {
         name = $2 ~ /^\[/ ? "" : $2
-        key = name ~ /^(hub|node|agent|task|project|mesh|terminal)$/ ? name " " $3 : name
+        key = name ~ /^(hub|wing|agent|task|project|mesh|terminal)$/ ? name " " $3 : name
         help[name] = help[name] " " $0
         if (key != name) help[key] = help[key] " " $0
     }
@@ -19,18 +19,20 @@ function check(example,    words,n,i,cmd,word,line,depth) {
     sub(/^[[:space:]]*(sudo[[:space:]]+)?(target\/release\/|\.\/)?agora[[:space:]]*/, "", example)
     sub(/[[:space:]]+#.*/, "", example)
     n = split(example, words, /[[:space:]]+/)
+    # ADR-0188: `agora node` is the earlier name of `agora wing` and always works; the usage page lists the latter.
+    if (words[1] == "node") words[1] = "wing"
     cmd = words[1] ~ /^-/ ? "" : words[1]
     if (!(cmd in help)) { error_at(example, cmd); return }
-    if (cmd ~ /^(hub|node|agent|task|project|mesh|terminal)$/ && n >= 2 && words[2] !~ /^-/) {
+    if (cmd ~ /^(hub|wing|agent|task|project|mesh|terminal)$/ && n >= 2 && words[2] !~ /^-/) {
         if (!((cmd " " words[2]) in help)) { error_at(example, words[2]); return }
         line = help[cmd " " words[2]]
     } else line = help[cmd]
     gsub(/[^a-z0-9_-]+/, " ", line)
     # The first word after these commands names an operation. Join addresses,
     # manual topics and other positional arguments are not command names.
-    depth = cmd ~ /^(adapter|agent|confinement|hub|mesh|node|pair|password|plugin|project|quota|remote|service|task|team|terminal|workspaces)$/ ? 2 : 1
+    depth = cmd ~ /^(adapter|agent|confinement|hub|mesh|wing|pair|password|plugin|project|quota|remote|service|task|team|terminal|workspaces)$/ ? 2 : 1
     if ((cmd == "hub" && words[2] ~ /^(audit|fleet|metrics-token|plugin|plugins|prices|releases|remote-helpers|ssh|standby|task-review|themes|token|user)$/) ||
-        (cmd == "node" && words[2] ~ /^(account|flow|github|secret|typing)$/) ||
+        (cmd == "wing" && words[2] ~ /^(account|flow|github|secret|typing)$/) ||
         (cmd == "agent" && words[2] == "source") || (cmd == "quota" && words[2] == "group")) depth = 3
     for (i = 1; i <= n; i++) {
         word = words[i]

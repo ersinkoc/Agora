@@ -48,6 +48,8 @@ function Install-AgoraRelease {
     $Repos = @('ersinkoc/Agora', 'agorawing/agora')
     # The address a person is told to run again (the repository that carries the file today: the older one until the move).
     $Repo = $Repos[0]
+    # ADR-0188 (S3): the program's second name, a hard link to it (a copy where the folder has none) in the same folder.
+    $Second = 'wing'
     # The desktop app's name: the folder its setup installs into under %LOCALAPPDATA%.
     $AppProduct = 'Agora'
     # docs/security/release-key.pub (scripts/check-docs.sh keeps the two the same).
@@ -407,6 +409,42 @@ function Install-AgoraRelease {
         $shown = (& $dest --version 2>$null)
         if (-not $shown) { $shown = $Version }
         Write-Host "Installed $dest ($shown)"
+        # ADR-0188 (S3): the second name, wing.exe, renewed with the program. One that is neither the program replaced nor the new one
+        # (compared by content: an unknown program is never run to ask) is another program's: left as it is, and named.
+        $secondExe = Join-Path $Dir "$Second.exe"
+        Get-ChildItem -LiteralPath $Dir -Filter "$Second.exe.old-*" -ErrorAction SilentlyContinue |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+        $ours = $true
+        $elsewhere = $null
+        if (Test-Path -LiteralPath $secondExe) {
+            $known = @((Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash)
+            if ($aside -and (Test-Path -LiteralPath $aside)) { $known += (Get-FileHash -Algorithm SHA256 -LiteralPath $aside).Hash }
+            $ours = $known -contains (Get-FileHash -Algorithm SHA256 -LiteralPath $secondExe).Hash
+        }
+        else {
+            # A person's own `wing` elsewhere on PATH: ours could hide it, so none is made.
+            $elsewhere = (Get-Command $Second -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+        }
+        if ($elsewhere) {
+            Write-Host "note: another program is named $Second ($elsewhere), so no second name was made; $Bin works the same"
+        }
+        elseif (-not $ours) {
+            Write-Host "note: $secondExe is another program and was left as it is; $Bin works the same (if it is an earlier $($Bin)'s $Second.exe, delete it and run this installer again)"
+        }
+        else {
+            $made = $true
+            if (Test-Path -LiteralPath $secondExe) {
+                # A running wing.exe cannot be replaced, but it can be renamed, as the program above.
+                try { Move-Item -LiteralPath $secondExe -Destination "$secondExe.old-$stamp" -Force } catch { $made = $false }
+            }
+            if ($made) {
+                try { New-Item -ItemType HardLink -Path $secondExe -Target $dest -ErrorAction Stop | Out-Null }
+                catch {
+                    try { Copy-Item -LiteralPath $dest -Destination $secondExe -Force -ErrorAction Stop } catch { $made = $false }
+                }
+            }
+            if (-not $made) { Write-Host "note: $secondExe could not be made; $Bin works the same" }
+        }
         if ($previous -and -not [string]::Equals($previous, $dest, [StringComparison]::OrdinalIgnoreCase)) {
             Write-Host "note: another $Bin is at $previous; whichever folder comes first in PATH wins"
         }

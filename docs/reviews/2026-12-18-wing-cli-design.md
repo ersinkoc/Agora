@@ -109,6 +109,10 @@ Other facts:
 - **`agora update`, Windows:** after `agora.exe` is replaced (the current rename-aside), `wing.exe` is renewed. The new one is a hard
   link, or a copy, of the new `agora.exe`. The old `wing.exe` is renamed aside the same way, because it may be running. If the renewal
   fails, the update still succeeds and says `wing.exe` could not be renewed.
+- **Making it (2026-12-23, t-13934):** `agora update` also makes `wing` on a machine that has none, because an updated machine is an
+  installed one. It does so only where nothing named `wing` is in that folder or on PATH, never beside the root updater's copy, says
+  so in one line, and never fails for it. The installers look at PATH too. The update that brings the first version with `wing` runs
+  the old program, so that machine gets `wing` with the update after it, or by running the installer again.
 - **The root updater:** unchanged (see 2.1).
 - **The desktop app:** unchanged. Its packages carry no CLI (`tauri.conf.json` has no `externalBin`), and `agora desktop` starts it.
 - **Service units, launchd plists, Windows services, Git hooks, agents' MCP files and hooks** keep naming the canonical `agora`

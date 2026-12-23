@@ -92,6 +92,12 @@ foreach ($shell in $shells) {
         $said = [string](& $exe --version 2>&1 | Select-Object -First 1)
         if ($said -ne "Agora $version") { Fail "the program install.ps1 put in place under $shell says '$said', not 'Agora $version'" }
         Ok "install.ps1 under $shell installed $version into a scratch folder and '$bin --version' says '$said'"
+        # ADR-0188 (S3): the second name wing.exe is the program too.
+        $wingExe = Join-Path $dir 'wing.exe'
+        if (-not (Test-Path -LiteralPath $wingExe)) { Fail "install.ps1 under $shell made no second name wing.exe" }
+        $wingSaid = [string](& $wingExe --version 2>&1 | Select-Object -First 1)
+        if ($wingSaid -ne "Agora $version") { Fail "the second name wing.exe says '$wingSaid', not 'Agora $version'" }
+        Ok "install.ps1 under $shell made the second name wing.exe, and it says '$wingSaid'"
         if ($Desktop) {
             # From 0.3.63 the release's signed desktop manifest is checked too (ADR-0019 Amendment B), and the line says so.
             $appLine = 'Desktop app: checksum and release signature verified'

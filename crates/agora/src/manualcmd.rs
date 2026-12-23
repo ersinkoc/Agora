@@ -366,13 +366,20 @@ mod tests {
                         .filter(|u| *u == name || u.starts_with(&format!("{name} ")))
                         .collect()
                 };
+                // ADR-0188: the page lists `agora node`'s commands under their main word, `agora wing`.
                 let mut name = std::iter::once("agora")
-                    .chain(cmd.iter().copied())
+                    .chain(cmd.iter().enumerate().map(|(i, w)| {
+                        if i == 0 && *w == "node" {
+                            "wing"
+                        } else {
+                            *w
+                        }
+                    }))
                     .collect::<Vec<_>>()
                     .join(" ");
                 let mut lines = on_page(&name);
                 if lines.is_empty() && cmd.len() == 2 {
-                    name = format!("agora {}", cmd[0]);
+                    name = format!("agora {}", if cmd[0] == "node" { "wing" } else { cmd[0] });
                     lines = on_page(&name);
                 }
                 assert!(!lines.is_empty(), "{}: not on the usage page: {name}", t.id);
