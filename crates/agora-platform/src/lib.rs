@@ -6926,8 +6926,10 @@ impl BrowserLauncher {
         };
         #[cfg(not(windows))]
         let mut write = |path: PathBuf, script: &str| -> io::Result<()> {
-            write_private(&path, script.as_bytes())?;
-            set_executable(&path, true)?;
+            if !is_launcher(&path, script) {
+                write_private(&path, script.as_bytes())?;
+                set_executable(&path, true)?;
+            }
             files.push(path);
             Ok(())
         };
@@ -6996,6 +6998,66 @@ exit 127
             files,
         })
     }
+}
+
+/// Whether `path` already is the launcher `install` would write: a plain file (not a link) with exactly this script and mode. Then a
+/// start leaves it, because each write waits for the disk twice (t-13860).
+#[cfg(not(windows))]
+fn is_launcher(path: &std::path::Path, script: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::symlink_metadata(path).is_ok_and(|m| {
+        m.is_file() && m.permissions().mode() & 0o7777 == 0o700 && m.len() == script.len() as u64
+    }) && std::fs::read(path).is_ok_and(|now| now == script.as_bytes())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+#[test]
+fn a_browser_launcher_is_written_again_only_when_it_differs() {
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+    let root = std::env::temp_dir().join(format!("browser-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let exe = root.join("agora");
+    let install = || BrowserLauncher::install(&root, &exe).unwrap();
+    let first = install();
+    let opener = first.shims.unwrap().join("xdg-open");
+    let good = std::fs::read(&opener).unwrap();
+    // A write replaces the file, so the same inode is a file that was left alone.
+    let inode = |p: &std::path::Path| std::fs::symlink_metadata(p).unwrap().ino();
+    let (browser_was, opener_was) = (inode(&first.browser), inode(&opener));
+    install();
+    assert_eq!(
+        inode(&first.browser),
+        browser_was,
+        "written again unchanged"
+    );
+    assert_eq!(inode(&opener), opener_was, "written again unchanged");
+    let right = |what: &str| {
+        let m = std::fs::symlink_metadata(&opener).unwrap();
+        assert!(m.is_file(), "{what}: not a plain file");
+        assert_eq!(m.permissions().mode() & 0o7777, 0o700, "{what}");
+        assert_eq!(std::fs::read(&opener).unwrap(), good, "{what}");
+    };
+    // The same length, one byte changed.
+    let mut other = good.clone();
+    *other.last_mut().unwrap() = b' ';
+    std::fs::write(&opener, &other).unwrap();
+    install();
+    right("another script");
+    std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o755)).unwrap();
+    install();
+    right("another mode");
+    // A link to a file with the right script and mode is not the launcher.
+    let aside = root.join("aside");
+    std::fs::rename(&opener, &aside).unwrap();
+    symlink(&aside, &opener).unwrap();
+    install();
+    right("a link");
+    std::fs::remove_file(&opener).unwrap();
+    install();
+    right("missing");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[cfg(all(test, target_os = "linux"))]

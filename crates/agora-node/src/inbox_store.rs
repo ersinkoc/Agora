@@ -218,8 +218,9 @@ impl Bound {
             .unwrap_or(0);
         self.count = records.len();
         self.bytes = good;
-        // A file that was not whole, or had another header, is written again (never appended after a broken tail).
-        self.rewrite = good != bytes.len() || records.is_empty();
+        // No file, one that was not whole, or one with another header is written again (never appended after a broken tail). A whole
+        // file with no message in it stays: each write waits for the disk twice, at every start for every agent (t-13860).
+        self.rewrite = good == 0 || good != bytes.len();
         self.unread = false;
         records
     }
@@ -950,6 +951,37 @@ mod tests {
                 .all(|e| !e.file_name().to_string_lossy().contains(".tmp")),
             "no temporary file left"
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-13860: the file of a run that has had no message is left as it is when the run is bound again (a node restart), and the next
+    /// message is appended to it.
+    #[test]
+    fn a_whole_empty_file_is_not_written_again() {
+        let d = dir("empty-kept");
+        let agent = AgentId::new("agent-1");
+        let run = [9u8; 16];
+        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+        store.bind(&agent, run).unwrap();
+        assert!(store.wants()[0].whole, "no file yet");
+        store.write(got(&store, &[]));
+        let path = store.path(&run);
+        assert_eq!(std::fs::read(&path).unwrap(), MAGIC);
+        drop(store);
+        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+        assert!(store.bind(&agent, run).unwrap().known);
+        assert!(!store.wants()[0].whole, "written again unchanged");
+        store.write(got(&store, &[message(1, "first")]));
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(
+            read_records(&bytes),
+            (vec![message(1, "first")], bytes.len())
+        );
+        // An empty file, without the header, is no whole one.
+        std::fs::write(&path, b"").unwrap();
+        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+        store.bind(&agent, run).unwrap();
+        assert!(store.wants()[0].whole);
         let _ = std::fs::remove_dir_all(&d);
     }
 

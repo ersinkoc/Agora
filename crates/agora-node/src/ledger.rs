@@ -2157,7 +2157,9 @@ impl Ledger {
     }
 
     /// ADR-0079 decision 9: an agent whose holder is alive was found running in it: it is not interrupted. `true` when `agent_id` was
-    /// interrupted, held by exactly this holder, and now is not (the caller then attaches it).
+    /// interrupted, held by exactly this holder, and now is not (the caller then attaches it). t-13860: it is not written here; the
+    /// caller calls [`Self::flush`] once, after the last agent it takes up. Until then the file still says "interrupted", held by that
+    /// holder, which is what a node that ends in between must leave: the next one then finds and takes up the same agents.
     pub fn reclaim(&self, agent_id: &str, holder: (u32, u64), now_ms: u64) -> bool {
         let mut st = self.st();
         let Some(e) = st.entries.get_mut(agent_id) else {
@@ -2169,8 +2171,6 @@ impl Ledger {
         e.interrupted_at_ms = 0;
         e.updated_at_ms = now_ms;
         st.dirty = true;
-        drop(st);
-        let _ = self.flush();
         true
     }
 

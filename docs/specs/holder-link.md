@@ -179,7 +179,9 @@ next frame's.
 - **When the next node starts:** it attaches to the running holder before it calls anything interrupted. For each running agent whose
   ledger entry names this holder (pid and start time, written by the node's tick, `Entry::holder_pid`/`holder_started`) it restores the
   agent, builds its terminal from the master, feeds it what the holder buffered, nudges its size (two resizes) so full-screen programs
-  redraw, registers its mesh endpoint again at the same path, and clears the interruption (`Ledger::reclaim`). The mesh endpoint is made
+  redraw, registers its mesh endpoint again at the same path, and clears the interruption (`Ledger::reclaim`). The ledger is written
+  once, after the last agent (t-13860): a node that ends before that leaves them "interrupted", held by this holder, and the next node takes
+  them up the same way. The mesh endpoint is made
   through the launch hook, so the hook is set before the agents are taken up (#906: it was set after, and a kept agent's socket was never
   served again, so its open `agora mesh stdio` bridge got `mesh.unavailable` for good). The new broker's ids (messages, tasks, leases,
   handoffs) start above every id an earlier run handed out (reserved on disk first, `MeshServer::reserve_ids`, see mesh-tools.md "Message ids"), so the

@@ -938,6 +938,132 @@ fn a_held_confined_agent_its_node_started_again_right_before_it_stopped_is_taken
     assert_eq!(lines(&log, 2).len(), 2, "started once more");
 }
 
+/// t-13860: the ledger is written once after the last take-up, not once for each agent. A node that ends between the two leaves its
+/// agents "interrupted" in the file; with `resume = auto` the next node still takes up every one that runs, as the same process,
+/// starts none of them a second time and leaves none out. One that ended in between is brought back once, as after any restart.
+#[test]
+fn a_node_that_ends_before_it_wrote_its_take_ups_down_loses_and_doubles_no_agent() {
+    if !held_supported() || !cfg!(debug_assertions) {
+        eprintln!(
+            "skipped: no start step, confinement or holder, or a release build without the seam"
+        );
+        return;
+    }
+    let (dir, home, repo, _) = held_probe_home("before-ledger");
+    // Every start and every resume appends its process and conversation.
+    let run = |how: &str| {
+        serde_json::to_string(&[
+            "/bin/sh",
+            "-c",
+            &format!("echo \"{how} $$ $0\" >> runs.log; exec sleep 600"),
+        ])
+        .unwrap()
+    };
+    let with_id = |list: String| format!("{}, \"{{session_id}}\"]", list.trim_end_matches(']'));
+    std::fs::write(
+        home.join("manifests/probe.toml"),
+        format!(
+            "kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = {}\n[resume]\nargv = {}\n[session]\nid_args = [\"{{session_id}}\"]\n",
+            run("start"),
+            with_id(run("resume")),
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("data/policy"),
+        format!(
+            "sandbox.kind.probe = worktree\nresume = auto\nresume.kinds = probe\nresume.folders = {}\n",
+            repo.display()
+        ),
+    )
+    .unwrap();
+    let log = repo.join("runs.log");
+    let service = Service::start(&home, &dir);
+    let mut pids = Vec::new();
+    for n in 1..=3 {
+        let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
+        assert_eq!(code, 0, "start: {said}");
+        let line = lines(&log, n).pop().unwrap();
+        let pid: u32 = line.split(' ').nth(1).unwrap().parse().unwrap();
+        ledger_entry(&home, &format!("agent-{n}"), |e| {
+            e["pid"] == pid
+                && e["process_started"].as_u64() != Some(0)
+                && e["session_id"].as_str().is_some_and(|s| !s.is_empty())
+        });
+        pids.push(pid);
+    }
+    service.down_keeping_agents();
+    // This node takes all three up and ends before the ledger says so; its supervisor starts it again, to the same end, until stopped.
+    let marker = dir.join("taken-up");
+    let mut supervisor = Command::new(node_program())
+        .args(["supervise", "node", "--home"])
+        .arg(&home)
+        .arg("--log")
+        .env("AGORA_HOME", &home)
+        .env("AGORA_TEST_END_AFTER_TAKE_UPS", &marker)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    while std::fs::read_to_string(&marker).map_or(true, |n| n.is_empty()) {
+        assert!(
+            Instant::now() < end,
+            "no node came to the end of its take-ups"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = supervisor.kill();
+    let _ = supervisor.wait();
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "3");
+    for n in 1..=3 {
+        let e = ledger_entry(&home, &format!("agent-{n}"), |_| true);
+        assert_ne!(e["interrupted_at_ms"].as_u64().unwrap_or(0), 0, "{e}");
+    }
+    assert!(
+        pids.iter().all(|p| running(*p)),
+        "an agent ended with its node"
+    );
+    // The third ends while no node is there.
+    assert!(Command::new("kill")
+        .args(["-9", &pids[2].to_string()])
+        .status()
+        .unwrap()
+        .success());
+
+    let _next = Service::start(&home, &dir);
+    let back = lines(&log, 4).pop().unwrap();
+    let (first, third) = (lines(&log, 3), back.split(' ').collect::<Vec<_>>());
+    assert_eq!(third[0], "resume", "{back}");
+    assert_eq!(
+        Some(third[2]),
+        first[2].split(' ').nth(2),
+        "{back}: not the third"
+    );
+    let third: u32 = third[1].parse().unwrap();
+    for (n, pid) in [(1, pids[0]), (2, pids[1]), (3, third)] {
+        let e = ledger_entry(&home, &format!("agent-{n}"), |e| {
+            e["pid"] == pid && e["interrupted_at_ms"].as_u64().unwrap_or(0) == 0
+        });
+        assert_eq!(e["confinement"], "worktree", "{e}");
+    }
+    // Longer than the gap between two rounds of resumes: nobody is started once more, and all three run.
+    std::thread::sleep(Duration::from_secs(12));
+    let runs = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(runs.lines().count(), 4, "{runs}");
+    let (_, listed) = cli(&home, &["agent", "list"]);
+    for n in 1..=3 {
+        let id = format!("agent-{n}");
+        assert!(
+            listed
+                .lines()
+                .any(|l| l.contains(&id) && l.contains("running")),
+            "{listed}"
+        );
+    }
+    assert!([pids[0], pids[1], third].iter().all(|p| running(*p)));
+}
+
 /// ADR-0160 Amendment A (t-6584 step 5): the next node takes up the confined agent the holder kept, checks that it is still the
 /// confined process the ledger recorded (the holder's child, `NoNewPrivs`, the same process), keeps its level, takes over its Git
 /// file, and removes that file when the agent is stopped. Without the check's pass (`AGORA_TEST_TAKE_UP_UNCONFINED`, a debug build's

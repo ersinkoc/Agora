@@ -2162,6 +2162,16 @@ fn test_take_up_unconfined() -> bool {
     false
 }
 
+/// A test seam, compiled into a debug build only: with `AGORA_TEST_END_AFTER_TAKE_UPS` naming a file, the node writes how many agents
+/// it took up into it and ends at once, before the ledger says so (`crates/agora/tests/node_start_step.rs`).
+#[cfg(debug_assertions)]
+fn test_end_after_take_ups(taken_up: usize) {
+    if let Some(file) = std::env::var_os("AGORA_TEST_END_AFTER_TAKE_UPS") {
+        let _ = std::fs::write(file, taken_up.to_string());
+        std::process::abort();
+    }
+}
+
 /// The project a kept run is taken up in: the one the node recorded when it started the run, for a folder the person picked as for a
 /// worktree the node made. It is never worked out again here (t-13820): that reads the folder's whole Git history, one run after
 /// another before the control socket is there, and a Git that is slow, has no room or meets a half-written file would end a run that is
@@ -2517,6 +2527,10 @@ pub(super) fn take_up_held(
         let known = (!entry.session_id.is_empty()).then(|| entry.session_id.clone());
         taken_up.push((AgentId::new(id), known));
     }
+    #[cfg(debug_assertions)]
+    test_end_after_take_ups(taken_up.len());
+    // t-13860: once for all of them, before the socket answers, instead of once for each (every write waits for the disk twice).
+    let _ = ledger.flush();
     // t-11636 slice 5c: the holder's ACL ledgers of agents it no longer runs, before the agents this node does not take up are ended.
     let refusal = if !ended.is_empty() || !ended_pipes.is_empty() {
         Some("unadopted")
