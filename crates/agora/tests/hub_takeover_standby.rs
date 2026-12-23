@@ -686,6 +686,14 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     std::fs::write(used.join("mine"), b"x").unwrap();
     let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
     assert!(!ok && out.contains("is in use"), "{out}");
+    assert!(
+        out.contains("--hub-dir DIR") && out.contains("new, empty folder"),
+        "{out}"
+    );
+    assert!(
+        out.contains("every later agora hub command") && !out.contains("--replace"),
+        "{out}"
+    );
     let names: Vec<_> = std::fs::read_dir(&used)
         .unwrap()
         .map(|e| e.unwrap().file_name())

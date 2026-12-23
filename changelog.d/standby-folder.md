@@ -1,0 +1,1 @@
+- If a standby takeover finds its destination in use, the command explains how to retry with an empty folder and keep using that folder. (t-13685)
