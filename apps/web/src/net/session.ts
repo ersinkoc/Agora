@@ -34,6 +34,10 @@ export function hubConnection(): HubConnection | undefined {
   return { url: `${scheme}://${window.location.host}/`, token };
 }
 
+/** How long a sign-in request may take: a hub that goes silent in the middle would otherwise leave the screen waiting without a word
+ *  (F518131). A browser without `AbortSignal.timeout` waits as before. */
+export const signInLimit = (): Pick<RequestInit, 'signal'> => ({ signal: AbortSignal.timeout?.(30_000) ?? null });
+
 export type SignInResult = { ok: true; token: string } | { ok: false; reason: 'refused' | 'too-many' | 'busy' | 'failed' };
 
 // Trades a one-time code (and, from another machine, the screen password: ADR-0067) for a session token and remembers it in this browser.
@@ -43,6 +47,7 @@ export async function signIn(code: string, password?: string, fetcher: typeof fe
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(password ? { code: code.trim(), password } : { code: code.trim() }),
+      ...signInLimit(),
     });
     if (r.status === 401) return { ok: false, reason: 'refused' };
     if (r.status === 429) return { ok: false, reason: 'too-many' };
@@ -80,7 +85,7 @@ function deviceJson(d: { deviceId?: string | null; name?: string | null; publicK
 /** `device`: this browser's key with its proof of possession (ADR-0067 Amendment A5.2), so the owner can trust it in the same press. */
 export async function askToSignIn(name: string, fetcher: typeof fetch = fetch, device?: Parameters<typeof deviceJson>[0]): Promise<{ ok: true; approval: Approval } | { ok: false; reason: 'too-many' | 'failed' }> {
   try {
-    const r = await fetcher('/api/pair/browser', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(device ? { name, device: deviceJson(device) } : { name }) });
+    const r = await fetcher('/api/pair/browser', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(device ? { name, device: deviceJson(device) } : { name }), ...signInLimit() });
     if (r.status === 429) return { ok: false, reason: 'too-many' };
     if (!r.ok) return { ok: false, reason: 'failed' };
     const b = (await r.json()) as { pairId?: unknown; number?: unknown; pollToken?: unknown; expiresMs?: unknown };
@@ -94,7 +99,7 @@ export async function askToSignIn(name: string, fetcher: typeof fetch = fetch, d
 /** One poll. The session comes in the answer's `x-agora-session` header, once, and is the only thing that is remembered. */
 export async function pollApproval(a: Pick<Approval, 'id' | 'token'>, fetcher: typeof fetch = fetch): Promise<ApprovalAnswer> {
   try {
-    const r = await fetcher(`/api/pair/browser/${encodeURIComponent(a.id)}`, { headers: { 'x-agora-poll': a.token } });
+    const r = await fetcher(`/api/pair/browser/${encodeURIComponent(a.id)}`, { headers: { 'x-agora-poll': a.token }, ...signInLimit() });
     if (r.status === 429) return { state: 'retry', seconds: Math.max(2, Number(r.headers.get('retry-after')) || 2) };
     if (r.status === 404) return { state: 'gone' };
     if (!r.ok) return { state: 'retry', seconds: 5 };
@@ -144,7 +149,7 @@ export interface SignInInfo { passwordRequired: boolean; passwordSet: boolean }
 // `undefined` when there is no answer: the hub is unreachable, failed, or is an older hub that answers with the page itself.
 export async function readSignInInfo(fetcher: typeof fetch = fetch): Promise<SignInInfo | undefined> {
   try {
-    const r = await fetcher('/api/session', { method: 'GET', headers: { accept: 'application/json' } });
+    const r = await fetcher('/api/session', { method: 'GET', headers: { accept: 'application/json' }, ...signInLimit() });
     if (!r.ok) return undefined;
     const body = (await r.json()) as { passwordRequired?: unknown; passwordSet?: unknown };
     return { passwordRequired: body.passwordRequired === true, passwordSet: body.passwordSet === true };

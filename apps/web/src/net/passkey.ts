@@ -2,7 +2,7 @@
 // public key; the private key stays in this device's authenticator. The browser and the hub do the checking: this file
 // only carries the messages between them.
 import { t } from '../i18n';
-import { rememberToken } from './session';
+import { rememberToken, signInLimit } from './session';
 
 export function b64urlEncode(bytes: ArrayBuffer | Uint8Array): string {
   const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -35,6 +35,7 @@ async function post(env: Env, op: string, body: unknown, bearer?: string): Promi
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
     body: JSON.stringify(body),
+    ...(op.startsWith('login-') ? signInLimit() : {}),
   });
 }
 
