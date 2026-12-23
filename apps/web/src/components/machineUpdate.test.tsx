@@ -70,6 +70,26 @@ describe('updating a machine', () => {
     expect(text()).toContain('The machine runs 0.3.50 now.');
   });
 
+  it('keeps the build at confirmation through success and refusal, then reads it anew on reopen (F519197)', async () => {
+    const next = { ...offer, version: '0.3.97' };
+    const a = actions(async () => {});
+    const render = (m: MachineModel) => act(() => root.render(
+      <MachineUpdate machine={m} offer={next} hubVersion="0.3.97" actions={a} onClose={() => {}} />,
+    ));
+    render(machine({ build: '0.3.95' }));
+    render(machine({ build: '0.3.96' }));
+    expect(text()).toContain('0.3.96 → 0.3.97');
+    await act(async () => { button(/^Update to/)!.click(); });
+    render(machine({ build: '0.3.97' }));
+    expect(text()).toContain('The machine runs 0.3.97 now.');
+    expect(text()).toContain('0.3.96 → 0.3.97');
+    render(machine({ build: '0.3.95', update: { version: '0.3.97', stage: 'refused', code: 'update.busy', atMs: 2 } }));
+    expect(text()).toContain('0.3.96 → 0.3.97');
+    act(() => root.render(null));
+    render(machine({ build: '0.3.95' }));
+    expect(text()).toContain('0.3.95 → 0.3.97');
+  });
+
   it('words a refusal, a put-back and a hub that runs an older version', async () => {
     const a = actions(async () => {});
     show(machine(), a);
@@ -81,10 +101,13 @@ describe('updating a machine', () => {
     expect(text()).toContain('went back to the version it ran');
     act(() => root.unmount());
     root = createRoot(host);
-    show(machine(), actions(async () => { throw { code: 'update.not_available' }; }));
+    const unavailable = actions(async () => { throw { code: 'update.not_available' }; });
+    show(machine(), unavailable);
     await act(async () => { button(/^Update to/)!.click(); });
     await settle();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Your Agora no longer keeps 0.3.50 (or its download ended early)');
+    show(machine({ build: '0.3.48' }), unavailable);
+    expect(text()).toContain('0.3.48 → 0.3.50');
     act(() => root.unmount());
     root = createRoot(host);
     show(machine(), actions(async () => { throw { code: 'update.not_available' }; }), () => {}, '0.3.49');

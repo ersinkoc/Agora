@@ -45,6 +45,8 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
   actions: UpdateActions;
   onClose: () => void;
 } & DialogReturnFocus) {
+  // The machine reports its new build before the result dialog closes.
+  const [fromBuild, setFromBuild] = useState<string>();
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Refusal>();
@@ -65,6 +67,7 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
   const send = async () => {
     if (busyRef.current) return;
     busyRef.current = true;
+    setFromBuild(machine.build);
     setBusy(true);
     setFailure(undefined);
     since.current = machine.update?.atMs ?? 0;
@@ -72,7 +75,10 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
       await actions.update(machine.id, offer);
       if (mounted.current) setSent(true);
     } catch (e) {
-      if (mounted.current) setFailure(refusalOf(e) ?? { code: 'error' });
+      if (mounted.current) {
+        setFromBuild(undefined);
+        setFailure(refusalOf(e) ?? { code: 'error' });
+      }
     } finally {
       busyRef.current = false;
       if (mounted.current) setBusy(false);
@@ -118,7 +124,7 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
           </div>
           <dl className="machine-update__facts m-0 grid gap-1">
             <div><dt>{t('machine-update-machine')}</dt><dd><bdi>{machine.name}</bdi>{machine.name !== machine.id && <> <bdi className="font-mono muted">{machine.id}</bdi></>}</dd></div>
-            <div><dt>{t('machine-update-version')}</dt><dd><bdi className="font-mono">{machine.build}</bdi> → <bdi className="font-mono">{offer.version}</bdi></dd></div>
+            <div><dt>{t('machine-update-version')}</dt><dd><bdi className="font-mono">{fromBuild ?? machine.build}</bdi> → <bdi className="font-mono">{offer.version}</bdi></dd></div>
             <div><dt>{t('machine-update-channel')}</dt><dd>{t(`machine-update-channel-${offer.channel}`)}</dd></div>
             <div><dt>{t('machine-update-agents')}</dt><dd>{updateAgentsLines(machine, agents).map(([key, count]) => t(key, { count })).join(' ')}</dd></div>
           </dl>

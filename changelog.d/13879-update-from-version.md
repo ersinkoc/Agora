@@ -1,0 +1,1 @@
+- The machine update result keeps the version you started from beside the new version (t-13879).
