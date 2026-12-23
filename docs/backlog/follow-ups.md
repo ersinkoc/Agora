@@ -47,11 +47,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `TaskFlowRun.last_note` joins the edge's note and the check's output with a blank line (`card_note` in `agora-mesh` flow_drive.rs), and
   the window splits at the first one, so a note with a blank line of its own (the format allows it) shows its second part in the
   output box. The full fix is a separate field for the output, to go along with the next flow schema change.
-- **A node's tick may write an older run's account, picked conversation, fork or moved conversation once** (audit t-13522, unproven,
-  Low). In `daemon/node.rs`, the supervision tick writes `set_account`, `set_picked`, `set_fork` and `set_moved` from a view that was read
-  before the supervisor's lock was let go for restarts. Unlike `set_holder_in` and `set_confinement_in`, these take no run id. A restart or
-  resume in that gap can have the old run's values written over the new run's, and the next tick writes them right a second later. Only a
-  crash inside that second keeps them for a later resume. A proof needs a test that holds a restart inside the tick.
 - **The hub is not told that events were dropped on a full disk** (t-13332). A node keeps up to 4 MiB of events in memory while its
   disk refuses them. Past that it drops the oldest and says its agents' state afresh, but nothing tells the hub or the person that
   something is missing in between. See the [full disk report](../reviews/2026-12-22-full-disk.md).
@@ -79,10 +74,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   raw list said `D`. Enabling long paths for the command fixed that case. A directory warning alone can concern an unrelated
   folder. With no names the web client reads the patch alone and does not show `paths_truncated`. Look for a second reproducer
   before changing how Changes handles read warnings.
-- **A diverged standby copy is set aside without its write-ahead log** (t-13124, F518044, by reading only). `standbyrun.rs` `move_aside`
-  renames the copy's file and then deletes what is left of the copy, its log included. When the standby was killed before, the log holds
-  the copy's last events, and the file kept for a look after the split lacks them. The log should be moved with it, as
-  `Alone::put_in_place` does for the hub's own database.
 - **A terminal agent taken up from the holder still cannot ask through Needs you** (ADR-0200 layer 1, ADR-0118 Amendment E's build
   note, t-12359). The take-up writes the hooks file afresh (`extras_for`) with a new ask binding, while the running tool keeps the one
   it read at its launch, so its question is refused `binding` and its own dialog decides, though its state reports come back with
@@ -465,6 +456,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   worktree becomes visible about 25 ms later after its asker's `MAX_HELPERS` check (made before the lock, as before), so a burst of
   such starts from one asker may pass that limit by a little more than before (agent-42's read); count starting helpers there if it
   shows.
+  On a slow disk (2026-12-23, gmktec, release build of e88880fa8, a scratch node with one agent, four starts from the command line,
+  `agora agent list` asked all the time, since it takes the lock): with 300 ms for every `fsync` a start took 1.3–2.0 s and the list never
+  more than 6 ms, so the lock is not held over a sync. With 300 ms for every write, create and rename too, the list waited once in each
+  start, 1.8–2.7 s (two runs, the longest 2.7 s in both). By the calls seen, not by a stack: the start's own lines in `events.log` (four a
+  start) and the endpoint's lock file. A plain write waits like that only when the kernel holds writers back. Not measured: a start
+  in a separate worktree and a helper an agent starts.
 - **Hub delivery to 50 windows: what t-4538 left** (t-803, t-4538, t-5189, 2026-12-09). Since t-4538, no window drops in the six
   t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
   A 30-minute soak and slow windows were measured in t-5189 and need nothing
@@ -1105,3 +1102,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The old console view's numbers strip counts agents of an away machine as working** (F518767, t-13513). `FleetConsole`'s strip counts by its
   own filter (`fleetCounts`), which lists those agents too, so the number and the filter have to change together. The window's Home and status
   bar use `workingCounts` already.
+- **With the local service's table of open files full, `agora agent prompt` (and any command that needs the service) says "No local service is
+  listening … Start it with `agora node run`"** (t-13471, seen on a scratch node under a hard limit of 120): the connection is refused, not
+  absent, and a person who follows the advice starts a second one. `agora status` and `agora doctor` name the cause.
+- **The first look at the devices' limits after a start does not tell an unreadable file from an empty one** (t-13471, read, not
+  seen): `DeviceLimits` compares later looks only. The standing grants and shared items do tell (F518622).
