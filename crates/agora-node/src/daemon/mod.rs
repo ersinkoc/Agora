@@ -48,6 +48,21 @@ use workers::*;
 pub use workers::{load_manifests, DRAIN_WAIT, LOCK_RETRY_UNTIL, LOCK_WAIT, LOOP_WAIT};
 
 const TICK: Duration = Duration::from_millis(100);
+
+/// t-13731: rests `time` between two looks of a background thread, in one sleep: a thread that woke every 100 ms only to see `stop`
+/// kept an idle laptop's processor from its deep sleep. Whoever sets `stop` unparks the thread after it ([`Node`]'s drop does).
+/// Returns whether the thread is to end.
+pub(crate) fn rest(time: Duration, stop: &AtomicBool) -> bool {
+    let from = Instant::now();
+    while !stop.load(Ordering::Acquire) {
+        let left = time.saturating_sub(from.elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        std::thread::park_timeout(left);
+    }
+    true
+}
 /// How often each agent's workspace is checked for uncommitted changes.
 const GIT_POLL: Duration = Duration::from_secs(5);
 /// In the event buffer's folder: the producer (node id) whose events the log holds.

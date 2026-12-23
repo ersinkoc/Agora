@@ -2614,12 +2614,7 @@ impl Node {
                                 typing_said = Some(typing);
                             }
                         }
-                        for _ in 0..20 {
-                            if stop.load(Ordering::Acquire) {
-                                return;
-                            }
-                            std::thread::sleep(Duration::from_millis(100));
-                        }
+                        rest(Duration::from_secs(2), &stop);
                     }
                 })?
         };
@@ -2637,12 +2632,7 @@ impl Node {
                         for f in previews.sweep(now_ms()) {
                             ev.preview_changed(f);
                         }
-                        for _ in 0..10 {
-                            if stop.load(Ordering::Acquire) {
-                                return;
-                            }
-                            std::thread::sleep(Duration::from_millis(100));
-                        }
+                        rest(Duration::from_secs(1), &stop);
                     }
                 })?
         };
@@ -2722,10 +2712,7 @@ impl Node {
                         }
                         while !stop.load(Ordering::Acquire) {
                             mail_resume_round(&mail_ctx, &mesh, &mut state);
-                            let until = Instant::now() + MAIL_RESUME_EVERY;
-                            while Instant::now() < until && !stop.load(Ordering::Acquire) {
-                                std::thread::sleep(TICK);
-                            }
+                            rest(MAIL_RESUME_EVERY, &stop);
                         }
                     })?,
             )

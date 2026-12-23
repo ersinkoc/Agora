@@ -1,0 +1,1 @@
+- While nothing happens, Agora wakes a laptop's processor about a third less often: seven of its background tasks no longer wake ten times a second only to see whether Agora is stopping.

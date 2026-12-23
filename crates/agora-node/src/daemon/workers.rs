@@ -441,10 +441,7 @@ pub(super) fn watch_held(
                 }
             }
         }
-        let until = Instant::now() + crate::held_watch::tick();
-        while Instant::now() < until && !stop.load(Ordering::Acquire) {
-            std::thread::sleep(TICK);
-        }
+        crate::daemon::rest(crate::held_watch::tick(), stop);
     }
 }
 
@@ -736,9 +733,7 @@ impl Drop for Node {
     fn drop(&mut self) {
         // Before the control server ends (it can take up to its poll time): a command that comes meanwhile is refused, not run.
         self.stop.store(true, Ordering::Release);
-        if let Some(worker) = &self.github_watch {
-            worker.thread().unpark();
-        }
+        self.wake_resting();
         // Shutdown safety: an agent's end seen from here on is the stop's doing, never an end in the ledger.
         self.ledger.stopping();
         drop(self.server.take());
@@ -872,6 +867,24 @@ impl Node {
         if !self.jobs.wait_stopped(until) {
             // Operational log, not UI text.
             crate::log_line!("jobs: a running job had not ended when the node did");
+        }
+    }
+
+    /// Wakes the threads that rest until their next look ([`rest`]), after the stop is set, so none is waited for longer than its work.
+    fn wake_resting(&self) {
+        for worker in [
+            &self.github_watch,
+            &self.mail_resume,
+            &self.held_watch,
+            &self.preview_notice,
+            &self.browser_notice,
+            &self.devices_watch,
+            &self.preview_watch,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            worker.thread().unpark();
         }
     }
 
@@ -1029,12 +1042,8 @@ pub(super) fn notice_ports(
         std::collections::BTreeSet::new();
     let mut wait = EVERY;
     loop {
-        let waited = Instant::now();
-        while waited.elapsed() < wait {
-            if stop.load(Ordering::Acquire) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        if crate::daemon::rest(wait, stop) {
+            return;
         }
         let Some(roots) = lock_unless(sup, stop).map(|s| s.running_roots()) else {
             return;
@@ -1120,12 +1129,8 @@ pub(super) fn notice_browsers(
     let mut ports = crate::browser_notice::Ports::default();
     let mut wait = EVERY;
     loop {
-        let waited = Instant::now();
-        while waited.elapsed() < wait {
-            if stop.load(Ordering::Acquire) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        if crate::daemon::rest(wait, stop) {
+            return;
         }
         let Some(roots) = lock_unless(sup, stop).map(|s| s.running_roots()) else {
             return;

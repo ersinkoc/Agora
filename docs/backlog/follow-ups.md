@@ -21,6 +21,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   restart (F518958) stays "Doing" there with no way to remove it. It belongs after [ADR-0125 Amendment
   D](../adr/0125-review-a-task-before-accepting-it.md): editing cards that the machine forgets would be worse. The edits would go to
   `crates/agora-node/src/mesh_server/server.rs` `edit_own_board`, which serves only a board on the board store today.
+- **An idle Agora still wakes a laptop about 170 times a second** (t-13731, measured in
+  [performance.md](../design/performance.md)). Left, largest first: the hub and node links look every 50 ms
+  (`crates/agora-node/src/uplink_client.rs` `TICK`, `crates/agora-hub/src/server/mod.rs` `ACK_IDLE`); the inbox writer every 50 ms
+  (`mesh_server/server.rs` `INBOX_FLUSH_EVERY`); the supervision loop, the Git watch and the workspace clean-up every 100 ms (`daemon/mod.rs`
+  `TICK`; the last two are also woken through a flag); the control socket (`control/mod.rs` `POLL`); the stop watch of node and hub
+  (`crates/agora/src/main.rs` `STOP_POLL`, `hubcli.rs` `stop_request`), which could wait on a pipe the signal writes to; the keeper, 42 a
+  second with agents and nothing to do (`crates/agora/src/hold.rs` `tick`).
+- **A hub commits each stored event by itself** (t-13731, traced). With 8 quiet agents it writes 7.5 KB a second to disk, about 650 MB a day.
+  Nearly all of it is each agent's use of the machine, said again once a minute as ADR-0197 wants (`crates/agora-node/src/agent_resources.rs`
+  `SAY_AGAIN_MS`): 60 bytes, but one commit of four pages (`crates/agora-hub/src/store.rs` `append`), eight times within a millisecond. The
+  plan: store the events that already wait on a node's link in one transaction, without waiting for more.
 - **Two web timing tests fail under load** (t-13602). In a whole vitest run with three workers on WHITE, `src/net/fleetMap.test.ts`
   "lays out 100 agents quickly" took 5.1 ms against its 4 ms limit, and `src/net/markdown.test.ts` "reads a long line of spaces in
   linear time" took 235 ms against 200. Both are green run alone. A limit measured against a baseline taken in the same run, or a

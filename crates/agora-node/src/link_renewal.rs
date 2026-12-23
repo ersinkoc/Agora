@@ -1120,6 +1120,7 @@ impl Drop for Timer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(t) = self.thread.take() {
+            t.thread().unpark();
             let _ = t.join();
         }
     }
@@ -1138,14 +1139,7 @@ pub fn spawn(renewer: Arc<Renewer>) -> io::Result<Timer> {
                     let wait =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| renewer.tick().1))
                             .unwrap_or_else(|_| renewer.backoff());
-                    let end = std::time::Instant::now() + wait;
-                    while !stop.load(Ordering::Acquire) {
-                        let left = end.saturating_duration_since(std::time::Instant::now());
-                        if left.is_zero() {
-                            break;
-                        }
-                        std::thread::sleep(left.min(Duration::from_millis(100)));
-                    }
+                    crate::daemon::rest(wait, &stop);
                 }
             })?
     };

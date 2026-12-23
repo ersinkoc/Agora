@@ -252,6 +252,48 @@ With the same agents idle instead of waiting, B's node took 1.090, so the node s
 
 The node had 449 → 529 descriptors open with 40 waiting agents and 1,309 with 100 in B; it asks for a limit of 10,240.
 
+#### What does Agora cost on a Mac laptop while nothing happens? (t-13731, 2026-12-23)
+
+Release builds of `0e21d0b38` on macOS 27.2.1 (Apple silicon, 10 cores, on mains power), in an own home. Hub, node and keeper ran on the same
+machine, with quiet test agents in one clean repository. Read from `proc_pid_rusage`, which needs no extra right: CPU in percent of one
+core, wake-ups (interrupts that ended a wait) a second, bytes written a second. Each figure is the mean of two stretches of 90 or 120
+seconds after 30 to 60 seconds of rest. Supervisors and the agents' `agora mesh stdio` programs used 0.0 in every state.
+
+| State | Node CPU | Node's git and other helpers | Node wake-ups | Keeper CPU / wake-ups | Hub CPU / wake-ups | Hub to disk |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| No agent | 0.46 | none | 193 | not running | 0.24 / 51 | under 0.7 KB |
+| 8 quiet agents | 0.91 | 0.53 | 207 | 0.12 / 42 | 0.25 / 51 | 3.5 to 7.5 KB |
+| 8 agents that wait in `inbox_wait` | 1.10 | not read | 286 | 0.12 / 42 | 0.24 / 51 | 3.5 to 3.8 KB |
+| 8 quiet agents, a window in front | 0.97 | 0.50 | 207 | 0.13 / 42 | 0.41 / 90 | 4.9 to 8.5 KB |
+| The same, the window told it is hidden | 0.97 | 0.54 | 207 | 0.13 / 42 | 0.41 / 90 | 2.5 to 5.3 KB |
+| 8 quiet agents, hub gone for 1 to 5 minutes | 1.27 | 0.53 | 197 | 0.12 / 42 | not running | not running |
+
+The browser of that window (Chrome without a screen) used 0.34 to 0.47 % in front and 0.16 to 0.23 % hidden, with 4 to 6 wake-ups.
+
+**Largest cause, fixed.** Seven threads slept in steps of 100 ms only to see whether the node is stopping: the watches for held work, ports,
+browsers, trusted devices and previews, the resume for mail (`daemon/node.rs`, `daemon/workers.rs`) and the certificate timer
+(`link_renewal.rs`). Each now rests for its whole period (`daemon::rest`), and the stop wakes it. In the order after, before, after:
+
+| State | | CPU | Wake-ups |
+| --- | --- | ---: | ---: |
+| No agent | before | 0.43 | 183 |
+| | after | 0.34 | 121 |
+| 8 quiet agents | before | 0.88 | 207 |
+| | after | 0.80 | 145 |
+
+**What the hub writes** with 8 quiet agents, over 300 s: 7.5 KB a second to disk, of which it writes 4.0 itself; the rest may be the file
+system's share, which is not proven. It stored 48 events, 40 of them an agent's use of the machine, said again once a minute. Each was its own
+commit of four pages: 198 frames in the write-ahead log for about 3 KB of events, and 14 checkpoints. No other file of the hub changed.
+
+**What is left**, by CPU per thread with no agent (before the change): the link to the hub 0.11 %, the supervision loop 0.08, the inbox writer
+0.03, the control socket 0.02. They and the smaller ones are in the [follow-ups](../backlog/follow-ups.md).
+
+**Proposed budget** for a laptop, next to the 1 % for 50 terminals: with no agent, node and hub together at most 0.3 % of one core and 50
+wake-ups a second. Today they use 0.58 % and 172.
+
+Not tried: the lid closed, sleep and wake, a window in a real background tab, battery power, the hub gone for longer than five minutes (the
+node then dials every 30 seconds instead of every 1.5), and the waiting agents after t-13368.
+
 #### How much of the idle node goes to the inbox writer? (t-13360)
 
 On WHITE at `8f4eb36c2` two instrumented release runs with 40 quiet terminals attributed 78.8% and 81.1%

@@ -4090,3 +4090,71 @@ mod full_disk_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod rest_tests {
+    use super::super::*;
+
+    /// t-13731: a rest lasts its time although something else woke the thread, and ends at once when the stop is set and the thread woken.
+    #[test]
+    fn a_rest_lasts_its_time_and_ends_with_the_stop() {
+        let stop = Arc::new(AtomicBool::new(false));
+        std::thread::current().unpark();
+        let from = Instant::now();
+        assert!(!rest(Duration::from_millis(60), &stop));
+        assert!(from.elapsed() >= Duration::from_millis(60));
+        let resting = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || rest(Duration::from_secs(3600), &stop))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        resting.thread().unpark();
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!resting.is_finished(), "a wake without the stop");
+        stop.store(true, Ordering::Release);
+        resting.thread().unpark();
+        assert!(resting.join().unwrap());
+        // Told while it is at work, which also uses up the wake: it does not rest again.
+        let stop = Arc::new(AtomicBool::new(false));
+        let (told, tell) = std::sync::mpsc::channel::<()>();
+        let working = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                tell.recv().unwrap();
+                std::thread::park_timeout(Duration::ZERO);
+                rest(Duration::from_secs(3600), &stop)
+            })
+        };
+        stop.store(true, Ordering::Release);
+        working.thread().unpark();
+        told.send(()).unwrap();
+        assert!(working.join().unwrap());
+    }
+
+    /// t-13731: a node that is dropped wakes every thread that rests; none is waited for until its next look (five seconds and more).
+    #[test]
+    fn a_node_that_stops_wakes_its_resting_threads() {
+        let root = std::env::temp_dir().join(format!("agora-rest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        let node = Node::start(&NodeConfig {
+            resume_all: false,
+            node_id: "n".into(),
+            socket: root.join("n.sock"),
+            data_dir: root.join("data"),
+            worktree_root: root.join("worktrees"),
+            manifests_dir: root.join("manifests"),
+            projects: vec![],
+            limits: Default::default(),
+        })
+        .unwrap();
+        // Every thread is in its first rest by now.
+        std::thread::sleep(Duration::from_millis(500));
+        let from = Instant::now();
+        drop(node);
+        let took = from.elapsed();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+    }
+}
