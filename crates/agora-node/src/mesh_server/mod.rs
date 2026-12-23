@@ -359,6 +359,12 @@ pub trait TakeNextGate: Send + Sync {
     /// The run of `agent` now, or why it may not ask (`unknown_run`; `skips_permissions` while its mode acts without asking).
     fn run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str>;
 
+    /// A positive answer rules out unsolicited ADR-0190 notices for this run.
+    /// Unknown modes and a busy supervisor keep the short read timeout.
+    fn plain_mesh_run(&self, _agent: &AgentId, _run: [u8; 16]) -> bool {
+        false
+    }
+
     fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
         self.run(agent)
     }

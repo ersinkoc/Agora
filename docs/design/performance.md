@@ -306,6 +306,129 @@ process exit, adapter output or a new request and wait at most until the next de
 signals from the holder as well as local processes, and must preserve shutdown, retry and restart timing.
 The supervision cadence did not change.
 
+#### What wakes supervision on Linux (t-13360)
+
+The node's `agora-supervise` thread finishes a pass and then waits 100 ms.
+The Git watcher, per-agent mesh listeners, inbox writer and terminal actors
+have separate waits. A longer supervision interval would also delay these
+checks unless each has a wake or a deadline.
+
+| Work on the supervision thread | Event or time needed before slowing the loop |
+| --- | --- |
+| Stop and changes under the supervisor lock | A stop, start, resume, adoption, handoff, visibility or policy change. Keep the test hold independent. |
+| Local and held PTY exit | Both actors publish status in `program_ended` after draining. Register under the lock that reads exit status and wake after publishing and unlocking. |
+| Pending launch and terminal detection | Earliest restart, resize nudge, foreground lookup (shell every 2 s), detection and confirmation, with input and visibility changes able to advance the deadline. |
+| Adapters, held jobs and terminal modes | Reader readiness, disconnection, kept-end queue, restart deadline, one-second mode check and bounded writes still due. |
+| Process and session records | Grant, holder, account, fork, run and PID changes, session file scan (3 s), usage read (1 s), scan (5 s), final usage on exit and write retries. |
+| Quota and login routes | File, status and command results, work state changes and timed rechecks. |
+| Dispatch, notices and shared items | Queue arrival, typing and readiness, expiry, unread changes, notice check (1 s), team sweep (2 s), overdue check (60 s) and shared-item retries. |
+| Chat, approvals and sign-in | Request arrival, cancellation, loss of a live person, chat flush and each expiry. Keep wall-clock checks and refusal delivery outside the lock. |
+| Resources, jobs, ledger and buffered events | Running count, budget, link and job changes, agent samples (10 s), machine and memory checks (30 s), ledger retry (1 s) and pending publications. |
+
+A possible exit wake is a channel with one place for the whole node.
+A full place already promises another scan. A receiver must fall back
+to a timed wait on disconnection. Calling `recv_timeout` repeatedly on a
+disconnected channel would spin. Adding the wake alone would leave the
+same steady idle work, so it remains a design note.
+
+**Linux measurements on blackview, 2026-12-23.**
+
+One offline release node (8dde7e609), 40 held test terminals, 30 seconds to settle,
+then three consecutive minutes. The connected fixture completes MCP initialization
+once per terminal, without an open call. No hub. Node CPU is from `/proc/PID/stat`.
+Thread CPU and times scheduled per second are from `schedstat` for threads present
+at both ends of each minute. CPU is percent of one core. Other work ran on this
+machine, so compare scheduling rates rather than CPU between runs.
+
+| Connections | Minute | Node | Supervisor | Listeners | Listener runs/s | Connection CPU | Connection runs/s |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 1 | 2.733 | 0.661 | 1.332 | 399.9 | 0.000 | 0.0 |
+| 0 | 2 | 2.733 | 0.672 | 1.341 | 400.3 | 0.000 | 0.0 |
+| 0 | 3 | 2.733 | 0.688 | 1.347 | 399.9 | 0.000 | 0.0 |
+| 40 | 1 | 2.566 | 0.508 | 0.858 | 400.7 | 0.620 | 387.0 |
+| 40 | 2 | 2.783 | 0.549 | 0.941 | 401.1 | 0.644 | 386.8 |
+| 40 | 3 | 2.766 | 0.552 | 0.945 | 400.7 | 0.640 | 387.1 |
+
+Supervision took 0.51–0.69% of one core. Keep its 100 ms interval until the
+events and deadlines above can wake it. The two sets of Mesh threads together
+used 1.48–1.59% with one open connection per terminal.
+
+#### Idle Mesh reads on Unix (2026-12-23)
+
+On blackview, two release builds of `bb9f8f66d`, first unchanged, then with both the listener
+and connection changes. Each offline node held 40 test terminals with one initialized MCP
+connection each, no open calls. After 30 seconds to settle, three consecutive minutes
+of CPU time as percent of one core. Scheduling counts come from per-thread `schedstat`.
+The client sent one ping per connection after all three minutes.
+
+| Build | Minute | Node | Listeners | Runs/s | Connections | Runs/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 1 | 2.749 | 0.889 | 400.9 | 0.630 | 387.1 |
+| Before | 2 | 2.699 | 0.886 | 401.0 | 0.618 | 387.7 |
+| Before | 3 | 2.733 | 0.884 | 400.9 | 0.636 | 387.0 |
+| Both | 1 | 1.400 | 0.018 | 8.0 | 0.016 | 7.7 |
+| Both | 2 | 1.333 | 0.018 | 8.0 | 0.017 | 7.9 |
+| Both | 3 | 1.383 | 0.018 | 8.0 | 0.018 | 8.0 |
+
+First reply in ms (p50 / p95 / maximum, nearest rank, 40 per build).
+Before 0.059 / 0.081 / 0.121 and Both 0.059 / 0.088 / 0.129.
+
+Together the changes lowered mean node CPU from 2.73% to 1.37% of a core.
+The median first reply time was unchanged to the nearest microsecond. The
+small sample shows a slightly longer tail with both changes.
+
+A connection waits up to five seconds for new input only after initialization
+on a known non-host terminal with nothing outstanding. New input wakes it
+immediately. Closing the stream ends the wait on shutdown. Unknown runs,
+host notifications, requests still waiting, shared launches that can be revoked
+and incomplete lines keep the short timeout.
+
+Of the remaining 1.37%, supervision used 0.63%, terminal actors 0.18% and the 50 ms inbox writer 0.14%.
+Git used 0.055%, browser notices 0.036%, Mesh reads and listeners together 0.035%. Each smaller 100 ms loop used at most 0.021%.
+Threads present at both sample boundaries accounted for 1.24% of a core. The rest was unattributed.
+
+#### An untouched browser window on Linux (2026-12-23)
+
+On blackview at `bb9f8f66d`, a Chromium window at 1440 × 900 showed one project
+with 40 fake agents (10 working, 30 idle) and no new terminal output. Agents
+included the default pane. Each sample lasted 75 seconds after settling. The
+production build used React profiling. The main thread column uses CDP
+`ThreadTime`, the compositor column uses Linux `schedstat`. Both are percentages
+of one core. Headless Chromium still reported a visible page after minimizing.
+The hidden samples set the document visibility properties and dispatched
+`visibilitychange`, so they measure the app without browser background throttling.
+
+| Place | Visibility | Live events | React commits | Main thread | Compositor |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Home | Visible | 41 | 11 | 0.933% | 3.048% |
+| Home | Simulated hidden | 81 | 10 | 0.448% | 0.074% |
+| Agents | Visible | 81 | 16 | 1.880% | 3.266% |
+| Agents | Simulated hidden | 81 | 18 | 0.893% | 0.084% |
+
+The two Home sections together averaged 2.43 ms per visible commit in which
+they rendered and 2.47 ms when hidden. The whole tree averaged 4.28 and
+5.05 ms respectively. Resource and reachability events continued to arrive.
+
+In separate ten-minute simulated hidden samples, JavaScript heap after forced
+collection went from 17.307 to 17.342 MiB for Agents (409 events) and from
+16.374 to 16.691 MiB for Home (410 events). These two readings per page
+cannot establish a long-term growth rate. Other jobs overlapped these samples.
+
+#### Returning unused memory on Linux (t-13492, 2026-12-23)
+
+After the running agent count falls and stays unchanged for 30 seconds, the node asks
+glibc to return unused pages, at most once in five minutes. Another fall restarts the
+wait. A rise cancels it. A separate worker runs `malloc_trim(0)`.
+
+After ten mixed rounds and a 15-second pause, anonymous node PSS was 28.5 MiB
+with two calls and 48.3 MiB without them. The calls took 2.004 and 2.048 ms.
+In a separate test, a terminal exchanged numbered lines continuously while
+the count fell from 41 to 40 twenty times. In alternating control and trim rounds,
+the median of the longest delivery gaps in a 250 ms window around the request
+was 1.09 and 1.46 ms respectively. The maxima were 2.60 and 3.54 ms.
+No clear visible interruption, some wider tails, no claim of equality.
+See the [service measurements](../reviews/2026-12-22-service-long-run.md).
+
 ### History replay (ADR-0100 step 2, 2026-11-22)
 
 `cargo run --release -p agora-bench -- history` (Linux, development machine, 30 runs). The lock figures are the capture that runs under

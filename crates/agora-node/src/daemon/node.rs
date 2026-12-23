@@ -1540,6 +1540,7 @@ impl Node {
                 .spawn(move || {
                     let mut reported = (u32::MAX, u32::MAX);
                     let mut reported_memory = 0u64;
+                    let mut idle_memory = IdleMemory::default();
                     let mut memory_checked = Instant::now();
                     let mut machine = crate::machine::MachineGate::default();
                     // ADR-0197 (t-11275): what each running agent uses, read every `READ_EVERY_MS`; said to the hub only while it agreed on
@@ -2364,6 +2365,9 @@ impl Node {
                         }
                         let running = u32::try_from(views.iter().filter(|v| v.running).count())
                             .unwrap_or(u32::MAX);
+                        if idle_memory.due(now_i, running) {
+                            agora_platform::release_idle_memory();
+                        }
                         let count_changed = (running, running) != reported;
                         let mut say = machine_due;
                         if count_changed

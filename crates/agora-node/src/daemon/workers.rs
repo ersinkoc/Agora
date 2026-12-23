@@ -2,6 +2,37 @@
 
 use super::*;
 
+/// After a fall in the number of running agents, wait for a stable count.
+/// An increase cancels the request. Another fall starts the wait again.
+#[derive(Default)]
+pub(super) struct IdleMemory {
+    running: u32,
+    quiet_since: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl IdleMemory {
+    pub(super) fn due(&mut self, now: Instant, running: u32) -> bool {
+        if running != self.running {
+            self.quiet_since = (running < self.running).then_some(now);
+            self.running = running;
+        }
+        let Some(since) = self.quiet_since else {
+            return false;
+        };
+        if now.duration_since(since) < Duration::from_secs(30)
+            || self
+                .last
+                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(300))
+        {
+            return false;
+        }
+        self.last = Some(now);
+        self.quiet_since = None;
+        true
+    }
+}
+
 /// How often the memory of running agents is measured between changes in their number.
 pub(super) const MEMORY_CHECK: Duration = Duration::from_secs(30);
 
@@ -3139,5 +3170,45 @@ mod kept_take_up_tests {
         };
         assert_eq!(kept_take_up(SID, recorded, || passed(SID)), None);
         assert_eq!(calls.get(), 2);
+    }
+}
+
+#[cfg(test)]
+mod idle_memory_tests {
+    use super::*;
+
+    #[test]
+    fn a_fall_waits_for_a_stable_count_even_with_agents_left() {
+        let mut gate = IdleMemory::default();
+        let start = Instant::now();
+        let mut due = |s, n| gate.due(start + Duration::from_secs(s), n);
+        assert!(!due(0, 40));
+        assert!(!due(600, 40));
+        assert!(!due(601, 35));
+        assert!(!due(630, 34));
+        assert!(!due(631, 34));
+        assert!(!due(659, 34));
+        assert!(due(660, 34));
+        assert!(!due(661, 34));
+        assert!(!due(1200, 34));
+    }
+
+    #[test]
+    fn a_rise_cancels_the_wait_and_trims_are_five_minutes_apart() {
+        let mut gate = IdleMemory::default();
+        let start = Instant::now();
+        let mut due = |s, n| gate.due(start + Duration::from_secs(s), n);
+        assert!(!due(0, 0));
+        assert!(!due(600, 0));
+        assert!(!due(601, 2));
+        assert!(!due(610, 1));
+        assert!(!due(639, 2));
+        assert!(!due(700, 2));
+        assert!(!due(701, 1));
+        assert!(due(731, 1));
+        assert!(!due(732, 0));
+        assert!(!due(1030, 0));
+        assert!(due(1031, 0));
+        assert!(!due(2000, 0));
     }
 }

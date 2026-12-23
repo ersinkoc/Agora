@@ -7375,6 +7375,12 @@ pub fn start_step() -> std::process::ExitCode {
     }
 }
 
+/// Ask the allocator to return unused pages after a quiet spell, where supported.
+pub fn release_idle_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    linux::release_idle_memory();
+}
+
 /// t-13471: raises this process's soft limit on open files to its hard one, at most 10,240, and answers the limit it was given and
 /// the one it has now; `None` where there is no such limit (Windows). The node, the holder, the hub and its standby call it once, first thing: a
 /// login gives 1,024 on Linux and may give 256 on macOS, and a node needs about ten for each agent and three for its connection.

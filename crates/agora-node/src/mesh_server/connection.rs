@@ -1533,6 +1533,43 @@ fn prompt_reply(
     Some((answer, held))
 }
 
+impl Session<'_> {
+    fn idle(&self) -> bool {
+        self.conn.initialized()
+            && self.waiting.is_empty()
+            && self.owned.ids.is_empty()
+            && self.spawn_waits.is_empty()
+            && self.inbox_waits.is_empty()
+            && self.job_wait.is_none()
+            && self.batches.is_empty()
+            && self.starts.tickets.is_empty()
+            && self.starts.outputs.is_empty()
+            && self.launches.held.iter().all(|h| h.told)
+    }
+}
+
+/// A long timeout only for the first bytes of a new line. read_until can
+/// issue multiple reads, so a fragment needs POLL again before it continues.
+fn read_mesh_line(
+    reader: &mut BufReader<LocalStream>,
+    line: &mut Vec<u8>,
+    room: u64,
+    idle: bool,
+    long: &mut bool,
+) -> io::Result<usize> {
+    if idle && !*long {
+        *long = reader
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .is_ok();
+    }
+    if *long && (!idle || !reader.fill_buf()?.contains(&b'\n')) {
+        reader.get_ref().set_read_timeout(Some(POLL))?;
+        *long = false;
+    }
+    reader.take(room).read_until(b'\n', line)
+}
+
 /// One connection: newline-delimited JSON-RPC in, replies out. Questions that wait for an answer are polled each
 /// time the read times out, so a pending `ask` never blocks the agent's other calls.
 pub(super) fn serve(
@@ -1584,12 +1621,29 @@ pub(super) fn serve(
     let mut counted = WaitsCounted { mesh, agent, n: 0 };
     let mut line: Vec<u8> = Vec::new();
     let mut first = true;
+    let mut long = false;
+    let mut plain = false;
+    let mut checked: Option<Instant> = None;
     while !stop.load(Ordering::Acquire) {
         counted.sync(s.inbox_waits.len());
         // At most one byte past the limit is read into the line: a client that keeps sending without a newline is cut off
         // there, instead of growing the line (and holding this loop) for as long as it sends.
         let room = (MAX_LINE + 1).saturating_sub(line.len()) as u64;
-        match (&mut reader).take(room).read_until(b'\n', &mut line) {
+        // F518450: unregister shuts the stream down even just before the read.
+        // Do not infer the run's mode from the absence of a pending notice.
+        let quiet = cfg!(unix) && line.is_empty() && reader.buffer().is_empty() && s.idle();
+        if quiet && !plain && checked.is_none_or(|last| last.elapsed() >= Duration::from_secs(5)) {
+            // A busy supervisor can give a temporary negative at startup.
+            checked = Some(Instant::now());
+            plain = s.github_reporting_run.is_some_and(|run| {
+                links
+                    .take_next
+                    .live_gate()
+                    .is_some_and(|gate| gate.plain_mesh_run(agent, run))
+            });
+        }
+        let idle = quiet && plain;
+        match read_mesh_line(&mut reader, &mut line, room, idle, &mut long) {
             Ok(0) => break,
             Ok(_) if line.len() > MAX_LINE => break,
             Ok(_) if line.ends_with(b"\n") => {

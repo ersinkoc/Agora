@@ -4169,6 +4169,143 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn idle_reads_wake_for_a_request_and_for_the_rest_of_a_line() {
+        struct Plain(std::sync::mpsc::Sender<()>);
+        impl TakeNextGate for Plain {
+            fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+                Ok([7; 16])
+            }
+            fn plain_mesh_run(&self, _: &AgentId, _: [u8; 16]) -> bool {
+                self.0.send(()).unwrap();
+                true
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("agora-iq-{}", std::process::id()));
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let id = AgentId::new("a1");
+        let (ready, rx) = std::sync::mpsc::channel();
+        server.set_take_next_gate(Arc::new(Plain(ready)));
+        let sock = server
+            .register(AgentInfo {
+                id: id.clone(),
+                kind: "fixture".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: "a1".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        let mut client = Client::new(&sock);
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        for split in [false, true] {
+            // A loaded runner can deschedule either end. Every reply must
+            // arrive, and at least one must beat the old poll by a wide margin.
+            let mut best = Duration::MAX;
+            for _ in 0..4 {
+                std::thread::sleep(Duration::from_millis(10));
+                let request = br#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#;
+                let cut = if split { 12 } else { 0 };
+                if split {
+                    client.w.write_all(&request[..cut]).unwrap();
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                let mut tail = request[cut..].to_vec();
+                tail.push(b'\n');
+                let start = Instant::now();
+                client.w.write_all(&tail).unwrap();
+                let mut line = String::new();
+                client.r.read_line(&mut line).unwrap();
+                let elapsed = start.elapsed();
+                let reply: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(reply["id"], 9);
+                assert!(reply.get("result").is_some());
+                assert!(elapsed < Duration::from_secs(3));
+                best = best.min(elapsed);
+            }
+            assert!(best < POLL / 2, "split={split}, best={best:?}");
+        }
+        server.unregister(&id);
+        drop(client);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_interrupts_an_idle_read_even_just_before_it_starts() {
+        use std::sync::mpsc::{channel, Receiver, Sender};
+
+        struct Plain {
+            reached: Sender<()>,
+            proceed: Mutex<Receiver<()>>,
+        }
+        impl TakeNextGate for Plain {
+            fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+                Ok([7; 16])
+            }
+            fn plain_mesh_run(&self, _: &AgentId, run: [u8; 16]) -> bool {
+                assert_eq!(run, [7; 16]);
+                self.reached.send(()).unwrap();
+                self.proceed
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+                true
+            }
+        }
+
+        for before in [false, true] {
+            let dir =
+                std::env::temp_dir().join(format!("agora-ir-{}-{before}", std::process::id()));
+            let server = MeshServer::new(&dir, Limits::default()).unwrap();
+            let id = AgentId::new("a1");
+            let (reached, ready) = channel();
+            let (go, proceed) = channel();
+            server.set_take_next_gate(Arc::new(Plain {
+                reached,
+                proceed: Mutex::new(proceed),
+            }));
+            let sock = server
+                .register(AgentInfo {
+                    id: id.clone(),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: "p".into(),
+                    label: "a1".into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap();
+            let stop = server.agents.lock().unwrap()[&id].stop.clone();
+            let client = Client::new(&sock);
+            ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            if !before {
+                go.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let start = Instant::now();
+            std::thread::scope(|scope| {
+                let leaving = scope.spawn(|| server.unregister(&id));
+                if before {
+                    while !stop.load(Ordering::Acquire) {
+                        assert!(start.elapsed() < Duration::from_secs(3));
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    go.send(()).unwrap();
+                }
+                leaving.join().unwrap();
+            });
+            assert!(start.elapsed() < Duration::from_secs(3));
+            drop(client);
+            drop(server);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
     /// F1041: a client that keeps its connection open but stops reading parks the connection's thread in a write; the agent leaving
     /// (the node's main loop calls `unregister` when it exits) must still return instead of waiting for that client for ever.
     #[test]

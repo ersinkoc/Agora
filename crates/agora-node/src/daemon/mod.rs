@@ -1538,6 +1538,13 @@ impl crate::mesh_server::TakeNextGate for RunGate {
         Ok(run)
     }
 
+    fn plain_mesh_run(&self, agent: &AgentId, run: [u8; 16]) -> bool {
+        // Never wait on a launch that may itself be waiting on unregister.
+        self.supervisor
+            .try_lock()
+            .is_ok_and(|sup| sup.plain_mesh_run(agent, run))
+    }
+
     fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
         // A failed launch can close the MCP endpoint while the supervisor lock is held.
         let sup = match self.supervisor.try_lock() {

@@ -1,0 +1,1 @@
+- On Linux with glibc, stopping agents can now return unused memory to the system even while other agents keep running (t-13492).

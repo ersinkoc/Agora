@@ -203,6 +203,21 @@ impl Supervisor {
         }
     }
 
+    /// Only a known terminal of a known non-host kind in this exact run.
+    /// The launch (spawn_plan) or take-up (taken_up_mode) fixes the terminal's
+    /// host protocol. A later probe cannot enable it on a running terminal.
+    pub(crate) fn plain_mesh_run(&self, id: &AgentId, run: [u8; 16]) -> bool {
+        self.agents.get(id).is_some_and(|entry| {
+            entry.run_id == Some(run)
+                && entry.terminal.is_some()
+                && self.host_protocol(id).is_none()
+                && self
+                    .kinds
+                    .get(&entry.agent.kind)
+                    .is_some_and(|k| k.manifest.host.is_none())
+        })
+    }
+
     /// ADR-0190: the host protocol version the agent's current process was started to speak, `None` when it was not started in host
     /// mode. Fixed at the launch: the wake of a run reads the mode of that run, not the probe's cache as it is by then.
     pub fn host_protocol(&self, id: &AgentId) -> Option<u32> {

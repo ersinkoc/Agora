@@ -2205,6 +2205,18 @@ pub(crate) fn rename_no_replace(from: &std::path::Path, to: &std::path::Path) ->
     }
 }
 
+/// Best effort. Walking glibc's arenas can take milliseconds, so never do it on
+/// the caller's thread. A node too busy to start the worker can skip this turn.
+#[cfg(target_env = "gnu")]
+pub(crate) fn release_idle_memory() {
+    let _ = std::thread::Builder::new()
+        .name("agora-trim".into())
+        .spawn(|| {
+            // SAFETY: glibc synchronizes its allocator. The argument is a byte count.
+            unsafe { libc::malloc_trim(0) };
+        });
+}
+
 /// See [`crate::machine_stats`]: `/proc/stat`'s first line and its `cpuN` lines, `/proc/meminfo`'s `MemTotal` and `MemAvailable`.
 pub(crate) fn machine_stats() -> io::Result<crate::MachineStats> {
     let stat = std::fs::read_to_string("/proc/stat")?;
