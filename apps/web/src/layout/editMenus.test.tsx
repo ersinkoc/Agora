@@ -5,6 +5,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
+import { PasteRefusedNotice } from '../components/PasteRefusedNotice';
+import { pasteRefused } from '../net/pasteRefused';
 import { ContextMenuHost, LONG_PRESS_MS, closeContextMenu, contextMenu, openContextMenuNow } from './ContextMenu';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -80,6 +82,39 @@ describe('the window\'s own right-click menu (t-5511)', () => {
     expect(readText).toHaveBeenCalledTimes(1);
     expect(name.value).toBe('hello pasted');
     expect(changed).toHaveBeenLastCalledWith('hello pasted');
+  });
+
+  it('says which keys paste when the read is refused, with the field and its selection back in focus (t-13191)', async () => {
+    readText.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'));
+    draw(<><textarea aria-label="note" defaultValue="hello world" /><PasteRefusedNotice mac={false} /></>);
+    const note = host.querySelector('textarea') as HTMLTextAreaElement;
+    note.focus(); note.setSelectionRange(6, 11);
+    rightClick(note);
+    note.blur();
+    await act(async () => { item('Paste')?.run?.(); });
+    expect(host.querySelector('[data-paste-refused]')?.textContent).toContain('Press Ctrl+V to paste');
+    expect(document.activeElement).toBe(note);
+    expect([note.selectionStart, note.selectionEnd, note.value]).toEqual([6, 11, 'hello world']);
+    act(() => { note.dispatchEvent(new Event('paste', { bubbles: true })); });
+    expect(host.querySelector('[data-paste-refused]')).toBeNull();
+    act(() => pasteRefused.show('field'));
+    draw(<PasteRefusedNotice mac />);
+    expect(host.querySelector('[data-paste-refused]')?.textContent).toContain('⌘V');
+    act(() => pasteRefused.close());
+  });
+
+  it('a late refusal says the keys but leaves the keyboard where the person has moved it (t-13191)', async () => {
+    let refuse!: (e: unknown) => void;
+    readText.mockImplementationOnce(() => new Promise((_, no) => { refuse = no; }));
+    draw(<><textarea aria-label="note" defaultValue="x" /><input aria-label="other" /><PasteRefusedNotice mac={false} /></>);
+    rightClick(host.querySelector('textarea'));
+    act(() => { item('Paste')?.run?.(); });
+    const other = host.querySelector('input') as HTMLInputElement;
+    other.focus();
+    await act(async () => { refuse(new DOMException('', 'NotAllowedError')); });
+    expect(host.querySelector('[data-paste-refused]')).not.toBeNull();
+    expect(document.activeElement).toBe(other);
+    act(() => pasteRefused.close());
   });
 
   it('leaves Paste out where the clipboard cannot be read', () => {

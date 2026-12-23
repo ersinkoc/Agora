@@ -246,7 +246,8 @@ Focus + strip:
 - **Context menus** (t-5511): the web window takes a right click when it can offer actions. The desktop window also prevents a WebView menu on blank space. Where no element has a menu
   of its own, the window's answers by what is under the pointer: a text field gets **Cut**, **Copy**, **Paste** and **Select all** (as
   the field allows: nothing to cut in a read-only one, nothing copied from a password field; Paste reads the clipboard only when it is
-  pressed, the browser may ask first, and where it cannot be read Paste is not offered), a link **Open link** and **Copy link**,
+  pressed, the browser may ask first, where it cannot be read Paste is not offered, and where the read is
+  refused, as in the desktop app on Linux, the window says which keys paste), a link **Open link** and **Copy link**,
   and selected text **Copy**. An element with its own menu puts **Copy** first when text is selected in
   it. A terminal has its own: **Copy**, **Paste** (through the same line-break question as any paste), **Select all**, **Find…**; while
   its program takes the mouse, a right click is the program's and Shift+right click opens the menu (`terminal-fidelity.md`). Shift+F10

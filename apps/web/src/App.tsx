@@ -170,6 +170,7 @@ import { ShellAnnouncesRequests } from './components/ApprovalRequest';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
 import { CopyRefusedNotice } from './components/CopyRefusedNotice';
+import { PasteRefusedNotice } from './components/PasteRefusedNotice';
 import { SavedNotice } from './components/SavedNotice';
 import { ReleaseToast } from './components/ReleaseNotice';
 import { bundleEntry, watchBundle } from './net/bundleUpdate';
@@ -2173,6 +2174,7 @@ export function App() {
       <div className="window-notices">
         <UpdatedNotice live={!hub || link === 'live'} />
         <CopyRefusedNotice />
+        <PasteRefusedNotice />
         <SavedNotice />
         {(hub ? link === 'live' : !!demoRelease()) && !releaseShownInline(hash) && <ReleaseToast />}
       </div>

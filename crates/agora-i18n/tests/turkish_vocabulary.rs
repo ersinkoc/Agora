@@ -17,6 +17,8 @@ fn pano_only_names_the_clipboard() -> io::Result<()> {
         "clipboard-window-local-only",
         "clipboard-window-native-paste",
         "clipboard-window-title",
+        "paste-refused-keys",
+        "paste-refused-touch",
         "terminal-copy-offer",
         "tui-copied",
         "tui-copied-text",

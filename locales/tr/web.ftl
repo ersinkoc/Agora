@@ -2563,6 +2563,9 @@ key-paste = Yapıştır
 ctx-cut = Kes
 ctx-copy = Kopyala
 ctx-paste = Yapıştır
+# t-13191: Yapıştır seçildi, ama tarayıcı ya da uygulama panoyu okuyamıyor. $keys kısayoldur, örneğin Ctrl+Shift+V.
+paste-refused-keys = Pano okunamadı. Yapıştırmak için { $keys } tuşlarına basın.
+paste-refused-touch = Pano okunamadı. Klavyenizin kendi Yapıştır komutunu kullanın.
 ctx-select-all = Tümünü seç
 ctx-open-link = Bağlantıyı aç
 ctx-copy-link = Bağlantıyı kopyala

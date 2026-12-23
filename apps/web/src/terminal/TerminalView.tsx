@@ -23,6 +23,7 @@ import { TerminalPluginLinkContext, type TerminalPluginLink } from './pluginLink
 import { pluginStore } from '../plugins/store';
 import { registerClipboardTarget } from '../net/clipboardTarget';
 import { openContextMenu } from '../layout/ContextMenu';
+import { pasteRefused } from '../net/pasteRefused';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote, type DropRefusal } from '../net/desktopDrop';
 import { inDesktopApp } from '../net/desktopShell';
 import type { AgentTileModel } from '../model';
@@ -207,7 +208,9 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
       openContextMenu(t('terminal-menu'), [
         { label: t('ctx-copy'), disabled: !selected, run: () => { r.copySelection(); r.focus(); } },
         ...(typeof navigator.clipboard?.readText === 'function' ? [{ label: t('ctx-paste'), run: () => {
-          void navigator.clipboard.readText().then((text) => { if (text && mine()) { r.paste(text); r.focus(); } }, () => undefined);
+          const pressed = document.activeElement;
+          void navigator.clipboard.readText().then((text) => { if (text && mine()) { r.paste(text); r.focus(); } },
+            () => { if (mine()) pasteRefused.back(touch ? 'touch' : 'terminal', el, pressed, () => r.focus()); });
         } }] : []),
         { label: t('ctx-select-all'), run: () => { r.selectAll(); r.focus(); } },
         { label: t('ctx-find'), divider: true, run: () => setFinding(true) },
@@ -407,8 +410,11 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
   const paste = () => {
     setCtrlBoth(false);
     const r = renderer.current;
-    if (!r) return;
-    void navigator.clipboard.readText().then((text) => { if (text && renderer.current === r && sourceNow.current === source && touchNow.current === touch) r.paste(text); }, () => undefined);
+    const el = host.current;
+    if (!r || !el) return;
+    const pressed = document.activeElement;
+    void navigator.clipboard.readText().then((text) => { if (text && renderer.current === r && sourceNow.current === source && touchNow.current === touch) r.paste(text); },
+      () => { if (renderer.current === r) pasteRefused.back('touch', el, pressed, () => r.focus()); });
   };
   return (
     <div className="terminal-touch">

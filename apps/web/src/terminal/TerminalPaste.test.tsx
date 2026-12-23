@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
+import { closeContextMenu, openContextMenuNow } from '../layout/ContextMenu';
+import { pasteRefused } from '../net/pasteRefused';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import type { PasteConfirm as PasteRequest } from './paste';
 import type { TerminalRenderer } from './renderer';
@@ -14,6 +16,7 @@ type QuestionProps = { lines: number; onPaste: () => void; onCancel: () => void;
 interface TestRenderer extends TerminalRenderer {
   request(text: string): ReturnType<typeof vi.fn<(paste: boolean) => void>>;
 }
+type MenuCb = (x: number, y: number, selected: boolean, opener: HTMLElement | undefined) => void;
 const fake = vi.hoisted(() => ({ renderers: [] as TestRenderer[], questions: [] as QuestionProps[] }));
 
 // The fake deliberately leaves decisions live after disposal. These tests exercise the View's identity checks, independently of
@@ -21,6 +24,7 @@ const fake = vi.hoisted(() => ({ renderers: [] as TestRenderer[], questions: [] 
 vi.mock('./renderer', () => ({ XtermRenderer: class {
   private input: ((data: string, binary?: boolean) => void) | undefined;
   private confirm: PasteRequest | undefined;
+  menu: MenuCb | undefined;
   constructor() { fake.renderers.push(this as unknown as TestRenderer); }
   request(text: string) {
     const decide = vi.fn((paste: boolean) => { if (paste) this.input?.(text); });
@@ -35,7 +39,7 @@ vi.mock('./renderer', () => ({ XtermRenderer: class {
   historyTail() { return []; }
   rebuild() {}
   measure() { return { cols: 80, rows: 24 }; }
-  setPrefs() {} setFontSize() {} onScrollState() {} onClipboardOffer() {} onLinkHover() {} onFindRequest() {} onMenuRequest() {} selectAll() {} onBell() {}
+  setPrefs() {} setFontSize() {} onScrollState() {} onClipboardOffer() {} onLinkHover() {} onFindRequest() {} onMenuRequest(cb: MenuCb) { this.menu = cb; } selectAll() {} onBell() {}
   applicationCursor() { return false; }
   focus = vi.fn();
   dispose = vi.fn();
@@ -263,4 +267,25 @@ describe('KeyBar asynchronous clipboard reads', () => {
     dwell(); act(() => accept().click());
     expect(first.text()).toEqual(['one\ntwo']);
   });
+
+  for (const from of ['menu', 'key bar'] as const) {
+    it(`a refused read from the ${from} is said, and the terminal keeps the keyboard (t-13191)`, async () => {
+      const readText = vi.fn(async () => { throw new DOMException('', 'NotAllowedError'); });
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText } });
+      setTouch(from === 'key bar');
+      const first = source(); show(first.terminal);
+      const r = renderer();
+      vi.mocked(r.focus).mockClear();
+      if (from === 'menu') {
+        act(() => (r as unknown as { menu: MenuCb }).menu(1, 1, false, undefined));
+        await act(async () => { openContextMenuNow()?.items.find((x) => x.label === 'Paste')?.run?.(); });
+        act(() => closeContextMenu());
+      } else { pressPaste(); await act(async () => {}); }
+      expect(readText).toHaveBeenCalledTimes(1);
+      expect(pasteRefused.get()).toEqual({ into: from === 'menu' ? 'terminal' : 'touch' });
+      expect(r.focus).toHaveBeenCalled();
+      expect(first.sent).not.toHaveBeenCalled();
+      pasteRefused.close();
+    });
+  }
 });

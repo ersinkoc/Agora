@@ -141,6 +141,7 @@ const STORES: Record<string, string> = {
   'net/pasteKinds.ts:failedAt': 'kept: per machine',
   'net/pasteKinds.ts:reading': 'kept: per machine',
   'net/pasteKinds.ts:version': 'kept: counter',
+  'net/pasteRefused.ts:refused': 'this tab’s UI state',
   'net/pinnedOnScreen.ts:counts': 'this tab’s UI state',
   'net/pinnedOnScreen.ts:version': 'this tab’s UI state',
   'net/preloadError.ts:updated': 'this tab’s UI state',

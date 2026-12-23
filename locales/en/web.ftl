@@ -2678,6 +2678,9 @@ key-paste = Paste
 ctx-cut = Cut
 ctx-copy = Copy
 ctx-paste = Paste
+# t-13191: Paste was chosen, but the browser or app may not read the clipboard. $keys is the shortcut, as Ctrl+Shift+V.
+paste-refused-keys = The clipboard could not be read. Press { $keys } to paste.
+paste-refused-touch = The clipboard could not be read. Use your keyboard’s own Paste.
 ctx-select-all = Select all
 ctx-open-link = Open link
 ctx-copy-link = Copy link

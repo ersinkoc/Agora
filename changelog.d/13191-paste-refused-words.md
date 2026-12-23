@@ -1,0 +1,1 @@
+- Paste from a menu says which keys to press when the clipboard cannot be read, as in the desktop app on Linux (t-13191).

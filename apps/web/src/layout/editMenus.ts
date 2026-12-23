@@ -3,6 +3,7 @@
 // clipboard is read only on Paste's press (the browser may ask first), and where it cannot be read Paste is not offered.
 import { t } from '../i18n';
 import { copyOrSay } from '../net/copyRefused';
+import { pasteRefused } from '../net/pasteRefused';
 import { copiedFrom } from '../net/clipboardTarget';
 import { copyHistory } from '../net/copyHistory';
 import type { MenuItem } from './Menu';
@@ -66,7 +67,12 @@ export function fieldItems(el: Field | HTMLElement): MenuItem[] {
     { label: t('ctx-copy'), disabled: !text || secret, run: () => { restore(); if (exec('copy')) copyHistory.record(text, copiedFrom()); else void copyText(text); } },
   ];
   if (canRead()) {
-    items.push({ label: t('ctx-paste'), disabled: !editable, run: () => { void navigator.clipboard.readText().then((value) => { if (value) insert(value); }, () => undefined); } });
+    items.push({ label: t('ctx-paste'), disabled: !editable, run: () => {
+      const pressed = document.activeElement;
+      void navigator.clipboard.readText().then((value) => { if (value) insert(value); },
+        // The keys that paste need the field in focus, with the selection they replace.
+        () => { if (el.isConnected) pasteRefused.back('field', el, pressed, restore); });
+    } });
   }
   items.push({ label: t('ctx-select-all'), divider: true, run: () => {
     el.focus({ preventScroll: true });
