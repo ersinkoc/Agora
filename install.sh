@@ -120,8 +120,9 @@ install_main() {
 
     tmp=$(mktemp -d 2>/dev/null || mktemp -d -t "$BIN-install")
     mounted=""
-    trap 'detach_image; rm -rf "$tmp"' EXIT
-    trap 'detach_image; rm -rf "$tmp"; exit 130' INT TERM
+    pending_copy=""
+    trap 'detach_image; rm -rf "$tmp"; if [ -n "$pending_copy" ]; then rm -f "$pending_copy"; fi' EXIT
+    trap 'exit 130' INT TERM
 
     # Which address the files come from, and (when none was named) the newest release: see pick_base.
     pick_base
@@ -297,9 +298,7 @@ install_main() {
         die "$version is older than the $BIN $old_version installed in $dir: to install it anyway, pass --version $version"
     fi
     # A new file beside the old one, then a rename: a running Agora keeps its program until it restarts.
-    cp "$tmp/$name" "$dir/.$BIN.new.$$"
-    chmod 755 "$dir/.$BIN.new.$$"
-    mv -f "$dir/.$BIN.new.$$" "$dir/$BIN"
+    install_executable "$name" "$BIN"
     say "Installed $dir/$BIN ($("$dir/$BIN" --version 2>/dev/null || echo "$version"))"
 
     if [ -n "$previous" ] && [ "$previous" != "$dir/$BIN" ]; then
@@ -387,15 +386,22 @@ has_graphical_session() {
     return 1
 }
 
+# Keep the path for the exit trap if the copy runs out of space.
+install_executable() {
+    pending_copy=$(mktemp "$dir/.$2.new.XXXXXXXX")
+    cp "$tmp/$1" "$pending_copy"
+    chmod 755 "$pending_copy"
+    mv -f "$pending_copy" "$dir/$2"
+    pending_copy=""
+}
+
 # The desktop app, checked already, put in place (ADR-0048 Amendment G). A new copy goes in beside the old one, then a rename.
 install_desktop_app() {
     case "$app" in
         *.AppImage)
             # A running AppImage keeps its own file until it is closed: the rename does not touch it, so the new one is used from the
             # next start.
-            cp "$tmp/$app" "$dir/.$app.new.$$"
-            chmod 755 "$dir/.$app.new.$$"
-            mv -f "$dir/.$app.new.$$" "$dir/$app"
+            install_executable "$app" "$app"
             say "Installed the desktop app $dir/$app (it needs WebKitGTK 4.1, libwebkit2gtk-4.1-0)"
             case "$dir" in
                 "$HOME/.local/bin" | "$HOME/Applications") say "'$BIN desktop' opens it" ;;

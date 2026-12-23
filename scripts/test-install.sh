@@ -190,6 +190,22 @@ if setsid -w true >/dev/null 2>&1; then
     expect "a second install without a controlling terminal finishes without asking" ok "Agora 0.3.51" "$?"
 fi
 
+cat > "$T/fake/cp" <<'EOF'
+#!/bin/sh
+case "$2" in
+    */.agora.new.*) printf partial > "$2"; echo "simulated full disk" >&2; exit 1 ;;
+esac
+exec /bin/cp "$@"
+EOF
+chmod 755 "$T/fake/cp"
+expect "a failed copy keeps the installed program" refused "Agora 0.3.40" "$(install 0.3.40 --version 0.3.51)"
+rm "$T/fake/cp"
+set -- "$T/dir"/.agora.new.*
+if [ -e "$1" ] || ! grep -q 'simulated full disk' "$T/out"; then
+    echo "FAIL a failed copy should leave no partial file"
+    failures=$((failures + 1))
+fi
+
 # The genuine manifest of 0.3.51, with an older signed program served under its tag.
 genuine=$(sha "$T/host/v0.3.51/$name")
 publish 0.3.51 0.3.40 0.3.51 "$genuine"
