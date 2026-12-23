@@ -63,6 +63,10 @@ describe('an emoji is whole and any other hidden character shows as its code', (
     const p = parseMailboxMessage({ id: 'm-1', from: 'a', to: '#project', body: TEXT, atMs: 1 } as unknown as MessageModel);
     expect(JSON.stringify(p)).toContain(JSON.stringify(SHOWN).slice(1, -1));
     expect(JSON.stringify(p)).not.toContain('\u202e');
+    // Code is copied and run: there every hidden character shows, as in an answer's code.
+    const code = parseMailboxMessage({ id: 'm-2', from: 'a', to: '#project', body: 'Title\nlook \u2714\ufe0f `a \u2714\ufe0f`\n```\nb \u2714\ufe0f\n```', atMs: 1 } as unknown as MessageModel);
+    expect(JSON.stringify(code.blocks)).toContain('look \u2714\ufe0f ');
+    for (const c of ['a', 'b']) expect(JSON.stringify(code.blocks)).toContain(`"${c} \u2714\\\\u{fe0f}"`);
   });
   it('on a board card: its title, its parent\'s title and why it was given back', () => {
     const html = words(renderToStaticMarkup(<BoardColumns board={board([task({ parent: { id: 'p:t-9', title: TEXT }, fields: { releaseReason: TEXT } } as Partial<BoardTaskModel>)])} />));

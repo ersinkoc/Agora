@@ -61,8 +61,10 @@ const ACTIVITY_DONE_RE = /(?:^(?:\[[^\]]+\]\s*)?(?:(?:blackview|gmktec-ubuntu|ma
 /** Activity is hidden until it is asked for, so only a short announcement is one: a longer text, or a "done" with a result after it ("DONE
  *  t-12: 3 of 9 tests are red"), says more than that a run began or ended (F518764). */
 const ACTIVITY_MAX = 160;
-/** What an announcement never holds: a question, or a word for something red other than "0 failed". */
+/** What an announcement never holds: a question, a word for something red other than "0 failed", or, in any language, a count after its
+ *  "done" that is not of passed tests or of time. */
 const NOT_ACTIVITY = /\?|(?<!\b(?:0|no|without) )\b(?:fail(?:s|ed|ure|ures|ing)?|red|errors?|broken|blocked|crash(?:es|ed)?|must)\b/i;
+const COUNT_AFTER_DONE = /\bdone\b.*?(?<![\d:./])(?!0\s)\d+\s+(?!(?:tests?\s+)?(?:passed|ok|green)\b|(?:s|sec|seconds?|min|minutes?|h|hours?)\b)\p{L}/isu;
 const HOST_RE = /\b(blackview|gmktec-ubuntu|mac|white)\b/i;
 const PART_HEADER_RE = /^---\s*PIECE\s+(.+?)\s+BEGIN(?:\s+\(([^)]+)\))?\s*---$/i;
 const PART_END_RE = /^---\s*PIECE\s+.+?\s+END\s*---$/i;
@@ -88,7 +90,7 @@ export function tokenizeInline(text: string): InlineToken[] {
     if (idx > last) out.push({ kind: 'text', text: text.slice(last, idx) });
     const tok = m[0];
     if (tok.startsWith('`') && tok.endsWith('`') && tok.length >= 2) {
-      out.push({ kind: 'code', text: tok.slice(1, -1) });
+      out.push({ kind: 'code', text: visible(tok.slice(1, -1)) });
     } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length >= 4) {
       out.push({ kind: 'bold', tokens: tokenizeInline(tok.slice(2, -2)) });
     } else if (/^t-\d{1,20}$/.test(tok)) {
@@ -136,7 +138,7 @@ function extractAttachments(lines: string[]): { kept: string[]; attachments: Pat
         bytes += cur.length;
         i++;
       }
-      attachments.push({ name, part: meta, bytes, sha, raw: rawLines.join('\n') });
+      attachments.push({ name, part: meta, bytes, sha, raw: visible(rawLines.join('\n')) });
       continue;
     }
     if (startsBase64(line.trim())) {
@@ -149,7 +151,7 @@ function extractAttachments(lines: string[]): { kept: string[]; attachments: Pat
         bytes += cur.trim().length;
         i++;
       }
-      attachments.push({ name: 'patch.b64', bytes, raw: rawLines.join('\n') });
+      attachments.push({ name: 'patch.b64', bytes, raw: visible(rawLines.join('\n')) });
       continue;
     }
     kept.push(line);
@@ -173,7 +175,7 @@ function parseBlocks(lines: string[]): BodyBlock[] {
         i++;
       }
       if (i < lines.length) i++;
-      blocks.push({ kind: 'code', lang, text: code.join('\n') });
+      blocks.push({ kind: 'code', lang, text: visible(code.join('\n')) });
       continue;
     }
     if (/^\s*[-*•]\s+/.test(line)) {
@@ -250,7 +252,7 @@ export function parseMailboxMessage(m: MessageModel): ParsedMailboxMessage {
   const willPostDone = /I'll post ["']done["']/i.test(trimmed);
   const isStart = willPostDone || (!explicitDone && ACTIVITY_START_RE.test(trimmed));
   const isDone = !isStart && explicitDone;
-  const isActivity = (isStart || isDone) && trimmed.length <= ACTIVITY_MAX && !NOT_ACTIVITY.test(trimmed);
+  const isActivity = (isStart || isDone) && trimmed.length <= ACTIVITY_MAX && !NOT_ACTIVITY.test(trimmed) && !COUNT_AFTER_DONE.test(trimmed);
   const activityKind = isStart ? 'start' : isDone ? 'done' : undefined;
   const hostMatch = HOST_RE.exec(trimmed);
   const activityHost = hostMatch?.[1]?.toLowerCase();
