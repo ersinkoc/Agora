@@ -127,6 +127,9 @@ running. Run `agora web` to get a browser sign-in address. The address works onc
 **Windows:** the first time Agora listens on your network, Windows Firewall asks once. Allow it on private networks, or your other
 machines cannot reach it.
 
+If you see “could not leave the job of the terminal”, start `agora` from Windows Terminal or a separate PowerShell window
+outside Agora so closing the original terminal will not stop the services.
+
 ## 3. The first look at the window
 
 1. **The browser warns about the certificate.** Agora made its own certificate, which your browser does not know yet. Proceed

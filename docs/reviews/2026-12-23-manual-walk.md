@@ -72,6 +72,18 @@ The pages' example keybindings, theme and layout files work as written. Then eac
 A file that is not JSON now names the line in all three (fixed here). Own keys worked, but the footer and the commands
 kept showing the default ones (**F518975**, fixed here): they now come from the keys in force.
 
+## Windows, first start
+
+On WHITE, Windows PowerShell 5.1 and PowerShell 7 found the same 0.3.97 program and settings in a private profile.
+Three first starts in hidden consoles used loopback, automatic resume, no login entry and one test agent each.
+Closing the pseudoconsole left the hub, node and agent running in all three. Without a parent job, or with a job
+that allowed its children to leave, they outlived the terminal. With a kill-on-close job that refused breakaway,
+the command warned for both services and each log recorded the warning. Closing that job ended all three.
+
+In the terminal client built from `477c82051` with the first seven changes for t-13879, a valid
+`keybindings.json` with CRLF line endings worked with and without a UTF-8 BOM.
+Removing the comma at the end of line 2 made both files report line 3 after connection, with a hint to check the line above.
+
 ## Not tried
 
 - A real phone, Tailscale and a public address (one Mac, no second device); a passkey; the desktop app; the login entry itself, and an
