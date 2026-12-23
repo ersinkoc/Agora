@@ -402,7 +402,7 @@ fn a_step_that_ends_early_is_known_by_its_report() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The step is started with no environment: the agent's own (here an `LD_PRELOAD`) reaches only the agent, never the unconfined
+/// Only `AGORA_GIVEN_FILES` may reach the step. The agent's environment (here `LD_PRELOAD`) never reaches the unconfined
 /// step. A stand-in step writes what it was given and ends without a word: that is a refused start, never a started agent (an older
 /// agora on disk, which has no start step, ends the same way).
 #[cfg(unix)]
