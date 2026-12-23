@@ -1095,3 +1095,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `history.back()` (`apps/web/src/net/backCloses.ts`), which the browser carries out 2 to 5 ms later; an address set in between is lost. None of
   47 actions of the window does that (each sets its address before the step), so only a script or a second tap in those milliseconds can. A way:
   `follow` remembers an address that comes while its own step is on the way, and goes on to it afterwards.
+- **Without colour, the rings of a finished and an idle agent are hard to tell apart** (t-13513). Both are a whole thin line; only a slightly
+  heavier one marks finished. By eye in Chromium's colour-blindness simulation, both themes, not measured. Working, needs you, failed and
+  not known keep their own shape. The state's word is in the ring's tooltip everywhere (`StateAvatar`), and beside it or read aloud in most
+  places. Neither state asks anything of the person.

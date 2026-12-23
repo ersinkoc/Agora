@@ -279,6 +279,10 @@ jobs:
           name: visual-diff
           path: apps/web/visual/diff
           if-no-files-found: ignore
+      - name: 'An agent''s state is a ring round its logo, still once the agent gives no sign (t-13513); about three minutes'
+        run: node scripts/e2e-agent-ring.mjs
+        timeout-minutes: 10
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
       - name: Browser sign-in, terminal and signed approval
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-browser.mjs
@@ -372,10 +376,6 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-first-load.mjs
         timeout-minutes: 5
-      - name: From a terminal, the keyboard reaches the "Agora was updated" notice through the palette (t-6414)
-        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
-        run: node scripts/e2e-update-notice-keys.mjs
-        timeout-minutes: 10
       - name: The owner hands a task on at its holder's checkpoint on a machine's own board (ADR-0156 slice 3, t-3205 S10a)
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-task-handon.mjs
@@ -493,6 +493,10 @@ jobs:
           # Here a missing axe-core fails the checks rather than skipping them.
           echo "AGORA_E2E_AXE=1" >> "$GITHUB_ENV"
           echo "CHROME=$chrome" >> "$GITHUB_ENV"
+      - name: From a terminal, the keyboard reaches the "Agora was updated" notice through the palette (t-6414)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: node scripts/e2e-update-notice-keys.mjs
+        timeout-minutes: 10
       - name: Panes move by pointer events, so the desktop app's native file drop can stay on (t-3078)
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-pane-move.mjs
