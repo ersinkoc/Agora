@@ -103,6 +103,9 @@ tui-device-card =
     Bu terminale güvenilen yerlerde ona da güvenilecek: { $machines }
     Bu terminalin anahtarıyla onaylamak için y'ye, vazgeçmek için başka bir tuşa basın.
 tui-device-approved = { $name } onaylandı. Her makine onayı kendisi denetler; denetleyince cihaz güvenilir görünür.
+tui-approval-answered-allowed = Bu istek zaten yanıtlandı: izin verildi. Bu yanıt bir şey değiştirmedi.
+tui-approval-answered-denied = Bu istek zaten yanıtlandı: reddedildi. Bu yanıt bir şey değiştirmedi.
+tui-approval-answered = Bu istek zaten yanıtlandı ya da sona erdi. Bu yanıt bir şey değiştirmedi.
 tui-answer-failed = Yanıtınız gönderilemedi ({ $code }).
 tui-hint-open = Tab: sonraki ajan · Enter: aç · x: durdur · s: yeni başlat (Ctrl-] geri döner)
 tui-opening-failed = Bu terminal açılamadı ({ $code }).

@@ -444,6 +444,9 @@ fn welcome_role(frame: &Frame) -> Option<PersonRole> {
 /// snapshot's position: an event at or before it says nothing the snapshot did not.
 #[derive(Debug, Default)]
 pub struct Seen {
+    // A snapshot removes answered cards but cannot tell us their outcome. Keep only the
+    // newest decisions heard on this connection, keyed by machine and local request id.
+    resolutions: std::collections::VecDeque<(String, Option<bool>)>,
     pub configs: Configs,
     snapshot_pos: Option<u64>,
     /// t-6444: the certificate ends the latest snapshot held back, still to come when it arrived ([`crate::cert_lapse`]).
@@ -584,6 +587,26 @@ const MAX_OPTIONS: usize = 64;
 const MAX_COMMANDS: usize = 100;
 
 impl Seen {
+    fn late_answer(&self, id: &str, error: &ErrorInfo) -> Option<&'static str> {
+        use agora_protocol::v1::param_value::Value;
+        if error.code != "protocol.invalid_message"
+            || !matches!(error.params.get("field").and_then(|v| v.value.as_ref()), Some(Value::Str(f)) if f == "approval_id")
+        {
+            return None;
+        }
+        let decision = self
+            .resolutions
+            .iter()
+            .rev()
+            .find(|(k, _)| k == id)
+            .and_then(|(_, v)| *v);
+        Some(match decision {
+            Some(true) => key!("tui-approval-answered-allowed"),
+            Some(false) => key!("tui-approval-answered-denied"),
+            None => key!("tui-approval-answered"),
+        })
+    }
+
     /// t-6444: a snapshot as it arrives now: the certificate ends still to come are held back from it, and kept to watch.
     fn hold_cert_ends(&mut self, s: &mut Snapshot) {
         let now = std::time::SystemTime::now()
@@ -889,6 +912,17 @@ impl Seen {
                 if commands.get(&id) != before.as_ref() {
                     self.configs_changed = true;
                 }
+            }
+            Some((producer, Some(agora_protocol::v1::event::Body::ApprovalResolved(a))))
+                if newer =>
+            {
+                if self.resolutions.len() == 256 {
+                    self.resolutions.pop_front();
+                }
+                // A withdrawal without a signer is not a denial.
+                let decision = (a.approved || !a.signer_device_id.is_empty()).then_some(a.approved);
+                self.resolutions
+                    .push_back((format!("{producer}/{}", a.approval_id), decision));
             }
             Some((producer, Some(agora_protocol::v1::event::Body::AgentStateChanged(a))))
                 if newer =>
@@ -1782,15 +1816,31 @@ impl Session {
         device: &Device,
         answer: Answer,
     ) -> Result<(), String> {
+        self.resolve_request_info(a, device, answer)
+            .map_err(|e| e.code)
+    }
+
+    /// The notice for a late answer, only for the refusal that names the request id.
+    pub fn late_answer(&self, id: &str, error: &ErrorInfo) -> Option<&'static str> {
+        self.seen.late_answer(id, error)
+    }
+
+    /// Keep the refused field so a missing request can be distinguished from an invalid answer.
+    pub fn resolve_request_info(
+        &mut self,
+        a: &agora_protocol::v1::ApprovalSnapshot,
+        device: &Device,
+        answer: Answer,
+    ) -> Result<(), ErrorInfo> {
         // Hub-wide ids are `<node>/<local id>`; the machine knows the local one.
         let (node, local) = a
             .approval_id
             .split_once('/')
             .unwrap_or(("", a.approval_id.as_str()));
-        let (message, scope) = answer_message(a, answer).map_err(str::to_string)?;
+        let (message, scope) = answer_message(a, answer).map_err(command_error)?;
         let signature = device
             .sign(&message)
-            .ok_or_else(|| "client.sign".to_string())?;
+            .ok_or_else(|| command_error("client.sign"))?;
         let cmd = command_request::Command::ApprovalResolve(agora_protocol::v1::ApprovalResolve {
             approval_id: local.to_string(),
             approved: answer != Answer::Deny,
@@ -1802,7 +1852,8 @@ impl Session {
             scope: scope as i32,
             remote_grant: None,
         });
-        self.command(node, cmd, Duration::from_secs(15))
+        self.command_info(node, cmd, Duration::from_secs(15))
+            .map(|_| ())
     }
 
     /// Opens a terminal of a machine (ADR-0029): the hub relays its screen and output on a stream of ours. `terminal_id` is the
@@ -5243,5 +5294,60 @@ mod sign_in_tests {
             filter_project_notices_page(notices, "github.com/acme/repo#abc123").collect();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].notice_id, "n-1");
+    }
+}
+
+#[cfg(test)]
+mod late_answer_tests {
+    use super::*;
+    #[test]
+    fn a_late_answer_uses_only_the_matching_machines_resolution() {
+        use agora_protocol::v1::{
+            event::Body, param_value::Value, ApprovalResolved, Event, ParamValue, PositionedEvent,
+        };
+        let mut seen = Seen::default();
+        let mut error = command_error("protocol.invalid_message");
+        let field = |name: &str| ParamValue {
+            value: Some(Value::Str(name.into())),
+        };
+        let event = |node: &str, approved: bool, signer: &str| Frame {
+            stream_id: STREAM_EVENTS,
+            kind: kinds::POSITIONED_EVENT,
+            seq: None,
+            payload: PositionedEvent {
+                pos: 8,
+                event: Some(Event {
+                    producer_id: node.into(),
+                    body: Some(Body::ApprovalResolved(ApprovalResolved {
+                        approval_id: "ap-1".into(),
+                        approved,
+                        signer_device_id: signer.into(),
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                }),
+            }
+            .encode_to_vec(),
+        };
+        seen.note(&event("one", true, "device"));
+        seen.note(&event("two", false, "device"));
+        seen.note(&event("three", false, ""));
+        assert_eq!(seen.late_answer("one/ap-1", &error), None);
+        error.params.insert("field".into(), field("agent_id"));
+        assert_eq!(seen.late_answer("one/ap-1", &error), None);
+        error.params.insert("field".into(), field("approval_id"));
+        assert_eq!(
+            seen.late_answer("one/ap-1", &error),
+            Some("tui-approval-answered-allowed")
+        );
+        assert_eq!(
+            seen.late_answer("two/ap-1", &error),
+            Some("tui-approval-answered-denied")
+        );
+        for id in ["one/ap-2", "three/ap-1", "unknown/ap-1"] {
+            assert_eq!(seen.late_answer(id, &error), Some("tui-approval-answered"));
+        }
+        error.code = "approval.signature_invalid".into();
+        assert_eq!(seen.late_answer("one/ap-1", &error), None);
     }
 }

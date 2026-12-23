@@ -233,7 +233,7 @@ pub(super) fn answer_request(
             &[("code", Arg::Str("device".into()))],
         );
     };
-    match session.resolve_request(a, &device, answer) {
+    match session.resolve_request_info(a, &device, answer) {
         Ok(()) => say.text(
             match answer {
                 Answer::Allow => key!("tui-allowed"),
@@ -244,13 +244,16 @@ pub(super) fn answer_request(
             },
             &[],
         ),
-        Err(code) if code == "approval.signature_invalid" => {
+        Err(e) if e.code == "approval.signature_invalid" => {
             // The machine of the agent that asked.
             let node = a.agent_id.split_once('/').map_or("", |(n, _)| n);
             not_trusted(say, &device, node_binary(snapshot, node).as_deref())
         }
-        Err(code) => not_taken(say, &code, true)
-            .unwrap_or_else(|| say.text(key!("tui-answer-failed"), &[("code", Arg::Str(code))])),
+        Err(e) => session
+            .late_answer(&a.approval_id, &e)
+            .map(|id| say.text(id, &[]))
+            .or_else(|| not_taken(say, &e.code, true))
+            .unwrap_or_else(|| say.text(key!("tui-answer-failed"), &[("code", Arg::Str(e.code))])),
     }
 }
 
