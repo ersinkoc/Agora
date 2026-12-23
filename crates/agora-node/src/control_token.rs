@@ -75,7 +75,8 @@ impl ControlToken {
 pub fn read_token(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let t = text.trim();
-    (t.len() == TOKEN_BYTES * 2 && t.bytes().all(|b| b.is_ascii_hexdigit())).then(|| t.to_string())
+    (t.len() == TOKEN_BYTES * 2 && t.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| t.to_ascii_lowercase())
 }
 
 #[cfg(test)]
@@ -117,6 +118,9 @@ mod tests {
         off[63] = if off[63] == b'0' { b'1' } else { b'0' };
         assert!(!t.verify(&String::from_utf8(off).unwrap()));
         assert!(!t.verify(&format!("{read}0")));
+        // `read_token` accepts ASCII hex in either case, so an uppercase spelling of the same token must verify too.
+        std::fs::write(&path, read.to_ascii_uppercase()).unwrap();
+        assert!(t.verify(&read_token(&path).unwrap()));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
