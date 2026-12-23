@@ -151,7 +151,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
             window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
         {helperGrants && revokeGrant && !agent.closed &&
           <HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale && !machineAway} />}
-        <div role="group" className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
+        <div role="group" className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={unknownSurface ? visible(agent.name) : agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
           <TerminalSurface key={agent.id} source={live} reading={asChat}>
           {agent.terminal === false && !unknownSurface ? <PromptBox stale={stale} machineAway={machineAway} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} />
             : unknownSurface ? <EndedUnknown key={agent.id} chat={chatSource} terminal={live} away={machineAway ? agent.machine : undefined}
@@ -163,7 +163,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
           )}
           </TerminalSurface>
         </div>
-        {agent.terminal !== false && !live && !asChat && <p className="muted m-0 border-t border-line bg-surface-1 px-3 py-1.5">{t('focus-terminal-placeholder')}</p>}
+        {/* t-13964: an ended agent has no live terminal to wait for; one the window cannot tell is named, not called a terminal. */}
+        {agent.terminal !== false && !agent.closed && !live && !asChat && <p className="muted m-0 border-t border-line bg-surface-1 px-3 py-1.5">{t('focus-terminal-placeholder')}</p>}
         {/* t-4403: the typing grant at the bottom, under the terminal, never in the header. One agent and no status bar here, so a grant
             for its whole project or machine shows here too. */}
         {(() => { const c = live ? typingGrantChipFor(agent) : undefined; return c && <div className="pane-typing" data-pane-typing=""><TypingGrantChip {...c} /></div>; })()}

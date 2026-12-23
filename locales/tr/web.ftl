@@ -1669,6 +1669,8 @@ closed-ok = Tamamlandı
 closed-failed = Hatayla bitti (çıkış kodu { $code })
 closed-failed-signal = Hatayla bitti
 closed-note = Terminali artık yok. Geride bıraktıkları aşağıda.
+closed-note-chat = Sona erdi. Geride bıraktıkları aşağıda.
+closed-note-resume-chat = Sona erdi; bu, geride bıraktığı. Devam Et onu aynı klasörde, konuşmasının ortasından geri getirir.
 # t-11462 (ADR-0167 Amendment C): a closed agent its machine keeps for mail; Remove (closed-forget) stands beside it.
 closed-wakes-on-mail = Makinesi onu posta için tutuyor: ona gelen bir mesaj onu burada yeniden başlatır. Kapalı kalması için kaldırın.
 closed-note-resume = Terminali kapandı; bu, geride bıraktığı. Devam Et onu aynı klasörde, konuşmasının ortasından geri getirir.
@@ -1760,6 +1762,7 @@ interrupted-section = Makine kapanınca durdu
 interrupted-section-short = Durdu
 interrupted-hint = Bunlar makine durduğunda çalışıyordu.
 interrupted-note = Makinesi durduğunda çalışıyordu. Devam Et, konuşmasını aynı klasörde sürdürür.
+interrupted-note-plain = Makinesi durduğunda çalışıyordu.
 interrupted-note-new = Makinesi durduğunda çalışıyordu. Konuşması sürdürülemiyor; Yeniden başlat aynı klasörde yeni bir konuşma açar.
 # needs a native read
 interrupted-note-chat = Makinesi durduğunda çalışıyordu. Devam Et, onu aynı klasörde yeniden başlatır ve ajandan konuşmasını yüklemesini ister; yükleyemeyen bir ajan yeni bir konuşma başlatır.
@@ -3383,6 +3386,7 @@ chat-earlier-items = Öncekileri göster ({ $count })
 chat-older = Önceki mesajları yükle
 chat-older-loading = Önceki mesajlar yükleniyor…
 chat-older-failed = Önceki mesajlar yüklenemedi. Yeniden dene
+chat-ended-unread = Bu ajanın konuşması makinesinden okunamadı.
 chat-you = Siz
 chat-images = { $count ->
     [one] Bu iletiyle gönderilen 1 görsel

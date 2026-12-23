@@ -54,3 +54,13 @@ describe('an ended agent the window cannot tell, on its page', () => {
     expect(host.querySelector('[data-terminal-history]')).toBeNull();
   });
 });
+
+describe('the page of an ended agent the window cannot tell (t-13964)', () => {
+  it('is named after the agent, not called a terminal, and promises no live terminal', async () => {
+    act(() => root.render(<Focus agent={unknown} onBack={() => {}} chatSource={chat} />));
+    await act(async () => { await Promise.resolve(); });
+    const pane = host.querySelector('[role=group]');
+    expect(pane?.getAttribute('aria-label')).toBe('mystery · amber');
+    expect(host.textContent).not.toContain('The live terminal appears here');
+  });
+});

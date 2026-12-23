@@ -37,7 +37,8 @@ export interface EarlierChatPage {
 export interface ChatSource {
   /** The saved session is fetched separately from the live subscription and its scrollback. */
   earlier?(beforeId: number, archiveVersion: Uint8Array): Promise<EarlierChatPage>;
-  connect(onLines: (lines: ChatLine[], replace: boolean) => void): { close(): void };
+  /** `onRefused` (t-13964): each time the machine refuses the subscription, with its code; the source goes on asking as before. */
+  connect(onLines: (lines: ChatLine[], replace: boolean) => void, onRefused?: (code: string) => void): { close(): void };
   /** ADR-0089 decision 4 (M3.3): the entries older than `beforeId` from the node's transcript, oldest first, and whether older ones
    *  remain. Absent where nothing older can be asked for (a demo, a gallery). */
   older?(beforeId: number): Promise<{ lines: ChatLine[]; more: boolean }>;

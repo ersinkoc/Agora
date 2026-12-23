@@ -64,7 +64,8 @@ export function TerminalHistory({ source, away, ended }: { source: TerminalSourc
       <button type="button" className="ide-iconbtn pointer-coarse:size-11" aria-label={t('terminal-past-refresh')} title={t('terminal-past-refresh')}
         disabled={kept || lines === 'loading' || away !== undefined} onClick={() => setRefresh(refresh + 1)}><Icon name="refresh" /></button>
     </div>
-    {!(lines === 'gone' || ended && lines === 'failed') && <p className="m-0 text-xs text-muted">{t(kept ? 'terminal-past-kept' : ended ? 'terminal-past-ended' : 'terminal-past-limit')}</p>}
+    {/* t-13964: an ended agent's note speaks of the lines shown, so it waits until there are some. */}
+    {!(lines === 'gone' || ended && !(Array.isArray(lines) && lines.length > 0)) && <p className="m-0 text-xs text-muted">{t(kept ? 'terminal-past-kept' : ended ? 'terminal-past-ended' : 'terminal-past-limit')}</p>}
     {hits.length ? <>
       <div className="flex items-center justify-between gap-1 text-xs tabular-nums">
         <button type="button" className="ide-chip pointer-coarse:min-h-11" disabled={page + 1 >= pages.length} onClick={() => setPage(page + 1)}>{t('terminal-past-older')}</button>

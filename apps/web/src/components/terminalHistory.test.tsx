@@ -80,7 +80,9 @@ it("an ended agent's history (t-13780): no way back to a Terminal, a short wait,
   const root = createRoot(host);
   try {
     act(() => root.render(<TerminalHistory ended source={{ connect() { return session(); } }} />));
-    expect(host.textContent).toContain('This agent has ended.');
+    // t-13964: its note waits until there are lines; meanwhile it is loading.
+    expect(host.textContent).not.toContain('This agent has ended.');
+    expect(host.textContent).toContain('Loading earlier messages');
     expect(host.textContent).not.toContain('Select Terminal');
     act(() => { vi.advanceTimersByTime(2900); });
     expect(host.textContent).not.toContain('no longer available');
@@ -125,4 +127,18 @@ it("the machine's `agent.not_found` ends the wait at once; any other refusal kee
     expect(host.textContent).not.toContain('Select Terminal');
     act(() => root.unmount());
   } finally { vi.useRealTimers(); }
+});
+
+it("an ended agent's note waits until there are lines (t-13964): not while its machine is away, nor before the rows came", () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  let deliver: (e: TerminalEvent) => void = () => {};
+  try {
+    act(() => root.render(<TerminalHistory ended away="laptop" source={{ connect: () => session() }} />));
+    expect(host.textContent).not.toContain('Only the lines its machine still kept');
+    act(() => root.render(<TerminalHistory ended source={{ connect(fn) { deliver = fn; return session(); } }} />));
+    expect(host.textContent).not.toContain('Only the lines its machine still kept');
+    act(() => deliver({ type: 'snapshot', bytes: bytes(''), history: bytes('$ make\r\nok\r\n') }));
+    expect(host.textContent).toContain('Only the lines its machine still kept');
+  } finally { act(() => root.unmount()); }
 });

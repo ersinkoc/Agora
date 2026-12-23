@@ -72,7 +72,9 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
           </div>
         </div>
         {gaveUp && <p className="m-0" data-gave-up>{noticeText(gaveUp, t)}</p>}
-        <p className="muted m-0">{t(agent.interrupted ? (agent.interrupted.stillRunning ? 'interrupted-note-running' : agent.interrupted.resumable ? (agent.interrupted.chatResume === false ? 'interrupted-note' : 'interrupted-note-chat') : 'interrupted-note-new') : agent.restartable?.resumable ? 'closed-note-resume' : 'closed-note')}</p>
+        {/* t-13964: the note names Resume, Stop or Start again only where their buttons are (a viewer who may not resume has none;
+            the phone has them since t-14000), and an agent that works through requests has no terminal to be gone. */}
+        <p className="muted m-0">{t(agent.interrupted ? (!onResume ? 'interrupted-note-plain' : agent.interrupted.stillRunning ? 'interrupted-note-running' : agent.interrupted.resumable ? (agent.interrupted.chatResume === false ? 'interrupted-note' : 'interrupted-note-chat') : 'interrupted-note-new') : agent.restartable?.resumable && onResume ? (agent.terminal === false ? 'closed-note-resume-chat' : 'closed-note-resume') : agent.terminal === false ? 'closed-note-chat' : 'closed-note')}</p>
         {/* t-11462 (ADR-0167 Amendment C): a run its machine keeps for mail says so, with Remove beside it, so a person who closed it
             can keep it closed. */}
         {waitsForMail && <div className="flex flex-wrap items-center gap-2 rounded-m border border-line bg-surface-1 p-3" data-closed-wakes>

@@ -252,7 +252,7 @@ export function connectLive(o: LiveOptions): Live {
   // subscription's snapshot.
   const terminals = new Map<number, { node: string; terminalId: string; onEvent: (e: TerminalEvent) => void; size?: { cols: number; rows: number }; history: number; onRefused?: (code: string) => void; painted: boolean; reconnecting?: boolean; rebuild?: boolean; historyReceived?: { lines: number; capped: boolean }; pairing: ReturnType<typeof historyPairing> } & Due>();
 
-  const chats = new Map<number, { node: string; agentId: string; onLines: (lines: ChatLine[], replace: boolean) => void } & Due>();
+  const chats = new Map<number, { node: string; agentId: string; onLines: (lines: ChatLine[], replace: boolean) => void; onRefused?: (code: string) => void } & Due>();
 
   // At most one resubscription waits per stream and connection: a relay the hub ended while its subscription was still in flight
   // (the node left) is also refused, and the two must not each start a retry that goes on by itself. The hub may send the two in
@@ -315,8 +315,9 @@ export function connectLive(o: LiveOptions): Live {
     const c = chats.get(stream);
     if (!c) return;
     const g = generation;
-    request(stream, c.node, { chatSubscribe: { agentId: c.agentId } }).catch(() => {
+    request(stream, c.node, { chatSubscribe: { agentId: c.agentId } }).catch((e: unknown) => {
       if (g !== generation || !isOpen) return;
+      if (e instanceof CommandError) c.onRefused?.(e.code);
       resubscribe(chats, stream, 2000, () => subscribeChat(stream));
     });
   };
@@ -762,9 +763,9 @@ export function connectLive(o: LiveOptions): Live {
           throw e;
         }
       },
-      connect(onLines) {
+      connect(onLines, onRefused) {
         const stream = nextStream++;
-        chats.set(stream, { node, agentId, onLines });
+        chats.set(stream, { node, agentId, onLines, onRefused });
         if (isOpen) subscribeChat(stream);
         return {
           close() {

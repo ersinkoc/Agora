@@ -51,20 +51,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   are refused (the node finds an agent's project among the agents it runs, and an ended one is not there), and
   `chat.earlier_history`, the conversation before a "Start again", still answers `agent.not_found` for it. Widening either needs a
   security read of its own: the ledger names the agent's project.
-- **An ended chat agent opens as "Nothing said yet. Tell it what to do below."** (t-13780, found in
-  [the terminal review](../reviews/2026-12-23-terminal-daily-use.md#walk-c-the-fix-through-the-whole-window)). After a reload, while
-  its machine is away or once its node has restarted, an ended "Fake chat agent" shows that empty state above "This agent has ended,
-  so it cannot take a request.": the window invites a request it then refuses. Its conversation is not shown: with the machine away
-  nothing is asked (fine, but say so as the terminal history does: "Shown when <machine> is back."), and after the node restarted the
-  machine answers with no entries (does the node keep an adapter agent's conversation across its restart?). An ended agent should
-  never show the invitation.
-  Seen in the same walk's pictures, smaller:
-  - On the phone, an ended chat agent's summary says "Resume brings it back in the same folder and picks up its conversation",
-    but its button says "Start again": check what the button does for that agent and make both say it.
-  - With the machine away, an ended terminal's history shows "Only the lines its machine still kept are shown; earlier output may
-    be missing." above an empty page that says "Shown when <machine> is back.": the first line should wait until there are lines.
-  - When the output is gone, the history still offers "Find in terminal" over nothing. Hiding it removes a control: propose it with a
-    before → now line for the maintainer first.
+- **"Find in terminal" over an ended agent's history that is gone** (t-13964, a proposal). When the machine no longer has an ended
+  agent's output, the history page still offers its find field over nothing. Hiding it there removes a control, so it waits for the
+  maintainer: before, the find field over "This agent's output is no longer available on its machine."; now, that line alone.
 - **Show whether the standby can take over in the owner's window** (t-13685, **decision**). The window knows how recently
   the copy followed and whether it has seen a signed address, but only the standby knows which address it accepted and
   which signing devices it trusts. The owner checks with `agora status` there today. Showing that result in the window

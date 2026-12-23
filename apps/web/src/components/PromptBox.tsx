@@ -74,6 +74,8 @@ export const SENT_NOTE_MS = 4000;
 // The composer's round Send / Stop turn button: 32 px, 44 px on a touch screen.
 const ROUND = 'grid size-8 flex-none place-items-center rounded-full transition-[filter,opacity] motion-reduce:transition-none pointer-coarse:size-11';
 
+/** t-13964: how long an ended agent's conversation is waited for before the chat says it could not be read. */
+const ENDED_READ_MS = 10000;
 // A chat agent has no terminal: you talk to it with requests and read its answers, as a conversation the node keeps (ADR-0038).
 // `approvals`: what this agent waits on, pinned above the composer (the caller draws them). `onReview`: the way into the review screen.
 // Without `send` (a viewer's window, ADR-0106: the hub would refuse a request) the composer is read-only: the conversation and the agent's
@@ -190,6 +192,16 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   // start at 1 and run on across restarts, so a conversation whose oldest entry held is the first has nothing older to offer (agent-160);
   // a terminal agent's first is its session file's start (`startsConversation`).
   const [past, setPast] = useState<'more' | 'loading' | 'none' | 'failed'>('more');
+  // t-13964: whether this source has answered once (its first snapshot), and an ended agent's conversation asked for from its machine's
+  // file when that answer was empty (a node keeps an ended agent's conversation only on disk after its restart).
+  const [answered, setAnswered] = useState(false);
+  const [recovered, setRecovered] = useState<'idle' | 'asking' | 'failed' | 'done'>('idle');
+  // t-13964 (agent-305): an ended agent's subscription that an older node refuses (it no longer knows the agent after its restart) or
+  // never answers: the wait ends, at once on that refusal and after ENDED_READ_MS of silence, and says the conversation can't be shown,
+  // never that nothing was said. The source goes on asking, so an answer that comes later still shows. A live agent waits as before.
+  const [unknownHere, setUnknownHere] = useState(false);
+  const [silentLong, setSilentLong] = useState(false);
+  const [waitGen, setWaitGen] = useState(0);
   const [follow, setFollow] = useState<Follow>(start);
   // The "/" menu: where the caret is, which command is highlighted, and whether Escape closed it for what is typed now.
   const [caret, setCaret] = useState(0);
@@ -479,13 +491,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     // t-5500: a pane drawn again (another place and back) starts from what this source last gave the window. Offline the source gives
     // nothing until the link is back, and an empty pane would say "Nothing said yet" under a list that keeps the last view.
     setHeld(keptLines.get(source) ?? { lines: [], trimmed: 0 }); setShown(PAGE); setFollow(start); seen.current = 0; setPast(source.older ? 'more' : 'none');
-    const sub = source.connect((incoming, replace) => setHeld((h) => {
+    setAnswered(false); setRecovered('idle'); setUnknownHere(false);
+    const sub = source.connect((incoming, replace) => { if (replace) setAnswered(true); setHeld((h) => {
       const t = trimLines(replace ? [...incoming] : mergeLines(h.lines, incoming));
       if (t.lines === h.lines) return h; // nothing new: nothing redraws
       const next = { lines: t.lines, trimmed: (replace ? 0 : h.trimmed) + t.dropped };
       keptLines.set(source, next);
       return next;
-    }));
+    }); }, (code) => { if (code === 'agent.not_found') setUnknownHere(true); });
     return () => {
       olderGen.current += 1;
       sub.close();
@@ -556,6 +569,41 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     el.addEventListener('click', acted, true);
     return () => { observer.disconnect(); el.removeEventListener('click', acted, true); cancelAnimationFrame(frames.resizing); cancelAnimationFrame(frames.acted); };
   }, [pin, leave]);
+  // t-13964 (agent-305): an ended agent whose machine answered with no entries: its newest page is asked for once (ChatHistory from the
+  // newest, `before_entry_id` 0), and again once its machine is back. "Load earlier" goes on from the oldest entry that came.
+  // Each ask has its own number, raised when the machine or this window's own link goes away: an answer to an older ask only brings
+  // its lines, never a state, so a refusal that arrives after the link went never stops the ask once it is back (agent-305).
+  const askGen = useRef(0);
+  useEffect(() => { if (machineAway || stale) { askGen.current += 1; setRecovered('idle'); } }, [machineAway, stale]);
+  useEffect(() => {
+    if (!agent.closed || !source?.older || machineAway || stale || !answered || lines.length > 0 || recovered !== 'idle') return;
+    const gen = olderGen.current;
+    const ask = ++askGen.current;
+    const current = () => olderGen.current === gen && askGen.current === ask;
+    setRecovered('asking');
+    const timer = window.setTimeout(() => { if (current()) setRecovered((r) => r === 'asking' ? 'failed' : r); }, ENDED_READ_MS);
+    source.older(0).then(({ lines: found, more }) => {
+      window.clearTimeout(timer);
+      if (olderGen.current !== gen) return;
+      if (found.length > 0) {
+        setHeld((h) => ({ lines: mergeLines(h.lines, found), trimmed: h.trimmed }));
+        setShown((n) => n + found.length);
+        setPast(more ? 'more' : 'none');
+      }
+      if (askGen.current === ask || found.length > 0) setRecovered('done');
+    }, () => { window.clearTimeout(timer); if (current()) setRecovered('failed'); });
+  }, [agent.closed, source, machineAway, stale, answered, lines.length, recovered]);
+
+  useEffect(() => {
+    setSilentLong(false);
+    if (!agent.closed || !source || answered || machineAway || stale) return;
+    const timer = window.setTimeout(() => setSilentLong(true), ENDED_READ_MS);
+    return () => window.clearTimeout(timer);
+  }, [agent.closed, source, answered, machineAway, stale, waitGen]);
+  const unread = !!agent.closed && !!source && !answered && (unknownHere || silentLong);
+  // An ended agent's empty chat says it is being read until its machine has answered, never "Nothing said yet." meanwhile (F519065).
+  const reading = !!agent.closed && !!source && !unread && (!answered || (!!source.older && recovered !== 'done' && recovered !== 'failed'));
+  const readAgain = () => { setRecovered('idle'); setUnknownHere(false); setWaitGen((g) => g + 1); };
   const toLatest = () => { pin(); followingNow.current = true; setFollow(jumped()); };
   const earlier = () => { before.current = log.current?.scrollHeight; leave(); setShown((n) => n + PAGE); };
   // The page before the oldest entry held, put in place above it; the reader's line stays where it was (`before`).
@@ -817,7 +865,13 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           <div className={`mx-auto flex max-w-(--chat-column) flex-col gap-3 [&>*]:shrink-0 ${lines.length === 0 ? 'min-h-full' : ''}`}>
             {lines.length === 0 && !(machineAway && !agent.closed) && (send && !agent.closed
               ? <EmptyChat name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} commands={commands} onPick={pickCommand} note={source ? undefined : t('prompt-intro-watching')} />
-              : <p className="muted m-0">{t(source ? (send ? 'chat-empty' : 'chat-empty-watching') : (send ? 'prompt-intro' : 'prompt-intro-watching'))}</p>)}
+              // t-13964: an ended agent is never invited to take a request; with its machine away, its conversation shows once it is back.
+              : <p className="muted m-0" data-chat-empty-line="" role={reading ? 'status' : undefined}>
+                {agent.closed && machineAway ? t('terminal-past-away', { name: isolated(agent.machine) })
+                // An ended agent's conversation is being read, or could not be: never "Nothing said yet." before that is known (F519065).
+                : reading ? t('chat-older-loading')
+                : agent.closed && source && (recovered === 'failed' || unread) ? <>{t('chat-ended-unread')} <button type="button" className="link" onClick={readAgain} data-ended-retry="">{t('changes-retry')}</button></>
+                : t(source ? (send && !agent.closed ? 'chat-empty' : 'chat-empty-watching') : (send && !agent.closed ? 'prompt-intro' : 'prompt-intro-watching'))}</p>)}
             {held.trimmed > 0 && <p role="note" className="muted m-0 self-center text-xs" data-trimmed>{t('chat-trimmed', { count: held.trimmed })}</p>}
             {view.hidden > 0 && <button type="button" className="button justify-self-center self-center px-3 py-1 text-xs" onClick={earlier}>{t('chat-earlier-items', { count: view.hidden })}</button>}
             {view.hidden === 0 && held.trimmed === 0 && lines[0] !== undefined && !startsConversation(lines[0].id) && source?.older && past !== 'none' && (

@@ -1756,6 +1756,9 @@ closed-ok = Finished
 closed-failed = Ended with an error (exit code { $code })
 closed-failed-signal = Ended with an error
 closed-note = Its terminal is gone. This is what it left behind.
+# t-13964: the same for an agent that works through requests, which has no terminal.
+closed-note-chat = It has ended. This is what it left behind.
+closed-note-resume-chat = It has ended; this is what it left. Resume brings it back in the same folder and picks up its conversation.
 # t-11462 (ADR-0167 Amendment C): a closed agent its machine keeps for mail; Remove (closed-forget) stands beside it.
 closed-wakes-on-mail = Its machine keeps it for mail: a message for it starts it again here. Remove it to keep it closed.
 closed-note-resume = Its terminal is gone; this is what it left. Resume brings it back in the same folder and picks up its conversation.
@@ -1841,6 +1844,8 @@ interrupted-section = Stopped when the machine shut down
 interrupted-section-short = Stopped
 interrupted-hint = These were running when the machine stopped.
 interrupted-note = It was running when its machine stopped. Resume continues its conversation in the same folder.
+# t-13964: the same where this view offers no Resume (the phone).
+interrupted-note-plain = It was running when its machine stopped.
 interrupted-note-new = It was running when its machine stopped. Its conversation cannot be continued; Start again opens a new one in the same folder.
 interrupted-note-chat = It was running when its machine stopped. Resume starts it again in the same folder and asks the agent to load its conversation; an agent that cannot starts a new one.
 interrupted-state = Stopped with its machine
@@ -3537,6 +3542,8 @@ chat-earlier-items = Show earlier ({ $count })
 chat-older = Load earlier messages
 chat-older-loading = Loading earlier messages…
 chat-older-failed = Could not load earlier messages. Try again
+# t-13964: an ended agent's conversation, asked for from its machine, could not be read (a refusal or no answer).
+chat-ended-unread = This agent's conversation could not be read from its machine.
 chat-you = You
 chat-images = { $count ->
     [one] 1 image sent with this message

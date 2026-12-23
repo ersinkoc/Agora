@@ -256,6 +256,24 @@ describe('live stream ownership', () => {
     });
   }
 
+  // t-13964: a chat subscription's refusal reaches its window with its code (an ended agent's page stops waiting on agent.not_found),
+  // and the source goes on asking every two seconds as before.
+  it("passes a chat subscription's refusal on, with its code, and keeps asking", async () => {
+    const t = setup();
+    const s = t.sockets[0]!;
+    s.onopen!();
+    const codes: string[] = [];
+    t.live.chat('n', 'x').connect(() => {}, (code) => codes.push(code));
+    const first = subscriptions(s)[0]!;
+    s.onmessage!({ data: encodeFrame({ streamId: STREAM_COMMANDS, kind: 1,
+      payload: agora.v1.CommandResponse.encode({ requestId: first, err: { code: 'agent.not_found' } }).finish() }) });
+    await flush();
+    expect(codes).toEqual(['agent.not_found']);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(subscriptions(s)).toHaveLength(2);
+    t.live.close();
+  });
+
   // Codex review of #792: the hub may refuse the subscription before it ends the relay; the close's earlier retry still wins.
   for (const kind of ['terminal', 'chat'] as const) {
     it(`retries a ${kind} after 500 ms when its subscription was refused before its relay ended`, async () => {
