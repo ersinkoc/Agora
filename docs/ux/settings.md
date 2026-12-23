@@ -80,6 +80,8 @@ the same entries when you search from elsewhere in the window. Search for **acco
   to use it, and its instructions, written as its `SKILL.md`, and files the person adds beside it, listed with a remove button). An
   **Agents** row limits an item to chosen kinds of agent (none chosen: every kind that can use it), and the list says "Only Claude Code,
   Codex" on a limited item. Removing one is asked first.
+  If a publish or removal fails after the person leaves Settings, a notice names the item and explains what happened.
+  When the answer was lost, check the list before trying again. The item name opens Shared with agents and closes the notice. Neither action resends the change.
   An address warns that agents may send what they read there; a server that names a secret has it filled in on each machine when the
   server starts, where that machine's policy allows it (ADR-0122 Amendment A, ADR-0133). A
   skill reaches the kinds whose manifest has `[skills]` (Claude Code, Codex, opencode and WrongStack today), and the form says so. Agora's own onboarding

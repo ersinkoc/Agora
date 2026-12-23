@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { draftsCleared } from '../net/reloadDrafts';
 import { t } from '../i18n';
 import { kindLabels, plainText, readKnown } from '../net/agentKinds';
 import { hasHidden } from '../net/hidden';
 import { sameProject } from '../terminal/typingGrant';
 import { guideItem, guideState } from '../net/guide';
-import { namesSecret, parseValues, publishErrorKey, refusalWords, skillFileFrom, validShareName, deviceName, type ShareItemDef, type SharedItem, type SharedSource, type SkillFileDef } from '../net/share';
+import { namesSecret, parseValues, publishErrorKey, refusalWords, skillFileFrom, validShareName, deviceName, type ShareItemDef, type SharedItem, type SharedSource, type SharedResult, type SkillFileDef } from '../net/share';
 import { Icon } from './Icon';
 import { Button, Callout, ConfirmDialog, Pill, SegmentedControl } from './kit';
 import { SettingsBlock, SettingsCard } from './SettingsCard';
@@ -100,7 +101,8 @@ const usesSecret = (d: Draft) => (d.runs === 'program' ? namesSecret(d.env) : d.
 // its own policy, and what a machine refused is shown on the item in words. A server whose environment names a secret gets it through
 // the machine's launcher, where that machine's policy lets it go (Amendment A); one at an address whose headers name a secret goes through
 // the node's bridge (ADR-0133), which fills the secret in when it starts the server, where `share.secret_urls` lets that address have it. A skill reaches the kinds that say how they load one (Claude Code).
-export function SharedSettings({ source, machineName, projects, canSign, kinds, linkLive = true }: {
+export function SharedSettings({ source, machineName, projects, canSign, kinds, linkLive = true, onLateFailure }: {
+  onLateFailure?: (failure: { name: string; key: string }) => void;
   source: SharedSource; machineName: (id: string) => string; projects: readonly SharedProject[];
   // t-13635: whether the window's link is live; when it comes back the list is read again (a change whose answer was lost may be in it).
   linkLive?: boolean;
@@ -162,16 +164,24 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
   // ADR-0155 point 11 (t-2126): the Agora guide as this release ships it, for every project (or, shared already, for the projects it was).
   const guide = guideState(list);
   const shareGuide = () => send(guideItem(), guide.item?.scope.projectId ?? '', []);
+  // A reply after leaving Settings belongs to the window, never to the next form or the next person.
+  const reportLate = (name: string) => {
+    const era = draftsCleared();
+    return (r: SharedResult) => {
+      if (!r.ok && draftsCleared() === era) onLateFailure?.({ name, key: publishErrorKey(r) });
+    };
+  };
   const send = async (item: ShareItemDef, projectId: string, limit: readonly string[]) => {
     if (busyRef.current) return;
     busyRef.current = true;
     const gen = loadGen.current;
+    const late = reportLate(item.name);
     setBusy(true);
     let settled = false;
     try {
       const before = list.find((x) => x.name === item.name);
       const r = await source.publish(item, { projectId, kinds: [...limit] }, before?.issuedMs);
-      if (loadGen.current !== gen) return;
+      if (loadGen.current !== gen) return late(r);
       settled = true;
       busyRef.current = false;
       setBusy(false);
@@ -183,6 +193,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
       void load();
     } catch {
       if (loadGen.current === gen) setError(publishErrorKey({ code: 'hub.unreachable' }));
+      else late({ ok: false, code: 'hub.unreachable' });
     } finally {
       if (!settled && loadGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
@@ -194,11 +205,12 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
     if (!item) return;
     busyRef.current = true;
     const gen = loadGen.current;
+    const late = reportLate(item.name);
     setBusy(true);
     let settled = false;
     try {
       const r = await source.remove(item);
-      if (loadGen.current !== gen) return;
+      if (loadGen.current !== gen) return late(r);
       settled = true;
       busyRef.current = false;
       setBusy(false);
@@ -207,6 +219,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
       if (liveNow.current) void load();
     } catch {
       if (loadGen.current === gen) setError(publishErrorKey({ code: 'hub.unreachable' }));
+      else late({ ok: false, code: 'hub.unreachable' });
     } finally {
       if (!settled && loadGen.current === gen) { busyRef.current = false; setBusy(false); }
     }

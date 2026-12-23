@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { sharedSourceFor, type ShareItemDef, type ShareScopeDef, type SharedItem, type SharedResult, type SharedSource } from '../net/share';
+import { clearReloadDrafts } from '../net/reloadDrafts';
 import { CommandError } from '../net/live';
 import { draftItem, knownKindChoices, SharedSettings, skillFile, skillInstructions, type SharedKind } from './SharedSettings';
 import { readKnown } from '../net/agentKinds';
@@ -35,9 +36,9 @@ beforeEach(() => { setLanguage('en'); host = document.createElement('div'); docu
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const KINDS: SharedKind[] = [{ kind: 'claude-code', label: 'Claude Code' }, { kind: 'codex', label: 'Codex' }, { kind: 'opencode-acp', label: 'opencode' }];
-async function render(source: SharedSource, canSign = true, kinds: readonly SharedKind[] = KINDS, linkLive?: boolean) {
+async function render(source: SharedSource, canSign = true, kinds: readonly SharedKind[] = KINDS, linkLive?: boolean, onLateFailure = vi.fn()) {
   await act(async () => {
-    root.render(<SharedSettings source={source} canSign={canSign} machineName={(id) => id.replace('n-', '')} projects={[{ projectId: 'p1', label: 'login-fix' }]} kinds={kinds}
+    root.render(<SharedSettings source={source} onLateFailure={onLateFailure} canSign={canSign} machineName={(id) => id.replace('n-', '')} projects={[{ projectId: 'p1', label: 'login-fix' }]} kinds={kinds}
       {...(linkLive === undefined ? {} : { linkLive })} />);
   });
 }
@@ -444,4 +445,36 @@ describe('the words about skills', () => {
     });
     expect(host.textContent).not.toContain('stale.txt');
   });
+});
+
+it.each(['publish', 'remove'] as const)('reports a late %s failure after leaving Settings', async operation => {
+  const { source } = fake([docs]);
+  let finish!: (r: SharedResult) => void;
+  source[operation] = () => new Promise<SharedResult>(resolve => { finish = resolve; });
+  const report = vi.fn();
+  await render(source, true, KINDS, true, report);
+  await click(button(operation === 'publish' ? 'Change' : 'Remove docs-search'));
+  await click(button(operation === 'publish' ? 'Sign and share the change' : 'Stop sharing'));
+  act(() => root.render(null));
+  await act(async () => { finish(operation === 'publish'
+    ? { ok: false, code: 'share.refused', reason: 'older' }
+    : { ok: false, code: 'node.timeout', unanswered: true }); });
+  expect(report).toHaveBeenCalledExactlyOnceWith({ name: docs.name, key: operation === 'publish' ? 'shared-error-older' : 'shared-error-lost' });
+});
+
+it.each(['success', 'throw', 'sign-out'] as const)('handles a late removal after %s', async result => {
+  const { source } = fake([docs]);
+  let finish!: () => void;
+  source.remove = () => new Promise<SharedResult>((resolve, reject) => {
+    finish = () => result === 'success' ? resolve({ ok: true }) : reject(new Error());
+  });
+  const report = vi.fn();
+  await render(source, true, KINDS, true, report);
+  await click(button('Remove docs-search'));
+  await click(button('Stop sharing'));
+  act(() => root.render(null));
+  if (result === 'sign-out') clearReloadDrafts();
+  await act(async () => { finish(); });
+  if (result === 'throw') expect(report).toHaveBeenCalledExactlyOnceWith({ name: docs.name, key: 'shared-error-other' });
+  else expect(report).not.toHaveBeenCalled();
 });

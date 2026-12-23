@@ -99,9 +99,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **What a phone still loses when it drops the page** (t-13424). The words of the chat on screen come back; a draft of a chat already
   left and images waiting to be sent do not. A message held by a silent link also says nothing for about 10 seconds. None of it was
   tried on a real phone. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).
-- **A shared item published from Settings, then Settings left before the answer: a failure is said to nobody** (audit t-13522,
-  agent-305). `SharedSettings.tsx` drops a late answer after it unmounts (`loadGen`), so a publish or remove that then fails leaves the
-  person believing it went. Say it in a notice, as the board does for a task saved and cancelled (F518905).
 - **A board edit refused with `rate.limited` says only "The board could not complete this request."** (audit t-13522, agent-305).
   `boardEditError` (apps/web/src/net/boardEdit.ts) has no words for it, so the person is not told to wait. errors.ftl has `rate-limited`
   ("…wait a moment and try again"), but it needs `$limit`. Give the board its own key, or pass the hub's limit, so the person knows to try

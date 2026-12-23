@@ -172,6 +172,7 @@ import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, follo
 import { ShellAnnouncesRequests } from './components/ApprovalRequest';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
+import { Icon } from './components/Icon';
 import { CopyRefusedNotice } from './components/CopyRefusedNotice';
 import { PasteRefusedNotice } from './components/PasteRefusedNotice';
 import { SavedNotice } from './components/SavedNotice';
@@ -390,6 +391,8 @@ export function App() {
   const [signing, setSigning] = useState<PendingSignIn>();
   const [proven, setProven] = useState<Set<string>>(new Set());
   // The notice under the request (its key, and for a refused answer what the machine answered: t-11979).
+  const [shareFailures, setShareFailures] = useState<{ name: string; key: string }[]>([]);
+  const closeShareFailure = () => setShareFailures(list => list.slice(1));
   const [notice, setNotice] = useState<Notice | undefined>();
   const noticeShown = notice?.answered ? t(answeredKey(notice, live?.resolved)) : notice ? noticeWords(notice) : undefined;
   // t-6194: approvals whose answer was refused as untrusted (`approval.signature_invalid`), keyed by approval id -> node id.
@@ -1591,6 +1594,7 @@ export function App() {
   // session ends, beside forgetSession('end') (Lock, a refused session, another hub; never over a dropped link of the same session).
   // appSessionState.test.ts lists every useState of App: a new one goes here, or among the kept ones there with why.
   const forgetSessionState = () => {
+    setShareFailures([]);
     setCardDesigns(false); setPalette(false); setClipboardOpening(undefined); setClipboardEnrollment(undefined); setClipboardDenied(false);
     setPluginsOpen(false); setBehind(false); setPairListener(undefined);
     setDirectory({ devices: [] }); setPrints(new Map()); setLater(new Set()); setSignInLater(new Set());
@@ -2005,7 +2009,9 @@ export function App() {
     installsFinished: live?.installsFinished,
     selfUpdates: hub && changes && ownsMachines(role) && selfUpdateActions
       ? { actions: selfUpdateActions, log: live?.selfUpdateLog, finished: live?.selfUpdatesFinished } : undefined,
-    shared: sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true, linkLive: link === 'live' } : undefined,
+    shared: sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true, linkLive: link === 'live',
+      onLateFailure: failure => { if (activeHub.current === hub) setShareFailures(list => [...list, failure].slice(-5)); },
+    } : undefined,
     asked: asked,
     onAsk: hub && api ? askApproval : undefined,
     removed: removedHere,
@@ -2184,6 +2190,16 @@ export function App() {
         <CopyRefusedNotice />
         <PasteRefusedNotice />
         <SavedNotice />
+        {/* Keep the last five failures. Closing one shows the next. */}
+        {shareFailures[0] && <div role="alert" className="updated-notice">
+          <Icon name="warn" className="updated-notice__icon" />
+          <span className="updated-notice__text break-words">
+            <a href="#/device/shared" className="font-medium text-accent underline" onClick={closeShareFailure}>
+              {t('shared-late-title', { name: visible(shareFailures[0].name) })}
+            </a> {t(shareFailures[0].key)}
+          </span>
+          <button type="button" className="ide-iconbtn" aria-label={t('app-updated-close')} onClick={closeShareFailure}><Icon name="close" /></button>
+        </div>}
         {(hub ? link === 'live' : !!demoRelease()) && !releaseShownInline(hash) && <ReleaseToast />}
       </div>
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />

@@ -3877,9 +3877,10 @@ shared-check-instructions = Bir ajanın bu beceriyi kullanırken ne yapacağın�
 shared-check-size = Bir beceri toplamda en fazla 1 MiB metin tutar.
 shared-check-files = Bir beceri en fazla 64 dosya tutar.
 shared-check-skill-name = Windows bu adı bir aygıta ayırır; bir beceri bu adı kullanamaz.
+shared-late-title = Ajanlarla paylaşılanlar · { $name }
 # t-935: changed with the English text; needs a native read.
-shared-error-device = Agora'nız bu cihazın imzasını kabul etmedi. Bu tarayıcının cihazlarınızdan biri olduğunu kontrol edin (yukarıda, Bu cihaz).
-shared-error-older = Bu ada daha yeni bir değişiklik bu arada paylaşıldı. Sayfayı yenileyip yeniden deneyin.
+shared-error-device = Agora'nız bu cihazın imzasını kabul etmedi. Ayarlar > Cihazlar ve güven bölümünde bu tarayıcının listede olup olmadığını kontrol edin.
+shared-error-older = Bu adla daha yeni bir değişiklik paylaşıldı. Yeniden denemeden önce Ayarlar > Ajanlarla paylaşılanlar bölümündeki listeyi kontrol edin.
 shared-error-limit = En fazla 64 öge paylaşılabilir. Önce birini kaldırın.
 # t-935: changed with the English text; needs a native read.
 shared-error-invalid = Agora'nız bunu yazıldığı haliyle reddetti. Adı, programı ve değerleri kontrol edin.

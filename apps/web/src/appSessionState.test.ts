@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 /** Forgotten when the session ends: a person's data, or a window or question they opened. */
 const SESSION = [
   'cardDesigns', 'palette', 'clipboardOpening', 'clipboardEnrollment', 'clipboardDenied', 'pluginsOpen', 'behind', 'pairListener',
-  'directory', 'prints', 'later', 'signInLater', 'recordDraft', 'recordLater', 'signing', 'proven', 'notice', 'untrustedApprovals',
+  'directory', 'prints', 'later', 'signInLater', 'recordDraft', 'recordLater', 'signing', 'proven', 'notice', 'shareFailures', 'untrustedApprovals',
   'starting', 'publicNames', 'anchorWorkspaces', 'flowsHidden', 'rich',
 ];
 /** Kept, and why. */
