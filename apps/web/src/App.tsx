@@ -109,6 +109,8 @@ import { QUOTA_VIEW_CAPABILITY, useRegisterQuotaView } from './net/quotaView';
 import { Everyone } from './components/EveryoneRoom';
 import { canMessageEveryone, everyonePost, type EveryoneAccess } from './net/everyone';
 import { setMyPersonId, setTeamChatPostAccess, TEAM_CHAT_POST_CAPABILITY, useRegisterTeamChatPost } from './net/teamChatPost';
+// t-13718: one computer tells once; its windows are told apart by the hub and the person signed in (net/tellOnce.ts).
+import { setTellActive, setTellScope, tellScope } from './net/tellOnce';
 import { canSignIn, opensSignInCard, SIGN_IN_CARD, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
 import { boardKey, num } from './net/view';
 import { openFoundTask, taskRefLookup, tasksByNumber } from './net/paletteTasks';
@@ -703,6 +705,8 @@ export function App() {
   // ADR-0197 (t-12050): a machine's Jobs view is a chunk of its own, loaded once a node offers jobs, before a page draws them.
   const jobsOffered = !!live && machines(live).some((m) => m.online && m.capabilities?.includes(JOB_CAPABILITY));
   useEffect(() => { if (jobsOffered) preloadMachineJobs(); }, [jobsOffered]);
+  // t-13718: a window tells for this computer only while it can: its link is live and it is not in safe mode (net/tellOnce.ts).
+  useEffect(() => { setTellActive(link === 'live' && !SAFE); }, [link]);
   const restartAgent = useMemo<RestartAgent | undefined>(() => (hub && api && changes ? {
     ...(device && ownsMachines(role) ? { prompts: {
       available: node => promptNodes.split('\n').includes(node),
@@ -1176,7 +1180,7 @@ export function App() {
     forgetSession('start');
     const bundle = watchBundle(bundleEntry(document));
     const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)),
-      onState: (state) => { setLink(state); bundle.link(state === 'live'); }, onPair: pairing.dispatch, onRole: setRole, onPerson: setMyPersonId, onCapabilities: setHubCapabilities,
+      onState: (state) => { setLink(state); bundle.link(state === 'live'); }, onPair: pairing.dispatch, onRole: setRole, onPerson: (person) => { setMyPersonId(person); setTellScope(person ? tellScope(hub.url, person) : undefined); }, onCapabilities: setHubCapabilities,
       onCloneProgress: (line) => cloneBoard.progress(line), onCloneFinished: (f) => cloneBoard.finished(f),
       onRejected: () => {
         forgetToken(hub.token);
@@ -1191,7 +1195,7 @@ export function App() {
     setApi(c);
     // F518909: and when this session ends (Lock, a refused session, another hub), so nothing of it waits in memory behind the sign-in page;
     // F518910, F518911: nor what this window's state holds of it (a start window with its folder, kind, account and session, …).
-    return () => { bundle.close(); c.close(); setApi(undefined); setRole('unspecified'); setHubCapabilities([]); forgetSession('end'); forgetSessionState(); };
+    return () => { bundle.close(); c.close(); setApi(undefined); setRole('unspecified'); setHubCapabilities([]); setTellScope(undefined); forgetSession('end'); forgetSessionState(); };
   }, [hub, pairing.dispatch, grants.request]);
   // "Lock" in the title bar: this window's session ends at the hub and the sign-in screen comes back. Agents keep running.
   const lockNow = useCallback(() => {

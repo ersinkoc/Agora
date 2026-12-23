@@ -7,6 +7,7 @@ import { changes, finishedMarks, type Seen } from '../net/finished';
 import { onScreen } from '../net/onScreen';
 import { audible, flush, gate, inFront, openGate, soundPrefs, type Gate, type SoundEvent, type SoundKind, type SoundPresence, type SoundVolume } from '../net/sounds';
 import { SAFE } from '../plugins/safe';
+import { whenToldHere } from '../net/tellOnce';
 import { playSound, unlockSounds } from './chime';
 import { useAppNotify } from './useAppNotify';
 
@@ -67,7 +68,13 @@ export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = read
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const run = (r: { play?: SoundEvent; waitMs?: number; next: Gate }) => {
     gateRef.current = r.next;
-    if (r.play) latest.current.play(r.play.kind, soundPrefs.get().volume);
+    if (r.play) {
+      // t-13718: in front as before; in the background only this computer's one window plays (net/tellOnce.ts).
+      const ev = r.play;
+      if (inFront(where())) latest.current.play(ev.kind, soundPrefs.get().volume);
+      // After the locks' answer: only if it still applies (the request may have been answered meanwhile).
+      else whenToldHere(() => { if (stillAudible(ev)) latest.current.play(ev.kind, soundPrefs.get().volume); });
+    }
     if (r.waitMs !== undefined && timer.current === undefined) {
       timer.current = setTimeout(() => { timer.current = undefined; run(flush(gateRef.current, Date.now(), stillAudible)); }, r.waitMs);
     }
@@ -92,7 +99,12 @@ export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = read
   const appTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const runApp = (r: { send?: SoundEvent[]; waitMs?: number; next: Gate }) => {
     appGate.current = r.next;
-    if (r.send) { const evs = shellEvents(r.send, nameOf); if (evs.length > 0) latest.current.notify(evs); }
+    if (r.send && r.send.length > 0) {
+      const sent = r.send;
+      // t-13718: the app's notifications come from the background, by this computer's one window; after the locks' answer, only what
+      // still applies.
+      whenToldHere(() => { const evs = shellEvents(sent.filter(stillNotifiable), nameOf); if (evs.length > 0) latest.current.notify(evs); });
+    }
     if (r.waitMs !== undefined && appTimer.current === undefined) {
       appTimer.current = setTimeout(() => { appTimer.current = undefined; runApp(flushApp(appGate.current, Date.now(), stillNotifiable)); }, r.waitMs);
     }

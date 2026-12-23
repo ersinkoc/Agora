@@ -525,6 +525,68 @@ describe('notifications', () => {
     await wait(60_000);
     expect(sent).toHaveLength(1);
   });
+  it('a window in the background says nothing while another window of the same person and hub is in front (t-13718)', async () => {
+    const { setTellScope, teller, tellScope } = await import('../net/tellOnce');
+    const { fakeLocks } = await import('../net/fakeLocks');
+    const locks = fakeLocks();
+    const scope = tellScope('https://hub.test', 'p1');
+    teller(scope, locks).front(true); // the other window, in front
+    setTellScope(scope, locks);
+    try {
+      attentionPrefs.setNotify('generic');
+      background();
+      mount(list(ask('r1')));
+      await wait(0);
+      await wait(2_000);
+      expect(sent).toHaveLength(0);
+    } finally { setTellScope(undefined); }
+  });
+  it('a request not told while another window was in front is told once that window goes to the background, closes or crashes (t-13718)', async () => {
+    const { setTellScope, teller, tellScope } = await import('../net/tellOnce');
+    const { fakeLocks } = await import('../net/fakeLocks');
+    for (const leave of ['background', 'closed'] as const) {
+      sent.length = 0;
+      const locks = fakeLocks();
+      const scope = tellScope('https://hub.test', `p-${leave}`);
+      setTellScope(scope, locks); // this window, opened first: it holds the telling
+      await wait(0);
+      const other = teller(scope, locks);
+      other.front(true);
+      await wait(0);
+      try {
+        attentionPrefs.setNotify('generic');
+        background();
+        act(() => { window.dispatchEvent(new Event('blur')); }); // this window went to the background: it gives its front lock back
+        const m = mount(list(ask('r1')));
+        await wait(2_000);
+        expect(sent).toHaveLength(0);
+        if (leave === 'background') other.front(false); else other.stop();
+        await wait(0);
+        await wait(700); // the look-again comes once the front had time to pass to another window (tellOnce SETTLE_MS)
+        expect(sent).toHaveLength(1);
+        m.rerender(list(ask('r1')));
+        await wait(2_000);
+        expect(sent).toHaveLength(1); // once
+      } finally { setTellScope(undefined); act(() => root.render(<></>)); }
+    }
+  });
+  it('of two windows in the background only one notifies (t-13718)', async () => {
+    const { setTellScope, teller, tellScope } = await import('../net/tellOnce');
+    const { fakeLocks } = await import('../net/fakeLocks');
+    const locks = fakeLocks();
+    const scope = tellScope('https://hub.test', 'p1');
+    teller(scope, locks); // the other window, opened first: it tells
+    await wait(0);
+    setTellScope(scope, locks);
+    try {
+      attentionPrefs.setNotify('generic');
+      background();
+      mount(list(ask('r1')));
+      await wait(0);
+      await wait(2_000);
+      expect(sent).toHaveLength(0);
+    } finally { setTellScope(undefined); }
+  });
   it('stay while something still waits', async () => {
     attentionPrefs.setNotify('generic');
     background();

@@ -73,6 +73,29 @@ describe('sounds', () => {
     expect(played).toEqual(['finished']);
   });
 
+  it('play nothing in the background while another window of the same person and hub is in front, and once of two in the background (t-13718)', async () => {
+    const { setTellScope, teller, tellScope } = await import('../net/tellOnce');
+    const { fakeLocks } = await import('../net/fakeLocks');
+    const locks = fakeLocks();
+    const scope = tellScope('https://hub.test', 'p1');
+    const other = teller(scope, locks); // another window, opened first: it holds the telling
+    other.front(true);
+    setTellScope(scope, locks);
+    try {
+      soundPrefs.set({ on: true });
+      draw([agent('a', 'working')]);
+      draw([agent('a', 'idle')]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(played).toEqual([]); // the person looks at the other window
+      other.front(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      draw([agent('a', 'working')]);
+      draw([agent('a', 'idle')]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(played).toEqual([]); // both in the background: the other window plays it
+    } finally { setTellScope(undefined); }
+  });
+
   it('play nothing in safe mode, whatever is chosen', () => {
     soundPrefs.set({ on: true, inFront: true });
     draw([agent('a', 'working'), agent('b', 'working')], { safe: true });

@@ -861,7 +861,13 @@ listed, after an hour, or when dismissed; the leader gives again. Screens: `docs
   never carries what is asked (a request's text, a command, a path, a prompt). A burst is one notification, plus one more with the final
   count when 15 s have passed; a new one replaces the old. Pressing it brings the window forward and opens the card (or, with Banner
   only, the list). It goes away by itself once nothing waits (answered here, on the phone or in another window); while the link is lost
-  it stays (t-13718). **Nothing extra** sends none.
+  it stays (t-13718). **Nothing extra** sends none. One computer tells once (t-13718, `net/tellOnce.ts`, Web Locks): while a window of the
+  same hub and person is in front, the others in the background neither sound nor notify, and of several in the background one does; a
+  window takes part only while its link is live and it is not in safe mode. A request a window was not to tell stays untold there: the
+  window that tells looks again once no window is in front, and a window that becomes the one to tell looks again too. Settings changed
+  in one window hold in the others at once. A browser without Web Locks, or one whose locks do not answer within a second, tells from
+  every window as before. The tab title shows `(n)` and the app badge the count, whatever the choice; once the
+  oldest has waited a minute the title also says for how long, `(3 · 20 min) Agora` (the badge takes a number only, so it stays the count).
 - **Reminders** (t-5810; Settings → Notifications → **Remind me about waiting requests**: Off, 5, 10, 15 or 30 min, default 10, kept in
   this browser). A request still unanswered after that long is told about again, and again after twice as long each time: with 10 min at
   10, 30, 70 and 150 minutes, then no more. Each request has its own clock from when it started (the machine's time, else when this window

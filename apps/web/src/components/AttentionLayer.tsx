@@ -1,3 +1,4 @@
+import { tellChances, whenToldHere } from '../net/tellOnce';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
@@ -139,20 +140,24 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
     const dueItems = r.due.map((k) => l.items.find((i) => i.key === k)).filter((i): i is AttentionItem => !!i);
     const agentOf = (i: AttentionItem) => (i.kind === 'approval' ? i.approval.agentId : i.kind === 'agent' ? i.agent.id : undefined);
     const ev: SoundEvent = { kind: 'needs-you', agent: dueItems.length === 1 && dueItems[0] ? agentOf(dueItems[0]) : undefined };
-    const where = { visible: document.visibilityState === 'visible', focused: document.hasFocus(), viewing: onScreen.get().focused };
-    if (audible(ev, soundPrefs.get(), soundPrefs.muted(), where, SAFE)) l.play('needs-you', soundPrefs.get().volume);
-    if (!inFront()) {
-      if (appNotify.supported()) {
-        // The app words its own notification ("… needs you"): it is told which agents still wait.
-        if (notifiable(ev, desktopNotifyPrefs.get(), where, SAFE)) {
-          const evs = l.items.map(agentOf).filter((a): a is string => !!a).map((agent): SoundEvent => ({ kind: 'needs-you', agent }));
-          const named = shellEvents(evs, (id) => { const it = l.items.find((i) => agentOf(i) === id); return it ? whoOf(it).name : undefined; });
-          if (named.length > 0) sendToApp(named);
+    // t-13718: in front this window does as before; in the background it tells only when it is this computer's one to (net/tellOnce.ts).
+    const tell = () => {
+      const where = { visible: document.visibilityState === 'visible', focused: document.hasFocus(), viewing: onScreen.get().focused };
+      if (audible(ev, soundPrefs.get(), soundPrefs.muted(), where, SAFE)) l.play('needs-you', soundPrefs.get().volume);
+      if (!inFront()) {
+        if (appNotify.supported()) {
+          // The app words its own notification ("… needs you"): it is told which agents still wait.
+          if (notifiable(ev, desktopNotifyPrefs.get(), where, SAFE)) {
+            const evs = l.items.map(agentOf).filter((a): a is string => !!a).map((agent): SoundEvent => ({ kind: 'needs-you', agent }));
+            const named = shellEvents(evs, (id) => { const it = l.items.find((i) => agentOf(i) === id); return it ? whoOf(it).name : undefined; });
+            if (named.length > 0) sendToApp(named);
+          }
+        } else if (l.mode !== 'off' && l.notifyMode !== 'off' && canNotify()) {
+          shown.current = showReminder(remindText(l.items, r.book, l.notifyMode, r.now), () => { window.focus(); reveal(); }) ?? shown.current;
         }
-      } else if (l.mode !== 'off' && l.notifyMode !== 'off' && canNotify()) {
-        shown.current = showReminder(remindText(l.items, r.book, l.notifyMode, r.now), () => { window.focus(); reveal(); }) ?? shown.current;
       }
-    }
+    };
+    if (inFront()) tell(); else whenToldHere(tell);
     // The card comes back for what was put off with Later; an answered one stays answered until it leaves the list.
     setLater((m) => (r.due.some((k) => m.get(k) === 'later') ? new Map([...m].filter(([k, state]) => state === 'answered' || !r.due.includes(k))) : m));
   }, clock);
@@ -218,6 +223,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
   // A request counts as told about only once a notification went out for it (or it was answered and left the list): one that arrived while the
   // window was in front, and is still unanswered when the window goes to the background, is told about then.
   const notified = useRef<Set<string>>(new Set());
+  const chances = useSyncExternalStore(tellChances.subscribe, tellChances.get, tellChances.get);
   const lastSent = useRef<number | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const live = useRef({ items, notifyMode });
@@ -235,15 +241,23 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
       timer.current = undefined;
       const now = live.current;
       if (now.items.length === 0 || now.notifyMode === 'off' || inFront() || !canNotify()) return;
-      lastSent.current = Date.now();
-      notified.current = new Set(now.items.map((i) => i.key));
-      shown.current = show(now.items, now.notifyMode, () => { window.focus(); reveal(); }) ?? shown.current;
+      // t-13718: told once on this computer: not while another window of this person is in front, and by one window in the background.
+      // A request counts as told here only once this window told it; one it was not to tell, it looks at again at the next chance.
+      whenToldHere(() => {
+        const then = live.current;
+        if (then.items.length === 0 || then.notifyMode === 'off' || inFront() || !canNotify()) return;
+        // Two changes of the list while the locks answered: the first one's notification said it already.
+        if (then.items.every((i) => notified.current.has(i.key))) return;
+        lastSent.current = Date.now();
+        notified.current = new Set(then.items.map((i) => i.key));
+        shown.current = show(then.items, then.notifyMode, () => { window.focus(); reveal(); }) ?? shown.current;
+      });
     };
     // `send` goes out only while the window is in the background; when it is in front, the next change of focus looks again.
     const wait = notifyDelay(lastSent.current, Date.now());
     if (wait === 0) send(); else timer.current = setTimeout(send, wait);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, mode, notifyMode, tick]);
+  }, [items, mode, notifyMode, tick, chances]);
   useEffect(() => () => { if (timer.current !== undefined) clearTimeout(timer.current); }, []);
 
   const putOff = (key: string, answered = false) => { if (!answered) reminders.snooze(key); if (activeKey.current === key) advance.current = true; setLater((l) => new Map(l).set(key, answered ? 'answered' : l.get(key) ?? 'later')); setOpenKey((current) => current === key ? undefined : current); };
