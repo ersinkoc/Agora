@@ -1192,6 +1192,29 @@ status-running-other = The { $role } is running (it was not started by `agora`)
 status-running-other-build = It still runs version { $running }, and the installed program is version { $installed }. It uses the installed one after a restart (`agora down`, then `agora`).
 status-standby-not-started = Standby copy: not started yet.
 status-standby-stopped = Standby copy: not running.
+status-takeover-refused = Not ready to take over. { $reason ->
+    [cli-takeover-standby-revoked] This machine was removed.
+    [cli-takeover-standby-no-copy] There is no standby copy here.
+    [cli-takeover-standby-diverged] The copy could not apply the last update.
+    [cli-takeover-standby-broken] This machine cannot read or write the copy.
+    [cli-takeover-standby-schema] Update Agora here to read this copy.
+    [cli-takeover-standby-other-group] The copy belongs to a different Agora.
+    [cli-takeover-standby-newer] A newer address is already saved here.
+   *[other] This machine cannot confirm the state of the copy.
+  }
+status-takeover-no-commit = Not ready to take over. Wait for the first update to the copy.
+status-takeover-address = Not ready to take over. No usable saved address here. Check `agora hub record` on the original machine.
+status-takeover-signer = Not ready to take over. This machine refused an address because it does not trust the signing device. Verify its fingerprint first.
+status-takeover-terminal = Not ready to take over. Sign in here as the owner with `agora tui --hub HOST:PORT --ca FILE --code CODE` and trust this terminal after checking its fingerprint.
+status-takeover-trust = Not ready to take over. This machine cannot read its trust records.
+status-takeover-link = Not ready to take over. This machine cannot read its connection details.
+status-takeover-folder = Ready with --hub-dir DIR and a new, empty folder. The copy will be checked during takeover and may lack recent changes.
+status-takeover-local = Ready to take over by hand if the original machine is lost. The copy will be checked during takeover and may lack recent changes.
+status-takeover-behind = Ready to take over by hand if the original machine is lost. At last contact the copy was behind by at least { $count ->
+    [one] 1 update.
+   *[other] { $count } updates.
+  }
+status-takeover-unknown = Ready to take over by hand if the original machine is lost. The number of missing updates is unknown.
 status-standby-following = Standby copy: following your Agora; position { $pos } committed { $seconds } s ago.
 status-standby-following-first = Standby copy: connected { $seconds } s ago; nothing committed yet.
 status-standby-down = Standby copy: not connected for { $seconds } s ({ $detail }); dialling again.

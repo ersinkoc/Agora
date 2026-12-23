@@ -319,6 +319,62 @@ pub fn status_line(say: &Say, dir: &Path, running: bool, now_ms: u64) -> String 
     line_of(say, &Files::read(dir), dir, running, now_ms)
 }
 
+/// Only local prerequisites for a manual takeover. Do not open the live replica, probe the hub,
+/// or treat the node's saved address as proof of what the copy contains.
+pub fn readiness_line(say: &Say, home: &Path, data: &Path, dir: &Path, now: u64) -> String {
+    let files = Files::read(dir);
+    if let Some(reason) = unpromotable(&files, dir) {
+        return say.text(
+            key!("status-takeover-refused"),
+            &[("reason", reason.into())],
+        );
+    }
+    let text = |id| say.text(id, &[]);
+    if files.acked.is_none() {
+        return text(key!("status-takeover-no-commit"));
+    }
+    // A later refusal does not invalidate a previously accepted record. The node's status
+    // names the refusal separately. Only explain it as a missing prerequisite if no record is usable.
+    if !agora_node::hub_record::read(data).is_some_and(|r| r.epoch > 0 && !r.addresses.is_empty()) {
+        return text(match agora_node::hub_record::last_untrusted(data) {
+            Some((code, ..))
+                if code == agora_protocol::ErrorCode::DeviceTrustFileUnreadable.as_str() =>
+            {
+                key!("status-takeover-trust")
+            }
+            Some(_) => key!("status-takeover-signer"),
+            None => key!("status-takeover-address"),
+        });
+    }
+    if let Err(why) =
+        crate::takeovercmd::owner_here(&home.join("tui-device.p8"), &home.join("link"), data, now)
+    {
+        return text(match why {
+            crate::takeovercmd::Refusal::TrustFileUnreadable(_) => key!("status-takeover-trust"),
+            crate::takeovercmd::Refusal::OtherGroup => key!("status-takeover-link"),
+            _ => key!("status-takeover-terminal"),
+        });
+    }
+    match agora_hub::store::holds_anything(&home.join("hub")) {
+        Ok(false) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return text(key!("status-takeover-folder")),
+    }
+    match behind(
+        read_head(dir),
+        files.acked,
+        running_since(dir),
+        head_on_stream(dir),
+    ) {
+        Lag::Known { positions: 0, .. } => text(key!("status-takeover-local")),
+        Lag::Known { positions, .. } | Lag::AtLeast { positions, .. } if positions > 0 => say.text(
+            key!("status-takeover-behind"),
+            &[("count", i64::try_from(positions).unwrap_or(i64::MAX).into())],
+        ),
+        _ => text(key!("status-takeover-unknown")),
+    }
+}
+
 fn line_of(say: &Say, f: &Files, dir: &Path, running: bool, now_ms: u64) -> String {
     let clean = |t: &str| agora_node::device_trust::shown(t, 64);
     let dir_arg = || ("dir", dir.display().to_string().into());
@@ -2787,6 +2843,54 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn following_alone_does_not_establish_manual_takeover_readiness() {
+        use prost::Message;
+        let s = Standby::new("local-readiness");
+        write_state(&s.dir, "following", "");
+        let line = || readiness_line(&say("en"), &s.root, &s.data, &s.dir, now_ms());
+        assert!(line().contains("saved address"));
+        let record = v1::HubRecord {
+            epoch: 1,
+            addresses: vec!["desk:7443".to_string()],
+            ..Default::default()
+        };
+        std::fs::write(
+            s.data.join(agora_node::hub_record::FILE),
+            record.encode_to_vec(),
+        )
+        .unwrap();
+        assert!(line().contains("terminal"));
+        s.trust(true);
+        assert!(line().contains("Ready to take over by hand"));
+        let refused = s.data.join(agora_node::hub_record::UNTRUSTED_FILE);
+        std::fs::write(&refused, "hub.record_untrusted 1 2 web-test 10").unwrap();
+        assert!(line().contains("Ready to take over by hand"));
+        let saved = s.data.join(agora_node::hub_record::FILE);
+        std::fs::remove_file(&saved).unwrap();
+        assert!(line().contains("signing device"));
+        std::fs::write(saved, record.encode_to_vec()).unwrap();
+        std::fs::remove_file(refused).unwrap();
+        std::fs::write(
+            s.dir.join(standby_copy::HEAD_FILE),
+            format!("11 {}\n", now_ms()),
+        )
+        .unwrap();
+        assert!(line().contains("behind by at least 1 update."));
+        std::fs::remove_file(s.dir.join(standby_copy::HEAD_FILE)).unwrap();
+        assert!(line().contains("unknown"));
+        std::fs::create_dir_all(&s.hub_dir).unwrap();
+        std::fs::write(s.hub_dir.join("mine"), b"x").unwrap();
+        assert!(line().contains("--hub-dir"));
+        write_state(&s.dir, "diverged", "");
+        let reason = line();
+        assert!(
+            reason.contains("Not ready") && reason.contains("last update"),
+            "{reason}"
+        );
+        assert!(!reason.contains("Nothing was changed"));
     }
 
     /// t-6190: a hub folder emptied within one tick of the file system's clock (Windows' is about 15.6 ms; Linux' a jiffy) keeps its

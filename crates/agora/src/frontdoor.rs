@@ -2194,6 +2194,13 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                     held.is_some(),
                     agora_node::grants::now_ms(),
                 ));
+                detail_text(&crate::standbyrun::readiness_line(
+                    say,
+                    &h,
+                    &data,
+                    &crate::standbyrun::standby_dir(),
+                    agora_node::grants::now_ms(),
+                ));
                 // ADR-0086 Amendment E (t-3558 S1): how often the hub went silent for 90 s or more, only while the standby runs.
                 if let Some(line) = held.as_ref().and_then(|_| {
                     crate::standbyrun::silences_line(

@@ -1133,6 +1133,26 @@ status-running-other = { $role } çalışıyor (`agora` tarafından başlatılma
 status-running-other-build = { $installed } sürümü kurulu ama hâlâ { $running } sürümü çalışıyor. Yeniden başlattığınızda (`agora down`, ardından `agora`) kurulu sürüm çalışır.
 status-standby-not-started = Yedek kopya: henüz başlamadı.
 status-standby-stopped = Yedek kopya: çalışmıyor.
+status-takeover-refused = Devralmaya hazır değil. { $reason ->
+    [cli-takeover-standby-revoked] Bu makine kaldırıldı.
+    [cli-takeover-standby-no-copy] Burada yedek kopya yok.
+    [cli-takeover-standby-diverged] Son güncelleme kopyaya uygulanamadı.
+    [cli-takeover-standby-broken] Bu makine kopyayı okuyamıyor veya yazamıyor.
+    [cli-takeover-standby-schema] Kopyayı okumak için bu makinedeki Agora’yı güncelleyin.
+    [cli-takeover-standby-other-group] Kopya başka bir Agora’ya ait.
+    [cli-takeover-standby-newer] Bu makinede daha yeni bir adres kayıtlı.
+   *[other] Bu makine kopyanın durumunu doğrulayamıyor.
+  }
+status-takeover-no-commit = Devralmaya hazır değil. Kopyanın ilk kez güncellenmesini bekleyin.
+status-takeover-address = Devralmaya hazır değil. Burada geçerli bir kayıtlı adres yok. İlk makinede `agora hub record` ile adresi kontrol edin.
+status-takeover-signer = Devralmaya hazır değil. Bu makine, imzalayan cihaza güvenmediği için adresi reddetti. Önce cihazın parmak izini doğrulayın.
+status-takeover-terminal = Devralmaya hazır değil. Burada `agora tui --hub HOST:PORT --ca FILE --code CODE` ile sahip olarak oturum açın. Parmak izini doğruladıktan sonra bu terminale güvenin.
+status-takeover-trust = Devralmaya hazır değil. Bu makine güven kayıtlarını okuyamıyor.
+status-takeover-link = Devralmaya hazır değil. Bu makine bağlantı bilgilerini okuyamıyor.
+status-takeover-folder = Yeni, boş bir klasör ve --hub-dir DIR ile devralmaya hazır. Kopya devralma sırasında kontrol edilecek. Son değişiklikler eksik olabilir.
+status-takeover-local = İlk makine kaybedilirse elle devralmaya hazır. Kopya devralma sırasında kontrol edilecek. Son değişiklikler eksik olabilir.
+status-takeover-behind = İlk makine kaybedilirse elle devralmaya hazır. Son bağlantıda kopya en az { $count } güncelleme gerideydi.
+status-takeover-unknown = İlk makine kaybedilirse elle devralmaya hazır. Kopyanın ne kadar geride olduğu bilinmiyor.
 status-standby-following = Yedek kopya: Agora'yı izliyor; { $pos } konumu { $seconds } sn önce kaydedildi.
 status-standby-following-first = Yedek kopya: { $seconds } sn önce bağlandı; henüz bir şey kaydedilmedi.
 status-standby-down = Yedek kopya: { $seconds } sn'dir bağlı değil ({ $detail }); yeniden bağlanılıyor.

@@ -1,0 +1,1 @@
+- On a standby machine, `agora status` now checks local requirements for manual takeover and reports whether the copy was behind at last contact. (t-13685)
