@@ -24,6 +24,10 @@ After the live checks of 0.3.41 (2026-11-27): an idle terminal nobody watches is
 started in it without a window open (by `agora agent prompt`, the mesh, a tab in the background) is still listed as itself (the open
 question's "only terminals that are visible or not idle" proved too narrow; the cost is one `tcgetpgrp` and one short read per terminal
 every 10 s, and on Windows the shared snapshot).
+The 10 s step was never reached until 2026-12-23 (t-14068): the node took every terminal as watched, and a plain terminal's state stays
+`unknown` while it is quiet. Now "watched" is that somebody reads its output, and an unwatched one in which nothing was typed or drawn
+since the round before is looked at every 10 s, and for one round more after the last key or line every 2 s. All plain terminals are
+looked at in the same tick, so on Windows they share one snapshot.
 Step 3 (2026-11-27): the Windows lookup, measured first and built per Amendment A (`agora-platform`'s `winproc.rs`). Every step is built.
 
 Builds on ADR-0004 (agents are data), ADR-0079 (the terminal holder), ADR-0091 (plan limits) and the invariant "detection never reads the

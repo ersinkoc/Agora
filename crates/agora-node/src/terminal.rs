@@ -124,6 +124,8 @@ impl ScreenCapture {
 struct Subscriber {
     tx: SyncSender<Output>,
     lagged: Arc<AtomicBool>,
+    /// [`OutputSubscription::closed`]: a reader that left stays listed here until the next output.
+    closed: Arc<AtomicBool>,
 }
 
 /// Receiving end of [`TerminalHandle::subscribe`].
@@ -1230,6 +1232,16 @@ impl TerminalHandle {
         self.inner.lock().seq
     }
 
+    /// Whether somebody reads the output now (a window, a terminal client, the CLI), and the count of screen changes, under one lock.
+    pub(crate) fn watched_and_seq(&self) -> (bool, u64) {
+        let g = self.inner.lock();
+        let watched = g
+            .subscribers
+            .iter()
+            .any(|s| !s.closed.load(Ordering::Acquire));
+        (watched, g.seq)
+    }
+
     /// Whether no row of the live screen shows anything.
     pub(crate) fn blank(&self) -> bool {
         self.inspect(|t| (0..t.size().rows).all(|row| t.line(row).trim().is_empty()))
@@ -1555,6 +1567,7 @@ impl TerminalWatch {
         lines: usize,
     ) -> (Vec<Vec<u8>>, Snapshot, OutputSubscription) {
         let (tx, rx) = sync_channel(SUBSCRIBER_QUEUE);
+        let closed = Arc::new(AtomicBool::new(false));
         let lagged = Arc::new(AtomicBool::new(false));
         let (history, repaint) = {
             let mut g = self.inner.lock();
@@ -1569,6 +1582,7 @@ impl TerminalWatch {
             g.subscribers.push(Subscriber {
                 tx,
                 lagged: Arc::clone(&lagged),
+                closed: Arc::clone(&closed),
             });
             (history, repaint)
         };
@@ -1581,7 +1595,7 @@ impl TerminalWatch {
                 lagged,
                 terminal: Arc::downgrade(&self.inner),
                 pending: Arc::new(AtomicBool::new(false)),
-                closed: Arc::new(AtomicBool::new(false)),
+                closed,
                 let_go: Arc::clone(&self.inner.let_go),
             },
         )
@@ -1996,6 +2010,7 @@ mod tests {
         inner.lock().subscribers.push(Subscriber {
             tx,
             lagged: Arc::default(),
+            closed: Arc::default(),
         });
         rx
     }

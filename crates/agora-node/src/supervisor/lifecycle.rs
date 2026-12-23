@@ -862,6 +862,12 @@ impl Supervisor {
         let mut events = Vec::new();
         // ADR-0118 Amendment D: this tick's restarts look for forked sessions' conversations for this long, all together.
         self.fork_look_until = Instant::now() + FORK_LOOK;
+        // ADR-0094: every plain terminal that is due is looked at in this one tick.
+        self.front_round = (now >= self.front_next).then(|| {
+            self.front_next = now + FOREGROUND_EVERY;
+            self.front_rounds += 1;
+            self.front_rounds
+        });
         let ids: Vec<AgentId> = self.agents.keys().cloned().collect();
         for id in ids {
             self.tick_agent(&id, now, &mut events);
@@ -1168,19 +1174,22 @@ impl Supervisor {
         }
 
         // ADR-0094: what a person runs by hand in a plain terminal, from the terminal's foreground process group (never its screen).
-        // Every few seconds while someone watches it, it is not idle or something runs inside; otherwise less often, never not at all,
-        // so an agent started in a terminal nobody looks at is still listed as itself (the macOS check of 0.3.41). A program a manifest
-        // names marks the terminal as running that kind, whose screen rules then read it; when the program ends the mark ends and so does
-        // what its rules said.
-        if entry.agent.kind == crate::manifests::SHELL_KIND && now >= entry.next_look {
-            let lively =
-                entry.visible || entry.agent.state() != AgentState::Idle || entry.inside.is_some();
-            entry.next_look = now
-                + if lively {
-                    FOREGROUND_EVERY
-                } else {
-                    FOREGROUND_IDLE_EVERY
-                };
+        // Every few seconds while someone watches it, it works, something runs inside or something was just typed or drawn in it; otherwise
+        // less often, never not at all, so an agent started in a terminal nobody looks at is still listed as itself (the macOS check of
+        // 0.3.41). A program a manifest names marks the terminal as running that kind, whose screen rules then read it; when the program
+        // ends the mark ends and so does what its rules said.
+        let look = entry.agent.kind == crate::manifests::SHELL_KIND
+            && entry.terminal.as_ref().is_some_and(|t| {
+                let busy = entry.inside.is_some()
+                    || !matches!(entry.agent.state(), AgentState::Idle | AgentState::Unknown);
+                entry.front.due(self.front_round, || {
+                    let (watched, seq) = t.watched_and_seq();
+                    (watched || busy, (seq, t.inputs()))
+                })
+            });
+        if look {
+            #[cfg(test)]
+            self.front_looks.insert(now);
             let front = entry
                 .terminal
                 .as_ref()
@@ -1504,7 +1513,7 @@ impl Supervisor {
                 entry.next_check = now;
                 // ADR-0094: a new process; its `AgentStarted` clears the hub's mark, and the lookup starts again.
                 entry.inside = None;
-                entry.next_look = now;
+                entry.front = FrontLook::default();
                 entry.agent.process_restarted();
                 entry.blank_since = None;
                 entry.blank = false;
@@ -1924,7 +1933,7 @@ impl Supervisor {
                 report_run: ReportRun::default(),
                 next_check: Instant::now(),
                 inside: None,
-                next_look: Instant::now(),
+                front: FrontLook::default(),
                 blank_since: None,
                 blank: false,
                 nudge: None,

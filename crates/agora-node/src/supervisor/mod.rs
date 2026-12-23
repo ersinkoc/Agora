@@ -1900,12 +1900,49 @@ struct AdapterEntry {
 /// is judged when it comes.
 const TURN_SETTLE: Duration = Duration::from_millis(250);
 
-/// ADR-0094: how often a plain terminal's foreground program is looked at.
+/// ADR-0094: how often a plain terminal's foreground program is looked at. All of them in the same tick (t-14068): on Windows one look
+/// costs a list of the machine's processes, which the terminals of one tick share.
 const FOREGROUND_EVERY: Duration = Duration::from_secs(2);
-/// ADR-0094: how often a plain terminal nobody watches and that is idle is looked at, so the list still learns of an agent started in it
-/// without a window open (typed by `agora agent prompt`, the mesh, or in a tab in the background). One `tcgetpgrp` and one short read of
-/// the process's name on Unix; on Windows the snapshot is shared by every terminal of the tick.
-const FOREGROUND_IDLE_EVERY: Duration = Duration::from_secs(10);
+/// ADR-0094: every how many of those rounds a plain terminal nobody watches and that is quiet is looked at (10 s), so the list still learns
+/// of an agent started in it without a window open (typed by `agora agent prompt`, the mesh, or in a tab in the background). One
+/// `tcgetpgrp` and one short read of the process's name on Unix; on Windows the snapshot is shared by every terminal of the tick.
+const FOREGROUND_QUIET_ROUNDS: u64 = 5;
+
+/// t-14068: when a plain terminal's foreground program is looked at. A plain terminal's own state never says that it rests (a quiet `sh`
+/// stays `Unknown`), so what counts is whether anything was typed or drawn since the round before: whoever starts a program by hand
+/// does both.
+#[derive(Default)]
+struct FrontLook {
+    /// The terminal's counts of screen changes and of input at the last round; `None` before the first look at this process.
+    seen: Option<(u64, u64)>,
+    /// How many rounds in a row found neither changed.
+    quiet: u32,
+}
+
+impl FrontLook {
+    /// Whether to look in this tick. `round`: the number of the round that is due, `None` between rounds. `read`, called once a round only:
+    /// whether the terminal is lively (somebody watches it, a program runs inside, or its state says work), and its two counts.
+    fn due(&mut self, round: Option<u64>, read: impl FnOnce() -> (bool, (u64, u64))) -> bool {
+        // A new process, or one taken up from the holder, in which a program may run already: at once.
+        if self.seen.is_none() {
+            self.seen = Some(read().1);
+            return true;
+        }
+        let Some(round) = round else {
+            return false;
+        };
+        let (lively, marks) = read();
+        let now = Some(marks);
+        self.quiet = if now == self.seen {
+            self.quiet.saturating_add(1)
+        } else {
+            0
+        };
+        self.seen = now;
+        // The first quiet round still looks: a shell may start the program a moment after the round that saw the key.
+        lively || self.quiet <= 1 || round % FOREGROUND_QUIET_ROUNDS == 0
+    }
+}
 
 /// t-13437: a terminal taken up from the holder with no screen, or a blank one, is made one row shorter and gets its own size back a moment later, so its program sees
 /// two sizes and draws its screen again. Not sooner than this (20 ms was enough for Codex 0.179 on an idle machine), then once the
@@ -2003,8 +2040,8 @@ struct Entry {
     /// ADR-0094: the kind of the program a person runs by hand in this plain terminal (a `shell` agent), found by its foreground
     /// program's name; its screen rules read the terminal while it runs. Only the node's process lookup sets it.
     inside: Option<String>,
-    /// When the foreground program is looked at next ([`FOREGROUND_EVERY`]).
-    next_look: Instant,
+    /// When the foreground program is looked at ([`FOREGROUND_EVERY`]).
+    front: FrontLook,
     /// t-13437: since when every check found the whole screen blank ([`BLANK_AFTER`]).
     blank_since: Option<Instant>,
     /// It has been so for [`BLANK_AFTER`], as the last check found it.
@@ -2220,6 +2257,13 @@ pub struct Supervisor {
     /// ADR-0118 Amendment D: until when this tick's restarts may still look for forked sessions' conversations ([`FORK_LOOK`] in all,
     /// set at the start of each tick), so a storm of restarts never holds the lock longer than that.
     fork_look_until: Instant,
+    /// ADR-0094: when the next round of looks at plain terminals is due, how many there were, and this tick's, when it is one.
+    front_next: Instant,
+    front_rounds: u64,
+    front_round: Option<u64>,
+    /// Tests: how many ticks looked at any plain terminal's foreground program (on Windows, each costs one list of all processes).
+    #[cfg(test)]
+    front_looks: std::collections::BTreeSet<Instant>,
     restarts_due: Vec<restart::RestartStep>,
     /// t-5903: [`Supervisor::shutdown`] ran; a start that made its worktree without the lock meanwhile launches nothing.
     shut_down: bool,
@@ -2316,6 +2360,11 @@ impl Supervisor {
             folder_looks: BTreeMap::new(),
             folder_opener: |p| held_again(None, p),
             fork_look_until: Instant::now(),
+            front_next: Instant::now(),
+            front_rounds: 0,
+            front_round: None,
+            #[cfg(test)]
+            front_looks: Default::default(),
             restarts_due: Vec::new(),
             shut_down: false,
             browser: None,

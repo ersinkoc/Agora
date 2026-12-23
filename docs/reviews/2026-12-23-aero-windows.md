@@ -56,8 +56,8 @@ An earlier run the same day gave 2.72 % (worst 3.03) for 8 shells with a hub, ov
 
 **1. Quiet plain terminals are looked at as if they were busy: 16 to 40 of the 42 to 74.** To notice an agent typed into a plain terminal
 (ADR-0094), the node reads the machine's process list, every 2 s while the terminal is watched or not idle and every 10 s otherwise
-(`supervisor/lifecycle.rs`, `lively`). Nothing ever says that a quiet `sh` is idle: `agora agent list` shows `unknown` for all of them, and
-`unknown` counts as not idle. So the 10 s step was never reached here. One such list, timed alone on this machine, costs a median of 26
+(`supervisor/lifecycle.rs`). The 10 s step was never reached, on any system, for two reasons, each enough: the node took every terminal as
+watched (nothing ever told it otherwise), and a quiet `sh` stays `unknown`, which counted as not idle. *The first version of this page named only the second.* One such list, timed alone on this machine, costs a median of 26
 million cycles, 32 with reading it (10 ms), so one every 2 s is 13 to 16 a second. One shell adds 16.
 
 **2. It comes in steps, not per terminal.** A list is shared for 1 s, but each terminal has its own 2 s clock from its start. Shells started within
@@ -71,14 +71,61 @@ programs it starts is not in these figures.
 
 **5. Without point 1 the node would be inside the budget here:** 8 terminals of another kind take 0.8 to 0.9 % without a hub.
 
-WHITE's figures (t-13076) are for scripted fake agents, which are not plain terminals as long as their kind is not `shell`. If so, point 1 is not in
-them, and the 1.9 to 2.3 % there have another cause: a keeper, the Mesh connections, or that machine.
+WHITE's figures (t-13076) are for scripted fake agents of a kind of their own (agent-170 checked the scripts). Point 1 is not in them, and the 1.9 to
+2.3 % there have another cause.
 
-## Open
+## After t-14068
 
-- **Key → echo of 19 to 20 ms (p95) in process, against WHITE's 9 and a budget of 16.** First to find out: whether the console (ConPTY) alone takes it
-  on this machine, or Agora does.
-- Point 1 above: t-14068.
+Plain terminals are looked at in one tick, and a quiet one that nobody watches every 10 s. The signed 0.3.97 against a release build of `663a6c014` with the
+change, side by side, the same way as above:
+
+| Terminals | Hub | CPU %, before → after (means) | All, before → after | `agora-supervise`, before → after |
+| --- | --- | --- | ---: | ---: |
+| 1 shell | no | 1.49 → 0.68 | 43.2 → 24.6 | 25.5 → 9.9 |
+| 8 shells | no | 2.01 → 0.81 | 68.7 → 28.2 | 48.6 → 12.4 |
+| 16 shells | no | 2.10 → 0.91 | 71.5 → 31.9 | 49.5 → 13.9 |
+| 8 other | no | 0.70 → 0.71 | 26.7 → 21.0 | 7.9 → 7.6 |
+| 8 shells | yes | 2.12 → 1.12 | 69.9 → 35.5 | 43.4 → 12.1 |
+
+The change is the `agora-supervise` column. "8 other" is the control: the change does not touch it. What else falls there comes from other commits between the
+two builds (t-13912 and t-13917 among them). **With a hub, 8 quiet shells are still just over the 1 % budget.** The Git watch and the supervision loop are now
+the largest parts. Shells shown in an open window are looked at every 2 s as before, all in one tick; that case was counted in a test, not measured.
+
+## The Git watch: by folder, not by agent
+
+The same way, the build with t-14068, terminals of the "other" kind, no hub. The runs of `git` were counted in a second pass of 60 s
+(`GIT_TRACE2_EVENT`). Their time is wall time from start to end, not CPU, and is not part of the node's figures.
+
+| Agents and folders | CPU %, mean | All | `agora-git` | `git` runs in 60 s | Their own time in 60 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 agent, a folder without Git | 0.40 | 11.7 | 0.6 | 0 | 0 |
+| 1 agent, a small folder | 0.53 | 20.4 | 8.5 | 22 | 0.7 s |
+| 8 agents in that one folder | 0.85 | 23.7 | 8.4 | 22 | 0.8 s |
+| **8 agents in 8 folders** | **1.97** | 65.8 | **49.7** | 165 | 5.1 s |
+| 1 agent, a copy of this repository | 0.68 | 23.6 | 10.8 | 24 | 1.1 s |
+| 1 agent, a small folder with a new file | 0.86 | 23.3 | 10.8 | 36 | 1.2 s |
+
+- **The cost follows the number of folders.** Each is read every 5 s with two runs of `git` (`config`, then `status`), three when something changed (`diff`).
+  More agents in one folder add nothing, and the size of the folder adds little.
+- One run costs the node about 18 to 23 million cycles, mostly for starting a program, it seems (the thread does little else), and the `git` program's own
+  work comes on top.
+- So an agent in a worktree or project of its own each is the case that goes over the budget on Windows, with or without plain terminals.
+- WHITE's agents (t-13076) shared one folder, so this fixed part is in its figures once and does not explain why they grow from 1 to 14 agents.
+
+## Key → echo: the console, not Agora
+
+The console alone (ConPTY and `cmd`, `conpty_echo_latency`, no Agora in between), with a fixed pause between an echo and the next key:
+
+| Pause | 0 ms | 5 ms | 10 ms | 16 ms | 20 ms | 25 ms | 30 ms | 40 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| p50 | 16.0 | 10.8 | 5.8 | 0.15 | 0.18 | 0.16 | 0.16 | 0.14 |
+| p95 | 19.4 to 19.6 | 14.0 | 9.5 | 15.2 | 3.1 | 0.28 | 0.31 | 0.26 |
+
+After it has drawn, the console holds the next drawing back for about 16 ms. `agora-bench footprint` types each key right after the last echo, so it
+always meets that wait: 18.7 to 20.0 ms through the node against 19.4 to 19.6 without it. No part of it that could be measured is Agora's. A person types with
+far longer pauses. Why WHITE does not show the wait (p95 9 ms) is not known. A 1 ms timer in the process changes nothing.
+
+For the budget this means: on such a machine the row measures the console. A pause of 40 ms between keys in `footprint` would measure Agora.
 
 ## Not measured
 

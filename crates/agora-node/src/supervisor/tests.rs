@@ -3551,6 +3551,105 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-14068: whatever the moment of the last key, the first round after it looks and so does the one after that, so a program typed by
+    /// hand is found within 2 s of its start as before; then every fifth round. A program that is there at the start is found at once.
+    #[test]
+    fn a_plain_terminal_is_looked_at_for_two_rounds_after_the_last_key_or_line() {
+        let looks = |f: &mut FrontLook, rounds: std::ops::Range<u64>, marks: (u64, u64)| {
+            rounds
+                .filter(|r| f.due(Some(*r), || (false, marks)))
+                .collect::<Vec<_>>()
+        };
+        let mut f = FrontLook::default();
+        assert!(f.due(None, || (false, (0, 0))));
+        assert!(!f.due(None, || unreachable!("read between rounds")));
+        assert_eq!(looks(&mut f, 1..12, (0, 0)), [1, 5, 10]);
+        // A key alone, then a line alone.
+        assert_eq!(looks(&mut f, 12..21, (0, 1)), [12, 13, 15, 20]);
+        assert_eq!(looks(&mut f, 21..31, (1, 1)), [21, 22, 25, 30]);
+        assert!((31..41).all(|r| f.due(Some(r), || (true, (1, 1)))));
+    }
+
+    /// t-14068: a plain terminal says nothing while it is quiet (`Unknown`, never `Idle`), and eight of them, started at different times,
+    /// were each looked at every 2 s on a clock of their own. Counted, not timed: the ticks' clock is the test's own.
+    #[test]
+    fn quiet_plain_terminals_are_looked_at_together_and_seldom() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("quiet-shells");
+        sup.cfg.limits.max_agents = Some(8);
+        let windows = std::env::consts::OS == "windows";
+        let shell = if windows { "cmd.exe" } else { "sh" };
+        sup.register(
+            Manifest::parse(&format!(
+                "kind = \"shell\"\ndisplay_name = \"Shell\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"{shell}\"]\n"
+            ))
+            .unwrap(),
+        );
+        let step = Duration::from_millis(100);
+        let mut now = Instant::now();
+        let mut ids = Vec::new();
+        for i in 0..8 {
+            ids.push(
+                sup.start(&req(&repo, &root, "shell", &format!("s{i}")), now)
+                    .unwrap(),
+            );
+            for _ in 0..3 {
+                now += step;
+                sup.tick(now);
+            }
+        }
+        // Every shell has drawn its prompt, and nothing has come for a while.
+        let seqs = |sup: &Supervisor| -> Vec<u64> {
+            ids.iter().map(|i| sup.terminal(i).unwrap().seq()).collect()
+        };
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut last = (seqs(&sup), Instant::now());
+        while last.0.contains(&0) || last.1.elapsed() < Duration::from_millis(1500) {
+            assert!(Instant::now() < end, "never quiet: {last:?}");
+            std::thread::sleep(Duration::from_millis(50));
+            let seen = seqs(&sup);
+            if seen != last.0 {
+                last = (seen, Instant::now());
+            }
+        }
+        let mut ticks = |sup: &mut Supervisor, n: u32| {
+            sup.front_looks.clear();
+            for _ in 0..n {
+                now += step;
+                sup.tick(now);
+            }
+            sup.front_looks.len()
+        };
+        ticks(&mut sup, 60);
+        // A minute of silence: one look each 10 s for all eight.
+        assert_eq!(ticks(&mut sup, 600), 6);
+        // One of them is typed in: looked at within 2 s, and once more after that, for a program the shell starts a moment later.
+        let enter = if windows { "\r" } else { "\n" };
+        let t = sup.terminal(&ids[3]).unwrap();
+        let before = t.seq();
+        t.send_input(enter.into()).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while sup.terminal(&ids[3]).unwrap().seq() == before {
+            assert!(Instant::now() < end, "the shell did not answer");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(ticks(&mut sup, 20) >= 1);
+        assert!(ticks(&mut sup, 20) >= 1);
+        // One somebody watches is looked at every 2 s, the others with it.
+        let watching = sup.terminal(&ids[0]).unwrap().subscribe();
+        assert_eq!(ticks(&mut sup, 600), 30);
+        drop(watching);
+        ticks(&mut sup, 60);
+        assert_eq!(ticks(&mut sup, 600), 6);
+        for id in &ids {
+            let _ = sup.stop(id);
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_verified_switch_keeps_the_old_id_when_the_report_or_owner_does_not_match() {

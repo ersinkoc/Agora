@@ -474,7 +474,7 @@ impl Supervisor {
         entry.next_check = now;
         // ADR-0094: a new process; its `AgentStarted` clears the hub's mark, and the lookup starts again.
         entry.inside = None;
-        entry.next_look = now;
+        entry.front = FrontLook::default();
         entry.restarts = 0;
         entry.scope_doubt = None;
         entry.gave_up = false;
