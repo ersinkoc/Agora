@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::enroll::{hash, new_code, Lockout, CODE_TTL_MS};
 use crate::password::{Client, Guard, PasswordError, Scope, ScreenPassword};
+use crate::refused_signins::Step;
 use crate::store::{SqliteStore, StoreError};
 
 /// How long a session lasts.
@@ -460,7 +461,7 @@ const PASSWORD_JOBS: usize = 2;
 /// What a failed sign-in step leaves in the audit trail (the owner sees why; the client never does).
 const WRONG_CODE: &str = "signin.wrong_code";
 const WRONG_PASSWORD: &str = "signin.wrong_password";
-const LOCKED_OUT: &str = "signin.locked_out";
+pub(crate) const LOCKED_OUT: &str = "signin.locked_out";
 
 impl HubSessions {
     pub fn new(hub: Arc<crate::hub::Hub>) -> Self {
@@ -514,6 +515,22 @@ impl HubSessions {
             action,
             &format!("{how} {}", client.describe()),
             outcome,
+        );
+    }
+
+    /// A step refused because its address (or the hub) is locked out: the first is a row, the ones after it are counted
+    /// ([`crate::refused_signins`]), since refusing costs the sender nothing and the trail is never trimmed.
+    fn locked_out(&self, action: &'static str, how: &'static str, client: &Client, now: u64) {
+        self.hub.sign_in_locked_out(
+            Step {
+                action,
+                how,
+                who: "-".to_string(),
+                session: String::new(),
+            },
+            client.bucket(),
+            &format!("{how} {}", client.describe()),
+            now,
         );
     }
 }
@@ -882,7 +899,7 @@ impl HubSessions {
             return SignInReply::Busy;
         };
         if let Err(wait_ms) = self.guard.attempt(client, Scope::All, now) {
-            self.audit_failure("sign_in", "code", client, now, LOCKED_OUT);
+            self.locked_out("sign_in", "code", client, now);
             return SignInReply::TooMany(wait_ms);
         }
         // The password is checked before the code, and whenever one is asked for, so the time taken says nothing about the code.
@@ -962,7 +979,17 @@ impl HubSessions {
                 };
                 let needs_current = stored.is_some();
                 if needs_current && self.guard.attempt(client, Scope::All, now).is_err() {
-                    audit("password_set", LOCKED_OUT);
+                    self.hub.sign_in_locked_out(
+                        Step {
+                            action: "password_set",
+                            how: "",
+                            who: access.user.clone(),
+                            session: access.session.clone(),
+                        },
+                        client.bucket(),
+                        &client.describe(),
+                        now,
+                    );
                     return (429, String::new());
                 }
                 let current = text("current").unwrap_or("").to_owned();
@@ -1032,7 +1059,7 @@ impl HubSessions {
             return Ok(false);
         };
         if self.guard.attempt(client, Scope::All, now).is_err() {
-            self.audit_failure("passkey_add", "password", client, now, LOCKED_OUT);
+            self.locked_out("passkey_add", "password", client, now);
             return Err((429, String::new()));
         }
         let candidate = body.get("password").and_then(|v| v.as_str()).unwrap_or("");
@@ -1136,7 +1163,7 @@ impl HubSessions {
                     return (400, String::new());
                 };
                 if self.guard.attempt(client, Scope::AddressOnly, now).is_err() {
-                    self.audit_failure("sign_in", "passkey", client, now, LOCKED_OUT);
+                    self.locked_out("sign_in", "passkey", client, now);
                     return (429, String::new());
                 }
                 match pk::login(store, &self.challenges, host, id, &auth, &cd, &sig, now) {
@@ -2105,6 +2132,120 @@ mod tests {
                 .list(0, None, 50)
                 .unwrap();
             assert!(rows.iter().any(|r| r.outcome == "signin.locked_out"));
+        }
+
+        /// How many refusals the locked-out rows stand for, by where they came from, and how many rows that took.
+        fn locked_out_rows(
+            hub: &crate::hub::Hub,
+        ) -> (std::collections::BTreeMap<String, u64>, usize) {
+            let rows = crate::audit::Audit::new(hub.store())
+                .list(0, None, 5_000)
+                .unwrap();
+            let mut said = std::collections::BTreeMap::new();
+            let mut n = 0;
+            for r in rows {
+                let Some(rest) = r.outcome.strip_prefix(LOCKED_OUT) else {
+                    continue;
+                };
+                n += 1;
+                let count = match rest {
+                    "" => 1,
+                    c => c
+                        .strip_prefix("[count=")
+                        .and_then(|c| c.strip_suffix(']'))
+                        .unwrap()
+                        .parse()
+                        .unwrap(),
+                };
+                let mut words = r.node.split(' ');
+                let place = format!("{} {}", words.next().unwrap(), words.next().unwrap());
+                *said.entry(place).or_insert(0) += count;
+            }
+            (said, n)
+        }
+
+        #[tokio::test]
+        async fn a_thousand_locked_out_sign_ins_are_a_few_rows_that_add_up() {
+            let (hub, api) = hub();
+            let lock = async |last: u8| {
+                for _ in 0..ADDRESS_FREE_FAILURES {
+                    assert!(matches!(
+                        sign_in(&api, "WRONG", None, &away(last)).await,
+                        SignInReply::Refused
+                    ));
+                }
+            };
+            lock(7).await;
+            lock(8).await;
+            for n in 0..1_000 {
+                let last = if n % 4 == 0 { 8 } else { 7 };
+                assert!(matches!(
+                    sign_in(&api, "WRONG", None, &away(last)).await,
+                    SignInReply::TooMany(_)
+                ));
+            }
+            let assertion = serde_json::json!({
+                "id": "x", "authenticatorData": "AA", "clientDataJSON": "AA", "signature": "AA"
+            });
+            for _ in 0..50 {
+                let r = api
+                    .passkey("login-finish", None, "hub.example", &away(7), &assertion)
+                    .await;
+                assert_eq!(r.0, 429);
+            }
+            // The first of each is there at once; a tick within the minute adds nothing.
+            let (said, rows) = locked_out_rows(&hub);
+            assert_eq!(rows, 3, "{said:?}");
+            assert_eq!(
+                hub.flush_refused_sign_ins(std::time::Instant::now(), 1, false),
+                0
+            );
+            // An orderly stop writes what is counted; the wrong guesses before it kept their own rows.
+            crate::server::flush_audit_rollups_at_stop(
+                Arc::clone(&hub),
+                std::time::Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+            let (said, rows) = locked_out_rows(&hub);
+            assert_eq!(rows, 6, "{said:?}");
+            assert_eq!(
+                said.into_iter().collect::<Vec<_>>(),
+                [
+                    ("code 203.0.113.7".to_string(), 750),
+                    ("code 203.0.113.8".to_string(), 250),
+                    ("passkey 203.0.113.7".to_string(), 50),
+                ]
+            );
+            let wrong = crate::audit::Audit::new(hub.store())
+                .list(0, None, 5_000)
+                .unwrap()
+                .iter()
+                .filter(|r| r.outcome == WRONG_CODE)
+                .count();
+            assert_eq!(wrong, 2 * ADDRESS_FREE_FAILURES as usize);
+        }
+
+        #[tokio::test]
+        async fn a_refusal_the_store_did_not_take_is_in_the_next_row() {
+            let (hub, api) = hub();
+            for _ in 0..ADDRESS_FREE_FAILURES {
+                sign_in(&api, "WRONG", None, &away(7)).await;
+            }
+            let block = |sql: &str| hub.store().lock().unwrap().execute_batch(sql).unwrap();
+            block(
+                "CREATE TEMP TRIGGER no_audit BEFORE INSERT ON main.audit
+                 BEGIN SELECT RAISE(FAIL, 'full'); END;",
+            );
+            sign_in(&api, "WRONG", None, &away(7)).await;
+            sign_in(&api, "WRONG", None, &away(7)).await;
+            let now = std::time::Instant::now();
+            assert_eq!(hub.flush_refused_sign_ins(now, 1, true), 0);
+            block("DROP TRIGGER no_audit;");
+            sign_in(&api, "WRONG", None, &away(7)).await;
+            assert_eq!(hub.flush_refused_sign_ins(now, 1, true), 1);
+            let (said, rows) = locked_out_rows(&hub);
+            assert_eq!((said["code 203.0.113.7"], rows), (3, 1));
         }
 
         #[tokio::test]
