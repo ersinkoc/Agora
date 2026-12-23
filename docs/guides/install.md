@@ -371,6 +371,7 @@ transaction once the installed release is newer than the pending version.
   `agora down`, then `agora`. On Linux with the login service, restart
   the service with `systemctl --user restart agora-hub agora-node`. Specify only `agora-node` on a machine you added. Include
   `agora-standby` on a machine that keeps a standby copy. The restarted local service reconnects to the agents held by the keeper.
+  Check [which confined agents keep running](keep-confined-agents-running.md) before you restart.
   An agent keeps what it reports itself (Claude Code's hooks, for example) through the restart when the keeper that holds it (the
   small program that keeps agents running through a restart) is of this version or later. The keeper is replaced only once no agent
   runs on that machine, so after an update this holds for agents started after all agents had stopped once. Any other agent shows
@@ -400,8 +401,8 @@ transaction once the installed release is newer than the pending version.
 
 Stop the command-line program before removing it. The Windows desktop app is a separate installation.
 
-1. **Stop it.** Run `agora service remove` if Agora starts when you log in, then `agora down --agents`. Without `--agents` the
-   agents keep running.
+1. **Stop it.** Run `agora service remove` if Agora starts when you log in, then `agora down --agents` to stop any agents
+   still running through the keeper.
 2. **Delete the program.** On Linux and macOS, delete `~/.local/bin/agora` (or the folder named on the `Installed ...` line the
    installer printed). On Linux also delete `~/.local/bin/agora-desktop-linux-x86_64.AppImage`. On macOS delete `Agora.app` from
    `/Applications` or `~/Applications`. On Windows, use `(Get-Command agora.exe).Source` to locate the program before removing it.
