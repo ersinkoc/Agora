@@ -1203,6 +1203,7 @@ status-standby-silences-none = Agora'nızdan 90 sn ya da daha uzun sessizlik: so
 status-standby-silences = Agora'nızdan 90 sn ya da daha uzun sessizlik: son { $minutes } dakikada { $count } (en uzunu { $longest } sn, sonuncusu { $ago } dakika önce bitti).
 status-standby-silences-ongoing = Agora'nızdan 90 sn ya da daha uzun sessizlik: son { $minutes } dakikada { $count } (en uzunu { $longest } sn); biri { $seconds } sn'dir sürüyor.
 status-node-linked = { $hub } adresine { $id } olarak bağlı
+status-node-linked-elsewhere = bu makine artık { $hub } adresine kayıtlı. Yeni bağlantıyı kullanmak için bu makinede önce `agora down`, ardından `agora` çalıştırın.
 status-node-not-linked = bir Agora'ya bağlı değil
 status-node-connecting = { $hub } adresine henüz bağlı değil: yerel hizmet başladı ve bağlanmayı deniyor
 status-node-link-unknown = { $hub } bağlantısı bilinmiyor: yerel hizmet bunu kaydetmemiş, çünkü eski bir sürüm ya da diskine yazamıyor

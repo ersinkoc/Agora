@@ -157,6 +157,36 @@ impl LinkState {
         }
     }
 
+    /// The address of the hub the node is connected to now and this machine's name there, as [`Self::write_connected`] noted them. `None`
+    /// while the link is not up, and for a note without them (an older node).
+    pub fn connected(dir: &Path) -> Option<(String, String)> {
+        let text = std::fs::read_to_string(dir.join(FILE)).ok()?;
+        let mut lines = text.lines();
+        if lines.next()? != "up" {
+            return None;
+        }
+        // The process comes first.
+        let (machine, url) = (lines.nth(1)?, lines.next()?);
+        (!machine.is_empty() && url.starts_with("wss://"))
+            .then(|| (url.to_string(), machine.to_string()))
+    }
+
+    /// Whether the node is connected to another hub than the one whose CA is `ca_pem` (the link folder's own): this machine was enrolled
+    /// elsewhere since the link opened. By the CA, never by the address: one hub has several, and a node that follows a takeover dials
+    /// the new one by itself. `false` while the link is not up, and when either side cannot be told.
+    pub fn connected_elsewhere(dir: &Path, ca_pem: &str) -> bool {
+        if Self::connected(dir).is_none() {
+            return false;
+        }
+        let noted = std::fs::read_to_string(dir.join(FILE))
+            .ok()
+            .and_then(|t| t.lines().nth(4).map(|l| l.replace(':', "").to_lowercase()));
+        match (noted, crate::pairing_client::ca_fingerprint(ca_pem)) {
+            (Some(noted), Some(own)) => noted != own,
+            _ => false,
+        }
+    }
+
     /// Writes the state for `agora status`, and says whether it was kept (the link itself never depends on it).
     pub fn write(&self, dir: &Path) -> bool {
         write_note(dir, &self.encode())
@@ -325,6 +355,53 @@ mod tests {
         assert_eq!(LinkState::read(&d), None);
         LinkState::clear(&d);
         assert_eq!(LinkState::read(&d), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The address of the connection the node has now is read only while the link is up; a note without one (an older node) has none.
+    #[test]
+    fn the_connected_address_is_read_only_while_the_link_is_up() {
+        let d = std::env::temp_dir().join(format!("agora-linkurl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(LinkState::connected(&d), None);
+        let ca = rcgen::generate_simple_self_signed(vec!["hub".into()])
+            .unwrap()
+            .cert
+            .pem();
+        assert!(LinkState::write_connected(
+            &d,
+            "mac",
+            "wss://old.example:7443",
+            &ca
+        ));
+        assert_eq!(LinkState::read(&d), Some(LinkState::Up));
+        assert_eq!(
+            LinkState::connected(&d),
+            Some(("wss://old.example:7443".into(), "mac".into()))
+        );
+        // Another hub is told by its CA.
+        let other = rcgen::generate_simple_self_signed(vec!["other".into()])
+            .unwrap()
+            .cert
+            .pem();
+        assert!(!LinkState::connected_elsewhere(&d, &ca));
+        assert!(LinkState::connected_elsewhere(&d, &other));
+        assert!(!LinkState::connected_elsewhere(&d, "not a certificate"));
+        std::fs::write(d.join(FILE), "up\n12\nmac\nwss://old.example:7443\n").unwrap();
+        assert!(
+            !LinkState::connected_elsewhere(&d, &other),
+            "a note without a CA says nothing"
+        );
+        for other in [
+            "up\n",
+            "connecting\n",
+            "down\nlink.closed\nmac\nwss://old.example:7443\n",
+            "up\n12\nmac\nnot an address\n",
+        ] {
+            std::fs::write(d.join(FILE), other).unwrap();
+            assert_eq!(LinkState::connected(&d), None, "{other}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

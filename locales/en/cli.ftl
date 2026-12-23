@@ -1265,6 +1265,7 @@ status-standby-silences-none = Silences of 90 s or more from your Agora: none in
 status-standby-silences = Silences of 90 s or more from your Agora: { $count } in the last { $minutes } min (the longest { $longest } s, the last ended { $ago } min ago).
 status-standby-silences-ongoing = Silences of 90 s or more from your Agora: { $count } in the last { $minutes } min (the longest { $longest } s); one has gone on for { $seconds } s now.
 status-node-linked = connected to { $hub } as { $id }
+status-node-linked-elsewhere = this machine is set up for { $hub }. To use its new connection, run `agora down`, then `agora` on this machine.
 status-node-not-linked = not connected to an Agora
 status-node-connecting = not connected to { $hub } yet: the local service started and is still trying
 status-node-link-unknown = connection to { $hub } is not known: the local service has not saved it, because it is an older version or cannot write to its disk

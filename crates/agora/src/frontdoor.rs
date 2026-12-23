@@ -352,7 +352,7 @@ fn lan_ipv4() -> Vec<Ipv4Addr> {
 }
 
 /// Whether something accepts connections at `addr`.
-fn answers(addr: SocketAddr) -> bool {
+pub(crate) fn answers(addr: SocketAddr) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok()
 }
 
@@ -1710,6 +1710,18 @@ fn detail_text(line: &str) {
     crate::out_line(&format!("  {line}"));
 }
 
+/// The hub and id [`link_line`] names: while the link is up, the hub it is open to (`connected`). A machine enrolled with another hub
+/// keeps its open link until its node starts again, so the hub it is set up for (`set_up`) would be said as connected before it is.
+fn shown_link(
+    set_up: Option<(String, String)>,
+    state: Option<&LinkState>,
+    connected: Option<(String, String)>,
+) -> Option<(String, String)> {
+    let set_up = set_up?;
+    let open = connected.filter(|_| matches!(state, Some(LinkState::Up)));
+    Some(open.unwrap_or(set_up))
+}
+
 /// The node's hub line in `agora status`. `link`: the hub and the id this machine is enrolled as, `None` when it is not enrolled.
 /// `state`: `None` while the node is not running (nothing is said about a link that cannot be up), `Some(None)` for a node that
 /// does not report its link (one started by an earlier version). "Connected" only for a link that is up now, never for the hub the
@@ -1758,6 +1770,15 @@ pub(crate) fn link_line(
             say.text(key, &args(&param))
         }
     })
+}
+
+/// `agora status`'s line under a link that is still open to the hub this machine was enrolled with before: the hub it is set up for now
+/// (`link/url`), and how it gets there. Without it, "connected to" the old one reads as a join that failed.
+fn enrolled_elsewhere_line(say: &Say, link: &Path, data: &Path) -> Option<String> {
+    let read = |n: &str| std::fs::read_to_string(link.join(n)).ok();
+    let hub = read("url")?.trim().to_string();
+    LinkState::connected_elsewhere(data, &read("ca.pem")?)
+        .then(|| say.text(key!("status-node-linked-elsewhere"), &[("hub", hub.into())]))
 }
 
 /// `agora status`'s line about the last conflicting or other-Agora hub record this machine refused (ADR-0086 step 2), so the owner sees
@@ -2206,12 +2227,23 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                         .map(|t| t.trim().to_string())
                 };
                 let running = held.is_some() || answers;
+                let state = running.then(|| LinkState::read(&data));
                 if let Some(line) = link_line(
                     say,
-                    read("url").zip(read("node-id")),
-                    running.then(|| LinkState::read(&data)),
+                    shown_link(
+                        read("url").zip(read("node-id")),
+                        state.as_ref().and_then(Option::as_ref),
+                        LinkState::connected(&data),
+                    ),
+                    state,
                     agora_platform::SERVICES_NEED_NETWORK_PERMISSION_AFTER_UPDATE,
                 ) {
+                    detail_text(&line);
+                }
+                if let Some(line) = running
+                    .then(|| enrolled_elsewhere_line(say, &link, &data))
+                    .flatten()
+                {
                     detail_text(&line);
                 }
                 let agents = agents_running(&h);
@@ -2974,6 +3006,66 @@ mod tests {
             link_line(&say(), None, Some(Some(LinkState::Up)), false).unwrap(),
             "not connected to an Agora"
         );
+    }
+
+    /// After `agora node enroll` with another hub the folder names the new hub while the running node still holds its link to the old
+    /// one: "connected" names the hub it is connected to, and every other state the hub the machine is set up for.
+    #[test]
+    fn status_names_the_hub_the_running_link_is_open_to() {
+        let set_up = || Some(("wss://new.example:7444".to_string(), "mac".to_string()));
+        // The old hub may know this machine by another name.
+        let open = || Some(("wss://old.example:7443".to_string(), "laptop".to_string()));
+        let up = link_line(
+            &say(),
+            shown_link(set_up(), Some(&LinkState::Up), open()),
+            Some(Some(LinkState::Up)),
+            false,
+        )
+        .unwrap();
+        assert!(
+            up.starts_with("connected to wss://old.example:7443 as laptop"),
+            "{up}"
+        );
+        // An older node's note has no address.
+        assert_eq!(shown_link(set_up(), Some(&LinkState::Up), None), set_up());
+        let down = LinkState::down(link_state::CLOSED, "");
+        assert_eq!(shown_link(set_up(), Some(&down), open()), set_up());
+        assert_eq!(shown_link(set_up(), None, open()), set_up());
+        assert_eq!(shown_link(None, Some(&LinkState::Up), open()), None);
+    }
+
+    /// Under that line: the hub the machine is set up for and the restart that takes it there, only when it is another hub.
+    #[test]
+    fn status_says_how_a_machine_that_joined_another_hub_gets_there() {
+        let d = std::env::temp_dir().join(format!("agora-elsewhere-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let ca = rcgen::generate_simple_self_signed(vec!["hub".into()])
+            .unwrap()
+            .cert
+            .pem();
+        let fp = agora_node::pairing_client::ca_fingerprint(&ca).unwrap();
+        std::fs::write(d.join("ca.pem"), &ca).unwrap();
+        std::fs::write(d.join("url"), "wss://new.example:7444\n").unwrap();
+        let note = |state: &str, ca: &str| {
+            std::fs::write(
+                d.join(link_state::FILE),
+                format!("{state}\n12\nlaptop\nwss://old.example:7443\n{ca}\n"),
+            )
+            .unwrap();
+        };
+        // The same hub at another of its addresses.
+        note("up", &fp);
+        assert_eq!(enrolled_elsewhere_line(&say(), &d, &d), None);
+        note("up", &"AB:".repeat(32));
+        let line = enrolled_elsewhere_line(&say(), &d, &d).unwrap();
+        assert!(
+            line.contains("wss://new.example:7444") && line.contains("agora down"),
+            "{line}"
+        );
+        note("connecting", &"AB:".repeat(32));
+        assert_eq!(enrolled_elsewhere_line(&say(), &d, &d), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
