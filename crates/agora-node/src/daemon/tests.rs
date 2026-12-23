@@ -3903,11 +3903,12 @@ mod full_disk_tests {
             assert_eq!((next.acked(), next.events_after(0).len()), (0, 4));
             assert_eq!(next.payloads_after_max(3, 64).unwrap().len(), 1);
         }
-        // A pipe cannot be synced, so this one is not kept; the hub's next is.
+        // Linux cannot sync a pipe, so this one is not kept there; macOS can, and it is. The hub's next is kept on both.
         let _read = std::fs::File::open(&pipe).unwrap();
         writing.join().unwrap();
-        assert_eq!(sink.acked(), 0);
-        std::fs::remove_file(&pipe).unwrap();
+        let kept = if cfg!(target_os = "macos") { 3 } else { 0 };
+        assert_eq!(sink.acked(), kept);
+        let _ = std::fs::remove_file(&pipe);
         sink.ack(4);
         sink.ack(2);
         assert_eq!(sink.acked(), 4);
