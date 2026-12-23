@@ -127,7 +127,8 @@ have not read, the latest five, each "N unread", under Team chat's count; a row 
 when there are more), each drawn only while it holds something, and **Overview**
 last. Choosing a request shows it whole in the main area with Allow and Deny; a machine asking to join, its card; a report,
 its task with the Board's own Read report, Accept and Return to Backlog; the Overview, the agents by state (Needs you, Working, Finished or failed,
-Stopped or idle: an agent that waits is not counted as working). While Home's list is open beside it, the Overview starts at Working: the
+Stopped or idle: an agent that waits is not counted as working; one whose
+machine is away stands last in Working and is counted beside it, "Working 2 · 1 away", `workingCounts` in `net/fleet.ts`). While Home's list is open beside it, the Overview starts at Working: the
 list's first rows are what needs you, and the head's "N need you" is a link to the first of them; with the list folded, its Needs you
 group is back (the maintainer's (b), 2026-12-20). Under a request or a report, **Working** (at most five) follows in the card's
 column as Working cards (below); the list's own Overview row is the way to the rest. A **Working card** (ADR-0024 Amendment D,
@@ -192,7 +193,7 @@ Usage**. Changes, Projects, Team chat and Usage are places too, and stay here be
 - Words and dots only (ADR-0024 Amendment D decision 4, slice N2c): each fact is its words led by its state's dot, never an icon. In a
   canvas window the words are the bar's quiet colour and the dot, with a soft halo, carries the state's colour; a flat window (Classic,
   High contrast) keeps today's tones for the words.
-- left: **3 of 4 machines** (Machines, the online dot), **4 working** (Agents, State tab, the working dot), **3 need you** (Home, the
+- left: **3 of 4 machines** (Machines, the online dot), **4 working** (Agents, State tab, the working dot; agents that worked when their machine went away are said beside it, "4 working · 1 away", F518767), **3 need you** (Home, the
   needs-you dot), **8 unread** (Team chat, words alone), and an install this window started, an update the person asked for, or a
   hand-on this window sent while it lasts (the working dot; built in t-3845 2b; the hand-on in t-4140);
 - right: the plan warning when a plan is near its limit (Usage, the needs-you ring), then the window's own notes (public reach,

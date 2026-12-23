@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import { HOME_NEEDS_ALL, HOME_OVERVIEW, UNREAD_SHOWN, homeDefault, homeNeedsItem, homeReviewItem, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents } from './homeQueue';
+import { homeGroups, workingCounts } from './fleet';
 import type { PairCard } from './pairing';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MessageModel } from './view';
 
@@ -66,5 +67,12 @@ describe("Home's queue", () => {
   it('counts as working only the open agents at work, never one that waits for you', () => {
     const fleet = [agent('a'), agent('b', { state: 'needs-you' }), agent('c', { closed: true }), agent('d', { state: 'idle' })];
     expect(workingAgents(fleet).map((a) => a.id)).toEqual(['a']);
+  });
+
+  it('tells apart those whose machine is away, and lists them last in the order they had (F518767)', () => {
+    const fleet = [agent('x', { away: true }), agent('a'), agent('y', { away: true, state: 'idle' }), agent('z', { away: true, closed: true }), agent('b')];
+    expect(workingAgents(fleet).map((a) => a.id)).toEqual(['a', 'b', 'x']);
+    expect(workingCounts(fleet)).toEqual({ working: 2, away: 1 });
+    expect(homeGroups(fleet).find((g) => g.key === 'working')?.agents.map((a) => a.id)).toEqual(['a', 'b', 'x']);
   });
 });

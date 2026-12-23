@@ -6,7 +6,7 @@ import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { leaderFirst } from '../net/team';
 import { useAgentRoles } from './useAgentRole';
-import { type AttentionItem, type FleetFilter, FLEET_FILTERS, matchesModelPick, modelPicks, projectSpread, sharedAcross, homeGroups, type ProjectSpread, type FleetCounts, collapseAttention, decidableInline, emptyKind, fleetView, groupFleet, type AttentionRow } from '../net/fleet';
+import { workingCounts, type AttentionItem, type FleetFilter, FLEET_FILTERS, matchesModelPick, modelPicks, projectSpread, sharedAcross, homeGroups, type ProjectSpread, type FleetCounts, collapseAttention, decidableInline, emptyKind, fleetView, groupFleet, type AttentionRow } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { PublicNames, viaWayIn } from '../net/wayIn';
 import { GroupByControl, groupTitle } from './GroupByControl';
@@ -57,6 +57,15 @@ export function cardedAgents(rows: readonly AttentionRow[]): ReadonlySet<string>
 export type LinkState = 'connecting' | 'live' | 'offline';
 
 // What one filter chip says, in the state words the rest of the window uses.
+/** How many a group of Home holds; of Working only those known to work, with those of an away machine said beside it (F518767). */
+function GroupCount({ group: g }: { group: { key: string; agents: AgentTileModel[] } }) {
+  const n = g.key === 'working' ? workingCounts(g.agents) : { working: g.agents.length, away: 0 };
+  return <>
+    {n.working > 0 && <span className="fleet-home-group__count">{n.working}</span>}
+    {n.away > 0 && <span className="fleet-home-group__away" data-working-away="">{t('count-away', { count: n.away })}</span>}
+  </>;
+}
+
 const FILTER_WORD: Record<FleetFilter, string> = { 'needs-you': 'state-needs-you', working: 'state-working', finished: 'state-finished', failed: 'fleet-failed' };
 const countOf = (c: FleetCounts, f: FleetFilter): number => (f === 'needs-you' ? c.needs : c[f]);
 
@@ -496,7 +505,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
             puts them under three headings by state: Working, Finished or failed, Stopped or idle. */}
         {framed && groups.length > 0 && homeGroups(groups.flatMap((g) => g.agents)).filter((g) => !(listed && g.key === 'waiting') && !(endedAside && g.key === 'ended')).map((g) => (
           <section key={g.key} className="fleet-home-group" aria-labelledby={`${groupId}-${g.key}`}>
-            <h3 id={`${groupId}-${g.key}`} className="fleet-home-group__title">{t(`home-group-${g.key}`)}<span className="fleet-home-group__count">{g.agents.length}</span></h3>
+            <h3 id={`${groupId}-${g.key}`} className="fleet-home-group__title">{t(`home-group-${g.key}`)}<GroupCount group={g} /></h3>
             {/* ADR-0024 Amendment D, move 4 (t-12121): the Working group is cards (what each does, its model, how long); the others stay. */}
             <div className={`fleet-grid fleet-grid--home${g.key === 'working' ? ' fleet-grid--work' : ''}`}>
               {leaderFirst(g.agents, roles).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: !queue || carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), short: true, working: g.key === 'working' }} /><CloseConfirm agent={a} where="row" /></Fragment>)}

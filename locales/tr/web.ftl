@@ -5315,6 +5315,9 @@ shell-machines-online-of = { $count } makineden { $online } tanesi çevrimiçi
 # The status bar's live facts (t-3977): the short words, and the name a screen reader says.
 shell-status-working = { $count } çalışıyor
 shell-status-working-name = { $count } ajan çalışıyor
+count-away = { $count } uzakta
+shell-status-and-away = { $count } ajanın makinesi uzakta
+shell-status-away-name = { $count } ajanın makinesi uzakta
 shell-status-needs = { $count } sizi bekliyor
 shell-status-needs-name = { $count } ajan sizi bekliyor
 shell-status-unread = { $count } okunmamış

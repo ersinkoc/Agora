@@ -23,6 +23,7 @@ import { peerText } from '../components/pairChoice';
 import { useAgentMenu } from '../components/agentMenu';
 import { teamUnread } from '../components/UnreadChip';
 import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeDefault, homeNeedsItem, homeReviewItem, needsCount, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents, type ReviewEntry, UNREAD_SHOWN } from '../net/homeQueue';
+import { workingCounts } from '../net/fleet';
 import { visible } from '../net/view';
 import { visibleText } from '../net/untrustedText';
 import { chatLabel } from './ChatPlace';
@@ -128,8 +129,9 @@ function WorkingNow({ p }: { p: PlaceProps }) {
   const working = workingAgents(p.state.fleet);
   if (working.length === 0) return null;
   const stale = p.state.link !== 'live';
+  const n = workingCounts(working);
   return <section className="home-working" aria-label={t('home-group-working')} data-home-working="">
-    <ListGroup label={t('home-group-working')} count={working.length} />
+    <ListGroup label={t('home-group-working')} count={n.working || undefined} action={n.away > 0 && <span className="text-xs font-normal text-muted" data-working-away="">{t('count-away', { count: n.away })}</span>} />
     <div className="fleet-grid fleet-grid--home fleet-grid--work">
       {/* Its menu's Close asks here, as the Overview's cards do. */}
       {working.slice(0, WORKING_SHOWN).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={p.actions.openAgent}

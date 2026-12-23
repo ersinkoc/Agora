@@ -85,4 +85,10 @@ describe('the status bar\'s live facts (t-3977)', () => {
     expect(unread.compareDocumentPosition(work as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect((work as HTMLElement).compareDocumentPosition(gap as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it('says beside the agents working those whose machine is away (F518767)', () => {
+    const away = (n: number) => state({ fleet: fleet.map((a, at) => (at < n ? { ...a, away: true } : a)) });
+    expect(draw(0, 0, away(1)).fact(/^2 agents working, 1 on a machine that is away$/)?.textContent).toBe('2 working · 1 away');
+    expect(draw(0, 0, away(3)).fact(/^3 agents on a machine that is away$/)?.textContent).toBe('3 away');
+  });
 });

@@ -5627,6 +5627,14 @@ shell-status-working-name =
         [one] { $count } agent working
        *[other] { $count } agents working
     }
+# F518767: agents that worked when their machine went away, beside the count of those known to work.
+count-away = { $count } away
+shell-status-and-away = { $count } on a machine that is away
+shell-status-away-name =
+    { $count ->
+        [one] { $count } agent on a machine that is away
+       *[other] { $count } agents on a machine that is away
+    }
 shell-status-needs =
     { $count ->
         [one] { $count } needs you

@@ -1099,3 +1099,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   heavier one marks finished. By eye in Chromium's colour-blindness simulation, both themes, not measured. Working, needs you, failed and
   not known keep their own shape. The state's word is in the ring's tooltip everywhere (`StateAvatar`), and beside it or read aloud in most
   places. Neither state asks anything of the person.
+- **The old console view's numbers strip counts agents of an away machine as working** (F518767, t-13513). `FleetConsole`'s strip counts by its
+  own filter (`fleetCounts`), which lists those agents too, so the number and the filter have to change together. The window's Home and status
+  bar use `workingCounts` already.

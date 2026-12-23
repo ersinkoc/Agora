@@ -1,0 +1,1 @@
+- Home and the status bar no longer count an agent as working while its machine is away: they say "2 working · 1 away", and the agent's card stays, after the others. (t-13513)

@@ -39,10 +39,20 @@ export function homeGroupOf(a: AgentTileModel): HomeGroup {
   const b = bucketOf(a);
   return b === 'needs-you' ? 'waiting' : b === 'working' ? 'working' : b === 'finished' || b === 'failed' ? 'ended' : 'quiet';
 }
+/** F518767: the agents known to work, and those that worked when their machine went away: what these do now nobody knows. One rule for
+ *  every count of working agents a person reads (Home, the status bar, a group's head). An agent that waits for the person is neither. */
+export function workingCounts(list: readonly Pick<AgentTileModel, 'state' | 'closed' | 'away'>[]): { working: number; away: number } {
+  const c = { working: 0, away: 0 };
+  for (const a of list) if (a.state === 'working' && !a.closed) c[a.away ? 'away' : 'working']++;
+  return c;
+}
+/** The same agents in the same order, those of an away machine last. */
+export const awayLast = <A extends Pick<AgentTileModel, 'away'>>(list: readonly A[]): A[] => [...list.filter((a) => !a.away), ...list.filter((a) => a.away)];
+
 export function homeGroups(list: readonly AgentTileModel[]): { key: HomeGroup; agents: AgentTileModel[] }[] {
   const by = new Map<HomeGroup, AgentTileModel[]>(HOME_GROUPS.map((g) => [g, []]));
   for (const a of sortByUrgency(list)) by.get(homeGroupOf(a))?.push(a);
-  return HOME_GROUPS.map((key) => ({ key, agents: by.get(key) ?? [] })).filter((g) => g.agents.length > 0);
+  return HOME_GROUPS.map((key) => ({ key, agents: key === 'working' ? awayLast(by.get(key) ?? []) : by.get(key) ?? [] })).filter((g) => g.agents.length > 0);
 }
 
 // Stable: agents of one rank keep the order they came in, so a tile never jumps when something else changes.

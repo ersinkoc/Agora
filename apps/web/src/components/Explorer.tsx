@@ -32,7 +32,7 @@ import { modelWords } from './ModelChip';
 import { ContextBar, hasContextBar } from './SessionBar';
 import { plain } from './boardColumns';
 import { cleanAgentName, MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
-import { groupFleet, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
+import { groupFleet, workingCounts, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
 import { foldProjectId as foldStoredProjectId } from '../net/projectIds';
 import { isProjectRemoved, useProjectList } from '../net/projectList';
 import { sidebarProjects, type SidebarProject } from '../net/sidebarProjects';
@@ -61,12 +61,13 @@ const LARGE_FLEET = 120;
 function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; spread?: ProjectSpread }) {
   const live = list.filter((a) => !a.closed);
   const needs = live.filter((a) => a.state === 'needs-you').length;
-  const working = live.filter((a) => a.state === 'working' && !a.away).length;
+  const { working, away } = workingCounts(live);
   const shared = sharedAcross(sp) ? sp : undefined;
   // Agents on more than one machine have changes in it: a neutral mark, its words in the head's tooltip (round 3 close audit, gap 9).
   const changing = sp && sp.changing >= 2 ? t('fleet-project-changing', { count: sp.changing }) : '';
   const words = [t('ide-status-agents', { count: live.length }), needs > 0 ? t('ide-status-needs', { count: needs }) : '',
     working > 0 ? t('shell-status-working', { count: working }) : '',
+    away > 0 ? t('count-away', { count: away }) : '',
     shared ? `${t('fleet-same-project', { count: shared.machines.length })}. ${t('fleet-same-project-on', { machines: shared.machines.map(visible).join(', ') })}` : '',
     changing]
     .filter(Boolean).join(' · ');

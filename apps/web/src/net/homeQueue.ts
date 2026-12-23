@@ -1,7 +1,7 @@
 // Home's queue (ADR-0024 Amendment C, concept A; t-11053 S5c): what needs the person, the reports waiting for their decision, what is
 // unread, and the overview, as Home's list shows them and its main area opens on them. Pure: the window passes what it holds.
 import { needsAttention, type AgentTileModel } from '../model';
-import { attentionList, type AttentionItem } from './fleet';
+import { attentionList, awayLast, type AttentionItem } from './fleet';
 import { chatRooms, chatUnread } from './chatRooms';
 import type { PairCard } from './pairing';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MessageModel } from './view';
@@ -64,5 +64,6 @@ export function homeDefault(needs: readonly AttentionItem[], reviews: readonly R
   return HOME_OVERVIEW;
 }
 
-/** The agents at work: the status bar's "N working" and Home's Working list, by one rule. An agent that waits for the person is not one. */
-export const workingAgents = <A extends Pick<AgentTileModel, 'state' | 'closed'>>(fleet: readonly A[]): A[] => fleet.filter((a) => a.state === 'working' && !a.closed);
+/** The agents at work, for Home's Working list: those of an away machine last (their number is `workingCounts`' `away`). An agent that
+ *  waits for the person is not one. */
+export const workingAgents = <A extends Pick<AgentTileModel, 'state' | 'closed' | 'away'>>(fleet: readonly A[]): A[] => awayLast(fleet.filter((a) => a.state === 'working' && !a.closed));

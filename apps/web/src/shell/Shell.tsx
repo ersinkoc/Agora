@@ -1,5 +1,6 @@
 // The window shell (t-3703): the top bar (search, Tools, the theme and Lock), the icon bar of places, the place's second area and its
 // main area. Everything comes in as props; the shell keeps no state of its own beyond what nav.ts remembers.
+import { workingCounts } from '../net/fleet';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import { Icon } from '../components/Icon';
@@ -104,7 +105,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
       : since === undefined ? t('shell-status-offline-unknown')
         : t('shell-status-offline', { time: new Intl.DateTimeFormat(getLanguage(), { timeStyle: 'short' }).format(since) });
   // The status bar's live facts (t-3977): the agents working, those that need you (Needs you's count) and Team chat's unread.
-  const working = props.state.fleet.filter((a) => a.state === 'working' && !a.closed).length;
+  const { working, away } = workingCounts(props.state.fleet);
   const needs = counts.get('home') ?? 0;
   const unread = counts.get('chat') ?? 0;
   const button = (p: Place) => {
@@ -169,7 +170,10 @@ export function Shell({ places, props, start, search, end, status, side = true, 
       {aside}
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
         <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${online > 0 ? 'shell-dot--on' : ''}`} />{machinesWords}</button>
-        {working > 0 && <button type="button" aria-label={t('shell-status-working-name', { count: working })} onClick={() => props.nav.go('agents')}><span aria-hidden className="shell-dot shell-dot--working" />{t('shell-status-working', { count: working })}</button>}
+        {working + away > 0 && <button type="button" onClick={() => props.nav.go('agents')}
+          aria-label={working === 0 ? t('shell-status-away-name', { count: away }) : [t('shell-status-working-name', { count: working }), away > 0 && t('shell-status-and-away', { count: away })].filter(Boolean).join(', ')}>
+          <span aria-hidden className={`shell-dot ${working > 0 ? 'shell-dot--working' : ''}`} />
+          {[working > 0 && t('shell-status-working', { count: working }), away > 0 && t('count-away', { count: away })].filter(Boolean).join(' · ')}</button>}
         {needs > 0 && <button type="button" className="shell-status__needs" aria-label={t('shell-status-needs-name', { count: needs })} onClick={() => props.nav.go('home')}><span aria-hidden className="shell-dot shell-dot--asking" />{t('shell-status-needs', { count: needs })}</button>}
         {unread > 0 && <button type="button" aria-label={t('shell-status-unread-name', { count: unread })} onClick={() => props.nav.go('chat')}>{t('shell-status-unread', { count: unread })}</button>}
         <WorkStatus state={props.state} nav={props.nav} />

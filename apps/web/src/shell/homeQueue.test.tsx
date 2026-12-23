@@ -178,6 +178,22 @@ describe("Home's queue", () => {
     act(() => closeAsk.cancel());
   });
 
+  it('counts beside Working those whose machine is away, and keeps their cards (F518767)', () => {
+    const away = (...ids: string[]) => fleet.map((a) => (ids.includes(a.id) ? { ...a, away: true } : a));
+    const under = (agents: AgentTileModel[]) => {
+      draw({ item: homeNeedsItem('r1'), agents });
+      const g = main().querySelector('[data-home-working]') as HTMLElement;
+      return [g.querySelector('.kit-count')?.textContent, g.querySelector('[data-working-away]')?.textContent, g.querySelectorAll('[data-working-card]').length];
+    };
+    expect([under(fleet), under(away('sky')), under(away('sky', 'teal'))]).toEqual([['2', undefined, 2], ['1', '1 away', 2], [undefined, '2 away', 2]]);
+    const overview = (agents: AgentTileModel[]) => {
+      draw({ item: HOME_OVERVIEW, agents });
+      const title = [...main().querySelectorAll('.fleet-home-group__title')].find((h) => h.firstChild?.textContent === 'Working');
+      return [title?.querySelector('.fleet-home-group__count')?.textContent, title?.querySelector('[data-working-away]')?.textContent];
+    };
+    expect([overview(fleet), overview(away('sky')), overview(away('sky', 'teal'))]).toEqual([['2', undefined], ['1', '1 away'], [undefined, '2 away']]);
+  });
+
   it('opens on what runs out first again once the chosen request is gone', () => {
     const { go } = draw({ item: homeNeedsItem('gone'), approvals: [ask('r2', 'amber', 5000)] });
     expect(go).toHaveBeenCalledWith('home', homeNeedsItem('r2'), true);
