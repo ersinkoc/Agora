@@ -509,14 +509,19 @@ impl Hub {
             }
             Err(_) => "board.unavailable",
         };
-        let _ = crate::audit::Audit::new(&self.store).record_target(
-            "",
-            now_ms,
-            crate::ca::RESERVED_HUB_ID,
-            "board.join",
-            refusal,
-            &crate::audit::Target::of_agent(node, "", project),
-        );
+        if crate::audit::Audit::new(&self.store)
+            .record_target(
+                "",
+                now_ms,
+                crate::ca::RESERVED_HUB_ID,
+                "board.join",
+                refusal,
+                &crate::audit::Target::of_agent(node, "", project),
+            )
+            .is_err()
+        {
+            self.note_lost_audit("board.join", "row_missing");
+        }
         self.boards.join_settled(node, project);
         false
     }

@@ -1475,12 +1475,13 @@ fn commit_password(say: &Say, store: &SqliteStore, hashed: Option<&str>) -> Exit
     match result {
         Ok(Some((revoked, action, message))) => {
             // As the window's change: the audit row follows the change it records.
-            let _ = agora_hub::audit::Audit::new(store).record(
+            agora_hub::audit::Audit::new(store).record_owner_action(
                 server::now_ms(),
-                "owner",
                 action,
                 "cli",
                 "ok",
+                false,
+                Some(&|| warn_audit_missing(say)),
             );
             say.out(message, &[("count", (revoked as i64).into())]);
             ExitCode::SUCCESS

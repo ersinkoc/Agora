@@ -598,13 +598,18 @@ pub(super) fn persist_event(
     {
         let node_id = session.producer();
         crate::log_line!("node resync: {node_id} skipped {from_seq}..={to_seq}");
-        let _ = crate::audit::Audit::new(hub.store()).record(
-            now_ms(),
-            crate::ca::RESERVED_HUB_ID,
-            "node.resynced",
-            node_id,
-            &format!("{from_seq}..={to_seq}"),
-        );
+        if crate::audit::Audit::new(hub.store())
+            .record(
+                now_ms(),
+                crate::ca::RESERVED_HUB_ID,
+                "node.resynced",
+                node_id,
+                &format!("{from_seq}..={to_seq}"),
+            )
+            .is_err()
+        {
+            hub.note_lost_audit("node.resynced", "row_missing");
+        }
     }
     if matches!(outcome, Ingest::Applied { .. } | Ingest::Resynced { .. }) {
         for (node, project) in hub.board_membership(now_ms()) {

@@ -198,12 +198,21 @@ impl Hub {
                     self.carry_team_statement(g, &project, Some(&node));
                 }
                 if let Some((who, action, node, outcome, at_ms)) = audit {
-                    let _ = crate::audit::Audit::new(self.store())
-                        .record(at_ms, &who, &action, &node, &outcome);
+                    if crate::audit::Audit::new(self.store())
+                        .record(at_ms, &who, &action, &node, &outcome)
+                        .is_err()
+                    {
+                        self.note_lost_audit("node.event", "row_missing");
+                    }
                 }
                 // K18: a signed decision the hub did not see through gets its marked row.
                 if let Some((key, report)) = reported {
-                    let _ = crate::audit::Audit::new(self.store()).reported(&key, report);
+                    if crate::audit::Audit::new(self.store())
+                        .reported(&key, report)
+                        .is_err()
+                    {
+                        self.note_lost_audit("node.report", "report_missing");
+                    }
                 }
                 if let Some(node) = restarted.as_deref() {
                     self.boards.note_restart(node);

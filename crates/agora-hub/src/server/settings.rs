@@ -663,6 +663,7 @@ pub(super) fn offer_this_record(hub: &Hub, record: &v1::HubRecord, node: Option<
             continue;
         };
         let store = hub.shared_store();
+        let audit_loss = hub.audit_loss();
         let at = format!(
             "hub.record_offer[epoch={},serial={}]",
             record.epoch, record.serial
@@ -679,7 +680,12 @@ pub(super) fn offer_this_record(hub: &Hub, record: &v1::HubRecord, node: Option<
                 })) => e.code,
                 _ => "no_answer".to_string(),
             };
-            let _ = crate::audit::Audit::new(&store).record(now_ms(), "hub", &at, &node, &outcome);
+            if crate::audit::Audit::new(&store)
+                .record(now_ms(), "hub", &at, &node, &outcome)
+                .is_err()
+            {
+                audit_loss.note("hub.record_offer", "row_missing");
+            }
         });
     }
 }

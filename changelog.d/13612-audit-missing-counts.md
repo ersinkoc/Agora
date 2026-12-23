@@ -1,0 +1,1 @@
+- `agora status` counts more missing activity log entries, including machine and team events. Theme and password commands warn when their activity entry cannot be saved (t-13612).

@@ -202,7 +202,12 @@ pub fn look(
             format!("{}:{}", outcome.code, outcome.field),
         )
     };
-    let _ = crate::audit::Audit::new(hub.store()).record(now_ms, "hub", &action, "", &said);
+    if crate::audit::Audit::new(hub.store())
+        .record(now_ms, "hub", &action, "", &said)
+        .is_err()
+    {
+        hub.note_lost_audit("hub.record_offer", "row_missing");
+    }
     crate::log_line!(
         "hub: the owner's request to turn automatic takeover off from this machine was {}",
         if outcome.taken { "taken" } else { "refused" }

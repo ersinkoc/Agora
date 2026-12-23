@@ -500,6 +500,53 @@ mod audit_status_tests {
             .is_empty());
     }
 
+    #[test]
+    fn a_failed_lease_change_audit_is_counted_without_retry() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        hub.store().fail_next_audit_insert_for_test();
+        hub.record_lease_change(agora_core::auto_takeover::LeaseChange::Regained, 1);
+        assert_eq!(hub.audit_rows_lost(), 1);
+        assert!(crate::audit::Audit::new(hub.store())
+            .list(0, None, 10)
+            .unwrap()
+            .is_empty());
+        hub.record_lease_change(agora_core::auto_takeover::LeaseChange::Regained, 2);
+        assert_eq!(hub.audit_rows_lost(), 1);
+        assert_eq!(
+            crate::audit::Audit::new(hub.store())
+                .list(0, None, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_spawned_team_answer_counts_its_missing_audit_row() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let (send, receive) = tokio::sync::oneshot::channel();
+        hub.store().fail_next_audit_insert_for_test();
+        hub.await_statement_answer("machine", "project", 1, receive, Vec::new());
+        let refusal = agora_protocol::Error::new(agora_protocol::ErrorCode::TeamGrantRefused)
+            .with("reason", "version")
+            .with("kept_version", "2")
+            .with("team_version", "1")
+            .to_info();
+        send.send(v1::CommandResponse {
+            result: Some(v1::command_response::Result::Err(refusal)),
+            ..Default::default()
+        })
+        .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while hub.audit_rows_lost() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(hub.audit_rows_lost(), 1);
+    }
+
     #[tokio::test]
     async fn audit_status_writer_retries_a_failed_write_and_skips_unchanged_counts() {
         let dir = std::env::temp_dir().join(format!(
@@ -530,6 +577,52 @@ mod audit_status_tests {
 pub(crate) enum AuditDisposition<'a> {
     Retry(&'a str),
     Once(&'a str),
+}
+
+/// Shared with short-lived reply tasks; only failed writes touch this counter and log gate.
+#[derive(Default)]
+pub(crate) struct AuditLoss {
+    count: std::sync::atomic::AtomicU64,
+    logged_ms: std::sync::atomic::AtomicU64,
+}
+
+impl AuditLoss {
+    pub(crate) fn note(&self, action: &str, part: &str) {
+        self.note_many(action, part, 1);
+    }
+
+    pub(crate) fn note_many(&self, action: &str, part: &str, missing: u64) {
+        self.note_inner(action, part, missing, None);
+    }
+
+    pub(crate) fn note_error(&self, action: &str, part: &str, missing: u64, error: &StoreError) {
+        self.note_inner(action, part, missing, Some(&error.0));
+    }
+
+    fn note_inner(&self, action: &str, part: &str, missing: u64, error: Option<&str>) {
+        if missing == 0 {
+            return;
+        }
+        use std::sync::atomic::Ordering;
+        let count = self
+            .count
+            .fetch_add(missing, Ordering::Relaxed)
+            .saturating_add(missing);
+        let now = crate::server::now_ms();
+        let last = self.logged_ms.load(Ordering::Relaxed);
+        if (last == 0 || now.saturating_sub(last) >= 60_000)
+            && self
+                .logged_ms
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            if let Some(error) = error {
+                crate::log_line!("audit.{part}[action={action},count={count},error={error}]");
+            } else {
+                crate::log_line!("audit.{part}[action={action},count={count}]");
+            }
+        }
+    }
 }
 
 pub struct Hub {
@@ -623,13 +716,12 @@ pub struct Hub {
     /// t-6184: each machine's kinds' providers, from its last `AgentKinds` answer (memory only).
     kind_providers: crate::usage::KindProviders,
     store: Arc<SqliteStore>,
-    /// Commands still without an audit row or outcome after their retry.
-    audit_rows_lost: std::sync::atomic::AtomicU64,
+    /// Audit rows or outcomes still missing after their permitted write attempts.
+    audit_loss: Arc<AuditLoss>,
     audit_started_ms: u64,
     audit_process_start: u64,
     audit_rows_delayed: std::sync::atomic::AtomicU64,
     audit_delayed_logged_ms: std::sync::atomic::AtomicU64,
-    audit_lost_logged_ms: std::sync::atomic::AtomicU64,
     /// Negative in-memory ids hold machine reports while a sent-row retry waits.
     missing_audit_id: std::sync::atomic::AtomicI64,
     /// At most one node event job is scheduled on the blocking pool per hub.
@@ -957,13 +1049,12 @@ impl Hub {
             replication: crate::server::Replication::default(),
             helpers: std::sync::Mutex::new(crate::helpers::HelperBroker::default()),
             store,
-            audit_rows_lost: std::sync::atomic::AtomicU64::new(0),
+            audit_loss: Arc::new(AuditLoss::default()),
             audit_started_ms: crate::server::now_ms(),
             audit_process_start: agora_platform::process_start_time(std::process::id())
                 .unwrap_or(0),
             audit_rows_delayed: std::sync::atomic::AtomicU64::new(0),
             audit_delayed_logged_ms: std::sync::atomic::AtomicU64::new(0),
-            audit_lost_logged_ms: std::sync::atomic::AtomicU64::new(0),
             missing_audit_id: std::sync::atomic::AtomicI64::new(-1),
             event_writer: Arc::new(tokio::sync::Semaphore::new(1)),
             recording_later: std::sync::atomic::AtomicBool::new(false),
@@ -1368,9 +1459,10 @@ impl Hub {
         &self.store
     }
 
-    /// Audit rows or outcomes the hub could not keep even after a retry.
+    /// Audit rows or outcomes the hub could not keep after their permitted write attempts.
     pub fn audit_rows_lost(&self) -> u64 {
-        self.audit_rows_lost
+        self.audit_loss
+            .count
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -1405,27 +1497,11 @@ impl Hub {
     }
 
     pub(crate) fn note_lost_audit(&self, action: &str, part: &str) {
-        let count = self
-            .audit_rows_lost
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            .saturating_add(1);
-        let now = crate::server::now_ms();
-        let last = self
-            .audit_lost_logged_ms
-            .load(std::sync::atomic::Ordering::Relaxed);
-        if (last == 0 || now.saturating_sub(last) >= 60_000)
-            && self
-                .audit_lost_logged_ms
-                .compare_exchange(
-                    last,
-                    now,
-                    std::sync::atomic::Ordering::Relaxed,
-                    std::sync::atomic::Ordering::Relaxed,
-                )
-                .is_ok()
-        {
-            crate::log_line!("audit.{part}[action={action},count={count}]");
-        }
+        self.audit_loss.note(action, part);
+    }
+
+    pub(crate) fn audit_loss(&self) -> Arc<AuditLoss> {
+        Arc::clone(&self.audit_loss)
     }
 
     /// Access changes have an immediate outcome. Refusals take a single write; a completed change gets one retry.
@@ -1759,7 +1835,12 @@ impl Hub {
                 ("hub.lease_regained".to_string(), "regained")
             }
         };
-        let _ = crate::audit::Audit::new(&self.store).record(now_ms, "hub", &action, "", outcome);
+        if crate::audit::Audit::new(&self.store)
+            .record(now_ms, "hub", &action, "", outcome)
+            .is_err()
+        {
+            self.note_lost_audit("hub.lease", "row_missing");
+        }
     }
 
     /// ADR-0086 step 3: the hub's folder, where stepping down keeps the database as `superseded-<epoch>.db`. Set once.
@@ -1866,13 +1947,18 @@ impl Hub {
         // refused sign-ins counted so far.
         self.flush_audit_rollup(now_ms, true);
         self.flush_refused_sign_ins(std::time::Instant::now(), now_ms, true);
-        let _ = crate::audit::Audit::new(&self.store).record(
-            now_ms,
-            "hub",
-            &format!("hub.superseded[epoch={}]", r.epoch),
-            peer,
-            "stepped_down",
-        );
+        if crate::audit::Audit::new(&self.store)
+            .record(
+                now_ms,
+                "hub",
+                &format!("hub.superseded[epoch={}]", r.epoch),
+                peer,
+                "stepped_down",
+            )
+            .is_err()
+        {
+            self.note_lost_audit("hub.superseded", "row_missing");
+        }
         crate::log_line!(
             "hub: stepped down: machine {peer} showed the owner's record of epoch {}; this hub serves nobody now",
             r.epoch
@@ -1922,13 +2008,18 @@ impl Hub {
             .map_err(internal)?;
         self.publish_hub_record(r.clone(), now_ms)
             .map_err(internal)?;
-        let _ = crate::audit::Audit::new(&self.store).record(
-            now_ms,
-            "hub",
-            &format!("hub.takeover[epoch={}]", r.epoch),
-            &r.signer_device_id,
-            "took_over",
-        );
+        if crate::audit::Audit::new(&self.store)
+            .record(
+                now_ms,
+                "hub",
+                &format!("hub.takeover[epoch={}]", r.epoch),
+                &r.signer_device_id,
+                "took_over",
+            )
+            .is_err()
+        {
+            self.note_lost_audit("hub.takeover", "row_missing");
+        }
         Ok(())
     }
 
@@ -2097,8 +2188,12 @@ impl Hub {
             if g.allowed { "allow" } else { "withdraw" },
             g.signer_device_id
         );
-        let _ = crate::audit::Audit::new(&self.store)
-            .record_in(session, now_ms, who, &action, &g.node_id, "ok");
+        if crate::audit::Audit::new(&self.store)
+            .record_in(session, now_ms, who, &action, &g.node_id, "ok")
+            .is_err()
+        {
+            self.note_lost_audit("standby.grant", "row_missing");
+        }
         Ok(())
     }
 
@@ -2210,7 +2305,12 @@ impl Hub {
         if outcome == "ok" && unchanged {
             self.audit_rollup_add(key);
         } else {
-            let _ = crate::audit::Audit::new(&self.store).record_unrolled(&key, now_ms, &outcome);
+            if crate::audit::Audit::new(&self.store)
+                .record_unrolled(&key, now_ms, &outcome)
+                .is_err()
+            {
+                self.note_lost_audit("TerminalInput", "row_missing");
+            }
         }
     }
 
@@ -2348,8 +2448,13 @@ impl Hub {
     pub fn flush_held_decisions(&self, now_ms: u64, all: bool) -> usize {
         match crate::audit::Audit::new(&self.store).flush_held(now_ms, all) {
             Ok(n) => n,
-            Err(e) => {
-                crate::log_line!("audit: held decisions not written: {e:?}");
+            Err((error, missing)) => {
+                self.audit_loss.note_error(
+                    "LateDecision",
+                    "report_missing",
+                    missing as u64,
+                    &error,
+                );
                 0
             }
         }
@@ -2370,10 +2475,9 @@ impl Hub {
         for (key, count) in groups {
             match audit.record_rollup(&key, count) {
                 Ok(_) => written += 1,
-                Err(e) => crate::log_line!(
-                    "audit: a minute of terminal input could not be written: {}",
-                    e.0
-                ),
+                Err(error) => self
+                    .audit_loss
+                    .note_error("TerminalInput", "row_missing", 1, &error),
             }
         }
         written
@@ -2396,13 +2500,18 @@ impl Hub {
         let _ = self
             .store
             .set_setting(crate::hub_record::NEWER_EPOCH_CLAIM_KEY, claim.as_bytes());
-        let _ = crate::audit::Audit::new(&self.store).record(
-            now_ms,
-            "hub",
-            &format!("hub.newer_epoch_claimed[epoch={epoch}]"),
-            peer,
-            "refused",
-        );
+        if crate::audit::Audit::new(&self.store)
+            .record(
+                now_ms,
+                "hub",
+                &format!("hub.newer_epoch_claimed[epoch={epoch}]"),
+                peer,
+                "refused",
+            )
+            .is_err()
+        {
+            self.note_lost_audit("hub.newer_epoch_claimed", "row_missing");
+        }
     }
 
     /// ADR-0019 Amendment A decision 9: where the hub finds the node of its own home. The hub's command gives a reader of

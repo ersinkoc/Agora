@@ -813,7 +813,7 @@ impl<'a> Audit<'a> {
 
     /// CLI owner changes run in their own process: report a missing audit to that terminal, after the effect has committed.
     /// Refusals take one write only so unauthenticated input cannot multiply database work.
-    pub(crate) fn record_owner_action(
+    pub fn record_owner_action(
         &self,
         at_ms: u64,
         action: &str,
@@ -981,10 +981,12 @@ impl<'a> Audit<'a> {
     }
 
     /// K18: the held reports whose wait is over (all of them at a stop), written "from the machine". Returns how many.
-    pub(crate) fn flush_held(&self, now_ms: u64, all: bool) -> Result<usize, StoreError> {
+    pub(crate) fn flush_held(&self, now_ms: u64, all: bool) -> Result<usize, (StoreError, usize)> {
         let due = self.store.late_decisions().due(now_ms, all);
-        for report in &due {
-            self.write_reported(crate::late_decisions::Mark::Machine, report)?;
+        for (index, report) in due.iter().enumerate() {
+            if let Err(error) = self.write_reported(crate::late_decisions::Mark::Machine, report) {
+                return Err((error, due.len() - index));
+            }
         }
         Ok(due.len())
     }
@@ -1228,6 +1230,45 @@ pub fn json_line(e: &Entry) -> String {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_flush_reports_every_row_left_unwritten_after_a_failure() {
+        use agora_protocol::v1::ApprovalScope;
+        let store = SqliteStore::open_in_memory().unwrap();
+        let audit = Audit::new(&store);
+        for id in ["one", "two"] {
+            audit
+                .reported_at(
+                    &format!("machine/{id}"),
+                    ReportedDecision {
+                        at_ms: 10,
+                        node: "machine".into(),
+                        decision: ApprovalDecision::from_resolved(
+                            "run_command",
+                            true,
+                            ApprovalScope::Once as i32,
+                        )
+                        .unwrap(),
+                        project_id: "project".into(),
+                        agent_id: id.into(),
+                        signer_device_id: "phone".into(),
+                    },
+                    10,
+                )
+                .unwrap();
+        }
+        store
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_held BEFORE INSERT ON main.audit
+                 BEGIN SELECT RAISE(FAIL, 'test audit insert failure'); END;",
+            )
+            .unwrap();
+        let (_, unwritten) = audit.flush_held(10, true).unwrap_err();
+        assert_eq!(unwritten, 2);
+        assert!(audit.list(0, None, 10).unwrap().is_empty());
+    }
 
     #[test]
     fn a_late_decision_row_replays_sent_then_answered_when_the_machine_already_reported() {

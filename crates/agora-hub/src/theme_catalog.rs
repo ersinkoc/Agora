@@ -607,12 +607,13 @@ pub fn update<P>(
         Ok(_) => "partial",
         Err(_) => "failed",
     };
-    let _ = crate::audit::Audit::new(store).record(
+    crate::audit::Audit::new(store).record_owner_action(
         now_ms,
-        "owner",
         "theme_catalog.update",
         "cli",
         outcome,
+        false,
+        None,
     );
     result
 }
@@ -632,10 +633,19 @@ pub fn is_on(store: &SqliteStore) -> Result<bool, StoreError> {
 
 /// Turns the catalog on or off, recorded in the audit trail as the owner's.
 pub fn set_on(store: &SqliteStore, on: bool, now_ms: u64) -> Result<(), StoreError> {
+    set_on_with_notice(store, on, now_ms, None)
+}
+
+/// A CLI can show its localized warning when the setting was kept but the audit row was not.
+pub fn set_on_with_notice(
+    store: &SqliteStore,
+    on: bool,
+    now_ms: u64,
+    notice: Option<&dyn Fn()>,
+) -> Result<(), StoreError> {
     store.set_setting(SWITCH_SETTING, if on { b"on" } else { b"off" })?;
-    let _ = crate::audit::Audit::new(store).record(
+    crate::audit::Audit::new(store).record_owner_action(
         now_ms,
-        "owner",
         if on {
             "theme_catalog.on"
         } else {
@@ -643,6 +653,8 @@ pub fn set_on(store: &SqliteStore, on: bool, now_ms: u64) -> Result<(), StoreErr
         },
         "cli",
         "ok",
+        false,
+        notice,
     );
     Ok(())
 }
@@ -1037,5 +1049,19 @@ mod tests {
         }
         // A failed update kept nothing and remembered no address.
         assert_eq!(status(&store).unwrap().url, DEFAULT_INDEX_URL);
+    }
+
+    #[test]
+    fn a_kept_switch_with_a_missing_audit_row_notifies_the_cli() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let notices = std::cell::Cell::new(0);
+        store.fail_next_audit_insert_for_test();
+        set_on_with_notice(&store, true, 1, Some(&|| notices.set(notices.get() + 1))).unwrap();
+        assert!(is_on(&store).unwrap());
+        assert_eq!(notices.get(), 1);
+        assert!(crate::audit::Audit::new(&store)
+            .list(0, None, 10)
+            .unwrap()
+            .is_empty());
     }
 }

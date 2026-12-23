@@ -165,13 +165,14 @@ impl StatementAnswers {
     /// other answer (an older machine's missing capability, a project it does not keep) changes nothing.
     pub(crate) fn answered(
         &self,
-        store: &crate::store::SqliteStore,
+        audit: (&crate::store::SqliteStore, &super::AuditLoss),
         node: &str,
         project: &str,
         stated: u64,
         response: &v1::CommandResponse,
         now_ms: u64,
     ) {
+        let (store, audit_loss) = audit;
         let key = (project.to_string(), node.to_string());
         let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
         let err = match &response.result {
@@ -215,14 +216,19 @@ impl StatementAnswers {
             pair.0,
             pair.1
         );
-        let _ = crate::audit::Audit::new(store).record_target(
-            "",
-            now_ms,
-            crate::ca::RESERVED_HUB_ID,
-            "TeamStatement",
-            ErrorCode::TeamGrantRefused.as_str(),
-            &crate::audit::Target::of_agent(node, "", project),
-        );
+        if crate::audit::Audit::new(store)
+            .record_target(
+                "",
+                now_ms,
+                crate::ca::RESERVED_HUB_ID,
+                "TeamStatement",
+                ErrorCode::TeamGrantRefused.as_str(),
+                &crate::audit::Target::of_agent(node, "", project),
+            )
+            .is_err()
+        {
+            audit_loss.note("TeamStatement", "row_missing");
+        }
     }
 }
 
@@ -750,6 +756,7 @@ impl Hub {
             return;
         }
         let store = Arc::clone(&self.store);
+        let audit_loss = self.audit_loss();
         let router = Arc::clone(self.router());
         let (node, project) = (node.to_string(), project.to_string());
         runtime.spawn(async move {
@@ -765,7 +772,7 @@ impl Hub {
             }
             if let Ok(Ok(response)) = got {
                 answers.answered(
-                    &store,
+                    (&store, &audit_loss),
                     &node,
                     &project,
                     stated,

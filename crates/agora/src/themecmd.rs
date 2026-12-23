@@ -55,7 +55,13 @@ pub fn hub_themes(say: &Say, o: &Opts) -> ExitCode {
     };
     match op {
         "on" | "off" => {
-            if let Err(e) = theme_catalog::set_on(&store, op == "on", server::now_ms()) {
+            let audit_notice = || say.err(key!("cli-hub-audit-unsaved"), &[]);
+            if let Err(e) = theme_catalog::set_on_with_notice(
+                &store,
+                op == "on",
+                server::now_ms(),
+                Some(&audit_notice),
+            ) {
                 return fail(e.to_string());
             }
             say_status(say, &store)

@@ -14,6 +14,8 @@
   `crates/agora-node/tests/target_outside_tmp.rs` fails first and says so.
 - **Integration:** in-process hub + multiple nodes + fake agents; scenarios: disconnect/replay, handoff,
   leases, approvals with signatures, update with live handoff.
+- **Web tests:** run `npm run gen` in `apps/web` before `npm test` or typecheck; the ignored `src/gen` files can
+  be stale and cause a misleading Vitest failure.
 - **Platform:** CI matrix Linux, macOS, Windows; PTY/ConPTY conformance tests in `agora-platform`.
 - **Performance:** benchmarks for PTY → VT → detection → fanout with 1 and 20+ terminals and several clients;
   regressions fail CI above a threshold.

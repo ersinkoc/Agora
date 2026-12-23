@@ -763,7 +763,8 @@ pub fn save(
 }
 
 fn record(store: &SqliteStore, now_ms: u64, action: &str, target: &str, outcome: &str) {
-    let _ = crate::audit::Audit::new(store).record(now_ms, "owner", action, target, outcome);
+    crate::audit::Audit::new(store)
+        .record_owner_action(now_ms, action, target, outcome, false, None);
 }
 
 /// `agora hub plugins update`: fetches and verifies the index at `url` (the owner's `--url`, else the address of the last update)

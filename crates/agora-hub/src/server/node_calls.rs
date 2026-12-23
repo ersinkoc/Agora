@@ -265,13 +265,12 @@ pub(super) fn helper_for_node(
         return refuse(Error::new(ErrorCode::MeshRemoteHelpersOff));
     }
     let audit = |action: &str, target: &str, outcome: &str| {
-        let _ = crate::audit::Audit::new(hub.store()).record(
-            now_ms(),
-            node_id,
-            action,
-            target,
-            outcome,
-        );
+        if crate::audit::Audit::new(hub.store())
+            .record(now_ms(), node_id, action, target, outcome)
+            .is_err()
+        {
+            hub.note_lost_audit(action, "row_missing");
+        }
     };
     let mut start_of: Option<Vec<u8>> = None;
     let (target, command) = match req.command {
@@ -566,10 +565,11 @@ pub(super) fn give_forgets(hub: &Hub, node: &str, mut agents: Vec<String>) {
     if agents.is_empty() || !hub.router().is_connected(node) {
         return;
     }
-    let (router, forgets, store) = (
+    let (router, forgets, store, audit_loss) = (
         Arc::clone(hub.router()),
         Arc::clone(hub.forgets()),
         hub.shared_store(),
+        hub.audit_loss(),
     );
     let node = node.to_string();
     // Each agent with its project, for its audit row (read now: the task does not hold the hub).
@@ -608,14 +608,19 @@ pub(super) fn give_forgets(hub: &Hub, node: &str, mut agents: Vec<String>) {
                 let _ = forgets.answered(&node, &agent);
             }
             // The outcome column holds the code alone; the agent and its project have columns of their own.
-            let _ = crate::audit::Audit::new(&store).record_target(
-                "",
-                now_ms(),
-                crate::ca::RESERVED_HUB_ID,
-                "agent.forget.local",
-                &outcome,
-                &crate::audit::Target::of_agent(&node, &agent, &project),
-            );
+            if crate::audit::Audit::new(&store)
+                .record_target(
+                    "",
+                    now_ms(),
+                    crate::ca::RESERVED_HUB_ID,
+                    "agent.forget.local",
+                    &outcome,
+                    &crate::audit::Target::of_agent(&node, &agent, &project),
+                )
+                .is_err()
+            {
+                audit_loss.note("agent.forget.local", "row_missing");
+            }
             // The node is stopping: it would answer the rest the same way.
             if outcome == ErrorCode::NodeOffline.as_str() {
                 return;
