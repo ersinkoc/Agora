@@ -196,9 +196,10 @@ fn report_rates(hub: &Hub) {
             Kind::Machine => "machine",
             Kind::Browser => "browser",
         };
+        let from = r.address.map_or_else(|| "*".to_string(), |a| a.to_string());
         audit(
             hub,
-            &format!("pair:{}", r.address),
+            &format!("pair:{from}"),
             "pair.refused",
             kind,
             &format!("count={}", r.count),

@@ -53,6 +53,9 @@ pub const RETAIN_MS: u64 = 10 * 60_000;
 pub const PUSH_EVERY_MS: u64 = 60_000;
 /// Refusals are reported (audited) as a rate this often, not one line each (section 8).
 pub const REFUSAL_REPORT_MS: u64 = 60_000;
+/// The most addresses of each kind a report names; the others are one count together. A browser asks without the switch being open, and
+/// the audit trail is never trimmed, so the number of addresses must not decide the number of rows.
+pub const REFUSALS_NAMED: usize = 64;
 /// A browser request lives this long (section 6), and its answer is kept this long past that for a poll that is a moment late.
 pub const BROWSER_MS: u64 = 3 * 60_000;
 pub const BROWSER_KEEP_MS: u64 = 30_000;
@@ -489,7 +492,8 @@ pub struct Status {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusalRate {
     pub kind: Kind,
-    pub address: IpAddr,
+    /// `None`: the addresses past [`REFUSALS_NAMED`], together.
+    pub address: Option<IpAddr>,
     pub count: u32,
 }
 
@@ -598,7 +602,7 @@ pub struct Pairing {
     next_seq: u64,
     unannounced: u32,
     last_push: Option<u64>,
-    refusals: HashMap<(Kind, IpAddr), u32>,
+    refusals: HashMap<(Kind, Option<IpAddr>), u32>,
     last_report: u64,
     /// The node id of each approval a connection has collected and is issuing now: the name is not enrolled until that ends (F811).
     issuing: HashMap<ConnId, String>,
@@ -854,11 +858,11 @@ impl Pairing {
     }
 
     fn refuse_counted(&mut self, kind: Kind, key: IpAddr) {
-        // At most one counter per live key, so the map is bounded by the table.
-        if self.refusals.len() < MAX_KEYS || self.refusals.contains_key(&(kind, key)) {
-            let c = self.refusals.entry((kind, key)).or_insert(0);
-            *c = c.saturating_add(1);
-        }
+        let named = |k: &(Kind, Option<IpAddr>)| k.0 == kind && k.1.is_some();
+        let own = self.refusals.contains_key(&(kind, Some(key)))
+            || self.refusals.keys().filter(|k| named(k)).count() < REFUSALS_NAMED;
+        let c = self.refusals.entry((kind, own.then_some(key))).or_insert(0);
+        *c = c.saturating_add(1);
     }
 
     /// The refusals since the last report, once a minute (section 8: a rate, not a line each). Empty when it is not time.
@@ -2888,6 +2892,26 @@ mod tests {
             Refusal::Invalid("x").to_error().code,
             ErrorCode::ProtocolInvalidMessage
         );
+    }
+
+    #[test]
+    fn a_report_names_a_bounded_number_of_addresses_and_loses_no_refusal() {
+        // The switch is closed: a browser may ask all the same, and its refusals are counted.
+        let mut p = Pairing::with_entropy(counter_entropy());
+        p.set_leaf(LEAF);
+        let mut refused = 0;
+        for round in 0..2u64 {
+            for n in 0..1_000u32 {
+                let addr = IpAddr::from((0x0a00_0000 + n).to_be_bytes());
+                let asked = p.browser_request_with(1_000 + round, addr, "b", None, |_| true);
+                refused += u32::from(matches!(asked, Err(Refusal::Limit { .. })));
+            }
+        }
+        assert!(refused > 1_900, "{refused}");
+        let report = p.take_refusal_rates(1_000 + REFUSAL_REPORT_MS);
+        assert_eq!(report.len(), REFUSALS_NAMED + 1);
+        assert_eq!(report.iter().filter(|r| r.address.is_none()).count(), 1);
+        assert_eq!(report.iter().map(|r| r.count).sum::<u32>(), refused);
     }
 
     impl Pairing {

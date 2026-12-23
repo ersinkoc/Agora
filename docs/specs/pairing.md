@@ -211,7 +211,7 @@ These apply to **every kind** of request (machine and browser) and are checked b
 
 ## 8. Audit and what is never logged
 Audited: the switch opened and closed (by whom); a request (name, os, address); approve or deny (the owner's device); the certificate issued (serial).
-Never logged: nonces, the commitment, the exporter, the number, the CSR, the poll token or the session cookie. Limit refusals are counted and audited as a rate (kind, address key, count a minute), not one line per attempt, so a flood cannot fill the log.
+Never logged: nonces, the commitment, the exporter, the number, the CSR, the poll token or the session cookie. Limit refusals are counted and audited as a rate (kind, address key, count a minute), not one line per attempt, and at most 64 addresses of each kind are named a minute (the others are one row, `pair:*`), so a flood cannot fill the log.
 
 ## 9. Threat-model rows
 The rows are in `docs/security/threat-model.md`: **T30** (a machine or browser asks to join without the owner meaning it; was T-PAIR-1), **T31** (a
