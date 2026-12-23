@@ -37,6 +37,8 @@ BIN=agora
 REPOS='ersinkoc/Agora agorawing/agora'
 # ADR-0188 (S3): the program's second name, a link to it in the same folder.
 SECOND=wing
+# The first release that knows its second name: beside an older one the name would only answer with a usage error.
+SECOND_SINCE=0.3.99
 # The desktop app's name (its macOS bundle is $APP_NAME.app).
 APP_NAME=Agora
 # docs/security/release-key.pub (scripts/check-docs.sh keeps the two the same).
@@ -303,7 +305,7 @@ install_main() {
     # A new file beside the old one, then a rename: a running Agora keeps its program until it restarts.
     install_executable "$name" "$BIN" || die "could not write $dir/$BIN (nothing was installed)"
     say "Installed $dir/$BIN ($("$dir/$BIN" --version 2>/dev/null || echo "$version"))"
-    second_name
+    if knows_second_name; then second_name; fi
 
     if [ -n "$previous" ] && [ "$previous" != "$dir/$BIN" ]; then
         say "note: another $BIN is at $previous; whichever folder comes first in PATH wins"
@@ -669,6 +671,14 @@ older_than() {
 # Whether this ssh-keygen checks signatures (`-Y`, OpenSSH 8.1 and newer); an older one says "illegal option -- Y".
 keygen_signs() {
     ! ssh-keygen -Y verify < /dev/null 2>&1 | grep -q 'option -- Y'
+}
+
+# Whether the program just installed knows its second name: by the version it says itself, `$SECOND_SINCE` or newer. One that says no
+# version that can be read is taken not to. Then nothing is made, and a `$SECOND` that is there stays as it is.
+knows_second_name() {
+    said=$("$dir/$BIN" --version 2> /dev/null | awk '{print $NF; exit}' || true)
+    printf '%s\n' "$said" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || return 1
+    ! older_than "$said" "$SECOND_SINCE"
 }
 
 # ADR-0188 (S3): the second name, `$SECOND`, a symlink to the program beside it. Made only where no `$SECOND` is, here or

@@ -214,9 +214,14 @@ if [ -e "$1" ] || ! grep -q 'simulated full disk' "$T/out"; then
 fi
 # ADR-0188 (S3): the second name `wing` is a link to the program beside it; a second install keeps it; another program's `wing` is left
 # as it is, and named.
-second_name_case() { # case, wanted: link or kept
+second_name_case() { # case, wanted: link, kept or none, the version the link says (0.3.99)
     if [ "$2" = link ]; then
-        if [ -L "$T/dir/wing" ] && [ "$(readlink "$T/dir/wing")" = agora ] && [ "$("$T/dir/wing" --version)" = "Agora 0.3.51" ]; then
+        if [ -L "$T/dir/wing" ] && [ "$(readlink "$T/dir/wing")" = agora ] && [ "$("$T/dir/wing" --version)" = "Agora ${3:-0.3.99}" ]; then
+            echo "ok   $1"
+            return
+        fi
+    elif [ "$2" = none ]; then
+        if [ ! -e "$T/dir/wing" ] && [ ! -L "$T/dir/wing" ] && ! grep -q wing "$T/out"; then
             echo "ok   $1"
             return
         fi
@@ -230,18 +235,36 @@ second_name_case() { # case, wanted: link or kept
     sed 's/^/     /' "$T/out"
     failures=$((failures + 1))
 }
-code=$(install "" --version 0.3.51)
-[ "$code" = 0 ] || echo "FAIL the install for the second name exited $code"
-second_name_case "the install makes the second name wing, a link to agora" link
-code=$(T_WING="link" install "0.3.40" --version 0.3.51)
+# Made only beside a program that knows it: one that says it is 0.3.99 or newer, compared as numbers.
+for v in 0.3.99 0.3.100 0.4.0 1.0.0; do
+    publish "$v" "$v"
+    expect "$v installs" ok "Agora $v" "$(install "" --version "$v")"
+    second_name_case "$v: the install makes the second name wing, a link to agora" link "$v"
+done
+publish 0.3.98 0.3.98
+expect "0.3.98 installs" ok "Agora 0.3.98" "$(install "" --version 0.3.98)"
+second_name_case "0.3.98 does not know wing: none is made, and nothing is said of it" none
+expect "0.3.98 installs beside a link" ok "Agora 0.3.98" "$(T_WING="link" install "0.3.99" --version 0.3.98)"
+second_name_case "0.3.98 beside a link that is there: the link stays" link 0.3.98
+publish 0.3.100 unreadable
+expect "a program that says no version installs" ok "Agora unreadable" "$(install "" --version 0.3.100)"
+second_name_case "a program that says no version: no second name is made" none
+publish 0.3.51 0.3.99 0.3.51
+expect "a program that says 0.3.99 installs" ok "Agora 0.3.99" "$(install "" --version 0.3.51)"
+second_name_case "the program's own version decides, not the release's" link
+publish 0.3.51 0.3.99-preview.1 0.3.51
+expect "a preview of 0.3.99 installs" ok "Agora 0.3.99-preview.1" "$(install "" --version 0.3.51)"
+second_name_case "a preview of 0.3.99 knows wing too" link 0.3.99-preview.1
+publish 0.3.51 0.3.51
+code=$(T_WING="link" install "0.3.40" --version 0.3.99)
 [ "$code" = 0 ] || echo "FAIL the install over an earlier one exited $code"
 second_name_case "an install over an earlier one keeps its link" link
-code=$(T_WING="another program" install "" --version 0.3.51)
+code=$(T_WING="another program" install "" --version 0.3.99)
 [ "$code" = 0 ] || echo "FAIL the install beside another wing exited $code"
 second_name_case "another program's wing is left as it is, and named" kept
 printf '#!/bin/sh\necho theirs\n' > "$T/fake/wing"
 chmod 755 "$T/fake/wing"
-code=$(install "" --version 0.3.51)
+code=$(install "" --version 0.3.99)
 if [ "$code" = 0 ] && [ ! -e "$T/dir/wing" ] && [ ! -L "$T/dir/wing" ] \
     && grep -q "note: another program is named wing ($T/fake/wing)" "$T/out"; then
     echo "ok   another program's wing elsewhere on PATH: no second name is made, and it is named"

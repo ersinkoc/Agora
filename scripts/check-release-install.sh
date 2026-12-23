@@ -107,12 +107,18 @@ case "$os" in
         said=$("$scratch/bin/$bin" --version 2>&1 | sed -n 1p)
         [ "$said" = "Agora $version" ] || fail "the installed program says '$said', not 'Agora $version'"
         ok "install.sh installed $version into a scratch folder and '$bin --version' says '$said'"
-        # ADR-0188 (S3): the second name `wing` is a link to the program beside it, and is the program.
-        [ -L "$scratch/bin/wing" ] && [ "$(readlink "$scratch/bin/wing")" = "$bin" ] \
-            || fail "install.sh made no second name wing linked to $bin"
-        said=$("$scratch/bin/wing" --version 2>&1 | sed -n 1p)
-        [ "$said" = "Agora $version" ] || fail "the second name says '$said', not 'Agora $version'"
-        ok "the second name 'wing' is a link to $bin and says '$said'"
+        # ADR-0188 (S3): the second name `wing` is a link to the program beside it, and is the program. A release before 0.3.99 does
+        # not know it, and gets none.
+        if awk -v v="$version" 'BEGIN { split(v, x, "."); exit !(x[1] > 0 || x[2] > 3 || (x[2] == 3 && x[3] + 0 >= 99)) }'; then
+            [ -L "$scratch/bin/wing" ] && [ "$(readlink "$scratch/bin/wing")" = "$bin" ] \
+                || fail "install.sh made no second name wing linked to $bin"
+            said=$("$scratch/bin/wing" --version 2>&1 | sed -n 1p)
+            [ "$said" = "Agora $version" ] || fail "the second name says '$said', not 'Agora $version'"
+            ok "the second name 'wing' is a link to $bin and says '$said'"
+        else
+            if [ -e "$scratch/bin/wing" ] || [ -L "$scratch/bin/wing" ]; then fail "install.sh made the second name wing beside $version, which does not know it"; fi
+            ok "no second name 'wing' beside $version, which does not know it"
+        fi
         cmp -s "$scratch/home/.$bin/release-key" "$key" || fail "the pinned release key is not docs/security/release-key.pub"
         if [ -n "$with_app" ]; then
             # From 0.3.63 the release's signed desktop manifest is checked too (ADR-0019 Amendment B), and the line says so.
