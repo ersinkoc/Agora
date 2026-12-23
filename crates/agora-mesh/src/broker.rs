@@ -850,6 +850,8 @@ pub struct Mesh {
     files: BTreeMap<String, u32>,
     /// When each inbox got its recent presence notices.
     presence_sent: BTreeMap<AgentId, VecDeque<u64>>,
+    /// F518769: agents whose run an earlier start of the node already had ([`Self::run_taken_up`]), until they join.
+    taken_up: BTreeSet<AgentId>,
     /// Ids are handed out below this only (`None`: no bound). A node bounds them by the ids it reserved on disk (#965).
     id_ceiling: Option<u64>,
     /// ADR-0074: the ids of the latest messages sent to other nodes, with the node each went to.
@@ -919,6 +921,7 @@ impl Mesh {
             activity: BTreeMap::new(),
             files: BTreeMap::new(),
             presence_sent: BTreeMap::new(),
+            taken_up: BTreeSet::new(),
             id_ceiling: None,
             sent_remote: VecDeque::new(),
             read_marks: BTreeMap::new(),
@@ -1365,7 +1368,9 @@ impl Mesh {
 
     /// [`register`](Self::register) for an agent that starts now: it remembers when, and the other running agents of its project
     /// get a `presence` notice. Registering an agent that is already registered (a restart keeps its endpoint) changes nothing.
+    /// One whose run was taken up after a restart of the node ([`Self::run_taken_up`]) never left, so the others are not told again.
     pub fn join(&mut self, info: AgentInfo, now_ms: u64) {
+        let taken_up = self.taken_up.remove(&info.id);
         if self.agents.contains_key(&info.id) {
             return;
         }
@@ -1392,7 +1397,23 @@ impl Mesh {
             let newest = self.inbox_newest(&info.id).unwrap_or(0);
             self.mark_read_upto(&info.id, newest);
         }
-        self.presence(&info, "joined", None, now_ms);
+        if !taken_up {
+            self.presence(&info, "joined", None, now_ms);
+        }
+    }
+
+    /// F518769: `agent` runs as a run that an earlier start of the node had in the mesh, so the others heard then that it joined: its
+    /// next [`join`](Self::join) says nothing. Forgotten at that join or when the agent leaves.
+    pub fn run_taken_up(&mut self, agent: &AgentId) {
+        self.taken_up.insert(agent.clone());
+    }
+
+    /// F518769: `info`'s agent ran when the node went and does not run now: the running agents of its project are told that it left.
+    /// Nothing for one that is here.
+    pub fn ended_while_away(&mut self, info: &AgentInfo, now_ms: u64) {
+        if !self.agents.contains_key(&info.id) {
+            self.presence(info, "left", Some("stopped"), now_ms);
+        }
     }
 
     /// [`unregister`](Self::unregister) with a `presence` notice to the other running agents of its project. `reason` is a fixed
@@ -1846,6 +1867,7 @@ impl Mesh {
         self.created.remove(agent);
         self.activity.remove(agent);
         self.presence_sent.remove(agent);
+        self.taken_up.remove(agent);
         self.read_marks.remove(agent);
         self.told.remove(agent);
         self.noticed.remove(agent);

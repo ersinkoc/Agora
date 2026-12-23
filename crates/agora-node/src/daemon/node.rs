@@ -473,6 +473,8 @@ impl Node {
         {
             let running: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
             mesh.restore_dormants(&ledger, &cfg.node_id, &running);
+            // F518769: who ran when the node went and does not now is said gone to those that do.
+            mesh.say_gone_while_away(&ledger, &cfg.node_id, &running);
         }
         // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
         mesh.forget_unadopted_lease_renewals();

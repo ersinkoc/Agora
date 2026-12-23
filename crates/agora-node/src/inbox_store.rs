@@ -230,6 +230,9 @@ pub(crate) struct Restored {
     pub messages: Vec<Message>,
     /// ADR-0147: the read mark kept with the run, `None` when it has no mark file.
     pub mark: Option<u64>,
+    /// F518769: the run had a file here (or one that cannot be read), so an earlier start of the node had it in the mesh. A run's file
+    /// is written within a pass of its start, also for an empty inbox.
+    pub known: bool,
 }
 
 /// ADR-0147: the suffix of a run's read-mark file beside its inbox file (`<run id in hex>.read`, the number in decimal).
@@ -314,6 +317,7 @@ impl InboxStore {
             unread: true,
             unread_mark,
         };
+        let known = !matches!(read, Ok(None));
         let records = match read {
             Ok(bytes) => bound.take(&bytes.unwrap_or_default()),
             Err(_) => Vec::new(),
@@ -323,7 +327,13 @@ impl InboxStore {
             messages: records,
             // A mark that cannot be read says nothing was read: a notice too many, never a message taken as read.
             mark: if unread_mark { Some(0) } else { mark },
+            known,
         })
+    }
+
+    /// F518769: whether an earlier start of the node had `run` in the mesh ([`Restored::known`]).
+    pub(crate) fn knows(&self, run: &[u8; 16]) -> bool {
+        self.path(run).exists()
     }
 
     /// `agent`'s run ended: its files go.

@@ -878,7 +878,10 @@ the list. Never `doing`, a label, a task, a message or a file name.
 `crashed`, or `left` for any other reason), every other running agent of its project on that node gets an inbox item of kind
 `presence` whose body is one line such as `codex agent-2 joined this workspace (machine mac)` or `codex agent-2 left this project
 (stopped)` (`this workspace` when both are in the same folder on the same machine); its `provenance` names the agent the notice is
-about. One notice per agent per change (a restart that keeps the endpoint, or an exit after a stop, says nothing more); at most 10
+about. One notice per agent per change (a restart that keeps the endpoint, or an exit after a stop, says nothing more). A restart of
+the node does not announce again an agent whose run it takes up. One that was in the mesh and whose process ended while no node ran is
+said to have left (`stopped`) once, at the node's next start, to the agents taken up there (t-13651); if the node then brings it back by
+itself, that is followed by a new "joined". At most 10
 per inbox per minute, the tenth saying that more agents joined or left and to call `workspace_status`. Notices are data in the
 inbox, never typed into a terminal (ADR-0031), and are not audited as messages (nobody sent them). A `presence` item whose body is
 `{"board":"lease_ended","paths":[...],"holder":"<machine>/<agent>"}` (`holder` only when the hub's answer named one) tells an

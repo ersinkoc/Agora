@@ -973,6 +973,9 @@ impl MeshServer {
                     .max()
             });
             mesh.restore_inbox(agent, restored.messages);
+            if restored.known {
+                mesh.run_taken_up(agent);
+            }
             if let Some(n) = mark {
                 mesh.restore_read_mark(agent, n);
             }
@@ -3766,6 +3769,43 @@ impl MeshServer {
                 state: "idle".into(),
             };
             self.restore_dormant(info, run, e.updated_at_ms.saturating_add(DORMANT_KEEP_MS));
+        }
+    }
+
+    /// F518769: at the node's start, before [`Self::sweep_inboxes`], once the agents still running were taken up (`running`): an agent
+    /// that ran when the node went and ended since was said gone to nobody, so the agents of its project that go on are told now. Only
+    /// one whose run was in the mesh (its inbox file is there; the sweep takes it, so it is said once), and only when its recorded
+    /// process is gone: an agent whose keeper was silent at this start (t-13472) runs on, and one with no process recorded may.
+    pub(crate) fn say_gone_while_away(
+        &self,
+        ledger: &crate::ledger::Ledger,
+        node: &str,
+        running: &[&str],
+    ) {
+        for e in ledger.interrupted() {
+            let was_in_mesh = e.run.is_some_and(|run| {
+                self.inbox_store
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|s| s.knows(&run))
+            });
+            if running.contains(&e.agent_id.as_str()) || !was_in_mesh || !e.process_gone() {
+                continue;
+            }
+            let info = AgentInfo {
+                id: AgentId::new(&e.agent_id),
+                kind: e.kind.clone(),
+                node: node.to_string(),
+                project: agora_core::fold_project_id(&e.project_id).into_owned(),
+                label: e.agent_id.clone(),
+                worktree: e.folder.clone(),
+                state: "idle".into(),
+            };
+            self.mesh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .ended_while_away(&info, now_ms());
         }
     }
 

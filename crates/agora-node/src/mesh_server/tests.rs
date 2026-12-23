@@ -7427,6 +7427,148 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// F518769: what `who`'s inbox says of agents that came and went.
+    fn presence_said(server: &MeshServer, who: &str) -> Vec<String> {
+        let m = server.mesh.lock().unwrap();
+        m.inbox(&AgentId::new(who), None, 100)
+            .unwrap()
+            .into_iter()
+            .filter(|x| x.kind == "presence")
+            .map(|x| x.body)
+            .collect()
+    }
+
+    /// F518769: a node's restart that takes the same runs up again tells nobody a second time that they joined; an agent that comes
+    /// back as another run is told of, and so is one that left and joined again.
+    #[test]
+    fn a_node_restart_does_not_say_again_that_agents_it_took_up_joined() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("joined-once");
+        let data = guard.0.join("data");
+        let start = |runs: &[(&str, u8)]| {
+            let server = MeshServer::new(&guard.0.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            server.mesh.lock().unwrap().reserve_ids(10_000, 1_000_000);
+            for (id, run) in runs {
+                server.bind_handoff_run(&AgentId::new(*id), "p", Some([*run; 16]));
+                server.register(notice_info(id)).unwrap();
+            }
+            server
+        };
+        let joined = |of: &str| format!("fixture {of} joined this workspace (machine n)");
+        let server = start(&[("a1", 1), ("b1", 2), ("c1", 3)]);
+        assert_eq!(presence_said(&server, "a1"), [joined("b1"), joined("c1")]);
+        assert!(presence_said(&server, "c1").is_empty());
+        server.flush_inboxes();
+        drop(server);
+        // Twice, so what the first restart leaves behind is seen too; c1's inbox never held anything.
+        for _ in 0..2 {
+            let server = start(&[("c1", 3), ("b1", 2), ("a1", 1)]);
+            assert_eq!(presence_said(&server, "a1"), [joined("b1"), joined("c1")]);
+            assert_eq!(presence_said(&server, "b1"), [joined("c1")]);
+            assert!(presence_said(&server, "c1").is_empty());
+            server.flush_inboxes();
+            drop(server);
+        }
+        // Another run of the same agent is a new start.
+        let server = start(&[("a1", 1), ("b1", 7), ("c1", 3)]);
+        assert_eq!(
+            presence_said(&server, "a1"),
+            [joined("b1"), joined("c1"), joined("b1")]
+        );
+        // Taken up, it leaves and comes back in the same node: both are said.
+        let c = AgentId::new("c1");
+        server.bind_handoff_run(&c, "p", None);
+        server.unregister_because(&c, "stopped");
+        server.bind_handoff_run(&c, "p", Some([8; 16]));
+        server.register(notice_info("c1")).unwrap();
+        assert_eq!(
+            presence_said(&server, "a1")[3..],
+            [
+                "fixture c1 left this workspace (stopped)".to_string(),
+                joined("c1")
+            ]
+        );
+    }
+
+    /// F518769: an agent that ran when the node went and ended before its next start is said gone, once, to those of its project taken
+    /// up there. Nothing is said of one that had ended before, of one never in the mesh, of one that runs on though it was not taken up
+    /// (its keeper was silent at the start, t-13472), or of one whose process is not known.
+    #[test]
+    fn a_node_restart_says_once_who_ended_while_no_node_ran() {
+        use agora_protocol::v1::{self, event::Body};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("gone-while-away");
+        let data = guard.0.join("data");
+        let living = agora_platform::process_identity(std::process::id()).unwrap();
+        // This process's number at another start time: one that ended, its number given again.
+        let mut dead = living.clone();
+        dead.started += 1;
+        let agents = [
+            ("a1", 1, "p", None),
+            ("b1", 2, "p", Some(&dead)),   // ended while no node ran
+            ("c1", 3, "p", Some(&dead)),   // ended before
+            ("d1", 4, "q", Some(&dead)),   // so did this one, in another project
+            ("e1", 5, "p", Some(&living)), // runs on
+            ("f1", 6, "p", None),          // no process known
+            ("g1", 7, "p", Some(&dead)),   // never in the mesh
+        ];
+        {
+            let ledger = crate::ledger::Ledger::open(&data, 1_000).unwrap();
+            let server = MeshServer::new(&guard.0.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            server.mesh.lock().unwrap().reserve_ids(10_000, 1_000_000);
+            for (id, run, project, process) in agents {
+                let started = v1::AgentStarted {
+                    agent_id: id.into(),
+                    project_id: project.into(),
+                    worktree_id: "/wt/a".into(),
+                    kind: "fixture".into(),
+                    run_id: vec![run; 16],
+                    ..Default::default()
+                };
+                ledger.observe(&Body::AgentStarted(started), 1_000);
+                ledger.set_process(id, process.cloned(), 0, 1_000);
+                if id != "g1" {
+                    server.bind_handoff_run(&AgentId::new(id), project, Some([run; 16]));
+                    let mut info = notice_info(id);
+                    info.project = project.into();
+                    server.register(info).unwrap();
+                }
+            }
+            server.flush_inboxes();
+            let end = v1::AgentExited {
+                agent_id: "c1".into(),
+                exit_code: 0,
+                ..Default::default()
+            };
+            ledger.observe(&Body::AgentExited(end), 1_100);
+            ledger.flush().unwrap();
+        }
+        // The second start finds the same agents interrupted, and has nothing to add.
+        for now in [2_000, 3_000] {
+            let ledger = crate::ledger::Ledger::open(&data, now).unwrap();
+            assert_eq!(ledger.interrupted().len(), 6);
+            let server = MeshServer::new(&guard.0.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            server.mesh.lock().unwrap().reserve_ids(10_000, 1_000_000);
+            server.bind_handoff_run(&AgentId::new("a1"), "p", Some([1; 16]));
+            server.register(notice_info("a1")).unwrap();
+            server.say_gone_while_away(&ledger, "n", &["a1"]);
+            server.sweep_inboxes();
+            let left: Vec<String> = presence_said(&server, "a1")
+                .into_iter()
+                .filter(|x| x.contains(" left "))
+                .collect();
+            assert_eq!(left, ["fixture b1 left this project (stopped)"], "{now}");
+            server.flush_inboxes();
+        }
+    }
+
     /// t-6322 (ADR-0167 Amendment B): a run that ended by itself and went dormant keeps its inbox and read mark through a restart of
     /// the node: what came while it was dormant is written with the run that ended, put back at the next start before the sweep, and
     /// the agent that comes back (a resume keeps its id) finds it all, read as far as it had read.

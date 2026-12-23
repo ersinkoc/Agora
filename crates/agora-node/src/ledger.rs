@@ -1137,6 +1137,18 @@ impl Entry {
                 .is_some_and(|p| agora_platform::process_still_running(&p))
     }
 
+    /// Whether the process it ran as is surely gone: no process has its number, or another one does. `false` when the ledger knows no
+    /// process of it, or the system does not say (no access).
+    pub fn process_gone(&self) -> bool {
+        self.process()
+            .is_some_and(|was| match agora_platform::process_identity(was.pid) {
+                Ok(now) => !crate::spawn_record::same_process(&was, &now),
+                Err(e) => {
+                    e.kind() == io::ErrorKind::NotFound || !agora_platform::process_exists(was.pid)
+                }
+            })
+    }
+
     /// t-13472: this node did not take it up, and it still runs as process `pid` in the holder `(pid, start time)` it was recorded in.
     pub fn left_in(&self, holder: (u32, u64), pid: u32) -> bool {
         (self.holder_pid, self.holder_started) == holder && self.pid == pid && self.still_running()
