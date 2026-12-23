@@ -14,7 +14,12 @@ try {
   run(['agent', 'start', 'fake-adapter', '--cwd', proj]);
   await page.evaluate(() => localStorage.setItem('ui.language', 'en'));
   await page.reload();
-  const go = async path => page.evaluate(path => { location.hash = '#/' + path; }, path);
+  // On a phone what is open stands on a history entry of its own, taken off a moment after it closed (net/backCloses.ts): an address set
+  // before that step back has arrived is undone by it.
+  const go = async path => {
+    await page.waitForFunction(() => !history.state?.agoraSheet);
+    await page.evaluate(path => { location.hash = '#/' + path; }, path);
+  };
   const failures = [];
   for (const [width, height] of [[360, 800], [390, 844]]) {
     await page.setViewportSize({ width, height });
