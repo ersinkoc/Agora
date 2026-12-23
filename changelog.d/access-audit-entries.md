@@ -1,1 +1,0 @@
-- Changes to account access and sign-in retry their activity log entries when needed. A local command tells you if its change succeeded but its entry could not be saved.

@@ -1,1 +1,3 @@
-- The activity log retries entries for commands answered by the hub, and `agora status` shows how many entries or outcomes stayed missing after a retry.
+- The activity log retries failed entries for commands and account changes. `agora status` shows entries still missing,
+  including machine and team events. Local commands warn when a completed access, theme or password change was not
+  logged (t-13600, t-13607, t-13611, t-13612).
