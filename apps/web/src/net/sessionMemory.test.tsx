@@ -132,6 +132,7 @@ const STORES: Record<string, string> = {
   'net/hubRelease.ts:generation': 'kept: counter',
   'net/hubRelease.ts:recheck': 'kept: timer',
   'net/hubRelease.ts:view': 'kept: set with the access',
+  'net/idle.ts:held': 'this browser’s preference',
   'net/imageMeta.ts:PNG_KEEP': 'constant',
   'net/imageMeta.ts:WEBP_KEEP': 'constant',
   'net/installing.ts:items': 'forgotten',

@@ -15,7 +15,6 @@ const SESSION = [
 const KEPT: Record<string, string> = {
   hub: 'the session itself: the lock and sign-in flows set it',
   locked: 'whether this window was locked: the sign-in page reads it',
-  idle: 'this browser’s idle minutes',
   live: 'the view: the lock sets it undefined, the next connection fills it',
   link: 'the connection’s state',
   api: 'the connection: the effect’s cleanup sets it undefined',

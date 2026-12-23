@@ -78,7 +78,7 @@ import type { HelperGrant } from './components/HelperGrants';
 import { addPasskey, passkeysSupported } from './net/passkey';
 import { endOwnSession, endSession, forgetToken, hubConnection, listSessions, setPassword } from './net/session';
 import { useSignInFlow } from './net/useSignInFlow';
-import { idleMinutes, setIdleMinutes, watchIdle, type IdleMinutes } from './net/idle';
+import { setIdleMinutes, useIdleMinutes, watchIdle } from './net/idle';
 import { ScreenPasswordSettings } from './components/Locks';
 import { PublicNames, SignedInSettings } from './components/SignedIn';
 import { ReachSettings } from './components/ReachSettings';
@@ -321,7 +321,7 @@ export function App() {
   // whether the hub asks this browser for the screen password (ADR-0067).
   const signedIn = useCallback(() => setHub(hubConnection()), []);
   const { info, refreshInfo, notice: signInNotice, linkCode, trySignIn, trySignInPasskey, approval: signInApproval, askOwner } = useSignInFlow(hub, signedIn);
-  const [idle, setIdle] = useState<IdleMinutes>(() => idleMinutes());
+  const idle = useIdleMinutes();
   const [live, setLive] = useState<View | undefined>();
   const [link, setLink] = useState<LinkState>('connecting');
   // t-5406: the link is live but this window is behind what the hub sends it.
@@ -2004,7 +2004,7 @@ export function App() {
     removed: removedHere,
     onStartAgain: hub && api ? startAgain : undefined,
     onRemove: hub && api && changes ? removeDevice : undefined,
-    security: hub ? <ScreenPasswordSettings passwordSet={info.passwordSet} idle={idle} onIdle={(m) => { setIdleMinutes(m); setIdle(m); }}
+    security: hub ? <ScreenPasswordSettings passwordSet={info.passwordSet} idle={idle} onIdle={(m) => setIdleMinutes(m)}
       onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined,
     sessions: hub ? <>
       <SignedInSettings load={loadSessions} end={endOwn} />

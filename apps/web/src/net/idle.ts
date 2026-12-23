@@ -2,6 +2,8 @@
 // minutes without a key press, a click, a touch or a scroll. Off by default. The choice is kept in this browser only; locking
 // never touches agents, it only hides the window until the screen password is typed again.
 
+import { useSyncExternalStore } from 'react';
+
 export const IDLE_CHOICES = [0, 5, 10, 30, 60] as const;
 export type IdleMinutes = (typeof IDLE_CHOICES)[number];
 
@@ -22,7 +24,32 @@ export function idleMinutes(store: Store | undefined = local()): IdleMinutes {
 
 export function setIdleMinutes(minutes: IdleMinutes, store: Store | undefined = local()): void {
   try { store?.setItem(KEY, String(minutes)); } catch { /* private mode: lasts until reload */ }
+  // Only this browser's own choice reaches the running windows (a test's own store is not this browser's).
+  if (store === local()) { held = minutes; for (const l of listeners) l(); }
 }
+
+// t-13635: the running window follows a change made anywhere in this browser: Settings, a settings file applied here (both through
+// `setIdleMinutes`), or another window (its storage event). The watch starts its count again at the change, so a shorter time never
+// locks at once for idle time before it, and locking is never undone by a change: a locked window stays locked.
+let held: IdleMinutes | undefined;
+const listeners = new Set<() => void>();
+const fromStorage = (e: StorageEvent) => {
+  if (e.key !== KEY && e.key !== null) return;
+  held = idleMinutes();
+  for (const l of listeners) l();
+};
+function subscribeIdle(l: () => void): () => void {
+  if (listeners.size === 0 && typeof window !== 'undefined') window.addEventListener('storage', fromStorage);
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+    if (listeners.size === 0 && typeof window !== 'undefined') window.removeEventListener('storage', fromStorage);
+  };
+}
+const currentIdle = (): IdleMinutes => (held ??= idleMinutes());
+
+/** This browser's idle lock, kept up to date (see above). */
+export const useIdleMinutes = (): IdleMinutes => useSyncExternalStore(subscribeIdle, currentIdle, currentIdle);
 
 // What the person does that counts as "still here".
 export const ACTIVITY = ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'scroll'] as const;
