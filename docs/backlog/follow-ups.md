@@ -11,6 +11,22 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **What a phone still loses when it drops the page** (t-13424). The words of the chat on screen come back; a draft of a chat already
   left and images waiting to be sent do not. A message held by a silent link also says nothing for about 10 seconds. None of it was
   tried on a real phone. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).
+- **A shared item published from Settings, then Settings left before the answer: a failure is said to nobody** (audit t-13522,
+  agent-305). `SharedSettings.tsx` drops a late answer after it unmounts (`loadGen`), so a publish or remove that then fails leaves the
+  person believing it went. Say it in a notice, as the board does for a task saved and cancelled (F518905).
+- **A board edit refused with `rate.limited` says only "The board could not complete this request."** (audit t-13522, agent-305).
+  `boardEditError` (apps/web/src/net/boardEdit.ts) has no words for it, so the person is not told to wait. errors.ftl has `rate-limited`
+  ("…wait a moment and try again"), but it needs `$limit`. Give the board its own key, or pass the hub's limit, so the person knows to try
+  again in a moment.
+- **A flow step's note that holds a blank line shows its second part as the check's output** (audit t-13522, F518991, Low). A card's
+  `TaskFlowRun.last_note` joins the edge's note and the check's output with a blank line (`card_note` in `agora-mesh` flow_drive.rs), and
+  the window splits at the first one, so a note with a blank line of its own (the format allows it) shows its second part in the
+  output box. The full fix is a separate field for the output, to go along with the next flow schema change.
+- **A node's tick may write an older run's account, picked conversation, fork or moved conversation once** (audit t-13522, unproven,
+  Low). In `daemon/node.rs`, the supervision tick writes `set_account`, `set_picked`, `set_fork` and `set_moved` from a view that was read
+  before the supervisor's lock was let go for restarts. Unlike `set_holder_in` and `set_confinement_in`, these take no run id. A restart or
+  resume in that gap can have the old run's values written over the new run's, and the next tick writes them right a second later. Only a
+  crash inside that second keeps them for a later resume. A proof needs a test that holds a restart inside the tick.
 - **The hub is not told that events were dropped on a full disk** (t-13332). A node keeps up to 4 MiB of events in memory while its
   disk refuses them. Past that it drops the oldest and says its agents' state afresh, but nothing tells the hub or the person that
   something is missing in between. See the [full disk report](../reviews/2026-12-22-full-disk.md).
