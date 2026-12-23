@@ -184,7 +184,9 @@ async function capture(page, cdp) {
 const CLOCK = new Date('2026-11-20T10:00:00Z');
 
 mkdirSync(join(visual, 'diff'), { recursive: true });
-const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--font-render-hinting=none'] });
+// Whole tiles: Chromium else draws a small change into the old tile, and a round edge on that seam comes out a shade different from one run
+// to the next (t-13513: the rings round the agents' logos, 2 to 10 pixels in most runs; none in 18 captures with this).
+const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--font-render-hinting=none', '--disable-partial-raster'] });
 let failed = 0;
 for (const p of pages) {
   for (const [vname, viewport] of viewports) {
