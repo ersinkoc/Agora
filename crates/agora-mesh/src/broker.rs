@@ -811,6 +811,9 @@ pub struct WakeRule {
     pub busy: bool,
 }
 
+/// Told for whom something new may have come ([`Mesh::on_arrival`]).
+pub type OnArrival = Arc<dyn Fn(&AgentId) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Mesh {
     outbox: Vec<Outbound>,
@@ -1329,6 +1332,12 @@ impl Mesh {
             broadcast: None,
         };
         self.inboxes.push(&info.id, m, self.limits.inbox_capacity);
+    }
+
+    /// t-13368: `tell` is called each time something new may be there for an agent to read, after it is there. It runs under the
+    /// broker's lock: it must not wait for anything, and must not take that lock.
+    pub fn on_arrival(&mut self, tell: OnArrival) {
+        self.inboxes.on_arrival(tell);
     }
 
     /// Whether recent broker changes still have events to publish.
@@ -2531,21 +2540,7 @@ impl Mesh {
     /// it with their `since` first. `None` when the agent is not registered.
     pub fn inbox_newest(&self, agent: &AgentId) -> Option<u64> {
         self.caller(agent).ok()?;
-        let ordinary = self
-            .inboxes
-            .ordinary(agent)
-            .into_iter()
-            .flatten()
-            .filter_map(|m| inbox_message_number(&m.id))
-            .next_back()
-            .unwrap_or(0);
-        let durable = self
-            .inboxes
-            .durable(agent)
-            .and_then(|d| d.keys().next_back().copied())
-            .unwrap_or(0);
-        // t-10672: never past a durable item still being written (a cursor taken from this would skip it).
-        Some(ordinary.max(durable).min(self.handed_ceiling(agent)))
+        Some(self.inboxes.newest(agent))
     }
 
     pub fn inbox(
@@ -8546,13 +8541,19 @@ mod tests {
         ),
     ];
 
-    /// t-13368: each of them goes through `Inboxes::let_in`, and what it brings can be read at once.
+    /// t-13368: each of them goes through `Inboxes::let_in`, and whoever waits is told once what it brings can be read, not before (told
+    /// before, it would look, find nothing and sleep on).
     #[test]
-    fn every_way_into_an_inbox_is_let_in_once_what_it_brings_can_be_read() {
+    fn every_way_into_an_inbox_tells_who_waits_once_what_it_brings_can_be_read() {
         for (way, before, act) in WAYS_IN {
             let mut m = mesh();
             before(&mut m);
             let newest = m.inbox_newest(&id("a")).unwrap();
+            let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+            m.on_arrival({
+                let told = Arc::clone(&told);
+                Arc::new(move |agent| told.lock().unwrap().push(agent.clone()))
+            });
             let _ = inboxes::take_let_in();
             act(&mut m);
             let let_in = inboxes::take_let_in();
@@ -8560,7 +8561,12 @@ mod tests {
                 m.inbox_newest(&id("a")).unwrap() > newest,
                 "{way}: nothing new"
             );
-            assert!(let_in.contains(&id("a")), "{way}: past the one way in");
+            let last = let_in.iter().rfind(|(who, _)| *who == id("a"));
+            assert!(
+                last.is_some_and(|(_, readable)| *readable > newest),
+                "{way}: told before it could be read, or not at all"
+            );
+            assert!(told.lock().unwrap().contains(&id("a")), "{way}: not told");
         }
     }
 

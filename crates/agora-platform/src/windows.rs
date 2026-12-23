@@ -796,10 +796,29 @@ impl AcceptStop {
     }
 }
 
+/// A wake that can be given again and again: an event the wait it ends resets by itself, so a signal that comes while the caller looks
+/// at what it was woken for is still there for the next wait.
+pub(crate) struct Wake(Event);
+
+impl Wake {
+    pub(crate) fn new() -> io::Result<Self> {
+        Event::with_reset(false).map(Self)
+    }
+
+    pub(crate) fn signal(&self) {
+        // SAFETY: a live event handle.
+        unsafe { SetEvent(self.0 .0 .0) };
+    }
+}
+
 impl Event {
     fn new() -> io::Result<Self> {
+        Self::with_reset(true)
+    }
+
+    fn with_reset(manual: bool) -> io::Result<Self> {
         // SAFETY: plain call; null attributes and name.
-        let h = unsafe { CreateEventW(null(), 1, 0, null()) };
+        let h = unsafe { CreateEventW(null(), i32::from(manual), 0, null()) };
         if h.is_null() {
             return Err(os_error(unsafe { GetLastError() }));
         }
@@ -1378,6 +1397,49 @@ impl Stream {
             ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA => Ok(Some(0)),
             ERROR_OPERATION_ABORTED if self.closed.load(Ordering::Acquire) => Ok(Some(0)),
             e => Err(os_error(e)),
+        }
+    }
+
+    /// Waits up to `timeout` until bytes (or the end of the stream) can be read, or `wake` is signalled. It is a read of no bytes, which
+    /// ends once there is something to read and takes nothing, so one that is cancelled loses nothing either.
+    pub(crate) fn wait_read(&self, wake: &Wake, timeout: Duration) -> io::Result<crate::WakeWait> {
+        use crate::WakeWait::{Readable, Signalled, TimedOut};
+        if self.closed.load(Ordering::Acquire) {
+            return Ok(Readable);
+        }
+        let event = Event::new()?;
+        let mut ov = overlapped(&event);
+        // Only this pointer is used from here on, while the system may write through it.
+        let ovp = std::ptr::addr_of_mut!(ov);
+        let mut none = [0u8; 1];
+        let mut n = 0u32;
+        // SAFETY: a read of no bytes into a live buffer; `ov` stays alive until the operation has ended below.
+        let ok = unsafe { ReadFile(self.handle.0, none.as_mut_ptr().cast(), 0, &mut n, ovp) };
+        // Anything but "pending" is for the read itself to report.
+        if ok != 0 || unsafe { GetLastError() } != ERROR_IO_PENDING {
+            return Ok(Readable);
+        }
+        let ms = u32::try_from(timeout.as_millis())
+            .unwrap_or(INFINITE - 1)
+            .min(INFINITE - 1);
+        let events = [event.0 .0, self.stop.0 .0, wake.0 .0 .0];
+        // SAFETY: three live event handles; wait for any.
+        let w = unsafe { WaitForMultipleObjects(3, events.as_ptr(), 0, ms) };
+        if w == WAIT_OBJECT_0 {
+            return Ok(Readable);
+        }
+        let failed = (w != WAIT_TIMEOUT && w != WAIT_OBJECT_0 + 1 && w != WAIT_OBJECT_0 + 2)
+            .then(|| unsafe { GetLastError() });
+        // SAFETY: the operation may still run: cancel it and wait for its end before `ov` goes.
+        unsafe {
+            CancelIoEx(self.handle.0, ovp);
+            GetOverlappedResult(self.handle.0, ovp, &mut n, 1);
+        }
+        match failed {
+            Some(e) => Err(os_error(e)),
+            None if w == WAIT_TIMEOUT => Ok(TimedOut),
+            None if w == WAIT_OBJECT_0 + 2 => Ok(Signalled),
+            None => Ok(Readable),
         }
     }
 
@@ -4016,6 +4078,51 @@ mod tests {
         let c = connect(&p).unwrap();
         let s = l.accept().unwrap();
         (l, c, s)
+    }
+
+    /// t-13368: a wait for bytes that a client's write of no bytes ends is one look too many, not one after another; and `shutdown` ends
+    /// a wait, before it and in it.
+    #[test]
+    fn a_wait_for_bytes_does_not_spin_on_an_empty_write_and_ends_at_shutdown() {
+        let (_l, c, s) = unread_pair("waitread");
+        let wake = Wake::new().unwrap();
+        let mut n = 0u32;
+        let event = Event::new().unwrap();
+        let mut ov = overlapped(&event);
+        // SAFETY: a write of no bytes from a live buffer; `ov` and the event live until it has ended below.
+        unsafe {
+            let ovp = std::ptr::addr_of_mut!(ov);
+            if WriteFile(c.handle.0, [0u8; 1].as_ptr().cast(), 0, &mut n, ovp) == 0 {
+                assert_eq!(GetLastError(), ERROR_IO_PENDING);
+            }
+        }
+        let mut waits = 0;
+        let end = std::time::Instant::now() + Duration::from_millis(500);
+        while std::time::Instant::now() < end {
+            let _ = s.wait_read(&wake, Duration::from_millis(100)).unwrap();
+            waits += 1;
+        }
+        assert!(waits < 20, "{waits} waits in half a second");
+        let waiting = s.clone();
+        let ended = std::thread::spawn(move || {
+            let wake = Wake::new().unwrap();
+            waiting.wait_read(&wake, Duration::from_secs(60)).unwrap()
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        s.shutdown().unwrap();
+        let ended = within_10s(move || ended.join().unwrap());
+        assert_eq!(ended, Some(crate::WakeWait::Readable));
+        assert_eq!(
+            s.wait_read(&wake, Duration::from_secs(60)).unwrap(),
+            crate::WakeWait::Readable
+        );
+        // The empty write may still be pending: it ends with its own handle, before `ov` goes.
+        // SAFETY: cancel, then wait for its end.
+        unsafe {
+            let ovp = std::ptr::addr_of_mut!(ov);
+            CancelIoEx(c.handle.0, ovp);
+            GetOverlappedResult(c.handle.0, ovp, &mut n, 1);
+        }
     }
 
     /// Runs `f` on its own thread and gives its result, or `None` when it has not returned after 10 s (it would wait for ever).

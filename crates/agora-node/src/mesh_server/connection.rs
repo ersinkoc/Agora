@@ -164,6 +164,8 @@ pub(super) struct Links<'a> {
     pub(super) preview: Option<Arc<dyn PreviewSuggest>>,
     /// [`AgentServer::typed`].
     pub(super) typed: &'a AtomicU64,
+    /// Who wakes this connection while its agent waits in `inbox_wait`.
+    pub(super) inbox_wakes: &'a Arc<inbox_wakes::InboxWakes>,
     /// t-6331: the agent's stands so far ([`StandSignals::stands`]), and when a person last typed ([`StandSignals::typed_at`]).
     pub(super) stands: &'a AtomicU64,
     pub(super) typed_at: &'a AtomicU64,
@@ -1533,13 +1535,21 @@ fn prompt_reply(
     Some((answer, held))
 }
 
+/// How long an agent that waits in `inbox_wait` may sleep: until the first of its calls runs out, at most [`inbox_wakes::NET`].
+fn until_deadline(waits: &[InboxWait]) -> Duration {
+    let first = waits.iter().map(|w| w.deadline_ms).min();
+    first.map_or(inbox_wakes::NET, |at| {
+        Duration::from_millis(at.saturating_sub(now_ms())).min(inbox_wakes::NET)
+    })
+}
+
 impl Session<'_> {
-    fn idle(&self) -> bool {
+    /// No call is open but `inbox_wait`s.
+    fn only_mail_awaited(&self) -> bool {
         self.conn.initialized()
             && self.waiting.is_empty()
             && self.owned.ids.is_empty()
             && self.spawn_waits.is_empty()
-            && self.inbox_waits.is_empty()
             && self.job_wait.is_none()
             && self.batches.is_empty()
             && self.starts.tickets.is_empty()
@@ -1625,6 +1635,7 @@ pub(super) fn serve(
     let mut long = false;
     let mut plain = false;
     let mut checked: Option<Instant> = None;
+    let mut woken: Option<inbox_wakes::Entered> = None;
     while !stop.load(Ordering::Acquire) {
         counted.sync(s.inbox_waits.len());
         // At most one byte past the limit is read into the line: a client that keeps sending without a newline is cut off
@@ -1632,7 +1643,9 @@ pub(super) fn serve(
         let room = (MAX_LINE + 1).saturating_sub(line.len()) as u64;
         // F518450: unregister shuts the stream down even just before the read.
         // Do not infer the run's mode from the absence of a pending notice.
-        let quiet = cfg!(unix) && line.is_empty() && reader.buffer().is_empty() && s.idle();
+        let mail_only = line.is_empty() && reader.buffer().is_empty() && s.only_mail_awaited();
+        let waits = !s.inbox_waits.is_empty();
+        let quiet = mail_only && (waits || cfg!(unix));
         if quiet && !plain && checked.is_none_or(|last| last.elapsed() >= Duration::from_secs(5)) {
             // A busy supervisor can give a temporary negative at startup.
             checked = Some(Instant::now());
@@ -1643,8 +1656,31 @@ pub(super) fn serve(
                     .is_some_and(|gate| gate.plain_mesh_run(agent, run))
             });
         }
-        let idle = quiet && plain;
-        match read_mesh_line(&mut reader, &mut line, room, idle, &mut long) {
+        // t-13368: with nothing open but `inbox_wait` it sleeps until mail, a person's input, the call's end or the client wakes it.
+        let read = if quiet && plain && waits {
+            match &woken {
+                Some(w) => {
+                    if w.wait(reader.get_ref(), until_deadline(&s.inbox_waits)) {
+                        read_mesh_line(&mut reader, &mut line, room, false, &mut long)
+                    } else {
+                        Err(io::ErrorKind::WouldBlock.into())
+                    }
+                }
+                None => {
+                    woken = links.inbox_wakes.enter(agent);
+                    if woken.is_some() {
+                        // One look first: what came before the handle was there gave it no signal.
+                        Err(io::ErrorKind::WouldBlock.into())
+                    } else {
+                        read_mesh_line(&mut reader, &mut line, room, false, &mut long)
+                    }
+                }
+            }
+        } else {
+            let idle = quiet && plain && !waits;
+            read_mesh_line(&mut reader, &mut line, room, idle, &mut long)
+        };
+        match read {
             Ok(0) => break,
             Ok(_) if line.len() > MAX_LINE => break,
             Ok(_) if line.ends_with(b"\n") => {

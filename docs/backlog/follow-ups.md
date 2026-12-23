@@ -96,10 +96,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   still running, and keep their mail (t-13655); new agents run in the node itself meanwhile and end with it. Taking them up later in the same run needs the sweeps
   of the start (hooks files, kept sessions, job recipes) to spare them first. The window cannot say either of this truthfully yet:
   ADR-0202 decision 3 (Proposed).
-- **An agent's open Mesh connection still wakes the node ten times a second** (t-13368). It looks for its stop and for waiting
-  questions every 100 ms. On Linux 40 such connections cost 0.66 % of a core, see
-  [the measurements](../design/performance.md#waiting-for-a-mesh-connection-on-linux-and-macos-t-13368). It needs a wake for each
-  kind of answer it waits for.
+- **A few Mesh waits still look ten times a second** (t-13368). A quiet connection and one that waits in `inbox_wait` sleep now. What is
+  left: a run that stands by in its `Stop` hook (`stand_wait`), a connection with an open `ask`, job or helper wait, a host-mode run's
+  connection, and on Windows a quiet connection. Once the look a second behind `inbox_wait`'s wake has found nothing for some weeks, it can
+  be rarer. See [the measurements](../design/performance.md#agents-that-wait-for-messages-t-13368).
 - **Check the working symbol's animation cost with a busy sidebar** (t-13190). Chromium recorded 10,208 animation
   invalidations in 50 keys. Moving opacity to the wrapper with containment helped Chromium frame p95 but gave no
   gain in WebKit. Repeat with a textContent observer and both engines before changing the animation. See the

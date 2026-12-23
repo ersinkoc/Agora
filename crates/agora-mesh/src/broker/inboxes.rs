@@ -12,16 +12,29 @@ pub(super) struct Inboxes {
     /// began (and whether that write was already said to be slow). Nothing numbered above an agent's lowest one is handed out or
     /// counted as unread until it is published or let go ([`Mesh::hold_durable`]).
     holds: BTreeMap<AgentId, BTreeMap<u64, (u64, bool)>>,
+    /// See [`Mesh::on_arrival`].
+    arrival: Option<OnArrival>,
 }
 
 impl Inboxes {
     /// The one way in: `change` may give `agent` something new to read.
     /// It may be called for nothing new (an inbox put back as it was), and is never forgotten for something new.
-    #[cfg_attr(not(test), allow(unused_variables))]
     fn let_in(&mut self, agent: &AgentId, change: impl FnOnce(&mut Self)) {
         change(self);
+        self.tell(agent);
+    }
+
+    /// Only after the change, under the broker's lock: whoever is woken takes that lock to look, so it finds what it was woken for.
+    fn tell(&self, agent: &AgentId) {
+        if let Some(tell) = &self.arrival {
+            tell(agent);
+        }
         #[cfg(test)]
-        LET_IN.with_borrow_mut(|all| all.push(agent.clone()));
+        LET_IN.with_borrow_mut(|all| all.push((agent.clone(), self.newest(agent))));
+    }
+
+    pub(super) fn on_arrival(&mut self, tell: OnArrival) {
+        self.arrival = Some(tell);
     }
 
     /// Puts `m` at the end of `agent`'s ordinary inbox, the oldest item dropped past `capacity`.
@@ -139,6 +152,23 @@ impl Inboxes {
             .map_or(u64::MAX, |lowest| lowest.saturating_sub(1))
     }
 
+    /// The number of the newest message `agent` may be handed now, 0 when there is none.
+    pub(super) fn newest(&self, agent: &AgentId) -> u64 {
+        let ordinary = self
+            .ordinary(agent)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| inbox_message_number(&m.id))
+            .next_back()
+            .unwrap_or(0);
+        let durable = self
+            .durable(agent)
+            .and_then(|d| d.keys().next_back().copied())
+            .unwrap_or(0);
+        // t-10672: never past a durable item still being written (a cursor taken from this would skip it).
+        ordinary.max(durable).min(self.ceiling(agent))
+    }
+
     /// See [`Mesh::slow_durable_holds`].
     pub(super) fn slow_holds(
         &mut self,
@@ -161,11 +191,11 @@ impl Inboxes {
 
 #[cfg(test)]
 thread_local! {
-    /// Whom [`Inboxes::let_in`] let something in for, on this test's thread.
-    static LET_IN: std::cell::RefCell<Vec<AgentId>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Whom [`Inboxes::tell`] told of, on this test's thread, and the newest message there was to read in that moment.
+    static LET_IN: std::cell::RefCell<Vec<(AgentId, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
-pub(super) fn take_let_in() -> Vec<AgentId> {
+pub(super) fn take_let_in() -> Vec<(AgentId, u64)> {
     LET_IN.take()
 }

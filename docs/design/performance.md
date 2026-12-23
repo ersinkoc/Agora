@@ -209,7 +209,7 @@ agents. There the listeners still woke ten times a second in B, to look for conn
 its own handle back and the listeners sleep there too: measured again on 2026-12-23 (40 agents with one connection each, 60 seconds,
 A, B and the new build side by side on a busy machine, twice), the listeners took 0.97 and 1.08 in A, 0.23 and 0.22 in B and under
 0.02 in the new build. Its other parts are not comparable, the build had newer changes too. The connections themselves (0.66 in the
-table's runs, 0.57 to 0.65 here) still wake ten times a second. The node stays over the 1% target in every case.
+table's runs, 0.57 to 0.65 here) still woke ten times a second then; a quiet one no longer does. The node stays over the 1% target in every case.
 
 A separate **debug** fixture registered quiet endpoints in one process, A then B, without other work. Milliseconds, 100 of each:
 
@@ -225,6 +225,32 @@ A separate **debug** fixture registered quiet endpoints in one process, A then B
 The first connection after a quiet minute was one observation per case: 59.8 → 8.8 ms with 1 endpoint, 52.6 → 0.8 with 14 and
 35.9 → 1.0 with 40. The descriptor count was the same before and after
 100 starts and stops.
+
+#### Agents that wait for messages (t-13368)
+
+A connection with nothing open sleeps up to five seconds on Linux and macOS. One whose agent stood in `inbox_wait` still looked every
+100 ms. It now sleeps until something wakes it: whatever puts a message in the inbox (all of it goes through one function of the
+broker), a person's input, another request, the call's end or the agent's. The change comes first, then the wake, then the look. A look
+a second stays as a net. The handle costs **two descriptors for each connection that has waited** on Linux and macOS and one event on
+Windows; without it, with another call open, or in a host-mode run, the connection looks every 100 ms as before.
+
+Measured on gmktec, Linux only. A was `dfa45df57` with t-13637, B the change on it. Release builds, a node without a hub, 40 fake
+agents that all wait, 12 seconds to settle, 45 seconds each, in the order B A A B. Percentages of one core:
+
+| What | B | A | A | B | Mean A → B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Node | 1.166 | 1.946 | 1.917 | 1.177 | 1.932 → 1.172 |
+| The 40 connections | 0.106 | 0.899 | 0.886 | 0.106 | 0.893 → 0.106 |
+| Their wakes a second | 40 | 418 | 414 | 41 | 416 → 41 |
+
+With the same agents idle instead of waiting, B's node took 1.090, so the node stays just over the 1% target either way.
+
+| Milliseconds | Count A, B | p50 A → B | p95 A → B | Maximum A → B |
+| --- | ---: | ---: | ---: | ---: |
+| Message sent → the waiting agent has it | 308, 309 | 49.7 → 0.3 | 100.8 → 0.5 | 104.9 → 0.5 |
+| `agora agent prompt` started → the wait ends | 30, 30 | 79.8 → 3.4 | 102.6 → 4.1 | 106.9 → 4.3 |
+
+The node had 449 → 529 descriptors open with 40 waiting agents and 1,309 with 100 in B; it asks for a limit of 10,240.
 
 #### How much of the idle node goes to the inbox writer? (t-13360)
 

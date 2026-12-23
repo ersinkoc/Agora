@@ -2931,6 +2931,44 @@ pub fn local_connect(path: &std::path::Path) -> io::Result<LocalStream> {
     }
 }
 
+/// Wakes a thread that waits for bytes of a [`LocalStream`] ([`LocalStream::wait_read`]), any number of times.
+pub struct LocalWake {
+    #[cfg(unix)]
+    inner: unix::Wake,
+    #[cfg(windows)]
+    inner: windows::Wake,
+}
+
+impl LocalWake {
+    /// Costs two descriptors on Unix and one event on Windows. `None` when they cannot be had: the caller then looks at intervals.
+    pub fn new() -> Option<Self> {
+        #[cfg(unix)]
+        {
+            unix::Wake::new().ok().map(|inner| Self { inner })
+        }
+        #[cfg(windows)]
+        {
+            windows::Wake::new().ok().map(|inner| Self { inner })
+        }
+    }
+
+    /// Wakes the wait, also one that starts later. It never blocks.
+    pub fn signal(&self) {
+        self.inner.signal();
+    }
+}
+
+/// What ended a [`LocalStream::wait_read`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WakeWait {
+    /// Bytes, or the end of the stream, can be read.
+    Readable,
+    /// The wake was signalled; bytes may be there too.
+    Signalled,
+    /// The time ran out, or a signal of the system interrupted the wait.
+    TimedOut,
+}
+
 /// A stop signal for a local listener that can wait for both a client and a stop.
 #[derive(Clone)]
 pub struct LocalAcceptStop {
@@ -3107,6 +3145,23 @@ impl LocalStream {
         #[cfg(windows)]
         {
             Ok(false)
+        }
+    }
+
+    /// Waits up to `timeout` until a read of this stream would not wait, or `wake` is signalled. Bytes a buffer around the stream
+    /// holds already are not seen: ask it first.
+    pub fn wait_read(
+        &self,
+        wake: &LocalWake,
+        timeout: std::time::Duration,
+    ) -> io::Result<WakeWait> {
+        #[cfg(unix)]
+        {
+            wake.inner.wait(&self.inner, timeout)
+        }
+        #[cfg(windows)]
+        {
+            self.inner.wait_read(&wake.inner, timeout)
         }
     }
 
@@ -8588,6 +8643,53 @@ mod accept_timeout_tests {
             assert!(Instant::now() < end, "listen again: {e}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// t-13368: a wait for bytes ends by a wake (one given before it too, and as often as it is given), by bytes, by the end of the
+    /// stream, or by its time; it takes no byte, and signals nobody waited for never block the one who gives them.
+    #[test]
+    fn a_wait_for_bytes_ends_by_a_wake_by_bytes_by_the_end_or_by_its_time() {
+        use std::io::{Read, Write};
+        if !LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        const LONG: Duration = Duration::from_secs(30);
+        let (path, l) = listener("wake");
+        let mut client = local_connect(&path).expect("connect");
+        let mut served = l.accept().expect("accept");
+        let wake = std::sync::Arc::new(LocalWake::new().expect("a wake"));
+        let start = Instant::now();
+        let nothing = served.wait_read(&wake, Duration::from_millis(60)).unwrap();
+        assert_eq!(nothing, WakeWait::TimedOut);
+        assert!(start.elapsed() >= Duration::from_millis(50));
+        // More than a pipe holds, with nobody waiting.
+        for _ in 0..70_000 {
+            wake.signal();
+        }
+        assert_eq!(served.wait_read(&wake, LONG).unwrap(), WakeWait::Signalled);
+        let after = served.wait_read(&wake, Duration::from_millis(20)).unwrap();
+        assert_eq!(after, WakeWait::TimedOut, "taken by the wait before");
+        for _ in 0..3 {
+            let giver = {
+                let wake = std::sync::Arc::clone(&wake);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(30));
+                    wake.signal();
+                })
+            };
+            assert_eq!(served.wait_read(&wake, LONG).unwrap(), WakeWait::Signalled);
+            giver.join().unwrap();
+        }
+        client.write_all(b"x").unwrap();
+        for _ in 0..2 {
+            assert_eq!(served.wait_read(&wake, LONG).unwrap(), WakeWait::Readable);
+        }
+        let mut one = [0u8; 4];
+        assert_eq!(served.read(&mut one).unwrap(), 1, "the wait took nothing");
+        drop(client);
+        assert_eq!(served.wait_read(&wake, LONG).unwrap(), WakeWait::Readable);
+        assert_eq!(served.read(&mut one).unwrap(), 0);
+        assert!(start.elapsed() < LONG);
     }
 
     #[test]

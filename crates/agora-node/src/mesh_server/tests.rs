@@ -4233,6 +4233,179 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Every run is a plain terminal's: a connection may sleep.
+    struct PlainRuns;
+    impl TakeNextGate for PlainRuns {
+        fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+            Ok([7; 16])
+        }
+        fn plain_mesh_run(&self, _: &AgentId, _: [u8; 16]) -> bool {
+            true
+        }
+    }
+
+    /// The next line `c` gets within `wait`; the test fails with `what` when none comes.
+    fn within(c: &mut Wire, wait: Duration, what: &str) -> Value {
+        c.next(wait)
+            .unwrap_or_else(|| panic!("nothing came: {what}"))
+    }
+
+    /// Opens an `inbox_wait` on `c` and returns once its connection sleeps on its handle.
+    fn wait_asleep(server: &MeshServer, c: &mut Wire, id: u64, args: Value) {
+        c.send(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"inbox_wait","arguments":args}}).to_string());
+        let end = Instant::now() + Duration::from_secs(10);
+        while server.inbox_wakes.waiting() == 0 {
+            assert!(Instant::now() < end, "no handle");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(c.next(Duration::from_millis(150)).is_none(), "nothing yet");
+    }
+
+    /// t-13368: an agent that waits in `inbox_wait` sleeps until something wakes it: a message, a durable item that was given up, a
+    /// person's input, another request, the call's own end, the agent leaving. Without the wake it would sleep a minute here
+    /// ([`inbox_wakes::NET`]), so an answer within seconds came by it. The local boards are open: they replace the whole broker.
+    #[test]
+    fn a_waiting_agent_sleeps_until_something_wakes_it() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        const SOON: Duration = Duration::from_secs(5);
+        let (server, dir, a, b) = two_agents("sleeps");
+        server.open_local_boards(&dir, "n", &["p".to_string()].into());
+        server.set_take_next_gate(Arc::new(PlainRuns));
+        let (a1, b1) = (AgentId::new("a1"), AgentId::new("b1"));
+        let mut ca = Wire::open(&a);
+        ca.initialize("2025-06-18");
+        let mut cb = Wire::open(&b);
+        cb.initialize("2025-06-18");
+        // The first wait starts at the newest item, and each later one after the last message.
+        let mut since = Value::Null;
+        for n in 0..3u64 {
+            let mut args = json!({"timeout_s": 60});
+            if !since.is_null() {
+                args["since"] = since.clone();
+            }
+            wait_asleep(&server, &mut ca, 100 + n, args);
+            cb.send(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"send_message","arguments":{"to": "a1", "body": "x"}}}).to_string());
+            assert_eq!(cb.answer()["id"], 3);
+            let got = within(&mut ca, SOON, "woken by the message");
+            assert_eq!(got["id"], 100 + n);
+            let items = agora_mesh::mcp::tool_result_value(&got["result"]).unwrap();
+            since = items.as_array().unwrap().last().unwrap()["message_id"].clone();
+        }
+        // An item held back behind a durable one still being written wakes nobody it can be read by, and its release does.
+        let held = {
+            let mut m = server.mesh.lock().unwrap();
+            let n = m.next_handoff_number(&b1, now_ms()).unwrap();
+            m.hold_durable(&a1, n, now_ms());
+            m.send_message(&b1, "a1", "held back", &[], None, now_ms())
+                .unwrap();
+            n
+        };
+        let after = json!({"timeout_s": 60, "since": since});
+        wait_asleep(&server, &mut ca, 110, after);
+        server.mesh.lock().unwrap().release_durable(&a1, held);
+        let got = within(&mut ca, SOON, "woken by the release");
+        let items = agora_mesh::mcp::tool_result_value(&got["result"]).unwrap();
+        assert_eq!(items[0]["body"], "held back");
+        since = items[0]["message_id"].clone();
+        // Another request is answered beside the open wait, and a person's input ends it.
+        wait_asleep(
+            &server,
+            &mut ca,
+            120,
+            json!({"timeout_s": 60, "since": since}),
+        );
+        ca.send(&json!({"jsonrpc":"2.0","id":121,"method":"ping"}).to_string());
+        assert_eq!(within(&mut ca, SOON, "the ping")["id"], 121);
+        assert!(ca.next(Duration::from_millis(150)).is_none());
+        server.person_input(&a1);
+        let got = within(&mut ca, SOON, "woken by the person");
+        assert_eq!(got["id"], 120);
+        assert!(got.to_string().contains("person"), "{got}");
+        // Its own end (5 s is the shortest).
+        wait_asleep(
+            &server,
+            &mut ca,
+            130,
+            json!({"timeout_s": 5, "since": since}),
+        );
+        assert_eq!(
+            within(&mut ca, Duration::from_secs(10), "its end")["id"],
+            130
+        );
+        // The agent leaves: nothing waits for the sleeping connection, and its handle goes with it.
+        wait_asleep(
+            &server,
+            &mut ca,
+            140,
+            json!({"timeout_s": 60, "since": since}),
+        );
+        let start = Instant::now();
+        server.unregister(&a1);
+        assert!(start.elapsed() < SOON);
+        assert_eq!(server.inbox_wakes.waiting(), 0);
+        done(server, dir);
+    }
+
+    /// t-13368: when the system has no handle left for the wake, a waiting agent still gets its message and a person's input still ends
+    /// its wait: the connection looks at short intervals then.
+    #[test]
+    fn a_waiting_agent_without_a_handle_still_gets_its_message() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (server, dir, a, _) = two_agents("nohandle");
+        server.set_take_next_gate(Arc::new(PlainRuns));
+        *server.inbox_wakes.none_left.lock().unwrap() = Some(0);
+        let mut ca = Wire::open(&a);
+        ca.initialize("2025-06-18");
+        for (id, mail) in [(9, true), (10, false)] {
+            ca.send(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"inbox_wait","arguments":{"timeout_s": 60}}}).to_string());
+            assert!(ca.next(Duration::from_millis(300)).is_none(), "nothing yet");
+            if mail {
+                let mut m = server.mesh.lock().unwrap();
+                m.send_message(&AgentId::new("b1"), "a1", "x", &[], None, now_ms())
+                    .unwrap();
+            } else {
+                server.person_input(&AgentId::new("a1"));
+            }
+            assert_eq!(
+                within(&mut ca, Duration::from_secs(5), "an answer")["id"],
+                id
+            );
+        }
+        assert_eq!(server.inbox_wakes.waiting(), 0);
+        let asked = server.inbox_wakes.none_left.lock().unwrap().unwrap();
+        assert!(asked > 0, "it never asked for a handle");
+        done(server, dir);
+    }
+
+    /// t-13368: a person's input is counted before the wake is given: woken first, the wait would find nothing and sleep on.
+    #[test]
+    fn a_persons_input_is_there_before_its_wake() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (server, dir, _, _) = two_agents("typedwake");
+        let a1 = AgentId::new("a1");
+        let typed = Arc::clone(&server.agents.lock().unwrap()[&a1].typed);
+        let before = typed.load(Ordering::Acquire);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        inbox_wakes::ON_WAKE.set(Some(Box::new({
+            let seen = Arc::clone(&seen);
+            move |agent| {
+                seen.lock()
+                    .unwrap()
+                    .push((agent.clone(), typed.load(Ordering::Acquire)))
+            }
+        })));
+        server.person_input(&a1);
+        inbox_wakes::ON_WAKE.set(None);
+        assert_eq!(*seen.lock().unwrap(), [(a1, before + 1)]);
+        done(server, dir);
+    }
+
     #[cfg(unix)]
     #[test]
     fn stop_interrupts_an_idle_read_even_just_before_it_starts() {

@@ -46,7 +46,15 @@ impl MeshServer {
                     }
                 })?
         };
+        let inbox_wakes = Arc::new(inbox_wakes::InboxWakes::default());
+        {
+            let wakes = Arc::clone(&inbox_wakes);
+            mesh.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .on_arrival(Arc::new(move |agent| wakes.wake(agent)));
+        }
         Ok(Self {
+            inbox_wakes,
             helpers: Arc::new(Mutex::new(None)),
             shared_launch: Arc::new(Mutex::new(None)),
             state_reports: Arc::new(Mutex::new(None)),
@@ -3314,6 +3322,7 @@ impl MeshServer {
             let host_notices = Arc::clone(&self.host_notices);
             let machine_load = Arc::clone(&self.machine_load);
             let jobs = Arc::clone(&self.jobs);
+            let inbox_wakes = Arc::clone(&self.inbox_wakes);
             let (mesh, stop, agent, remote, allowed, shares, helpers, fleet, renewals) = (
                 Arc::clone(&self.mesh),
                 Arc::clone(&stop),
@@ -3407,6 +3416,7 @@ impl MeshServer {
                                 let host_notices = Arc::clone(&host_notices);
                                 let machine_load = Arc::clone(&machine_load);
                                 let jobs = Arc::clone(&jobs);
+                                let inbox_wakes = Arc::clone(&inbox_wakes);
                                 let hub_statements = statements_slot.get().cloned();
                                 let leader_gives = gives_slot
                                     .lock()
@@ -3436,6 +3446,7 @@ impl MeshServer {
                                                 reports,
                                                 preview,
                                                 typed: &typed,
+                                                inbox_wakes: &inbox_wakes,
                                                 stands: &stands,
                                                 typed_at: &typed_at,
                                                 stands_open: &stands_open,
@@ -3494,6 +3505,8 @@ impl MeshServer {
         {
             a.typed.fetch_add(1, Ordering::AcqRel);
             a.typed_at.store(now_ms().max(1), Ordering::Release);
+            // After the count moved: a wait woken before it would find nothing and sleep on.
+            self.inbox_wakes.wake(agent);
         }
     }
 

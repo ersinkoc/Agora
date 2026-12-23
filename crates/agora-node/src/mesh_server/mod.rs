@@ -31,6 +31,7 @@ mod connection;
 pub(crate) mod flow_driver;
 pub(crate) mod flow_writer;
 pub(crate) mod hub_team;
+mod inbox_wakes;
 mod jobs;
 pub use hub_team::{reset_kept, KeptNumbers, ResetKeptRefused};
 mod leases;
@@ -2370,6 +2371,8 @@ pub struct MeshServer {
     /// ADR-0112: node policy `mesh.fleet` and whether the hub offers `fleet_status`.
     fleet: Arc<Fleet>,
     subtasks_agreed: Arc<AtomicBool>,
+    /// t-13368: the connections whose agents wait in `inbox_wait`.
+    inbox_wakes: Arc<inbox_wakes::InboxWakes>,
     /// t-6331: the stands open now, of every agent ([`MAX_STANDS`]).
     stands_open: Arc<AtomicUsize>,
     /// ADR-0175 decision 6 (t-6332 B3): the hub agreed on `mesh.notice.v1` in its last `Welcome`: it carries this node's notices to a

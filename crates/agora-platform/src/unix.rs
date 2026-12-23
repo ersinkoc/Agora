@@ -526,6 +526,57 @@ impl AcceptStop {
     }
 }
 
+/// A wake that can be given again and again: a pipe whose ends never block. A signal before the wait stays in it.
+pub(crate) struct Wake {
+    read: File,
+    write: File,
+}
+
+impl Wake {
+    pub(crate) fn new() -> io::Result<Self> {
+        let (read, write) = crate::unixhold::wake_pipe()?;
+        for end in [&read, &write] {
+            // SAFETY: plain fcntl calls on a descriptor owned here.
+            let flags = cvt(unsafe { libc::fcntl(end.as_raw_fd(), libc::F_GETFL) })?;
+            // SAFETY: as above.
+            cvt(unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) })?;
+        }
+        Ok(Self {
+            read: File::from(read),
+            write: File::from(write),
+        })
+    }
+
+    /// Never blocks: a full pipe already holds a signal.
+    pub(crate) fn signal(&self) {
+        let _ = (&self.write).write(&[1]);
+    }
+
+    /// Waits up to `timeout` until `fd` is readable or hung up, or this was signalled. The signals so far are taken before it returns,
+    /// so one that comes while the caller looks at what it was woken for is still there for the next wait.
+    pub(crate) fn wait(
+        &self,
+        fd: &impl AsRawFd,
+        timeout: std::time::Duration,
+    ) -> io::Result<crate::WakeWait> {
+        let watch = |fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let mut fds = [watch(self.read.as_raw_fd()), watch(fd.as_raw_fd())];
+        if !poll_once(&mut fds, timeout)? {
+            return Ok(crate::WakeWait::TimedOut);
+        }
+        if fds[0].revents == 0 {
+            return Ok(crate::WakeWait::Readable);
+        }
+        let mut taken = [0u8; 64];
+        while matches!((&self.read).read(&mut taken), Ok(n) if n == taken.len()) {}
+        Ok(crate::WakeWait::Signalled)
+    }
+}
+
 /// Waits up to `timeout` for a client of `listener`: true when one waits. False when `stop` was signalled (it wins over a client that
 /// waits too), when the time ran out, or when a signal interrupted the wait.
 pub(crate) fn wait_client(

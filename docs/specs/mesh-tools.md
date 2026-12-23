@@ -69,8 +69,8 @@ node only tells it, in fixed words of its own, that messages wait (ADR-0147, "Te
 with the messages numbered above `since` when there are any; otherwise the node holds the call and answers as soon as one arrives, or
 with `[]` once `timeout_s` passes (default 600 s, at least 5 s: a shorter value, 0 included, is raised; at most 3600 s), so the agent
 simply calls again. Without `since` it waits for what arrives from the moment of the call (messages already in the inbox are not
-handed back). The node polls every 100 ms but compares the inbox's newest message number with `since` first, so nothing is built
-while nothing new arrived. A connection may have 8 calls waiting (`mesh.too_many_asks`); inside a JSON-RPC batch it is refused
+handed back). The node wakes the call when something reaches the inbox (and looks once a second in any case); it compares the inbox's newest
+message number with `since` first, so nothing is built while nothing new arrived. A connection may have 8 calls waiting (`mesh.too_many_asks`); inside a JSON-RPC batch it is refused
 (`-32602`, `data.field = "batch"`), so the batch's other answers are never held; a call the client cancels, or one whose connection
 ends, is dropped and nothing is kept for it.
 
