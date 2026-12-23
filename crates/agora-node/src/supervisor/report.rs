@@ -1241,6 +1241,7 @@ impl Supervisor {
                 .map(|u| u.model_map.clone())
                 .unwrap_or_default(),
             started,
+            taken_up: false,
         })
     }
 
@@ -1290,7 +1291,13 @@ impl Supervisor {
     pub fn usage_targets(&self) -> Vec<crate::usage_files::Target> {
         self.agents
             .iter()
-            .filter_map(|(id, e)| self.usage_target(id, e.terminal.as_ref()?.started()))
+            .filter_map(|(id, e)| {
+                let terminal = e.terminal.as_ref()?;
+                let mut t = self.usage_target(id, terminal.started())?;
+                // F519060: a process taken up from the holder goes on from what the node before read of its files.
+                t.taken_up = terminal.taken_up();
+                Some(t)
+            })
             .collect()
     }
 

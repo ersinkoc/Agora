@@ -922,6 +922,25 @@ impl EventSink {
         }
     }
 
+    /// F519060: how many events wait for room in the log (a full disk).
+    pub(crate) fn unwritten_events(&self) -> u64 {
+        self.log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unwritten()
+    }
+
+    /// F519060: logs the usage still being gathered for these agents, due or not, before what was read of their files is kept.
+    pub fn flush_usage_of(&self, agents: &[String]) {
+        let taken: Vec<_> = {
+            let mut usage = self.usage.lock().unwrap_or_else(|e| e.into_inner());
+            agents.iter().flat_map(|a| usage.take_agent(a)).collect()
+        };
+        for u in taken {
+            self.write(Body::AgentUsageReported(u));
+        }
+    }
+
     /// Logs all the usage still being gathered, due or not (a node that stops, ADR-0104 O2).
     pub fn flush_all_usage(&self) {
         let rest = self

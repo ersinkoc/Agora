@@ -914,6 +914,7 @@ fn moved_target(agent: &AgentId, held: &str, worktree: &Path) -> agora_node::usa
         session: Some(held.to_string()),
         model_map: std::collections::BTreeMap::new(),
         started: None,
+        taken_up: false,
     }
 }
 

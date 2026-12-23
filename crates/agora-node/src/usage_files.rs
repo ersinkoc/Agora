@@ -60,6 +60,111 @@ pub struct Target {
     /// a file counts as its own when written at most [`SLACK`] before this, not before the watcher first looked at the agent, which a
     /// slow supervision loop does seconds later (an agent that wrote its file at once lost it). `None`: from that first look.
     pub started: Option<SystemTime>,
+    /// F519060 (t-13705): this process was taken up from the holder after a node restart
+    /// ([`TerminalHandle::taken_up`](crate::terminal::TerminalHandle::taken_up)): what its files held then was read by the node before.
+    pub taken_up: bool,
+}
+
+/// F519060 (t-13705): what the node has read of one of an agent's usage files, kept across a node restart in a private file of its own
+/// (`usage-read.json` in the node's data folder), so an agent taken up after the restart goes on from where the node stopped instead of
+/// counting its whole file again. `offset` is the end of the last whole line read; `prefix` tells the same file from one written anew
+/// under its name (the files are only ever appended to): a hash of its first `prefix_len` bytes.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct KeptFile {
+    pub path: PathBuf,
+    pub offset: u64,
+    pub prefix_len: u64,
+    pub prefix: u64,
+    pub tokens: bool,
+    pub counted: bool,
+    #[serde(default)]
+    pub by_lines: Option<String>,
+}
+
+/// F519060: one agent's kept reads. They are taken only by the process a node restart takes up (the one they were read for); a later
+/// process of the same agent (a restart) starts afresh.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct KeptAgent {
+    pub files: Vec<KeptFile>,
+}
+
+/// F519060: the file's name in the node's data folder.
+pub const KEPT_FILE: &str = "usage-read.json";
+/// Bytes hashed to tell a kept file from a new one under the same name.
+const PREFIX_MAX: u64 = 4096;
+/// At most this many agents are kept (more than a node runs).
+const MAX_KEPT_AGENTS: usize = 1024;
+
+/// F519060: how often what was read is kept, at most (when a read counted something since).
+pub const KEEP_EVERY: Duration = Duration::from_secs(5);
+/// The largest kept file read back.
+const KEPT_MAX_BYTES: u64 = 1024 * 1024;
+
+/// F519060: the kept reads at `path`; nothing when there are none, or the file is too large or not one this version reads.
+pub fn read_kept(path: &Path) -> BTreeMap<String, KeptAgent> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return BTreeMap::new();
+    };
+    let mut text = String::new();
+    if file.take(KEPT_MAX_BYTES).read_to_string(&mut text).is_err() {
+        return BTreeMap::new();
+    }
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// F519060: logs what is being gathered for the agents whose reads are kept, then keeps the reads at `path` (private, replaced whole) of
+/// the agents `alive` still knows. Called outside the supervisor's lock; nothing is synced. Whether it kept: not while the log waits
+/// for room, or when the file could not be written (the caller tries again later).
+pub fn keep(
+    ev: &crate::daemon::EventSink,
+    usage: &UsageWatcher,
+    path: &Path,
+    alive: &dyn Fn(&AgentId) -> bool,
+) -> bool {
+    let kept = usage.kept(alive);
+    let agents: Vec<String> = kept.keys().cloned().collect();
+    ev.flush_usage_of(&agents);
+    // Not synced (agent-305): a killed process loses no written bytes, and after a power loss no agent is taken up. But usage the log
+    // could not take yet (a full disk) is not kept as read.
+    if ev.unwritten_events() > 0 {
+        return false;
+    }
+    match serde_json::to_vec(&kept) {
+        Ok(bytes) => match agora_platform::write_private_quick(path, &bytes) {
+            Ok(()) => true,
+            Err(e) => {
+                crate::log_line!("usage: what was read could not be kept: {e}");
+                false
+            }
+        },
+        Err(e) => {
+            crate::log_line!("usage: what was read could not be kept: {e}");
+            false
+        }
+    }
+}
+
+/// A stable hash (FNV-1a, 64 bits): the same in every release, unlike the standard library's.
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// The first `len` bytes of `path`, hashed; `None` when the file is shorter or cannot be read.
+fn prefix_of(path: &Path, len: u64) -> Option<u64> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.by_ref().take(len).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 == len).then(|| fnv(&buf))
+}
+
+fn ms_of(t: SystemTime) -> u64 {
+    t.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// ADR-0021: the samples just read for `t` carry the price catalog's id of their model (`[usage.model_map]`), so the hub prices them;
@@ -141,6 +246,8 @@ struct FileState {
     written_ms: u64,
     /// t-12337: the last read found the file gone: it is let go.
     vanished: bool,
+    /// F519060: lines ending at or before this were counted by the node before this one: read again for whose they are, not counted.
+    skip_until: u64,
 }
 
 impl FileState {
@@ -169,7 +276,36 @@ impl FileState {
             by_lines: by_lines.map(str::to_string),
             written_ms: 0,
             vanished: false,
+            skip_until: 0,
         }
+    }
+
+    /// F519060: goes on from where a node before this one stopped reading `path` ([`Resume`]), when it is the same file; one written
+    /// anew under its name is read from its start when it was written after the note, else from its end (it holds nothing new).
+    fn resume(&mut self, path: &Path, r: Resume) {
+        // Shorter than what was read of it (or noted): written anew, so read from its start (agent-305).
+        if std::fs::metadata(path).map_or(0, |m| m.len()) < r.offset {
+            return;
+        }
+        let Some((tokens, counted, by_lines)) = r.kept else {
+            // A noted length: lines ending past it count (a half line at the end too, once whole).
+            self.skip_until = r.offset;
+            return;
+        };
+        if prefix_of(path, r.prefix_len) == Some(r.prefix) {
+            self.skip_until = r.offset;
+            self.tokens = tokens;
+            self.counted = counted;
+            if let Some(id) = by_lines {
+                self.reader.set_only_session(&id);
+                self.by_lines = Some(id);
+            }
+            return;
+        }
+        if file_time_ms(path).is_some_and(|m| m > r.at_ms) {
+            return;
+        }
+        self.skip_until = std::fs::metadata(path).map_or(0, |m| m.len());
     }
 }
 
@@ -183,6 +319,21 @@ struct AgentUsage {
     unnamed: HashMap<PathBuf, u64>,
     /// t-12337: the agent's held session id at the last poll.
     session: Option<String>,
+    /// F519060: where a file goes on from when it is taken (by path): what a node before this one read of it, or, for an agent taken up
+    /// with nothing kept, where each of its files ended when this node first looked.
+    resume: HashMap<PathBuf, Resume>,
+}
+
+/// F519060: where a file is taken up from.
+#[derive(Clone)]
+struct Resume {
+    offset: u64,
+    prefix_len: u64,
+    prefix: u64,
+    /// `None`: only a length noted (a taken-up agent with nothing kept): lines ending past it count, as for any file of the agent's.
+    kept: Option<(bool, bool, Option<String>)>,
+    /// When it was noted: a file written anew under the same name after this is read from its start.
+    at_ms: u64,
 }
 
 pub struct UsageWatcher {
@@ -196,6 +347,10 @@ pub struct UsageWatcher {
     /// agents that were its peers then (they could take the file up), and goes when the last of them has ended: an agent started later
     /// may use the same path for a session of its own.
     owners: HashMap<PathBuf, Claim>,
+    /// F519060: what the node before this one read, by agent, until each agent is first looked at.
+    kept: HashMap<AgentId, (KeptAgent, u64)>,
+    /// Whether a read counted something since [`Self::take_dirty`].
+    dirty: bool,
 }
 
 pub fn home_dir() -> Option<PathBuf> {
@@ -292,7 +447,92 @@ impl UsageWatcher {
             quota_out: Vec::new(),
             peers: Vec::new(),
             owners: HashMap::new(),
+            kept: HashMap::new(),
+            dirty: false,
         }
+    }
+
+    /// F519060: what the node before this one read (`kept`, as [`Self::kept`] gave it), saved at `saved_ms`.
+    #[must_use]
+    pub fn with_kept(mut self, kept: BTreeMap<String, KeptAgent>, saved_ms: u64) -> Self {
+        self.kept = kept
+            .into_iter()
+            .take(MAX_KEPT_AGENTS)
+            .map(|(agent, k)| (AgentId::new(agent), (k, saved_ms)))
+            .collect();
+        self
+    }
+
+    /// F519060: whether a read counted tokens since the last call.
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
+    /// F519060: what was read is still to be kept (a keep that could not keep, [`keep`]).
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// F519060: what this node has read of each agent's own files whose tokens count, to keep across a restart: the end of the last whole
+    /// line read, and the hash of the file's first bytes. A file whose directory is not known yet is left out (its lines wait unread),
+    /// and so is one that cannot be read now. Reads at most [`PREFIX_MAX`] bytes of each file.
+    pub fn kept(&self, alive: &dyn Fn(&AgentId) -> bool) -> BTreeMap<String, KeptAgent> {
+        let mut out = BTreeMap::new();
+        for (id, a) in &self.agents {
+            if !alive(id) {
+                continue;
+            }
+            let mut files = Vec::new();
+            for (path, f) in &a.files {
+                if f.owned != Some(true) || !f.tokens {
+                    continue;
+                }
+                // While a resumed file is read again, the point the node before reached is still the one counted to (agent-69).
+                let offset = f
+                    .offset
+                    .saturating_sub(f.partial.len() as u64)
+                    .max(f.skip_until);
+                let prefix_len = offset.min(PREFIX_MAX);
+                let Some(prefix) = prefix_of(path, prefix_len) else {
+                    continue;
+                };
+                files.push(KeptFile {
+                    path: path.clone(),
+                    offset,
+                    prefix_len,
+                    prefix,
+                    tokens: f.tokens,
+                    counted: f.counted,
+                    by_lines: f.by_lines.clone(),
+                });
+            }
+            // A kept read this node has not taken yet (its file not written to since): kept on as it was (agent-305's MUST 3). Lengths
+            // only noted are not: the next node notes them again.
+            for (path, r) in &a.resume {
+                let Some((tokens, counted, by_lines)) = r.kept.clone() else {
+                    continue;
+                };
+                files.push(KeptFile {
+                    path: path.clone(),
+                    offset: r.offset,
+                    prefix_len: r.prefix_len,
+                    prefix: r.prefix,
+                    tokens,
+                    counted,
+                    by_lines,
+                });
+            }
+            if !files.is_empty() {
+                out.insert(id.as_str().to_string(), KeptAgent { files });
+            }
+        }
+        // An agent this node has not looked at yet: its kept reads as they came.
+        for (id, (k, _)) in &self.kept {
+            if alive(id) && !out.contains_key(id.as_str()) {
+                out.insert(id.as_str().to_string(), k.clone());
+            }
+        }
+        out
     }
 
     /// t-12337: the conversations the agents' own tool moved in place, as facts for [`crate::supervisor::Supervisor::note_moved_sessions`],
@@ -409,6 +649,60 @@ impl UsageWatcher {
         out
     }
 
+    /// F519060: where `t`'s files go on from when it is first looked at. What the node before kept for this agent, when it is the process
+    /// taken up; else, for a
+    /// process taken up with nothing kept (the first restart into this version, or a kept record that could not be read), where each
+    /// file its glob matches ends now: the node before read what they hold, and starting at 0 would count it all again. A process this
+    /// node started reads its files from their start, as before.
+    fn resume_of(&mut self, t: &Target, home: &Path) -> HashMap<PathBuf, Resume> {
+        let kept = self.kept.remove(&t.agent);
+        if !t.taken_up {
+            return HashMap::new();
+        }
+        // Each file its glob matches goes on from its length now, from its metadata (nothing of its content is read here): lines
+        // ending past it count. A file the node before kept goes on from what it read instead (lines written meanwhile count once).
+        let at_ms = ms_of(SystemTime::now());
+        let glob = t.spec.glob.replacen("{home}", &home.to_string_lossy(), 1);
+        // With kept reads, a file made after they were kept is a conversation begun while the node was away: not noted, so it
+        // counts from its start (agent-69). Where the file system cannot say when a file was made, it is noted.
+        let saved_ms = kept.as_ref().map(|(_, saved)| *saved);
+        let mut out: HashMap<PathBuf, Resume> = expand(Path::new(&glob))
+            .into_iter()
+            .filter_map(|path| {
+                let meta = std::fs::metadata(&path).ok()?;
+                if let (Some(saved), Ok(made)) = (saved_ms, meta.created()) {
+                    if ms_of(made) > saved {
+                        return None;
+                    }
+                }
+                let len = meta.len();
+                let r = Resume {
+                    offset: len,
+                    prefix_len: 0,
+                    prefix: fnv(&[]),
+                    kept: None,
+                    at_ms,
+                };
+                Some((path, r))
+            })
+            .collect();
+        // Taken up: the process the node before ran and kept these reads for (a take-up's start bound may not be known, so the agent
+        // is what ties them). A process this node started is a new run and reads its files as one.
+        if let Some((k, saved_ms)) = kept {
+            for f in k.files.into_iter().take(MAX_FILES * 4) {
+                let r = Resume {
+                    offset: f.offset,
+                    prefix_len: f.prefix_len,
+                    prefix: f.prefix,
+                    kept: Some((f.tokens, f.counted, f.by_lines)),
+                    at_ms: saved_ms,
+                };
+                out.insert(f.path, r);
+            }
+        }
+        out
+    }
+
     fn step(
         &mut self,
         now: Instant,
@@ -417,19 +711,26 @@ impl UsageWatcher {
         home: &Path,
         out: &mut Vec<(AgentId, Sample)>,
     ) {
-        let a = self
-            .agents
-            .entry(t.agent.clone())
-            .or_insert_with(|| AgentUsage {
-                // Its process's start when the supervisor knows it: the watcher may first look seconds later (a slow loop).
-                first_seen: t.started.unwrap_or_else(SystemTime::now),
-                next_scan: now,
-                next_read: now,
-                files: BTreeMap::new(),
-                ignored: HashSet::new(),
-                unnamed: HashMap::new(),
-                session: None,
-            });
+        if !self.agents.contains_key(&t.agent) {
+            let resume = self.resume_of(t, home);
+            self.agents.insert(
+                t.agent.clone(),
+                AgentUsage {
+                    // Its process's start when the supervisor knows it: the watcher may first look seconds later (a slow loop).
+                    first_seen: t.started.unwrap_or_else(SystemTime::now),
+                    next_scan: now,
+                    next_read: now,
+                    files: BTreeMap::new(),
+                    ignored: HashSet::new(),
+                    unnamed: HashMap::new(),
+                    session: None,
+                    resume,
+                },
+            );
+        }
+        let Some(a) = self.agents.get_mut(&t.agent) else {
+            return;
+        };
         a.session.clone_from(&t.session);
         let peered = has_peer(t, peers);
         let id = t.session.as_deref().filter(|s| s.len() >= MIN_SESSION_ID);
@@ -477,8 +778,11 @@ impl UsageWatcher {
                     match last_session(&path, &t.spec) {
                         Some(named) if named == own => {
                             a.unnamed.remove(&path);
-                            a.files
-                                .insert(path, FileState::new(t, true, true, false, Some(own)));
+                            let mut f = FileState::new(t, true, true, false, Some(own));
+                            if let Some(r) = a.resume.remove(&path) {
+                                f.resume(&path, r);
+                            }
+                            a.files.insert(path, f);
                         }
                         Some(_) => {
                             a.unnamed.remove(&path);
@@ -497,8 +801,11 @@ impl UsageWatcher {
                 }
                 if fresh {
                     let tokens = counts(&path);
-                    a.files
-                        .insert(path, FileState::new(t, tokens, !tokens, false, None));
+                    let mut f = FileState::new(t, tokens, !tokens, false, None);
+                    if let Some(r) = a.resume.remove(&path) {
+                        f.resume(&path, r);
+                    }
+                    a.files.insert(path, f);
                 }
             }
         }
@@ -545,7 +852,10 @@ impl UsageWatcher {
                 if f.counted {
                     f.tokens = true;
                 } else {
+                    // F519060: what a node before counted of it stays counted (agent-69).
+                    let skip_until = f.skip_until;
                     *f = FileState::new(t, true, true, false, None);
+                    f.skip_until = skip_until;
                 }
             } else if !f.tokens && !f.ambiguous && counts(path) {
                 f.tokens = true;
@@ -576,6 +886,7 @@ impl UsageWatcher {
                         guards: None,
                     });
                 }
+                self.dirty |= !samples.is_empty();
                 out.extend(samples.into_iter().map(|s| (t.agent.clone(), s)));
             }
         }
@@ -614,6 +925,10 @@ fn read_new(
         }
     };
     let len = file.metadata().map_or(0, |m| m.len());
+    // Shorter than what a node before counted of it (or noted): written anew since, so nothing of it was counted (agent-69).
+    if len < f.skip_until {
+        f.skip_until = 0;
+    }
     if len < f.offset {
         // Truncated or replaced: start over.
         let taken = f.by_lines.clone();
@@ -638,12 +953,15 @@ fn read_new(
     f.written_ms = file_ms;
     *budget = budget.saturating_sub(buf.len() as u64);
     let mut data = std::mem::take(&mut f.partial);
+    // Where `data` starts in the file (F519060: a line ending at or before `skip_until` is not counted again).
+    let data_at = f.offset - buf.len() as u64 - data.len() as u64;
     data.extend_from_slice(&buf);
     let mut out = Vec::new();
     let mut start = 0;
     while let Some(nl) = data[start..].iter().position(|b| *b == b'\n') {
         let line = &data[start..start + nl];
         start += nl + 1;
+        let counted_before = data_at + start as u64 <= f.skip_until;
         let Ok(line) = std::str::from_utf8(line) else {
             continue;
         };
@@ -681,9 +999,10 @@ fn read_new(
             Some(false) => {}
         }
         match (f.owned, sample) {
+            (Some(false), _) => return Vec::new(),
+            (_, Some(_)) if counted_before => {}
             (Some(true), Some(s)) => out.push(s),
             (None, Some(s)) if f.pending.len() < MAX_PENDING => f.pending.push(s),
-            (Some(false), _) => return Vec::new(),
             _ => {}
         }
     }
@@ -732,7 +1051,7 @@ fn last_session(path: &Path, spec: &UsageFile) -> Option<String> {
 }
 
 /// When the file was last written, in milliseconds since the Unix epoch.
-fn file_time_ms(path: &Path) -> Option<u64> {
+pub fn file_time_ms(path: &Path) -> Option<u64> {
     let t = std::fs::metadata(path).ok()?.modified().ok()?;
     Some(t.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
@@ -788,6 +1107,7 @@ mod tests {
             session: None,
             model_map: BTreeMap::new(),
             started: None,
+            taken_up: false,
         }
     }
 
@@ -808,6 +1128,575 @@ mod tests {
         std::fs::write(d.join("logs/p/a.txt"), "").unwrap();
         let found = expand(&d.join("logs/*/*.jsonl"));
         assert_eq!(found, vec![d.join("logs/p/a.jsonl")]);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// F519060 (t-13705): the process a node restart takes up, with its start bound as the ledger kept it.
+    fn taken_up(agent: &str, worktree: &Path, started: SystemTime) -> Target {
+        Target {
+            started: Some(started),
+            taken_up: true,
+            ..target(agent, worktree)
+        }
+    }
+
+    fn tokens(samples: &[(AgentId, Sample)]) -> (u64, u64) {
+        samples
+            .iter()
+            .fold((0, 0), |(i, o), (_, s)| (i + s.input, o + s.output))
+    }
+
+    fn append(path: &Path, text: &str) {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        f.write_all(text.as_bytes()).unwrap();
+    }
+
+    /// F519060: a node that restarts under a running agent goes on from what the node before kept of its file, counts the lines
+    /// written while it was away, and counts none twice.
+    #[test]
+    fn a_taken_up_agent_goes_on_from_what_was_kept_and_counts_no_line_twice() {
+        let d = tmp("kept");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        let file = d.join("logs/p/own.jsonl");
+        let started = SystemTime::now() - Duration::from_secs(60);
+        append(
+            &file,
+            &format!("{}\n{}\n", line(&cwd, "m1", 7, 3), line(&cwd, "m2", 1, 1)),
+        );
+        let first = Target {
+            started: Some(started),
+            ..target("a1", &work)
+        };
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        assert_eq!(
+            tokens(&step(&mut w, std::slice::from_ref(&first), 0)),
+            (8, 4)
+        );
+        assert!(w.take_dirty());
+        let kept = w.kept(&|_| true);
+        assert_eq!(
+            kept["a1"].files[0].offset,
+            std::fs::metadata(&file).unwrap().len()
+        );
+        // The node is away: the tool writes a line meanwhile; then the next node takes the agent up.
+        append(&file, &format!("{}\n", line(&cwd, "m3", 5, 5)));
+        let mut w = UsageWatcher::new(Some(d.clone())).with_kept(kept, ms_of(SystemTime::now()));
+        let t = [taken_up("a1", &work, started)];
+        let mut got = tokens(&step(&mut w, &t, 0));
+        append(&file, &format!("{}\n", line(&cwd, "m4", 2, 2)));
+        let more = tokens(&step(&mut w, &t, 1));
+        got = (got.0 + more.0, got.1 + more.1);
+        assert_eq!(
+            got,
+            (7, 7),
+            "only the lines written since the last read count, each once"
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// F519060 (agent-305's MUST 3): two restarts in a row. An agent idle since the first restart (its file waiting to be written to)
+    /// keeps its kept read through the second, while another agent counts; its line written during the second pause counts once.
+    #[test]
+    fn two_restarts_in_a_row_keep_an_idle_agents_read() {
+        let d = tmp("twice");
+        let work = d.join("work");
+        std::fs::create_dir_all(d.join("logs/q")).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        let (busy, idle) = (d.join("logs/p/busy.jsonl"), d.join("logs/q/idle.jsonl"));
+        let started = SystemTime::now() - Duration::from_secs(60);
+        append(&busy, &format!("{}\n", line(&cwd, "b1", 1, 1)));
+        append(&idle, &format!("{}\n", line(&cwd, "i1", 2, 2)));
+        let own = |agent: &str, glob: &str| Target {
+            spec: UsageFile {
+                glob: glob.into(),
+                ..spec()
+            },
+            started: Some(started),
+            ..target(agent, &work)
+        };
+        let up = |agent: &str, glob: &str| Target {
+            taken_up: true,
+            started: None,
+            ..own(agent, glob)
+        };
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let first = [
+            own("busy", "{home}/logs/p/*.jsonl"),
+            own("idle", "{home}/logs/q/*.jsonl"),
+        ];
+        assert_eq!(tokens(&step(&mut w, &first, 0)), (3, 3));
+        let kept = w.kept(&|_| true);
+        // First restart, a while later (past the watcher's slack): the idle agent's file is not written to; the busy one's is.
+        std::thread::sleep(SLACK + Duration::from_millis(500));
+        let mut w = UsageWatcher::new(Some(d.clone())).with_kept(kept, ms_of(SystemTime::now()));
+        let again = [
+            up("busy", "{home}/logs/p/*.jsonl"),
+            up("idle", "{home}/logs/q/*.jsonl"),
+        ];
+        assert_eq!(tokens(&step(&mut w, &again, 0)), (0, 0));
+        append(&busy, &format!("{}\n", line(&cwd, "b2", 4, 4)));
+        assert_eq!(tokens(&step(&mut w, &again, 1)), (4, 4));
+        let kept = w.kept(&|_| true);
+        // Second pause: the idle agent writes; second restart.
+        append(&idle, &format!("{}\n", line(&cwd, "i2", 8, 8)));
+        let mut w = UsageWatcher::new(Some(d.clone())).with_kept(kept, ms_of(SystemTime::now()));
+        let mut got = tokens(&step(&mut w, &again, 0));
+        let more = tokens(&step(&mut w, &again, 1));
+        got = (got.0 + more.0, got.1 + more.1);
+        assert_eq!(
+            got,
+            (8, 8),
+            "the idle agent's line written in the second pause counts once"
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// F519060 (agent-305): the first look after the first restart into this version, measured: 160 session files of about 256 KB and
+    /// ten taken-up agents with nothing kept, then what one keep reads and writes, then the look that takes up the files written to.
+    #[test]
+    #[ignore = "a measurement: run by hand with --ignored --nocapture"]
+    fn measure_first_look_and_keep() {
+        let d = tmp("measure");
+        // Ten agents, each in a folder of its own; 160 sessions under the tool's one folder, ten of them the agents' own.
+        let works: Vec<PathBuf> = (0..10).map(|i| d.join(format!("work{i}"))).collect();
+        for w in &works {
+            std::fs::create_dir_all(w).unwrap();
+        }
+        let body = |cwd: &str| -> String {
+            (0..2400)
+                .map(|i| format!("{}\n", line(cwd, &format!("m{i}"), 1, 1)))
+                .collect()
+        };
+        // The sessions of days before: written an hour ago, so the first look notes their lengths and reads none of them.
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        for n in 0..160 {
+            let cwd = works
+                .get(n)
+                .map_or_else(|| d.join("elsewhere"), Clone::clone)
+                .to_string_lossy()
+                .into_owned();
+            let path = d.join(format!("logs/p/s{n:03}.jsonl"));
+            std::fs::write(&path, body(&cwd)).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let size = std::fs::metadata(d.join("logs/p/s000.jsonl"))
+            .unwrap()
+            .len();
+        let agents: Vec<Target> = (0..10)
+            .map(|i| Target {
+                taken_up: true,
+                ..target(&format!("a{i}"), &works[i])
+            })
+            .collect();
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let start = Instant::now();
+        let _ = step(&mut w, &agents, 0);
+        let first = start.elapsed();
+        let start = Instant::now();
+        let kept = w.kept(&|_| true);
+        let bytes = serde_json::to_vec(&kept).unwrap();
+        agora_platform::write_private_quick(&d.join(KEPT_FILE), &bytes).unwrap();
+        let keep = start.elapsed();
+        eprintln!(
+            "MEASURE 160 files of {size} bytes, 10 taken-up agents with nothing kept: first look {first:?}; one keep {keep:?} ({} bytes)",
+            bytes.len()
+        );
+        // Then each agent's tool writes a line to its own file: the next looks take those files up, read them to their noted length
+        // (not counted; at most 1 MiB a second per agent) and count the new line once.
+        for (i, work) in works.iter().enumerate() {
+            append(
+                &d.join(format!("logs/p/s{i:03}.jsonl")),
+                &format!(
+                    "{}\n",
+                    line(&work.to_string_lossy(), &format!("n{i}"), 1, 1)
+                ),
+            );
+        }
+        let start = Instant::now();
+        let mut counted = tokens(&step(&mut w, &agents, 1));
+        let next = start.elapsed();
+        // Each agent follows 4 files at a time: with all ten written at once it takes its own up once the others' are let go.
+        for n in 2..6 {
+            let more = tokens(&step(&mut w, &agents, n));
+            counted = (counted.0 + more.0, counted.1 + more.1);
+        }
+        eprintln!("MEASURE the next look, ten files written to: {next:?}; counted in five looks {counted:?}");
+        assert_eq!(
+            counted,
+            (10, 10),
+            "each agent's new line once, nothing of before"
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// agent-69's PROOF 1 (F519060 review): an agent idle over two restarts; the second node counts another agent and keeps, then a
+    /// third takes both up.
+    #[test]
+    fn proof_kept_survives_a_second_restart_while_idle() {
+        let d = tmp("proof-idle");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        let file = d.join("logs/p/own.jsonl");
+        append(&file, &format!("{}\n", line(&cwd, "m1", 7, 3)));
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let first = target("a1", &work);
+        assert_eq!(
+            tokens(&step(&mut w, std::slice::from_ref(&first), 0)),
+            (7, 3)
+        );
+        let k1 = w.kept(&|_| true);
+        assert_eq!(k1.len(), 1);
+        std::fs::File::options()
+            .append(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        let t = [Target {
+            taken_up: true,
+            ..target("a1", &work)
+        }];
+        let mut w =
+            UsageWatcher::new(Some(d.clone())).with_kept(k1.clone(), ms_of(SystemTime::now()));
+        assert_eq!(tokens(&step(&mut w, &t, 0)), (0, 0));
+        assert_eq!(
+            w.kept(&|_| true).keys().collect::<Vec<_>>(),
+            k1.keys().collect::<Vec<_>>(),
+            "PROOF1 kept lost while idle"
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// agent-69's PROOF 2 (F519060 review): two files of one agent, only one written after the first restart; the other after the
+    /// second.
+    #[test]
+    fn proof_a_second_file_is_not_counted_again_after_two_restarts() {
+        let d = tmp("proof-two");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        let (a, b) = (d.join("logs/p/a.jsonl"), d.join("logs/p/b.jsonl"));
+        append(&a, &format!("{}\n", line(&cwd, "m1", 7, 3)));
+        append(&b, &format!("{}\n", line(&cwd, "n1", 100, 100)));
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        assert_eq!(tokens(&step(&mut w, &[target("a1", &work)], 0)), (107, 103));
+        let k = w.kept(&|_| true);
+        assert_eq!(k["a1"].files.len(), 2);
+        let old = |p: &Path| {
+            std::fs::File::options()
+                .append(true)
+                .open(p)
+                .unwrap()
+                .set_modified(SystemTime::now() - Duration::from_secs(60))
+                .unwrap()
+        };
+        old(&a);
+        old(&b);
+        let t = [Target {
+            taken_up: true,
+            ..target("a1", &work)
+        }];
+        append(&a, &format!("{}\n", line(&cwd, "m2", 1, 1)));
+        let mut w = UsageWatcher::new(Some(d.clone())).with_kept(k, ms_of(SystemTime::now()));
+        assert_eq!(tokens(&step(&mut w, &t, 0)), (1, 1));
+        let k = w.kept(&|_| true);
+        old(&a);
+        append(&b, &format!("{}\n", line(&cwd, "n2", 1, 1)));
+        let mut w = UsageWatcher::new(Some(d.clone())).with_kept(k, ms_of(SystemTime::now()));
+        assert_eq!(tokens(&step(&mut w, &t, 0)), (1, 1), "PROOF2 counted again");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// agent-69's MUST 2 (F519060 review): a kept file larger than one round's read budget is read again over several rounds; kept
+    /// meanwhile, it keeps the point the node before reached, not the point the reading again has come to.
+    #[test]
+    fn a_file_kept_while_read_again_keeps_the_point_reached_before() {
+        let d = tmp("reread");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        let file = d.join("logs/p/own.jsonl");
+        let big: String = (0..30_000)
+            .map(|i| format!("{}\n", line(&cwd, &format!("m{i}"), 1, 0)))
+            .collect();
+        append(&file, &big);
+        assert!(std::fs::metadata(&file).unwrap().len() > 2 * READ_BUDGET);
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let first = [target("a1", &work)];
+        let mut n = 0;
+        while tokens(&step(&mut w, &first, n)) != (0, 0) || n == 0 {
+            n += 1;
+        }
+        let k = w.kept(&|_| true);
+        let t = [Target {
+            taken_up: true,
+            ..target("a1", &work)
+        }];
+        append(&file, &format!("{}\n", line(&cwd, "new1", 5, 5)));
+        let mut w =
+            UsageWatcher::new(Some(d.clone())).with_kept(k.clone(), ms_of(SystemTime::now()));
+        let _ = step(&mut w, &t, 0);
+        let again = w.kept(&|_| true);
+        assert!(
+            again["a1"].files[0].offset >= k["a1"].files[0].offset,
+            "kept below the point reached before"
+        );
+        // A restart now: only what came after counts, once.
+        append(&file, &format!("{}\n", line(&cwd, "new2", 7, 7)));
+        let mut w = UsageWatcher::new(Some(d.clone())).with_kept(again, ms_of(SystemTime::now()));
+        let mut got = (0, 0);
+        for n in 0..8 {
+            let more = tokens(&step(&mut w, &t, n));
+            got = (got.0 + more.0, got.1 + more.1);
+        }
+        assert!(got == (12, 12) || got == (7, 7), "counted again: {got:?}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// agent-69's SHOULD 2 (F519060 review): two taken-up agents in one folder, nothing kept; one's session becomes known only later. Its
+    /// file is then read from its start for whose lines are whose, but what the node before counted of it stays counted.
+    #[test]
+    fn a_session_known_later_does_not_count_a_taken_up_file_again() {
+        let d = tmp("known-later");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        let file = d.join("logs/p/sessionaaaa1.jsonl");
+        append(
+            &file,
+            &format!("{}\n{}\n", line(&cwd, "m1", 7, 3), line(&cwd, "m2", 9, 9)),
+        );
+        let up = |agent: &str, session: Option<&str>| Target {
+            taken_up: true,
+            session: session.map(str::to_string),
+            ..target(agent, &work)
+        };
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let both = [up("a1", None), up("a2", None)];
+        assert_eq!(tokens(&step(&mut w, &both, 0)), (0, 0));
+        append(&file, &format!("{}\n", line(&cwd, "new1", 5, 5)));
+        assert_eq!(
+            tokens(&step(&mut w, &both, 1)),
+            (0, 0),
+            "nobody's while it is unclear whose"
+        );
+        let known = [up("a1", Some("sessionaaaa1")), up("a2", None)];
+        let mut got = (0, 0);
+        for n in 2..5 {
+            let more = tokens(&step(&mut w, &known, n));
+            got = (got.0 + more.0, got.1 + more.1);
+        }
+        assert_eq!(
+            got,
+            (5, 5),
+            "only the line written after the restart counts"
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// agent-305 (F519060 v2): a kept file that is now shorter than what was read of it was written anew: its new lines count at once.
+    #[test]
+    fn a_kept_file_now_shorter_counts_its_new_lines_at_once() {
+        let d = tmp("shorter");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        let file = d.join("logs/p/own.jsonl");
+        append(
+            &file,
+            &format!(
+                "{}\n{}\n{}\n",
+                line(&cwd, "m1", 7, 3),
+                line(&cwd, "m2", 7, 3),
+                line(&cwd, "m3", 7, 3)
+            ),
+        );
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        assert_eq!(tokens(&step(&mut w, &[target("a1", &work)], 0)), (21, 9));
+        let kept = w.kept(&|_| true);
+        let saved = ms_of(SystemTime::now());
+        // Written anew under its name, shorter, with a time not later than the keep (a clock that moved back, or the same second).
+        std::fs::write(&file, format!("{}\n", line(&cwd, "n1", 4, 4))).unwrap();
+        std::fs::File::options()
+            .append(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        let t = [Target {
+            taken_up: true,
+            ..target("a1", &work)
+        }];
+        let mut w = UsageWatcher::new(Some(d.clone())).with_kept(kept, saved);
+        append(&file, &format!("{}\n", line(&cwd, "n2", 1, 1)));
+        let mut got = (0, 0);
+        for n in 0..3 {
+            let more = tokens(&step(&mut w, &t, n));
+            got = (got.0 + more.0, got.1 + more.1);
+        }
+        assert_eq!(got, (5, 5), "the file written anew counts from its start");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// agent-69's proof 3 (F519060 v2): a conversation begun while the node was away counts from its start.
+    #[test]
+    fn proof3_a_session_begun_while_the_node_was_away_counts() {
+        let d = tmp("proof3");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        append(
+            &d.join("logs/p/a.jsonl"),
+            &format!("{}\n", line(&cwd, "m1", 7, 3)),
+        );
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        assert_eq!(tokens(&step(&mut w, &[target("a1", &work)], 0)), (7, 3));
+        let k = w.kept(&|_| true);
+        let saved = ms_of(SystemTime::now());
+        std::thread::sleep(Duration::from_millis(50));
+        append(
+            &d.join("logs/p/b.jsonl"),
+            &format!("{}\n", line(&cwd, "n1", 5, 5)),
+        );
+        let mut w = UsageWatcher::new(Some(d.clone())).with_kept(k, saved);
+        let t = [Target {
+            taken_up: true,
+            ..target("a1", &work)
+        }];
+        assert_eq!(
+            tokens(&step(&mut w, &t, 0)),
+            (5, 5),
+            "proof3: the new session's line"
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// agent-69's proof 4 (F519060 v2): a file whose length was only noted, then written anew shorter, counts from its start.
+    #[test]
+    fn proof4_a_noted_file_written_anew_shorter_counts() {
+        let d = tmp("proof4");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        let file = d.join("logs/p/a.jsonl");
+        let lines: String = (0..20)
+            .map(|i| format!("{}\n", line(&cwd, &format!("m{i}"), 1, 1)))
+            .collect();
+        append(&file, &lines);
+        std::fs::File::options()
+            .append(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let t = [Target {
+            taken_up: true,
+            ..target("a1", &work)
+        }];
+        assert_eq!(tokens(&step(&mut w, &t, 0)), (0, 0));
+        std::fs::write(&file, format!("{}\n", line(&cwd, "z1", 4, 4))).unwrap();
+        let mut got = (0, 0);
+        for n in 1..4 {
+            let more = tokens(&step(&mut w, &t, n));
+            got = (got.0 + more.0, got.1 + more.1);
+        }
+        assert_eq!(got, (4, 4), "proof4: the file written anew");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// F519060: with nothing kept (the first restart into this version), a taken-up agent's files go on from where they end when this
+    /// node first looks, never from their start; a last line still being written counts once it is whole.
+    #[test]
+    fn a_taken_up_agent_with_nothing_kept_starts_at_its_files_end() {
+        let d = tmp("at-end");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        let file = d.join("logs/p/own.jsonl");
+        let started = SystemTime::now() - Duration::from_secs(60);
+        let half = line(&cwd, "m3", 5, 5);
+        let (head, tail) = half.split_at(10);
+        append(
+            &file,
+            &format!(
+                "{}\n{}\n{head}",
+                line(&cwd, "m1", 7, 3),
+                line(&cwd, "m2", 1, 1)
+            ),
+        );
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        let t = [taken_up("a1", &work, started)];
+        assert_eq!(
+            tokens(&step(&mut w, &t, 0)),
+            (0, 0),
+            "what the node before read is not counted again"
+        );
+        append(&file, &format!("{tail}\n{}\n", line(&cwd, "m4", 2, 2)));
+        assert_eq!(tokens(&step(&mut w, &t, 1)), (7, 7));
+        // A process this node started reads its file from the start, as before.
+        let mut fresh = UsageWatcher::new(Some(d.clone()));
+        let started_here = [Target {
+            started: Some(started),
+            ..target("a2", &work)
+        }];
+        assert_eq!(tokens(&step(&mut fresh, &started_here, 0)), (15, 11));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// F519060: a kept file written anew under its name counts from its start when written after it was kept; a new process of the agent
+    /// (another start bound) does not take the kept reads of the one before.
+    #[test]
+    fn kept_reads_hold_for_the_same_file_and_the_same_process_only() {
+        let d = tmp("kept-anew");
+        let work = d.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let cwd = work.to_string_lossy().into_owned();
+        let file = d.join("logs/p/own.jsonl");
+        let started = SystemTime::now() - Duration::from_secs(60);
+        append(&file, &format!("{}\n", line(&cwd, "m1", 7, 3)));
+        let mut w = UsageWatcher::new(Some(d.clone()));
+        assert_eq!(
+            tokens(&step(
+                &mut w,
+                &[Target {
+                    started: Some(started),
+                    ..target("a1", &work)
+                }],
+                0
+            )),
+            (7, 3)
+        );
+        let kept = w.kept(&|_| true);
+        let saved = ms_of(SystemTime::now()) - 1000;
+        // Written anew (another first line), after it was kept: counted from its start.
+        std::fs::write(&file, format!("{}\n", line(&cwd, "n1", 4, 4))).unwrap();
+        let mut w = UsageWatcher::new(Some(d.clone())).with_kept(kept.clone(), saved);
+        assert_eq!(
+            tokens(&step(&mut w, &[taken_up("a1", &work, started)], 0)),
+            (4, 4)
+        );
+        // Another process of the agent (a restart): its file is read as one of a new run.
+        let mut w = UsageWatcher::new(Some(d.clone())).with_kept(kept, saved);
+        let later = Target {
+            started: Some(started + Duration::from_secs(30)),
+            ..target("a1", &work)
+        };
+        assert_eq!(tokens(&step(&mut w, &[later], 0)), (4, 4));
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -880,6 +1769,7 @@ mod tests {
         let mut w = UsageWatcher::new(Some(d.clone()));
         let t = [Target {
             started: Some(started),
+            taken_up: false,
             ..target("a1", &work)
         }];
         let got = step(&mut w, &t, 0);
@@ -890,6 +1780,7 @@ mod tests {
         let mut w = UsageWatcher::new(Some(d.clone()));
         let t = [Target {
             started: Some(started),
+            taken_up: false,
             ..target("a2", &work)
         }];
         let got = w.finish(Instant::now(), &t);

@@ -1,0 +1,1 @@
+- Usage no longer counts a terminal agent's tokens again after its machine's Agora restarts (an update, a stop and start, a crash) while the agent keeps running. Totals from before this version may be too high for agents that were running over such a restart (F519060, t-13705).

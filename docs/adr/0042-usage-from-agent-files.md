@@ -40,6 +40,21 @@ then on, so their usage, cost and model stopped (the window kept showing the mod
 `[usage.file] session` names the line's own id, and a file whose newest line that names one names the agent's is the agent's (only the
 lines that name it count); `copy` names the mark of a line copied from an earlier session (`forkedFrom`), which adds nothing.
 
+Build note (F519060, t-13705, 2026-12-23): point 4's "saved offset" was kept in memory only. An agent the holder kept running over a node
+restart (an update, `agora down` and up, a crash) had its whole file read again from the start at its tool's next write, and the hub added
+it all again, so Usage counted its tokens and cost twice (or more) after every restart. Now the node keeps what it read of each running
+agent's own files in `usage-read.json` in its data folder (private, rewritten whole): the end of the last whole line read and a hash of
+the file's first bytes, written after the usage counted from it is logged (not synced: a killed process loses no written bytes, and after
+a power loss no agent is taken up; usage the log could not take yet, on a full disk, is not kept as read), at most every 5 seconds and only
+when something was counted, and once more at a clean stop. A kept read the node has not taken yet (an agent idle since the restart) is
+kept on as it was, so two restarts in a row lose nothing. A taken-up agent goes on from there; its lines written while the node was away
+count once, and so does a conversation file it began meanwhile (made after the keep; where the file system cannot say when a file was
+made, its length is noted as for the others). With nothing kept for an agent (the first restart into this version, or an agent that
+had counted nothing before it) only each file's length is noted at the first look (its metadata, no content) and lines ending past it
+count: lines written while the node was away, also in a conversation file begun then, are not counted, once. A node ended between
+logging and keeping counts that one gathering (a few seconds) again. A file written anew under its name is read from its start when it
+was written after it was kept. Totals a hub summed before this cannot be told apart and may be too high.
+
 ## Security
 - A usage file is untrusted data: numbers are bounded (saturating add), strings are not shown, paths are never taken from file content.
 - The glob is the manifest's, the hub cannot change a manifest on a node (L1 manifests live on the node), so a hub cannot make a node read

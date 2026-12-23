@@ -1555,7 +1555,18 @@ impl Node {
                     let mut told = false;
                     let mut resources_read: Option<Instant> = None;
                     let mut scope_memos = std::collections::HashMap::new();
-                    let mut usage = crate::usage_files::UsageWatcher::default();
+                    // F519060 (t-13705): what the node before read of each running agent's usage files, so an agent taken up goes on
+                    // from there instead of counting them again; kept again below each time usage counted is logged.
+                    let kept_path = data_dir_tick.join(crate::usage_files::KEPT_FILE);
+                    let mut usage = crate::usage_files::UsageWatcher::default().with_kept(
+                        crate::usage_files::read_kept(&kept_path),
+                        crate::usage_files::file_time_ms(&kept_path).unwrap_or(0),
+                    );
+                    let mut kept_at = Instant::now();
+                    // The agents the supervisor knew at the last tick; `None` before the first, when every kept read stays (a stop
+                    // before it keeps them all).
+                    let mut alive_usage: Option<std::collections::HashSet<agora_core::AgentId>> =
+                        None;
                     let mut reply_known = std::collections::HashMap::new();
                     // ADR-0091: the plan windows a tool reports in the same files, sent when they change.
                     let mut quota = crate::usage_quota::QuotaGate::new(node_id.as_str());
@@ -1642,6 +1653,9 @@ impl Node {
                         else {
                             break;
                         };
+                        // F519060: the agents this node knows (a kept read of any other is let go), the supervisor's whole list: an
+                        // agent whose terminal is taken up late has no usage target yet but keeps its reads.
+                        alive_usage = Some(views.iter().map(|v| v.id.clone()).collect());
                         // t-13632, tests only ([`Node::hold_after_list`]).
                         while list_held_tick.load(Ordering::Acquire) != 0
                             && !stop.load(Ordering::Acquire)
@@ -1793,6 +1807,18 @@ impl Node {
                                     })
                                     .collect(),
                             );
+                        }
+                        // F519060: at most every few seconds, and only when a read counted something: the usage gathered for those
+                        // agents is logged first, then what was read is kept (nothing synced). A node ended between the two counts at most
+                        // that one gathering again at its next start; a clean stop keeps it once more after its last read (below).
+                        if kept_at.elapsed() >= crate::usage_files::KEEP_EVERY && usage.take_dirty()
+                        {
+                            kept_at = Instant::now();
+                            if !crate::usage_files::keep(&ev, &usage, &kept_path, &|a| {
+                                alive_usage.as_ref().is_none_or(|alive| alive.contains(a))
+                            }) {
+                                usage.mark_dirty();
+                            }
                         }
                         let (at, at_ms) = (Instant::now(), now_ms());
                         let file_quota = usage.take_quota();
@@ -2438,6 +2464,10 @@ impl Node {
                         ev.flush_host_values();
                         std::thread::sleep(TICK);
                     }
+                    // F519060: a clean stop keeps what was read with everything gathered logged, so its next start counts nothing again.
+                    let _ = crate::usage_files::keep(&ev, &usage, &kept_path, &|a| {
+                        alive_usage.as_ref().is_none_or(|alive| alive.contains(a))
+                    });
                 })?
         };
         let workspace_clean = {
