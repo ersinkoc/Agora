@@ -216,8 +216,8 @@ jobs:
         run: |
           node -e "import('./src/gen/agora.js').then(m=>{const P=m.agora.v1.Ping;const b=Array.from(P.encode(P.create({nonce:42})).finish());if(b.join()!=='8,42')process.exit(1)})"
 
+  # Keep the phone controls and pinned pictures first among browser checks. Each check has its own failure result.
   web:
-    # A whole green run takes about 70 minutes; the limit ends one in which every check waits out its own.
     timeout-minutes: 150
     runs-on: ubuntu-latest
     steps:
@@ -260,6 +260,25 @@ jobs:
           # Here a missing axe-core fails the checks rather than skipping them.
           echo "AGORA_E2E_AXE=1" >> "$GITHUB_ENV"
           echo "CHROME=$chrome" >> "$GITHUB_ENV"
+      - name: The phone's controls fit and are easy to tap at 360 and 390 px (t-9692; fixed for the settings shell in 088497705)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: node scripts/e2e-phone-controls.mjs
+        timeout-minutes: 5
+      # The screens are compared in the pinned container the baselines are made in (scripts/visual/Dockerfile: its fonts, fontconfig and
+      # Chromium), so a difference here is a difference: this runner's own fonts made every screen differ by 0.5-10.6 %. A gate since run
+      # 47638268517 matched all 26 screens here at 0 pixels (t-3145); docs/screenshots/README.md says how baselines are made.
+      - name: Screens against their baselines in the pinned container (scripts/visual-regression-docker.mjs)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        id: visual
+        run: node scripts/visual-regression-docker.mjs
+        timeout-minutes: 20
+      - name: Keep the visual differences
+        if: always() && steps.visual.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diff
+          path: apps/web/visual/diff
+          if-no-files-found: ignore
       - name: Browser sign-in, terminal and signed approval
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-browser.mjs
@@ -430,6 +449,50 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-machine-board-edit.mjs
         timeout-minutes: 10
+      - name: A plugin's sandboxed frame reaches nothing and cannot stall or cover the window (ADR-0114)
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: node scripts/e2e-plugin-sandbox.mjs --engine chromium
+        timeout-minutes: 10
+
+  # This runner needs its own web build, local programs, browsers and desktop tunnel.
+  web-cross-browser:
+    timeout-minutes: 150
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: apps/web
+      # Types and codecs for the protocol are generated from schema/ (ADR-0009), never committed.
+      - run: npm run gen
+        working-directory: apps/web
+      - run: npm run build
+        working-directory: apps/web
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build the hub, node and fake agent for Chromium
+        env:
+          AGORA_NO_EMBED_WEB: "1"
+        run: cargo build --locked -p agora -p agora-fake-agent
+      # From here on every check runs even after another one failed, so a run shows each failure, not only the first (run 50968134351:
+      # one red check hid the 16 after it). A check that needs the browsers is skipped when their installation, or the build before it, failed.
+      - name: Install Chromium
+        id: browser
+        env:
+          PW_DIR: ${{ runner.temp }}/agora-playwright
+        run: |
+          # axe-core (MPL-2.0, test tooling only, never in the app): the e2e scripts' accessibility checks (browser-harness checkA11y).
+          npm install --prefix "$PW_DIR" --no-save --no-package-lock playwright-core@1.64.0 axe-core@4.14.1
+          "$PW_DIR/node_modules/.bin/playwright-core" install --with-deps --no-shell chromium
+          chrome=$(node -p 'require(process.env.PW_DIR + "/node_modules/playwright-core").chromium.executablePath()')
+          echo "PW_DIR=$PW_DIR" >> "$GITHUB_ENV"
+          # Here a missing axe-core fails the checks rather than skipping them.
+          echo "AGORA_E2E_AXE=1" >> "$GITHUB_ENV"
+          echo "CHROME=$chrome" >> "$GITHUB_ENV"
       - name: Panes move by pointer events, so the desktop app's native file drop can stay on (t-3078)
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-pane-move.mjs
@@ -442,10 +505,6 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-start-clone.mjs
         timeout-minutes: 5
-      - name: A plugin's sandboxed frame reaches nothing and cannot stall or cover the window (ADR-0114)
-        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
-        run: node scripts/e2e-plugin-sandbox.mjs --engine chromium
-        timeout-minutes: 10
       # WebKit is the desktop app's webview on macOS and Linux (T63); --with-deps installs its system libraries on this throwaway runner.
       - name: Install WebKit
         id: webkit
@@ -586,10 +645,6 @@ jobs:
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 5
-      - name: The phone's controls fit and are easy to tap at 360 and 390 px (t-9692; fixed for the settings shell in 088497705)
-        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
-        run: node scripts/e2e-phone-controls.mjs
-        timeout-minutes: 5
       - name: A click or key in a plugin's frame gives the window activation and a timer gives none (ADR-0114 Amendment B, B3)
         if: ${{ !cancelled() && steps.webkit.outcome == 'success' }}
         run: |
@@ -665,24 +720,9 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-pane-composer.mjs
         timeout-minutes: 5
-      # The screens are compared in the pinned container the baselines are made in (scripts/visual/Dockerfile: its fonts, fontconfig and
-      # Chromium), so a difference here is a difference: this runner's own fonts made every screen differ by 0.5-10.6 %. A gate since run
-      # 47638268517 matched all 26 screens here at 0 pixels (t-3145); docs/screenshots/README.md says how baselines are made.
-      - name: Screens against their baselines in the pinned container (scripts/visual-regression-docker.mjs)
-        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
-        id: visual
-        run: node scripts/visual-regression-docker.mjs
-        timeout-minutes: 20
-      - name: Keep the visual differences
-        if: always() && steps.visual.outcome == 'failure'
-        uses: actions/upload-artifact@v4
-        with:
-          name: visual-diff
-          path: apps/web/visual/diff
-          if-no-files-found: ignore
 
-  # t-12169: the end-to-end scripts no step ran (scripts/check-e2e-listed.sh keeps every scripts/e2e-*.mjs run here, in `web`, or named in
-  # scripts/e2e-outside-ci.txt with why). Its own job, beside `web`, with the same setup, so `web` does not grow by about half an hour.
+  # t-12169: the end-to-end scripts no step ran (scripts/check-e2e-listed.sh keeps every scripts/e2e-*.mjs run here, in `web` or `web-cross-browser`, or named in
+  # scripts/e2e-outside-ci.txt with why). It runs alongside both web jobs with its own setup.
   # Each script runs even after one fails (`!cancelled()`), so one red does not hide the rest; the job still fails.
   web-e2e:
     runs-on: ubuntu-latest

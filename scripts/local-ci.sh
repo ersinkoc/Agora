@@ -68,7 +68,7 @@ skip() {
   echo "skip  $1: $2"
 }
 
-# 1. The web job (and the schema job's wire check), first: the cargo build below embeds what it builds.
+# 1. The web jobs (and the schema job's wire check), first: the cargo build below embeds what it builds.
 step web-npm-ci sh -c 'cd apps/web && npm ci'
 step web-gen sh -c 'cd apps/web && npm run gen'
 step web-wire sh -c "cd apps/web && node -e \"import('./src/gen/agora.js').then(m=>{const P=m.agora.v1.Ping;const b=Array.from(P.encode(P.create({nonce:42})).finish());if(b.join()!=='8,42')process.exit(1)})\""
@@ -127,7 +127,7 @@ else
   skip schema "no release tag outside HEAD"
 fi
 
-# 4. The browser scripts of ci.yml's web job, one by one, with the binaries built as CI builds them.
+# 4. The browser scripts of ci.yml's web jobs, one by one, with the binaries built as CI builds them.
 if [ -z "${PW_DIR:-}" ] || [ ! -d "${PW_DIR}/node_modules/playwright-core" ]; then
   skip browser "PW_DIR does not name a folder with node_modules/playwright-core"
 else

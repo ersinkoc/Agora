@@ -25,8 +25,9 @@ Each script starts a throw-away hub and node with `agora-fake-agent` only (`scri
 "fixture", which use the web app's own Vite server and fake data. The node and its agents get a scratch user home too (HOME, and
 USERPROFILE, HOMEDRIVE and HOMEPATH on Windows: `scripts/scratch-home.mjs`), never the person's, whose `~/.claude` a Windows run once
 showed in its screenshots (t-10891); `startStack` checks it at start, and `scripts/check-scratch-home.mjs` (ci.yml's rust job, all three
-systems) proves the helper does. The browser harness opens the shell on Agents (`scripts/e2e-frame.mjs`). The web job in ci.yml runs the scripts marked CI (CI runs by hand), and `scripts/local-ci.sh` reads
-that list from ci.yml. Its web-e2e job, beside web with the same setup, runs every other script that passes on main (t-12169: three
+systems) proves the helper does. The browser harness opens the shell on Agents (`scripts/e2e-frame.mjs`). A full release run of `ci.yml` has 14 jobs with the operating-system matrices expanded.
+The `web` and `web-cross-browser` jobs run the scripts marked CI (CI runs by hand), and `scripts/local-ci.sh` reads
+that list from ci.yml. The separate `web-e2e` job runs every other script that passes on main (t-12169: three
 board scripts had gone red unseen while no step ran them, t-12166). A script no workflow runs is named in `scripts/e2e-outside-ci.txt`
 with why (a helper module, a drill that needs a second build, or a failure on main with its card); `scripts/check-e2e-listed.sh`, which
 `scripts/check-docs.sh` runs, fails on a script that is neither. Those are run by hand when their area changes. A drill that starts
@@ -57,7 +58,7 @@ of ours. A script that loads the window dozens of times opens a new tab now and 
 Accessibility (t-10983): scripts that show a view call `checkA11y` (browser-harness.mjs), which runs axe-core over that view in the dark
 and the light theme and fails on any WCAG 2.2 A or AA violation; what axe cannot decide (a colour behind an overlay, say) is printed as
 `note axe` for a person to look at. It reads axe-core from PW_DIR beside playwright-core, says SKIP where it is missing, and fails there
-under `AGORA_E2E_AXE=1`, which The web job in ci.yml sets. axe does not judge focus or announcements, so the scripts check those themselves:
+under `AGORA_E2E_AXE=1`, which the browser jobs in ci.yml set. axe does not judge focus or announcements, so the scripts check those themselves:
 where the focus goes when the control that had it goes (Accept several, the restart dialog, the preview line), that Tab stays inside a
 dialog over another, and the More dot's 3:1 contrast. Checked so far: Accept several, the Everyone room, the restart dialog, the
 machine-away views, the card design editor, task numbers (Board, details, Team chat) and the preview line with More and its card.
