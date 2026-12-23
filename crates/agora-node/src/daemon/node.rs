@@ -390,6 +390,11 @@ impl Node {
             taken_up = take_up_held(&hub, &mut sup, &ledger, cfg, &spawn_record.rows_now());
             holder_confined =
                 crate::holder::HolderConfined::new(hold_confined, Some(Arc::clone(&hub)));
+            // t-13472: by the ledger, this keeper and the process (its pid and start time), never by the name alone.
+            let known = Arc::clone(&ledger);
+            hub.spare(Box::new(move |id, pid, holder| {
+                known.get(id).is_some_and(|e| e.left_in(holder, pid))
+            }));
             sup.set_holder(hub);
         }
         // t-6465: the processes an earlier node spawned but had not yet written to the ledger when it ended (killed between a spawn and

@@ -1130,6 +1130,11 @@ impl Entry {
                 .process()
                 .is_some_and(|p| agora_platform::process_still_running(&p))
     }
+
+    /// t-13472: this node did not take it up, and it still runs as process `pid` in the holder `(pid, start time)` it was recorded in.
+    pub fn left_in(&self, holder: (u32, u64), pid: u32) -> bool {
+        (self.holder_pid, self.holder_started) == holder && self.pid == pid && self.still_running()
+    }
 }
 
 /// The number in a node's agent id (`agent-7` is 7).
@@ -5378,6 +5383,37 @@ mod carry_on_tests {
             launched_level: Some("worktree"),
             next_level: "worktree",
             held: Some((false, None)),
+        }
+    }
+
+    /// t-13472: an agent keeps its holder from being cleared only while this node has not taken it up and its very process runs in that
+    /// very holder. One whose process ended, or whose number another process has now, keeps nothing.
+    #[test]
+    fn only_a_living_agent_not_taken_up_is_left_in_its_holder() {
+        let me = agora_platform::process_identity(std::process::id()).unwrap();
+        let left = Entry {
+            interrupted_at_ms: 1,
+            holder_pid: 4242,
+            holder_started: 99,
+            pid: me.pid,
+            process_group: me.group,
+            process_started: me.started,
+            process_boot: me.boot.clone(),
+            process_name: me.name.clone(),
+            ..Entry::default()
+        };
+        let holder = (4242, 99);
+        assert!(left.left_in(holder, me.pid));
+        assert!(!left.left_in((4242, 100), me.pid), "another holder");
+        assert!(!left.left_in(holder, me.pid + 1), "another process");
+        for change in [
+            |e: &mut Entry| e.process_started += 1,
+            |e: &mut Entry| e.interrupted_at_ms = 0,
+            |e: &mut Entry| e.ended = true,
+        ] {
+            let mut e = left.clone();
+            change(&mut e);
+            assert!(!e.left_in(holder, me.pid), "{e:?}");
         }
     }
 

@@ -2617,3 +2617,59 @@ fn host_run_after_a_restart(tag: &str, kept: bool) {
     assert!(alive(pid));
     std::env::remove_var("AGORA_FAKE_HOST_LOG");
 }
+
+/// t-13472: a keeper that did not answer while its node started keeps that node's agents; when it answers later, the next start of an
+/// agent does not end them, and the next node takes them up.
+#[cfg(unix)]
+#[test]
+fn a_keeper_silent_at_the_nodes_start_does_not_lose_its_agents_at_the_next_launch() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new(
+        "silent",
+        &agent("echo ready; while read a; do echo got-$a; done", ""),
+    );
+    let node = rig.node();
+    let id = rig.launch(&node);
+    wait_for("ready", || screen(&node, &id).contains("ready"));
+    let holder = || {
+        let text = std::fs::read_to_string(rig.hold_pid_file()).expect("hold.pid");
+        text.split_whitespace()
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+            .expect("the holder's pid")
+    };
+    wait_for("the holder in the ledger", || {
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+    });
+    let (first, keeper) = (pid_of(&node, &id), holder());
+    drop(node);
+    let signal = |name: &str| {
+        let done = Command::new("kill")
+            .args([name, &keeper.to_string()])
+            .status();
+        assert!(done.expect("kill").success());
+    };
+    signal("-STOP");
+    let node = rig.node();
+    signal("-CONT");
+    assert!(node.ledger.get(&id).is_some_and(|e| e.still_running()));
+    // It answers again: a second agent starts, in the node itself, and the first one is left alone.
+    let second = rig.launch(&node);
+    wait_for("the second agent", || {
+        screen(&node, &second).contains("ready")
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(alive(first), "the first agent was ended");
+    assert!(!held(&node, &second));
+    assert_eq!(holder(), keeper);
+    drop(node);
+    let node = rig.node();
+    assert_eq!(pid_of(&node, &id), first, "the same process, taken up");
+    type_into(&node, &id, &format!("one{ENTER}"));
+    wait_for("its answer", || screen(&node, &id).contains("got-one"));
+}

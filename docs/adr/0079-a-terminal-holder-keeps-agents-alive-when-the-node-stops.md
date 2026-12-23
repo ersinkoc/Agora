@@ -150,6 +150,9 @@ and typed through them.
    - **Resume** (ADR-0060 and its Amendment A) then brings the conversation back, as after a reboot.
 9. **The ledger** records which agents are held, and by which holder (pid and start time). A node that starts and finds its holder
    alive attaches instead of reporting the agents as interrupted. Only agents whose holder is gone are interrupted.
+   (t-13472: a holder that is alive but silent while the node starts hands nothing over; its agents show as interrupted, still running.
+   When it answers later, the node leaves it and them alone and runs new agents itself, and its next start takes them up. Before, the
+   next start of an agent ended them.)
 
 ## Alternatives considered
 - **ADR-0075's exec in place, Unix only.** It keeps agents across an update, but not across a crash or a stop, and it does nothing

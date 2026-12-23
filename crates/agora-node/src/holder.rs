@@ -843,10 +843,16 @@ impl HeldControl for AgentLink {
     }
 }
 
+/// Says of a running agent the holder `(pid, start time)` lists, by its id and process, that it is not this node's to end
+/// ([`HolderHub::spare`]).
+pub type Spare = dyn Fn(&str, u32, (u32, u64)) -> bool + Send + Sync;
+
 /// Why a connection did not come about.
 enum Why {
     /// Nothing listens: no holder runs.
     NoHolder,
+    /// It keeps an agent the node's start could not take up ([`HolderHub::spare`]): left untouched.
+    Spared,
     Other,
 }
 
@@ -861,6 +867,7 @@ fn open(
     setup: &HolderSetup,
     lose_reply: &Arc<AtomicBool>,
     below_passing: bool,
+    spare: Option<&Spare>,
 ) -> Result<Opened, Why> {
     let socket = socket_path(&setup.home);
     let end = Instant::now() + BUSY_WAIT;
@@ -900,6 +907,16 @@ fn open(
     };
     let (pid, start) = (client.holder_pid, client.holder_start);
     let watch = ProcessWatch::open(pid, start).map_err(|_| Why::Other)?;
+    // t-13472: asked before the attach, which would take their terminals and buffered output.
+    if let Some(spare) = spare {
+        let listed = client.list().map_err(|_| Why::Other)?;
+        if listed
+            .iter()
+            .any(|a| matches!(a.state, AgentState::Running) && spare(&a.agent, a.pid, (pid, start)))
+        {
+            return Err(Why::Spared);
+        }
+    }
     // Everything but `List` waits for `Attach`; a new holder has nothing to hand over.
     let held = client.attach().map_err(|_| Why::Other)?;
     // An older holder is never sent what it cannot read (it would close the link): it has no pipe agents either.
@@ -964,6 +981,8 @@ pub struct HolderHub {
     below_passing: AtomicBool,
     /// t-11636 slice 4b: kept agents' grants waiting for their job to end (the supervision tick asks, [`Self::kept_ends`]).
     kept_ends: crate::kept::KeptEnds,
+    /// t-13472 ([`Self::spare`]).
+    spare: std::sync::OnceLock<Box<Spare>>,
 }
 
 impl HolderHub {
@@ -975,12 +994,21 @@ impl HolderHub {
             lose_reply: Arc::new(AtomicBool::new(false)),
             below_passing: AtomicBool::new(false),
             kept_ends: crate::kept::KeptEnds::default(),
+            spare: std::sync::OnceLock::new(),
         }
     }
 
     /// t-11636 slice 4b: the kept agents' grants this node takes back once their jobs are over.
     pub fn kept_ends(&self) -> &crate::kept::KeptEnds {
         &self.kept_ends
+    }
+
+    /// t-13472: set once the node's start is over. A holder that was silent then handed nothing over; when it answers later, the
+    /// agents `spare` names are still the ledger's interrupted ones and alive. [`Self::session`] then leaves that holder as it is
+    /// (ending them was what it did before) and has no session to give: new agents run in the node, and the node's next start takes
+    /// the spared ones up.
+    pub fn spare(&self, spare: Box<Spare>) {
+        let _ = self.spare.set(spare);
     }
 
     /// Test hook: the next connections speak link version 3 at most, as a holder from before ADR-0162 (b) would make them.
@@ -1069,6 +1097,7 @@ impl HolderHub {
             &self.setup,
             &self.lose_reply,
             self.below_passing.load(Ordering::Acquire),
+            None,
         ) {
             Ok(Opened {
                 session,
@@ -1102,6 +1131,7 @@ impl HolderHub {
             &self.setup,
             &self.lose_reply,
             self.below_passing.load(Ordering::Acquire),
+            self.spare.get().map(|s| s.as_ref()),
         ) {
             Ok(Opened {
                 session: s,
@@ -1115,6 +1145,14 @@ impl HolderHub {
                 } else {
                     None
                 }
+            }
+            Err(Why::Spared) => {
+                // Operational log, not UI text.
+                crate::log_line!(
+                    "holder: it keeps agents this node could not take up at its start (it did not answer then): they run on and are \
+                     taken up at the next start; agents started now run in the node"
+                );
+                None
             }
             Err(Why::Other) => None,
             Err(Why::NoHolder) => self.start_and_open(),
@@ -1141,6 +1179,7 @@ impl HolderHub {
                 &self.setup,
                 &self.lose_reply,
                 self.below_passing.load(Ordering::Acquire),
+                None,
             ) {
                 Ok(Opened {
                     session: s,
