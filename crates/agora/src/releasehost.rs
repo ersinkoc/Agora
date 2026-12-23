@@ -13,6 +13,31 @@ use std::path::Path;
 
 use agora_protocol::release::newer_dotted as newer;
 
+/// A local release folder is file-only. Network mirrors may move across hosts, but only
+/// a mirror explicitly configured with HTTP can use HTTP. Apply this to discovery and every file.
+pub(crate) fn release_curl(url: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("curl");
+    command.args(["--fail", "--silent"]);
+    let scheme = url.split_once("://").map_or("", |(scheme, _)| scheme);
+    if scheme.eq_ignore_ascii_case("file") {
+        command.args(["--proto", "=file", "--no-location"]);
+    } else {
+        let protocols = if scheme.eq_ignore_ascii_case("http") {
+            "=http,https"
+        } else {
+            "=https"
+        };
+        command.args([
+            "--location",
+            "--proto",
+            protocols,
+            "--proto-redir",
+            protocols,
+        ]);
+    }
+    command
+}
+
 /// The release address of the repository the program is published from, and the one it was published from before (GitHub forwards the
 /// old address to the new one after a transfer, but an installed program must not depend on that alone).
 pub(crate) const NEW_BASE: &str = "https://github.com/agorawing/agora/releases/download";
@@ -165,6 +190,36 @@ pub(crate) fn doctor(o: &crate::Opts) -> Vec<agora_node::doctor::Check> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_transports_follow_the_configured_address() {
+        let https = ["--location", "--proto", "=https", "--proto-redir", "=https"];
+        let http = [
+            "--location",
+            "--proto",
+            "=http,https",
+            "--proto-redir",
+            "=http,https",
+        ];
+        for (url, expected) in [
+            ("https://release.test", https.as_slice()),
+            ("http://mirror.test", http.as_slice()),
+            ("HTTP://mirror.test", http.as_slice()),
+            (
+                "file:///tmp/releases",
+                &["--proto", "=file", "--no-location"][..],
+            ),
+            ("other://example.test", https.as_slice()),
+        ] {
+            let cmd = release_curl(url);
+            let args: Vec<_> = cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
+            assert_eq!(
+                args,
+                [&["--fail", "--silent"][..], expected].concat(),
+                "{url}"
+            );
+        }
+    }
 
     fn dir(name: &str) -> std::path::PathBuf {
         let d =

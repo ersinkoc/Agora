@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Adapter registry redirects** (t-10322). `crates/agora/src/adaptercmd.rs` checks the initial registry address and uses
+  its own downloader. Apply the HTTPS redirect rule there too, keeping the local HTTP test path. Cover the index,
+  archive and signature. The separate agent installer already requires HTTPS and allows no redirects in
+  `crates/agora-adapters/src/agent_install.rs`.
 - **What a phone still loses when it drops the page** (t-13424). The words of the chat on screen come back; a draft of a chat already
   left and images waiting to be sent do not. A message held by a silent link also says nothing for about 10 seconds. None of it was
   tried on a real phone. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).

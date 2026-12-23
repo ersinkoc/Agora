@@ -223,6 +223,9 @@ To use another address (a mirror of your own), set `AGORA_RELEASE_URL` to it, or
 folder (`~/.agora`); several addresses on that line are tried in order. For one run, `agora update --release-url ADDRESS` does the same, and
 the install scripts take `--base-url ADDRESS` (Windows: `-BaseUrl`). The addresses end in `/releases/download` (the scripts also accept
 `/releases`). Whatever the address, nothing is installed that the release key does not sign. `agora doctor` shows which one is in use.
+The updater and hub follow redirects to a different host or path. If the configured address starts with HTTPS, every
+redirect must also use HTTPS. An explicitly configured HTTP mirror may use HTTP or HTTPS. Neither can redirect to a local file.
+A local release folder named with `--release-url file:///…` reads files directly and follows no redirects.
 
 Run `agora update` on the hub machine first, then on each connected machine. Update the desktop app
 separately using the installer or the script above. For the browser trust option and terminal link panels,

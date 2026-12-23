@@ -177,13 +177,10 @@ pub(crate) fn keep(
         for t in &manifest.targets {
             let file = staging.join(&t.file);
             let max = release::MAX_PROGRAM_BYTES.to_string();
-            curl(&[
-                "--max-filesize",
-                &max,
-                "-o",
-                &file.to_string_lossy(),
+            curl(
                 &format!("{root}/{}", t.file),
-            ])
+                &["--max-filesize", &max, "-o", &file.to_string_lossy()],
+            )
             .map_err(unreachable)?;
             agora_platform::close_to_others(&file).map_err(|e| fail(e.to_string()))?;
             release::check_program(&file, t).map_err(refused)?;

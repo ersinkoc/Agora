@@ -12,6 +12,7 @@ use std::process::{Command, ExitCode, Stdio};
 use agora_i18n::key;
 use agora_protocol::release::newer_dotted as newer;
 
+use crate::releasehost::release_curl;
 use crate::{home, Opts, Say};
 
 /// The release target of this program, `None` for a platform that ships no binary (one definition, shared with the node).
@@ -26,17 +27,12 @@ pub fn version_from_redirect(url: &str) -> Option<String> {
     (!v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.')).then(|| v.to_string())
 }
 
-pub(crate) fn curl(args: &[&str]) -> Result<String, String> {
-    let out = Command::new("curl")
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--max-time",
-            "300",
-        ])
+pub(crate) fn curl(url: &str, args: &[&str]) -> Result<String, String> {
+    let out = release_curl(url)
+        .args(["--show-error", "--max-time", "300"])
         .args(args)
+        .arg("--url")
+        .arg(url)
         .stdin(Stdio::null())
         .output()
         .map_err(|_| "curl is not installed".to_string())?;
@@ -73,16 +69,14 @@ enum Download {
 /// too, since one sent without a length passes curl's own check.
 fn fetch_program(url: &str, file: &Path, max: u64) -> Result<(), Download> {
     use std::io::Read;
-    let mut child = Command::new("curl")
+    let mut child = release_curl(url)
         .args([
-            "--fail",
-            "--silent",
             "--show-error",
-            "--location",
             "--max-time",
             "300",
             "--max-filesize",
             &max.to_string(),
+            "--url",
             url,
         ])
         .stdin(Stdio::null())
@@ -122,17 +116,15 @@ fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String
     use std::io::Read;
     const STATUS_BYTES: usize = b"\n404".len();
     let output_limit = max + STATUS_BYTES;
-    let mut child = Command::new("curl")
+    let mut child = release_curl(url)
         .args([
-            "--fail",
-            "--silent",
-            "--location",
             "--max-time",
             SMALL_FETCH_SECONDS,
             "--max-filesize",
             &max.to_string(),
             "--write-out",
             "\n%{http_code}",
+            "--url",
             url,
         ])
         .stdin(Stdio::null())
@@ -431,7 +423,7 @@ fn fetch(
         Err(Download::TooLarge) => return Err((key!("cli-update-checksum"), String::new())),
         Err(Download::Failed(e)) => return Err(fail(e)),
     }
-    let sum_text = curl(&[&format!("{url}.sha256")]).map_err(fail)?;
+    let sum_text = curl(&format!("{url}.sha256"), &[]).map_err(fail)?;
     let want = sum_text
         .split_whitespace()
         .next()
@@ -443,7 +435,7 @@ fn fetch(
     match (release_key(o), o.unsigned) {
         (Some(key_file), _) => {
             let sig = dir.join(format!("{name}.sig"));
-            curl(&["-o", &sig.to_string_lossy(), &format!("{url}.sig")]).map_err(fail)?;
+            curl(&format!("{url}.sig"), &["-o", &sig.to_string_lossy()]).map_err(fail)?;
             let status = Command::new("ssh-keygen")
                 .args(["-Y", "verify", "-f"])
                 .arg(&key_file)
@@ -792,15 +784,17 @@ pub(crate) fn latest_of(base: &str) -> Option<String> {
         base.trim_end_matches('/').trim_end_matches("/download")
     );
     // The second `--max-time` is the one curl uses: a host that never answers costs a minute, not the five of a download.
-    curl(&[
-        "--max-time",
-        SMALL_FETCH_SECONDS,
-        "-o",
-        agora_platform::NULL_DEVICE,
-        "-w",
-        "%{url_effective}",
+    curl(
         &latest,
-    ])
+        &[
+            "--max-time",
+            SMALL_FETCH_SECONDS,
+            "-o",
+            agora_platform::NULL_DEVICE,
+            "-w",
+            "%{url_effective}",
+        ],
+    )
     .ok()
     .as_deref()
     .and_then(version_from_redirect)

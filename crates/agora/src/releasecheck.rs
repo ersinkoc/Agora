@@ -19,7 +19,7 @@ use agora_node::doctor::{Check, Status};
 use agora_node::release;
 use agora_protocol::release::{channel_of, newer, version_shape};
 
-use crate::update::{create_staging_dir, curl, fetch_small, version_from_redirect};
+use crate::update::{create_staging_dir, fetch_small, latest_of};
 
 /// The hub's own settings file, in its data folder.
 pub(crate) const POLICY_FILE: &str = "hub-policy.toml";
@@ -33,8 +33,6 @@ const JITTER_MS: u64 = 30 * 60 * 1000;
 const FIRST_FLOOR_MS: u64 = 10 * 60 * 1000;
 /// When the last check ended (milliseconds), in the known releases' folder, so a restart does not check again at once.
 const CHECKED_FILE: &str = "checked-ms";
-/// How long the lookup of the newest release's address may take.
-const LATEST_SECONDS: &str = "60";
 
 /// What `hub-policy.toml` says about the check.
 #[derive(Debug, PartialEq, Eq)]
@@ -226,25 +224,7 @@ pub(crate) struct Host {
 
 impl Feed for Host {
     fn latest(&self) -> Option<String> {
-        let latest = format!(
-            "{}/latest",
-            self.base
-                .trim_end_matches('/')
-                .trim_end_matches("/download")
-        );
-        // The second `--max-time` is the one curl uses.
-        curl(&[
-            "--max-time",
-            LATEST_SECONDS,
-            "-o",
-            agora_platform::NULL_DEVICE,
-            "-w",
-            "%{url_effective}",
-            &latest,
-        ])
-        .ok()
-        .as_deref()
-        .and_then(version_from_redirect)
+        latest_of(&self.base)
     }
 
     fn get(&self, version: &str, file: &str, max: usize) -> Option<Vec<u8>> {
