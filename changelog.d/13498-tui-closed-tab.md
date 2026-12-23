@@ -1,1 +1,0 @@
-- Closing a tab in the terminal client no longer says the agent is running when it has finished or its machine is away (t-13498).

@@ -1,1 +1,0 @@
-- A plugin’s open panel goes on working after “What it can see and do” is saved unchanged in Plugins. Before, it stopped getting updates and answers until it was opened again.

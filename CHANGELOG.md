@@ -6,6 +6,60 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.95
+
+### Before you update
+- **Approval cards in 0.3.94 and earlier can show less than a request holds.** In a long request that the machine cut they can even show a command that is not the request's own. Until you have updated, open the full request before you allow it, and refuse one that does not say what it will do. Part of the fix is in the window, which comes with the hub (the desktop app opens the hub's window too), and part is on each machine: update every machine, then reload open windows. The terminal client shows a request as it came and was not affected by the window's part.
+- Once per machine, after the update and at a moment when every agent and open terminal on it may end, run `agora down --agents`, then `agora`, unless you already did so with 0.3.93 or 0.3.94. It replaces the program that holds the machine's agents.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 their screen itself is kept.
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- Known, and in earlier versions too: when a machine is so busy that the program holding its agents gives no answer for more than ten seconds while Agora runs, Agora ends the agents there and starts them again. We are working on it.
+
+### What you approve
+- An approval card says what its short form leaves out: a request that shows as `ls` but also sets a folder or variables has the line "Also in the request: cwd, env" under it, wherever Allow is beside it.
+- A long request that the machine cut could show a command from inside another field instead of its own. The card now reads only the request's own fields, shows a request that names a field twice as it came, and shows the shell when it is not one of the system's.
+- An agent's request says what it is for in more cases: one that names only a tool call shows that call's command or files, every file it
+  would change is listed, and up to 4 KiB of the request is shown instead of 300 characters. When the agent asks you to choose between several
+  answers, the card lists them and says which one **Allow** gives; before, Allow sent the first one without a word. A request whose agent
+  said nothing about it says so.
+- Known: an agent's plan is shown as the raw text of the request, and the terminal client lists choices and files as the agent's machine sent them, not yet as a list.
+
+### Agents
+- A question a Claude Code agent asks after Agora itself was restarted under it reaches your windows again. Before, an agent that kept
+  running through the restart had its questions refused, and they could be answered only in its terminal.
+- A conversation that Claude Code moved to a new file still shows all its turns, each once, after the older file was deleted. Before,
+  the turns from before the move were missing from the chat.
+- Agora starting while the process that keeps a machine's agents is slow to answer no longer costs those agents their work: they run on, and Agora takes them up at its next start.
+- An agent whose terminal has been blank for a minute is no longer shown as idle, and an agent that writes to it is told why its message waits.
+- Clients that show only a tool call’s JSON-RPC error message now show the error code or the standard diagnostic. An unavailable team tool names the missing capability.
+
+### The window
+- A preview opened from a suggestion or by entering a port now waits up to five seconds for the hub to learn about it. A fast click could say the preview had ended while it was still opening.
+- Lock now ends what the session left in the window: the next person who signs in no longer sees the work, copied text, open questions (Give to an agent, Close agent) or other things of the person before, and after the window locked, open windows are closed for whoever signs in next.
+- What you type in a chat while your last message is still on its way is kept when you leave the chat before its answer; if that message then did not go, it comes back before what you typed. Before, the later words were gone.
+- A Team chat message you typed and did not send is still there when you come back from another tab or place, in the room it was written for; a message that was on its way and did not go comes back too.
+- A Team chat message that was sent while you chose another room leaves the box. Before, it stayed there as if unsent, and changing it sent it a second time.
+- A Mark done or Send to review that fails keeps its question open, with the reason you typed and why it failed.
+- While a new or changed task is being saved, Escape or a click outside no longer closes the editor; Cancel still does, and if the save then fails the board says so.
+- A card in a flow says "Checking" only while a check runs; a card whose run waits at its check (its machine away after the flow
+  went on again) says Waiting.
+- A plugin’s open panel goes on working after “What it can see and do” is saved unchanged in Plugins. Before, it stopped getting updates and answers until it was opened again.
+
+### The terminal client
+- The terminal client tells you when a request has already ended and whether it was allowed or denied if the machine reported that decision.
+- After you sign out the terminal client from another window, it tells you how to sign in again and stops retrying. It still reconnects after an outage.
+- Closing a terminal window while the terminal client runs in it now ends the client cleanly.
+- Closing a tab in the terminal client no longer says the agent is running when it has finished or its machine is away.
+
+### The hub and updates
+- The hub no longer keeps what a returning window missed in memory for as long as that window stays open. Windows that come back after a
+  pause or a hub restart now cost it a small part of what they did.
+- The updater and hub now keep HTTPS release downloads on HTTPS across redirects, including repository moves. Explicit HTTP mirrors still work.
+- When a standby's copy of the hub no longer matches and is set aside, the kept copy now holds its newest events too. Before, those
+  still in the database's log were lost.
+
 ## 0.3.94
 
 ### Before you update

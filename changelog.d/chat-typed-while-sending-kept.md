@@ -1,1 +1,0 @@
-- What you type in a chat while your last message is still on its way is kept when you leave the chat before its answer; if that message then did not go, it comes back before what you typed. Before, the later words were gone.

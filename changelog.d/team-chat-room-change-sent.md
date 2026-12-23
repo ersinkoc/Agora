@@ -1,1 +1,0 @@
-- A Team chat message that was sent while you chose another room leaves the box. Before, it stayed there as if unsent, and changing it sent it a second time.

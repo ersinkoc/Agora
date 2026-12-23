@@ -1,1 +1,0 @@
-- Lock now ends what the session left in the window: the next person who signs in no longer sees the work, copied text, open questions (Give to an agent, Close agent) or other things of the person before, and after the window locked, open windows are closed for whoever signs in next.

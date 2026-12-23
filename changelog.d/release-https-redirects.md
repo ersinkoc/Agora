@@ -1,1 +1,0 @@
-- The updater and hub now keep HTTPS release downloads on HTTPS across redirects, including repository moves. Explicit HTTP mirrors still work (t-10322).

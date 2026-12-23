@@ -1,2 +1,0 @@
-- An approval card says what its short form leaves out: a request that shows as `ls` but also sets a folder or variables has the line "Also in the request: cwd, env" under it, wherever Allow is beside it (F518952).
-- A long request that the machine cut could show a command from inside another field instead of its own. The card now reads only the request's own fields, shows a request that names a field twice as it came, and shows the shell when it is not one of the system's (F518953).

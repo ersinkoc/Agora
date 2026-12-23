@@ -1,1 +1,0 @@
-- The terminal client tells you when a request has already ended and whether it was allowed or denied if the machine reported that decision (t-13498).

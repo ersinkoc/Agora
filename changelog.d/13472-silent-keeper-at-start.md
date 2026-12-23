@@ -1,1 +1,0 @@
-- Agora starting while the process that keeps a machine's agents is slow to answer no longer costs those agents their work: they run on, and Agora takes them up at its next start (t-13472).
