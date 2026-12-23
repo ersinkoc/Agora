@@ -132,12 +132,12 @@ after loading more. The separate **History** action in the terminal menu shows G
 
 **Context** shows how much of the agent's context window is in use when the agent reports it.
 Open **Usage** and look under **Plan limits** for limits the agent reports. If no limits appear,
-that does not mean you have run out. In builds with Antigravity chat support for limits, the terminal
-and chat kinds share the same reading from `agy usage --json`.
+that does not mean you have run out. For Antigravity, the terminal and chat versions both read plan limits
+from `agy usage --json`.
 
 ## Switch conversations in a Claude Code terminal
 
-In 0.3.76 on Linux and macOS, use the main interactive Claude Code terminal to switch conversations.
+On Linux, macOS and Windows, use the main interactive Claude Code terminal to switch conversations.
 Type `/resume` and choose an earlier conversation from the same project folder and account, or type
 `/clear` to start a fresh conversation. Once the machine verifies the switch, **Resume** and restart
 both return to the conversation you just opened. A subagent or a one-off command cannot change that choice.
@@ -146,7 +146,7 @@ If the machine cannot verify the switch or another agent already has that conver
 choice stays the same. If you see “A report named a different conversation”, choose **Start an agent**
 and select **Continue one** under **Start with** to pick the conversation yourself.
 
-Windows support arrived after 0.3.77. On supported Windows builds the machine also verifies that the
+On Windows the machine also verifies that the
 main terminal ran the installed session hook before saving the new conversation.
 
 ## Manage agents from the machine where they run
