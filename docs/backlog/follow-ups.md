@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Check replacement permissions with a restrictive umask** (t-13417). On Linux at `bb9f8f66d`, the same
+  `agora-node` test binary passed both `files::tests::a_replaced_file_keeps_its_permission_bits` and
+  `modes_never_give_group_or_other_write` under `0022`. Under `0077`, replacing files yielded `0700` and
+  `0600` where the tests expected `0750` and `0644`. Check which bits replacement should preserve while
+  keeping new files private and excluding group and other write access.
+
 - **A window checking its session can hold a runtime worker** (t-13504). During a slow node commit a command waited
   6,008 ms for the store. The single-worker test
   `a_window_waiting_for_access_leaves_another_heartbeat_live_and_observes_revocation` was red on bb9f8f66d.
@@ -891,14 +897,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   font state and counts width at the next timeout before changing the wait or the measurement.
 - `E2E_ENGINE=webkit node scripts/e2e-agent-use.mjs` on Linux (2026-12-22, t-12872) measured five controls under
   2 px just after switching to 480 px, once in three runs of the same build. The row was already flex and the next
-  check found all three sort buttons. Both repeats measured zero tiny controls. Capture the boxes and frame timing
-  at the first measurement before changing the test.
+  check found all three sort buttons. Both repeats measured zero tiny controls. On blackview
+  (t-13417, web build `4d8706f62`), three more runs on two CPUs measured all five controls 24 px high at the
+  first check. One check ran before the first animation callback after the probe was installed and two after one
+  callback. Keep the boxes and frame timing on a miss before changing the test.
 - `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
   (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
   reproduced in three isolated mouse runs on two CPUs either (t-13417, Linux, CLI `1d09e0314`): each probe recorded
   the press, release and wheel at column 31, row 19. Keep the client's log on a miss (`docs/design/testing.md`).
 - **Why Chromium's network process dies on CI's runner is not known** (t-12441, t-12803, t-12840). The browser checks name it now, and the
-  ones that load most do the cut step again (`docs/design/testing.md`). Four CI scripts start Chromium themselves and print no note:
+  ones that load most do the cut step again (`docs/design/testing.md`). One Linux `e2e-card-fit` run on two CPUs
+  (t-13417, `a9633d3dc`) passed all six checks without a network retry in 184 s (39 designs and 40 previews in
+  English, Turkish and English with forced colours). Four CI scripts start Chromium themselves and print no note:
   `e2e-connect-src`, `e2e-plugin-presentation`, `e2e-preview-inspection-gestures`, `e2e-window-clipboard`.
 - A person who clicked through a certificate warning may have to reload the window after Chromium's network process died: with such an
   exception its WebSocket did not come back in Chrome 159 on macOS (t-12839, `docs/design/testing.md`). Rare; nothing is built for it.
