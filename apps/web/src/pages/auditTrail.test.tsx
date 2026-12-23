@@ -29,4 +29,30 @@ describe('Activity', () => {
     await show(async () => ({ ok: true, rows: rows(3), older: false }));
     expect(host.textContent).not.toContain(t('audit-older-left-out', { count: 3 }));
   });
+  it('says, for one person, that nothing was done by them rather than that nothing happened (F519064)', async () => {
+    const asked: string[] = [];
+    await show(async (who) => { asked.push(who); return { ok: true, rows: who ? [] : rows(3), older: false }; });
+    const input = host.querySelector('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'zeynep');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(asked.at(-1)).toBe('zeynep');
+    expect(host.textContent).not.toContain(t('audit-empty'));
+    expect(host.textContent).toContain(t('audit-empty-person', { who: 'zeynep' }));
+    // A name typed as people write it is said as the id it was asked as (F519062).
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Zeynep K.');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(asked.at(-1)).toBe('Zeynep K.');
+    expect(host.textContent).toContain(t('audit-empty-person', { who: 'zeynep-k' }));
+    // With nobody chosen, an empty trail still says nothing has happened.
+    await show(async () => ({ ok: true, rows: [], older: false }));
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(host.textContent).toContain(t('audit-empty'));
+  });
 });

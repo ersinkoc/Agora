@@ -1179,6 +1179,7 @@ audit-person = Person
 audit-session = session { $id }
 audit-session-hint = Each sign-in is its own session: two windows of the same person show different ones.
 audit-empty = Nothing has happened yet.
+audit-empty-person = No entries under “{ $who }”. Write the name as the list shows it.
 audit-older-left-out = Only the newest { $count } are shown here; older ones are left out.
 audit-owner-only = Only the owner can see the activity.
 audit-signed-out = You are signed out. Sign in again to see the activity.

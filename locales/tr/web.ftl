@@ -1111,6 +1111,7 @@ audit-person = Kişi
 audit-session = oturum { $id }
 audit-session-hint = Her giriş ayrı bir oturumdur: aynı kişinin iki penceresi farklı oturumlar gösterir.
 audit-empty = Henüz bir şey olmadı.
+audit-empty-person = “{ $who }” adıyla kayıt yok. Adı listede göründüğü gibi yazın.
 audit-older-left-out = Burada yalnızca en yeni { $count } kayıt gösteriliyor; daha eskiler gösterilmiyor.
 audit-owner-only = Hareketleri yalnızca Agora'nın sahibi görebilir.
 audit-signed-out = Oturumunuz kapandı. Hareketleri görmek için yeniden giriş yapın.

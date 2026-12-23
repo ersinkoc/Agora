@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { actionKey, outcomeKind, outcomeMark, type AuditResult, type AuditRow } from '../net/audit';
+import { actionKey, outcomeKind, outcomeMark, personId, type AuditResult, type AuditRow } from '../net/audit';
 import { errorText } from '../net/errorText';
 import { getLanguage, t } from '../i18n';
 import { CodeDetails } from '../components/CodeDetails';
@@ -9,9 +9,14 @@ import { SettingsCard } from '../components/SettingsCard';
 export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult> }) {
   const [who, setWho] = useState('');
   const [result, setResult] = useState<AuditResult | undefined>();
+  // F519064: the person the shown result was asked for, so an empty one says it of them (not of the field while it is being typed).
+  const [resultWho, setResultWho] = useState('');
   useEffect(() => {
     let live = true;
-    const timer = setTimeout(() => { void load(who.trim()).then((r) => { if (live) setResult(r); }, () => { if (live) setResult({ ok: false, reason: 'failed' }); }); }, who ? 250 : 0);
+    const asked = who.trim();
+    // Said as the id that was asked for (F519062: the name typed, as the hub makes an id of it), or as typed when none can come of it.
+    const done = (r: AuditResult) => { if (live) { setResult(r); setResultWho(personId(asked) || asked); } };
+    const timer = setTimeout(() => { void load(asked).then(done, () => done({ ok: false, reason: 'failed' })); }, who ? 250 : 0);
     return () => { live = false; clearTimeout(timer); };
   }, [who, load]);
   return (
@@ -26,7 +31,7 @@ export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult
       {result === undefined ? null : !result.ok ? (
         <p className="m-0 px-4 pb-4" role="alert">{t(`audit-${result.reason}`)}</p>
       ) : result.rows.length === 0 ? (
-        <p className="m-0 px-4 pb-4 text-muted">{t('audit-empty')}</p>
+        <p className="m-0 px-4 pb-4 text-muted">{resultWho ? t('audit-empty-person', { who: resultWho }) : t('audit-empty')}</p>
       ) : (
         <ul className="m-0 grid min-w-0 list-none p-0">
           {result.rows.map((r) => {

@@ -1,0 +1,1 @@
+- Activity filtered to one person with no entries no longer says "Nothing has happened yet."; it says there are no entries under that name and to write it as the list shows it (t-13705).
