@@ -946,6 +946,37 @@ under 1.5 s. Event times are not used: they are each machine's clock, and a mach
 needs no protocol change, and it covers every cause: the hub's buffer, the window's own, and the network. Phones and hidden pages do
 not measure it.
 
+### Board freshness on a slow phone connection (t-13668, 2026-12-23)
+
+On blackview Linux at `604cf63e6`, a release hub and node served the production web build to headless Chromium.
+Each run used a new home, one project, 39 idle fake terminal agents and one writer using `agora_fake_agent::flood`.
+The writer ran at the rate its terminal accepted. Four agents took turns adding one task per second to the same
+board for 90 seconds after a seed task. Both windows showed the board throughout. No terminal pane was open.
+
+The desktop window was 1440 × 900 on loopback. The second window was a separate Chromium browser at 390 × 844,
+with 6× CPU slowdown. After sign-in and first load, a loopback TCP relay limited each direction to 1 Mbit/s
+and added 100 ms each way. Times run from sending the local task creation call to the first animation frame
+that saw the new total in the board's column counters. This includes the call and rendering up to that frame,
+but excludes physical display latency. Each cell gives median / p95 / maximum in milliseconds.
+
+| Run order | Desktop | Phone | Writer MB/s | Hub PSS at start / peak / end, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 105 / 149 / 161 | — | 84.5 | 33.5 / 34.6 / 34.6 |
+| 2 | 103 / 154 / 183 | 249 / 306 / 327 | 78.7 | 36.5 / 37.4 / 37.4 |
+| 3 | 115 / 167 / 180 | 266 / 385 / 456 | 54.6 | 36.2 / 37.0 / 31.7 |
+| 4 | 99 / 160 / 177 | — | 77.3 | 32.9 / 33.8 / 33.7 |
+
+Every count arrived before the next change. The phone caught up with the final change in 204 and 302 ms.
+Neither slow connection closed. Desktop p95 ranged from 149 to 160 ms alone and 154 to 167 ms with the phone.
+The ranges overlap. The writer's throughput varied, and other Git processes ran during the third pass, so
+these four runs cannot isolate a small cost to the desktop.
+
+The table uses once-a-second samples of the hub's proportional resident memory from before the writer started
+through the end of the load. Peak growth was at most 1.1 MiB in each run. The hub ended the paired runs with
+the same 19 open descriptors it started with. The phone's relay delivered only 2.0 and 2.1 kbit/s on average.
+Heavy terminal output stayed off the board connection. This workload left room on the link and cannot bound
+the delay when the event stream itself exceeds the reader's bandwidth, as in t-5189.
+
 ### Bounding a slow window's staleness: the proposal (t-6736, 2026-12-13)
 
 **Status.** A proposal with numbers, for agent-224 to decide whether to build. Nothing in the hub is changed. It consolidates what t-5189 and
