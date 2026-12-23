@@ -241,6 +241,8 @@ lower. A higher limit stays as it is. This does not change your shell's limit. W
 `agora down` and `agora`, with its old limit. If this still prevents starts, save your work and wait until you can stop
 **all agents and open Agora terminals on this machine**. Then run `agora down --agents`. Once it succeeds, run `agora`. The next agent that needs
 a keeper can start a new one. Your login entries stay in place.
+With automatic resume on, agents with a saved conversation can return on their own, but you need to restart other agents and
+reopen terminals by hand, and even returning agents won't receive unread messages from the previous run.
 
 ### Preview releases
 

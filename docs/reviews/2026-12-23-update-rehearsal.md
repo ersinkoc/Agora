@@ -1,0 +1,72 @@
+# Updating from 0.3.93 to 0.3.95 on Linux
+
+On blackview, all 12 processes survived each ordinary update, including the two confined agents. A full stop with
+`agora down --agents` ended all 12. With automatic resume on, both chats and the four terminal agents given saved
+conversations returned in new processes. Their new inboxes did not receive the old runs' unread messages.
+
+## Three passes
+
+Each pass used a fresh home, project, PID namespace and private loopback network. One hub and one node ran on the
+same machine with `resume = "auto"`. The eight terminal agents and two chats used `agora-fake-agent`. Two more
+terminals ran plain shells. The installed services were outside the sandbox.
+
+The published Linux x86-64 programs matched their release SHA-256 files
+([0.3.93](https://github.com/ersinkoc/Agora/releases/tag/v0.3.93), prefix `1a59fd74`, and
+[0.3.95](https://github.com/ersinkoc/Agora/releases/tag/v0.3.95), prefix `8c56d82c`). A local mirror signed with a test
+key served the same bytes to `agora update`. After `agora down` and `agora`, both service version files said 0.3.95.
+The original 0.3.93 keeper (PID 109) kept its start time in each pass.
+
+| Pass | During the update | From starting down to a shell reply | From browser socket close to that reply | Unread before → after |
+| --- | --- | ---: | ---: | --- |
+| Quiet | No accompanying build | 2.872 s | 2.688 s | 1 → 1 |
+| Build | One node build at nice 19, idle I/O, three jobs | 1.287 s | 1.041 s | 1 → 1 |
+| Saved | Four terminal agents with saved session IDs | 2.961 s | 2.719 s | 2 → 2 |
+
+These are upper bounds on the interruption. Chromium kept the window open and sent numbered echo commands until
+it saw a reply. Probe spacing and reconnect timing vary. A single faster reply during the build says little about
+the effect of load. The window offered to reload after the update.
+
+## Processes and screens
+
+Each PID below was the same before and after the ordinary update. The Linux process start times matched too.
+The state and visible output columns apply to all three passes except where marked. The last column gives the
+result of the later full stop, once the working chat had completed its turn.
+
+| Agent | Quiet PID | Build PID | Saved PID | State | Screen or mail before and after | After a full stop |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| 1 | 111 | 111 | 111 | unknown | up | Auto in Saved only |
+| 2 | 136 | 136 | 136 | unknown | up, one unread | Auto in Saved only |
+| 3 | 160 | 162 | 160 | unknown | line3999 and ready-long | Start again |
+| 4 | 183 | 185 | 183 | unknown | ready-term, in Saved up and one unread | Start again |
+| 5 | 206 | 208 | 207 | unknown | ready-term | Start again |
+| 6 | 230 | 232 | 231 | unknown | ready-term | Start again |
+| 7 confined | 266 | 268 | 267 | unknown | ready-caged | Auto in Saved only |
+| 8 confined | 302 | 304 | 303 | unknown | ready-caged | Auto in Saved only |
+| 9 chat | 331 | 333 | 332 | working | STARTED, went idle when released after restart | Auto |
+| 10 chat | 362 | 365 | 363 | idle | Hello | Auto |
+| 11 shell | 389 | 392 | 390 | unknown | SAMPLE10 | Start again |
+| 12 shell | 414 | 417 | 415 | unknown | SAMPLE11, then live echo | Start again |
+
+## After stopping the keeper
+
+Each `agora down --agents` reported “Stopped 12 agents.” No fake agent or shell survived. After `agora`,
+the node logged 12 interrupted, 2 to bring back and 10 without a session in Quiet and Build. In Saved the counts
+were 12, 6 and 6. No agent fell outside policy, hit the limit or was in cooldown. See
+`crates/agora-node/src/daemon/node.rs` lines 1476–1492 at v0.3.95. The other rows said “Stopped with its machine”
+in the window and `interrupted` / `start-again` in the agent list.
+
+In Saved, the fake kinds declared session ID arguments, resume arguments and a session file pattern. The test
+seeded four matching JSONL records. All four IDs appeared on the new processes, including both confined ones.
+This checks which conversation the node requested. Only a real provider could confirm how it restores its contents.
+
+Before the full stop, both direct messages were in the node's inbox files. Afterwards both were still in the node
+event log and hub database, and neither was in the inbox files. Agent 2 resumed automatically and received only
+four presence notices. Agent 4 started a new conversation with `agora agent resume agent-4 --again` and received
+an empty inbox. The ordinary inbox belongs to one run (`crates/agora-node/src/inbox_store.rs`, lines 1–14).
+Handle pending agent messages before a full stop.
+
+## Not tried
+
+Real providers, installed login services, other operating systems, separate machines, public network delivery and
+production signature verification. The long terminal wrote 4,000 numbered lines. We checked the visible tail
+before and after the update, without comparing every line of scrollback.
