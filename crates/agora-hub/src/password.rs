@@ -714,6 +714,13 @@ mod tests {
         Client::new(Some(IpAddr::from([203, 0, 113, last])), "")
     }
 
+    /// A guard whose monotonic clock stands still, for tests that give the wall time as fixed numbers: beside the real one, each
+    /// millisecond that passed between two tries would move a lock's end by one.
+    fn still_guard() -> Guard {
+        let still = std::time::Instant::now();
+        Guard::with_mono(crate::ratchet::Mono::fake(move || still))
+    }
+
     /// A guard whose monotonic clock the test moves by hand: `at(wall_ms, mono_s)` sets both clocks, then the test calls the guard.
     fn hand_guard() -> (Guard, impl Fn(u64, u64)) {
         use std::sync::{Arc, Mutex};
@@ -976,7 +983,7 @@ mod tests {
 
     #[test]
     fn f383_an_ended_password_lockout_does_not_return_after_clock_rollback() {
-        let guard = Guard::new();
+        let guard = still_guard();
         let client = remote(1);
         for _ in 0..ADDRESS_FREE_FAILURES {
             assert_eq!(guard.attempt(&client, Scope::AddressOnly, 0), Ok(()));
@@ -1007,7 +1014,7 @@ mod tests {
     #[test]
     fn verifies_f383_password_lockout_deadline_boundaries() {
         let locked = |last| {
-            let guard = Guard::new();
+            let guard = still_guard();
             let client = remote(last);
             for _ in 0..ADDRESS_FREE_FAILURES {
                 guard.attempt(&client, Scope::AddressOnly, 10).unwrap();
@@ -1039,7 +1046,7 @@ mod tests {
 
     #[test]
     fn an_ipv6_host_is_one_address_however_many_it_uses() {
-        let g = Guard::new();
+        let g = still_guard();
         for i in 0..ADDRESS_FREE_FAILURES {
             let a: IpAddr = format!("2001:db8:1:2::{}", i + 1).parse().unwrap();
             assert_eq!(g.attempt(&Client::new(Some(a), ""), Scope::All, 0), Ok(()));
@@ -1052,7 +1059,7 @@ mod tests {
 
     #[test]
     fn the_global_cap_locks_everyone_but_loopback_and_passkeys() {
-        let g = Guard::new();
+        let g = still_guard();
         let mut last = 0u8;
         let mut failures = 0;
         while failures < GLOBAL_FREE_FAILURES {
@@ -1079,7 +1086,7 @@ mod tests {
 
     #[test]
     fn f423_a_success_at_the_global_threshold_does_not_leave_a_lockout() {
-        let g = Guard::new();
+        let g = still_guard();
         for last in 1..GLOBAL_FREE_FAILURES {
             assert_eq!(g.attempt(&remote(last as u8), Scope::All, 0), Ok(()));
         }
@@ -1103,7 +1110,7 @@ mod tests {
     #[test]
     fn verifies_f423_success_recomputes_the_global_deadline() {
         let fill = |failures: u32| {
-            let guard = Guard::new();
+            let guard = still_guard();
             for last in 1..=failures {
                 guard.attempt(&remote(last as u8), Scope::All, 10).unwrap();
             }
@@ -1132,7 +1139,7 @@ mod tests {
 
     #[test]
     fn loopback_is_never_locked_for_more_than_a_minute() {
-        let g = Guard::new();
+        let g = still_guard();
         let owner = Client::new(Some("::1".parse().unwrap()), "");
         let mut now = 0;
         for _ in 0..40 {
@@ -1148,7 +1155,7 @@ mod tests {
 
     #[test]
     fn passkey_tries_neither_fill_nor_drain_the_hub_wide_cap() {
-        let g = Guard::new();
+        let g = still_guard();
         // Many passkey misses from many addresses: the global cap is untouched.
         for last in 0..100u8 {
             for _ in 0..ADDRESS_FREE_FAILURES {
@@ -1195,7 +1202,7 @@ mod tests {
     /// next valid try is not refused by a lockout the valid one made itself.
     #[test]
     fn a_valid_try_after_an_expired_lockout_changes_nothing() {
-        let g = Guard::new();
+        let g = still_guard();
         let c = remote(77);
         for _ in 0..ADDRESS_FREE_FAILURES {
             assert_eq!(g.attempt(&c, Scope::AddressOnly, 0), Ok(()));
@@ -1228,7 +1235,7 @@ mod tests {
     /// A valid try for an address with no failures leaves no trace, and one that overlaps another try keeps that try's count.
     #[test]
     fn a_valid_try_leaves_no_trace_and_keeps_what_overlapped_it() {
-        let g = Guard::new();
+        let g = still_guard();
         let c = remote(78);
         let undo = g.attempt_undoable(&c, Scope::AddressOnly, 0).unwrap();
         g.undo(undo);
@@ -1408,7 +1415,7 @@ mod tests {
         let from = |last: u8| Client::new(Some(IpAddr::from([198, 51, 100, last])), "ua");
         for (first, second) in [(1u8, 2u8), (2, 1)] {
             // 48 failures from others, then two tries in flight: the 49th and the 50th (which reaches the hub-wide lock).
-            let g = Guard::new();
+            let g = still_guard();
             for i in 0..48u8 {
                 g.attempt(&from(100 + i), Scope::All, 1_000 + u64::from(i))
                     .unwrap();
@@ -1434,7 +1441,7 @@ mod tests {
     #[test]
     fn f2794_a_success_never_takes_another_addresss_try() {
         let from = |last: u8| Client::new(Some(IpAddr::from([198, 51, 100, last])), "ua");
-        let g = Guard::new();
+        let g = still_guard();
         for i in 0..49u8 {
             g.attempt(&from(100 + i), Scope::All, 1_000 + u64::from(i))
                 .unwrap();
@@ -1464,7 +1471,7 @@ mod tests {
     fn giving_back_a_try_under_a_lock_another_set_recounts_the_lock() {
         let from = |last: u8| Client::new(Some(IpAddr::from([198, 51, 100, last])), "ua");
         for by_undo in [false, true] {
-            let g = Guard::new();
+            let g = still_guard();
             for i in 0..48u8 {
                 g.attempt(&from(100 + i), Scope::All, 1_000 + u64::from(i))
                     .unwrap();
@@ -1488,7 +1495,7 @@ mod tests {
             );
         }
         // The other side: still at the limit after the give-back (51 → 50), the lock stays, recounted one doubling shorter.
-        let g = Guard::new();
+        let g = still_guard();
         for i in 0..48u8 {
             g.attempt(&from(100 + i), Scope::All, 1_000 + u64::from(i))
                 .unwrap();
