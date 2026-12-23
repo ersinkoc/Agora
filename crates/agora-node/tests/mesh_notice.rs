@@ -694,7 +694,9 @@ fn a_text_the_rule_gave_up_on_is_never_written_later() {
     }
     let env = Env::new("abandon", "");
     let id = env.ready_terminal("tell");
-    // Something ahead on the line for 4 s (as a write to a program that is not reading would be).
+    // Something ahead on the line until a try gave up (as a write to a program that is not reading would be), however late the busy
+    // machine starts that try. `let_go` dropped lets the line move on, also when this test fails.
+    let (let_go, held) = std::sync::mpsc::channel::<()>();
     env.node()
         .supervisor
         .lock()
@@ -703,7 +705,9 @@ fn a_text_the_rule_gave_up_on_is_never_written_later() {
         .unwrap()
         .input_handle()
         .unwrap()
-        .then(0, |_| std::thread::sleep(Duration::from_secs(4)))
+        .then(0, move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(60));
+        })
         .unwrap();
     env.send(&id, &["hello"]);
     env.wait("a try given up", || {
@@ -711,6 +715,7 @@ fn a_text_the_rule_gave_up_on_is_never_written_later() {
             "mesh_notice {id} count=1 skipped reason=not_ready "
         ))
     });
+    drop(let_go);
     let entered = format!("SUBMITTED:{}", notice());
     env.wait("the notice entered by a later try", || {
         env.screen(&id).contains(&entered)
