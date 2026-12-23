@@ -231,8 +231,37 @@ fn a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps() {
     // What a window would read about them goes through the hub too.
     let (_, status, _) = run(&home, &["status"]);
     assert!(status.contains("agents running"), "{status}");
-    // Let the node's batches and the hub's projection land (the node writes its event log and transcripts within a second).
-    std::thread::sleep(Duration::from_secs(3));
+    // The prompt follows sign-in. Its text goes to the transcript. Wait for the
+    // chat to work and return to idle in the hub and see that same final event
+    // on disk at the node. Its initial idle event is too early.
+    use agora_protocol::v1::{event::Body, AgentState, Event};
+    use prost::Message;
+    let first_words = &instruction.as_bytes()[..40];
+    let hub = agora_hub::store::open_reader(&home.join("hub/hub.db")).unwrap();
+    wait_for("the Helper turn on disk", Duration::from_secs(30), || {
+        if holding(&home.join("data/transcripts"), first_words).is_empty() {
+            return false;
+        }
+        let mut events = hub
+            .prepare("SELECT payload FROM events ORDER BY pos")
+            .unwrap();
+        let mut rows = events.query([]).unwrap();
+        let mut working = false;
+        while let Some(row) = rows.next().unwrap() {
+            let bytes: Vec<u8> = row.get(0).unwrap();
+            let Some(Body::AgentStateChanged(change)) = Event::decode(&*bytes).unwrap().body else {
+                continue;
+            };
+            if change.agent_id == chat {
+                working |= change.state() == AgentState::Working;
+                if working && change.state() == AgentState::Idle {
+                    return !holding(&home.join("data/events"), &bytes).is_empty();
+                }
+            }
+        }
+        false
+    });
+    drop(hub);
 
     // Nothing Agora writes holds the code: the node's data (event log, transcripts, ledger, session files), the hub's database
     // files (the main file and its write-ahead log), the logs, the worktree and the manifests. Only the agent's own file does.
@@ -245,7 +274,6 @@ fn a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps() {
     );
 
     // The scan sees what Agora did write: the first message is in the node's data (the chat transcript and events).
-    let first_words = &instruction.as_bytes()[..40];
     assert!(
         !holding(&home.join("data"), first_words).is_empty(),
         "the scan found nothing Agora wrote either"
