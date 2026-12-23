@@ -754,28 +754,24 @@ pub(crate) fn take_over_from(
         },
         Source::Export => None,
     };
+    let mut rows = Vec::new();
     if let Some(w) = won {
-        let _ = agora_hub::audit::Audit::new(hub.store()).record(
-            now,
-            "hub",
-            &format!(
-                "hub.takeover_auto[epoch={},voters={}]",
-                record.epoch,
-                w.voters.join("+")
-            ),
-            &record.signer_device_id,
-            "accepted",
-        );
+        rows.push(format!(
+            "hub.takeover_auto[epoch={},voters={}]",
+            record.epoch,
+            w.voters.join("+")
+        ));
     }
     if let Some(since) = unknown_since {
-        let _ = agora_hub::audit::Audit::new(hub.store()).record(
-            now,
-            "hub",
-            &format!("hub.takeover_lag_unknown[since={since}]"),
-            &record.signer_device_id,
-            "accepted",
-        );
+        rows.push(format!("hub.takeover_lag_unknown[since={since}]"));
     }
+    // Said once the takeover is done, below: one that fails after this changed nothing worth a log entry.
+    let unlogged = unlogged(
+        Some(hub.store()),
+        rows,
+        &record.signer_device_id,
+        "accepted",
+    );
     let record_name = format!("hub-record-epoch{}.bin", record.epoch);
     let file = dir.join(&record_name);
     if agora_hub::hub_record::encode(&record)
@@ -799,6 +795,7 @@ pub(crate) fn take_over_from(
     if let Some(name) = kept {
         say.out(key!("cli-hub-import-kept"), &[("name", name.into())]);
     }
+    warn_unlogged(say, unlogged);
     // Only an automatic win goes on to configure and start the hub (standbyrun::serve_after_auto).
     if won.is_some() {
         say.out(
@@ -1000,6 +997,34 @@ pub(crate) fn auto_refusal(
     }
 }
 
+/// Writes a takeover's own rows of the activity log and returns those that could not be saved (t-13612): this process is not the running
+/// hub, so its count of lost rows misses them, and only the person can be told ([`warn_unlogged`]). `None`: the hub's database did not
+/// open, so none of them is saved.
+pub(crate) fn unlogged(
+    store: Option<&SqliteStore>,
+    rows: Vec<String>,
+    who: &str,
+    outcome: &str,
+) -> Vec<String> {
+    #[cfg(debug_assertions)]
+    let store = store.filter(|_| std::env::var_os("AGORA_TEST_TAKEOVER_UNLOGGED").is_none());
+    let audit = store.map(agora_hub::audit::Audit::new);
+    let lost = |row: &String| {
+        !audit.as_ref().is_some_and(|a| {
+            a.record(agora_hub::server::now_ms(), "hub", row, who, outcome)
+                .is_ok()
+        })
+    };
+    rows.into_iter().filter(lost).collect()
+}
+
+/// A line for each of a takeover's rows that [`unlogged`] could not save. The takeover's result stays what it is.
+pub(crate) fn warn_unlogged(say: &Say, rows: Vec<String>) {
+    for row in rows {
+        say.err(key!("cli-takeover-unlogged"), &[("entry", row.into())]);
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1170,5 +1195,34 @@ mod tests {
         agora_node::device_trust::confirm(&trusted, &device.id, &other.public_key(), true).unwrap();
         assert_eq!(here(), Err(Refusal::NotOwner(device.id.clone())));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-13612: a row the database refuses is handed back to be said; the others are saved.
+    #[test]
+    fn a_row_that_cannot_be_saved_is_handed_back() {
+        let dir = std::env::temp_dir().join(format!("agora-unlogged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        agora_platform::ensure_private_dir(&dir).unwrap();
+        let db = dir.join("hub.db");
+        let store = SqliteStore::open(&db).unwrap();
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE INSERT ON audit WHEN NEW.action = 'hub.b'
+                 BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END;",
+            )
+            .unwrap();
+        let rows = || vec!["hub.a".to_string(), "hub.b".to_string()];
+        assert_eq!(unlogged(Some(&store), rows(), "", "accepted"), ["hub.b"]);
+        assert_eq!(unlogged(None, rows(), "", "accepted"), rows());
+        let saved: Vec<String> = agora_hub::audit::Audit::new(&store)
+            .list(0, None, 10)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.action)
+            .collect();
+        assert_eq!(saved, ["hub.a"]);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -255,7 +255,12 @@ impl Machine {
     /// A command on the standby machine, with no login service anywhere ([`no_login_service`]) and a scratch `HOME` and
     /// `XDG_CONFIG_HOME`.
     fn agora(&self, args: &[&str]) -> (bool, String) {
+        self.agora_with(&[], args)
+    }
+
+    fn agora_with(&self, env: &[(&str, &str)], args: &[&str]) -> (bool, String) {
         let out = agora(&self.laptop, args)
+            .envs(env.iter().copied())
             .env("HOME", self.root.join("fake-home"))
             .env("XDG_CONFIG_HOME", self.root.join("fake-config"))
             .env("AGORA_STANDBY_RETRY_MS", "300")
@@ -1413,17 +1418,24 @@ impl AutoRig {
     /// The automatic takeover, as a won round starts it. A refusal's output ends with the standby's files the lag is read from, so a
     /// failing step says which of them it saw.
     fn auto(&self, listen: &str) -> (bool, String) {
-        let (ok, mut out) = self.m.agora(&[
-            "hub",
-            "takeover",
-            "--from-standby",
-            "--yes",
-            "--old-hub",
-            "blackview",
-            "--auto",
-            "--listen",
-            listen,
-        ]);
+        self.auto_with(listen, &[])
+    }
+
+    fn auto_with(&self, listen: &str, env: &[(&str, &str)]) -> (bool, String) {
+        let (ok, mut out) = self.m.agora_with(
+            env,
+            &[
+                "hub",
+                "takeover",
+                "--from-standby",
+                "--yes",
+                "--old-hub",
+                "blackview",
+                "--auto",
+                "--listen",
+                listen,
+            ],
+        );
         if !ok {
             for name in ["session", "head", "acked", "head-stream", "state"] {
                 let text = std::fs::read_to_string(self.standby.join(name));
@@ -1576,6 +1588,42 @@ fn a_won_round_takes_over_starts_the_hub_and_follows_it() {
     let (ok, out) = m.agora(&["down"]);
     assert!(ok, "{out}");
     scheduler_left_alone(laptop);
+}
+
+/// t-13612: a row of the activity log that a takeover writes itself and that cannot be saved is said, each once, and changes nothing
+/// about the takeover: the hub runs here, and only the step that really failed (the node cannot take the record) fails the command.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn a_takeover_says_which_of_its_log_entries_are_missing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let rig = AutoRig::new("auto-unlogged");
+    let data = rig.laptop.join("data");
+    let mode = |m| std::fs::set_permissions(&data, std::fs::Permissions::from_mode(m)).unwrap();
+    rig.won(0);
+    mode(0o500);
+    let (ok, out) = rig.auto_with(&rig.listen(), &[("AGORA_TEST_TAKEOVER_UNLOGGED", "1")]);
+    mode(0o700);
+    assert!(
+        !ok && out.contains("some steps after it did not work (node_follow)"),
+        "{out}"
+    );
+    let db = rig.laptop.join("hub").join("hub.db");
+    assert_eq!(
+        max(
+            &db,
+            "SELECT COUNT(*) FROM audit WHERE action LIKE 'hub.takeover_auto%'"
+        ),
+        0
+    );
+    wait("the new hub answering", Duration::from_secs(30), || {
+        std::net::TcpStream::connect(("127.0.0.1", rig.port)).is_ok()
+    });
+    for entry in [
+        "hub.takeover_auto[epoch=2,voters=laptop+mac]",
+        "hub.takeover_auto_after[step=node_follow]",
+    ] {
+        assert_eq!(out.matches(entry).count(), 1, "{entry}: {out}");
+    }
 }
 
 /// One attempt per outage: a standby started again after the hub was lost does not know how far behind its copy is, so the takeover a

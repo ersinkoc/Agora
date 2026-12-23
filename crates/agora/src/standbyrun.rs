@@ -1870,17 +1870,13 @@ fn serve_after_auto(say: &Say, o: &Opts, hub_dir: &Path, epoch: u64) -> bool {
     if failed.is_empty() {
         return true;
     }
-    if let Ok(store) = agora_hub::store::SqliteStore::open(&hub_dir.join("hub.db")) {
-        for step in &failed {
-            let _ = agora_hub::audit::Audit::new(&store).record(
-                now_ms(),
-                "hub",
-                &format!("hub.takeover_auto_after[step={step}]"),
-                "",
-                "failed",
-            );
-        }
-    }
+    let store = agora_hub::store::SqliteStore::open(&hub_dir.join("hub.db")).ok();
+    let rows = failed
+        .iter()
+        .map(|step| format!("hub.takeover_auto_after[step={step}]"))
+        .collect();
+    let unlogged = crate::takeovercmd::unlogged(store.as_ref(), rows, "", "failed");
+    crate::takeovercmd::warn_unlogged(say, unlogged);
     say.err(
         key!("cli-takeover-auto-after-failed"),
         &[("steps", failed.join(", ").into())],
