@@ -9,14 +9,39 @@ import { ChatDownload } from './ChatDownload';
 import type { ChatSource } from '../net/chat';
 import { Item } from './ChatEntry';
 import { historyAsk } from '../net/historyAsk';
+import { isolated } from './pairChoice';
+import { startsConversation, type ChatLine } from '../net/chat';
 
 type Message = Extract<TranscriptItem, { kind: 'user' | 'reply' }>;
 const body = (item: Message) => item.kind === 'user' ? item.line.text : item.text;
 
+/** F519065 (t-13705): whether the chat holds its conversation from the beginning, as the chat itself decides before it says "Nothing said
+ *  yet.": its source is there, its machine is not away, nothing was trimmed, and it holds no line or the first one starts the
+ *  conversation or there is nothing older. Otherwise an empty History has only not loaded the messages yet. */
+export const beginningLoaded = ({ source, away, lines, trimmed, past }: { source: boolean; away: boolean; lines: readonly ChatLine[]; trimmed: number;
+  past: 'more' | 'loading' | 'none' | 'failed' }): boolean =>
+  source && !away && (lines.length === 0 || (trimmed === 0 && (startsConversation(lines[0]!.id) || past === 'none')));
+
+/** What an empty History says: nothing was said (the beginning is loaded), its machine is away (shown when it is back), older messages
+ *  can be loaded in the conversation now, or only that none are loaded here. */
+export type HistoryEmpty = { kind: 'said' } | { kind: 'away'; machine: string } | { kind: 'older' } | { kind: 'none' };
+
+export function historyEmpty(at: Parameters<typeof beginningLoaded>[0] & { machine: string; older: boolean }): HistoryEmpty {
+  if (at.away) return { kind: 'away', machine: at.machine };
+  if (beginningLoaded(at)) return { kind: 'said' };
+  return at.source && at.older && at.past !== 'none' ? { kind: 'older' } : { kind: 'none' };
+}
+
+const emptyWords = (e: HistoryEmpty): string => e.kind === 'said' ? t('chat-empty-watching')
+  : e.kind === 'away' ? t('terminal-past-away', { name: isolated(e.machine) })
+  : e.kind === 'older' ? `${t('chat-browse-none-loaded')} ${t('chat-browse-load-older')}` : t('chat-browse-none-loaded');
+
 // Freeze the loaded messages on opening. Live output and paging cannot move the reader's cursor.
-export function ConversationHistory({ items, name, older, agentId, trigger = true }: { older?: ChatSource['older']; items: TranscriptItem[]; name: string;
-  /** With `trigger` false, the dialog has no button and opens when the agent's menu asks for `agentId` (historyAsk). */ agentId?: string; trigger?: boolean }) {
+export function ConversationHistory({ items, name, older, agentId, trigger = true, empty = { kind: 'none' } }: { older?: ChatSource['older']; items: TranscriptItem[]; name: string;
+  /** With `trigger` false, the dialog has no button and opens when the agent's menu asks for `agentId` (historyAsk). */ agentId?: string; trigger?: boolean;
+  /** What an empty History says ([`historyEmpty`]): "Nothing said yet." only when the chat holds the conversation from its beginning. */ empty?: HistoryEmpty }) {
   const [snapshot, setSnapshot] = useState<Message[]>();
+  const [emptyAtOpen, setEmptyAtOpen] = useState<HistoryEmpty>({ kind: 'none' });
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
@@ -32,6 +57,7 @@ export function ConversationHistory({ items, name, older, agentId, trigger = tru
     setQuery('');
     setOffset(0);
     setSnapshot(now ? items.filter((i): i is Message => i.kind === 'reply' || (i.kind === 'user' && !i.line.queued)) : undefined);
+    setEmptyAtOpen(empty);
   };
   const asked = useSyncExternalStore(historyAsk.subscribe, historyAsk.get, historyAsk.get);
   useEffect(() => {
@@ -72,7 +98,7 @@ export function ConversationHistory({ items, name, older, agentId, trigger = tru
               {!!time && <time className="shrink-0">{new Date(time).toLocaleString(getLanguage())}</time>}
             </div>
             <Item item={item} notice={() => null} />
-          </> : <p className="text-sm text-muted">{t('chat-no-match')}</p>}
+          </> : <p className="text-sm text-muted">{snapshot?.length ? t('chat-no-match') : emptyWords(emptyAtOpen)}</p>}
         </div>
       </Dialog.Content>
     </Dialog.Portal>

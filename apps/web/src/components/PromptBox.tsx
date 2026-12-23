@@ -21,7 +21,7 @@ import { Icon } from './Icon';
 import { PinnedShort, SHORT_PANE_PX, useBelow } from './ApprovalRequest';
 import { NoAskBadge } from './NoAskBadge';
 import { AsksLessChip } from './AllowAlways';
-import { ConversationHistory } from './ConversationHistory';
+import { ConversationHistory, historyEmpty } from './ConversationHistory';
 import { AgentQuotaButton } from './Quota';
 import { SessionBar } from './SessionBar';
 import { shownState } from './StateBadge';
@@ -443,6 +443,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const pluginHolds = !!fromPlugin && (!pluginArmed || !pluginSettled || !pluginSeen);
   const pluginLines = fromPlugin ? text.split('\n').length : 0;
   const all = useMemo(() => transcript(lines), [lines]);
+  // F519065: History says "Nothing said yet." only when the chat holds the conversation from its beginning, as the log does.
+  const empty = historyEmpty({ source: !!source, away: machineAway && !agent.closed, machine: agent.machine, older: !stale && !!source?.older, lines, trimmed: held.trimmed, past });
   const view = useMemo(() => windowed(all, shown), [all, shown]);
   // The newest item the agent is on: prompts still waiting are drawn after everything (#908) and are not it.
   const last = [...view.items].reverse().find((i) => !(i.kind === 'user' && i.line.queued));
@@ -792,9 +794,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         </div>
         <div className="ms-auto flex items-center gap-1.5">
           {usage && <AgentQuotaButton agent={agent} summary className="ide-chip h-7 gap-2 hover:border-accent pointer-coarse:min-h-11" />}
-          <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} />
+          <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} empty={empty} />
         </div>
-      </div> : <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} agentId={agent.id} trigger={false} />}
+      </div> : <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} agentId={agent.id} trigger={false} empty={empty} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {linkHint.hint}
         <div ref={log} onScroll={onScroll} {...linkHint.on} className="min-h-0 flex-1 overflow-y-auto px-3 py-3" aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>

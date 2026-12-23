@@ -6221,6 +6221,8 @@ chat-md-permission = İzin isteği
 chat-md-diff = Değişiklikler
 chat-browse = Geçmiş
 chat-browse-hint = Geçmişi açtığınız anda yüklü olan mesajları inceleyin. Daha eskileri de görmek için önce konuşmada yükleyin.
+chat-browse-none-loaded = Burada henüz yüklü mesaj yok.
+chat-browse-load-older = Göz atmak için konuşmada daha eski mesajları yükleyin.
 # t-11614 slice 2: the usage dialog's first row, what the chat bar says of the conversation ("This conversation: Context 31% · 78.3K tokens
 # used · running 12 min"); and, on a phone's top bar, a context nearly full after the agent's state ("85% context").
 usage-this-conversation = Bu konuşma:
