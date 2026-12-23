@@ -1,0 +1,1 @@
+- Closing a terminal window while the terminal client runs in it now ends the client cleanly (t-13498).

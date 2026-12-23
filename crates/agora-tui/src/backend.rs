@@ -53,15 +53,40 @@ fn install_panic_hook() {
 /// return and on a panic unwind.
 pub struct Screen<B: Backend> {
     term: Terminal<B>,
+    finish: Option<fn(&mut B)>,
     restore: bool,
     /// Where [`RESET`] goes on drop; the real standard output when `None` (a fake in tests).
     sink: Option<Box<dyn Write + Send>>,
 }
 
-/// The user's real terminal as a [`Screen`].
-pub type Window = Screen<CrosstermBackend<Stdout>>;
+/// After RESET there is no more output. Ratatui otherwise tries to show the cursor
+/// again on drop and prints an error to stderr, which can itself be the closed PTY.
+pub struct Output<W>(Option<W>);
 
-impl Screen<CrosstermBackend<Stdout>> {
+impl<W: Write> Write for Output<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match &mut self.0 {
+            Some(out) => out.write(buf),
+            None => Ok(buf.len()),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.0 {
+            Some(out) => out.flush(),
+            None => Ok(()),
+        }
+    }
+}
+
+fn finish<W: Write>(backend: &mut CrosstermBackend<Output<W>>) {
+    *backend = CrosstermBackend::new(Output(None));
+}
+
+/// The user's real terminal as a [`Screen`].
+pub type Window = Screen<CrosstermBackend<Output<Stdout>>>;
+
+impl Screen<CrosstermBackend<Output<Stdout>>> {
     /// Switches stdout to the alternate screen and hides the cursor. The caller has already put the terminal into raw mode.
     pub fn enter() -> io::Result<Self> {
         let mut out = io::stdout();
@@ -70,7 +95,7 @@ impl Screen<CrosstermBackend<Stdout>> {
         let entered = out
             .execute(Hide)
             .map(|_| ())
-            .and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())));
+            .and_then(|()| Terminal::new(CrosstermBackend::new(Output(Some(io::stdout())))));
         match entered {
             Ok(term) => {
                 install_panic_hook();
@@ -80,6 +105,7 @@ impl Screen<CrosstermBackend<Stdout>> {
                 ACTIVE.store(true, std::sync::atomic::Ordering::Release);
                 Ok(Self {
                     term,
+                    finish: Some(finish),
                     restore: true,
                     sink: None,
                 })
@@ -94,7 +120,7 @@ impl Screen<CrosstermBackend<Stdout>> {
     }
 }
 
-impl Screen<CrosstermBackend<Stdout>> {
+impl Screen<CrosstermBackend<Output<Stdout>>> {
     /// The real terminal's screen type, `cols` x `rows`, without entering the alternate screen or asking the terminal its size: for
     /// tests of the console's state that never draw (drawing on it would write to stdout).
     pub fn offscreen(cols: u16, rows: u16) -> io::Result<Self> {
@@ -102,7 +128,11 @@ impl Screen<CrosstermBackend<Stdout>> {
             viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, cols, rows)),
         };
         Ok(Self {
-            term: Terminal::with_options(CrosstermBackend::new(io::stdout()), options)?,
+            term: Terminal::with_options(
+                CrosstermBackend::new(Output(Some(io::stdout()))),
+                options,
+            )?,
+            finish: None,
             restore: false,
             sink: None,
         })
@@ -115,6 +145,7 @@ impl Screen<TestBackend> {
         Ok(Self {
             term: Terminal::new(TestBackend::new(cols, rows))
                 .map_err(|e| io::Error::other(e.to_string()))?,
+            finish: None,
             restore: false,
             sink: None,
         })
@@ -194,6 +225,9 @@ impl<B: Backend> Drop for Screen<B> {
                     let _ = out.flush();
                 }
             }
+            if let Some(finish) = self.finish {
+                finish(self.term.backend_mut());
+            }
         }
     }
 }
@@ -259,6 +293,25 @@ mod tests {
         );
         ACTIVE.store(false, std::sync::atomic::Ordering::Release);
         *OWNER.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn no_cursor_write_after_the_terminal_has_been_reset() {
+        let sink = Sink::default();
+        let backend = CrosstermBackend::new(Output(Some(sink.clone())));
+        let options = ratatui::TerminalOptions {
+            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 10, 2)),
+        };
+        let mut screen = Screen {
+            term: Terminal::with_options(backend, options).unwrap(),
+            finish: Some(finish),
+            restore: true,
+            sink: Some(Box::new(sink.clone())),
+        };
+        screen.term.hide_cursor().unwrap();
+        sink.0.lock().unwrap().clear();
+        drop(screen);
+        assert_eq!(*sink.0.lock().unwrap(), RESET);
     }
 
     #[test]
