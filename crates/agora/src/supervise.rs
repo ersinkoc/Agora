@@ -185,18 +185,26 @@ impl NodeUpdater {
     }
 
     /// What earlier updates left: the program Windows moved aside (`.old`, `.old-<pid>-<n>`, removable once nothing runs it) and a
-    /// copy that was never renamed (`.new`); a hand-off no update is waiting on.
-    pub(crate) fn clean_leftovers(&self) {
+    /// copy that was never renamed (`.new`); a hand-off no update is waiting on. Gives the error when the second name an update left
+    /// behind could not be renewed, for the log.
+    pub(crate) fn clean_leftovers(&self) -> Option<std::io::Error> {
         use agora_node::updates::Handoff;
         let mut left = leftovers(&self.program);
+        let mut not_renewed = None;
         // ADR-0188 (S3): the same for the second name where it is a file of the program (Windows).
         if !agora_platform::SECOND_NAME_IS_LINK {
+            // First, while what an update moved aside is still there to compare: one that a release before 0.3.99 left behind.
+            not_renewed = agora_platform::renew_second_name_left_behind(&self.program, &left).err();
             left.extend(second_name_leftovers(&self.program));
         }
-        for file in left {
-            let _ = std::fs::remove_file(file);
+        // One that could not be renewed: what it is compared with stays, so the next start tries again.
+        if not_renewed.is_none() {
+            for file in left {
+                let _ = std::fs::remove_file(file);
+            }
         }
         Handoff::clear(&self.run);
+        not_renewed
     }
 }
 
@@ -927,6 +935,7 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     // ADR-0019 Amendment A: a node under this supervisor may update from its hub. It is told so, and which program it runs (resolved
     // here, once: what a release replaces); what earlier updates left is cleaned first.
     let mut node_updates = None;
+    let mut not_renewed = None;
     if matches!(role, Role::Node) {
         let program = PathBuf::from(cmd.get_program());
         cmd.env(
@@ -935,7 +944,7 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
         )
         .env(agora_node::updates::PROGRAM_ENV, &program);
         let u = NodeUpdater::new(program, h.join("run"));
-        u.clean_leftovers();
+        not_renewed = u.clean_leftovers();
         node_updates = Some(u);
     }
     // ADR-0019 Amendment C, C3 (t-5509): the hub may restart into its machine's new release on its owner's word; it is told so, and
@@ -999,6 +1008,13 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     } else {
         Box::new(std::io::stderr())
     };
+    if let Some(e) = not_renewed {
+        // Operational log, not UI text; the start goes on.
+        let _ = writeln!(
+            out,
+            "supervisor: the second name of the program could not be renewed, the next start tries again: {e}"
+        );
+    }
     // t-13371: at a log off or shutdown (Windows) the node's supervisor is ended last: it hears nothing itself, and the node it holds in
     // its job would end with it before the node heard of the session's end.
     if role == Role::Node {
@@ -1489,6 +1505,41 @@ mod tests {
             ]
         );
         assert_eq!((u.done, u.put_back), (0, 1));
+    }
+
+    /// ADR-0188 (S3): `wing.exe` beside a release that did not know it is the program of before after that release's own update; the new
+    /// one's first start makes it the program again, before what the update moved aside goes. Only where it is a file (Windows).
+    #[test]
+    fn a_start_renews_the_second_name_an_older_release_left_behind() {
+        let dir = std::env::temp_dir().join(format!("agora-start-renews-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("run")).unwrap();
+        let exe = std::env::consts::EXE_SUFFIX;
+        let program = dir.join(format!("agora{exe}"));
+        let old = dir.join(format!("agora{exe}.old"));
+        let wing = dir.join(format!("wing{exe}"));
+        std::fs::write(&program, b"0.3.99").unwrap();
+        std::fs::write(&old, b"0.3.98").unwrap();
+        std::fs::write(&wing, b"0.3.98").unwrap();
+        let updater = NodeUpdater::new(program, dir.join("run"));
+        if !agora_platform::SECOND_NAME_IS_LINK {
+            // A folder in the way of the new copy: not renewed, said, and what it is compared with stays for the next start.
+            let in_the_way = agora_node::updates::beside(&wing, ".new");
+            std::fs::create_dir(&in_the_way).unwrap();
+            assert!(updater.clean_leftovers().is_some());
+            assert_eq!(std::fs::read(&wing).unwrap(), b"0.3.98");
+            assert!(old.exists());
+            std::fs::remove_dir(&in_the_way).unwrap();
+        }
+        assert!(updater.clean_leftovers().is_none());
+        assert!(!old.exists(), "what the update moved aside is gone");
+        let renewed: &[u8] = if agora_platform::SECOND_NAME_IS_LINK {
+            b"0.3.98" // Another program's there: a plain file is never ours where the second name is a link.
+        } else {
+            b"0.3.99"
+        };
+        assert_eq!(std::fs::read(&wing).unwrap(), renewed);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// ADR-0188 (S3): what updates left of the second name is to be removed when `wing` is this program; another program's `wing` and the

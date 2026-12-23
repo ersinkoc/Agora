@@ -5389,6 +5389,26 @@ fn renew_second_name(program: &std::path::Path, second: &std::path::Path) -> std
     replace_executable(&beside, second)
 }
 
+/// ADR-0188 (S3): renews the second name beside `program` when it is one of `before`, the programs that updates moved aside: the installer
+/// put `wing.exe` beside a release that did not know it, and that release's own update left it the program of before. Compared by its
+/// bytes (their sizes first), so another program's is never touched; no link is followed. Whether it was renewed.
+pub fn renew_second_name_left_behind(
+    program: &std::path::Path,
+    before: &[PathBuf],
+) -> io::Result<bool> {
+    let SecondName::Other(second) = second_name_beside(program) else {
+        return Ok(false);
+    };
+    let plain = |old: &PathBuf| std::fs::symlink_metadata(old).is_ok_and(|m| m.is_file());
+    if !before
+        .iter()
+        .any(|old| plain(old) && same_bytes(old, &second))
+    {
+        return Ok(false);
+    }
+    renew_second_name(program, &second).map(|()| true)
+}
+
 /// ADR-0188 (S3): makes the second name beside `program`, where nothing of that name is: a symlink on Unix, elsewhere a hard link, or a
 /// copy where the folder has none. Whatever is there already is never written over (an error says so).
 pub fn make_second_name(program: &std::path::Path) -> io::Result<PathBuf> {
@@ -9453,6 +9473,35 @@ mod own_program_tests {
             std::os::unix::fs::symlink("agora", &second).unwrap();
             assert_eq!(second_name_beside(&program), SecondName::Absent, "a link");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0188 (S3): a second name that an update by a release that did not know it left behind is the new program again; another
+    /// program's is left as it is.
+    #[test]
+    fn a_second_name_an_update_left_behind_is_renewed() {
+        let dir = std::env::temp_dir().join(format!("agora-second-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = std::env::consts::EXE_SUFFIX;
+        let program = dir.join(format!("agora{exe}"));
+        let old = dir.join(format!("agora{exe}.old"));
+        let second = dir.join(format!("wing{exe}"));
+        std::fs::write(&program, b"release 2").unwrap();
+        std::fs::write(&old, b"release 1").unwrap();
+        let renew =
+            |before: &[PathBuf]| super::renew_second_name_left_behind(&program, before).unwrap();
+        assert!(!renew(std::slice::from_ref(&old)), "none there: none made");
+        assert!(!second.exists());
+        std::fs::write(&second, b"release 1").unwrap();
+        assert!(!renew(&[]), "nothing says it was the program");
+        assert!(renew(&[dir.join("gone"), old.clone()]));
+        assert_eq!(std::fs::read(&second).unwrap(), b"release 2");
+        assert!(!renew(std::slice::from_ref(&old)), "the program already");
+        std::fs::remove_file(&second).unwrap();
+        std::fs::write(&second, b"another p").unwrap();
+        assert!(!renew(&[old]));
+        assert_eq!(std::fs::read(&second).unwrap(), b"another p");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
