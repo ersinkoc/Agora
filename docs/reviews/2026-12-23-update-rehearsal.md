@@ -67,6 +67,35 @@ Handle pending agent messages before a full stop.
 
 ## Not tried
 
-Real providers, installed login services, other operating systems, separate machines, public network delivery and
+Real providers, installed login services, Windows (macOS: below), separate machines, public network delivery and
 production signature verification. The long terminal wrote 4,000 numbered lines. We checked the visible tail
 before and after the update, without comparing every line of scrollback.
+
+## macOS
+
+The published Apple silicon programs, on the Mac of the project (macOS 27.2), the same day. Everything ran in one `sandbox-exec` sandbox: it may
+write only to its scratch folder, reach only this machine, signal only its own processes, and start neither `launchctl` nor `security`; the
+person's own Agora, login entries and keychains cannot be read. The person's login entries, program and running Agora were the same before
+and after. A local host served the release's own files with their own signatures; no other key was pinned.
+
+- **`agora update` checks the release's signature by itself.** With one byte of the program changed it said that a file did not match its
+  checksum, with one letter of the manifest changed that the signature did not check out; 0.3.93 stayed. The real files were taken, and
+  the program is the published one byte for byte (`b0afb046…`).
+- **Eight agents kept their process over `agora down` and `agora`:** the 0.3.93 keeper, six terminal agents, a chat and a shell, all with the
+  process and start time they had; hub and node were new processes and said 0.3.95.
+
+| Agent | Process before → after | State | Screen before and after |
+| --- | --- | --- | --- |
+| Six terminal agents | 43143, 43157, 43236, 43274, 43304, 43318, all unchanged | unknown | each its own line; the third the end of 4,000 lines and `ready-long` |
+| Chat | 43352 unchanged | idle | not drawn; it took a prompt after the update |
+| Shell | 43368 unchanged | unknown | a variable set before the update is still there |
+
+- **Mail:** the second agent's one unread message stayed unread, and a message sent after the update reached it.
+- **Time:** stopping took 0.23 s, starting 0.63 s; the shell answered a new line 1.06 s after the stop began (one run, quiet agents).
+- **A full stop** ended all eight. After `agora` the chat offered Resume and the others Start again; `agora agent resume agent-1 --again`
+  started a new conversation with an empty inbox, as on Linux.
+- **Found (F518769):** each restart writes the "joined this workspace" notice of agents that never left into the others' inboxes again (6
+  became 12 in one inbox). The mesh means to say it once.
+
+Not tried on macOS: a confined agent (its own `sandbox-exec` cannot start inside this one), the window during the update, the login service,
+a chat in the middle of its work, the screen's older lines, the Intel program.
