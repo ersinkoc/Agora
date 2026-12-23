@@ -887,15 +887,23 @@ impl MeshServer {
     }
 
     /// ADR-0079: after the holder's agents were taken up, the inbox files of runs none of them runs as go (their runs ended while no
-    /// node was there).
-    pub(crate) fn sweep_inboxes(&self) {
+    /// node was there). t-13655: but those of an interrupted agent whose process is not surely gone stay: when the holder did not answer
+    /// at this start its agents run on (t-13472), and the start that takes them up again finds their mail and read marks. The ledger
+    /// bounds how many (it forgets an interrupted agent in time), and a later sweep takes the rest.
+    pub(crate) fn sweep_inboxes(&self, ledger: &crate::ledger::Ledger) {
+        let spare: Vec<[u8; 16]> = ledger
+            .interrupted()
+            .iter()
+            .filter(|e| !e.process_gone())
+            .filter_map(|e| e.run)
+            .collect();
         if let Some(store) = self
             .inbox_store
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
         {
-            store.sweep();
+            store.sweep(&spare);
         }
     }
 

@@ -480,7 +480,7 @@ impl Node {
         mesh.forget_unadopted_lease_renewals();
         mesh.release_unadopted_local_board_claims();
         // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go.
-        mesh.sweep_inboxes();
+        mesh.sweep_inboxes(&ledger);
         // t-12834: after the take-up above, so an agent that kept running keeps the folder its rules name.
         mesh.sweep_socket_folders(|id| ledger.get(id).is_none_or(|e| e.ended));
         let views = sup.list();

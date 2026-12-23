@@ -7559,7 +7559,7 @@ mod server_tests {
             server.bind_handoff_run(&AgentId::new("a1"), "p", Some([1; 16]));
             server.register(notice_info("a1")).unwrap();
             server.say_gone_while_away(&ledger, "n", &["a1"]);
-            server.sweep_inboxes();
+            server.sweep_inboxes(&ledger);
             let left: Vec<String> = presence_said(&server, "a1")
                 .into_iter()
                 .filter(|x| x.contains(" left "))
@@ -7567,6 +7567,75 @@ mod server_tests {
             assert_eq!(left, ["fixture b1 left this project (stopped)"], "{now}");
             server.flush_inboxes();
         }
+    }
+
+    /// t-13655: a start whose keeper was silent takes no agent up, but they run on (t-13472): the sweep leaves their mail and read mark
+    /// for the start that finds the keeper again. The mail of a run whose process is gone goes.
+    #[test]
+    fn a_start_that_takes_no_agent_up_keeps_the_mail_of_those_that_run_on() {
+        use agora_protocol::v1::{self, event::Body};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("silent-keeper-mail");
+        let data = guard.0.join("data");
+        let living = agora_platform::process_identity(std::process::id()).unwrap();
+        let mut dead = living.clone();
+        dead.started += 1;
+        let agents = [
+            ("a1", 1, Some(living)),
+            ("b1", 2, Some(dead)),
+            ("c1", 3, None),
+        ];
+        let node = |bind: bool| {
+            let server = MeshServer::new(&guard.0.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            server.mesh.lock().unwrap().reserve_ids(10_000, 1_000_000);
+            for (id, run, _) in agents.iter().filter(|_| bind) {
+                server.bind_handoff_run(&AgentId::new(*id), "p", Some([*run; 16]));
+                server.register(notice_info(id)).unwrap();
+            }
+            server
+        };
+        let mail = |server: &MeshServer, id: &str| -> Vec<String> {
+            let m = server.mesh.lock().unwrap();
+            m.inbox(&AgentId::new(id), None, 50)
+                .unwrap()
+                .into_iter()
+                .filter(|x| x.kind != "presence")
+                .map(|x| x.body)
+                .collect()
+        };
+        {
+            let ledger = crate::ledger::Ledger::open(&data, 1_000).unwrap();
+            let server = node(true);
+            for (id, run, process) in &agents {
+                let started = v1::AgentStarted {
+                    agent_id: (*id).into(),
+                    project_id: "p".into(),
+                    worktree_id: "/wt/a".into(),
+                    kind: "fixture".into(),
+                    run_id: vec![*run; 16],
+                    ..Default::default()
+                };
+                ledger.observe(&Body::AgentStarted(started), 1_000);
+                ledger.set_process(id, process.clone(), 0, 1_000);
+                let from = AgentId::new(if *id == "a1" { "b1" } else { "a1" });
+                let mut m = server.mesh.lock().unwrap();
+                m.send_message(&from, id, "hello", &[], None, now_ms())
+                    .unwrap();
+            }
+            server.flush_inboxes();
+            ledger.flush().unwrap();
+        }
+        {
+            let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+            node(false).sweep_inboxes(&ledger);
+        }
+        let server = node(true);
+        assert_eq!(mail(&server, "a1"), ["hello"], "runs on");
+        assert_eq!(mail(&server, "c1"), ["hello"], "nothing says it ended");
+        assert!(mail(&server, "b1").is_empty(), "its process is gone");
     }
 
     /// t-6322 (ADR-0167 Amendment B): a run that ended by itself and went dormant keeps its inbox and read mark through a restart of
@@ -7613,7 +7682,7 @@ mod server_tests {
         server.open_inboxes(&data).unwrap();
         server.mesh.lock().unwrap().reserve_ids(10_000, 20_000);
         server.restore_dormant(notice_info("a1"), run, until);
-        server.sweep_inboxes();
+        server.sweep_inboxes(&crate::ledger::Ledger::in_memory());
         assert!(
             data.join("inboxes").join(&hex).exists(),
             "kept by the sweep"

@@ -498,12 +498,18 @@ impl InboxStore {
     }
 
     /// At start-up, after the holder's agents were taken up: every file (and temporary file left by a write) of a run that is not
-    /// bound goes.
-    pub(crate) fn sweep(&self) {
+    /// bound and not in `spare` goes.
+    pub(crate) fn sweep(&self, spare: &[[u8; 16]]) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return;
         };
-        let keep: Vec<String> = self.bound.values().map(|b| hex(&b.run)).collect();
+        let keep: Vec<String> = self
+            .bound
+            .values()
+            .map(|b| &b.run)
+            .chain(spare)
+            .map(hex)
+            .collect();
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -842,7 +848,7 @@ mod tests {
         let stale = d.join(hex(&[9u8; 16]));
         std::fs::write(&stale, MAGIC).unwrap();
         std::fs::write(d.join("0123.tmp-1-2"), b"x").unwrap();
-        again.sweep();
+        again.sweep(&[]);
         assert!(!stale.exists());
         assert!(!d.join("0123.tmp-1-2").exists());
         assert!(path.exists());
@@ -1002,7 +1008,7 @@ mod tests {
         // The sweep keeps a bound run's mark and removes another run's.
         let stale = d.join(format!("{}.read", hex(&[9u8; 16])));
         std::fs::write(&stale, "4").unwrap();
-        again.sweep();
+        again.sweep(&[]);
         assert!(!stale.exists());
         assert!(mark.exists());
         again.unbind(&agent);
