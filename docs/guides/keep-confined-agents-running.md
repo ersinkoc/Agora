@@ -17,7 +17,7 @@ when Agora restarts or updates. What survives depends on the system and the type
 |---|---|---|
 | Linux | kept | kept |
 | macOS | kept | stops, then comes back as Resume says |
-| Windows | kept for eligible starts with Windows confinement enabled and a compatible keeper | stops, then comes back as Resume says |
+| Windows | kept for eligible starts with Windows confinement enabled and a compatible keeper | cannot start with confinement on Windows |
 
 The built-in **Shell** is an exception. When confined, it runs in the local service and stops with it.
 For example, after `agora down` and `agora`, `agora agent list` shows the old confined Shell as
