@@ -2604,10 +2604,10 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             let fresh = !st.entries.contains_key(&a.agent_id);
             let e = st.entries.entry(a.agent_id.clone()).or_default();
             let before = e.clone();
-            if !a.same_process
+            let new_run = !a.same_process
                 && (st.restarting.contains_key(&a.agent_id)
-                    || <[u8; 16]>::try_from(a.run_id.as_slice()).is_ok_and(|r| e.run != Some(r)))
-            {
+                    || <[u8; 16]>::try_from(a.run_id.as_slice()).is_ok_and(|r| e.run != Some(r)));
+            if new_run {
                 e.session_mismatch = false;
             }
             // t-9709: a new run never keeps the earlier run's adapter session, also in an entry from before (no `adapter_run`): until
@@ -2735,6 +2735,10 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             }
             if st.early_picked.remove(&a.agent_id) {
                 e.picked = true;
+            }
+            // F518970: the `done` of the run that ended says nothing of this one, which has said no state of its own yet.
+            if (new_run || before.ended) && e.last_state == "done" {
+                e.last_state = String::new();
             }
             // Running again (a restart after a crash, a resume): neither ended nor interrupted. Unless its exit was recorded first.
             let early = take_early_exit(&mut st.early_exits, &a.agent_id);
@@ -4099,6 +4103,54 @@ mod tests {
         // The held state is used once: a later start of the same id does not bring it back.
         l.observe(&started("agent-1", "/wt/a", ""), 14);
         assert_eq!(l.get("agent-1").unwrap().last_state, "blocked");
+    }
+
+    /// F518970: an agent stopped and started again kept the `done` of the run that ended. Its new run says no state while nothing is
+    /// known of it, so after the node's next restart the running agent was taken up as finished.
+    #[test]
+    fn a_new_run_does_not_keep_the_done_of_the_run_that_ended() {
+        let state = |l: &Ledger| l.get("agent-1").unwrap().last_state;
+        let stopped = Body::AgentExited(v1::AgentExited {
+            agent_id: "agent-1".into(),
+            exit_code: STOPPED_ON_REQUEST,
+            ..Default::default()
+        });
+        let l = Ledger::in_memory();
+        l.observe(&started("agent-1", "/wt/a", ""), 10);
+        l.observe(&state_event("agent-1", v1::AgentState::Done), 11);
+        // Said again while it runs (a resync, a take-up): its turn is over, and that stays known.
+        l.observe(&started("agent-1", "/wt/a", ""), 12);
+        assert_eq!(state(&l), "done");
+        l.observe(&stopped, 13);
+        l.observe(&started("agent-1", "/wt/a", ""), 14);
+        assert_eq!(state(&l), "");
+        // Interrupted while its turn was over, then resumed or started again: a new run too. The same run said again is not.
+        let run = |n: u8, same_process: bool| {
+            let Body::AgentStarted(mut a) = started("agent-1", "/wt/a", "") else {
+                unreachable!()
+            };
+            (a.run_id, a.same_process) = (vec![n; 16], same_process);
+            Body::AgentStarted(a)
+        };
+        let done = |l: &Ledger| {
+            l.observe(&state_event("agent-1", v1::AgentState::Done), 14);
+        };
+        l.observe(&run(1, false), 14);
+        done(&l);
+        l.observe(&run(1, false), 14);
+        assert_eq!(state(&l), "done", "the same run said again");
+        l.st().entries.get_mut("agent-1").unwrap().interrupted_at_ms = 14;
+        l.observe(&run(2, true), 14);
+        assert_eq!(state(&l), "done", "the same process, taken up");
+        l.st().entries.get_mut("agent-1").unwrap().interrupted_at_ms = 14;
+        l.observe(&run(3, false), 14);
+        assert_eq!(state(&l), "", "a new run after an interruption");
+        // A new run's state can be recorded before its start is: that one is kept.
+        l.observe(&state_event("agent-1", v1::AgentState::Done), 15);
+        l.observe(&stopped, 16);
+        l.observe(&state_event("agent-1", v1::AgentState::Idle), 17);
+        l.observe(&started("agent-1", "/wt/a", ""), 18);
+        assert_eq!(state(&l), "idle");
     }
 
     /// Shutdown safety: an OS shutdown signals the node and its agents at once. An agent's end the node sees once its stop began (the stop
