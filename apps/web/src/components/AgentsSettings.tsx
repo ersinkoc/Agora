@@ -31,12 +31,15 @@ const SEGMENTS_MAX = 4;
 // questions is ever preselected). A machine that is offline shows what it reported last, marked as older.
 // ADR-0092: the agents the machine has are listed first; the ones it cannot find follow under "Add an agent", with what the window knows of
 // an ACP registry agent (version, licence, repository) and its "Untested" mark. Looking at the list runs nothing and fetches nothing.
-export function AgentsSettings({ machines, loadKinds, installs, installsFinished, selfUpdates }: { machines: readonly MachineModel[]; loadKinds: (node: string) => Promise<(KindChoice & { level?: number })[]>; installs?: InstallActions; installsFinished?: readonly InstallFinished[]; selfUpdates?: SelfUpdates }) {
+// t-13635: `linkLive` false: this window's connection to your Agora is away. Nothing is asked of a machine then, an online machine is not
+// called offline, and every online machine is read again once the connection is back.
+export function AgentsSettings({ machines, loadKinds, installs, installsFinished, selfUpdates, linkLive = true }: { machines: readonly MachineModel[]; loadKinds: (node: string) => Promise<(KindChoice & { level?: number })[]>; installs?: InstallActions; installsFinished?: readonly InstallFinished[]; selfUpdates?: SelfUpdates; linkLive?: boolean }) {
   const [known, setKnown] = useState<Map<string, KnownKinds>>(() => readKnown(storage()));
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   const [chosen, setChosen] = useState<string | undefined>();
   const online = machines.filter((m) => m.online).map((m) => m.id).join('\n');
   useEffect(() => {
+    if (!linkLive) return;
     let live = true;
     for (const node of online.split('\n').filter(Boolean)) {
       loadKinds(node).then((list) => {
@@ -46,7 +49,7 @@ export function AgentsSettings({ machines, loadKinds, installs, installsFinished
       }, () => { if (live) setFailed((f) => new Set(f).add(node)); });
     }
     return () => { live = false; };
-  }, [online, loadKinds]);
+  }, [online, loadKinds, linkLive]);
   const machine = machines.find((m) => m.id === chosen) ?? machines[0];
   const name = (m: MachineModel) => plainText(m.name, 24);
   const picker = machines.length < 2 ? (machine ? <Tag>{name(machine)}</Tag> : undefined)
@@ -58,15 +61,17 @@ export function AgentsSettings({ machines, loadKinds, installs, installsFinished
     );
   return (
     <SettingsCard icon="terminal" title={t('settings-agents')} description={t('agents-desc')} end={picker}>
-      {machine ? <MachineAgents key={machine.id} machine={machine} known={known.get(machine.id)} failed={failed.has(machine.id)} now={Date.now()} installs={installs} installsFinished={installsFinished ?? []} selfUpdates={selfUpdates} />
+      {machine ? <MachineAgents key={machine.id} machine={machine} known={known.get(machine.id)} failed={failed.has(machine.id)} away={!linkLive} now={Date.now()} installs={installs} installsFinished={installsFinished ?? []} selfUpdates={selfUpdates} />
         : <SettingsBlock><p className="muted m-0">{t('machines-empty')}</p></SettingsBlock>}
     </SettingsCard>
   );
 }
 
-function MachineAgents({ machine, known, failed, now, installs, installsFinished, selfUpdates }: { machine: MachineModel; known: KnownKinds | undefined; failed: boolean; now: number; installs?: InstallActions; installsFinished: readonly InstallFinished[]; selfUpdates?: SelfUpdates }) {
+function MachineAgents({ machine, known, failed, away, now, installs, installsFinished, selfUpdates }: { machine: MachineModel; known: KnownKinds | undefined; failed: boolean; away: boolean; now: number; installs?: InstallActions; installsFinished: readonly InstallFinished[]; selfUpdates?: SelfUpdates }) {
   const groups = useMemo(() => groupKinds(known?.kinds ?? []), [known]);
-  const stale = !machine.online || failed;
+  const stale = !machine.online || failed || away;
+  // Why what is shown may be old: the machine is offline, this window's connection is away, or the machine did not answer just now.
+  const why = !machine.online ? 'offline' : away ? 'away' : 'unread';
   // ADR-0096 decision 7: the agents a Helper suggests come first under "Add an agent", marked so: the default Helper's kinds in its
   // order, then the built-in Helper's.
   const presets = presetStore.state();
@@ -100,8 +105,8 @@ function MachineAgents({ machine, known, failed, now, installs, installsFinished
       {selfUpdates && canSelfUpdate(machine) && !stale && groups.installed.some((k) => !isRegistryKind(k.kind)) && <p className="muted m-0 text-sm" data-self-update-link>
         {t('self-update-moved')} <a className="link" href={`#/machines/${encodeURIComponent(machine.id)}`}>{t('self-update-moved-link', { machine: plainText(machine.name, 24) })}</a>
       </p>}
-      {stale && known && <p className="m-0"><Pill tone="idle">{t('agents-stale', { when: ago(known.atMs, now) })}</Pill></p>}
-      {!known ? <p className="muted m-0" role="status">{t(stale ? 'agents-none-known' : 'agents-loading')}</p>
+      {stale && known && <p className="m-0"><Pill tone="idle">{t(why === 'offline' ? 'agents-stale' : `agents-stale-${why}`, { when: ago(known.atMs, now) })}</Pill></p>}
+      {!known ? <p className="muted m-0" role="status">{t(!stale ? 'agents-loading' : why === 'offline' ? 'agents-none-known' : `agents-none-${why}`)}</p>
         : groups.installed.length + groups.missing.length === 0 ? <p className="muted m-0">{t('agents-empty')}</p>
         : <>
           <FilterField value={query} onChange={setQuery} label={t('agents-find')} className="keys-search" />

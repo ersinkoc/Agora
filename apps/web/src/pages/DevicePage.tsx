@@ -41,7 +41,7 @@ export interface MyDevice { id: string; name: string; fingerprint: string; lastU
 // password is set, so adding a passkey needs it (ADR-0067).
 // Every section is a settings card (an icon, a title, one line and its state, then setting rows). Removing another device asks first, in
 // a dialog whose safe answer comes first.
-export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, selfUpdates, shared, now: fixedNow, version, hubOwner }: {
+export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPassword = false, security, sessions, fingerprint, machines, trustedOn, others, asked, onAsk, removed = false, onStartAgain, onRemove, loadKinds, installs, installsFinished, selfUpdates, shared, now: fixedNow, version, hubOwner, linkLive }: {
   device: Device | undefined;
   // Opens the theme editor in the window (ADR-0068).
   onTheme?: () => void;
@@ -76,6 +76,8 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   selfUpdates?: SelfUpdates;
   // Settings → Shared (ADR-0122), for the owner of a live hub; without it the section is not offered.
   shared?: { source: SharedSource; projects: readonly SharedProject[]; canSign: boolean; linkLive?: boolean };
+  /** t-13635: this window's connection to your Agora is live (Agents reads its machines again when it comes back). */
+  linkLive?: boolean;
   // The moment dates are written against (the demo page fixes it, so its screenshots do not move); now by default.
   now?: number;
   /** Agora's version in this window, for About and updates; the build's own when left out (the gallery fixes one). */
@@ -297,7 +299,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
             )}
           </div>
           <div className="set-group">
-            {loadKinds && on('agents') && <div {...anchor('agents')}><AgentsSettings machines={machines ?? []} loadKinds={loadKinds} installs={installs} installsFinished={installsFinished} selfUpdates={selfUpdates} /></div>}
+            {loadKinds && on('agents') && <div {...anchor('agents')}><AgentsSettings machines={machines ?? []} loadKinds={loadKinds} installs={installs} installsFinished={installsFinished} selfUpdates={selfUpdates} linkLive={linkLive} /></div>}
             {on('helpers') && <ReadyAgentSettings machines={machines ?? []} loadKinds={loadKinds} />}
             {on('about') && <AboutSettings machines={machines ?? []} version={version} owner={hubOwner} />}
             {shared && on('shared') && <SharedSettings source={shared.source} projects={shared.projects} canSign={shared.canSign} linkLive={shared.linkLive} machineName={(id) => name(id)} />}

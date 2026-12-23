@@ -388,6 +388,44 @@ describe('Agents', () => {
   });
 });
 
+// t-13635 row 6: while this window's connection is away, an online machine is not called offline, nothing is asked of it, and its agents
+// are read again once the connection is back.
+describe('Agents over a lost connection', () => {
+  const online = machines.slice(0, 1);
+  it('says the connection is away, not that the machine is offline, and reads again when it is back', async () => {
+    localStorage.clear();
+    const load = vi.fn(async (): Promise<typeof demoSettingsKinds> => { throw Object.assign(new Error('offline'), { code: 'node.offline', unanswered: false }); });
+    render(<AgentsSettings machines={online} loadKinds={load} linkLive={false} />);
+    await flush();
+    expect(host.textContent).not.toContain(t('agents-none-known'));
+    expect(host.textContent).toContain(t('agents-none-away'));
+    expect(t('agents-none-away')).not.toBe('agents-none-away');
+    load.mockImplementation(async () => demoSettingsKinds);
+    render(<AgentsSettings machines={online} loadKinds={load} linkLive />);
+    await flush();
+    expect(host.querySelectorAll('.set-kind').length).toBeGreaterThan(0);
+    expect(host.querySelector('.kit-pill')).toBeNull();
+  });
+  it('keeps what it knew, marked as of when, without "Offline", and asks nothing while away', async () => {
+    localStorage.clear();
+    const load = vi.fn(async () => demoSettingsKinds);
+    render(<AgentsSettings machines={online} loadKinds={load} />);
+    await flush();
+    const calls = load.mock.calls.length;
+    render(<AgentsSettings machines={online} loadKinds={load} linkLive={false} />);
+    await flush();
+    expect(host.querySelectorAll('.set-kind').length).toBeGreaterThan(0);
+    expect(load.mock.calls.length).toBe(calls);
+    // A later read that fails while the connection is live does not call an online machine offline either.
+    const failing = vi.fn(async () => { throw Object.assign(new Error('late'), { code: 'node.timeout' }); });
+    render(<AgentsSettings machines={online} loadKinds={failing} />);
+    await flush();
+    const pill = host.querySelector('.kit-pill')?.textContent ?? '';
+    expect(pill).not.toContain('Offline');
+    expect(pill.length).toBeGreaterThan(0);
+  });
+});
+
 describe('Add an agent (ADR-0092)', () => {
   const load = vi.fn(async () => demoSettingsKinds);
   it('lists every kind the machine has or misses, the registry ones with version, licence, a repository link and a "Not tried yet" mark', async () => {

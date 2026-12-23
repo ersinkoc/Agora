@@ -1994,6 +1994,7 @@ export function App() {
     trustedOn: trustedOn,
     others: hub ? others : undefined,
     loadKinds: hub && api && live ? loadKinds : undefined,
+    linkLive: link === 'live',
     installs: hub && changes && ownsMachines(role) ? installActions : undefined,
     installsFinished: live?.installsFinished,
     selfUpdates: hub && changes && ownsMachines(role) && selfUpdateActions
