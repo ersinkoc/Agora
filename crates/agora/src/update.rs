@@ -355,6 +355,99 @@ fn release_key(o: &Opts) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
+/// Only CLI downloads use this folder. The hub's release store and the root updater have
+/// separate lifetimes. The lock file stays put so two callers always lock the same file.
+struct UpdateWork {
+    root: PathBuf,
+    _lock: std::fs::File,
+}
+
+impl UpdateWork {
+    fn take(home: &Path) -> Result<Option<Self>, &'static str> {
+        let root = home.join("update-work");
+        let bad = key!("cli-update-folder");
+        // A repair must still be possible with a read-only home. Never sweep the fallback
+        // directory, which can be shared with other users and versions of this program.
+        // Do not create a missing home during a repair run as another user.
+        if agora_platform::directory_identity(home).is_err()
+            || agora_platform::ensure_private_dir(home).is_err()
+        {
+            return Ok(None);
+        }
+        let lock = match agora_platform::ensure_private_dir(&root)
+            .and_then(|()| agora_platform::open_lock_private(&root.join("lock")))
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => return Err(bad),
+            Err(_) => return Ok(None),
+        };
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => return Err(key!("cli-update-running")),
+            Err(std::fs::TryLockError::Error(_)) => return Ok(None),
+        }
+        // A stopped process loses its lock. Only take plain directories with exactly the
+        // names create_staging_dir makes. A busy file on Windows can wait for another run.
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(hex) = name.to_str().and_then(|s| s.strip_prefix("agora-update-")) else {
+                    continue;
+                };
+                if hex.len() == 32
+                    && hex.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
+                    && agora_platform::directory_identity(&entry.path()).is_ok()
+                {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+        Ok(Some(Self { root, _lock: lock }))
+    }
+}
+
+struct DownloadDir(PathBuf);
+
+impl DownloadDir {
+    fn make(work: Option<&UpdateWork>) -> std::io::Result<Self> {
+        if let Some(work) = work {
+            if let Ok(dir) = create_staging_dir(&work.root) {
+                return Ok(Self(dir));
+            }
+        }
+        create_staging_dir(&std::env::temp_dir()).map(Self)
+    }
+}
+
+impl Drop for DownloadDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A missing measurement says nothing. The actual write still handles a quota or a disk
+/// that filled up in the meantime.
+fn room_for(say: &Say, file: &Path, bytes: u64) -> Result<(), (&'static str, String)> {
+    if let Some(dir) = file.parent() {
+        if agora_platform::free_space(dir).is_ok_and(|free| free < bytes) {
+            let why = say.text(
+                key!("cli-update-space"),
+                &[
+                    ("dir", dir.display().to_string().into()),
+                    (
+                        "megabytes",
+                        i64::try_from(bytes.div_ceil(1_000_000))
+                            .unwrap_or(i64::MAX)
+                            .into(),
+                    ),
+                ],
+            );
+            return Err((key!("cli-update-failed"), why));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn create_staging_dir(base: &Path) -> std::io::Result<PathBuf> {
     let mut rand = [0u8; 16];
     getrandom::getrandom(&mut rand)
@@ -402,6 +495,7 @@ fn check_listed(
 }
 
 fn fetch(
+    say: &Say,
     base: &str,
     version: &str,
     o: &Opts,
@@ -416,7 +510,7 @@ fn fetch(
     let fail = |e: String| (key!("cli-update-failed"), e);
     let file = dir.join(&name);
     if agora_protocol::release::requires_manifest(version) {
-        return fetch_with_manifest(base, version, triple, o, &url, &file);
+        return fetch_with_manifest(say, base, version, triple, o, &url, &file);
     }
     match fetch_program(&url, &file, agora_protocol::release::MAX_PROGRAM_BYTES) {
         Ok(()) => {}
@@ -563,6 +657,7 @@ fn listed(
 }
 
 fn fetch_with_manifest(
+    say: &Say,
     base: &str,
     version: &str,
     triple: &str,
@@ -574,6 +669,7 @@ fn fetch_with_manifest(
     let fail = |e: String| (key!("cli-update-failed"), e);
     let refused = refused_release;
     let (bytes, signed, entry) = listed(base, version, triple, o)?;
+    room_for(say, file, entry.size)?;
     // F2510: no more of the program than its signed entry's size (never more than MAX_PROGRAM_BYTES) reaches the disk.
     match fetch_program(url, file, entry.size.min(release::MAX_PROGRAM_BYTES)) {
         Ok(()) => {}
@@ -596,13 +692,29 @@ const VERSION_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// The version the program at `file` says it is (the word after `Agora` in its `--version` line), or `None` when it says none in
 /// [`VERSION_WAIT`]. Only run after its checksum (and, unless `--unsigned`, its signature) checked out.
 fn program_version(file: &Path) -> Option<String> {
-    agora_platform::set_executable(file, true).ok()?;
-    installed_version(file)
+    if let Ok(version) =
+        agora_platform::set_executable(file, true).and_then(|()| start_version(file))
+    {
+        return version;
+    }
+    // A home mounted noexec still permits downloads. Retry only a program that never
+    // started, never a wrong version, an empty answer or a timeout. As before, only
+    // a program that has already passed the release checks reaches this point.
+    let temp = DownloadDir::make(None).ok()?;
+    let copy = temp.0.join(file.file_name()?);
+    std::fs::copy(file, &copy).ok()?;
+    agora_platform::set_executable(&copy, true).ok()?;
+    installed_version(&copy)
 }
 
 /// The version an installed program says it is, as [`program_version`] reads it, without touching the file (t-6046: the root-owned
 /// copy the login services run, which this user cannot change).
 pub(crate) fn installed_version(file: &Path) -> Option<String> {
+    start_version(file).ok().flatten()
+}
+
+/// An error means that the program did not start.
+fn start_version(file: &Path) -> std::io::Result<Option<String>> {
     let mut cmd = Command::new(file);
     cmd.arg("--version")
         .env("AGORA_LANG", "en")
@@ -621,7 +733,7 @@ pub(crate) fn installed_version(file: &Path) -> Option<String> {
             {
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
-            Err(_) => return None,
+            Err(e) => return Err(e),
         }
     };
     loop {
@@ -633,13 +745,17 @@ pub(crate) fn installed_version(file: &Path) -> Option<String> {
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Ok(None);
             }
         }
     }
     let mut out = String::new();
-    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
-    version_in(&out)
+    if let Some(mut stdout) = child.stdout.take() {
+        if std::io::Read::read_to_string(&mut stdout, &mut out).is_ok() {
+            return Ok(version_in(&out));
+        }
+    }
+    Ok(None)
 }
 
 /// The version in a `--version` line: the word after [`agora_core::brand::VERSION_WORD`], on the first line.
@@ -819,6 +935,17 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
     if let Some(code) = typed_key_missing(say, o) {
         return code;
     }
+    let work = if o.check {
+        None
+    } else {
+        match UpdateWork::take(&home()) {
+            Ok(work) => work,
+            Err(id) => {
+                say.err(id, &[]);
+                return ExitCode::from(1);
+            }
+        }
+    };
     // The hosts (`releasehost`): the one the owner named, else the default list. The newest release is where `<base without
     // /download>/latest` ends up on the host that names the highest version; `--version` names one and skips the question.
     let hosts = crate::releasehost::Hosts::current(o.release_url.as_deref());
@@ -881,16 +1008,18 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         return ExitCode::from(1);
     };
     let dir = if o.check {
-        PathBuf::new()
+        None
     } else {
-        let Ok(dir) = create_staging_dir(&std::env::temp_dir()) else {
-            say.err(
-                key!("cli-update-failed"),
-                &[("reason", "could not make a temporary folder".into())],
-            );
-            return ExitCode::from(1);
-        };
-        dir
+        match DownloadDir::make(work.as_ref()) {
+            Ok(dir) => Some(dir),
+            Err(error) => {
+                say.err(
+                    key!("cli-update-failed"),
+                    &[("reason", error.to_string().into())],
+                );
+                return ExitCode::from(1);
+            }
+        }
     };
     // The new program lands beside the old one first, so the final step is one rename on the same disk.
     // The release comes from the first host that has it whole and that the key accepts. A host that does not (it cannot be reached, it
@@ -908,10 +1037,10 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         let mut unpublished = Vec::new();
         for &i in &order {
             // `--check` asks only for the host's signed list (a release below the first with one has none: its claim stands as it is).
-            let attempt = if o.check {
-                check_listed(&hosts.bases[i], &wanted, o)
+            let attempt = if let Some(dir) = &dir {
+                fetch(say, &hosts.bases[i], &wanted, o, &dir.0)
             } else {
-                fetch(&hosts.bases[i], &wanted, o, &dir)
+                check_listed(&hosts.bases[i], &wanted, o)
             };
             match attempt {
                 Ok(download) => {
@@ -978,7 +1107,6 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                         if at == current {
                             keep_for_hub(say, o, &at);
                         }
-                        let _ = std::fs::remove_dir_all(&dir);
                     }
                     return ExitCode::SUCCESS;
                 }
@@ -1001,12 +1129,15 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         let mut beside = exe.clone().into_os_string();
         beside.push(".new");
         let beside = PathBuf::from(beside);
+        if let Ok(meta) = download.program.metadata() {
+            room_for(say, &beside, meta.len())?;
+        }
         std::fs::copy(&download.program, &beside)
             .and_then(|_| agora_platform::replace_executable(&beside, &exe))
             .map_err(|e| (key!("cli-update-failed"), e.to_string()))?;
         Ok(download)
     });
-    let result = match result {
+    match result {
         Ok(download) => {
             say.out(
                 key!("cli-update-done"),
@@ -1130,9 +1261,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             say.err(id, &[("reason", reason.into())]);
             ExitCode::from(1)
         }
-    };
-    let _ = std::fs::remove_dir_all(&dir);
-    result
+    }
 }
 
 /// ADR-0019 Amendment C, C0 (t-5509): on the machine that runs the hub (its data folder is there), the release `agora update` installed

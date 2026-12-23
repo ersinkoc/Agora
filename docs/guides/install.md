@@ -240,6 +240,12 @@ Run `agora update` on the hub machine first, then on each connected machine. Upd
 separately using the installer or the script above. For the browser trust option and terminal link panels,
 use 0.3.77 or later on both sides.
 
+A command-line update downloads into a private folder under `~/.agora/update-work` (or `$AGORA_HOME/update-work`).
+If you stop it halfway through, run `agora update` again to clear unfinished downloads. If another update
+holds the folder, wait for it to finish. A check with `--check` leaves the folder alone. When the data folder
+does not exist or cannot be written, the command can still use a temporary folder for this run. It never searches the system
+temporary folder for old downloads.
+
 **On Linux and macOS with many agents.** Run `agora status` after restarting to check which version is running. From 0.3.94, each
 new hub, standby, node and keeper tries to raise its own open-file limit to 10,240 or the system hard limit, whichever is
 lower. A higher limit stays as it is. This does not change your shell's limit. Windows skips this step. An older keeper can stay running through
