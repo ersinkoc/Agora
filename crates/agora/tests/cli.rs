@@ -1118,12 +1118,24 @@ fn agent_kinds_names_a_program_in_a_fixed_folder_outside_path() {
     )
     .unwrap();
     // The node looks in the fixed folders below its home (`HOME`), as `agora doctor` does.
+    // Keep git available without exposing every installed agent to discovery in the test home.
+    let git_dir = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .find(|dir| agora_platform::runnable_program_in(dir, "git"))
+        .expect("git on PATH");
+    #[cfg(unix)]
+    let git_dir = {
+        let git_only = s.home.join("test-bin");
+        std::fs::create_dir(&git_only).unwrap();
+        agora_platform::symlink(&git_dir.join("git"), &git_only.join("git")).unwrap();
+        git_only
+    };
     let _node = NodeProc(
         Command::new(AGORA)
             .current_dir(&s.home)
             .args(["node", "run", "--project"])
             .arg(&s.repo)
             .env("AGORA_HOME", &s.home)
+            .env("PATH", git_dir)
             .env("HOME", &s.home)
             .stdout(Stdio::null())
             .stderr(Stdio::null())

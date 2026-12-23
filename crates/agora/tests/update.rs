@@ -2,6 +2,9 @@
 //! signature check out, and every refusal leaves it as it was. The copy of `agora` under test is a scratch file, never the real one.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/download.rs"]
+mod download;
+use download::Folder;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -81,16 +84,13 @@ fn copy_held_by_a_forked_child(
 #[cfg(unix)]
 #[test]
 fn a_program_a_forked_child_still_holds_for_writing_starts_once_it_is_let_go() {
-    let dir = std::env::temp_dir().join(format!("agora-update-busy-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let program = dir.join("agora-under-test");
     let holder = copy_held_by_a_forked_child(&program, 800);
     let out = output(Command::new(&program).arg("--version"));
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("Agora "));
     assert!(holder.join().unwrap().success());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -249,8 +249,7 @@ fn releases_add_retries_a_transient_list_error_and_accepts_a_missing_list() {
     {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("agora-release-list-fetch-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let key = keygen(&dir, "release");
     let pin = allowed(&dir, &key, "release-key");
     let program = b"synthetic release binary";
@@ -275,7 +274,7 @@ fn releases_add_retries_a_transient_list_error_and_accepts_a_missing_list() {
         Command::new(AGORA)
             .args(["hub", "releases", "add", version, "--release-url", &base])
             .arg("--hub-dir")
-            .arg(&dir)
+            .arg(dir.as_os_str())
             .arg("--release-key")
             .arg(&pin)
             .env("LC_ALL", "en_US.UTF-8")
@@ -309,7 +308,6 @@ fn releases_add_retries_a_transient_list_error_and_accepts_a_missing_list() {
         list
     );
     assert!(kept.join("agora-agent-list.json.sig").is_file());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// ADR-0142 Amendment C: `agora hub releases add` keeps a release's second agent list beside the first under the same rules: a clean
@@ -321,8 +319,7 @@ fn releases_add_keeps_the_second_list_only_as_itself() {
     {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("agora-release-list-2-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let key = keygen(&dir, "release");
     let pin = allowed(&dir, &key, "release-key");
     let program = b"synthetic release binary";
@@ -359,7 +356,7 @@ fn releases_add_keeps_the_second_list_only_as_itself() {
         Command::new(AGORA)
             .args(["hub", "releases", "add", version, "--release-url", &base])
             .arg("--hub-dir")
-            .arg(&dir)
+            .arg(dir.as_os_str())
             .arg("--release-key")
             .arg(&pin)
             .env("LC_ALL", "en_US.UTF-8")
@@ -387,7 +384,6 @@ fn releases_add_keeps_the_second_list_only_as_itself() {
             "{version}"
         );
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// ADR-0117 Amendment A: `agora hub releases add` keeps a release's detection-rule list beside its manifest, under the same rules
@@ -399,9 +395,7 @@ fn releases_add_keeps_the_detection_rule_list_and_refuses_one_signed_for_another
     {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("agora-release-rules-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let key = keygen(&dir, "release");
     let pin = allowed(&dir, &key, "release-key");
     let program = b"synthetic release binary";
@@ -430,7 +424,7 @@ fn releases_add_keeps_the_detection_rule_list_and_refuses_one_signed_for_another
         Command::new(AGORA)
             .args(["hub", "releases", "add", version, "--release-url", &base])
             .arg("--hub-dir")
-            .arg(&dir)
+            .arg(dir.as_os_str())
             .arg("--release-key")
             .arg(&pin)
             .env("LC_ALL", "en_US.UTF-8")
@@ -461,7 +455,6 @@ fn releases_add_keeps_the_detection_rule_list_and_refuses_one_signed_for_another
         String::from_utf8_lossy(&refused.stderr).contains("rules_list"),
         "{refused:?}"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// ADR-0117 Amendment A: `agora update` keeps the release's detection-rule list only when the node's own policy says
@@ -474,8 +467,7 @@ fn update_keeps_the_detection_rule_list_only_under_the_node_policy() {
     {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("agora-update-rules-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     let home = dir.join("home");
     std::fs::create_dir_all(home.join("data")).unwrap();
     let key = keygen(&dir, "release");
@@ -553,7 +545,6 @@ fn update_keeps_the_detection_rule_list_only_under_the_node_policy() {
         );
         assert_eq!(std::fs::read(&kept).unwrap(), before);
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -565,9 +556,7 @@ fn update_check_follows_the_latest_redirect_and_reports_a_missing_release() {
         return;
     }
     let latest = "9.9.9";
-    let dir = std::env::temp_dir().join(format!("agora-update-check-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let key = keygen(&dir, "release");
     let pin = allowed(&dir, &key, "signers");
     // A release whose signed list names this platform: `--check` asks for that list (under the key it holds) before it says so.
@@ -610,7 +599,6 @@ fn update_check_follows_the_latest_redirect_and_reports_a_missing_release() {
         !out.status.success() && stderr.contains("Could not check for updates"),
         "{stderr}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// ADR-0019 Amendment A: a release from 0.3.50 on is checked against its signed manifest (signed by `ssh-keygen` itself, so the
@@ -627,9 +615,7 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("agora-update-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     // t-10452: this machine's own root updater (on one where it is set up) is never handed this test's release.
     let machine_inbox = machine_root_update_inbox();
     let new_program =
@@ -1019,7 +1005,6 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
         machine_inbox,
         "the machine's root updater was handed a test release"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// t-10452: what the machine's root update inbox holds (each file's name, bytes and modification time), `None` where this machine has
@@ -1050,9 +1035,7 @@ fn a_hub_keeps_a_release_only_as_its_signed_manifest_names_it() {
     {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("agora-hub-releases-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let release_key = keygen(&dir, "release");
     let other_key = keygen(&dir, "other");
     // Sorted by target, as the manifest's canonical form wants them.
@@ -1248,7 +1231,6 @@ fn a_hub_keeps_a_release_only_as_its_signed_manifest_names_it() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("9.9.9  stable"));
     let out = run(&["remove", "9.9.9"]);
     assert!(out.status.success() && !kept("9.9.9"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1258,7 +1240,7 @@ fn ssh_install_checks_the_release_manifest_before_running_the_download() {
     {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("agora-ssh-manifest-{}", std::process::id()));
+    let dir = Folder::new();
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let bin = dir.join("bin");
     let ssh = bin.join("ssh");
@@ -1554,7 +1536,6 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
             ));
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -1620,9 +1601,7 @@ fn a_program_larger_than_its_signed_entry_is_not_read_past_its_size() {
     {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("agora-update-big-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let key = keygen(&dir, "release");
     let name = format!("agora-{triple}{ext}");
     let small = b"#!/bin/sh\necho 'Agora 9.9.9'\n".to_vec();
@@ -1664,20 +1643,18 @@ fn a_program_larger_than_its_signed_entry_is_not_read_past_its_size() {
         "the host handed over {took} bytes of a program its signed manifest says is {} bytes",
         small.len()
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// F2511 (t-5184): the staging folder is made 0700 by the call that makes it, never first with the umask's mode and closed afterwards,
 /// so under umask 000 nobody else can put a link into it in between. Seen in the program's own `mkdir`, through strace where it runs.
 #[test]
 fn the_staging_folder_is_made_private_by_the_call_that_makes_it() {
-    let Some(dir) = staging_trace_dir("umask") else {
+    let Some(dir) = staging_trace_dir() else {
         return;
     };
     let program = dir.join("agora-under-test");
     std::fs::copy(AGORA, &program).unwrap();
     assert_staging_folder_made_private(&dir, &program);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// t-11887: the check above holds when the copy it runs is still held for writing by a child another test thread forked. strace then
@@ -1686,19 +1663,18 @@ fn the_staging_folder_is_made_private_by_the_call_that_makes_it() {
 #[cfg(unix)]
 #[test]
 fn the_staging_folder_check_waits_for_a_copy_a_forked_child_still_holds() {
-    let Some(dir) = staging_trace_dir("umask-busy") else {
+    let Some(dir) = staging_trace_dir() else {
         return;
     };
     let program = dir.join("agora-under-test");
     let holder = copy_held_by_a_forked_child(&program, 800);
     assert_staging_folder_made_private(&dir, &program);
     assert!(holder.join().unwrap().success());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A fresh folder for a strace run of `agora update`, or `None` where that proves nothing (no release for this platform, no curl, or
 /// strace cannot trace: not installed, not Linux, ptrace refused), which it says.
-fn staging_trace_dir(name: &str) -> Option<PathBuf> {
+fn staging_trace_dir() -> Option<Folder> {
     if triple_and_ext().is_none() || Command::new("curl").arg("--version").output().is_err() {
         return None;
     }
@@ -1710,9 +1686,7 @@ fn staging_trace_dir(name: &str) -> Option<PathBuf> {
         eprintln!("skipped: strace unavailable");
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("agora-update-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     Some(dir)
 }
 
@@ -1780,9 +1754,7 @@ fn update_on_the_hubs_machine_keeps_the_release_for_its_nodes() {
     {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("agora-update-hub-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let release_key = keygen(&dir, "release");
     let name = format!("agora-{triple}{ext}");
     let current = env!("CARGO_PKG_VERSION");
@@ -1965,8 +1937,6 @@ fn update_on_the_hubs_machine_keeps_the_release_for_its_nodes() {
     let (ok, out, err) = run(&["--check"], &hub_home);
     assert!(ok && !out.contains("keeps release"), "{out} {err}");
     assert!(!releases.join(current).exists());
-
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // ---- ADR-0019 Amendment (the release host is a list; the key is the trust): the Agora Wing move, t-10320 ----
@@ -2044,7 +2014,7 @@ fn host_files(
 /// What a scratch run of `agora update` needs: a signing key and its signers file, a program copy, a data folder, and the program the
 /// release carries.
 struct Scratch {
-    dir: PathBuf,
+    dir: Folder,
     key: PathBuf,
     signers: PathBuf,
     program: PathBuf,
@@ -2054,16 +2024,14 @@ struct Scratch {
     new_program: Vec<u8>,
 }
 
-fn scratch(tag: &str) -> Option<Scratch> {
+fn scratch() -> Option<Scratch> {
     let (triple, ext) = triple_and_ext()?;
     if Command::new("curl").arg("--version").output().is_err()
         || Command::new("ssh-keygen").arg("-?").output().is_err()
     {
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("agora-update-hosts-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let key = keygen(&dir, "release");
     let signers = allowed(&dir, &key, "signers");
     let program = dir.join("agora-under-test");
@@ -2108,7 +2076,7 @@ impl Scratch {
 /// `latest` and for every file, and the update goes through with the same checks.
 #[test]
 fn an_address_that_moved_and_forwards_still_updates() {
-    let Some(s) = scratch("moved") else { return };
+    let Some(s) = scratch() else { return };
     let files = host_files(
         &s.dir,
         &s.key,
@@ -2130,14 +2098,13 @@ fn an_address_that_moved_and_forwards_still_updates() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(s.updated());
-    let _ = std::fs::remove_dir_all(&s.dir);
 }
 
 /// T2: a release published only under new file names. The program asks for `agora-<target>` itself, so the update fails, says so, and
 /// leaves the program as it was (the reason the release keeps its file names).
 #[test]
 fn a_release_under_new_file_names_only_changes_nothing_for_an_installed_program() {
-    let Some(s) = scratch("names") else { return };
+    let Some(s) = scratch() else { return };
     let files = host_files(
         &s.dir,
         &s.key,
@@ -2158,14 +2125,13 @@ fn a_release_under_new_file_names_only_changes_nothing_for_an_installed_program(
         String::from_utf8_lossy(&out.stdout)
     );
     assert!(s.untouched());
-    let _ = std::fs::remove_dir_all(&s.dir);
 }
 
 /// A host list: the first host is down, the second serves; and a host that names an older release loses to the one that names the
 /// newest (never installed as an update).
 #[test]
 fn a_list_of_hosts_uses_the_first_that_answers_and_the_highest_release() {
-    let Some(s) = scratch("list") else { return };
+    let Some(s) = scratch() else { return };
     // A port nothing listens on.
     let dead = {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2203,7 +2169,6 @@ fn a_list_of_hosts_uses_the_first_that_answers_and_the_highest_release() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(s.updated(), "the highest release, not the first host's");
-    let _ = std::fs::remove_dir_all(&s.dir);
 }
 
 /// A host that names the release but does not have its files hands over to the next; a host whose manifest is signed by another key (a
@@ -2211,7 +2176,7 @@ fn a_list_of_hosts_uses_the_first_that_answers_and_the_highest_release() {
 /// host serves one that checks out, nothing is installed.
 #[test]
 fn a_host_without_the_files_or_with_a_wrong_signature_hands_over_to_the_next() {
-    let Some(s) = scratch("handover") else { return };
+    let Some(s) = scratch() else { return };
     let url = |p: u16, prefix: &str| format!("http://127.0.0.1:{p}{prefix}/releases/download");
     // Host A names 9.9.9 but has no files; host B has them.
     let a = serve_moved(
@@ -2386,20 +2351,16 @@ fn a_host_without_the_files_or_with_a_wrong_signature_hands_over_to_the_next() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(s.untouched());
-    let _ = std::fs::remove_dir_all(&s.dir);
 }
 
 /// The doctor line names the host and where it came from; a `release-url` file in the data folder is used when nothing else is set.
 #[test]
 fn doctor_says_which_release_host_is_used_and_why() {
-    let home =
-        std::env::temp_dir().join(format!("agora-update-hosts-doctor-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir_all(&home).unwrap();
+    let home = Folder::new();
     let doctor = |env: Option<&str>| {
         let mut c = Command::new(AGORA);
         c.arg("doctor")
-            .env("AGORA_HOME", &home)
+            .env("AGORA_HOME", home.as_os_str())
             .env("AGORA_LANG", "en")
             .env_remove("AGORA_RELEASE_URL");
         if let Some(e) = env {
@@ -2412,12 +2373,11 @@ fn doctor_says_which_release_host_is_used_and_why() {
         .contains("https://mirror.test/r/download (set by the AGORA_RELEASE_URL variable)"));
     std::fs::write(home.join("release-url"), "https://file.test/r/download\n").unwrap();
     assert!(doctor(None).contains("https://file.test/r/download (set in the release-url file"));
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]
 fn a_forged_claim_of_a_newer_release_leaves_a_program_that_is_up_to_date_up_to_date() {
-    let Some(s) = scratch("forgedclaim") else {
+    let Some(s) = scratch() else {
         return;
     };
     let url = |p: u16, prefix: &str| format!("http://127.0.0.1:{p}{prefix}/releases/download");
@@ -2489,14 +2449,13 @@ fn a_forged_claim_of_a_newer_release_leaves_a_program_that_is_up_to_date_up_to_d
         "{}",
         String::from_utf8_lossy(&out.stdout)
     );
-    let _ = std::fs::remove_dir_all(&s.dir);
 }
 
 /// A machine with no pinned key file asks under the built-in release key, as `agora update` does: `--check` against a host whose
 /// signed list another key signed does not announce its release, and fails for what it is (a signature).
 #[test]
 fn update_check_without_a_key_file_does_not_announce_a_release_the_built_in_key_did_not_sign() {
-    let Some(s) = scratch("checknokey") else {
+    let Some(s) = scratch() else {
         return;
     };
     let other = keygen(&s.dir, "other");
@@ -2527,5 +2486,4 @@ fn update_check_without_a_key_file_does_not_announce_a_release_the_built_in_key_
         "{said} {err}"
     );
     assert!(s.untouched());
-    let _ = std::fs::remove_dir_all(&s.dir);
 }

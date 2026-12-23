@@ -187,6 +187,10 @@ pub(crate) fn doctor(o: &crate::Opts) -> Vec<agora_node::doctor::Check> {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/download.rs"]
+mod download;
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
@@ -221,24 +225,16 @@ mod tests {
         }
     }
 
-    fn dir(name: &str) -> std::path::PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("agora-releasehost-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
     #[test]
     fn nothing_set_means_the_new_address_then_the_old_one() {
-        let h = Hosts::resolve(None, None, &dir("none"));
+        let h = Hosts::resolve(None, None, &download::Folder::new());
         assert_eq!(h.why, Why::Default);
         assert_eq!(h.bases, [NEW_BASE, OLD_BASE]);
     }
 
     #[test]
     fn the_flag_beats_the_variable_and_the_variable_beats_the_file() {
-        let d = dir("order");
+        let d = download::Folder::new();
         std::fs::write(d.join(FILE), "https://file.test/r/download\n").unwrap();
         let both = Hosts::resolve(Some("http://flag.test"), Some("https://env.test/r"), &d);
         assert_eq!(
@@ -259,7 +255,7 @@ mod tests {
 
     #[test]
     fn a_value_that_is_not_an_address_is_ignored() {
-        let d = dir("junk");
+        let d = download::Folder::new();
         std::fs::write(d.join(FILE), "ftp://x.test\n").unwrap();
         for bad in [
             "",

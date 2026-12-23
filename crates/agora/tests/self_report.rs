@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "support/download.rs"]
+mod scratch_folder;
 #[path = "short_socket/mod.rs"]
 mod short_socket;
 
@@ -448,8 +450,9 @@ fn a_hook_report_reaches_the_node_and_sets_the_state_the_screen_does_not_contrad
 /// sign-in's code. An address the node refuses (not http or https) is not offered, and the command says so with exit 1.
 #[test]
 fn an_open_from_a_program_of_the_agent_is_offered_with_its_parts_alone() {
-    let log = std::env::temp_dir().join(format!("agora-open-log-{}", std::process::id()));
-    let _ = std::fs::remove_file(&log);
+    // The fake agent also writes a sibling .err file.
+    let logs = scratch_folder::Folder::new();
+    let log = logs.join("open");
     let hooks = format!(
         "AGORA_FAKE_OPEN_LOG = {}\n{DIRECT_HOOKS}",
         serde_json::to_string(&log.display().to_string()).unwrap()
@@ -468,7 +471,6 @@ fn an_open_from_a_program_of_the_agent_is_offered_with_its_parts_alone() {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = std::fs::remove_file(&log);
     assert_eq!(said, "OPEN[0]\nOPEN[1]\n");
     let kept = |needle: &[u8]| {
         find(&rig.home.join("data/events"), "")

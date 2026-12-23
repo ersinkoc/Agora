@@ -22,6 +22,12 @@ struct Machine {
     owner: EcdsaKeyPair,
 }
 
+impl Drop for Machine {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
 fn key() -> EcdsaKeyPair {
     let rng = SystemRandom::new();
     let pk = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
@@ -253,7 +259,6 @@ fn a_record_is_followed_only_with_its_fingerprint_confirmed() {
     let (code, out) = follow(&m, &[f, "--yes", "--fingerprint", &r.ca_fingerprint]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("already follows"), "{out}");
-    let _ = std::fs::remove_dir_all(&m.root);
 }
 
 /// The person at the terminal sees the old hub, the new one and its fingerprint, and answers: no changes nothing, yes follows.
@@ -306,7 +311,6 @@ fn a_person_at_the_terminal_confirms_the_new_hub() {
     assert!(seen.contains("now follows"), "{seen}");
     assert_eq!(kept(&m), Some(r.encode_to_vec()));
     assert_eq!(pinned(&m), r.ca_cert_pem);
-    let _ = std::fs::remove_dir_all(&m.root);
 }
 
 /// While the person reads the question, this machine's node takes a newer record from the hub (epoch 3): the answer then keeps nothing.
@@ -382,5 +386,4 @@ fn a_newer_record_taken_while_the_question_stands_is_not_replaced() {
     let (code, out) = follow(&m, &[file.to_str().unwrap()]);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("hub.record_stale"), "{out}");
-    let _ = std::fs::remove_dir_all(&m.root);
 }

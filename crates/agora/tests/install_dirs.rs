@@ -14,6 +14,13 @@ const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 /// The program's name: on no `PATH`, only in the install folder.
 const PROGRAM: &str = "agora-install-dirs-tool-xyz";
 
+struct Home(std::path::PathBuf);
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 struct Node(std::process::Child);
 impl Drop for Node {
     fn drop(&mut self) {
@@ -59,6 +66,7 @@ fn a_program_in_its_installers_folder_is_installed_and_starts() {
     }
     let root = std::env::temp_dir().join(format!("agora-install-dirs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    let _cleanup = Home(root.clone());
     let (home, user) = (root.join("agora"), root.join("user"));
     let repo = home.join("demo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -91,12 +99,22 @@ fn a_program_in_its_installers_folder_is_installed_and_starts() {
         format!("kind = \"tool-bare\"\ndisplay_name = \"Tool bare\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"{PROGRAM}\"]\n"),
     )
     .unwrap();
+    // An installed agent's version probe can keep populating this temporary HOME after
+    // the node is gone. Only git and the fake agent are needed here.
+    let git_dir = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .find(|dir| agora_platform::runnable_program_in(dir, "git"))
+        .expect("git on PATH");
+    let git_only = home.join("test-bin");
+    std::fs::create_dir(&git_only).unwrap();
+    agora_platform::symlink(&git_dir.join("git"), &git_only.join("git")).unwrap();
+    let git_dir = git_only;
     let node = Node(
         Command::new(AGORA)
             .args(["node", "run", "--project"])
             .arg(&repo)
             .env("AGORA_HOME", &home)
             .env("HOME", &user)
+            .env("PATH", git_dir)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -153,5 +171,4 @@ fn a_program_in_its_installers_folder_is_installed_and_starts() {
         }
     }
     drop(node);
-    let _ = std::fs::remove_dir_all(&root);
 }

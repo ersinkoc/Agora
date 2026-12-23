@@ -4,6 +4,8 @@
 //! where it is confined. A program that is not there fails the start as the fork path's does. Linux only (elsewhere it returns).
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "support/download.rs"]
+mod scratch_folder;
 
 use agora_platform::{
     sandbox_supported, start_piped_forked, start_piped_through_step, PipedStart, Sandbox,
@@ -251,6 +253,8 @@ fn a_bound_program_and_its_group_end_when_its_starter_is_killed() {
         return;
     }
     use std::io::BufRead;
+    // The process we kill cannot reliably remove its own working folder.
+    let dir = scratch_folder::Folder::new();
     let mut middle = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -258,7 +262,7 @@ fn a_bound_program_and_its_group_end_when_its_starter_is_killed() {
             "--ignored",
             "--nocapture",
         ])
-        .env(MIDDLE, "1")
+        .env(MIDDLE, dir.as_os_str())
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
@@ -298,10 +302,9 @@ const MIDDLE: &str = "AGORA_TEST_BOUND_MIDDLE";
 #[ignore = "a helper process, started by a_bound_program_and_its_group_end_when_its_starter_is_killed"]
 fn starts_a_bound_group_through_the_step_and_waits() {
     use std::io::BufRead;
-    if std::env::var_os(MIDDLE).is_none() {
+    let Some(dir) = std::env::var_os(MIDDLE).map(PathBuf::from) else {
         return;
-    }
-    let dir = scratch("bound");
+    };
     let mut s = start(&dir, false);
     s.args = vec![
         "-c".into(),
@@ -319,7 +322,6 @@ fn starts_a_bound_group_through_the_step_and_waits() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     let alive = child.try_wait().unwrap().is_none();
     println!("after the start {}", if alive { "alive" } else { "ended" });
-    let _ = std::fs::remove_dir_all(dir);
     std::thread::sleep(std::time::Duration::from_secs(600));
     let _ = child.wait();
 }

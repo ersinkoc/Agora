@@ -54,6 +54,14 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(ok);
 }
 
+// Drop after every process. A node still running can recreate link/lock during cleanup.
+struct Root(PathBuf);
+impl Drop for Root {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("agora-drill-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -175,15 +183,16 @@ fn the_hub_comes_back_from_an_older_backup_and_every_machine_brings_its_present(
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
-    let root = tmp("restore");
+    let guard = Root(tmp("restore"));
+    let root = &guard.0;
     let (hub_home, hub_dir) = (root.join("hub-home"), root.join("hub"));
     std::fs::create_dir_all(&hub_home).unwrap();
     let (hub1, addr) = hub(&hub_home, &hub_dir, "127.0.0.1:0");
     let port = addr.rsplit(':').next().unwrap().to_string();
 
     // Two machines, each with an agent.
-    let (alpha, _alpha_node) = machine(&root, &hub_dir, &port, "alpha");
-    let (beta, _beta_node) = machine(&root, &hub_dir, &port, "beta");
+    let (alpha, _alpha_node) = machine(root, &hub_dir, &port, "alpha");
+    let (beta, _beta_node) = machine(root, &hub_dir, &port, "beta");
     for home in [&alpha, &beta] {
         run(
             home,
@@ -223,7 +232,7 @@ fn the_hub_comes_back_from_an_older_backup_and_every_machine_brings_its_present(
     );
 
     // A third machine is enrolled after the backup: the restored hub has never heard of its certificate.
-    let (gamma, gamma_node) = machine(&root, &hub_dir, &port, "gamma");
+    let (gamma, gamma_node) = machine(root, &hub_dir, &port, "gamma");
     wait_view(&hub_dir, "gamma online", Duration::from_secs(30), |v| {
         v.nodes.get("gamma").is_some_and(|n| n.online)
     });
@@ -353,7 +362,6 @@ fn the_hub_comes_back_from_an_older_backup_and_every_machine_brings_its_present(
         whole.as_millis(),
         recovered.as_millis()
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The certificate of a machine that is connected is revoked (it enrolled again under the same name, which replaces the old identity):
@@ -363,12 +371,13 @@ fn revoking_a_connected_machine_ends_its_connection_and_keeps_it_out() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
-    let root = tmp("revoke");
+    let guard = Root(tmp("revoke"));
+    let root = &guard.0;
     let (hub_home, hub_dir) = (root.join("hub-home"), root.join("hub"));
     std::fs::create_dir_all(&hub_home).unwrap();
     let (_hub, addr) = hub(&hub_home, &hub_dir, "127.0.0.1:0");
     let port = addr.rsplit(':').next().unwrap().to_string();
-    let (_old_home, old_node) = machine(&root, &hub_dir, &port, "alpha");
+    let (_old_home, old_node) = machine(root, &hub_dir, &port, "alpha");
     wait_view(&hub_dir, "alpha online", Duration::from_secs(30), |v| {
         v.nodes.get("alpha").is_some_and(|n| n.online)
     });
@@ -454,5 +463,4 @@ fn revoking_a_connected_machine_ends_its_connection_and_keeps_it_out() {
         "revocation drill: the open connection ended within {} ms of the old certificate's revocation; the old node stayed out; the new one connected",
         ended.as_millis().max(revoked.elapsed().as_millis().min(1))
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
