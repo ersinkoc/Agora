@@ -15,7 +15,7 @@ import { LimitChip } from './Quota';
 import { forgetWords } from '../net/forget';
 import type { Refusal } from '../net/errorText';
 import { resumeReasonKey } from '../net/directory';
-import { agentKind, endedWithError, helperTree, machineKey, sharesName, type AgentTileModel, type ResumeAction } from '../model';
+import { interruptedNow, agentKind, endedWithError, helperTree, machineKey, sharesName, type AgentTileModel, type ResumeAction } from '../model';
 import { kindWords, visible, type MachineModel } from '../net/view';
 import { ago, agoShort } from '../net/time';
 import { Icon } from './Icon';
@@ -322,7 +322,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   // Closed agents wait in their own section until the owner clears them.
   const closed = useMemo(() => {
     const q = searchFold(filter.trim());
-    return fleet.filter((a) => a.closed && !a.interrupted && (!q || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(q)) || matchesAgentNumber(a.id, q)))
+    return fleet.filter((a) => a.closed && !interruptedNow(a) && (!q || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(q)) || matchesAgentNumber(a.id, q)))
       .sort((a, b) => (b.endedMs ?? 0) - (a.endedMs ?? 0));
   }, [fleet, filter]);
   // ADR-0060: per machine, the agents its restart interrupted (shown under it, not with the closed ones).
@@ -330,7 +330,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     const q = searchFold(filter.trim());
     const by = new Map<string, AgentTileModel[]>();
     for (const a of fleet) {
-      if (!a.closed || !a.interrupted) continue;
+      if (!interruptedNow(a)) continue;
       if (q && ![a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(q)) && !matchesAgentNumber(a.id, q)) continue;
       by.set(machineKey(a), [...(by.get(machineKey(a)) ?? []), a]);
     }
@@ -340,7 +340,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const flat = useMemo(() => {
     if (by === 'machine' || by === 'project') return [];
     const q = searchFold(filter.trim());
-    const live = fleet.filter((a) => (!a.closed || !!a.interrupted) && (!q || [a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some((x) => searchFold(x).includes(q)) || matchesAgentNumber(a.id, q)));
+    const live = fleet.filter((a) => (!a.closed || interruptedNow(a)) && (!q || [a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some((x) => searchFold(x).includes(q)) || matchesAgentNumber(a.id, q)));
     return groupFleet(sortByUrgency(live), [], by);
   }, [fleet, filter, by]);
   // docs/ux/sidebar-projects.md (ADR-0157): grouped by project, the list is the person's projects (added, pinned) and every project an

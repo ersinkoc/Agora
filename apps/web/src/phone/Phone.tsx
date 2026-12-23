@@ -15,7 +15,8 @@ import type { ActionResult } from '../net/refusal';
 import { SkipApproval } from '../components/SkipApproval';
 import { approvalName } from '../net/approvalText';
 import { t } from '../i18n';
-import { endedWithError, machineKey, type AgentTileModel, type ResumeAction } from '../model';
+import { endedWithError, interruptedNow, machineKey, type AgentTileModel, type ResumeAction } from '../model';
+import { resumeReasonKey } from '../net/directory';
 import { boardKey, diskAlerts, visible, type ApprovalModel, type MachineModel } from '../net/view';
 import { DiskAlertsLine } from '../components/MachineGauges';
 import { demoSource, type TerminalSource } from '../terminal/source';
@@ -368,17 +369,40 @@ export function doingOf(boards: readonly BoardModel[] | undefined, max = 48): (a
   };
 }
 
+// t-14016: an agent its machine's restart interrupted, on Home: its row opens it as any row; beside it the wide list's one action, Resume
+// or Start again. A process from before the restart that still runs gets no action here: Stop it is on the agent's page, not one tap
+// away in a list.
+function InterruptedRow({ agent: a, onOpen, resume, resuming, error }: { agent: AgentTileModel; onOpen: (id: string) => void;
+  resume?: (agent: AgentTileModel, action: ResumeAction) => void; resuming: boolean; error?: string }) {
+  const action = a.interrupted?.stillRunning ? undefined : a.interrupted?.resumable ? 'resume' : 'again';
+  // t-14016: under its heading the row says no state (the heading does; a reader still hears it) and no chevron, so the whole name
+  // fits beside the button at 320 px; the button keeps its place inside the card's padding.
+  return <li>
+    <div className="flex items-center gap-2 pe-3">
+      <AgentRowButton agent={a} onOpen={onOpen} interrupted />
+      {resume && action && <button type="button" className="button flex-none" disabled={resuming} onClick={() => resume(a, action)} data-phone-resume>
+        {t(action === 'resume' ? 'action-resume' : 'action-start-again')}
+      </button>}
+    </div>
+    {error && <p role="alert" className="m-0 px-1 text-caption text-danger">{t(resumeReasonKey(error))}</p>}
+  </li>;
+}
+
 // One agent in a list: its avatar (who it is), its name and where it works, what it is doing now (ADR-0161), then its state as a pill.
-function AgentRow({ agent: a, doing, onOpen }: { agent: AgentTileModel; doing?: string; onOpen: (id: string) => void }) {
+function AgentRow(props: { agent: AgentTileModel; doing?: string; onOpen: (id: string) => void }) {
+  return <li><AgentRowButton {...props} /></li>;
+}
+
+function AgentRowButton({ agent: a, doing, onOpen, interrupted }: { agent: AgentTileModel; doing?: string; onOpen: (id: string) => void;
+  interrupted?: boolean }) {
   const roles = useAgentRoles();
   return (
-    <li>
-      <button type="button" className={`phone-row${a.closed ? ' phone-row--closed' : ''}`} onClick={() => onOpen(a.id)}>
+      <button type="button" className={`phone-row${a.closed ? ' phone-row--closed' : ''} min-w-0 flex-1`} onClick={() => onOpen(a.id)}>
         <StateAvatar agent={a} size="m" role={roles.get(a.id)} needsYou={a.state === 'needs-you' && !a.closed} />
         <span className="min-w-0 flex-1">
           {/* t-5806: its team role after the name, one letter (the word is its accessible name and tooltip); the name gives way first. */}
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="phone-row__name min-w-0 truncate font-medium text-ink">{visible(a.name)}</span>
+            <span className={`phone-row__name min-w-0 font-medium text-ink ${interrupted ? 'line-clamp-2 break-words [overflow-wrap:anywhere]' : 'truncate'}`}>{visible(a.name)}</span>
             <RoleBadge {...roles.get(a.id)} compact />
           </span>
           {/* Line two: what it is doing now (ADR-0161), then where it works; the facts at its end are cut first, so the row stays one
@@ -392,10 +416,11 @@ function AgentRow({ agent: a, doing, onOpen }: { agent: AgentTileModel; doing?: 
         <AsksLessChip agent={a} />
         <FinishedMark agentId={a.id} />
         <QuietNote agent={a} className="flex-none text-caption text-muted" />
-        <StatusPill state={shownState(a).state} label={shownState(a).short} failed={endedWithError(a)} ringed />
-        <Icon name="chevron" className="size-4 flex-none text-muted rtl:rotate-180" />
+        {interrupted ? <span className="sr-only">{shownState(a).short}</span> : <>
+          <StatusPill state={shownState(a).state} label={shownState(a).short} failed={endedWithError(a)} ringed />
+          <Icon name="chevron" className="size-4 flex-none text-muted rtl:rotate-180" />
+        </>}
       </button>
-    </li>
   );
 }
 
@@ -532,7 +557,9 @@ export const FOLD_ASKS = 3;
 // The list screens (t-4269): Home is every request, as cards with their wide Allow (the first FOLD_ASKS, then "Show N more"), and every machine
 // with its agents, and a low disk as one quiet line under them; Needs you (#/needs) is Home with every card unfolded; Agents lists the
 // machines and their agents. No list repeats a request in a bar at the bottom (that bar stays on an agent's own screen). Tapping an agent opens it.
-export function PhoneHome({ view: asked = 'home', agents, machines, approvals, onResolve, untrusted, notice, boards, link, onRetry, onOpen, onStart, onCommand, onLock, onPreview, previewUnseen, start, pairing, guest, watching }: PhoneCommon & {
+export function PhoneHome({ view: asked = 'home', agents, machines, approvals, onResolve, untrusted, notice, boards, link, onRetry, onOpen, onStart, onCommand, onLock, onPreview, previewUnseen, start, pairing, guest, watching, onResume }: PhoneCommon & {
+  /** t-14016: Resume or Start again from the list for an agent its machine's restart interrupted, as the wide window's list offers. */
+  onResume?: (agent: AgentTileModel, action: ResumeAction) => Promise<string | undefined>;
   // t-4421: More is a list screen too, with the bar and no requests (S7a: reached from Home's header, so it has Back).
   view?: 'home' | 'needs' | 'agents' | 'more';
   agents: readonly AgentTileModel[];
@@ -570,6 +597,8 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   // ADR-0155 Amendment B: gives that wait for the owner's OK to type, listed under the requests (so one appearing never moves them).
   const gives = useGiveNoticeCount();
   const groups = useMemo(() => byMachine(fleet, machines), [fleet, machines]);
+  // t-14016: the same Resume as the agent's own page and the wide window's list (useResume, link-aware).
+  const { resume, resuming, resumeError } = useResume(onResume, link !== 'live');
   const empty = emptyKind(link, fleet.length + approvals.length, machines.length);
   // ADR-0136: disks running low on online machines; on Home one quiet line under the agents (t-4269, as the window's Home).
   const disks = useMemo(() => diskAlerts(machines), [machines]);
@@ -638,7 +667,8 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
       {needsAddress && needs.length === 0 && pairs === 0 && gives === 0 && <p className="muted m-0 p-4" data-phone-needs>{t('attention-empty')}</p>}
       {/* t-4361: Agents is the window's agent list (its filter, the four groupings and its short rows); Home keeps the machines. */}
       {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded sheet stale={link !== 'live'} by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}
-        projects={[]} project="" onProject={() => {}} onToggle={onOpen} onCollapse={() => {}} onDismiss={(ids) => dismiss(ids)} watching={watching} doingOf={doing} /></div>}
+        projects={[]} project="" onProject={() => {}} onToggle={onOpen} onCollapse={() => {}} onDismiss={(ids) => dismiss(ids)} watching={watching} doingOf={doing}
+        onResume={resume} resuming={resuming} resumeError={resumeError} /></div>}
       {view === 'more' && <PhoneMore agents={fleet} machines={machines} onStart={onStart} onLock={onLock} onPreview={onPreview} previewUnseen={previewUnseen} onOpen={onOpen} />}
       {view === 'home' && groups.length === 0 && !empty && <p className="muted m-0 p-4">{t('ide-welcome-none')}</p>}
       {view === 'home' && groups.map((g) => (
@@ -649,7 +679,14 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
             {!g.online && <Tag>{t('phone-offline')}</Tag>}
           </h2>
           {g.agents.length === 0 ? <p className="muted m-0 px-1">{t('phone-no-agents')}</p>
-            : <ul className="phone-list">{g.agents.map((a) => <AgentRow key={a.id} agent={a} doing={doing(a)} onOpen={onOpen} />)}</ul>}
+            : g.agents.some((a) => !interruptedNow(a)) && <ul className="phone-list">{g.agents.filter((a) => !interruptedNow(a)).map((a) => <AgentRow key={a.id} agent={a} doing={doing(a)} onOpen={onOpen} />)}</ul>}
+          {/* t-14016 (ADR-0060): the agents its restart interrupted, once, apart under their machine, as the wide window's list has them. */}
+          {g.agents.some(interruptedNow) && <div role="group" aria-label={t('interrupted-section')} data-phone-interrupted>
+            {/* The why ("It was running when its machine stopped") is on the agent's page: a title no finger can read is left out. The
+                heading is the long words, one line at 320 px in both languages (agent-301's pictures). */}
+            <h3 className="m-0 px-1 pt-2 pb-1 text-caption font-normal text-muted">{t('interrupted-section')}</h3>
+            <ul className="phone-list">{g.agents.filter(interruptedNow).map((a) => <InterruptedRow key={a.id} agent={a} onOpen={onOpen} resume={resume} resuming={resuming === a.id} error={resumeError?.id === a.id ? resumeError.code : undefined} />)}</ul>
+          </div>}
         </section>
       ))}
       {view === 'home' && disks.length > 0 && <div className="phone-diskline"><DiskAlertsLine alerts={disks} /></div>}

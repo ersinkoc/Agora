@@ -172,6 +172,10 @@ const CRASH_SIGNALS = new Set([4, 6, 7, 8, 11]);
 // The kind an agent's avatar takes its letter from: what the node reported, else the first part of its generated name ("claude · amber").
 export const agentKind = (a: { kind?: string; name: string }): string => a.kind || a.name.split(' · ')[0] || '?';
 
+/** ADR-0060: an agent its machine's restart interrupted: listed apart, under its machine, with Resume or Start again (the wide window's
+ *  Explorer and, since t-14016, the phone's Home through this same test). */
+export const interruptedNow = (a: { closed?: boolean; interrupted?: unknown }): boolean => !!a.closed && !!a.interrupted;
+
 export function endedWithError(a: { closed?: boolean; exitCode?: number; interrupted?: unknown }): boolean {
   if (!a.closed || a.interrupted || a.exitCode === undefined) return false;
   const code = a.exitCode;

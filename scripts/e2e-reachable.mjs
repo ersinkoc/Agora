@@ -192,6 +192,22 @@ try {
   await page.locator('.phone').first().waitFor({ timeout: 30000 });
   await walk(list.phone, 'phone');
 
+  // t-14016: an agent its machine's restart interrupted, on the phone's Home with its Resume. Only an added node can be restarted here
+  // (agent-313): it runs one fake chat agent, its restart leaves that agent "Stopped with its machine", and the node is stopped again
+  // afterwards, so the tablet's walk below still finds the machines it did before.
+  if (list.phoneRestart?.some(row => !only || row.id.startsWith(only))) {
+    const peer = await stack.addNode({ id: 'restart-peer', project: proj, hostname: 'restart-peer' });
+    const lost = peer.run(['agent', 'start', 'fake-adapter', '--cwd', proj]).match(/agent-\d+/)?.[0];
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    try {
+      await peer.restart();
+      await walk(list.phoneRestart, 'phone');
+    } finally {
+      peer.stop();
+    }
+    if (!lost) errors.push('t-14016: the restart peer started no agent');
+  }
+
   // Keep the touch context. A narrow sidebar on a tablet uses the desktop shell.
   if (list.tablet.some(row => !only || row.id.startsWith(only))) {
     await page.setViewportSize({ width: 768, height: 1024 });
