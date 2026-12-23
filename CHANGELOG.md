@@ -6,6 +6,82 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.98
+
+### Before you update
+- Known, and in earlier versions too: when a machine is so busy that the program holding its agents gives no answer for more than ten seconds while Agora runs, Agora ends the agents there and starts them again. We are working on it.
+- Known, and in earlier versions too: in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards when Agora restarts, also after an update, while the window still shows them. Note open cards before you update. Projects shared by two or more machines are not affected.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.92 or older, or if you have not done it since: once per machine, after the update and at a moment when every agent and open terminal on it may end, run `agora down --agents`, then `agora`. It replaces the program that holds the machine's agents. Agents with a saved session and chats can be resumed; unread messages between agents are not handed to the new run.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### After an update or a restart
+- Agora comes back without waiting for a drive that does not answer. A start read the folder of every agent that had kept running, so
+  one folder on a network drive that hangs held up the whole window. The folders are now read after the start, by the agents that need them.
+- Agora starts on a machine whose disk is very busy, as right after a reboot. Before, when one small write took longer than 5 seconds,
+  `agora` ended with "Another process already looks after the Agora service" and started nothing.
+- One agent that restarts slowly no longer holds up the others. After a crash, an agent whose folder is on a drive that does not
+  answer, or whose program takes long to start, kept every other agent's restart and state waiting. Each now restarts by itself.
+- An agent that runs on while Agora restarts or updates is no longer ended because its folder cannot be found at that moment, for example
+  on a drive that is not connected yet. It goes on, in the same project.
+- After a machine's restart, a helper agent whose parent did not come back by itself now comes back once you start or resume that
+  parent (within an hour of the restart), instead of staying in the list for you to resume by hand.
+- When a restart deletes unread messages to an agent that does not come back on its own, each agent that sent them is now told once that they were deleted and should be sent again.
+- A message you send again because its answer was lost no longer reaches the agent twice when the agent's machine restarted Agora in between. When nobody can say whether it arrived, the window still says so and asks you to look first.
+- Agora starts sooner where the disk is slow or busy: on Linux a start with 14 running agents waited for the disk 84 times, now
+  20, and more agents no longer add to it.
+- `agora` run right after Agora's local service was killed now starts it again. For a moment the ended service could still answer or hold
+  its place, so `agora` either said nothing and left nothing running, or said that the service did not start.
+- What a job left running when Agora was killed now also ends at the next start when jobs were turned off in between.
+- After the program that keeps the agents ended unexpectedly, its successor no longer gives up when the old one's socket is still held for a moment.
+- The program that keeps the agents no longer stays behind when it was started just as Agora was stopped and never had an agent.
+
+### Chats and terminals
+- The words typed in an agent's chat you left for another agent come back after the page is reloaded or dropped, as the open chat's already did.
+- After a reload of the tab, a chat you left also gets back its unsent images, as far as they fit (1.5 MiB in all, the open chats first). Images that did not fit are said in the chat before you send, and the update notice names such a chat before you press Reload.
+- After a page reload, an agent that has ended no longer opens as an empty conversation: an ended terminal agent shows what its machine
+  still keeps of its output, or says that the output is no longer there.
+- If a terminal agent finishes while you are reading its history in the full-size Conversation view, the lines you already opened stay visible and searchable, even if its machine disconnects.
+- A message over 64 KB written while the agent works is no longer refused with "Try again": the chat says it is too long to wait for the turn to end, and keeps it until the agent has finished.
+- Adding several files to a chat message at once, the line now says how many were left out, which ones, and why, instead of the first reason alone.
+- An agent's History with no messages no longer says "No matching messages" when you have not searched for anything. It says
+  "Nothing said yet." when the whole conversation is loaded, and otherwise that no messages are loaded there yet.
+
+### The window
+- Activity's Person filter finds a person by their name as people type it, also with letters such as ş or ü ("Ayşe K." finds `ayşe-k`), and text no name can be shows no rows instead of everyone's.
+- Activity filtered to one person with no entries no longer says "Nothing has happened yet."; it says there are no entries under that name and to write it as the list shows it.
+- Activity says when it shows only the newest 500 entries and older ones are left out.
+- Activity shows a device, agent or machine name that a machine reported with its hidden and direction-changing characters made
+  visible, as everywhere else in the window, so such a name can no longer rearrange what a row appears to say.
+- The console’s Working count and filter exclude agents on disconnected machines. They remain in the full list.
+- If sharing an item or removing it fails after you leave Settings, a notice names the item and explains what happened.
+- If you open task details too often, the board tells you to wait a moment and try again.
+- A page you open just as a dialog closes on your phone stays open. Back closes a second dialog first.
+- On a phone or in a narrow window, the names of the machines that can take over are no longer cut off, and a flow's limit of checks per hour is shown first.
+
+### Quieter and steadier
+- While nothing happens, Agora wakes a laptop's processor clearly less often: its background tasks sleep until there is something to do, instead of looking many times a second.
+- An idle Agora writes less to disk: what several agents report at the same moment is stored in one step instead of one step each.
+- When the disk of the machine that runs your Agora is slow, machines that come back or leave at that moment no longer hold up the windows and the other machines.
+- When the clock of the machine that runs your Agora reads weeks ahead for a moment, Agora no longer deletes a project's notices and the messages kept for you.
+- An agent you removed is gone from its machine's own list (`agora agent list`) at once, not only after the machine's next restart.
+
+### Setting up, updates and backups
+- The first start of a new Agora no longer fails when a command such as `agora hub code` runs at the same moment. Before, it could stop
+  with "table events already exists", and in rare cases its folder was left with a key that did not fit its certificate, so it never
+  started again.
+- If a command-line update stops halfway through a download in its private folder, the next update clears it.
+  A second update tells you when the first is still running.
+- On a Mac, `agora update` no longer says that a release "could not be fetched whole" when an address simply has not published it. The next
+  address is used without a word, as on Linux and Windows.
+- Agora's clean-up of old backups no longer deletes a copy you named yourself in the same folder.
+
 ## 0.3.97
 
 ### Before you update

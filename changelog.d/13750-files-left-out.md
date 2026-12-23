@@ -1,1 +1,0 @@
-- Adding several files to a chat message at once, the line now says how many were left out, which ones, and why, instead of the first reason alone (t-13750).

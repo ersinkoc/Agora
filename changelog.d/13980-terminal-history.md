@@ -1,1 +1,0 @@
-- If a terminal agent finishes while you are reading its history in the full-size Conversation view, the lines you already opened stay visible and searchable, even if its machine disconnects (t-13980).

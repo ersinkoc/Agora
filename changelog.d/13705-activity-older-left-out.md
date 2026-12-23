@@ -1,1 +1,0 @@
-- Activity says when it shows only the newest 500 entries and older ones are left out (t-13705).

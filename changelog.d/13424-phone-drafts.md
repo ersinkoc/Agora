@@ -1,1 +1,0 @@
-- After a reload of the tab, a chat you left also gets back its unsent images, as far as they fit (1.5 MiB in all, the open chats first). Images that did not fit are said in the chat before you send, and the update notice names such a chat before you press Reload (t-13424).

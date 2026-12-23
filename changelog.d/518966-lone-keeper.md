@@ -1,1 +1,0 @@
-- The program that keeps the agents no longer stays behind when it was started just as Agora was stopped and never had an agent. (F518966)

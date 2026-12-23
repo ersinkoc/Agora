@@ -1,1 +1,0 @@
-- An idle Agora wakes the computer less often: it looks for new lines of a terminal agent's chat only while somebody has that chat open. (t-13917)

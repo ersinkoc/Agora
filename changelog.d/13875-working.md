@@ -1,1 +1,0 @@
-- The console’s Working count and filter exclude agents on disconnected machines. They remain in the full list. (t-13875)

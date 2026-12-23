@@ -1,1 +1,0 @@
-- A page you open just as a dialog closes on your phone stays open. Back closes a second dialog first. (t-13876)

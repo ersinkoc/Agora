@@ -1,1 +1,0 @@
-- Agora's clean-up of old backups no longer deletes a copy you named yourself in the same folder. (t-13914)

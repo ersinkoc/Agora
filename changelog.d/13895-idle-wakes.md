@@ -1,1 +1,0 @@
-- An idle Agora wakes the computer less often: the waits for a stop request and for a full workspace folder now sleep until there is something to do. (t-13895)

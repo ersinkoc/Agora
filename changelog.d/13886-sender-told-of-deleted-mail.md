@@ -1,1 +1,0 @@
-- When a restart deletes unread messages to an agent that does not come back on its own, each agent that sent them is now told once that they were deleted and should be sent again (t-13886).
