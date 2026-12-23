@@ -742,6 +742,36 @@ fn mesh_status(socket: &Path) -> Option<serde_json::Value> {
     )
 }
 
+/// t-13820: a structured agent whose picked folder cannot be read as a project at the node's start (a half-written identity file) is
+/// taken up, the same process in the project it had, as a terminal agent is.
+#[test]
+fn a_kept_structured_agent_whose_folder_cannot_be_read_now_is_taken_up() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("pick-half");
+    let project = |node: &Node, id: &str| {
+        let views = node.supervisor.lock().unwrap().list();
+        let view = views.iter().find(|v| v.id.as_str() == id);
+        view.expect("the agent").project.clone()
+    };
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let (pid, before) = (pid_of(&node, &id), project(&node, &id));
+    drop(node);
+    std::fs::write(
+        rig.folder.join(".agent-project.json"),
+        "{\"project_id\": \"",
+    )
+    .expect("file");
+    let node = rig.node();
+    assert!(alive(pid), "the agent was ended");
+    assert!(held(&node, &id), "the agent was not taken up again");
+    assert_eq!(pid_of(&node, &id), pid);
+    assert_eq!(project(&node, &id), before);
+}
+
 /// #906 and #907 (RM-47): a structured agent the holder kept across a node restart has its mesh socket served again at the same path,
 /// and the hub, which the new node's `NodeOnline` told that everything it ran is gone, shows it running (not finished), so the window
 /// lets the person send it a prompt; the prompt is answered.

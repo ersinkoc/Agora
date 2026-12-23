@@ -2122,6 +2122,167 @@ fn a_held_agent_whose_worktree_branch_moved_is_taken_up_in_its_recorded_project(
     );
 }
 
+/// The project a running agent is shown in.
+fn project_of(node: &Node, id: &str) -> String {
+    let views = node.supervisor.lock().unwrap().list();
+    let view = views.iter().find(|v| v.id.as_str() == id);
+    view.expect("the agent").project.clone()
+}
+
+/// Three agents in one picked folder with a Git history, kept by the holder while no node runs; `change` is done to the folder
+/// meanwhile. The rig, and each agent's id, process and project from before.
+fn kept_in_a_picked_repository(
+    tag: &str,
+    change: impl FnOnce(&Path),
+) -> (Rig, Vec<(String, u32, String)>) {
+    let rig = Rig::new(tag, &up_and_wait());
+    plain_git(&rig.folder, &["init", "-q", "-b", "main"]);
+    std::fs::write(rig.folder.join("a.txt"), "one\n").expect("file");
+    plain_git(&rig.folder, &["add", "-A"]);
+    plain_git(&rig.folder, &["commit", "-q", "-m", "first"]);
+    let node = rig.node();
+    let mut agents = Vec::new();
+    for _ in 0..3 {
+        let id = rig.launch(&node);
+        wait_for("the agent", || screen(&node, &id).contains("up"));
+        wait_for("the holder in the ledger", || {
+            node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+        });
+        let (pid, project) = (pid_of(&node, &id), project_of(&node, &id));
+        assert!(project.starts_with('#'), "{project}");
+        agents.push((id, pid, project));
+    }
+    drop(node);
+    std::thread::sleep(Duration::from_millis(300));
+    change(&rig.folder);
+    (rig, agents)
+}
+
+fn assert_all_kept(node: &Node, agents: &[(String, u32, String)]) {
+    for (id, pid, project) in agents {
+        assert!(alive(*pid), "{id} was ended");
+        assert!(held(node, id), "{id} was not taken up");
+        assert_eq!(pid_of(node, id), *pid);
+        assert_eq!(&project_of(node, id), project, "another project's");
+    }
+}
+
+/// t-13820: a picked folder that cannot be read as a project at the node's start (here a half-written identity file) ends no agent that
+/// runs in it.
+#[test]
+fn held_agents_whose_picked_folder_cannot_be_read_now_are_taken_up() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let (rig, agents) = kept_in_a_picked_repository("pick-half", |folder| {
+        std::fs::write(folder.join(".agent-project.json"), "{\"project_id\": \"").expect("file");
+    });
+    let node = rig.node();
+    assert_all_kept(&node, &agents);
+}
+
+/// t-13820, T8b: what a run writes into its picked folder while no node runs does not make it another project's.
+#[test]
+fn held_agents_whose_picked_folder_names_another_project_stay_in_their_own() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let (rig, agents) = kept_in_a_picked_repository("pick-other", |folder| {
+        std::fs::write(
+            folder.join(".agent-project.json"),
+            "{\"project_id\": \"0f8fad5b-d9cb-469f-a165-70867728950e\"}",
+        )
+        .expect("file");
+    });
+    let node = rig.node();
+    assert_all_kept(&node, &agents);
+}
+
+/// A folder outside any repository, and one whose Git repository was made while no node ran: the agent stays in the project it had.
+#[test]
+fn a_held_agent_in_a_plain_folder_is_taken_up_in_that_folders_project() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("pick-plain", &up_and_wait());
+    let node = rig.node();
+    let id = rig.launch(&node);
+    wait_for("the agent", || screen(&node, &id).contains("up"));
+    wait_for("the holder in the ledger", || {
+        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+    });
+    let agents = [(id.clone(), pid_of(&node, &id), project_of(&node, &id))];
+    assert!(agents[0].2.starts_with("folder:"), "{}", agents[0].2);
+    drop(node);
+    std::thread::sleep(Duration::from_millis(300));
+    let node = rig.node();
+    assert_all_kept(&node, &agents);
+    drop(node);
+    std::thread::sleep(Duration::from_millis(300));
+    plain_git(&rig.folder, &["init", "-q", "-b", "main"]);
+    plain_git(
+        &rig.folder,
+        &["commit", "-q", "--allow-empty", "-m", "first"],
+    );
+    let node = rig.node();
+    assert_all_kept(&node, &agents);
+}
+
+/// The PATH this process had, put back when dropped.
+#[cfg(unix)]
+struct PathBefore(Option<std::ffi::OsString>);
+
+#[cfg(unix)]
+impl Drop for PathBefore {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(p) => std::env::set_var("PATH", p),
+            None => std::env::remove_var("PATH"),
+        }
+    }
+}
+
+/// t-13820: a Git that gives no answer holds up neither the node's start nor the agents that ran on. (On WHITE 14 agents' histories,
+/// read one after another, kept the node away for more than two minutes.)
+#[cfg(unix)]
+#[test]
+fn a_git_that_does_not_answer_holds_up_no_take_up() {
+    use std::os::unix::fs::PermissionsExt;
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let (rig, agents) = kept_in_a_picked_repository("pick-slow", |_| {});
+    let bin = rig.root.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    let (git, asked) = (bin.join("git"), rig.root.join("asked"));
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\nexec sleep 20\n",
+            asked.display()
+        ),
+    )
+    .expect("git");
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let before = PathBefore(std::env::var_os("PATH"));
+    let mut path = vec![bin];
+    path.extend(std::env::split_paths(
+        before.0.as_deref().unwrap_or_default(),
+    ));
+    std::env::set_var("PATH", std::env::join_paths(path).expect("path"));
+    let start = Instant::now();
+    let node = rig.node();
+    let took = start.elapsed();
+    drop(before);
+    let asked = std::fs::read_to_string(&asked).unwrap_or_default();
+    assert!(took < Duration::from_secs(15), "{took:?}, asked: {asked}");
+    assert_all_kept(&node, &agents);
+}
+
 /// Turns Windows confinement on (`AGORA_WINDOWS_CONFINEMENT=1`, off by default) for one test, and off again when dropped.
 struct ConfinementOn;
 

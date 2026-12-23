@@ -2157,13 +2157,50 @@ fn test_take_up_unconfined() -> bool {
     false
 }
 
+/// The project a kept run is taken up in: the one the node recorded when it started the run, for a folder the person picked as for a
+/// worktree the node made. It is never worked out again here (t-13820): that reads the folder's whole Git history, one run after
+/// another before the control socket is there, and a Git that is slow, has no room or meets a half-written file would end a run that is
+/// fine. Nor may what a run (or another in its repository) writes meanwhile move it to another project (T8b). A project that changed is
+/// seen when the agent is started again, whose check stays as strict as it was. Only a record that names no project is looked up now.
+/// `None` when the folder is gone, or no project is known: the run is ended.
+fn project_of_held(
+    entry: &crate::ledger::Entry,
+    folder: &std::path::Path,
+    node_id: &str,
+) -> Option<agora_core::ProjectId> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    // Any other error (no permission, a drive that gives one) says nothing about the folder and ends no run. A drive that is not mounted
+    // answers "not found" like a deleted folder, so what runs there is still ended (follow-ups).
+    let gone = match std::fs::metadata(folder) {
+        Ok(m) => !m.is_dir(),
+        Err(e) => matches!(e.kind(), NotFound | NotADirectory),
+    };
+    if gone {
+        return None;
+    }
+    if let Some(project) = entry.recorded_project() {
+        return Some(project);
+    }
+    if !entry.directory {
+        return git::discover_checkout(folder).ok().map(|c| c.project);
+    }
+    // A folder outside any repository is its own project, named by its path on this machine.
+    let own = agora_core::ProjectId::directory(node_id, &entry.folder);
+    if own.to_string() == entry.project_id {
+        return Some(own);
+    }
+    crate::directory::inspect(&entry.folder, node_id, false)
+        .ok()
+        .map(|(_, p)| p)
+}
+
 /// ADR-0079 decisions 4 and 9: attaches to the node's holder if one runs, and puts back every agent it kept running that the ledger
 /// says it holds (the same holder, by pid and start time). Whatever is not put back is **ended through the holder**, never left
 /// attached and unread: the attach made the holder stop reading each terminal and forget its buffer, and the node drops what it does
 /// not take, so a running agent left like that would block on a full terminal for good. That is an agent that ended while no node was
 /// there (released; its entry stays interrupted, offered for resume), one the ledger does not know or names another holder, one whose
-/// folder or project is gone, and one that could not be taken up. When one cannot be ended the holder is not used for new agents.
-/// An agent in a worktree the node made is taken up in the project the ledger recorded for it (T8b).
+/// folder is gone, and one that could not be taken up. When one cannot be ended the holder is not used for new agents.
+/// Every agent is taken up in the project the ledger recorded for it ([`project_of_held`]).
 /// t-6472 follow-up: a terminal agent whose entry names no holder (its node went before a supervision tick wrote one) is this holder's
 /// too when the node's spawn record (`spawned`) or the ledger's process names the very process the holder reports for it
 /// ([`crate::spawn_record::spawned_as`]); the holder is written then.
@@ -2219,18 +2256,7 @@ pub(super) fn take_up_held(
             _ => entry.process_since_ms,
         };
         let folder = PathBuf::from(&entry.folder);
-        let project = if entry.directory {
-            crate::directory::inspect(&entry.folder, &cfg.node_id, false)
-                .ok()
-                .map(|(_, p)| p)
-        } else {
-            // T8b: in a worktree the node made, the project the node recorded before the agent ran, never one computed again from a
-            // HEAD the agent (or another agent of the repository) can move; a running agent is not ended over a branch that moved.
-            entry
-                .recorded_project()
-                .filter(|_| folder.is_dir())
-                .or_else(|| git::discover_checkout(&folder).ok().map(|c| c.project))
-        };
+        let project = project_of_held(&entry, &folder, &cfg.node_id);
         let Some(project) = project else {
             ended.push(h);
             continue;
@@ -2387,18 +2413,7 @@ pub(super) fn take_up_held(
             continue;
         };
         let folder = PathBuf::from(&entry.folder);
-        let project = if entry.directory {
-            crate::directory::inspect(&entry.folder, &cfg.node_id, false)
-                .ok()
-                .map(|(_, p)| p)
-        } else {
-            // T8b: in a worktree the node made, the project the node recorded before the agent ran, never one computed again from a
-            // HEAD the agent (or another agent of the repository) can move; a running agent is not ended over a branch that moved.
-            entry
-                .recorded_project()
-                .filter(|_| folder.is_dir())
-                .or_else(|| git::discover_checkout(&folder).ok().map(|c| c.project))
-        };
+        let project = project_of_held(&entry, &folder, &cfg.node_id);
         let Some(project) = project else {
             ended_pipes.push(p);
             continue;

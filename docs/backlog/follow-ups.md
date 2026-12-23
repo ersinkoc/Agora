@@ -35,6 +35,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A wait that is open while Agora restarts ends in a bare error** (seen by four agents at the 0.3.96 update). `inbox_wait` returns
   "error" when the node or the hub goes away. The next `inbox` from the same cursor has every message, so nothing is lost. The bridge could
   answer an empty list, as at a timeout, or a code that says to call again.
+- **A running agent is ended at a start when its folder is missing** (t-13820). `crates/agora-node/src/daemon/workers.rs`
+  `project_of_held` answers no project for a folder that is not found, and the run is ended. A drive that is not mounted at that moment
+  answers the same as a deleted folder. Decide whether a process that still runs needs to be ended for it at all.
+- **A drive that hangs holds up a node's start** (t-13820, by reading). The start asks the system whether each kept agent's folder is there,
+  one after another, and a network drive that gives no answer keeps the node away until it does.
+- **A slow step of a node's start leaves no line in its log** (t-13820). WHITE was away for more than two minutes at the 0.3.96 update and its
+  log did not say where the time went. A line for each kept agent whose take-up takes longer than a second would.
 - **Unread messages after a full restart** (t-13642, **decision**). An agent that resumes the same conversation after
   `agora down --agents` gets a new inbox. The [Linux rehearsal](../reviews/2026-12-23-update-rehearsal.md) found the old
   messages in history only. `crates/agora-node/src/inbox_store.rs` binds them to a run. Decide whether unread messages

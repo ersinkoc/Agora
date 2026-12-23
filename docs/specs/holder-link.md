@@ -196,9 +196,14 @@ next frame's.
   stays interrupted (offered for resume); its status and output are not replayed.
   **Nothing is left attached and unread:** `Attach` made the holder stop reading each terminal and forget its buffer, and the node drops
   a master it does not take, so a running agent left like that would block on a full terminal for good. Every held agent the node does
-  not take up (the ledger does not know it or names another holder, its folder or project is gone, or taking it up failed) is ended
+  not take up (the ledger does not know it or names another holder, its folder is gone, or taking it up failed) is ended
   through the holder (stop, wait for the exit, `Release`). If one cannot be settled the holder is not used for new agents for 30
   seconds, and the next attempt ends it first. The same happens when a new session finds agents its own broken link left behind.
+- **The project of a kept agent** (t-13820) is the one the ledger recorded when the agent started, in a picked folder as in a worktree the
+  node made. The start reads no Git history for it: 14 folders read one after another held one machine's node up for more than two
+  minutes, and a read that failed ended a running agent. So a folder whose project changed while the agent ran (`git init`, another
+  `.agent-project.json`) keeps the agent in its old project until it is started again, where the full check runs (ADR-0052). Only a record
+  that names no project is looked up at the start.
 - **When the holder dies:** a terminal whose holder cannot be asked reports the agent's end with no status; the supervisor's
   restart rule then applies (a new holder is started on the next start, or the node runs it). The group-member listing of decision 8
   (`SIGTERM` then `SIGKILL` to every recorded member) is **not built**: the node closes its copies of the masters (the kernel's hangup)
