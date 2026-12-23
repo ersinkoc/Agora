@@ -529,7 +529,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     })?
                 }
             };
-            let mut s = Session::connect(&hub, &t)?;
+            let mut s = Session::connect_terminal(&hub, &t)?;
             token = Some(t);
             // ADR-0061: this terminal's key is registered with the hub at every sign-in (a candidate, never trust by itself).
             if let Some(d) = device() {
@@ -540,10 +540,17 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
         let mut session = match session {
             Ok(s) => s,
             Err(ClientError::Refused | ClientError::TooMany) => {
-                token = None;
-                if first || !local {
+                // Honour sign-out even on the local machine: do not make a new code behind the person's back.
+                let ended = token.take().is_some();
+                if ended || first || !local {
                     // On the hub's machine nobody is asked for a code: the client makes its own.
-                    let message = if local {
+                    let message = if ended {
+                        if local {
+                            say.text(key!("tui-session-ended-local"), &[])
+                        } else {
+                            say.text(key!("tui-session-ended"), &[])
+                        }
+                    } else if local {
                         say.text(key!("tui-signin-failed-local"), &[])
                     } else {
                         signin_refused_text(say, refused.take(), password_sent)

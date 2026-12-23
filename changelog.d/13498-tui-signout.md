@@ -1,0 +1,1 @@
+- After you sign out the terminal client from another window, it tells you how to sign in again and stops retrying. It still reconnects after an outage (t-13498).

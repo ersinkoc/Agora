@@ -1182,15 +1182,59 @@ pub enum Update {
     Closed,
 }
 
+/// A refused subscription closes without an explanation, just like a lost link. Only the
+/// same hub's explicit 401 for this session ends the login. Read only the status line.
+async fn signed_out(hub: &Hub, token: &str) -> bool {
+    use tokio::io::AsyncBufReadExt;
+    if !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return false;
+    }
+    let check = async {
+        let mut stream = tls(hub).await.ok()?;
+        let req = format!(
+            "GET /api/sessions HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n",
+            hub.addr
+        );
+        stream.write_all(req.as_bytes()).await.ok()?;
+        let mut line = String::new();
+        tokio::io::BufReader::new(stream.take(512))
+            .read_line(&mut line)
+            .await
+            .ok()?;
+        Some(
+            line.ends_with("\r\n")
+                && (line.starts_with("HTTP/1.1 401 ") || line.starts_with("HTTP/1.0 401 ")),
+        )
+    };
+    matches!(
+        tokio::time::timeout(FIRST_FRAME_WITHIN, check).await,
+        Ok(Some(true))
+    )
+}
+
 impl Session {
     /// Connects and subscribes; the first update is the snapshot.
     pub fn connect(hub: &Hub, token: &str) -> Result<Session, ClientError> {
+        Self::subscribe(hub, token, false)
+    }
+
+    /// The interactive client can outlive a login. Unlike a one-shot command, it retries
+    /// a failed handshake and stops only on explicit refusal of the current session.
+    pub fn connect_terminal(hub: &Hub, token: &str) -> Result<Session, ClientError> {
+        Self::subscribe(hub, token, true)
+    }
+
+    fn subscribe(hub: &Hub, token: &str, interactive: bool) -> Result<Session, ClientError> {
         let (rt, conn) = run_on(runtime()?, async {
             let stream = tls(hub).await?;
             let host = host_only(&hub.addr);
-            let conn = connect_with_token(stream, &format!("wss://{host}/"), token)
-                .await
-                .map_err(|_| ClientError::Refused)?;
+            let conn = match connect_with_token(stream, &format!("wss://{host}/"), token).await {
+                Ok(conn) => conn,
+                Err(_) if !interactive || signed_out(hub, token).await => {
+                    return Err(ClientError::Refused)
+                }
+                Err(_) => return Err(ClientError::Unreachable),
+            };
             let mut conn = Link {
                 wire: Arc::new(Wire {
                     conn: tokio::sync::Mutex::new(conn),
@@ -1220,6 +1264,9 @@ impl Session {
             // (this subscription asks for one), which is kept for `next`. A closed connection is found by `next`, as before.
             let first = match tokio::time::timeout(FIRST_FRAME_WITHIN, conn.recv()).await {
                 Ok(Ok(Some(f))) => Some(f),
+                Ok(_) if interactive && signed_out(hub, token).await => {
+                    return Err(ClientError::Refused)
+                }
                 _ => None,
             };
             Ok::<_, ClientError>((conn, first))
