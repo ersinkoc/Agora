@@ -168,10 +168,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   raw list said `D`. Enabling long paths for the command fixed that case. A directory warning alone can concern an unrelated
   folder. With no names the web client reads the patch alone and does not show `paths_truncated`. Look for a second reproducer
   before changing how Changes handles read warnings.
-- **A terminal agent taken up from the holder still cannot ask through Needs you** (ADR-0200 layer 1, ADR-0118 Amendment E's build
-  note, t-12359). The take-up writes the hooks file afresh (`extras_for`) with a new ask binding, while the running tool keeps the one
-  it read at its launch, so its question is refused `binding` and its own dialog decides, though its state reports come back with
-  the token. A fix passes the binding through the holder as the token is, or keeps the launch's binding for the run.
 - **Which id Claude Code's hooks report after it moves a running conversation in place is not measured** (t-12337, agent-249).
   The node keeps the held (launch) id for the live run, so if the hooks name the new file's id instead, decision 6 refuses them.
   A person would see the agent's card stuck on a stale state (hook states stop, only the screen speaks) and its stand mail stop,
@@ -181,9 +177,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A "Continue one" of a conversation Claude Code moved in place, picked by its launch id, shows only the turns before the move**
   (t-12337, t-12392). The agent's own resume follows the move and its Chat view and last reply read the moved file, but the session
   list offers the launch id's file, which ends at the move; another agent that continues it gets the conversation up to there.
-- **A moved conversation whose earlier file is gone shows only the turns since the move** (t-12392, agent-305's S1). The Chat view
-  hides the copies in the moved file because the earlier file holds the originals. Claude Code cleans up old session files, and then
-  nothing shows those turns; before t-12392 the copies did. Show them as the moved file's own when the earlier file cannot be opened.
 - **A moved conversation Claude Code refuses to resume is retried until the restart limit** (t-12337, agent-249's S3). The node never
   falls back to the launch id, as that would silently lose the turns since the move; a person sees a resume failing as for any
   refused id. If it happens, a fallback that asks the person first would be the place to change it.
@@ -263,11 +256,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   where the node's data folder may lie under a linked folder (`/var` → `/private/var`): WrongStack refuses a path that is a link
   itself (lstat), which a linked parent folder should not trip. The window types the path as plain text, so a kind that ignores it
   fails in plain sight.
-- **A stand before the first report after a forked take-up is refused** (t-10311, agent-249, 2026-12-18). A run taken up under the id
-  its launch wrote down (ADR-0118 Amendment D's t-10311 note) moves the held id at its first report; a Stop-hook stand that names
-  that id before any report is still refused (`session`). One refused stand, since state reports come with every turn. If a capture
-  ever shows a run whose first contact after a take-up is a stand and that then never reports, add the same `forked` case to
-  `stand_facts`, bound to the same launch and with the same token check.
 - **Linux `worktree-offline` still reaches unix sockets and takes inbound TCP** (t-10728, t-12328). TCP connections are refused
   by Landlock, and every other IP socket plus io_uring by the seccomp filter of ADR-0047 Amendment B. Still open:
   - Pathname unix sockets stay as reachable as under `worktree`, so a docker socket, the user's D-Bus, an SSH agent or a local name
@@ -484,13 +472,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   addresses, so a member on another network (a VPS, a machine on a VPN) never gets the request and counts as not answering. A way:
   the hub tells each standby the other members' addresses as it sees their replication connections, kept with the copy, and the
   candidate also sends to those (a schema message, so an ADR note and the maintainer's OK).
-- **A takeover vote's request may reach nobody on the LAN (t-10660, macOS 27.2.1, 2026-12-18):** the request goes out as the limited broadcast
-  (255.255.255.255) and, per address, the network's directed broadcast ([targets](../../crates/agora/src/joincmd.rs#L107-L124)). On a Mac a
-  process without the Local Network permission, such as a node or hub run by launchd, is refused the limited broadcast (`No route to host`,
-  OS error 65) with any socket binding, `IP_BOUND_IF` included, while the directed broadcast of a LAN address gets through. A machine whose only
-  IPv4 address is a Tailscale `/32` has no directed broadcast either: its request reaches no member on the LAN, they count as not answering,
-  and the person sees a round that finds only the machine's own vote (no majority, so no takeover) although the others are up. No fix yet: a
-  way is to send to the members' known addresses (the item above) when the broadcast paths give nothing.
+  - **It may reach nobody on the LAN either (t-10660, macOS 27.2.1, 2026-12-18):** the request goes out as the limited broadcast
+    (255.255.255.255) and, per address, the network's directed broadcast ([targets](../../crates/agora/src/joincmd.rs#L107-L124)). On a Mac a
+    process without the Local Network permission, such as a node or hub run by launchd, is refused the limited broadcast (`No route to host`,
+    OS error 65) with any socket binding, `IP_BOUND_IF` included, while the directed broadcast of a LAN address gets through. A machine whose only
+    IPv4 address is a Tailscale `/32` has no directed broadcast either: its request reaches no member on the LAN, they count as not answering,
+    and the person sees a round that finds only the machine's own vote (no majority, so no takeover) although the others are up. No fix yet: a
+    way is to send to the members' known addresses (as above) when the broadcast paths give nothing.
 - **`agora hub takeover --accept-unknown-lag` goes once every supported hub sends its head** (ADR-0086 Amendment D item 5, t-2320,
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest
@@ -1070,23 +1058,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The adapter flood and cancellation tests were fixed in `3ddf8b051` and `6623e6311`. The separate restore drill
   measured 0.5 s unloaded and 2.4–2.8 s with eight busy processes. A starved core can miss the approved 5 s target.
   Keep that target (the maintainer, 2026-12-16).
-- **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}` are not byte-stable, but never fail** (blackview, agent-205,
-  2026-12-08, t-4543, on 7bf84fc75 with current baselines). In three back-to-back `--update` runs, these six shots differed byte
-  for byte between runs, and the other 20 never did. Each pair differed by 3–31 pixels, max channel Δ 1–4, and pixelmatch at the
-  harness's 0.1 threshold (0.02 from 2026-12-17, which still passes a channel off by 4) counted 0 for every pair, so the compare stays green. The earlier 2231 vs 2237 counts were taken against
-  stale baselines. The blur is ruled out: with `backdrop-filter: none` the runs still differed (3–6 pixels, Δ 1). The pixels are
-  anti-aliased rounded-corner edges while a dialog is open: the top bar's search box and its Ctrl O chip under the overlay, and the
-  theme cards' corners and checked box inside the opaque dialog. Watch for two things. An `--update` run rewrites these six PNGs
-  even when nothing changed, so commit only the baselines a change really moved. If a compare ever counts pixels here with no change
-  behind them, start from the probe below before any wider threshold. Probed 2026-12-19 (agent-1, t-10851's session, Mac Docker on
-  arm64, 3 `--update` runs per variant, sha256 of the six PNGs; blackview not run, so the other 20 baselines are unchecked with the
-  flag): the same six differ there. A dialog snapped to whole pixels (no half-pixel `translate(-50%)`), no dialog shadow, and
-  transitions and animations off all stay unstable. An opaque overlay (the dialog's own pixels unchanged) makes all six byte-identical,
-  so the variation is the page under the translucent `.kit-overlay` (70 % `surface-0` with `backdrop-blur-sm`) when composited. Of the
-  Chromium flags, `--disable-partial-raster` alone (in `chromium.launch` args of `scripts/visual-regression.mjs`) makes all six
-  byte-identical in 3 runs; `--num-raster-threads=1`, `--disable-gpu-rasterization`, lcd text and Skia runtime opts alone do not. Left
-  as is (leader, 2026-12-18): the compare counts 0 pixels. If it ever matters: add that one flag, then Docker-visual on blackview and
-  check that all 26 stay at 0 px before committing it.
 - `scripts/e2e-team-chat-reload.mjs` failed once in agent-113's local-ci at dcf76d723 (blackview, 2026-12-07). The run used a
   clean clone with its own target, with other cargo runs going beside it. The error was "no relay socket for agent-1" after
   `relaySocket`'s 15 s wait: the fake agent's relay never listened. A fresh rerun on dcc3e76a2 passed 8/8, and CI's web job
@@ -1174,6 +1145,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   heavier one marks finished. By eye in Chromium's colour-blindness simulation, both themes, not measured. Working, needs you, failed and
   not known keep their own shape. The state's word is in the ring's tooltip everywhere (`StateAvatar`), and beside it or read aloud in most
   places. Neither state asks anything of the person.
+  Proposed (t-13973): an idle agent's ring is drawn as its lower half only. Waits for the maintainer.
 - **The first look at the devices' limits after a start does not tell an unreadable file from an empty one** (t-13471, read, not
   seen): `DeviceLimits` compares later looks only. The standing grants and shared items do tell (F518622).
 - **A stopped hub with its own certificate authority accepts another hub's database through `hub restore`** (t-13672,
