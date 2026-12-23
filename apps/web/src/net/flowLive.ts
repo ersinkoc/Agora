@@ -34,7 +34,7 @@ function fromChange(key: string, projectId: string, c: FlowChangedV, me?: { id: 
     const s = c.statement;
     const flow = s ? stepsOf(s.text) : undefined;
     return {
-      key, projectId, name: c.name || flow?.name || '', sha: c.sha, state: c.state, ...(flow ? { flow } : {}),
+      key, projectId, name: c.name || flow?.name || '', sha: c.sha, state: c.state, ...(flow ? { flow } : {}), ...(s ? { text: s.text } : {}),
       ...(s && c.pins ? { specialists: { text: s.text, pins: c.pins } } : {}),
       bindings: s?.bindings ?? [], limits: s?.limits ?? DEFAULT_LIMITS, issuedAtMs: s?.issuedAtMs ?? 0, expiresAtMs: s?.expiresAtMs ?? 0,
       changedAtMs: c.atMs, includeSkipPermissions: !!s?.includeSkipPermissions,

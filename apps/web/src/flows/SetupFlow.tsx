@@ -266,10 +266,13 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const supportsSpecialists = source.specialistsOffered?.(flowKey);
   const existing = current?.specialists;
   const [pinned, setPinned] = useState(() => new Map(existing?.pins.map(p => [p.slot, p])));
-  const [from, setFrom] = useState<'template' | 'paste'>(existing ? 'paste' : 'template');
-  const [text, setText] = useState(() => existing ? new TextDecoder().decode(existing.text) : LEAD_DEV_REVIEW_TOML);
+  // F518992: Change… and Set up again… start from the flow's own signed text (a specialist flow's, else the statement's), so signing
+  // it unchanged enables the same flow again; the template only where the window holds no text.
+  const startText = existing?.text ?? current?.text;
+  const [from, setFrom] = useState<'template' | 'paste'>(startText ? 'paste' : 'template');
+  const [text, setText] = useState(() => startText ? new TextDecoder().decode(startText) : LEAD_DEV_REVIEW_TOML);
   const [editing, setEditing] = useState(false);
-  const [template, setTemplate] = useState<string | undefined>(() => existing ? templateOf(new TextDecoder().decode(existing.text))?.name : 'lead-dev-review');
+  const [template, setTemplate] = useState<string | undefined>(() => startText ? templateOf(new TextDecoder().decode(startText))?.name : 'lead-dev-review');
   /** The template the person chose while the text holds their own edits: it replaces them only after they confirm. */
   const [confirmReset, setConfirmReset] = useState<FlowTemplate>();
   const applyTemplate = (next: FlowTemplate) => {

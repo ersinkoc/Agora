@@ -83,6 +83,22 @@ describe('Set up a flow (t-6005)', () => {
     expect(q('[data-flow-sign-confirm]')).toBeNull();
   });
 
+  // F518992: Change… starts from the flow in force, its own signed text, not from a template.
+  it('starts Change from the flow in force, so the same bytes can be signed again', async () => {
+    const other = FLOW_TEMPLATES.find((tpl) => tpl.name !== 'lead-dev-review')!;
+    const source = { ...fixedFlowSource('p', AT), team: () => ({ ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) }) };
+    const demo = source.flow('p')!;
+    const text = new TextEncoder().encode(other.text);
+    const read = (await import('./flowRead')).readFlow(text);
+    if (!read.ok) throw new Error('template');
+    mount(source, { ...demo, name: read.flow.name, sha: 'ab'.repeat(32), flow: read.flow, text });
+    expect(document.querySelectorAll('[data-flow-step]')).toHaveLength(read.flow.steps.length);
+    await openConfirm();
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', text));
+    const sha8 = Array.from(digest, (x) => x.toString(16).padStart(2, '0')).join('').slice(0, 8);
+    expect(q('[data-flow-sign-identity]')?.textContent).toContain(`${read.flow.name} (${sha8})`);
+  });
+
   it('asks for a separate same-bytes confirmation with full signing summary before signing (t-6976)', async () => {
     const enable = vi.fn(async (_p: string, _r: FlowEnableRequest) => {});
     const team = {

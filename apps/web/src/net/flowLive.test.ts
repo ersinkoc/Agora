@@ -37,6 +37,8 @@ describe('flowOf (t-6005 S5b)', () => {
       bindings: [{ slot: 'developer', role: 'developer' }], setBy: { you: true, device: 'Chrome' } });
     expect(f?.known).toBeUndefined();
     expect(f?.flow?.name).toBe('lead-dev-review');
+    // F518992: the signed text itself, which Change… starts from.
+    expect(f?.text).toEqual(TEXT);
     // Another device set it up: the window does not know its name, so it says nothing of who.
     expect(flowOf(P, flows, [], { id: 'web-other', name: 'Safari' })?.setBy).toBeUndefined();
   });

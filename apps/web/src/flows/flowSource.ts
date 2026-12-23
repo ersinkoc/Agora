@@ -35,6 +35,8 @@ export interface ProjectFlow {
   state: FlowState;
   /** Its steps, read from the signed text; absent when the window could not read them. */
   flow?: Flow;
+  /** F518992: that signed text, where the window holds its statement (the owner's): Change… starts from it. */
+  text?: Uint8Array;
   specialists?: { text: Uint8Array; pins: readonly SpecialistPin[] };
   bindings: FlowBinding[];
   limits: FlowLimits;
