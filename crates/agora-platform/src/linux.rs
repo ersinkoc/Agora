@@ -8037,6 +8037,18 @@ pub(crate) fn root_update_submission_waiting(inbox: &fs::File) -> io::Result<boo
     }
 }
 
+/// F519250: whether the inbox holds the marker of a published release (`ready`), which the updater removes when it claims it.
+pub(crate) fn root_update_release_unclaimed(inbox: &fs::File) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+
+    let marker = format!("/proc/self/fd/{}/ready", inbox.as_raw_fd());
+    match fs::symlink_metadata(marker) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// t-8317: remove the stages publishers stopped before their cleanup left in the inbox, named by `unique_tmp_suffix` for another
 /// process. The caller holds the publish lock, so none of them belongs to a publisher still running. A link is removed, never
 /// followed, and `remove_dir_all` does not follow the links inside a stage. Best effort: what stays is never read.

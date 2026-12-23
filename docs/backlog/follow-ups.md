@@ -1173,3 +1173,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   one, but the authority does not belong to that history, so enrolled machines cannot treat it as the old hub. The new restore
   preflight checks that both authority files exist; it cannot tell whose they are. Binding a database to an authority or signed
   hub record needs a separate identity design and review. For now, carry the original pair by hand or use `hub import` and rejoin.
+- **A release that waits for a dead root updater is installed only when an administrator acts, and the window does not say so** (F519250,
+  gmktec 2026-12-23: the watcher died with "Too many open files" on taking up 0.3.97). `agora update`, `agora status` and `agora doctor`
+  say it now. The window's update button still ends without a word on why the version stays: its machine card would need the state of the
+  root updater from the node (a new field, so an ADR). An option for the updater itself: a systemd timer beside the path unit, which needs no
+  inotify instance and takes a waiting release up within its period; it makes the root setup larger, so it is not done.

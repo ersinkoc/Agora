@@ -1224,10 +1224,14 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                 },
             };
             match &submission {
-                RootSubmission::Queued => say.out(
-                    key!("cli-root-update-queued"),
-                    &[("version", wanted.clone().into())],
-                ),
+                RootSubmission::Queued => {
+                    let id = if crate::rootstepcmd::stuck_after_publish() {
+                        key!("cli-root-update-stuck")
+                    } else {
+                        key!("cli-root-update-queued")
+                    };
+                    say.out(id, &[("version", wanted.clone().into())]);
+                }
                 RootSubmission::InboxUnwritable => {
                     say.out(key!("cli-root-update-inbox-unwritable"), &[])
                 }

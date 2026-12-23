@@ -242,6 +242,81 @@ fn apply() -> Result<(), &'static str> {
     Ok(())
 }
 
+/// F519250: whether a published release lies unclaimed while the updater's watcher is dead, so nothing installs it until an administrator
+/// starts the updater. `false` also when this account cannot tell (no updater here, an inbox it cannot open).
+fn release_stuck() -> bool {
+    agora_platform::RootUpdateInbox::open(Path::new(INBOX))
+        .and_then(|inbox| inbox.release_unclaimed())
+        .unwrap_or(false)
+        && !agora_platform::root_update_watcher_active()
+}
+
+/// F519250: the watcher can be active when a release is published and die on taking it up (systemd found no free inotify instance), so
+/// `agora update` looks again for a moment after it: `true` once the release is stuck, `false` once it was claimed or the time is over.
+pub(crate) fn stuck_after_publish() -> bool {
+    becomes_stuck(
+        std::time::Duration::from_secs(3),
+        || {
+            agora_platform::RootUpdateInbox::open(Path::new(INBOX))
+                .and_then(|inbox| inbox.release_unclaimed())
+                .unwrap_or(false)
+        },
+        agora_platform::root_update_watcher_active,
+    )
+}
+
+fn becomes_stuck(
+    within: std::time::Duration,
+    unclaimed: impl Fn() -> bool,
+    watcher_active: impl Fn() -> bool,
+) -> bool {
+    let until = std::time::Instant::now() + within;
+    loop {
+        if !unclaimed() {
+            return false;
+        }
+        // Asked after the release was seen: a watcher that took it up meanwhile leaves none on the next look.
+        if !watcher_active() && unclaimed() {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// F519250: what `agora status` says of a service that runs the root-owned copy, when that copy is not the installed version: a
+/// restart starts the same old copy again, only the root updater replaces it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RootCopy {
+    /// The copy waits for the updater, which may be at work.
+    Behind,
+    /// The release waits and nothing takes it up ([`release_stuck`]).
+    Stuck,
+}
+
+/// [`RootCopy`] for a running service's process `pid`: `None` when it does not run the root-owned copy, or that copy already is
+/// `installed` (then a restart is all that is left).
+pub(crate) fn root_copy_behind(pid: u32, installed: &str) -> Option<RootCopy> {
+    let runs_it =
+        agora_platform::process_program(pid).is_some_and(|program| program == destination());
+    // The updater's own record of the version it installed last; one that cannot be read is not known to be the installed one.
+    let applied = || {
+        managed::read_status()
+            .ok()
+            .and_then(|(status, _)| status.applied)
+    };
+    if !runs_it || applied().as_deref() == Some(installed) {
+        return None;
+    }
+    Some(if release_stuck() {
+        RootCopy::Stuck
+    } else {
+        RootCopy::Behind
+    })
+}
+
 pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
     use agora_node::doctor::{Check, Status};
     use std::io::ErrorKind;
@@ -251,7 +326,15 @@ pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
     let mut checks = Vec::new();
     if (status.is_ok() || inbox.is_ok()) && !agora_platform::root_update_watcher_active() {
         checks.push(Check {
-            id: "root-update-watcher",
+            // F519250: a release that waits for a dead watcher is not installed by anything until an administrator starts the updater.
+            id: if inbox
+                .as_ref()
+                .is_ok_and(|inbox| inbox.release_unclaimed().unwrap_or(false))
+            {
+                "root-update-stuck"
+            } else {
+                "root-update-watcher"
+            },
             status: Status::Warn,
             detail: "root_update.watcher_inactive".into(),
             args: Vec::new(),
@@ -408,6 +491,32 @@ mod tests {
 
     fn parse_words(args: &[&str]) -> Option<Command> {
         parse(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    /// F519250: a release is stuck when it lies unclaimed and the watcher is dead, also when the watcher died on taking it up; one that
+    /// is claimed, or that a living watcher has not claimed yet, is not.
+    #[test]
+    fn a_release_is_stuck_only_when_it_lies_there_and_the_watcher_is_dead() {
+        use std::cell::Cell;
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        assert!(!becomes_stuck(ms(0), || false, || false), "claimed");
+        assert!(!becomes_stuck(ms(150), || true, || true), "still watched");
+        assert!(becomes_stuck(ms(0), || true, || false));
+        // The watcher lives at the first look and is dead at the second.
+        let looks = Cell::new(0);
+        let dies = || {
+            looks.set(looks.get() + 1);
+            looks.get() < 2
+        };
+        assert!(becomes_stuck(Duration::from_secs(5), || true, dies));
+        // Claimed between the two questions of one look: the updater is at work.
+        let asked = Cell::new(0);
+        let claimed = || {
+            asked.set(asked.get() + 1);
+            asked.get() < 2
+        };
+        assert!(!becomes_stuck(ms(0), claimed, || false));
     }
 
     #[test]

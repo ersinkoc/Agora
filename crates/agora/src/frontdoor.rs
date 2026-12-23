@@ -1657,18 +1657,25 @@ fn detail(say: &Say, id: &str, args: &[(&str, Arg)]) {
 
 /// t-8835: said when a running service reports a version other than the installed program's, so a person can tell whether an update took
 /// effect. Nothing for the same version, for a version not known (`None`, or a word that is not a version) or for no installed version; and
-/// it never says the two cannot work together: a difference only means the running one has not restarted yet.
+/// it never says the two cannot work together: a difference only means the running one has not restarted yet, or (F519250, `root_copy`,
+/// asked only when there is a difference) that its login service runs the root-owned copy, which a restart does not renew.
 pub(crate) fn older_build_line(
     say: &Say,
     running: Option<&str>,
     installed: &str,
+    root_copy: impl FnOnce() -> Option<crate::rootstepcmd::RootCopy>,
 ) -> Option<String> {
+    use crate::rootstepcmd::RootCopy;
     let running = running.filter(|v| agora_protocol::release::version_shape(v))?;
     if !agora_protocol::release::version_shape(installed) || running == installed {
         return None;
     }
     Some(say.text(
-        key!("status-running-other-build"),
+        match root_copy() {
+            None => key!("status-running-other-build"),
+            Some(RootCopy::Behind) => key!("status-running-other-build-root"),
+            Some(RootCopy::Stuck) => key!("status-running-other-build-root-stuck"),
+        },
         &[("running", running.into()), ("installed", installed.into())],
     ))
 }
@@ -2085,9 +2092,10 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
             (None, false) => say.out(key!("status-stopped"), &[("role", label)]),
         }
         // The installed program is this one: `agora status` runs from the launcher on disk.
-        if let Some(line) =
-            older_build_line(say, running_version.as_deref(), env!("CARGO_PKG_VERSION"))
-        {
+        const INSTALLED: &str = env!("CARGO_PKG_VERSION");
+        if let Some(line) = older_build_line(say, running_version.as_deref(), INSTALLED, || {
+            crate::rootstepcmd::root_copy_behind(held.as_ref()?.pid, INSTALLED)
+        }) {
             detail_text(&line);
         }
         match role {
@@ -2531,8 +2539,9 @@ mod tests {
     /// unknown one and a word that is no version are not. A difference is never worded as an incompatibility.
     #[test]
     fn status_says_when_a_service_runs_another_build_than_the_installed_one() {
-        let said =
-            |running: Option<&str>, installed: &str| older_build_line(&say(), running, installed);
+        let said = |running: Option<&str>, installed: &str| {
+            older_build_line(&say(), running, installed, || None)
+        };
         assert_eq!(said(Some("0.3.78"), "0.3.78"), None);
         assert_eq!(said(None, "0.3.79"), None);
         assert_eq!(said(Some(""), "0.3.79"), None);
@@ -2549,12 +2558,44 @@ mod tests {
         );
         // A newer running build than the installed one (a downgrade of the launcher) is a difference too.
         assert!(said(Some("0.3.80"), "0.3.79").is_some());
-        let tr =
-            older_build_line(&Say(Catalog::for_locale("tr")), Some("0.3.78"), "0.3.79").unwrap();
+        let tr = older_build_line(
+            &Say(Catalog::for_locale("tr")),
+            Some("0.3.78"),
+            "0.3.79",
+            || None,
+        )
+        .unwrap();
         assert!(
             tr.contains("0.3.78") && tr.contains("0.3.79") && !tr.contains("{"),
             "{tr}"
         );
+    }
+
+    /// F519250: a login service that runs the root-owned copy is not renewed by a restart, so the line does not advise one; a release
+    /// nothing takes up is said with the administrator's command. Asked only when the versions differ.
+    #[test]
+    fn status_of_a_root_owned_copy_advises_no_restart() {
+        use crate::rootstepcmd::RootCopy;
+        for locale in ["en", "tr"] {
+            let say = Say(Catalog::for_locale(locale));
+            let said =
+                |copy| older_build_line(&say, Some("0.3.78"), "0.3.79", || Some(copy)).unwrap();
+            let (behind, stuck) = (said(RootCopy::Behind), said(RootCopy::Stuck));
+            for line in [&behind, &stuck] {
+                assert!(line.contains("0.3.78") && line.contains("0.3.79"), "{line}");
+                assert!(
+                    !line.contains("agora down") && !line.contains('{'),
+                    "{line}"
+                );
+            }
+            assert!(behind.contains("agora doctor"), "{behind}");
+            assert!(
+                stuck.contains("sudo systemctl start agora-root-step.service"),
+                "{stuck}"
+            );
+        }
+        let same = older_build_line(&say(), Some("0.3.79"), "0.3.79", || unreachable!());
+        assert_eq!(same, None);
     }
 
     /// ADR-0086 Amendment E (t-3558 S1): the hub's watch says what automatic takeover would have done, never that the hub paused, and

@@ -1243,6 +1243,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("root-update-blocked", _) => key!("doctor-root-update-blocked"),
         ("root-update-inbox", _) => key!("doctor-root-update-inbox"),
         ("root-update-status", _) => key!("doctor-root-update-status"),
+        ("root-update-stuck", _) => key!("doctor-root-update-stuck"),
         ("root-update-watcher", _) => key!("doctor-root-update-watcher"),
         ("root-update-service-folder", _) => key!("doctor-root-update-service-folder"),
         ("host-protocol", _) => key!("doctor-host-protocol"),

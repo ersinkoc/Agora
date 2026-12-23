@@ -330,6 +330,9 @@ run `agora update --version VERSION` with the signed release to queue it again.
 The watcher has a start limit. If repeated submissions put it in a failed state, an administrator can clear it with
 `sudo systemctl reset-failed agora-root-step.path agora-root-step.service` and start it again with
 `sudo systemctl start agora-root-step.path`.
+The watcher also fails with "Too many open files" when root has no file watcher left, for example on a machine with many containers. A
+release queued then waits: `agora update`, `agora status` and `agora doctor` say so. Install it with
+`sudo systemctl start agora-root-step.service`, raise `fs.inotify.max_user_instances` (128 on many systems) and start the watcher.
 
 If the helper needs repair, the manual root step still works. Verify the release signature and checksum, then use the `sudo install`
 line printed by `agora update` and restart the node and standby login services. After a manual replacement, put the installed

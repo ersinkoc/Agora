@@ -1969,6 +1969,18 @@ impl RootUpdateInbox {
         }
     }
 
+    /// Whether a published release lies here that the updater has not claimed yet: its watcher takes it within a moment, or, when the
+    /// watcher is dead, nothing does (F519250).
+    pub fn release_unclaimed(&self) -> io::Result<bool> {
+        #[cfg(target_os = "linux")]
+        return linux::root_update_release_unclaimed(&self.0);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = &self.0;
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+
     /// Publish this release after all its files have been verified or retained for root verification.
     pub fn publish(self, source: &std::path::Path, assets: &[(String, u64)]) -> io::Result<()> {
         #[cfg(target_os = "linux")]
