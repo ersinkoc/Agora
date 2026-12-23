@@ -603,6 +603,7 @@ cli-everyone-rate-minutes = Herkese dakikada bir ve saatte { $limit } kez mesaj 
 cli-everyone-queue-full = Çevrimdışı makineleri bekleyen { $limit } mesaj zaten var. Biri teslim edildiğinde ya da süresi dolduğunda yeniden deneyin.
 cli-everyone-counts = { $agents } ajana gönderildi. { $machines } makinenin yeniden bağlanması bekleniyor.
 cli-hub-failed = Komut başarısız oldu: { $reason }
+cli-hub-db-in-use = { $path } başka bir programda açık, bu yüzden değiştirilemiyor. O programı kapatıp yeniden deneyin. Hiçbir şey değiştirilmedi.
 cli-hub-audit-unsaved = Değişiklik yapıldı ancak etkinlik günlüğü kaydı saklanamadı. Gerekiyorsa kendiniz not edin: Agora bu kaydı daha sonra eklemeyecek.
 # ADR-0086 Ek B: `agora hub audit verify`, denetim karma zinciri.
 cli-audit-chain-whole = Denetim zinciri bütün: { $links } halka, sonuncusu { $head }. Bu satırı başka bir yerde saklayın: daha sonra onunla yapılan bir denetim, ondan öncesinin yeniden yazılıp yazılmadığını söyler.

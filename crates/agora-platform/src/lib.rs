@@ -6550,7 +6550,7 @@ pub fn service_program(name: &str) -> Option<std::path::PathBuf> {
 }
 
 /// t-10452: the Agora folder the registered login service `name` runs, as its registration says. Linux reads it back from the unit Agora
-/// wrote, macOS from the job file Agora wrote (t-13285); on Windows it is not read yet (`None`).
+/// wrote, macOS from the job file Agora wrote (t-13285), Windows from the task Agora wrote (F518610).
 pub fn service_home(name: &str) -> Option<std::path::PathBuf> {
     #[cfg(target_os = "linux")]
     {
@@ -6560,10 +6560,29 @@ pub fn service_home(name: &str) -> Option<std::path::PathBuf> {
     {
         macservice::service_home(name)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        winservice::service_home(name)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = name;
         None
+    }
+}
+
+/// F518611: whether another program has `path` open in a way that keeps it from being renamed or removed (Windows: an open of it that
+/// shares nothing is refused with a sharing violation). `Ok(false)` for a file that is not there, and where an open file can be renamed
+/// (Unix). Only asks: nothing is changed, and the open it makes to ask is closed at once.
+pub fn held_open_elsewhere(path: &Path) -> io::Result<bool> {
+    #[cfg(windows)]
+    {
+        windows::held_open_elsewhere(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Ok(false)
     }
 }
 

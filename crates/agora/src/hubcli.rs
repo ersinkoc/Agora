@@ -3645,6 +3645,9 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
     if let Some(code) = refuse_running(say, &dir) {
         return code;
     }
+    if db_in_use(say, &dir.join("hub.db")) {
+        return ExitCode::from(1);
+    }
     if !dir.join("ca.pem").is_file() || !dir.join("ca.key").is_file() {
         say.err(
             key!("cli-hub-restore-needs-ca"),
@@ -4117,6 +4120,9 @@ pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
         return code;
     }
     let db = dir.join("hub.db");
+    if db_in_use(say, &db) {
+        return ExitCode::from(1);
+    }
     // An import or a restore that was stopped midway: what was there goes back first, or this folder would look empty.
     if let Err(e) = agora_hub::store::settle(&db) {
         say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
@@ -4173,7 +4179,26 @@ pub(crate) fn import_db(dir: &Path, src: &Path) -> Result<Option<String>, String
     }
     // What was there moves aside, dated (its write-ahead log with it), never deleted; a stop in between is undone at the next open.
     let label = format!("before-import-{}", stamp(server::now_ms()));
-    alone.put_in_place(&tmp, &label).map_err(|e| e.to_string())
+    let placed = alone.put_in_place(&tmp, &label).map_err(|e| e.to_string());
+    // F518611: not put in place, it is no one's.
+    if placed.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    placed
+}
+
+/// F518611: the hub's database (or its log) is open in another program, which keeps it from being moved (Windows): said, and true.
+fn db_in_use(say: &Say, db: &Path) -> bool {
+    let wal = db.with_file_name("hub.db-wal");
+    let held = |p: &Path| agora_platform::held_open_elsewhere(p).unwrap_or(false);
+    if held(db) || held(&wal) {
+        say.err(
+            key!("cli-hub-db-in-use"),
+            &[("path", db.display().to_string().into())],
+        );
+        return true;
+    }
+    false
 }
 
 /// `agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME`

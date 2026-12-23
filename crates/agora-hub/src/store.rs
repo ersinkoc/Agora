@@ -1811,7 +1811,12 @@ pub fn restore(from: &Path, dest: &Path) -> Result<Option<String>, StoreError> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    alone.put_in_place(&tmp, "before-restore")
+    let placed = alone.put_in_place(&tmp, "before-restore");
+    // F518611: not put in place, it is no one's.
+    if placed.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    placed
 }
 
 /// `<path><suffix>`, beside it.

@@ -2939,6 +2939,47 @@ fn shutdown_level() -> u32 {
     level
 }
 
+/// See [`crate::held_open_elsewhere`]: opened for deleting, sharing everything, which a handle that does not share deleting refuses (as
+/// a rename would be refused: SQLite opens its files so); a handle that shares it (Rust's own) does not keep a rename from working.
+pub(crate) fn held_open_elsewhere(path: &Path) -> io::Result<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    let name: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: a NUL-terminated wide path that outlives the call; no security attributes, no template.
+    let h = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            null_mut(),
+        )
+    };
+    if h == INVALID_HANDLE_VALUE {
+        // SAFETY: read right after the failed call.
+        return match unsafe { GetLastError() } {
+            ERROR_SHARING_VIOLATION => Ok(true),
+            ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(false),
+            e => Err(os_error(e)),
+        };
+    }
+    // SAFETY: the handle just opened, closed once.
+    unsafe { CloseHandle(h) };
+    Ok(false)
+}
+
 /// [`crate::rename_no_replace`] on Windows: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` (nor `MOVEFILE_COPY_ALLOWED`), which
 /// fails when anything has the new name.
 pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
@@ -4653,6 +4694,33 @@ mod stop_request_tests {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
+
+    /// F518611: a file another handle has open is told apart from one nobody has open and from one that is not there.
+    #[test]
+    fn a_file_another_handle_has_open_is_held_open_elsewhere() {
+        let path = std::env::temp_dir().join(format!("agora-held-{}.db", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        assert!(!super::held_open_elsewhere(&path).unwrap());
+        // Rust's own open shares deleting: a rename still works, so it does not count.
+        let shared = std::fs::File::open(&path).unwrap();
+        assert!(!super::held_open_elsewhere(&path).unwrap());
+        drop(shared);
+        // SQLite's shares reading and writing only: a rename is refused while it is open.
+        let sqlite_like = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0x1 | 0x2)
+                .open(&path)
+                .unwrap()
+        };
+        assert!(super::held_open_elsewhere(&path).unwrap());
+        drop(sqlite_like);
+        assert!(!super::held_open_elsewhere(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert!(!super::held_open_elsewhere(&path).unwrap());
+        assert!(!super::held_open_elsewhere(&path.join("x")).unwrap());
+    }
 
     /// t-13371: the node asks to hear the end of the session first, and a child it starts afterwards (an agent, the holder) does not
     /// inherit that: it starts at the default level. The child is this test binary again, which only prints its own level.

@@ -659,6 +659,7 @@ cli-everyone-counts = Sent to { $agents ->
    *[other] { $machines } machines
     } to reconnect.
 cli-hub-failed = The command failed: { $reason }
+cli-hub-db-in-use = { $path } is open in another program, so it cannot be replaced. Close that program and try again. Nothing was changed.
 cli-hub-audit-unsaved = The change was made, but its activity log entry could not be saved. Write it down if you need it: Agora will not add it later.
 # ADR-0086 Amendment B: `agora hub audit verify`, the audit hash chain.
 cli-audit-chain-whole = The audit chain is whole: { $links } links, the last one { $head }. Keep that line somewhere else: a later check with it says whether anything before it was written again.

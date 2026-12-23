@@ -396,6 +396,66 @@ fn the_hub_database_can_be_backed_up_pruned_and_restored_from_the_command_line()
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// F518611 (Windows): another program has the hub's database open, which keeps it from being moved: `restore` and `import` say so,
+/// change nothing and leave no file of theirs behind; once it is closed both go on.
+#[cfg(windows)]
+#[test]
+fn a_restore_or_import_of_a_database_another_program_has_open_says_so_and_changes_nothing() {
+    let home = tmp("in-use");
+    assert!(agora(&home, &["hub", "code"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let db = home.join("hub/hub.db");
+    let file = home.join("manual.db");
+    let file_s = file.to_str().unwrap();
+    assert!(agora(&home, &["hub", "backup", file_s])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let before = std::fs::read(&db).unwrap();
+    // As SQLite opens it: reading and writing shared, deleting (and so a rename) not.
+    let other = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(&db)
+            .unwrap()
+    };
+    for args in [
+        &["hub", "restore", file_s][..],
+        &["hub", "import", file_s, "--replace"][..],
+    ] {
+        let out = agora(&home, args).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "{args:?}: {said}");
+        assert!(
+            said.contains("is open in another program"),
+            "{args:?}: {said}"
+        );
+        assert_eq!(std::fs::read(&db).unwrap(), before, "{args:?}");
+        for left in [
+            "hub.db.restoring",
+            "hub.db.importing",
+            "hub.db.before-restore",
+            "hub.db.moving",
+        ] {
+            assert!(!home.join("hub").join(left).exists(), "{args:?}: {left}");
+        }
+    }
+    drop(other);
+    assert!(agora(&home, &["hub", "restore", file_s])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(home.join("hub/hub.db.before-restore").exists());
+    let _ = std::fs::remove_dir_all(home);
+}
+
 #[test]
 fn notification_targets_are_added_listed_and_tested_from_the_command_line() {
     use std::io::{Read, Write};

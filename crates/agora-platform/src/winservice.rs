@@ -292,6 +292,30 @@ pub(crate) fn foreign(name: &str) -> io::Result<Option<PathBuf>> {
     })
 }
 
+/// See [`crate::service_home`] (F518610): the `<WorkingDirectory>` of the task Agora wrote, which [`task_xml`] sets to the folder it
+/// passes as `--home`. `None` for a task that is missing, not Agora's, or that the scheduler could not give back. Only reads the task.
+pub(crate) fn service_home(name: &str) -> Option<PathBuf> {
+    match task_file(name).ok()? {
+        Some(xml) if has_marker(&xml) => working_directory(&xml),
+        _ => None,
+    }
+}
+
+/// The folder in a task file [`task_xml`] wrote, as Task Scheduler gives it back (indented anew); only an absolute one.
+fn working_directory(xml: &str) -> Option<PathBuf> {
+    let (_, rest) = xml.split_once("<WorkingDirectory>")?;
+    let (raw, _) = rest.split_once("</WorkingDirectory>")?;
+    // `&amp;` last, so an escaped `&lt;` in the name itself is not read as `<`.
+    let folder = raw
+        .trim()
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    Some(PathBuf::from(folder)).filter(|p| p.is_absolute())
+}
+
 /// Whether the task file's `<Source>` is exactly Agora's marker.
 fn has_marker(xml: &str) -> bool {
     xml.split_once("<Source>")
@@ -429,6 +453,26 @@ mod tests {
             xml.contains(r#"--home &quot;C:\my home\\&quot; --log"#),
             "{xml}"
         );
+    }
+
+    /// F518610: the folder a task starts is read back from Agora's task, as Task Scheduler gives it (indented anew, escaped), and
+    /// from no other.
+    #[test]
+    fn the_folder_a_task_starts_is_read_from_agoras_own_task_only() {
+        let mut s = spec();
+        s.work_dir = PathBuf::from(r"D:\my agora & 'co' <x>\home");
+        let ours = task_xml(&s, "S-1-5-21-1").unwrap();
+        assert_eq!(working_directory(&ours), Some(s.work_dir.clone()));
+        let read_back = ours
+            .replace("<WorkingDirectory>", "<WorkingDirectory>\n        ")
+            .replace("</WorkingDirectory>", "\n      </WorkingDirectory>");
+        assert_eq!(working_directory(&read_back), Some(s.work_dir));
+        // A relative one, or none, names no folder.
+        assert_eq!(
+            working_directory("<Exec><WorkingDirectory>home</WorkingDirectory></Exec>"),
+            None
+        );
+        assert_eq!(working_directory("<Exec><Command>x</Command></Exec>"), None);
     }
 
     #[test]
