@@ -52,7 +52,7 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
   resumeError?: string;
 }) {
   // A non-zero exit code is drawn as an error (a neutral cross and the words, never the green check); the code itself is stated too.
-  const gaveUp = useGaveUp(agent.terminal === false ? source : undefined);
+  const gaveUp = useGaveUp(agent.terminal === false || agent.surfaceUnknown ? source : undefined);
   // The node sends exit code 1 when it does not know how the last process ended (#902); its notice then has none, and neither has this.
   const code = gaveUp && gaveUp.params?.exit_code === undefined ? undefined : shownExitCode(agent);
   const failed = endedWithError(agent);

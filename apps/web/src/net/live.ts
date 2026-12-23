@@ -250,7 +250,7 @@ export function connectLive(o: LiveOptions): Live {
   // whether it reached the node's caps), for the window's own decision whether to rebuild. `pairing`: the history frames of the
   // current subscription, held for its snapshot; reset whenever a subscription starts or ends, so history never reaches another
   // subscription's snapshot.
-  const terminals = new Map<number, { node: string; terminalId: string; onEvent: (e: TerminalEvent) => void; size?: { cols: number; rows: number }; history: number; painted: boolean; reconnecting?: boolean; rebuild?: boolean; historyReceived?: { lines: number; capped: boolean }; pairing: ReturnType<typeof historyPairing> } & Due>();
+  const terminals = new Map<number, { node: string; terminalId: string; onEvent: (e: TerminalEvent) => void; size?: { cols: number; rows: number }; history: number; onRefused?: (code: string) => void; painted: boolean; reconnecting?: boolean; rebuild?: boolean; historyReceived?: { lines: number; capped: boolean }; pairing: ReturnType<typeof historyPairing> } & Due>();
 
   const chats = new Map<number, { node: string; agentId: string; onLines: (lines: ChatLine[], replace: boolean) => void } & Due>();
 
@@ -294,8 +294,10 @@ export function connectLive(o: LiveOptions): Live {
     if (!t) return;
     const g = generation;
     t.pairing.reset();
-    request(stream, t.node, { terminalSubscribe: { terminalId: t.terminalId, format: '', historyLines: historyToAsk(t) } }).catch(() => {
+    request(stream, t.node, { terminalSubscribe: { terminalId: t.terminalId, format: '', historyLines: historyToAsk(t) } }).catch((e: unknown) => {
       if (g !== generation || !isOpen) return;
+      // t-13780 (agent-69's finding): who asked hears the machine's code (an ended agent's terminal: `agent.not_found`).
+      if (e instanceof CommandError) t.onRefused?.(e.code);
       // The node may be away or the agent gone; try again a little later while someone is watching.
       resubscribe(terminals, stream, 2000, () => subscribeTerminal(stream));
     });
@@ -671,7 +673,7 @@ export function connectLive(o: LiveOptions): Live {
     terminal: (node, terminalId) => ({
       connect(onEvent, options) {
         const stream = nextStream++;
-        terminals.set(stream, { node, terminalId, onEvent, history: options?.historyLines ?? 0, painted: false, pairing: historyPairing() });
+        terminals.set(stream, { node, terminalId, onEvent, onRefused: options?.onRefused, history: options?.historyLines ?? 0, painted: false, pairing: historyPairing() });
         if (isOpen) subscribeTerminal(stream);
         // t-3728: what the person types goes through the hold, so a key the machine refuses for want of the owner's OK waits for their
         // answer in the terminal's own bar (terminal/TypingBar.tsx) instead of being lost; the window-wide question is not raised.

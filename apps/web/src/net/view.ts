@@ -1,6 +1,7 @@
 // The client's copy of the hub's view (crates/agora-hub/src/projection.rs): built from a Snapshot, then advanced by
 // positioned events. Keys are hub-wide `<producer>/<local id>`. Pure: no sockets, no React.
 
+import { agentSurface, type Surface } from './agentSurface';
 import type { PastMessage } from './everyone';
 import { oneDecimal } from '../i18n';
 import { rootStepOf, type RootStep } from './rootStep';
@@ -1708,6 +1709,10 @@ export function providerOf(kindProvider: string | undefined, model: string, chos
   return PROVIDER_WORD.test(first) ? first : '';
 }
 
+// `ended`: ended, and its terminal was not seen on this page: nothing to attach to, only its history to read (not for a chat).
+const surfaceFields = (surface: Surface, ended: boolean) => ({ terminal: surface !== 'chat', ...(surface === 'unknown' ? { surfaceUnknown: true as const } : {}),
+  ...(ended && surface !== 'chat' ? { terminalEnded: true as const } : {}) });
+
 // `kindRuns`: how a kind runs on a machine (`runsAs` of its reported level), when the window knows it.
 export function tiles(v: View, kindName?: (node: string, kind: string) => string | undefined, kindProvider?: (node: string, kind: string) => string | undefined, kindRuns?: (node: string, kind: string) => 'terminal' | 'chat' | 'adapter' | undefined): AgentTileModel[] {
   const waiting = new Set([...v.approvals.values()].map((a) => a.agentId));
@@ -1774,7 +1779,11 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...((selected?.path || wt?.path) ? { worktree: { path: selected?.path || wt?.path || '', branch } } : {}),
       workspaceRef: selected && workspaceId ? { node: a.nodeId, id: workspaceId.slice(workspaceId.indexOf('/') + 1), directory: true } : wt ? { node: a.nodeId, id: a.worktreeId.slice(a.worktreeId.indexOf('/') + 1) } : undefined,
       project: project ? visible(project) : undefined,
-      terminal: v.withTerminal.has(id),
+      // t-13780 (F519130): an ended agent whose terminal is no longer in the snapshot is decided by what else is known; `unknown` is
+      // drawn as an ended terminal (its history), never as an empty chat.
+      ...surfaceFields(agentSurface({ terminalSeen: v.withTerminal.has(id), running: a.running,
+        chatSession: !!(a.session?.modes.length || a.session?.models.length), kindRuns: kindRuns?.(a.nodeId, a.kind), kind: a.kind }),
+        !a.running && !v.withTerminal.has(id)),
       ...(node?.online && node.capabilities?.includes('chat.history.earlier.v1') ? { chatEarlierHistory: true } : {}),
       branch: branch ? visible(branch) : undefined,
       filesChanged: selected?.filesChanged ?? wt?.filesChanged ?? 0,

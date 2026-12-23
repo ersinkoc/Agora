@@ -125,6 +125,7 @@ import { closeAsk, NOT_SENT } from './net/closeAgent';
 import { LastReplyContext, LastReplyDialog, type LastReplyAccess } from './components/LastReply';
 import { lastReplyAsk, offersLastReply } from './net/lastReply';
 import { offersTranscript, TranscriptContext } from './net/transcriptView';
+import { pageChat } from './net/agentSurface';
 import { canStartFor, forgetGiveSupport, forgetOffline, givableTasks, giveAsk, giveTask, noteCapabilities, tasksForAgent, useGiveAsk, useGiveSupport } from './net/give';
 import { GiveContext, GiveDialog, type GiveApi } from './components/GiveTask';
 import { plainProse } from './components/boardColumns';
@@ -1697,8 +1698,8 @@ export function App() {
   const selectedAgent = agents.find(a => a.id === current);
   // The conversation of the agent shown full size (the Focus page, the phone): a chat agent's, or a terminal agent's where the window
   // offers one (ADR-0168), which then switches between its Terminal and its Conversation.
-  const fullChat = !selectedAgent ? undefined : selectedAgent.terminal === false ? chatOf(selectedAgent)
-    : transcriptOffer?.(selectedAgent) ? (hub ? chatOf : demoChatOf)(selectedAgent) : undefined;
+  const fullChatPick = selectedAgent && pageChat(selectedAgent, !!transcriptOffer?.(selectedAgent));
+  const fullChat = !selectedAgent || !fullChatPick ? undefined : fullChatPick === 'chat' ? chatOf(selectedAgent) : (hub ? chatOf : demoChatOf)(selectedAgent);
   // The agent a grant question names: its tile's name, or its id before the list has it.
   const grantAgentId = grantAsk?.ask.scope.startsWith('agent:') ? `${grantAsk.node}/${grantAsk.ask.scope.slice('agent:'.length)}` : '';
   const grantAgentName = agents.find((a) => a.id === grantAgentId)?.name ?? grantAgentId.slice(grantAgentId.indexOf('/') + 1);

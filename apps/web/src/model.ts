@@ -63,6 +63,10 @@ export interface AgentTileModel {
   // commits not pushed that long (`WorkspaceHeldChanged`, the latest this window saw); absent when it holds nothing.
   heldTooLong?: { files: number; commits: number; filesSinceMs?: number; commitsSinceMs?: number };
   closed?: boolean; // its process is gone; the list keeps it until the user clears it
+  /** t-13780: an ended agent the window cannot tell as terminal or chat (`terminal` is then true: its history, never an empty chat). */
+  surfaceUnknown?: true;
+  /** t-13780: ended, and its terminal was not open on this page (after a reload): its history is read, there is nothing to attach to. */
+  terminalEnded?: true;
   exitCode?: number;
   runId?: Uint8Array; // From the machine, for commands tied to this live run.
   firstRunId?: string; // ADR-0155: the run of its first start in its node's ledger (hex), owner's window only; with the id, which agent it is

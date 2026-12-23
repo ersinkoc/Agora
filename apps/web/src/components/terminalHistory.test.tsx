@@ -73,3 +73,56 @@ it('keeps the existing viewer size until a replacement relay is ready', async ()
   await act(async () => root.unmount());
   expect(open).toBe(0);
 });
+
+it("an ended agent's history (t-13780): no way back to a Terminal, a short wait, and plain words when its machine no longer has it", () => {
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    act(() => root.render(<TerminalHistory ended source={{ connect() { return session(); } }} />));
+    expect(host.textContent).toContain('This agent has ended.');
+    expect(host.textContent).not.toContain('Select Terminal');
+    act(() => { vi.advanceTimersByTime(2900); });
+    expect(host.textContent).not.toContain('no longer available');
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(host.textContent).toContain("This agent's output is no longer available on its machine.");
+    expect(host.textContent).not.toContain('Check the connection');
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  }
+});
+
+it("an ended agent's history with its machine away says when it will be shown, and asks nothing (t-13780)", () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const connect = vi.fn(() => session());
+  try {
+    act(() => root.render(<TerminalHistory ended away="laptop" source={{ connect }} />));
+    expect(host.textContent?.replace(/[\u2068\u2069]/g, '')).toContain('Shown when laptop is back.');
+    expect(connect).not.toHaveBeenCalled();
+  } finally { act(() => root.unmount()); }
+});
+
+it("the machine's `agent.not_found` ends the wait at once; any other refusal keeps it (t-13780, agent-69's finding)", () => {
+  vi.useFakeTimers();
+  try {
+    const done = vi.fn();
+    let refuse: ((code: string) => void) | undefined;
+    readHistory({ connect(_fn, options) { refuse = options?.onRefused; return session(); } }, 100, done, 10000);
+    refuse?.('node.offline');
+    expect(done).not.toHaveBeenCalled();
+    refuse?.('agent.not_found');
+    expect(done).toHaveBeenCalledWith('gone');
+    refuse?.('agent.not_found');
+    expect(done).toHaveBeenCalledOnce();
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    let refuseView: ((code: string) => void) | undefined;
+    act(() => root.render(<TerminalHistory source={{ connect(_fn, options) { refuseView = options?.onRefused; return session(); } }} />));
+    act(() => refuseView?.('agent.not_found'));
+    expect(host.textContent).toContain("This agent's output is no longer available on its machine.");
+    expect(host.textContent).not.toContain('Select Terminal');
+    act(() => root.unmount());
+  } finally { vi.useRealTimers(); }
+});

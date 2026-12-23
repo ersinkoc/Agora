@@ -52,6 +52,9 @@ export interface TerminalSession {
 // the window keeps its own (often longer) history and a replay would repeat it.
 export interface ConnectOptions {
   historyLines?: number;
+  /** t-13780: the machine refused the terminal, with its code. The source asks again a little later all the same (a restart brings an
+   *  agent's terminal back), until the session is closed. */
+  onRefused?(code: string): void;
 }
 
 export interface TerminalSource {

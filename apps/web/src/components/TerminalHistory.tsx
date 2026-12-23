@@ -15,8 +15,10 @@ const MAX_CHARS = 16384;
 
 /** `away`: the agent's machine's name while it is not connected (t-10753). Its kept lines are asked for once it is back, never in the
  *  meantime (a request would wait for a machine that is not there), and the view says so instead of loading for ever. */
-export function TerminalHistory({ source, away }: { source: TerminalSource; away?: string }) {
-  const [lines, setLines] = useState<string[] | 'loading' | 'failed'>('loading');
+/** `ended` (t-13780): the agent has ended and its terminal is gone, as after a reload: no Terminal to go back to, and its machine may
+ *  not have kept its output. */
+export function TerminalHistory({ source, away, ended }: { source: TerminalSource; away?: string; ended?: boolean }) {
+  const [lines, setLines] = useState<string[] | 'loading' | 'failed' | 'gone'>('loading');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const [refresh, setRefresh] = useState(0);
@@ -25,8 +27,9 @@ export function TerminalHistory({ source, away }: { source: TerminalSource; away
     if (away !== undefined) return;
     setLines('loading');
     setPage(0);
-    return readHistory(source, terminalPrefs().scrollback, rows => setLines(rows ?? 'failed'));
-  }, [source, refresh, away]);
+    // agent-305: an ended agent's terminal is no longer in its machine's list: a short wait, it is the common case, not an error.
+    return readHistory(source, terminalPrefs().scrollback, rows => setLines(rows ?? 'failed'), ended ? 3000 : undefined);
+  }, [source, refresh, away, ended]);
   const hits = useMemo(() => {
     if (!Array.isArray(lines)) return [];
     const term = searchFold(query);
@@ -59,7 +62,7 @@ export function TerminalHistory({ source, away }: { source: TerminalSource; away
       <button type="button" className="ide-iconbtn pointer-coarse:size-11" aria-label={t('terminal-past-refresh')} title={t('terminal-past-refresh')}
         disabled={lines === 'loading' || away !== undefined} onClick={() => setRefresh(refresh + 1)}><Icon name="refresh" /></button>
     </div>
-    <p className="m-0 text-xs text-muted">{t('terminal-past-limit')}</p>
+    {!(lines === 'gone' || ended && lines === 'failed') && <p className="m-0 text-xs text-muted">{t(ended ? 'terminal-past-ended' : 'terminal-past-limit')}</p>}
     {hits.length ? <>
       <div className="flex items-center justify-between gap-1 text-xs tabular-nums">
         <button type="button" className="ide-chip pointer-coarse:min-h-11" disabled={page + 1 >= pages.length} onClick={() => setPage(page + 1)}>{t('terminal-past-older')}</button>
@@ -68,7 +71,7 @@ export function TerminalHistory({ source, away }: { source: TerminalSource; away
       </div>
       <pre key={page} tabIndex={0} dir="ltr" className="m-0 min-h-0 flex-1 overflow-auto rounded-m border border-line bg-surface-0 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{visible(pages[page] ?? '')}</pre>
     </> : <p role="status" className="m-auto max-w-sm text-center text-sm text-muted">
-      {lines === 'loading' && away !== undefined ? t('terminal-past-away', { name: isolated(away) }) : t(lines === 'loading' ? 'chat-older-loading' : lines === 'failed' ? 'terminal-past-failed' : lines.length ? 'terminal-find-none' : 'terminal-past-empty')}
+      {lines === 'loading' && away !== undefined ? t('terminal-past-away', { name: isolated(away) }) : t(lines === 'loading' ? 'chat-older-loading' : lines === 'gone' || lines === 'failed' && ended ? 'terminal-past-ended-failed' : lines === 'failed' ? 'terminal-past-failed' : lines.length ? 'terminal-find-none' : 'terminal-past-empty')}
     </p>}
   </section>;
 }

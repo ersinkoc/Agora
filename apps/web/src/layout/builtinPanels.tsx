@@ -159,7 +159,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
           // t-10652: the machine answers for its helpers, so the pane asks only while that machine is there too (after a hub restart the
           // window is live before the machine's node is), and asks again once it is back.
           live={ctx.state.link === 'live' && ctx.state.machines.find((m) => m.id === a.machineId)?.online !== false} />}
-      {a.closed ? <ClosedSummary agent={a} now={now} source={a.terminal === false ? chatOf?.(a) : undefined}
+      {a.closed ? <ClosedSummary agent={a} now={now} source={a.terminal === false || a.surfaceUnknown ? chatOf?.(a) : undefined}
         onReview={loadDiff ? () => review(a.id) : undefined} onHistory={loadHistory && a.git !== false ? () => history(a.id) : undefined} onFiles={filesOf ? () => browse(a.id) : undefined}
         onStart={onStart ? () => onStart() : undefined} onDismiss={() => dismiss([a.id])}
         onForget={forget ? () => forget([a.id]) : undefined} forgetError={forgetError}

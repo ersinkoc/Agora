@@ -29,6 +29,7 @@ import { ModelChip } from '../components/ModelChip';
 import type { ApprovalModel } from '../net/view';
 import { demoSource, type TerminalSource } from '../terminal/source';
 import { Suspense, useMemo, useState } from 'react';
+import { EndedUnknown } from '../components/EndedUnknown';
 import { TerminalChatSwitch } from '../components/TerminalChatSwitch';
 import { lazyPart, PartBoundary } from '../components/UpdatedNotice';
 import { visible } from '../net/hidden';
@@ -82,6 +83,13 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   const guard = useAnswerGuard(mine.map((x) => x.id), (status) => JSON.stringify([agent?.terminal !== false, notice ?? '', mine.map((x) => [requestShown(x, agent), status(x.id)])]), stale);
   // ADR-0186: a different agent starts on its terminal again.
   const [chatFor, setChatFor] = useState<string>();
+  // t-13780 (agent-305): once this agent's page was drawn for an ended agent the window cannot tell, it stays so (a list of kinds that
+  // arrives later must not swap a conversation just shown for the terminal page) until another agent is opened or this one runs again.
+  // Set while drawing, React's way to keep state derived from what is shown.
+  const [heldUnknown, setHeldUnknown] = useState<string>();
+  if (agent?.surfaceUnknown && agent.closed && heldUnknown !== agent.id) setHeldUnknown(agent.id);
+  else if (agent && !agent.closed && heldUnknown === agent.id) setHeldUnknown(undefined); // it runs again: its own screen from now on
+  const unknownSurface = !!agent && !!agent.closed && (agent.surfaceUnknown || heldUnknown === agent.id);
   if (!agent) {
     return (
       <><WindowFrameStrip /><main className="page">
@@ -143,8 +151,10 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
           <HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale && !machineAway} />}
         <div role="group" className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
           <TerminalSurface key={agent.id} source={live} reading={asChat}>
-          {agent.terminal === false ? <PromptBox stale={stale} machineAway={machineAway} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} />
-            : asChat && !chatSource && live ? <TerminalHistory key={agent.id} source={live} away={machineAway ? agent.machine : undefined} /> : asChat ? <PromptBox stale={stale} machineAway={machineAway} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
+          {agent.terminal === false && !unknownSurface ? <PromptBox stale={stale} machineAway={machineAway} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} />
+            : unknownSurface ? <EndedUnknown key={agent.id} chat={chatSource} terminal={live} away={machineAway ? agent.machine : undefined}
+                renderChat={() => <PromptBox stale={stale} machineAway={machineAway} key={`${agent.id}:ended`} agent={agent} source={chatSource} />} />
+            : (asChat && !chatSource || agent.terminalEnded) && live ? <TerminalHistory key={agent.id} source={live} away={machineAway ? agent.machine : undefined} ended={agent.terminalEnded} /> : asChat ? <PromptBox stale={stale} machineAway={machineAway} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
             <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
               <TerminalView source={source} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} away={machineAway ? agent.machine : undefined} imageAgent={live ? agent : undefined} />
             </Suspense></PartBoundary>

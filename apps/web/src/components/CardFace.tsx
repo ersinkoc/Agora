@@ -159,7 +159,8 @@ export function cardValue(field: Field, f: Facts): string | undefined {
     case 'confined': return a.confinement && t(({ off: 'agent-confined-none', worktree: 'agent-confined-worktree', 'worktree-offline': 'agent-confined-offline' })[a.confinement]);
     case 'held': return a.heldTooLong?.files ? t('held-too-long-files', { count: a.heldTooLong.files }) : undefined;
     case 'commits': return a.heldTooLong?.commits ? t('held-too-long-commits', { count: a.heldTooLong.commits }) : undefined;
-    case 'interface': return a.terminal === undefined ? undefined : t(a.terminal ? 'start-runs-terminal' : 'start-runs-chat');
+    // t-13780: an ended agent the window cannot tell is said as neither.
+    case 'interface': return a.terminal === undefined || a.surfaceUnknown ? undefined : t(a.terminal ? 'start-runs-terminal' : 'start-runs-chat');
     case 'source': return a.reportedBy && t(`focus-why-${a.reportedBy}`);
     case 'items': return count(a.sharedItems?.length);
     case 'missing': return count(a.notGivenItems?.length);

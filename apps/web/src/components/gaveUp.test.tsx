@@ -18,10 +18,11 @@ let root: Root;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-// A chat agent the node gave up on, as a window that was reloaded gets it: from the hub's snapshot, closed with the exit code the node sent.
+// A chat agent the node gave up on, as a window that was reloaded gets it: from the hub's snapshot, closed with the exit code the node sent,
+// and its machine's list of kinds, which says rm-chat runs as an adapter (t-13780: without that list it is not known yet, see below).
+const snapshotOf = (exitCode: number) => fromSnapshot(agora.v1.Snapshot.create({ pos: 4, nodes: [{ nodeId: 'n', online: true }], agents: [{ agentId: 'n/agent-1', nodeId: 'n', kind: 'rm-chat', running: false, exitCode}] }));
 const reloaded = (exitCode: number) => {
-  const v = fromSnapshot(agora.v1.Snapshot.create({ pos: 4, nodes: [{ nodeId: 'n', online: true }], agents: [{ agentId: 'n/agent-1', nodeId: 'n', kind: 'rm-chat', running: false, exitCode}] }));
-  const a = tiles(v)[0];
+  const a = tiles(snapshotOf(exitCode), undefined, undefined, () => 'adapter')[0];
   if (!a) throw new Error('no agent');
   return a;
 };
@@ -34,6 +35,8 @@ describe('a chat agent the node gave up on (#902)', () => {
     const a = reloaded(137);
     expect(a.closed).toBe(true);
     expect(a.terminal).toBe(false);
+    // Before the machine's kinds arrive the window cannot tell it, so it is marked unknown (its page asks for its conversation first).
+    expect(tiles(snapshotOf(137))[0]).toMatchObject({ closed: true, surfaceUnknown: true });
     expect(endedWithError(a)).toBe(true);
     expect(endedWithError({ closed: true, exitCode: -9 })).toBe(false); // an ordinary agent ended by a stop is shown as before
     act(() => root.render(<PromptBox agent={a} send={async () => true} />));

@@ -14,7 +14,9 @@ export function historyRows(history?: Uint8Array): string[] {
 }
 
 // One snapshot per explicit request. Never type, resize, or retain the live screen.
-export function readHistory(source: TerminalSource, historyLines: number, done: (rows?: string[]) => void) {
+/** `waitMs`: how long the machine gets to answer; t-13780: shorter for an ended agent whose terminal it no longer lists. */
+/** `done('gone')`: the machine no longer has this terminal (`agent.not_found`), said at once, not after the wait. */
+export function readHistory(source: TerminalSource, historyLines: number, done: (rows?: string[] | 'gone') => void, waitMs = 10000) {
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -22,7 +24,7 @@ export function readHistory(source: TerminalSource, historyLines: number, done: 
     clearTimeout(timer);
     session?.close();
   };
-  const timer = setTimeout(() => { close(); done(); }, 10000);
+  const timer = setTimeout(() => { close(); done(); }, waitMs);
   let session: ReturnType<TerminalSource['connect']> | undefined;
   try {
     session = source.connect(event => {
@@ -30,7 +32,15 @@ export function readHistory(source: TerminalSource, historyLines: number, done: 
       if (closed || (event.type !== 'snapshot' && event.type !== 'exit')) return;
       close();
       done(event.type === 'snapshot' ? historyRows(event.history) : []);
-    }, { historyLines });
+    }, {
+      historyLines,
+      // t-13780: an ended agent's terminal is refused at once; any other refusal keeps the wait (the source asks again).
+      onRefused: (code) => {
+        if (closed || code !== 'agent.not_found') return;
+        close();
+        done('gone');
+      },
+    });
     if (closed) session.close(); // A local source can answer synchronously.
   } catch {
     if (!closed) { close(); done(); }
