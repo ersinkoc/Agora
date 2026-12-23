@@ -790,6 +790,7 @@ tui-layout-error-too-large = dosya bir yerleşim olamayacak kadar büyük.
 tui-layout-error-unreadable = dosya okunamıyor.
 tui-layout-error-json = bu geçerli bir JSON değil, okuma { $line }. satırda durdu (eksik virgül ya da tırnak bir üst satırda olabilir).
 tui-layout-error-invalid = bu, bu istemcinin okuyabileceği bir yerleşim değil.
+tui-layout-error-field = “{ $field }” eksik ya da yerleşim için geçersiz.
 tui-layout-error-newer = daha yeni bir sürümle yapılmış. Kullanmak için güncelleyin.
 tui-layout-error-too-deep = çok derin iç içe (en çok 6 düzey).
 tui-layout-error-too-many = çok fazla bölmesi var (en çok 32).

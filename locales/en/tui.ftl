@@ -829,6 +829,7 @@ tui-layout-error-too-large = the file is too large to be a layout.
 tui-layout-error-unreadable = the file cannot be read.
 tui-layout-error-json = this is not valid JSON, it stops at line { $line } (a missing comma or quote may be on the line above).
 tui-layout-error-invalid = this is not a layout this client can read.
+tui-layout-error-field = “{ $field }” is missing or not valid in a layout.
 tui-layout-error-newer = it was made by a newer version. Update to use it.
 tui-layout-error-too-deep = it is nested too deeply (at most 6 levels).
 tui-layout-error-too-many = it has too many panes (at most 32).

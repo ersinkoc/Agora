@@ -67,7 +67,7 @@ The pages' example keybindings, theme and layout files work as written. Then eac
 | keybindings: a command that is none | "Kept for the web window, not used here: ..." (a typing mistake reads the same) |
 | theme: a colour by name, a token that is refused, a comma left out | **Theme** marks the file "can't be used" and lists each reason |
 | layout: a comma left out | "this is not valid JSON" |
-| layout: a wrong field name or direction | "this is not a layout this client can read", not where (**F518974**, open) |
+| layout: a wrong field name or direction | "this is not a layout this client can read", not where; **F518974, fixed here:** it names the first one, `root.children[1].panel` |
 
 A file that is not JSON now names the line in all three (fixed here). Own keys worked, but the footer and the commands
 kept showing the default ones (**F518975**, fixed here): they now come from the keys in force.

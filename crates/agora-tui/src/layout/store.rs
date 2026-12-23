@@ -31,7 +31,7 @@ pub const MAX_SAVED: usize = 50;
 pub const MAX_NAME: usize = 60;
 
 /// Why a saved layout could not be used.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadError {
     Missing,
     TooLarge,

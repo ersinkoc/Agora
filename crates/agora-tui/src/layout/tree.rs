@@ -66,11 +66,12 @@ pub struct Layout {
 }
 
 /// Why a layout from outside was refused (the Fluent keys `tui-layout-error-*` say it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutError {
     /// Not JSON, and the line (from 1) the reader stopped at.
     Json(usize),
-    Invalid,
+    /// Not a layout, and the first field at fault (`root.children[1].panel`); empty when the file is not an object.
+    Invalid(String),
     Newer,
     TooDeep,
     TooMany,
@@ -78,10 +79,10 @@ pub enum LayoutError {
 
 impl LayoutError {
     /// The word the web uses for it too (`layout-error-<word>`).
-    pub fn word(self) -> &'static str {
+    pub fn word(&self) -> &'static str {
         match self {
             LayoutError::Json(_) => "json",
-            LayoutError::Invalid => "invalid",
+            LayoutError::Invalid(_) => "invalid",
             LayoutError::Newer => "newer",
             LayoutError::TooDeep => "too-deep",
             LayoutError::TooMany => "too-many",
@@ -203,13 +204,37 @@ fn read_bind(v: Option<&Value>) -> Option<Bind> {
     }
 }
 
-struct Invalid;
+/// Why a node is refused.
+enum Refused {
+    /// The field at fault, seen from that node.
+    Field(String),
+    /// Past the recursion guard: a path to it would be all depth and no fault.
+    Deep,
+}
 
-fn read_pane(o: &Map<String, Value>) -> Result<Pane, Invalid> {
-    let panel = o.get("panel").and_then(Value::as_str).ok_or(Invalid)?;
-    if panel.is_empty() || js_len(panel) > MAX_ID {
-        return Err(Invalid);
+impl Refused {
+    fn at(field: &str) -> Self {
+        Self::Field(field.to_string())
     }
+
+    /// The same, seen from the node that holds this one as its child `i`.
+    fn in_child(self, i: usize) -> Self {
+        match self {
+            Self::Field(f) => {
+                let dot = if f.is_empty() { "" } else { "." };
+                Self::Field(format!("children[{i}]{dot}{f}"))
+            }
+            Self::Deep => Self::Deep,
+        }
+    }
+}
+
+fn read_pane(o: &Map<String, Value>) -> Result<Pane, Refused> {
+    let panel = o
+        .get("panel")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty() && js_len(p) <= MAX_ID)
+        .ok_or_else(|| Refused::at("panel"))?;
     let id = o
         .get("id")
         .and_then(Value::as_str)
@@ -239,23 +264,29 @@ pub fn normalise_ratios(ratios: &[f64], n: usize) -> Vec<f64> {
     ratios.iter().map(|r| r / sum).collect()
 }
 
+fn children_of(o: &Map<String, Value>) -> Result<&Vec<Value>, Refused> {
+    o.get("children")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Refused::at("children"))
+}
+
 /// Reads untrusted JSON into a node. `None` means the node held nothing (an empty split or tab group): it is dropped.
-fn read_node(v: &Value, depth: usize) -> Result<Option<Node>, Invalid> {
-    let o = v.as_object().ok_or(Invalid)?;
+fn read_node(v: &Value, depth: usize) -> Result<Option<Node>, Refused> {
+    let o = v.as_object().ok_or_else(|| Refused::at(""))?;
     // Guards the recursion; the real depth rule runs after normalising.
     if depth > MAX_DEPTH * 4 {
-        return Err(Invalid);
+        return Err(Refused::Deep);
     }
     match o.get("type").and_then(Value::as_str) {
         Some("pane") => Ok(Some(Node::Pane(read_pane(o)?))),
         Some("tabs") => {
-            let list = o.get("children").and_then(Value::as_array).ok_or(Invalid)?;
+            let list = children_of(o)?;
             let mut children = Vec::new();
-            for c in list {
-                match read_node(c, depth + 1)? {
+            for (i, c) in list.iter().enumerate() {
+                match read_node(c, depth + 1).map_err(|e| e.in_child(i))? {
                     None => {}
                     // A tab holds one pane, never a split.
-                    Some(Node::Split { .. }) => return Err(Invalid),
+                    Some(Node::Split { .. }) => return Err(Refused::at("type").in_child(i)),
                     Some(n) => children.extend(panes_of(&n).into_iter().cloned()),
                 }
             }
@@ -276,9 +307,9 @@ fn read_node(v: &Value, depth: usize) -> Result<Option<Node>, Invalid> {
             let direction = match o.get("direction").and_then(Value::as_str) {
                 Some("row") => Direction::Row,
                 Some("column") => Direction::Column,
-                _ => return Err(Invalid),
+                _ => return Err(Refused::at("direction")),
             };
-            let list = o.get("children").and_then(Value::as_array).ok_or(Invalid)?;
+            let list = children_of(o)?;
             let raw: Vec<Option<f64>> = o
                 .get("ratios")
                 .and_then(Value::as_array)
@@ -291,7 +322,7 @@ fn read_node(v: &Value, depth: usize) -> Result<Option<Node>, Invalid> {
             let mut children = Vec::new();
             let mut ratios = Vec::new();
             for (i, c) in list.iter().enumerate() {
-                if let Some(n) = read_node(c, depth + 1)? {
+                if let Some(n) = read_node(c, depth + 1).map_err(|e| e.in_child(i))? {
                     children.push(n);
                     ratios.push(if usable { raw[i].unwrap_or(1.0) } else { 1.0 });
                 }
@@ -302,7 +333,7 @@ fn read_node(v: &Value, depth: usize) -> Result<Option<Node>, Invalid> {
                 children,
             }))
         }
-        _ => Err(Invalid),
+        _ => Err(Refused::at("type")),
     }
 }
 
@@ -398,18 +429,25 @@ fn fix_ids(node: Node) -> Node {
 
 /// Reads a layout from untrusted JSON (a saved file, an imported one). Never panics.
 pub fn parse_layout(value: &Value) -> Result<Layout, LayoutError> {
-    let o = value.as_object().ok_or(LayoutError::Invalid)?;
+    let wrong = |field: &str| LayoutError::Invalid(field.to_string());
+    let o = value.as_object().ok_or_else(|| wrong(""))?;
     let version = o
         .get("version")
         .and_then(integer)
         .filter(|v| *v >= 1.0)
-        .ok_or(LayoutError::Invalid)?;
+        .ok_or_else(|| wrong("version"))?;
     if version > LAYOUT_VERSION as f64 {
         return Err(LayoutError::Newer);
     }
-    let root = o.get("root").ok_or(LayoutError::Invalid)?;
+    let root = o.get("root").ok_or_else(|| wrong("root"))?;
     let root = read_node(root, 1)
-        .map_err(|Invalid| LayoutError::Invalid)?
+        .map_err(|e| match e {
+            Refused::Deep => LayoutError::TooDeep,
+            Refused::Field(f) => {
+                let dot = if f.is_empty() { "" } else { "." };
+                LayoutError::Invalid(format!("root{dot}{f}"))
+            }
+        })?
         .unwrap_or_else(|| Node::Pane(Pane::empty("p1")));
     if panes_of(&root).len() > MAX_PANES {
         return Err(LayoutError::TooMany);
@@ -581,26 +619,80 @@ mod tests {
     #[test]
     fn refuses_what_is_not_json_or_not_a_layout() {
         assert_eq!(deserialise_layout("{"), Err(LayoutError::Json(1)));
-        for v in [
-            json!(null),
-            json!([]),
-            json!(3),
-            json!({}),
-            json!({ "version": 1 }),
-            json!({ "version": 1, "root": { "type": "box" } }),
-            json!({ "version": 0, "root": { "type": "pane", "panel": "x" } }),
-            json!({ "version": "1", "root": {} }),
-            json!({ "version": 1.5, "root": { "type": "pane", "panel": "x" } }),
-            json!({ "version": 1, "root": { "type": "split", "direction": "diagonal", "children": [] } }),
-            json!({ "version": 1, "root": { "type": "pane" } }),
-            json!({ "version": 1, "root": { "type": "pane", "panel": "" } }),
-            json!({ "version": 1, "root": { "type": "pane", "panel": "x".repeat(65) } }),
-            json!({ "version": 1, "root": { "type": "tabs", "children": [{ "type": "split", "direction": "row", "children": [
+        for (v, field) in [
+            (json!(null), ""),
+            (json!([]), ""),
+            (json!(3), ""),
+            (json!({}), "version"),
+            (json!({ "version": 1 }), "root"),
+            (json!({ "version": 1, "root": 3 }), "root"),
+            (
+                json!({ "version": 1, "root": { "type": "box" } }),
+                "root.type",
+            ),
+            (
+                json!({ "version": 0, "root": { "type": "pane", "panel": "x" } }),
+                "version",
+            ),
+            (json!({ "version": "1", "root": {} }), "version"),
+            (
+                json!({ "version": 1.5, "root": { "type": "pane", "panel": "x" } }),
+                "version",
+            ),
+            (
+                json!({ "version": 1, "root": { "type": "split", "direction": "down", "children": [] } }),
+                "root.direction",
+            ),
+            (
+                json!({ "version": 1, "root": { "type": "pane", "pannel": "x" } }),
+                "root.panel",
+            ),
+            (
+                json!({ "version": 1, "root": { "type": "pane", "panel": "" } }),
+                "root.panel",
+            ),
+            (
+                json!({ "version": 1, "root": { "type": "pane", "panel": "x".repeat(65) } }),
+                "root.panel",
+            ),
+            (
+                json!({ "version": 1, "root": { "type": "tabs", "children": [{ "type": "split", "direction": "row", "children": [
                 { "type": "pane", "panel": "a" }, { "type": "pane", "panel": "b" }] }] } }),
-            json!({ "version": 1, "root": { "type": "tabs" } }),
+                "root.children[0].type",
+            ),
+            (
+                json!({ "version": 1, "root": { "type": "tabs" } }),
+                "root.children",
+            ),
+            (
+                json!({ "version": 1, "root": { "type": "split", "direction": "row", "children": [
+                { "type": "pane", "panel": "a" },
+                { "type": "split", "direction": "column", "children": [{ "type": "pane", "panel": "b" }, { "type": "pane" }] }] } }),
+                "root.children[1].children[1].panel",
+            ),
+            (
+                json!({ "version": 1, "root": { "type": "split", "direction": "row", "children": [7] } }),
+                "root.children[0]",
+            ),
         ] {
-            assert_eq!(parse_layout(&v), Err(LayoutError::Invalid), "{v}");
+            assert_eq!(
+                parse_layout(&v),
+                Err(LayoutError::Invalid(field.to_string())),
+                "{v}"
+            );
         }
+    }
+
+    #[test]
+    fn a_file_far_too_deep_is_said_to_be_so_not_named_by_a_long_path() {
+        let mut node = json!({ "type": "pane", "panel": "x" });
+        for _ in 0..30 {
+            node = json!({ "type": "split", "direction": "row", "children": [node] });
+        }
+        assert_eq!(
+            parse_layout(&json!({ "version": 1, "root": node })),
+            Err(LayoutError::TooDeep)
+        );
     }
 
     #[test]
@@ -645,7 +737,7 @@ mod tests {
         let over = "😀".repeat(33);
         assert_eq!(
             parse_layout(&json!({ "version": 1, "root": { "type": "pane", "panel": over } })),
-            Err(LayoutError::Invalid)
+            Err(LayoutError::Invalid("root.panel".to_string()))
         );
         // An agent key over 256 units is an unknown binding: dropped, the pane kept.
         let l = ok(
