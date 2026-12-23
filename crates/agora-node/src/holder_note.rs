@@ -130,6 +130,11 @@ pub(crate) fn keeper_without_confined_start(home: &Path) -> Option<u32> {
     (pid == running.pid && start == running.start).then_some(pid)
 }
 
+/// The running keeper's process, for `agora doctor` and `agora status`.
+pub fn keeper_process(home: &Path) -> Option<u32> {
+    running_holder(home).map(|h| h.pid)
+}
+
 /// Read the version without contacting the holder. A reused PID does not validate the old note.
 pub(crate) fn running_holder(home: &Path) -> Option<RunningHolder> {
     if !agora_platform::HOLDER_BUILT {

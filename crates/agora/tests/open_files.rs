@@ -8,7 +8,6 @@ use agora_platform::{
     spawn_through_step, start_piped_forked, start_piped_through_step, HeldProcess, HeldTerminal,
     PipedStart, PtyConfig, Sandbox, START_STEP_SUPPORTED,
 };
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -29,9 +28,14 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// `program` under a soft limit of [`GIVEN`], its hard one untouched.
 fn limited(program: &Path) -> Command {
+    limited_by("-Sn", program)
+}
+
+/// `program` under [`GIVEN`] by this `ulimit` option (`-n`: the hard limit too).
+fn limited_by(option: &str, program: &Path) -> Command {
     let mut c = Command::new("/bin/sh");
     c.arg("-c")
-        .arg(format!("ulimit -Sn {GIVEN} && exec \"$0\" \"$@\""))
+        .arg(format!("ulimit {option} {GIVEN} && exec \"$0\" \"$@\""))
         .arg(program);
     c
 }
@@ -207,60 +211,67 @@ impl Drop for Ends {
     }
 }
 
-/// A node (and the holder it starts) under a small soft limit holds more agents than that limit has room for, and each agent runs
-/// under the limit the node was given. Before, the last ones were refused, with words that said the folder's project had changed.
-#[test]
-fn a_node_holds_more_agents_than_the_limit_it_was_given_has_room_for() {
-    if !agora_platform::PTY_SUPPORTED {
-        return;
+/// A node with one project (`demo`) and one kind of agent (`says`: it writes the limit it runs under to `said/<pid>`, then stays).
+struct Rig {
+    home: PathBuf,
+    node: Option<Ends>,
+}
+
+impl Rig {
+    /// `limit`: the `ulimit` option the node gets [`GIVEN`] by.
+    fn start(tag: &str, limit: &str) -> Self {
+        let home = scratch(tag);
+        let repo = home.join("demo");
+        std::fs::create_dir_all(home.join("manifests")).unwrap();
+        std::fs::create_dir_all(home.join("said")).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["commit", "-q", "--allow-empty", "-m", "init"][..],
+        ] {
+            let done = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
+                .arg(&repo)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(done.success());
+        }
+        std::fs::write(
+            home.join("manifests/says.toml"),
+            format!(
+                "kind = \"says\"\ndisplay_name = \"Says\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"/bin/sh\", \"-c\", \"ulimit -Sn > {0}/said/$$.part && mv {0}/said/$$.part {0}/said/$$; exec sleep 600\"]\n",
+                home.display()
+            ),
+        )
+        .unwrap();
+        let node = Ends(
+            limited_by(limit, Path::new(AGORA))
+                .current_dir(&home)
+                .args(["node", "run", "--project"])
+                .arg(&repo)
+                .env("AGORA_HOME", &home)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(std::fs::File::create(home.join("node.log")).unwrap())
+                .spawn()
+                .unwrap(),
+        );
+        let end = Instant::now() + Duration::from_secs(60);
+        while !home.join("node.sock").exists() {
+            assert!(Instant::now() < end, "the node did not start");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Self {
+            home,
+            node: Some(node),
+        }
     }
-    let home = scratch("node");
-    let repo = home.join("demo");
-    std::fs::create_dir_all(home.join("manifests")).unwrap();
-    std::fs::create_dir_all(home.join("said")).unwrap();
-    std::fs::create_dir_all(&repo).unwrap();
-    for args in [
-        &["init", "-q", "-b", "main"][..],
-        &["commit", "-q", "--allow-empty", "-m", "init"][..],
-    ] {
-        let done = Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
-            .arg(&repo)
-            .args(args)
-            .status()
-            .unwrap();
-        assert!(done.success());
-    }
-    std::fs::write(
-        home.join("manifests/says.toml"),
-        format!(
-            "kind = \"says\"\ndisplay_name = \"Says\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"/bin/sh\", \"-c\", \"ulimit -Sn > {0}/said/$$.part && mv {0}/said/$$.part {0}/said/$$; exec sleep 600\"]\n",
-            home.display()
-        ),
-    )
-    .unwrap();
-    let log = home.join("node.log");
-    let node = Ends(
-        limited(Path::new(AGORA))
-            .current_dir(&home)
-            .args(["node", "run", "--project"])
-            .arg(&repo)
-            .env("AGORA_HOME", &home)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(std::fs::File::create(&log).unwrap())
-            .spawn()
-            .unwrap(),
-    );
-    let end = Instant::now() + Duration::from_secs(60);
-    while !home.join("node.sock").exists() {
-        assert!(Instant::now() < end, "the node did not start");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let cli = |args: &[&str]| {
+
+    fn cli(&self, args: &[&str]) -> (bool, String) {
         let out = Command::new(AGORA)
             .args(args)
-            .env("AGORA_HOME", &home)
+            .env("AGORA_HOME", &self.home)
             .env("AGORA_LANG", "en")
             .stdin(Stdio::null())
             .output()
@@ -273,14 +284,38 @@ fn a_node_holds_more_agents_than_the_limit_it_was_given_has_room_for() {
                 String::from_utf8_lossy(&out.stderr)
             ),
         )
-    };
-    let refused: Vec<String> = (1..=AGENTS)
-        .map(|n| (n, cli(&["agent", "start", "says", "--project", "demo"])))
-        .filter(|(_, (ok, _))| !ok)
-        .map(|(n, (_, said))| format!("{n}: {}", said.trim()))
-        .collect();
+    }
+
+    /// Starts `n` agents one after another; the words of those that were refused.
+    fn agents(&self, n: usize) -> Vec<String> {
+        (1..=n)
+            .map(|_| self.cli(&["agent", "start", "says", "--project", "demo"]))
+            .filter(|(ok, _)| !ok)
+            .map(|(_, said)| said.trim().to_string())
+            .collect()
+    }
+
+    /// Ends the agents, the holder and the node, and answers the node's log.
+    fn end(mut self) -> String {
+        let _ = self.cli(&["down", "--agents"]);
+        self.node = None;
+        let log = std::fs::read_to_string(self.home.join("node.log")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&self.home);
+        log
+    }
+}
+
+/// A node (and the holder it starts) under a small soft limit holds more agents than that limit has room for, and each agent runs
+/// under the limit the node was given. Before, the last ones were refused, with words that said the folder's project had changed.
+#[test]
+fn a_node_holds_more_agents_than_the_limit_it_was_given_has_room_for() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let rig = Rig::start("node", "-Sn");
+    let refused = rig.agents(AGENTS);
     let limits = || -> Vec<String> {
-        std::fs::read_dir(home.join("said"))
+        std::fs::read_dir(rig.home.join("said"))
             .unwrap()
             .map(|f| f.unwrap().path())
             .filter(|f| f.extension().is_none())
@@ -292,11 +327,41 @@ fn a_node_holds_more_agents_than_the_limit_it_was_given_has_room_for() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let limits = limits();
-    let _ = cli(&["down", "--agents"]);
-    drop(node);
-    let mut text = String::new();
-    let _ = std::fs::File::open(&log).and_then(|mut f| f.read_to_string(&mut text));
-    assert!(refused.is_empty(), "refused: {refused:#?}\n{text}");
-    assert_eq!(limits, vec![GIVEN.to_string(); AGENTS], "{text}");
-    let _ = std::fs::remove_dir_all(home);
+    let log = rig.end();
+    assert!(refused.is_empty(), "refused: {refused:#?}\n{log}");
+    assert_eq!(limits, vec![GIVEN.to_string(); AGENTS], "{log}");
+}
+
+/// Where the hard limit is as small, there is nothing to raise and the node fills up. What it then refuses, it refuses for that reason:
+/// never as a changed project, whose words advise to accept the change. It goes on and starts agents again once there is room.
+#[test]
+fn a_node_without_room_for_files_says_so_and_goes_on() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let rig = Rig::start("full", "-n");
+    let refused = rig.agents(AGENTS + 4);
+    println!("{refused:#?}");
+    let (_, list) = rig.cli(&["agent", "list"]);
+    println!("{list}");
+    for agent in ["agent-1", "agent-2", "agent-3"] {
+        let (ok, said) = rig.cli(&["agent", "stop", agent]);
+        assert!(ok, "{agent}: {said}");
+    }
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut again = rig.agents(1);
+    while !again.is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+        again = rig.agents(1);
+    }
+    let log = rig.end();
+    assert!(again.is_empty(), "with room again: {again:?}\n{log}");
+    assert!(!refused.is_empty(), "nothing was refused: {list}\n{log}");
+    for said in &refused {
+        assert!(
+            said.contains("cannot open more files"),
+            "{refused:#?}\n{log}"
+        );
+        assert!(!said.contains("identity"), "{refused:#?}");
+    }
 }

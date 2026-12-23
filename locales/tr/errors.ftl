@@ -26,6 +26,8 @@ node-resource_limit =
     { $resource ->
         [disk] Bu makinenin diski dolu. Biraz yer açıp yeniden deneyin.
         [free_disk_gb] Bu makinede { $limit } GB'tan az boş disk alanı var; makine en az bu kadarını boş tutar. Biraz yer açıp yeniden deneyin.
+        [open_files] Bu makinenin yerel hizmeti daha fazla dosya açamıyor (sınırı { $limit }), bu yüzden bunu yapamadı. İhtiyacınız olmayan bir ajanı durdurup yeniden deneyin.
+        [processes] Bu makinede bellek az ya da yeni program başlatılamıyor, bu yüzden Git çalıştırılamadı. Biraz sonra yeniden deneyin.
        *[other] { $resource } için makine sınırına ulaşıldı (sınır: { $limit }).
     }
 remote-not_hub_machine = Dışarıdan erişim yalnızca Agora'yı çalıştıran makinede değiştirilebilir, { $node_id } makinesinde değil.

@@ -1452,10 +1452,16 @@ impl Supervisor {
 /// git). ADR-0052 Amendment A (option A): its project is its `.agent-project.json` id when it has one (`directory::checkout_project`),
 /// as the node's own project and the window's folder say.
 pub(crate) fn start_checkout(dir: &Path) -> Result<git::CheckoutInfo, GitError> {
-    git::discover_checkout(dir).map(|mut c| {
-        c.project = crate::directory::checkout_project(&c);
-        c
-    })
+    let mut c = git::discover_checkout(dir)?;
+    match crate::directory::read_portable(&c.root) {
+        Ok(Some(id)) => c.project = id,
+        // The file is there but could not be opened for want of room: its id is not known, and the checkout's own is another project.
+        Err(e) if e.code == agora_protocol::ErrorCode::NodeResourceLimit => {
+            return Err(GitError::NoRoom { files: true })
+        }
+        Ok(None) | Err(_) => {}
+    }
+    Ok(c)
 }
 
 /// t-5903: a start judged and given its place among the node's limits, whose worktree is made next without the supervisor's lock.

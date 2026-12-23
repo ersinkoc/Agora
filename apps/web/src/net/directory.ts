@@ -133,6 +133,8 @@ export function directoryReasonKey(code: string | undefined): string {
     case 'protocol.capability_missing': return 'start-directory-unsupported';
     case 'auth.forbidden': return 'start-directory-forbidden';
     case ROLE_REFUSAL: return 'start-directory-role';
+    // t-13471: the machine could not look (no more open files, or Git could not be started); the folder may be fine.
+    case 'node.resource_limit': return 'start-limit';
     default: return 'start-directory-failed';
   }
 }

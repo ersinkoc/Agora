@@ -1977,7 +1977,10 @@ fn resume_agent_who(
         }
         project
     } else {
-        let checkout = git::discover_checkout(&folder).map_err(|_| folder_changed())?;
+        let checkout = git::discover_checkout(&folder).map_err(|e| match e {
+            git::GitError::NoRoom { .. } => e.to_protocol(),
+            _ => folder_changed(),
+        })?;
         // ADR-0052 Amendment A (option A): a run recorded under the checkout's id (before) or its `.agent-project.json` id (since)
         // resumes in that recorded project. The file in an agent's worktree can only name the project the run already has.
         let file = crate::directory::checkout_project(&checkout);
@@ -3033,6 +3036,12 @@ fn launch_checked(
         .and_then(|id| ctx.chat.read_seed(id, picked.is_none()));
     let mut bindings = ctx.directories.lock().unwrap_or_else(|e| e.into_inner());
     if !bindings.previous(&info).is_empty() && !a.accept_identity_change {
+        // A checkout looks like a plain folder where Git is gone: that is what to mend, not an identity to accept (t-13471).
+        if info.git_root.is_empty()
+            && crate::git::worktree_failure(Path::new(&info.path)) == "git_missing"
+        {
+            return Err(invalid("directory.git_root").with("reason", "git_missing"));
+        }
         return Err(invalid("directory.identity_changed"));
     }
     let n = ctx.names.fetch_add(1, Ordering::SeqCst);

@@ -1040,7 +1040,12 @@ pub(crate) fn holder(home: &Path, role: Role) -> Option<LockInfo> {
 /// The running node's process: the role itself, under a supervisor its `agora` child (the process that starts agents). `None` when
 /// no node runs.
 pub(crate) fn node_process(home: &Path) -> Option<u32> {
-    holder(home, Role::Node).map(|l| supervised_child(l.pid).unwrap_or(l.pid))
+    role_process(home, Role::Node)
+}
+
+/// [`node_process`] of any role.
+pub(crate) fn role_process(home: &Path, role: Role) -> Option<u32> {
+    holder(home, role).map(|l| supervised_child(l.pid).unwrap_or(l.pid))
 }
 
 pub(crate) enum Claim {
@@ -1976,6 +1981,15 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
             key!("doctor-disk-full"),
             &[("detail", full.detail.into())],
         );
+    }
+    // t-13471: so does a service that can open no more files: it may not even answer below.
+    for full in crate::open_files_checks_here(&h)
+        .into_iter()
+        .filter(|c| c.status == agora_node::doctor::Status::Fail)
+    {
+        let mut args: Vec<(&str, Arg)> = vec![("detail", full.detail.into())];
+        args.extend(full.args.into_iter().map(|(k, v)| (k, v.into())));
+        detail(say, key!("doctor-open-files-full"), &args);
     }
     for role in [Role::Hub, Role::Node, Role::Standby] {
         if !m.has(role.name()) {

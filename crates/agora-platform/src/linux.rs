@@ -347,6 +347,20 @@ pub(crate) fn refuses_network() -> bool {
     abi_version() >= ABI_NET && offline_filter().is_some() && seccomp_answers()
 }
 
+/// See [`crate::open_files_of`].
+pub(crate) fn open_files_of(pid: u32) -> Option<(u64, u64)> {
+    let limits = std::fs::read_to_string(format!("/proc/{pid}/limits")).ok()?;
+    let line = limits
+        .lines()
+        .find_map(|l| l.strip_prefix("Max open files"))?;
+    let soft = match line.split_whitespace().next()? {
+        "unlimited" => u64::MAX,
+        n => n.parse().ok()?,
+    };
+    let open = std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?.count();
+    Some((open as u64, soft))
+}
+
 /// Whether the kernel takes a seccomp filter that ends a process or refuses a call (`SECCOMP_GET_ACTION_AVAIL`, Linux 4.14). A kernel
 /// without seccomp filters, or a process an outer filter keeps from asking, answers no: `worktree-offline` is then refused.
 fn seccomp_answers() -> bool {

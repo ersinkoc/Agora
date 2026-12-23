@@ -1263,6 +1263,8 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("shutdown-notice-missing", _) => key!("doctor-shutdown-notice-missing"),
         ("disk-low", Status::Fail) => key!("doctor-disk-full"),
         ("disk-low", _) => key!("doctor-disk-low"),
+        ("open-files", Status::Fail) => key!("doctor-open-files-full"),
+        ("open-files", _) => key!("doctor-open-files-low"),
         ("show-secret", _) => key!("doctor-show-secret"),
         ("agent-install-dir-refused", _) => key!("doctor-agent-install-dir-refused"),
         ("manifest-invalid", _) => key!("doctor-manifest-invalid"),
@@ -1451,6 +1453,20 @@ fn disk_checks_here(
     )
 }
 
+/// t-13471: the running local service, hub and keeper of agents, those that have few open files left. For `agora doctor`, and `agora
+/// status` says the full ones.
+fn open_files_checks_here(home: &std::path::Path) -> Vec<agora_node::doctor::Check> {
+    let services: Vec<(&str, u32)> = [
+        ("node", frontdoor::role_process(home, frontdoor::Role::Node)),
+        ("hub", frontdoor::role_process(home, frontdoor::Role::Hub)),
+        ("keeper", agora_node::holder_note::keeper_process(home)),
+    ]
+    .into_iter()
+    .filter_map(|(name, pid)| Some((name, pid?)))
+    .collect();
+    agora_node::doctor::open_files_checks(&services, agora_platform::open_files_of)
+}
+
 fn doctor(say: &Say, o: &Opts) -> ExitCode {
     use agora_node::doctor::{healthy, run, Inputs, Status};
     let h = home();
@@ -1464,6 +1480,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
         &o.data.clone().unwrap_or_else(|| h.join("data")),
         &hubcli::hub_dir(o),
     ));
+    checks.extend(open_files_checks_here(&h));
     checks.extend(alternatescmd::doctor(o));
     // ADR-0151 decision 4: the AppArmor profile that gives confined agents namespaces names a program an update moved.
     checks.extend(confinementcmd::doctor());

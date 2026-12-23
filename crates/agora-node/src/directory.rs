@@ -46,6 +46,8 @@ pub fn inspect(
                 .map_err(|_| invalid("directory.git_root"))?;
             Some(checkout)
         }
+        // Not known is not "no checkout": the folder would get another identity (t-13471).
+        Err(e @ crate::git::GitError::NoRoom { .. }) => return Err(e.to_protocol()),
         Err(_) => None,
     };
     let root = checkout
@@ -117,8 +119,13 @@ pub fn read_portable(root: &Path) -> Result<Option<ProjectId>, Error> {
             // is read, so it is opened as itself without waiting (a link there is refused, never followed), checked again on the
             // open handle (a regular file within the limit), and read through that handle, never more than the limit even if it grows.
             use std::io::Read;
-            let file = agora_platform::open_read_no_follow(&metadata)
-                .map_err(|_| invalid("directory.metadata"))?;
+            let file = agora_platform::open_read_no_follow(&metadata).map_err(|e| {
+                if agora_platform::out_of_open_files(&e) {
+                    crate::git::no_open_files()
+                } else {
+                    invalid("directory.metadata")
+                }
+            })?;
             let meta = file.metadata().map_err(|_| invalid("directory.metadata"))?;
             if !meta.is_file() || meta.len() > 4096 {
                 return Err(invalid("directory.metadata"));
@@ -1454,6 +1461,92 @@ mod tests {
         std::fs::write(&file, b"invalid").unwrap();
         assert!(Bindings::load(file).confirm(&changed).is_err());
         let _ = std::fs::remove_dir_all(p);
+    }
+
+    /// t-13471: with no room for open files, or for just a few, a folder's identity is the right one or not known, never another: a
+    /// checkout is not taken for a plain folder, nor one with an `origin` for one without, nor one with an identity file for one
+    /// without. The limit is a whole process's, so the test runs itself again under a small one.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_looked_at_for_want_of_open_files_gets_no_other_identity() {
+        const ALONE: &str = "AGORA_TEST_FEW_FILES";
+        if std::env::var_os(ALONE).is_none() {
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", "ulimit -n 64 && exec \"$0\" \"$@\""])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture", "--test-threads=1"])
+                .arg("directory::tests::a_folder_that_cannot_be_looked_at_for_want_of_open_files_gets_no_other_identity")
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && said.contains("looked with every room"),
+                "{said}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+        let dir = temp("few-files");
+        let (remote, portable) = (dir.join("remote"), dir.join("portable"));
+        for repo in [&remote, &portable] {
+            std::fs::create_dir_all(repo).unwrap();
+            for args in [
+                &["init", "-q", "-b", "main"][..],
+                &["commit", "-q", "--allow-empty", "-m", "init"][..],
+                &["remote", "add", "origin", "https://example.com/a/b.git"][..],
+            ] {
+                assert!(std::process::Command::new("git")
+                    .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
+                    .arg(repo)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+        }
+        std::fs::write(
+            portable.join(METADATA),
+            r#"{"project_id":"11111111-1111-4111-8111-111111111111"}"#,
+        )
+        .unwrap();
+        for repo in [&remote, &portable] {
+            let path = repo.to_str().unwrap();
+            let right = inspect(path, "n", false).unwrap().0.project_id;
+            let (mut refused, mut known) = (0, 0);
+            for room in 0..40 {
+                let mut held = Vec::new();
+                while let Ok(f) = std::fs::File::open("/dev/null") {
+                    held.push(f);
+                }
+                held.truncate(held.len() - room);
+                let asked = inspect(path, "n", false);
+                let start = crate::supervisor::start_checkout(repo);
+                drop(held);
+                match asked {
+                    Ok((info, _)) => {
+                        assert_eq!(info.project_id, right, "room for {room}");
+                        known += 1;
+                    }
+                    Err(e) => {
+                        assert_eq!(e.code, ErrorCode::NodeResourceLimit, "room for {room}: {e}");
+                        refused += 1;
+                    }
+                }
+                match start {
+                    Ok(c) => assert_eq!(c.project.to_string(), right, "room for {room}"),
+                    Err(e) => {
+                        assert!(
+                            matches!(e, crate::git::GitError::NoRoom { files: true }),
+                            "room for {room}: {e:?}"
+                        );
+                    }
+                }
+            }
+            assert!(refused > 0 && known > 0, "{refused} refused, {known} known");
+        }
+        println!("looked with every room");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// t-13332: a start on a full disk was refused as a request that was not valid; it names the disk now, and only then.

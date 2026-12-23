@@ -2366,6 +2366,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// t-13471: a trusted-devices file that cannot be read for a while (no more open files) names nobody then, and everybody again once
+    /// it can be, though it did not change: the node looks every two seconds and tells the hub what differs from what it said last.
+    #[cfg(unix)]
+    #[test]
+    fn the_devices_the_hub_is_told_come_back_once_the_file_can_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("unreadable-for-a-while");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        confirm(&file, "web-1", &Key::new().public(), true).unwrap();
+        let trust = DeviceTrust::new("laptop", &file);
+        let told = || trust.trusted_ids(crate::grants::now_ms());
+        let mode = |m| {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        assert_eq!(told(), ["web-1"]);
+        mode(0o000);
+        let meanwhile = told();
+        mode(0o600);
+        assert_eq!(meanwhile, Vec::<String>::new());
+        assert_eq!(told(), ["web-1"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// Review of 36b1fb35a: the trusted-devices file and the owners file are read only as regular files of this machine's own: a link
     /// in their place (to a file that would trust a device and mark it) reads as nothing, never as what it points at.
     #[cfg(unix)]

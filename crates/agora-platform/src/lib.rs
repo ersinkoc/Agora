@@ -7399,6 +7399,65 @@ pub fn raise_open_files() -> io::Result<Option<(u64, u64)>> {
     }
 }
 
+/// This process's soft limit on open files; `None` where there is no such limit (Windows).
+pub fn open_files_limit() -> Option<u64> {
+    #[cfg(unix)]
+    {
+        unix::open_files_limit()
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// How many files the process `pid` has open and its soft limit on them. `None` where another process's limit cannot be read (every
+/// system but Linux), or for a process that is gone or not this user's.
+pub fn open_files_of(pid: u32) -> Option<(u64, u64)> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::open_files_of(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Whether `e` says that this process, or the whole machine, has no room for one more open file. Never on Windows.
+pub fn out_of_open_files(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        unix::out_of_open_files(e)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = e;
+        false
+    }
+}
+
+/// Whether `n` more files can be open at once right now: asked after something failed that does not say why. It tries, and closes them.
+pub fn room_for_open_files(n: usize) -> bool {
+    #[cfg(unix)]
+    {
+        let mut held = Vec::with_capacity(n);
+        for _ in 0..n {
+            match std::fs::File::open("/dev/null") {
+                Ok(f) => held.push(f),
+                Err(e) => return !out_of_open_files(&e),
+            }
+        }
+        true
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = n;
+        true
+    }
+}
+
 /// ADR-0160: from now on this process starts its terminal agents ([`spawn`], [`spawn_in`]) through the start step, its own image
 /// run as `agora start-step` with `posix_spawn`, never by a fork of itself. The agora binary's node calls it once, before it starts
 /// anything; never the holder (it keeps its fork: small, and it outlives the node's updates) and never a process that is not the agora

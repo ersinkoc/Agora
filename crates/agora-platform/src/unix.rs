@@ -852,6 +852,16 @@ pub(crate) fn raise_open_files() -> io::Result<(u64, u64)> {
     Ok((given as u64, want as u64))
 }
 
+/// See [`crate::open_files_limit`].
+pub(crate) fn open_files_limit() -> Option<u64> {
+    file_limits().ok().map(|l| l.rlim_cur)
+}
+
+/// See [`crate::out_of_open_files`].
+pub(crate) fn out_of_open_files(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(libc::EMFILE | libc::ENFILE))
+}
+
 /// In a process about to `exec` a program that is not Agora's: the soft limit on open files is again the one Agora was given, since
 /// a program that uses `select` breaks on a descriptor past 1023. Last of a start's steps: a fork of a process with more files open
 /// than that could open none in between. Lowering cannot fail, and a start never ends over it. Async-signal-safe.

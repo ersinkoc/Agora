@@ -1233,6 +1233,37 @@ pub fn disk_checks(
     out
 }
 
+/// With fewer free than this, one more agent (about eight, and three for its connection) may not start.
+const FILES_OF_A_START: u64 = 16;
+
+/// t-13471: one line (`open-files`, detail: `node`, `hub` or `keeper`; args: `open` and `limit`) per running service that has less than
+/// a quarter of its open files left: a warning, and a failure where one more agent may not fit. `files` reads a process
+/// ([`agora_platform::open_files_of`]).
+pub fn open_files_checks(
+    services: &[(&str, u32)],
+    files: impl Fn(u32) -> Option<(u64, u64)>,
+) -> Vec<Check> {
+    let mut out = Vec::new();
+    for (name, pid) in services {
+        let Some((open, limit)) = files(*pid) else {
+            continue;
+        };
+        let left = limit.saturating_sub(open);
+        if left >= limit / 4 {
+            continue;
+        }
+        let status = if left < FILES_OF_A_START {
+            Status::Fail
+        } else {
+            Status::Warn
+        };
+        let mut c = check("open-files", status, *name);
+        c.args = vec![("open", open.to_string()), ("limit", limit.to_string())];
+        out.push(c);
+    }
+    out
+}
+
 /// ADR-0151 (Linux): whether confined agents get a user and mount namespace of their own here (`confined-namespaces`), or why not
 /// (`confined-namespaces-off`, detail: the probe's code). No line on other systems.
 fn namespaces_check(os: &str, namespaces: agora_platform::NamespaceSupport) -> Option<Check> {
@@ -2899,6 +2930,34 @@ mod tests {
         assert_eq!(c.status, Status::Fail);
         assert!(!healthy(&[c]));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_service_with_few_open_files_left_is_named() {
+        let said = |open: u64, limit: u64| {
+            open_files_checks(&[("node", 7)], |_| Some((open, limit)))
+                .pop()
+                .map(|c| (c.id, c.status, c.detail, c.args))
+        };
+        assert_eq!(said(62, 1024), None);
+        assert_eq!(said(768, 1024), None, "a quarter is left");
+        let args = |open: &str| vec![("open", open.to_string()), ("limit", "1024".to_string())];
+        assert_eq!(
+            said(769, 1024),
+            Some(("open-files", Status::Warn, "node".into(), args("769")))
+        );
+        assert_eq!(
+            said(1009, 1024),
+            Some(("open-files", Status::Fail, "node".into(), args("1009")))
+        );
+        assert!(open_files_checks(&[("hub", 7)], |_| None).is_empty());
+        // This process, read as `agora doctor` reads a service.
+        #[cfg(target_os = "linux")]
+        {
+            let (open, limit) = agora_platform::open_files_of(std::process::id()).unwrap();
+            assert_eq!(Some(limit), agora_platform::open_files_limit());
+            assert!(open > 2 && open < limit, "{open} of {limit}");
+        }
     }
 
     #[test]

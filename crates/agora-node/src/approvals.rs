@@ -4575,6 +4575,8 @@ mod tests {
             let sealed = answer(&n);
             mode(0o600);
             assert_eq!(sealed, Err(ApprovalError::BadSignature), "sealed");
+            // Out only while it cannot be read: the file did not change, and the next decision has them again (t-13471).
+            assert_eq!(answer(&n), Ok(()), "readable again");
         }
         let n = NodeApprovals::new("node-1", Box::new(P256Verifier::load(&file).0));
         n.follow_trust_file(&file);

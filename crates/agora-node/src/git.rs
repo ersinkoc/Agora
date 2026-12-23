@@ -40,6 +40,11 @@ pub enum GitError {
         stderr: String,
     },
     Io(String),
+    /// t-13471: Git is there but could not be started, or its folder not be looked at, because this machine is short of something for
+    /// now: open files (`files`), or processes or memory. What was asked is not known, so it is never taken for "no repository".
+    NoRoom {
+        files: bool,
+    },
     /// t-5325: the node refused to write one of its own private refs (`refs/agora/...`).
     PrivateRef(PrivateRefRefusal),
     /// t-5325: `<ref>.lock`, at this path on this machine, stayed taken past the wait (by a git that is writing it, or left by one
@@ -76,6 +81,10 @@ impl GitError {
             Self::InvalidBranch(_) => {
                 Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "branch")
             }
+            Self::NoRoom { files: true } => no_open_files(),
+            Self::NoRoom { files: false } => Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", "processes")
+                .with("limit", 0),
             Self::LinksMoved(_)
             | Self::Command { .. }
             | Self::Io(_)
@@ -84,6 +93,43 @@ impl GitError {
                 Error::new(ErrorCode::Internal).with("incident_id", "unassigned")
             }
         }
+    }
+}
+
+/// The refusal of a command that could not be carried out because no more files can be opened.
+pub(crate) fn no_open_files() -> Error {
+    let limit = agora_platform::open_files_limit().unwrap_or_default();
+    Error::new(ErrorCode::NodeResourceLimit)
+        .with("resource", "open_files")
+        .with("limit", i64::try_from(limit).unwrap_or(i64::MAX))
+}
+
+/// Git could not be started, or its output not be read.
+fn not_run(e: &std::io::Error) -> GitError {
+    use std::io::ErrorKind::{OutOfMemory, WouldBlock};
+    if agora_platform::out_of_open_files(e) {
+        GitError::NoRoom { files: true }
+    } else if matches!(e.kind(), OutOfMemory | WouldBlock) {
+        GitError::NoRoom { files: false }
+    } else {
+        GitError::Io(e.to_string())
+    }
+}
+
+/// The most files the questions about a checkout hold open at once, with some to spare: two Git processes side by side (three pipes and
+/// a null device each) and the look at the Git folder before each.
+const FILES_OF_A_LOOK: usize = 24;
+
+/// An error of a question about a checkout, for an answer that depends on it: the look at its Git folder before Git runs fails
+/// without a reason, so a refusal while there is no room for the files of that look is no answer. Git's own refusal is one.
+fn unanswered(e: GitError) -> GitError {
+    match e {
+        GitError::NotARepository(_) | GitError::LinksMoved(_)
+            if !agora_platform::room_for_open_files(FILES_OF_A_LOOK) =>
+        {
+            GitError::NoRoom { files: true }
+        }
+        e => e,
     }
 }
 
@@ -1070,10 +1116,7 @@ impl GitCommand {
 
     pub(crate) fn output(&mut self) -> Result<std::process::Output, GitError> {
         self.verify()?;
-        let output = self
-            .command
-            .output()
-            .map_err(|error| GitError::Io(error.to_string()))?;
+        let output = self.command.output().map_err(|error| not_run(&error))?;
         self.verify()?;
         Ok(output)
     }
@@ -1084,7 +1127,7 @@ impl GitCommand {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()
-            .map_err(|error| GitError::Io(error.to_string()))
+            .map_err(|error| not_run(&error))
     }
 
     fn verify(&self) -> Result<(), GitError> {
@@ -1235,7 +1278,7 @@ pub fn discover_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
             project,
         });
     }
-    with_links(path, || compute_checkout(path))
+    with_links(path, || compute_checkout(path)).map_err(unanswered)
 }
 
 /// Explain a refused separate worktree only after discovery failed. Ask on the node, whose PATH
@@ -1276,7 +1319,10 @@ fn compute_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
         let top = git_refs(path, &["rev-parse", "--show-toplevel"]);
         (top, early.and_then(|h| h.join().ok()))
     });
-    let root = top.map_err(|_| GitError::NotARepository(path.to_path_buf()))?;
+    let root = top.map_err(|e| match unanswered(e) {
+        e @ GitError::NoRoom { .. } => e,
+        _ => GitError::NotARepository(path.to_path_buf()),
+    })?;
     // Rebuilt from its parts so it uses this system's separator: git for Windows answers `C:/...`.
     let root = root.strip_suffix('\n').unwrap_or(&root);
     let root: PathBuf = Path::new(root).components().collect();
@@ -1285,7 +1331,14 @@ fn compute_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
         _ => identity_queries(&root),
     };
     // A repository can have several root commits; the lexicographically smallest is a stable choice.
-    let roots = roots?;
+    let roots = roots.map_err(unanswered)?;
+    // A checkout without `origin` has none. One that could not be asked is not such a checkout: without its remote it would be
+    // another project, and a first start would record that one.
+    let remote = match remote.map_err(unanswered) {
+        Ok(url) => Some(url),
+        Err(e @ GitError::NoRoom { .. }) => return Err(e),
+        Err(_) => None,
+    };
     let root_commit = roots
         .lines()
         .min()
@@ -1299,8 +1352,8 @@ fn compute_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
 
 /// The two identity queries of a checkout asked at `dir`: its root commits and its `origin` URL, side by side (one serial git spawn
 /// less, which shows on Windows).
-fn identity_queries(dir: &Path) -> (Result<String, GitError>, Option<String>) {
-    let query_remote = || git_refs(dir, &["remote", "get-url", "origin"]).ok();
+fn identity_queries(dir: &Path) -> (Result<String, GitError>, Result<String, GitError>) {
+    let query_remote = || git_refs(dir, &["remote", "get-url", "origin"]);
     std::thread::scope(|s| {
         let remote = std::thread::Builder::new()
             .spawn_scoped(s, query_remote)

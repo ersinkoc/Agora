@@ -278,6 +278,16 @@ doctor-program-reads-unreadable = The list of program folders kept open to confi
 doctor-shutdown-notice-missing = This machine does not tell the local service when it shuts down or restarts (no logind on the system bus, as in a container or a system without systemd): the local service saves its state only when it is told to stop, so what it was writing at that moment can be cut short.
 doctor-disk-low = The disk that holds { $detail } has only { $free } GB free ({ $percent }% of it). A local service cannot start on a full disk, and one that runs loses what it cannot save. Free some space on that disk.
 doctor-disk-full = The disk that holds { $detail } is full: Agora cannot save anything there. Free some space on that disk. Agents that are running go on.
+doctor-open-files-low = { $detail ->
+        [hub] The program of your Agora
+        [keeper] The agent keeper
+       *[other] The local service
+    } has { $open } files open of the { $limit } it may have. Each agent takes about ten; past the limit no new agent starts and connections fail. Stop agents you do not need, or raise the machine's hard limit on open files.
+doctor-open-files-full = { $detail ->
+        [hub] The program of your Agora
+        [keeper] The agent keeper
+       *[other] The local service
+    } can open almost no more files ({ $open } of { $limit }): new agents do not start and connections fail. Agents that are running go on. Stop agents you do not need, or raise the machine's hard limit on open files.
 doctor-confined-namespaces-off = Confined agents get no namespaces of their own here ({ $detail ->
     [userns_restricted] Ubuntu lets a program have user namespaces only under an AppArmor profile that allows them; `sudo agora confinement enable-namespaces` writes one for Agora
     [userns_disabled] unprivileged user namespaces are switched off: kernel.unprivileged_userns_clone = 0

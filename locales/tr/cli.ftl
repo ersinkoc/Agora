@@ -274,6 +274,16 @@ doctor-program-reads-unreadable = Kısıtlı ajanlara açık tutulan program kla
 doctor-shutdown-notice-missing = Bu makine kapanırken ya da yeniden başlarken yerel hizmete haber vermiyor (sistem veriyolunda logind yok; bir konteynerde ya da systemd'siz bir sistemde olduğu gibi): yerel hizmet durumunu yalnızca durması istendiğinde kaydeder, bu yüzden o anda yazmakta olduğu şey yarım kalabilir.
 doctor-disk-low = { $detail } klasörünü tutan diskte yalnızca { $free } GB boş yer var (diskin %{ $percent }'i). Dolu bir diskte yerel hizmet başlayamaz, çalışan da kaydedemediklerini kaybeder. O diskte yer açın.
 doctor-disk-full = { $detail } klasörünü tutan disk dolu: Agora oraya hiçbir şey kaydedemiyor. O diskte yer açın. Çalışan ajanlar çalışmaya devam eder.
+doctor-open-files-low = { $detail ->
+        [hub] Agora'nızın programında
+        [keeper] Ajan koruyucusunda
+       *[other] Yerel hizmette
+    } { $limit } dosya sınırının { $open } tanesi açık. Her ajan yaklaşık on dosya kullanır; sınır dolunca yeni ajan başlamaz ve bağlantılar kurulamaz. İhtiyacınız olmayan ajanları durdurun ya da makinenin açık dosya üst sınırını yükseltin.
+doctor-open-files-full = { $detail ->
+        [hub] Agora'nızın programı
+        [keeper] Ajan koruyucusu
+       *[other] Yerel hizmet
+    } neredeyse hiç yeni dosya açamıyor ({ $limit } sınırının { $open } tanesi açık): yeni ajanlar başlamaz ve bağlantılar kurulamaz. Çalışan ajanlar sürer. İhtiyacınız olmayan ajanları durdurun ya da makinenin açık dosya üst sınırını yükseltin.
 doctor-confined-namespaces-off = Kısıtlı ajanlar burada kendilerine ait ad alanı alamıyor ({ $detail ->
     [userns_restricted] Ubuntu, bir programa kullanıcı ad alanını yalnızca buna izin veren bir AppArmor profiliyle veriyor; `sudo agora confinement enable-namespaces` Agora için bir tane yazar
     [userns_disabled] ayrıcalıksız kullanıcı ad alanları kapalı: kernel.unprivileged_userns_clone = 0

@@ -27,6 +27,8 @@ node-resource_limit =
     { $resource ->
         [disk] This machine's disk is full. Free some space on it, then try again.
         [free_disk_gb] This machine has less than { $limit } GB of free disk space, the least it keeps. Free some space on it, then try again.
+        [open_files] This machine's local service cannot open more files (its limit is { $limit }), so it could not do this. Stop an agent you do not need, then try again.
+        [processes] This machine is short of memory or cannot start more programs, so it could not run Git. Try again in a moment.
        *[other] Machine limit reached for { $resource } (limit: { $limit }).
     }
 remote-not_hub_machine = Access from outside can only be changed on the machine that runs your Agora, not on { $node_id }.
