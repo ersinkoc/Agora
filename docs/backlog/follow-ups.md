@@ -930,6 +930,21 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **A busy terminal may delay input to a second terminal on Windows** (WHITE, 2026-12-23).
+  In the four-thread node suite on tree `6175937ca` (`488ff6992` with the five changes through t-13884),
+  `flooding_terminal_does_not_delay_input_to_another` in `terminal.rs` took 3.372 s to see the echo in the
+  quiet terminal (limit 2 s). The same build passed three times alone and then with all 18 tests in the file
+  on four threads. Measure time to deliver input and time to see the echo separately under load. Keep the
+  two-second limit until the cause is known.
+
+- **A restart after a turn takes longer than the test allows on a busy Windows machine** (WHITE, 2026-12-23).
+  In `resume_fork.rs`, `restarts_after_turns_resume_the_newest_id_so_the_chain_stays_readable` saw three
+  launches of four in the suite on `895451387` with four test changes. Alone on `488ff6992` it saw two of
+  four three times (42.70, 44.92, 49.32 s). The same happened twice on `v0.3.96` (33.81, 35.13 s).
+  On that tag the first two launch records were 3.80 and 4.57 s apart. The ten-second wait checks its deadline
+  between synchronous ticks. Measure the ticks and shell starts under load. Is this only the test's clock, or
+  does a person also wait that long for a restarting agent? Keep all four launches and the session chain check.
+
 - **Two hub tests depend on time outside their control** (WHITE, 2026-12-23, t-13514 with t-13504).
   In a full parallel run, `verifies_f383_password_lockout_deadline_boundaries` got 2 ms left instead of 1.
   Its wall time is scripted, but the monotonic clock still advances between calls. A 1 ms advance in the
