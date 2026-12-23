@@ -540,10 +540,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   without the real service (see "GitHub receipts against the real service"). There are two fixes:
   - keep the provider ids of pruned attempts as claimed for as long as a check may read them back (a change to persisted data);
   - make the comment rule strict (`createdAt` after `updatedAt`). This changes the ADR's text, so it needs the maintainer.
-- **GitHub comments and reviews left unknown before t-3217** (ADR-0143): an attempt journalled before then has no text hash or
-  revision, so Check on GitHub cannot attribute it and it still blocks its item. The prepared record that held the text expires, so
-  it cannot be filled in later. An owner's way to set such an attempt aside after looking at GitHub (a signed "I checked" decision)
-  would close it.
 - **Input behind other panes' output** (ADR-0022 "input beats output", `scripts/perf-panes.mjs` with `PERF_SPLIT`, design/performance.md
   "One key's way, timed at each point"): with a release build and five panes of one window flooding at 58 MB/s, a key's echo in a sixth
   pane is p50 24–31 ms, p95 60–83 ms in headless Chromium (t-567; the 42–59 ms of t-562 was mostly the debug build). Left: wire spikes of
@@ -627,12 +623,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (t-5274), WKWebView (t-5301) and WebView2 with the operating system's own input (t-5302, three runs), each with its red (the actions
   script with the window's activation check removed fails the expired case). Left, WebView2 only: the gesture script's "click
   elsewhere" check with native input on Windows, on a machine nobody is using (t-5302's runs had the person's clicks).
-- Holder link v1/v2 on Unix (ADR-0137 decision 3): a v3 node still takes an older holder. Drop the fallback in the next minor release (t-6783, 2026-12-13).
-  Holders can live for a long time: mac's holder from the 0.3.40 era is still running (agora-ac, 2026-11-28). After the drop, the node
-  refuses such a holder, and its agents are lost. No path moves running agents from an old holder to a new one. `agora doctor` now
-  gives the running holder's process ID and link version for v1/v2 (t-4583). The release that drops them still needs a release note
-  that says the agents end. At a quiet moment before updating, `agora down --agents` stops them and the old holder. After `agora`
-  starts the node again, agents can resume from their sessions where the kind supports it.
 
 - **The node's git in agent folders, what G019 left** (review of G019, 2026-12-02):
   - Since F2410 (cd934136b, 2026-12-04) the node's work-tree reads (`status`, `diff`, the changed-file list, the removal checks, the
