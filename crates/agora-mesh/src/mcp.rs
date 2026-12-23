@@ -370,7 +370,7 @@ pub fn preview_tool() -> Value {
         "inputSchema": schema(
             &[
                 ("port", json!({"type": "integer", "minimum": 1, "maximum": 65535, "description": "The port on this machine's loopback"})),
-                ("note", string("A short note shown with it (at most 200 characters), such as what runs there")),
+                ("note", string("A short note shown with it (at most 200 bytes), such as what runs there")),
             ],
             &["port"],
         ),
