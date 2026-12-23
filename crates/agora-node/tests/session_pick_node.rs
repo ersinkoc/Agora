@@ -767,3 +767,44 @@ fn a_look_from_before_a_restart_writes_nothing_over_the_new_run() {
     node.hold_supervision(false);
     assert!(!late, "the run before it was written over the new one");
 }
+
+/// t-13637: a run the loop itself starts again after a crash is in the ledger with its process within the same turn: a node that ends
+/// before the next one leaves a record the next node finds the process by.
+#[test]
+fn a_run_the_loop_starts_again_is_recorded_with_its_process_in_the_same_turn() {
+    if !supported() {
+        return;
+    }
+    let e = Env::new("own-restart");
+    let info = e.inspect();
+    e.conversation("own-restart", SID, &info.path);
+    let agent = e.launch(&info, SID).unwrap();
+    e.wait_reports(1);
+    let node = e.node.as_ref().unwrap();
+    let entry = || node.ledger.get(&agent).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while entry().process().is_none() {
+        assert!(Instant::now() < until, "never recorded");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (first, process) = (entry().run, entry().process().unwrap());
+    agora_platform::kill_process_if_same(&process).unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    while entry().run == first {
+        assert!(Instant::now() < until, "never started again");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // The turn that started it ends, and no other begins.
+    let turns = node.hold_supervision(true);
+    while node.hold_supervision(true) == turns {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let now = entry();
+    node.hold_supervision(false);
+    let written = now.process().expect("a process");
+    assert_ne!(
+        (written.pid, written.started),
+        (process.pid, process.started),
+        "still the ended run's process"
+    );
+}

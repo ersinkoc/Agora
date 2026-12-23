@@ -2606,6 +2606,57 @@ pub(super) fn ms_after(t: SystemTime) -> u64 {
     u64::try_from(d.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX)
 }
 
+/// What one pass of the supervision loop saw of a running agent, written to the ledger for the next node: which holder it is in
+/// (ADR-0079 decision 9; one the node runs itself records none, also after a fallback), its account, conversation and confinement.
+/// `held` is of the same pass.
+///
+/// t-9709, t-13632, t-13637: the supervisor's lock is let go by now, and a person may have restarted the agent since: nothing is written
+/// over an entry that names another run. A new run's entry says so once its `AgentStarted` is recorded.
+pub(super) fn record_running(
+    ledger: &crate::ledger::Ledger,
+    v: &crate::supervisor::AgentView,
+    held: &(Vec<AgentId>, Option<(u32, u64)>),
+    now_ms: u64,
+) {
+    let (id, run) = (v.id.as_str(), v.run_id);
+    // t-9709: an adapter whose run cannot be told (its process not readable) gets none of these.
+    let run_known = v.terminal || run.is_some();
+    if run_known {
+        let holder = held.1.filter(|_| held.0.contains(&v.id));
+        ledger.set_holder_in(id, run, holder, now_ms);
+    }
+    // t-574: the account this run started with, when this node launched it (one taken up keeps what was written).
+    if let Some(account) = &v.account {
+        ledger.set_account_in(id, run, account, now_ms);
+    }
+    // ADR-0154: whether it runs a picked conversation, so a later resume never replaces that with a new one.
+    ledger.set_picked_in(id, run, v.picked, now_ms);
+    // ADR-0118 Amendment D: the id the node forked its session into, and from which, for a later resume.
+    if let Some((session, from)) = &v.fork {
+        ledger.set_fork_in(id, run, session, from, now_ms);
+    }
+    // t-12337: the conversation its held one moved to (or none any more), for a later resume.
+    let moved = v.moved.as_ref();
+    let moved = moved.map(|(moved, from)| (moved.as_str(), from.as_str()));
+    ledger.set_moved_in(id, run, moved, now_ms);
+    if !run_known {
+        return;
+    }
+    // t-577: the level it was launched with (when this node launched it) and the one a launch would get now.
+    ledger.set_confinement_in(id, run, v.confinement, v.confinement_next, now_ms);
+    // t-6584 step 5: how the holder confined it, as this node checked (none: not through the holder), so the next node checks the run it
+    // takes up against it. t-11636 slice 5c: a kept agent that counts as unconfined keeps only its job's name, for the sweep.
+    match (&v.held_confined, &v.unconfined_kept_job) {
+        (None, Some(job)) => {
+            ledger.set_kept_job_unconfined_in(id, run, job, now_ms);
+        }
+        (confined, _) => {
+            let confined = confined.as_ref().map(|(ns, git)| (*ns, git.as_deref()));
+            ledger.set_held_confinement_in(id, run, confined, v.kept_job.as_ref(), now_ms);
+        }
+    }
+}
+
 /// ADR-0060: writes the process of every agent whose pid is new to `recorded` into the ledger, and remembers it only once the ledger
 /// has taken it. Two things make a write not happen yet, and both are tried again on the next tick: the process cannot be read (it
 /// is just starting), and the ledger has no entry for the agent (the supervisor starts the process and releases its lock before the
@@ -2614,11 +2665,14 @@ pub(super) fn ms_after(t: SystemTime) -> u64 {
 /// #925: `starts` holds, per agent, a time before its process was spawned (ms, rounded up): written with the process in one write, so a
 /// node that takes the agent up from the holder never finds a later time recorded as its start. An agent not in it is recorded with
 /// none (0).
+/// t-13637: `run` gives the run an agent had when `pids` was read, asked only for a new pid: a process of an earlier run than the
+/// entry's is not written over the newer run's.
 pub(super) fn record_new_processes(
     ledger: &crate::ledger::Ledger,
     recorded: &mut std::collections::HashMap<String, agora_platform::ProcessIdentity>,
     pids: &[(AgentId, u32)],
     starts: &std::collections::HashMap<AgentId, u64>,
+    run: impl Fn(&AgentId) -> Option<[u8; 16]>,
     identity: impl Fn(u32) -> io::Result<agora_platform::ProcessIdentity>,
     now_ms: u64,
 ) {
@@ -2634,7 +2688,13 @@ pub(super) fn record_new_processes(
                 }
             }) {
                 let since = starts.get(agent).copied().unwrap_or(0);
-                if ledger.set_process(agent.as_str(), Some(identity.clone()), since, now_ms) {
+                if ledger.set_process_in(
+                    agent.as_str(),
+                    run(agent),
+                    Some(identity.clone()),
+                    since,
+                    now_ms,
+                ) {
                     recorded.insert(agent.as_str().to_string(), identity);
                 }
             }

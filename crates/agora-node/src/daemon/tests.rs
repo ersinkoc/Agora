@@ -681,7 +681,7 @@ mod announce_tests {
         );
     }
 
-    fn view(id: &str, running: bool, terminal: bool) -> AgentView {
+    pub(super) fn view(id: &str, running: bool, terminal: bool) -> AgentView {
         AgentView {
             resumable_kind: false,
             launch_settings: Vec::new(),
@@ -2319,6 +2319,7 @@ chat.history_days = 365
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod process_record_tests {
+    use super::super::workers::record_running;
     use super::record_new_processes;
     use agora_core::AgentId;
     use agora_protocol::v1::{self, event::Body};
@@ -2332,6 +2333,82 @@ mod process_record_tests {
             boot: String::new(),
             name: "fake".into(),
         })
+    }
+
+    fn started(ledger: &crate::ledger::Ledger, run: u8, at: u64) {
+        ledger.observe(
+            &Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-1".into(),
+                run_id: vec![run; 16],
+                ..Default::default()
+            }),
+            at,
+        );
+    }
+
+    /// t-13637: a pid read before a person restarted the agent is neither written over the newer run's process nor remembered as
+    /// written; the run's own is, and so is one in an entry that names no run.
+    #[test]
+    fn a_process_of_an_earlier_run_is_not_written_over_the_newer_runs() {
+        let ledger = crate::ledger::Ledger::in_memory();
+        let agent = AgentId::new("agent-1");
+        let mut recorded = HashMap::new();
+        let mut write = |pid: u32, run: Option<[u8; 16]>, at: u64| {
+            let pids = [(agent.clone(), pid)];
+            record_new_processes(
+                &ledger,
+                &mut recorded,
+                &pids,
+                &HashMap::new(),
+                |_| run,
+                identity,
+                at,
+            );
+            (
+                ledger.get("agent-1").unwrap().pid,
+                recorded.get("agent-1").map(|p| p.pid),
+            )
+        };
+        started(&ledger, 2, 1);
+        assert_eq!(write(41, Some([1; 16]), 2), (0, None), "the earlier run's");
+        assert_eq!(write(42, Some([2; 16]), 3), (42, Some(42)));
+        assert_eq!(write(41, Some([1; 16]), 4).0, 42);
+        // An entry that names no run, as an older version left it.
+        ledger.forget_run_for_test("agent-1");
+        assert_eq!(write(43, Some([3; 16]), 6), (43, Some(43)));
+    }
+
+    /// t-13637: what the loop saw of a terminal agent before a restart says nothing of the newer run: its holder, its level and how it was
+    /// confined stay. The run's own look is written, also in an entry that names no run.
+    #[test]
+    fn a_look_at_a_terminal_agents_earlier_run_leaves_the_newer_runs_holder_and_confinement() {
+        let ledger = crate::ledger::Ledger::in_memory();
+        let look = |run: u8, level: &'static str| {
+            let mut v = super::announce_tests::view("agent-1", true, true);
+            v.run_id = Some([run; 16]);
+            v.confinement = Some(level);
+            v.held_confined = (level != "off").then_some((true, None));
+            v
+        };
+        let held = |pid: u32| (vec![AgentId::new("agent-1")], Some((pid, 7)));
+        let seen = || {
+            let e = ledger.get("agent-1").unwrap();
+            (
+                e.holder_pid,
+                e.confinement.unwrap_or_default(),
+                e.confined_by,
+            )
+        };
+        let by = agora_platform::CONFINED_BY.to_string();
+        started(&ledger, 2, 1);
+        record_running(&ledger, &look(2, "worktree"), &held(20), 2);
+        let own = (20, "worktree".to_string(), by.clone());
+        assert_eq!(seen(), own);
+        record_running(&ledger, &look(1, "off"), &held(10), 3);
+        assert_eq!(seen(), own, "the earlier run's look");
+        ledger.forget_run_for_test("agent-1");
+        record_running(&ledger, &look(3, "worktree"), &held(30), 4);
+        assert_eq!(seen(), (30, "worktree".to_string(), by));
     }
 
     #[test]
@@ -2350,7 +2427,15 @@ mod process_record_tests {
         let pid = 4242;
         let pids = [(agent.clone(), pid)];
         let mut recorded = HashMap::new();
-        record_new_processes(&ledger, &mut recorded, &pids, &HashMap::new(), identity, 2);
+        record_new_processes(
+            &ledger,
+            &mut recorded,
+            &pids,
+            &HashMap::new(),
+            |_| None,
+            identity,
+            2,
+        );
 
         let mut replacement = identity(pid).unwrap();
         replacement.started += 1;
@@ -2365,6 +2450,7 @@ mod process_record_tests {
             &mut recorded,
             &pids,
             &HashMap::new(),
+            |_| None,
             |_| Ok(replacement.clone()),
             4,
         );
@@ -2404,9 +2490,25 @@ mod process_record_tests {
                 i
             })
         };
-        record_new_processes(&ledger, &mut recorded, &pids, &HashMap::new(), helper, 2);
+        record_new_processes(
+            &ledger,
+            &mut recorded,
+            &pids,
+            &HashMap::new(),
+            |_| None,
+            helper,
+            2,
+        );
         assert!(recorded.is_empty() && ledger.get("agent-1").unwrap().process().is_none());
-        record_new_processes(&ledger, &mut recorded, &pids, &HashMap::new(), identity, 3);
+        record_new_processes(
+            &ledger,
+            &mut recorded,
+            &pids,
+            &HashMap::new(),
+            |_| None,
+            identity,
+            3,
+        );
         assert_eq!(
             ledger.get("agent-1").unwrap().process().unwrap().name,
             "fake"
@@ -2426,7 +2528,15 @@ mod process_record_tests {
         let pids = vec![(agent.clone(), 4242)];
         let mut recorded = HashMap::new();
 
-        record_new_processes(&ledger, &mut recorded, &pids, &HashMap::new(), identity, 2);
+        record_new_processes(
+            &ledger,
+            &mut recorded,
+            &pids,
+            &HashMap::new(),
+            |_| None,
+            identity,
+            2,
+        );
         assert!(ledger.get("agent-1").is_none());
         assert!(
             recorded.is_empty(),
@@ -2445,7 +2555,15 @@ mod process_record_tests {
             }),
             3,
         );
-        record_new_processes(&ledger, &mut recorded, &pids, &HashMap::new(), identity, 4);
+        record_new_processes(
+            &ledger,
+            &mut recorded,
+            &pids,
+            &HashMap::new(),
+            |_| None,
+            identity,
+            4,
+        );
         assert_eq!(ledger.get("agent-1").unwrap().process().unwrap().pid, 4242);
         assert_eq!(recorded.get(agent.as_str()).map(|p| p.pid), Some(4242));
 
@@ -2455,11 +2573,20 @@ mod process_record_tests {
             &mut recorded,
             &pids,
             &HashMap::new(),
+            |_| None,
             |_| panic!("read again"),
             5,
         );
         // An agent that is gone is forgotten, so a new process of it is written.
-        record_new_processes(&ledger, &mut recorded, &[], &HashMap::new(), identity, 6);
+        record_new_processes(
+            &ledger,
+            &mut recorded,
+            &[],
+            &HashMap::new(),
+            |_| None,
+            identity,
+            6,
+        );
         assert!(recorded.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2500,6 +2627,7 @@ mod process_record_tests {
                 &mut recorded,
                 &pids,
                 &starts,
+                |_| None,
                 identity,
                 1_700_000_000_500,
             );
@@ -2520,6 +2648,7 @@ mod process_record_tests {
             &mut recorded,
             &pids,
             &HashMap::new(),
+            |_| None,
             identity,
             1_700_000_009_000,
         );
@@ -2541,6 +2670,7 @@ mod process_record_tests {
             &mut recorded,
             &pids,
             &HashMap::new(),
+            |_| None,
             |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
             2,
         );
@@ -2620,6 +2750,7 @@ mod process_record_tests {
                 &mut recorded,
                 &pid(4242),
                 &HashMap::new(),
+                |_| None,
                 identity,
                 2,
             );
@@ -2632,6 +2763,7 @@ mod process_record_tests {
                     &mut recorded,
                     &pid(5151),
                     &HashMap::new(),
+                    |_| None,
                     identity,
                     3,
                 );
@@ -2790,6 +2922,7 @@ mod process_record_tests {
                 &mut recorded,
                 &[(id(), 4242)],
                 &HashMap::new(),
+                |_| None,
                 identity,
                 2,
             );

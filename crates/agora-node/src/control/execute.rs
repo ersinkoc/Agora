@@ -3222,14 +3222,14 @@ fn launch_checked(
     }
     // A close can arrive before the first tick. Preserve even the ordinary login explicitly.
     if let (Some(ledger), Some(account)) = (&ctx.ledger, &view.account) {
-        ledger.set_account(id.as_str(), account, crate::grants::now_ms());
+        ledger.set_account_in(id.as_str(), view.run_id, account, crate::grants::now_ms());
     }
     // ADR-0154: and again here, for a start recorded without it (the node's tick writes it too): the pick is in the session ledger
     // before the start is answered, so a restart right after never replaces the conversation with a new one. As every ledger write,
     // a failed one never stops the agent.
     if picked.is_some() {
         if let Some(ledger) = &ctx.ledger {
-            ledger.set_picked(id.as_str(), true, crate::grants::now_ms());
+            ledger.set_picked_in(id.as_str(), view.run_id, true, crate::grants::now_ms());
         }
     }
     drop(publication);

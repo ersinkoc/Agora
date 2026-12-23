@@ -634,11 +634,6 @@ pub struct HeldAdapterRecord<'a> {
     pub held: Option<(bool, Option<&'a Path>)>,
 }
 
-/// t-9709: whether a write for `run` (`None`: any run) is still the entry's to take.
-fn in_run(e: &Entry, run: Option<[u8; 16]>) -> bool {
-    run.is_none_or(|r| e.run == Some(r))
-}
-
 /// t-13632: whether the entry names a run other than `run`. An entry with no run (a node from before wrote it, and a take-up does not
 /// add one) is not known to be another's: what the loop sees of the agent is still written to it.
 fn of_other_run(e: &Entry, run: Option<[u8; 16]>) -> bool {
@@ -1419,10 +1414,33 @@ impl Ledger {
         since_ms: u64,
         now_ms: u64,
     ) -> bool {
+        self.set_process_in(agent_id, None, p, since_ms, now_ms)
+    }
+
+    /// The entry as a version from before runs were recorded left it.
+    #[cfg(test)]
+    pub(crate) fn forget_run_for_test(&self, agent_id: &str) {
+        if let Some(e) = self.st().entries.get_mut(agent_id) {
+            e.run = None;
+        }
+    }
+
+    /// t-13637: [`Self::set_process`] unless the entry names another run than `run`: `false` then too, so the caller asks again.
+    pub fn set_process_in(
+        &self,
+        agent_id: &str,
+        run: Option<[u8; 16]>,
+        p: Option<agora_platform::ProcessIdentity>,
+        since_ms: u64,
+        now_ms: u64,
+    ) -> bool {
         let mut st = self.st();
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
+        if of_other_run(e, run) {
+            return false;
+        }
         let (pid, group, started, boot, name) =
             p.map_or((0, 0, 0, String::new(), String::new()), |p| {
                 (
@@ -1489,8 +1507,8 @@ impl Ledger {
         self.set_holder_in(agent_id, None, holder, now_ms)
     }
 
-    /// t-9709: [`Self::set_holder`] for the run `run` only: nothing is written once the entry's run is another (a later launch), so a
-    /// write from an earlier snapshot never overwrites a newer launch's. `None`: any run.
+    /// t-9709: [`Self::set_holder`] unless the entry names another run than `run` (a later launch), so a write from an earlier snapshot
+    /// never overwrites a newer launch's. `None`: any run.
     pub fn set_holder_in(
         &self,
         agent_id: &str,
@@ -1502,7 +1520,7 @@ impl Ledger {
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
-        if !in_run(e, run) {
+        if of_other_run(e, run) {
             return true;
         }
         let (pid, started) = holder.unwrap_or((0, 0));
@@ -1870,7 +1888,7 @@ impl Ledger {
         self.set_confinement_in(agent_id, None, launched, next, now_ms)
     }
 
-    /// t-9709: [`Self::set_confinement`] for the run `run` only, as [`Self::set_holder_in`].
+    /// t-9709: [`Self::set_confinement`] unless the entry names another run than `run`, as [`Self::set_holder_in`].
     pub fn set_confinement_in(
         &self,
         agent_id: &str,
@@ -1883,7 +1901,7 @@ impl Ledger {
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
-        if !in_run(e, run) {
+        if of_other_run(e, run) {
             return true;
         }
         let launched = launched
@@ -1916,7 +1934,7 @@ impl Ledger {
         self.set_held_confinement_in(agent_id, None, held, None, now_ms)
     }
 
-    /// t-9709: [`Self::set_held_confinement`] for the run `run` only, as [`Self::set_holder_in`].
+    /// t-9709: [`Self::set_held_confinement`] unless the entry names another run than `run`, as [`Self::set_holder_in`].
     pub fn set_held_confinement_in(
         &self,
         agent_id: &str,
@@ -1929,7 +1947,7 @@ impl Ledger {
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
-        if !in_run(e, run) {
+        if of_other_run(e, run) {
             return true;
         }
         if held.is_some() && e.confinement.is_none() {
@@ -2004,8 +2022,8 @@ impl Ledger {
     }
 
     /// t-11636 slice 5c: the tick's record of a run that counts as unconfined but runs in a kept job (a kept agent whose take-up
-    /// check failed: `TerminalHandle::unconfined_kept_job`): no word, no Git file, the job's name kept for the sweep. Written for the
-    /// run `run` only, as [`Self::set_held_confinement_in`], which this replaces for such a run; nothing is written when it is so
+    /// check failed: `TerminalHandle::unconfined_kept_job`): no word, no Git file, the job's name kept for the sweep. Not written when
+    /// the entry names another run than `run`, as [`Self::set_held_confinement_in`], which this replaces for such a run; nothing is written when it is so
     /// already.
     pub fn set_kept_job_unconfined_in(
         &self,
@@ -2018,7 +2036,7 @@ impl Ledger {
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
-        if !in_run(e, run) {
+        if of_other_run(e, run) {
             return true;
         }
         if (

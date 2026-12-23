@@ -1597,8 +1597,8 @@ impl Node {
                             mut views,
                             usage_targets,
                             ended,
-                            session_targets,
-                            pids,
+                            mut session_targets,
+                            mut pids,
                             mut held,
                             adapter_states,
                             status_quota,
@@ -1671,91 +1671,17 @@ impl Node {
                                 // agent started while the lock was let go is never written as the node's own.
                                 views = s.list();
                                 held = s.held_agents();
+                                // t-13637: and the processes, so each is written for its own run.
+                                pids = s.agent_pids();
+                                session_targets = s.session_file_targets();
                             }
                             for process in left {
                                 process.end();
                             }
                         }
-                        // ADR-0079 decision 9: which holder each running agent is in, so the next node attaches instead of calling
-                        // it interrupted. An agent the node runs itself records none (also after a fallback).
+                        // ADR-0079 decision 9 and more: what this pass saw of each running agent, for the next node.
                         for v in views.iter().filter(|v| v.running) {
-                            // t-9709: an adapter's are written for the run of this snapshot only, never over a newer launch's; one
-                            // whose run cannot be told (its process not readable) gets none of them.
-                            let run = v.run_id.filter(|_| !v.terminal);
-                            let run_known = v.terminal || run.is_some();
-                            let holder = held.1.filter(|_| held.0.contains(&v.id));
-                            if run_known {
-                                ledger_tick.set_holder_in(v.id.as_str(), run, holder, now_ms());
-                            }
-                            // t-13632: and so are the four below, a terminal agent's too. The supervisor's lock is let go: a person may
-                            // have restarted the agent since the list. After a restart of this tick's own they wait for its
-                            // `AgentStarted`, which is recorded below, and the next turn writes them.
-                            // t-574: the account this run started with, when this node launched it (one taken up keeps what was written).
-                            if let Some(account) = &v.account {
-                                ledger_tick.set_account_in(
-                                    v.id.as_str(),
-                                    v.run_id,
-                                    account,
-                                    now_ms(),
-                                );
-                            }
-                            // ADR-0154: whether it runs a picked conversation, so a later resume never replaces that with a new one.
-                            ledger_tick.set_picked_in(v.id.as_str(), v.run_id, v.picked, now_ms());
-                            // ADR-0118 Amendment D: the id the node forked its session into, and from which, for a later resume.
-                            if let Some((session, from)) = &v.fork {
-                                ledger_tick.set_fork_in(
-                                    v.id.as_str(),
-                                    v.run_id,
-                                    session,
-                                    from,
-                                    now_ms(),
-                                );
-                            }
-                            // t-12337: the conversation its held one moved to (or none any more), for a later resume.
-                            ledger_tick.set_moved_in(
-                                v.id.as_str(),
-                                v.run_id,
-                                v.moved
-                                    .as_ref()
-                                    .map(|(moved, from)| (moved.as_str(), from.as_str())),
-                                now_ms(),
-                            );
-                            // t-577: the level it was launched with (when this node launched it) and the one a launch would get now.
-                            if run_known {
-                                ledger_tick.set_confinement_in(
-                                    v.id.as_str(),
-                                    run,
-                                    v.confinement,
-                                    v.confinement_next,
-                                    now_ms(),
-                                );
-                            }
-                            // t-6584 step 5: how the holder confined it, as this node checked (none: not through the holder), so the
-                            // next node checks the run it takes up against it.
-                            // t-11636 slice 5c: a kept agent that counts as unconfined keeps only its job's name, for the sweep.
-                            if run_known {
-                                match (&v.held_confined, &v.unconfined_kept_job) {
-                                    (None, Some(job)) => {
-                                        ledger_tick.set_kept_job_unconfined_in(
-                                            v.id.as_str(),
-                                            run,
-                                            job,
-                                            now_ms(),
-                                        );
-                                    }
-                                    _ => {
-                                        ledger_tick.set_held_confinement_in(
-                                            v.id.as_str(),
-                                            run,
-                                            v.held_confined
-                                                .as_ref()
-                                                .map(|(ns, git)| (*ns, git.as_deref())),
-                                            v.kept_job.as_ref(),
-                                            now_ms(),
-                                        );
-                                    }
-                                }
-                            }
+                            super::workers::record_running(&ledger_tick, v, &held, now_ms());
                         }
                         // ADR-0170 (t-6180 F1): the project of the start grant each agent was started under, so the stop of what a
                         // project's grant started still finds it after a restart when its asker is no longer in the ledger.
@@ -1791,6 +1717,7 @@ impl Node {
                             &mut processes,
                             &pids,
                             &starts,
+                            |agent| views.iter().find(|v| v.id == *agent)?.run_id,
                             agora_platform::process_identity,
                             now_ms(),
                         );
@@ -1950,6 +1877,30 @@ impl Node {
                         }
                         if !events.is_empty() {
                             ev.supervisor_events(&events, &views);
+                            // t-13637: what this turn saw of a run it started itself waited for the `AgentStarted` just recorded: written
+                            // now, so a node that ends before the next turn leaves the run as it was started, confined or not.
+                            let started = |id: &AgentId| {
+                                events.iter().any(|e| {
+                                    matches!(e, SupervisorEvent::Started { agent }
+                                        | SupervisorEvent::Resumed { agent, .. } if agent == id)
+                                })
+                            };
+                            let mut any = false;
+                            for v in views.iter().filter(|v| v.running && started(&v.id)) {
+                                any = true;
+                                super::workers::record_running(&ledger_tick, v, &held, now_ms());
+                            }
+                            if any {
+                                record_new_processes(
+                                    &ledger_tick,
+                                    &mut processes,
+                                    &pids,
+                                    &starts,
+                                    |agent| views.iter().find(|v| v.id == *agent)?.run_id,
+                                    agora_platform::process_identity,
+                                    now_ms(),
+                                );
+                            }
                             // t-9709: a held adapter this tick restarted is recorded right after its `AgentStarted`, as a start is
                             // (`say_session_after_start`), so a node that goes before the next tick leaves it to be taken up.
                             for e in &events {
