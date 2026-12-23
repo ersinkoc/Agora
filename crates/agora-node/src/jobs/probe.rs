@@ -226,6 +226,10 @@ mod tests {
     /// Where this machine has a user manager, the probe reads its cap back; its scope is never left behind.
     #[test]
     fn the_probe_reads_its_cap_back_where_scopes_are_offered() {
+        if !agora_platform::JOB_SCOPES_SUPPORTED {
+            assert_eq!(can_cap(), agora_platform::TREE_CAPS_MEMORY);
+            return;
+        }
         agora_platform::prepare_own_scopes();
         let until = Instant::now() + Duration::from_secs(10);
         while agora_platform::in_job_scope(vec!["/bin/sh".into()], "agora-job-x", None)

@@ -718,6 +718,9 @@ pub fn in_own_scope(argv: Vec<String>, name: &str) -> Vec<String> {
     }
 }
 
+/// Whether this platform can offer [`in_job_scope`] at all. The user manager may still be unavailable.
+pub const JOB_SCOPES_SUPPORTED: bool = cfg!(target_os = "linux");
+
 /// ADR-0197 (a job, t-11275): `argv` in a scope of its own as [`in_own_scope`] makes one, capped at `memory_max` bytes with no swap
 /// when given, and kept by the system when it fails, so [`job_scope_ended_by_memory`] can read how it ended; with the scope's unit
 /// (`<name>.scope`, `name` in systemd's characters), the one name to find it and read its end by. `argv` unchanged and no unit where

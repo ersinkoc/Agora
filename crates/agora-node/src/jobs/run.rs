@@ -918,6 +918,9 @@ mod tests {
     /// Whether this machine gives jobs scopes, once its check has answered (it runs off the first caller's thread).
     #[cfg(unix)]
     fn scopes_here() -> bool {
+        if !agora_platform::JOB_SCOPES_SUPPORTED {
+            return false;
+        }
         agora_platform::prepare_own_scopes();
         let until = std::time::Instant::now() + Duration::from_secs(10);
         loop {
