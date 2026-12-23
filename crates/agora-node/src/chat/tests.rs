@@ -2707,15 +2707,7 @@ mod property {
         "a text cut at 16 KiB inside a value the next piece continues",
     ];
     const N: usize = 20;
-    static HITS: [std::sync::atomic::AtomicUsize; N] =
-        [const { std::sync::atomic::AtomicUsize::new(0) }; N];
-
-    fn hit(seen: &mut [bool; N], i: usize) {
-        if !seen[i] {
-            seen[i] = true;
-            HITS[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
+    const PARTS: u64 = 6;
 
     struct Rng(u64);
     impl Rng {
@@ -2930,7 +2922,13 @@ mod property {
         (fields, streams, raw)
     }
 
-    fn run_case(seed: u64) -> Result<(), String> {
+    fn run_case(seed: u64, hits: &mut [usize; N]) -> Result<(), String> {
+        let mut hit = |seen: &mut [bool; N], i: usize| {
+            if !seen[i] {
+                seen[i] = true;
+                hits[i] += 1;
+            }
+        };
         let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let dir =
             std::env::temp_dir().join(format!("agora-property-{}-{seed}", std::process::id()));
@@ -3367,8 +3365,32 @@ mod property {
         Ok(())
     }
 
+    // Each seed has its own directory, board and two random streams. Spread the remainder
+    // over the first parts so small runs and non-multiples of PARTS still visit each seed once.
+    fn seeds(base: u64, cases: u64, part: u64) -> impl Iterator<Item = u64> {
+        let width = cases / PARTS;
+        let extra = cases % PARTS;
+        let start = part * width + part.min(extra);
+        let len = width + u64::from(part < extra);
+        (start..start + len).map(move |offset| base + (offset + 1))
+    }
+
     #[test]
-    fn no_piece_of_a_secret_reaches_the_file_or_a_follower() {
+    fn the_parts_cover_exactly_the_requested_seeds_in_order() {
+        for (base, cases) in [
+            (0, 0),
+            (17, 1),
+            (12, 5),
+            (0, CASES),
+            (37, 607),
+            (u64::MAX - 7, 7),
+        ] {
+            let actual = (0..PARTS).flat_map(|part| seeds(base, cases, part));
+            assert!(actual.eq((1..=cases).map(|n| base + n)));
+        }
+    }
+
+    fn property(part: u64) {
         let cases = std::env::var("AGORA_PROPERTY_CASES")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -3378,21 +3400,51 @@ mod property {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
-        let failed: Vec<String> = (base + 1..=base + cases)
-            .filter_map(|seed| run_case(seed).err())
+        assert!(base.checked_add(cases).is_some(), "seed range exceeds u64");
+        let mut hits = [0; N];
+        let failed: Vec<String> = seeds(base, cases, part)
+            .filter_map(|seed| run_case(seed, &mut hits).err())
             .collect();
-        for (name, n) in SCENARIOS.iter().zip(&HITS) {
-            crate::log_line!(
-                "property: {name}: {} cases",
-                n.load(std::sync::atomic::Ordering::Relaxed)
-            );
+        for (name, n) in SCENARIOS.iter().zip(hits) {
+            crate::log_line!("property part {}: {name}: {n} cases", part + 1);
         }
         assert!(
             failed.is_empty(),
-            "{} of {cases} cases failed; first: {}",
+            "{} failed in part {} of {PARTS}; first: {}",
             failed.len(),
+            part + 1,
             failed.first().map_or("", String::as_str)
         );
+    }
+
+    #[test]
+    fn no_piece_of_a_secret_reaches_the_file_or_a_follower_1() {
+        property(0);
+    }
+
+    #[test]
+    fn no_piece_of_a_secret_reaches_the_file_or_a_follower_2() {
+        property(1);
+    }
+
+    #[test]
+    fn no_piece_of_a_secret_reaches_the_file_or_a_follower_3() {
+        property(2);
+    }
+
+    #[test]
+    fn no_piece_of_a_secret_reaches_the_file_or_a_follower_4() {
+        property(3);
+    }
+
+    #[test]
+    fn no_piece_of_a_secret_reaches_the_file_or_a_follower_5() {
+        property(4);
+    }
+
+    #[test]
+    fn no_piece_of_a_secret_reaches_the_file_or_a_follower_6() {
+        property(5);
     }
 }
 
