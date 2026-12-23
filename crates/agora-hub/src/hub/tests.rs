@@ -6937,6 +6937,430 @@ mod hub_tests {
         assert!(!hub.local_board_adopted_after("n1", "other", before));
     }
 
+    /// t-13635 (follow-ups: "a second machine's team cannot join a board that writes a team"): a board refused for its roles alone is
+    /// tried again once the node's team changed, without any card of it changing, after the back-off; a team that still has roles is
+    /// refused again, at most once per back-off; a refusal for anything else is not tried again for a team change; and a hub that
+    /// restarted since a refusal tries once more, then keeps to these rules.
+    #[test]
+    fn a_board_refused_for_its_roles_alone_is_tried_again_when_its_team_changes() {
+        use agora_protocol::handshake::BOARD_JOIN_V2;
+        use agora_protocol::v1::{
+            BoardJoinOutcome, BoardJoinTaskState, BoardJoinTaskV2, BoardJoinV2Result,
+            LocalTaskBoardChanged, LocalTaskBoardState, ProjectTeam, TeamAgentIdentity,
+            TeamChanged, TeamMember, TeamRole,
+        };
+        const BACK_OFF: u64 = 60_000;
+        let (hub, path) = hub_on_file("team-refusal-retry");
+        // Links that agreed on `team.v1`, so each node's statement of its board's team is kept whole (as over a real link).
+        let sup = Support {
+            capabilities: vec![agora_protocol::handshake::TEAM_V1.into()],
+            ..support()
+        };
+        let team_session = |node: &str| {
+            let mut s = NodeSession::new(hub.store(), node, &sup);
+            s.hello(
+                &Hello {
+                    capabilities: vec![agora_protocol::handshake::TEAM_V1.into()],
+                    ..hello()
+                },
+                0,
+            )
+            .unwrap();
+            s.resume(&Resume::default()).unwrap();
+            s
+        };
+        let mut alpha = team_session("alpha");
+        let mut beta = team_session("beta");
+        let mut seqs = std::collections::BTreeMap::from([("alpha", 3u64), ("beta", 3u64)]);
+        for (node, session) in [("alpha", &mut alpha), ("beta", &mut beta)] {
+            hub.ingest(session, &online(node, 1)).unwrap();
+            for bytes in in_project(node, 2, "p") {
+                hub.ingest(session, &bytes).unwrap();
+            }
+        }
+        // Each link stays open for the test (its capability ends with it).
+        let _links: Vec<_> = ["alpha", "beta"]
+            .map(|node| {
+                hub.node_link_opened(node, vec![BOARD_JOIN_V2.into()], 4)
+                    .unwrap()
+            })
+            .into();
+        let leader = |node: &str| TeamMember {
+            agent: Some(TeamAgentIdentity {
+                node_id: node.into(),
+                agent_id: "a".into(),
+                first_run_id: vec![1; 16],
+            }),
+            role: TeamRole::Leader as i32,
+            bound_run_id: Vec::new(),
+        };
+        let team = |node: &str, version: u64, members: Vec<TeamMember>| ProjectTeam {
+            grant: None,
+            refused_by: Vec::new(),
+            project_id: "p".into(),
+            local_board_node_id: node.into(),
+            team_version: version,
+            members,
+        };
+        // A node states its board and its team as it does over its link.
+        let mut send = |hub: &Hub, node: &str, body: Body| {
+            let seq = seqs.get_mut(node).unwrap();
+            *seq += 1;
+            let session = if node == "alpha" {
+                &mut alpha
+            } else {
+                &mut beta
+            };
+            hub.ingest(
+                session,
+                &Event {
+                    producer_id: node.into(),
+                    seq: *seq,
+                    at_ms: *seq,
+                    body: Some(body),
+                }
+                .encode_to_vec(),
+            )
+            .unwrap();
+        };
+        let board = |revision: u64| {
+            Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                team_only: false,
+                project_id: "p".into(),
+                revision,
+                state: LocalTaskBoardState::Writable as i32,
+                task: None,
+            })
+        };
+        let stated = |node: &str, version: u64, members: Vec<TeamMember>| {
+            Body::TeamChanged(TeamChanged {
+                project_id: "p".into(),
+                local_board_node_id: node.into(),
+                team_version: version,
+                upserted: members,
+                full: true,
+                ..Default::default()
+            })
+        };
+        let snapshot = |node: &str,
+                        transfer: Vec<u8>,
+                        revision: u64,
+                        title: &str,
+                        team: Option<ProjectTeam>| BoardJoinV2Result {
+            team,
+            transfer_id: transfer,
+            source_node_id: node.into(),
+            project_id: "p".into(),
+            board_revision: revision,
+            tasks: vec![BoardJoinTaskV2 {
+                task_id: "t-1".into(),
+                title: title.into(),
+                state: BoardJoinTaskState::Open as i32,
+                ..Default::default()
+            }],
+            leases: Vec::new(),
+        };
+        let begin =
+            |hub: &Hub, node: &str, at: u64| hub.begin_local_promotion(node, "p", at).unwrap();
+        let prepared = |hub: &Hub, node: &str, at: u64| match begin(hub, node, at) {
+            Some(Ok(prepare)) => prepare.transfer_id,
+            other => panic!("{node} at {at}: no transfer begun: {other:?}"),
+        };
+        for node in ["alpha", "beta"] {
+            send(&hub, node, board(1));
+            send(&hub, node, stated(node, 3, vec![leader(node)]));
+        }
+        hub.store().enable_task_review("p").unwrap();
+        hub.refresh_task_review_projects(6).unwrap();
+        // alpha joins first, with its team: the shared board writes a team now.
+        let t = prepared(&hub, "alpha", 6);
+        let joined = hub
+            .record_local_promotion(
+                "alpha",
+                "p",
+                &snapshot(
+                    "alpha",
+                    t,
+                    1,
+                    "alpha's card",
+                    Some(team("alpha", 3, vec![leader("alpha")])),
+                ),
+                7,
+            )
+            .unwrap();
+        assert_eq!(joined.outcome(), BoardJoinOutcome::Accepted);
+        assert!(hub.boards.team("p").version() > 0);
+        // beta comes with roles of its own: refused, for its team alone.
+        let t = prepared(&hub, "beta", 8);
+        let refused = hub
+            .record_local_promotion(
+                "beta",
+                "p",
+                &snapshot(
+                    "beta",
+                    t,
+                    1,
+                    "beta's card",
+                    Some(team("beta", 3, vec![leader("beta")])),
+                ),
+                10,
+            )
+            .unwrap();
+        assert_eq!(refused.outcome(), BoardJoinOutcome::Refused);
+        send(&hub, "beta", board(2)); // a refusal itself moves the node's revision by one
+        assert_eq!(
+            hub.view()
+                .0
+                .teams
+                .get(&("beta".to_string(), "p".to_string()))
+                .map(|t| t.version),
+            Some(3)
+        );
+        // Nothing changed: never tried again, also past the back-off.
+        assert_eq!(begin(&hub, "beta", 10 + BACK_OFF + 1), None);
+        // Its roles changed but are not cleared: tried again after the back-off only, and refused again.
+        send(
+            &hub,
+            "beta",
+            stated(
+                "beta",
+                4,
+                vec![TeamMember {
+                    role: TeamRole::Reviewer as i32,
+                    ..leader("beta")
+                }],
+            ),
+        );
+        assert_eq!(
+            begin(&hub, "beta", 10 + BACK_OFF - 1),
+            None,
+            "a team change does not shorten the back-off"
+        );
+        let t = prepared(&hub, "beta", 10 + BACK_OFF);
+        let at = 10 + BACK_OFF + 1;
+        let again = hub
+            .record_local_promotion(
+                "beta",
+                "p",
+                &snapshot(
+                    "beta",
+                    t,
+                    2,
+                    "beta's card",
+                    Some(team(
+                        "beta",
+                        4,
+                        vec![TeamMember {
+                            role: TeamRole::Reviewer as i32,
+                            ..leader("beta")
+                        }],
+                    )),
+                ),
+                at,
+            )
+            .unwrap();
+        assert_eq!(again.outcome(), BoardJoinOutcome::Refused);
+        send(&hub, "beta", board(3));
+        assert_eq!(
+            begin(&hub, "beta", at + BACK_OFF + 1),
+            None,
+            "the same team is not tried again"
+        );
+        // Its roles cleared (what its Team tab sends): tried again after the back-off, with no card of it changed, and it joins.
+        send(&hub, "beta", stated("beta", 5, Vec::new()));
+        assert_eq!(begin(&hub, "beta", at + BACK_OFF - 1), None);
+        let t = prepared(&hub, "beta", at + BACK_OFF);
+        let in_ = hub
+            .record_local_promotion(
+                "beta",
+                "p",
+                &snapshot(
+                    "beta",
+                    t,
+                    3,
+                    "beta's card",
+                    Some(team("beta", 5, Vec::new())),
+                ),
+                at + BACK_OFF + 1,
+            )
+            .unwrap();
+        assert_eq!(in_.outcome(), BoardJoinOutcome::Accepted);
+        let mut titles: Vec<String> = hub
+            .view()
+            .0
+            .tasks
+            .values()
+            .map(|t| t.title.clone())
+            .collect();
+        titles.sort();
+        assert_eq!(titles, ["alpha's card", "beta's card"]);
+        assert_eq!(
+            hub.boards.team("p").members().count(),
+            1,
+            "the shared team is alpha's, unchanged"
+        );
+        drop(_links);
+        drop(hub);
+        remove_db(&path);
+    }
+
+    /// t-13635: a refusal for anything but the team is not tried again for a team change; a hub that restarted since a refusal does
+    /// not know why, and tries once more, after the back-off.
+    #[test]
+    fn a_refusal_for_another_reason_waits_for_the_board_and_a_restart_tries_once() {
+        use agora_protocol::handshake::BOARD_JOIN_V2;
+        use agora_protocol::v1::{
+            BoardJoinOutcome, BoardJoinTaskState, BoardJoinTaskV2, BoardJoinV2Result,
+            LocalTaskBoardChanged, LocalTaskBoardState, TeamChanged,
+        };
+        const BACK_OFF: u64 = 60_000;
+        let (hub, path) = hub_on_file("other-refusal-retry");
+        // Links that agreed on `team.v1`, so each node's statement of its board's team is kept whole (as over a real link).
+        let sup = Support {
+            capabilities: vec![agora_protocol::handshake::TEAM_V1.into()],
+            ..support()
+        };
+        let team_session = |node: &str| {
+            let mut s = NodeSession::new(hub.store(), node, &sup);
+            s.hello(
+                &Hello {
+                    capabilities: vec![agora_protocol::handshake::TEAM_V1.into()],
+                    ..hello()
+                },
+                0,
+            )
+            .unwrap();
+            s.resume(&Resume::default()).unwrap();
+            s
+        };
+        let mut source = team_session("source");
+        let mut peer = team_session("peer");
+        for (node, session) in [("source", &mut source), ("peer", &mut peer)] {
+            hub.ingest(session, &online(node, 1)).unwrap();
+            for bytes in in_project(node, 2, "p") {
+                hub.ingest(session, &bytes).unwrap();
+            }
+        }
+        let _link = hub
+            .node_link_opened("source", vec![BOARD_JOIN_V2.into()], 4)
+            .unwrap();
+        let mut seq = 3u64;
+        let mut send = |hub: &Hub, session: &mut _, body: Body| {
+            seq += 1;
+            hub.ingest(
+                session,
+                &Event {
+                    producer_id: "source".into(),
+                    seq,
+                    at_ms: seq,
+                    body: Some(body),
+                }
+                .encode_to_vec(),
+            )
+            .unwrap();
+        };
+        let board = |revision: u64| {
+            Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                team_only: false,
+                project_id: "p".into(),
+                revision,
+                state: LocalTaskBoardState::Writable as i32,
+                task: None,
+            })
+        };
+        send(&hub, &mut source, board(1));
+        hub.store().enable_task_review("p").unwrap();
+        hub.refresh_task_review_projects(6).unwrap();
+        let Some(Ok(prepare)) = hub.begin_local_promotion("source", "p", 6).unwrap() else {
+            panic!("not begun")
+        };
+        // A task that depends on one the join does not bring: refused, and not for a team.
+        let bad = BoardJoinV2Result {
+            team: None,
+            transfer_id: prepare.transfer_id,
+            source_node_id: "source".into(),
+            project_id: "p".into(),
+            board_revision: 1,
+            tasks: vec![BoardJoinTaskV2 {
+                task_id: "t-1".into(),
+                title: "card".into(),
+                state: BoardJoinTaskState::Open as i32,
+                depends_on: vec!["t-9".into()],
+                ..Default::default()
+            }],
+            leases: Vec::new(),
+        };
+        assert_eq!(
+            hub.record_local_promotion("source", "p", &bad, 7)
+                .unwrap()
+                .outcome(),
+            BoardJoinOutcome::Refused
+        );
+        send(&hub, &mut source, board(2));
+        // The node's team changes: no new transfer for it.
+        send(
+            &hub,
+            &mut source,
+            Body::TeamChanged(TeamChanged {
+                project_id: "p".into(),
+                local_board_node_id: "source".into(),
+                team_version: 1,
+                full: true,
+                ..Default::default()
+            }),
+        );
+        assert_eq!(
+            hub.view()
+                .0
+                .teams
+                .get(&("source".to_string(), "p".to_string()))
+                .map(|t| t.version),
+            Some(1)
+        );
+        assert_eq!(
+            hub.begin_local_promotion("source", "p", 7 + BACK_OFF + 1)
+                .unwrap(),
+            None
+        );
+        // A restart forgets why: once more after the back-off, then no more after that one's refusal.
+        drop(_link);
+        drop(hub);
+        let hub = Hub::open_at(SqliteStore::open(&path).unwrap(), 7 + BACK_OFF + 2).unwrap();
+        // Both machines connect again (the hub counts them offline until they do).
+        let _link = hub
+            .node_link_opened("source", vec![BOARD_JOIN_V2.into()], 7 + BACK_OFF + 2)
+            .unwrap();
+        let _peer_link = hub
+            .node_link_opened("peer", Vec::new(), 7 + BACK_OFF + 2)
+            .unwrap();
+        let Some(Ok(again)) = hub
+            .begin_local_promotion("source", "p", 7 + BACK_OFF + 3)
+            .unwrap()
+        else {
+            panic!("a restarted hub tries once more")
+        };
+        let bad = BoardJoinV2Result {
+            transfer_id: again.transfer_id,
+            board_revision: 2,
+            ..bad
+        };
+        assert_eq!(
+            hub.record_local_promotion("source", "p", &bad, 7 + BACK_OFF + 4)
+                .unwrap()
+                .outcome(),
+            BoardJoinOutcome::Refused
+        );
+        assert_eq!(
+            hub.begin_local_promotion("source", "p", 7 + 3 * BACK_OFF)
+                .unwrap(),
+            None,
+            "once, no more"
+        );
+        drop((_link, _peer_link));
+        drop(hub);
+        remove_db(&path);
+    }
+
     #[test]
     fn local_review_promotion_is_atomic_and_its_receipt_and_grant_survive_restart() {
         use agora_protocol::handshake::BOARD_JOIN_V2;

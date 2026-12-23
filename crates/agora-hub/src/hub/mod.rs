@@ -256,6 +256,15 @@ type Superseded = Option<Option<SteppedDown>>;
 #[cfg(test)]
 type Between = Box<dyn FnOnce() + Send>;
 
+/// t-13635: why a node-local board's promotion was refused (see `Inner::promotion_refusals`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PromotionRefusal {
+    /// Only for its team: the shared board writes a team and this one came with roles. The version is the one the node sent.
+    Team(u64),
+    /// For anything else; a change of the node's team does not change it.
+    Other,
+}
+
 struct Inner {
     /// Test only: how many times the grant sweep said a team's end was not stored (t-3669).
     #[cfg(test)]
@@ -271,6 +280,9 @@ struct Inner {
         std::collections::BTreeMap<String, agora_protocol::v1::TaskFlowRun>,
     >,
     view: View,
+    /// t-13635: why each node-local board's last promotion was refused, by (node, project): its team alone (with the team version the
+    /// node sent), or anything else. Memory only: a hub that restarted since the refusal does not know, and tries once more.
+    promotion_refusals: std::collections::BTreeMap<(String, String), PromotionRefusal>,
     /// ADR-0161: the bell the windows' loops read for the agents' activity lines (the hub's `activity_bell`, shared).
     activity_bell: Arc<std::sync::atomic::AtomicU64>,
     /// t-4538: [`View::local_board_adopted_at`] as the projection last moved it (the hub's `local_board_adopted_at`, shared).
@@ -1091,6 +1103,7 @@ impl Hub {
                 grant_end_logs: 0,
                 grant_end_unstored: std::collections::BTreeMap::new(),
                 flow_runs: std::collections::BTreeMap::new(),
+                promotion_refusals: std::collections::BTreeMap::new(),
                 view,
                 activity_bell,
                 local_board_adopted_at,

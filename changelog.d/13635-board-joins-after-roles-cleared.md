@@ -1,0 +1,1 @@
+- A machine's own task list that could not join a project's shared list because both had roles now joins by itself about a minute after its roles are cleared; before, one of its tasks also had to change (t-13635).

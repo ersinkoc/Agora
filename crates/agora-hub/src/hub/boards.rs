@@ -136,8 +136,26 @@ impl Hub {
                     return Ok(Some(Err(outcome)));
                 }
                 // Refusal itself advances the node's revision by one. Try a
-                // new transfer only when the source board subsequently changes.
-                if board.revision <= record.prepared_revision.saturating_add(1)
+                // new transfer only when the source board subsequently changes,
+                // or (t-13635) when it was refused for its team alone and that
+                // team changed since (the node's team version moves; the board's
+                // revision does not). A hub that restarted since the refusal does
+                // not know why it was refused, and tries once more. The back-off
+                // holds either way, so a changing team cannot make it loop.
+                let board_moved = board.revision > record.prepared_revision.saturating_add(1);
+                let team_moved = match g
+                    .promotion_refusals
+                    .get(&(node.to_owned(), project.to_owned()))
+                {
+                    Some(super::PromotionRefusal::Team(sent)) => g
+                        .view
+                        .teams
+                        .get(&(node.to_owned(), project.to_owned()))
+                        .is_some_and(|team| team.version != *sent),
+                    Some(super::PromotionRefusal::Other) => false,
+                    None => true,
+                };
+                if !(board_moved || team_moved)
                     || now_ms.saturating_sub(outcome.decided_at_ms) < PROMOTION_REFUSAL_BACKOFF_MS
                 {
                     return Ok(None);
@@ -216,6 +234,7 @@ impl Hub {
             decided_at_ms: now_ms,
         };
         record.prepared_revision = record.prepared_revision.max(snapshot.board_revision);
+        let mut refused_for = super::PromotionRefusal::Other;
         let nodes = crate::board::nodes_with(&g.view, project);
         if nodes.len() >= 2
             && nodes.iter().any(|member| member == source)
@@ -253,9 +272,40 @@ impl Hub {
                 }
                 // ADR-0155 (t-2931 slice 3d-2): a joined team's binding to a run that ended during the freeze is unbound now.
                 self.sweep_joined_team(&mut g, project, now_ms);
+                g.promotion_refusals
+                    .remove(&(source.to_owned(), project.to_owned()));
                 return Ok(outcome);
             }
             self.boards.restore(project, checkpoint);
+            // t-13635: whether its team alone refused it: the same board without its roles would join. Asked only of a refusal that
+            // brought roles, and undone like the refused one.
+            let team_alone = snapshot
+                .team
+                .as_ref()
+                .is_some_and(|team| !team.members.is_empty())
+                && {
+                    let checkpoint = self.boards.checkpoint(project);
+                    let bare = BoardJoinV2Result {
+                        team: None,
+                        ..snapshot.clone()
+                    };
+                    let joins = self
+                        .boards
+                        .stage_promotion(&g.view, source, project, &bare, now_ms)
+                        .is_some();
+                    self.boards.restore(project, checkpoint);
+                    joins
+                };
+            refused_for = if team_alone {
+                snapshot
+                    .team
+                    .as_ref()
+                    .map_or(super::PromotionRefusal::Other, |team| {
+                        super::PromotionRefusal::Team(team.team_version)
+                    })
+            } else {
+                super::PromotionRefusal::Other
+            };
         }
         record.result = Some(outcome.encode_to_vec());
         let bytes = record.bytes();
@@ -266,6 +316,9 @@ impl Hub {
             None,
             now_ms,
         )?;
+        // Kept only once the refusal is.
+        g.promotion_refusals
+            .insert((source.to_owned(), project.to_owned()), refused_for);
         Ok(outcome)
     }
 

@@ -203,6 +203,11 @@ shape is agent-187's proposal (2026-12-05).
       adopted for its team only (Review off) is not handed over (the hub joins only Review projects and the join keeps the Review
       setting). After a refusal the same team is not offered again for an hour unless it changes; an accepted commit against a team
       store that no longer holds the frozen team is refused and the board stays frozen.
+    - Implementation note (t-13635): the hub tries a board again that it refused for its team alone (the same board without its roles
+      would join) once that machine's team of the project has changed since, as the hub's view of it shows: clearing its roles is
+      enough, no card of it has to change. A refusal for anything else waits for a change of the board, as before. The 60 s back-off
+      after a refusal holds either way, so a team that keeps changing is tried at most once a minute. Why a board was refused is kept
+      in memory only: a hub that restarted since does not know, and tries such a board once more after the back-off.
     - Implementation note (t-3156): the hub tells each agent whose role or binding changed on its shared board (an owner's change, or
       a binding cleared because its run ended) with the fixed notice (point 6): a `MeshPost` from `hub`/`team` to the agent's machine,
       sent only while the hub's view shows that agent running under its first run; the node files it as the fixed notice whatever its
