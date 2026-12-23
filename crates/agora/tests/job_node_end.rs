@@ -314,14 +314,16 @@ fn a_stopped_nodes_jobs_leave_nothing_running() {
 }
 
 /// The kill leaves the two that the watcher's one `SIGTERM` does not end; the next node ends them. On Linux a node that another test
-/// program starts in between ends a dead node's job scope first ([`agora_platform::end_orphan_job_scopes`]): then nothing is left to see
+/// program starts in between ends a dead node's job scope first ([`agora_platform::end_orphan_job_scopes`]): then fewer are left to see
 /// and the case is played again, so a pass always means the two were left and then gone.
 fn a_killed_nodes_job_ends(tags: [&str; 3], no_scopes: bool) {
     let shared = cfg!(target_os = "linux") && !no_scopes;
     for tag in tags {
         let mut seen = true;
         a_killed_nodes_job_ends_once(tag, no_scopes, |runs| {
-            seen = !shared || runs != [false; 4];
+            // Fewer than the two: another node's sweep was faster, or is half way. More than the two is never its doing.
+            let fewer = !runs[0] && !runs[1] && runs != [false, false, true, true];
+            seen = !(shared && fewer);
             if seen {
                 assert_eq!(runs, [false, false, true, true], "what the kill left");
             }
@@ -330,7 +332,7 @@ fn a_killed_nodes_job_ends(tags: [&str; 3], no_scopes: bool) {
             return;
         }
     }
-    panic!("three times nothing was left after the kill: another node was faster each time, or the kill now ends everything");
+    panic!("three times fewer than two were left after the kill: another node was faster each time, or the kill now ends more");
 }
 
 fn a_killed_nodes_job_ends_once(tag: &str, no_scopes: bool, mut left: impl FnMut(&[bool])) {
