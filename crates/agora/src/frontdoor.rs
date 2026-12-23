@@ -1453,7 +1453,8 @@ pub(crate) fn ensure(
                 })
                 .and_then(|l| {
                     let _guard = guard(&lock)?;
-                    agora_platform::write_private(&lock, l.text().as_bytes())
+                    // Without its syncs (F518964): the supervisor waits for it, and a lock names nobody after a power cut.
+                    agora_platform::write_private_quick(&lock, l.text().as_bytes())
                 });
             if let Err(e) = started {
                 // Only this process's own lock: a supervisor may hold it by now.

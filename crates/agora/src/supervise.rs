@@ -26,8 +26,10 @@ use agora_i18n::{key, Arg};
 use crate::frontdoor::{self, Claim, LockInfo, Role};
 use crate::{home, Say};
 
-/// How long a supervisor waits for the front door that started it to write its process id in the lock.
-const HANDOFF: Duration = Duration::from_secs(5);
+/// How long a supervisor waits for the front door that started it to write its process id in the lock. The wait ends sooner when that
+/// front door ends or lets go of the lock, so this bounds only one that hangs. Not a few seconds (F518964): on a busy disk, as after a
+/// machine's start, one small write can take that long, and a supervisor that gave up left the machine without Agora.
+const HANDOFF: Duration = Duration::from_secs(60);
 
 /// The lines kept in `run/<role>.restarts`.
 const RECORD_LINES: usize = 20;
@@ -552,8 +554,14 @@ fn take_lock(lock: &Path, handoff: Option<(u32, u64)>) -> std::io::Result<bool> 
     let me = LockInfo::of(std::process::id())
         .ok_or_else(|| std::io::Error::other("own start time unknown"))?;
     let end = Instant::now() + HANDOFF;
+    let mut seen = false;
     loop {
-        let held = frontdoor::read_lock(lock);
+        let mut held = frontdoor::read_lock(lock);
+        // It was the front door's a moment ago: Windows may refuse one read in the moment the file is replaced.
+        if held.is_none() && std::mem::take(&mut seen) {
+            std::thread::sleep(Duration::from_millis(50));
+            held = frontdoor::read_lock(lock);
+        }
         if held
             .as_ref()
             .is_some_and(|l| l.pid == me.pid && l.start == me.start)
@@ -562,7 +570,9 @@ fn take_lock(lock: &Path, handoff: Option<(u32, u64)>) -> std::io::Result<bool> 
         }
         match handoff {
             Some(from) => match held {
-                Some(l) if (l.pid, l.start) == from && l.alive() && Instant::now() < end => {}
+                Some(l) if (l.pid, l.start) == from && l.alive() && Instant::now() < end => {
+                    seen = true;
+                }
                 _ => return Ok(false),
             },
             None => {
@@ -1863,7 +1873,7 @@ mod tests {
         let started = Instant::now();
         assert!(!take_lock(&lock, Some((1, 1))).unwrap());
         assert!(!take_lock(&lock, None).unwrap());
-        assert!(started.elapsed() < HANDOFF);
+        assert!(started.elapsed() < Duration::from_secs(5), "at once");
         // Held by the front door handing over, which then ends without writing this supervisor's id: refused once it is gone.
         let from_other = (held.pid, held.start);
         let _ = other.kill();
@@ -1878,6 +1888,31 @@ mod tests {
         );
         // A lock naming this process is its own, with or without a handoff.
         assert!(take_lock(&lock, Some((1, 1))).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// F518964: a front door whose write of the lock takes long (a busy disk) is waited for as long as it lives.
+    #[test]
+    fn a_slow_handoff_is_waited_for_while_the_front_door_lives() {
+        let dir = std::env::temp_dir().join(format!("agora-slow-handoff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("hub.lock");
+        let me = LockInfo::of(std::process::id()).unwrap();
+        let mut door = child(20_000, 0).spawn().unwrap();
+        let held = LockInfo::of(door.id()).unwrap();
+        std::fs::write(&lock, held.text()).unwrap();
+        let writer = {
+            let (lock, text) = (lock.clone(), me.text());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(5_500));
+                agora_platform::write_private_quick(&lock, text.as_bytes()).unwrap();
+            })
+        };
+        let taken = take_lock(&lock, Some((held.pid, held.start))).unwrap();
+        let _ = door.kill();
+        let _ = door.wait();
+        writer.join().unwrap();
+        assert!(taken, "it gave up on a front door that was still writing");
         let _ = std::fs::remove_dir_all(dir);
     }
 
