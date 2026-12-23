@@ -199,8 +199,8 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, events, copie
     return /^\/p\/agora-fake-agent|tick\.py/.test(line) ? [`${pid}:${read(`/proc/${pid}/stat`).split(' ')[21]}`] : [];
   }).sort().join(',');
   // One MCP client on an agent's socket, by the program that agent was started with, as a running agent keeps it over an update.
-  const client = (m, a) => {
-    const c = spawn(OLD_PROGRAM, ['mesh', 'stdio', '--socket', `${m.home}/r/${a}.sock`], { env: { ...m.env, AGORA_HOME: '/w/none' }, stdio: ['pipe', 'pipe', 'ignore'] });
+  const client = (m, a, program = OLD_PROGRAM) => {
+    const c = spawn(program, ['mesh', 'stdio', '--socket', `${m.home}/r/${a}.sock`], { env: { ...m.env, AGORA_HOME: '/w/none' }, stdio: ['pipe', 'pipe', 'ignore'] });
     let out = '', n = 1; c.stdout.on('data', (d) => { out += d; });
     const send = (x) => c.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...x })}\n`);
     send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'rehearsal', version: '1' } } }); send({ method: 'notifications/initialized' });
@@ -269,15 +269,16 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, events, copie
       }
     };
     // A wait held over a restart. The program an agent was started with answers it: up to 0.3.98 with `mesh.unavailable` (ask again).
-    const hold = async (m, k) => {
-      const c = client(m, a[k]); const last = JSON.parse(await c.call('inbox', {})).at(-1)?.message_id;
+    const hold = async (m, k, program) => {
+      const c = client(m, a[k], program); const last = JSON.parse(await c.call('inbox', {})).at(-1)?.message_id;
       const got = c.call('inbox_wait', { since: last, timeout_s: 150 }, 170); await sleep(400); return { c, got, last };
     };
-    const wake = async (h, to, name) => {
+    const wake = async (h, to, name, must = false) => {
       const w = `mail-${++mail}.`, from = client(desk, a.p1); const said = await from.call('send_message', { to, body: w });
       const g = await Promise.race([h.got, sleep(20000).then(() => '(still waiting after 20 s)')]);
-      check(`${name}: a wait held over the restart is answered (${g.includes(w) ? 'with the message' : 'mesh.unavailable, ask again'})`, g.includes(w) || g.includes('mesh.unavailable'), `${g} / ${said}`);
-      if (!g.includes(w)) { const again = await h.c.call('inbox_wait', { since: h.last, timeout_s: 10 }); check(`${name}: the same client asks again and gets the message`, again.includes(w), again); }
+      if (must) check(`${name}: a wait held by an agent of the new version goes on and gives the message`, g.includes(w), `${g} / ${said}`);
+      else check(`${name}: a wait held over the restart is answered (${g.includes(w) ? 'with the message' : 'mesh.unavailable, ask again'})`, g.includes(w) || g.includes('mesh.unavailable'), `${g} / ${said}`);
+      if (!must && !g.includes(w)) { const again = await h.c.call('inbox_wait', { since: h.last, timeout_s: 10 }); check(`${name}: the same client asks again and gets the message`, again.includes(w), again); }
       from.end(); h.c.end();
     };
     const same = (name) => { const now = agents(); check(`${name}: the same agent processes`, now === was, `${was} / ${now}`); };
@@ -314,6 +315,11 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, events, copie
     const ended = await until(async () => { const t = await see(desk, 'busy'); return t.includes('FINISHED') && t; }, 20); check('the turn that ran over the update ends', !!ended);
     await desk.agora('agent', 'prompt', a.chat, 'hello-after'); check('a chat answers after the update', !!await until(async () => ((await see(desk, 'chat')).match(/hello-after/g) ?? []).length > 1, 15));
     await top('both new');
+    // An agent started with the new version waits over the next restart of its node without an error (docs/specs/mesh-tools.md).
+    a.fresh = await desk.start('peer'); await sleep(1500);
+    const from = client(desk, a.p1); await from.call('send_message', { to: a.fresh, body: 'first' }); from.end(); // a wait goes on only from a message it names
+    const third = await hold(desk, 'fresh', '/p/new');
+    await node(desk, 'the next restart'); await wake(third, a.fresh, 'the next restart', true);
     for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = read(`/w/${f}.log`).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
     console.log('COMPLETE');
   } catch (e) { bad++; console.log(`FALSE the rehearsal broke off  << ${e.stack.replace(/\n/g, ' | ')}`); }

@@ -40,10 +40,12 @@ The order is the one for real machines: the hub, then the node beside it, while 
 - a mesh wait that was held over the restart: it is answered, and the message sent meanwhile arrives;
 - `agora status` and `agora doctor` end well.
 
-At the end the turn that ran over the update finishes and a chat answers a new prompt. The times the window, the hub's port and each node
-were away are printed; they are measurements, not checks. On blackview, 0.3.97 to 0.3.98 (2026-12-23): the window was without a connection
-for about half a second with an almost empty hub. With 8,000,000 events (759 MB) the hub read its log again and its port was closed for 5.1 s.
-That is one thread's processor time: in a second run, when the processor was busy, the window was away for 17.7 s.
+At the end the turn that ran over the update finishes and a chat answers a new prompt. Then `desk`'s node restarts once more: an agent
+started with the new version holds a mesh wait over it and must get the message itself, not an error (from 0.3.99 on). The times the
+window, the hub's port and each node were away are printed; they are measurements, not checks. On blackview, 0.3.97 to 0.3.98
+(2026-12-23): the window was without a connection for about half a second with an almost empty hub. With 8,000,000 events (759 MB) the hub
+read its log again and its port was closed for 5.1 s. That is one thread's processor time: in a second run, when the processor was busy,
+the window was away for 17.7 s.
 
 ## What it does not show
 
