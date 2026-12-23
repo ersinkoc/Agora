@@ -255,6 +255,8 @@ struct Extras {
     hook_args: Vec<String>,
     /// ADR-0200 layer 1: the binding of the permission hook entry the node installed with this launch's hooks file, if the kind has one.
     ask_binding: Option<String>,
+    /// t-13884: the files of an agent taken up at a node's start that belong in its folder, written beside the start and before a restart.
+    owed: Option<Arc<OwedFiles>>,
 }
 
 /// ADR-0122 Amendment C: the two forms of a one-file kind's `[mcp] flag`, which lead `Extras::argv`.
@@ -1840,9 +1842,10 @@ struct AdapterEntry {
     worktree: PathBuf,
     branch: String,
     running: bool,
-    /// What starts the adapter process again, and the checkout its session belongs to.
+    /// What starts the adapter process again, and the checkout its session belongs to. `None` for an agent put back at a node's start
+    /// (t-13884): its launch looks for it then ([`spawn_plan::AdapterPlan::start`]), so the start waits for no folder.
     spec: agora_adapters::manifest::AdapterSpec,
-    checkout_root: PathBuf,
+    checkout_root: Option<PathBuf>,
     restarts: u32,
     restart_at: Option<Instant>,
     /// What the adapter declared in `initialize` (ADR-0058: `set_mode`, `set_model`).

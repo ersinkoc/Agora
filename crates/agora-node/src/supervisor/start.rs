@@ -308,7 +308,7 @@ impl Supervisor {
                         kind: kind.clone(),
                         holder: self.holder.clone(),
                         spec: spec.clone(),
-                        checkout_root: checkout.root.clone(),
+                        checkout_root: Some(checkout.root.clone()),
                         worktree: worktree.clone(),
                         resume: None,
                         folder: None,
@@ -485,7 +485,7 @@ impl Supervisor {
                                     branch,
                                     running: true,
                                     spec,
-                                    checkout_root,
+                                    checkout_root: Some(checkout_root),
                                     restarts: 0,
                                     restart_at: None,
                                     capabilities,
@@ -952,7 +952,7 @@ impl Supervisor {
                         kind: req.kind.clone(),
                         holder: self.holder.clone(),
                         spec: spec.clone(),
-                        checkout_root: root.clone(),
+                        checkout_root: Some(root.clone()),
                         worktree: worktree.clone(),
                         resume: None,
                         folder,
@@ -1308,6 +1308,7 @@ impl Supervisor {
                 ..none()
             });
         };
+        let mut owed = None;
         let mut plan = agora_adapters::inject::plan(&spec, worktree, &endpoint)
             .map_err(|e| SupervisorError::Spawn(format!("mcp injection: {e}")))?;
         if let Some(config_root) = private_config {
@@ -1333,11 +1334,19 @@ impl Supervisor {
                     *value = value.replace(old.as_ref(), new.as_ref());
                 }
             }
-        } else {
+        } else if fresh_shared {
             for (path, contents) in &plan.files {
                 write_in_worktree(worktree, path, contents)
                     .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
             }
+        } else if !plan.files.is_empty() {
+            // t-13884: a take-up is on the path of the node's start, and a folder on a drive that does not answer would hold up every
+            // agent. The process that runs has read its files; they are written again beside the start, for its next one.
+            owed = Some(OwedFiles::beside(
+                id,
+                worktree,
+                std::mem::take(&mut plan.files),
+            ));
         }
         // #896: the mesh bridge the agent is told to run is the node's own executable, which may sit in a folder only the user may
         // open (on Windows `%LOCALAPPDATA%\Programs\Agora`). A confined agent may read and run that one file, nothing beside it.
@@ -1443,6 +1452,7 @@ impl Supervisor {
             hook_settings: hooks.hook_settings,
             hook_args,
             ask_binding: hooks.ask_binding,
+            owed,
         })
     }
 }

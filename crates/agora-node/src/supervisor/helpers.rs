@@ -610,6 +610,97 @@ pub(super) fn adapter_root(folder: &Path) -> PathBuf {
     git::checkout_root(folder).unwrap_or_else(|| folder.to_path_buf())
 }
 
+/// t-13884: the files a launch puts in an agent's folder, for an agent a node's start took up: written by a thread of their own, so the
+/// start waits for no drive. A restart launches only once they are written ([`Self::settled`]): its command line names them, and a file
+/// the node did not write there may be the repository's own.
+#[derive(Debug)]
+pub(super) struct OwedFiles {
+    worktree: PathBuf,
+    files: Vec<(PathBuf, String)>,
+    pub(super) state: std::sync::Mutex<Owed>,
+    changed: std::sync::Condvar,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Owed {
+    /// Not written, and why (the last try's error).
+    Not(String),
+    Writing,
+    Written,
+}
+
+/// How long a restart waits for the files its agent is owed. Its next attempt comes with the usual backoff.
+const OWED_WAIT: Duration = Duration::from_secs(1);
+
+impl OwedFiles {
+    /// Owes `files` and starts writing them.
+    pub(super) fn beside(
+        id: &AgentId,
+        worktree: &Path,
+        files: Vec<(PathBuf, String)>,
+    ) -> Arc<Self> {
+        let owed = Arc::new(Self {
+            worktree: worktree.to_path_buf(),
+            files,
+            state: std::sync::Mutex::new(Owed::Not(String::new())),
+            changed: std::sync::Condvar::new(),
+        });
+        owed.begin(id);
+        owed
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Owed> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Starts writing them on a thread of its own (a drive that does not answer keeps only that thread), unless they are written or
+    /// being written.
+    fn begin(self: &Arc<Self>, id: &AgentId) {
+        let mut state = self.lock();
+        if !matches!(*state, Owed::Not(_)) {
+            return;
+        }
+        let (owed, id) = (Arc::clone(self), id.clone());
+        let started = std::thread::Builder::new()
+            .name("agent-files".into())
+            .spawn(move || {
+                let done = owed.files.iter().try_for_each(|(path, contents)| {
+                    write_in_worktree(&owed.worktree, path, contents)
+                });
+                if let Err(e) = &done {
+                    // Operational log, not UI text.
+                    crate::log_line!(
+                        "mesh: {}: its launch configuration is not written, its next restart tries again: {e}",
+                        id.as_str()
+                    );
+                }
+                *owed.lock() = done.map_or_else(|e| Owed::Not(e.to_string()), |()| Owed::Written);
+                owed.changed.notify_all();
+            });
+        *state = match started {
+            Ok(_) => Owed::Writing,
+            Err(e) => Owed::Not(e.to_string()),
+        };
+    }
+
+    /// Before a launch that names them: written now if they are not yet. Refused, as a launch is, when they cannot be written, or not
+    /// within [`OWED_WAIT`]. Never called with the supervisor's lock.
+    pub(super) fn settled(self: &Arc<Self>, id: &AgentId) -> Result<(), SupervisorError> {
+        self.begin(id);
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(self.lock(), OWED_WAIT, |s| *s == Owed::Writing)
+            .unwrap_or_else(|e| e.into_inner());
+        match &*state {
+            Owed::Written => Ok(()),
+            Owed::Not(e) => Err(SupervisorError::Spawn(format!("mcp injection: {e}"))),
+            Owed::Writing => Err(SupervisorError::Spawn(
+                "mcp injection: its folder does not answer".into(),
+            )),
+        }
+    }
+}
+
 /// Writes `contents` at `path`, which must be inside `worktree`, without ever following a symlink: a repository can
 /// contain `.mcp.json -> ~/.ssh/authorized_keys`, and writing "through" it would let a checkout overwrite the user's
 /// files. Every directory between the worktree and the file must be a real directory (created if missing), and an

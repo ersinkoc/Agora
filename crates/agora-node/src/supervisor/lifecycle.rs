@@ -541,6 +541,7 @@ impl Supervisor {
             spawned: self.process_hook.clone(),
             fork: None,
             fork_hook: self.fork_hook.clone(),
+            owed: None,
             recorded_as: None,
         })
     }
@@ -1354,7 +1355,8 @@ impl Supervisor {
                 let plan = self
                     .plan_terminal(id, &project, &kind, &argv, &worktree, &extras)?
                     .stamped()
-                    .forked(&next);
+                    .forked(&next)
+                    .owing(extras.owed.clone());
                 Ok((plan, held))
             });
         let Some(entry) = self.agents.get_mut(id) else {
@@ -1789,7 +1791,6 @@ impl Supervisor {
                 IntegrationLevel::L3Adapter,
             );
             agent.session = r.session;
-            let checkout_root = adapter_root(&r.folder);
             self.adapters.insert(
                 r.id,
                 AdapterEntry {
@@ -1803,7 +1804,7 @@ impl Supervisor {
                     branch: r.branch,
                     running: false,
                     spec,
-                    checkout_root,
+                    checkout_root: None,
                     restarts: 0,
                     restart_at: None,
                     capabilities: Vec::new(),

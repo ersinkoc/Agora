@@ -2683,6 +2683,259 @@ mod split_start_tests {
         (root, repo, sup)
     }
 
+    /// t-13884: a node's start puts a chat agent back without reading its folder, which may be on a drive that is not there yet or does
+    /// not answer: its checkout is looked for when it is launched, so an agent in a subfolder is still told its checkout, not the subfolder.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_agent_put_back_while_its_folder_is_away_is_later_told_its_checkout() {
+        let (root, repo, mut sup) = rig("t13884-root");
+        // As a start records a folder: with no link in it (macOS's temporary folder is reached through one).
+        let repo = agora_platform::canonicalize_plain(&repo).unwrap();
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        let said = root.join("said");
+        let command = serde_json::to_string(&[
+            "sh",
+            "-c",
+            "tee \"$1\" | \"$2\" --adapter",
+            "sh",
+            &said.to_string_lossy(),
+            &fake_agent_bin::path(),
+        ])
+        .unwrap();
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n"
+            ))
+            .unwrap(),
+        );
+        let away = root.join("away");
+        std::fs::rename(&repo, &away).unwrap();
+        let id = AgentId::new("agent-1");
+        sup.restore(Restore {
+            account: None,
+            picked: false,
+            id: id.clone(),
+            kind: "k".into(),
+            project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+            folder: repo.join("sub"),
+            directory: true,
+            branch: String::new(),
+            session: None,
+            carry_on: false,
+            private_config: None,
+            fork_of: None,
+            moved: None,
+        })
+        .unwrap();
+        std::fs::rename(&away, &repo).unwrap();
+        sup.resume(&id, Instant::now()).unwrap();
+        let text = std::fs::read_to_string(&said).unwrap();
+        let told = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .find_map(|v| v["params"]["projectRoot"].as_str().map(PathBuf::from))
+            .expect("the session's start names the project's root");
+        assert_eq!(told, agora_platform::canonicalize_plain(&repo).unwrap());
+        sup.stop(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-13884: a terminal agent taken up while its folder is away: its entry as `adopt_held` leaves it, its process ended since. The
+    /// kind's program is `sh`, which notes that it ran.
+    #[cfg(unix)]
+    fn taken_up_without_its_folder(
+        name: &str,
+    ) -> (PathBuf, PathBuf, Supervisor, AgentId, PathBuf, PathBuf) {
+        let (root, repo, mut sup) = rig(name);
+        sup.cfg.limits.max_agents = None;
+        let ran = root.join("ran");
+        let launch = serde_json::to_string(&[
+            "sh",
+            "-c",
+            &format!("echo \"$@\" >> '{}'; exec sleep 60", ran.display()),
+            "k",
+        ])
+        .unwrap();
+        for (kind, mcp) in [
+            ("k", "[mcp]\nmethod = \"cli_flag\"\npath = \".agora-mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{config_file}\"]\n"),
+            ("plain", ""),
+        ] {
+            sup.register(
+                agora_adapters::Manifest::parse(&format!(
+                    "kind = \"{kind}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n{mcp}"
+                ))
+                .unwrap(),
+            );
+        }
+        let away = root.join("away");
+        std::fs::rename(&repo, &away).unwrap();
+        let id = AgentId::new("agent-1");
+        sup.restore(Restore {
+            account: None,
+            picked: false,
+            id: id.clone(),
+            kind: "k".into(),
+            project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+            folder: repo.clone(),
+            directory: false,
+            branch: String::new(),
+            session: None,
+            carry_on: false,
+            private_config: None,
+            fork_of: None,
+            moved: None,
+        })
+        .unwrap();
+        let endpoint = agora_adapters::inject::Endpoint {
+            command: PathBuf::from("/opt/agora"),
+            socket: root.join("mesh.sock"),
+        };
+        let taken = sup
+            .extras_for(
+                &id,
+                "k",
+                "p",
+                &repo,
+                None,
+                Some(endpoint.clone()),
+                None,
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            taken.argv,
+            [
+                "--mcp-config".to_string(),
+                repo.join(".agora-mcp.json").to_string_lossy().into_owned()
+            ],
+            "it keeps the mesh, though its folder is away"
+        );
+        let owed = taken.owed.clone().expect("the file is owed");
+        // The take-up's own try ends while the folder is away: only then is it brought back.
+        let until = Instant::now() + Duration::from_secs(10);
+        while *owed.state.lock().unwrap() == Owed::Writing && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(&*owed.state.lock().unwrap(), Owed::Not(_)));
+        sup.agents.get_mut(&id).unwrap().extras = taken;
+        sup.set_launch_hook(Box::new(move |_| Some(endpoint.clone())));
+        (root, repo, sup, id, away, ran)
+    }
+
+    /// t-13884: the file a take-up owes is written before the restart that names it starts, once; a Resume writes its own, and owes none.
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_writes_the_file_its_take_up_owes_before_it_starts() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup, id, away, ran) = taken_up_without_its_folder("t13884-owed");
+        let file = repo.join(".agora-mcp.json");
+        std::fs::rename(&away, &repo).unwrap();
+        let mut events = Vec::new();
+        sup.restart(&id, Instant::now(), &mut events);
+        assert!(sup.agents[&id].terminal.is_some(), "{events:?}");
+        let until = Instant::now() + Duration::from_secs(10);
+        while !ran.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(ran.exists(), "its program runs");
+        assert!(std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("/opt/agora"));
+        // Written once: what becomes of it later is not the node's, as after a launch.
+        let owed = sup.agents[&id].extras.owed.clone().unwrap();
+        std::fs::remove_file(&file).unwrap();
+        owed.settled(&id).unwrap();
+        assert!(!file.exists());
+        sup.stop(&id).unwrap();
+        sup.resume(&id, Instant::now()).unwrap();
+        assert!(file.is_file(), "a Resume writes it anew");
+        assert!(sup.agents[&id].extras.owed.is_none());
+        sup.stop(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-13884 (agent-305's must 2): the folder comes back with a link where the node's file belongs. The file is not written through it,
+    /// and the agent is not started with a flag that names it: it could be the repository's own list of programs to run.
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_is_refused_when_the_owed_file_cannot_be_written() {
+        let (root, repo, mut sup, id, away, ran) = taken_up_without_its_folder("t13884-refused");
+        // `write_in_worktree` replaces a link in the file's own place; a folder there it refuses.
+        let theirs = root.join("theirs");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("servers"), "theirs").unwrap();
+        std::fs::rename(&away, &repo).unwrap();
+        std::fs::create_dir(repo.join(".agora-mcp.json")).unwrap();
+        let mut events = Vec::new();
+        sup.restart(&id, Instant::now(), &mut events);
+        assert!(sup.agents[&id].terminal.is_none(), "not started");
+        assert!(!ran.exists(), "no process ran");
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                SupervisorEvent::Restarting { .. } | SupervisorEvent::GaveUp { .. }
+            )),
+            "it counts as a failed start: {events:?}"
+        );
+        // A link there is replaced, never written through, and the start goes on.
+        std::fs::remove_dir(repo.join(".agora-mcp.json")).unwrap();
+        std::os::unix::fs::symlink(theirs.join("servers"), repo.join(".agora-mcp.json")).unwrap();
+        if agora_platform::PTY_SUPPORTED {
+            sup.restart(&id, Instant::now(), &mut events);
+            assert!(sup.agents[&id].terminal.is_some(), "{events:?}");
+            sup.stop(&id).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(theirs.join("servers")).unwrap(),
+            "theirs"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-13884 (agent-305's must 1): while the owed file is being written to a drive that does not answer, the restart is planned at once
+    /// under the lock, another agent starts meanwhile, and the start itself is refused after a short wait, for the next attempt.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_that_hangs_holds_up_no_other_agent() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup, id, away, ran) = taken_up_without_its_folder("t13884-hangs");
+        std::fs::rename(&away, &repo).unwrap();
+        let owed = sup.agents[&id].extras.owed.clone().unwrap();
+        *owed.state.lock().unwrap() = Owed::Writing;
+        sup.set_defer_restarts(true);
+        let mut events = Vec::new();
+        let from = Instant::now();
+        sup.restart(&id, Instant::now(), &mut events);
+        assert!(
+            from.elapsed() < Duration::from_millis(900),
+            "planned without waiting: {:?}",
+            from.elapsed()
+        );
+        let mut step = sup.take_restarts().pop().expect("left to the node's loop");
+        let (spawned, step) = std::thread::scope(|s| {
+            let hung = s.spawn(move || (step.spawn(), step));
+            let other = sup
+                .start(&req(&repo, &root, "plain", "other"), Instant::now())
+                .expect("another agent starts meanwhile");
+            sup.stop(&other).unwrap();
+            hung.join().unwrap()
+        });
+        assert!(spawned.is_err(), "not started on a file not yet written");
+        assert!(sup
+            .put_back_restart(step, spawned, Instant::now(), &mut events)
+            .is_none());
+        assert!(sup.agents[&id].terminal.is_none());
+        // `plain` ran with no argument; the agent itself never did.
+        assert!(!std::fs::read_to_string(&ran)
+            .unwrap_or_default()
+            .contains("--mcp-config"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-11636 slice 5c (agent-249's condition 3 of the 5c plan): a taken-up kept agent whose check failed reads as unconfined in the
     /// list the tick writes the ledger from: no held confinement, no kept start's job, only the job's name the sweep reads.
     #[test]

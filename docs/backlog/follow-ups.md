@@ -30,11 +30,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A wait that is open while Agora restarts ends in a bare error** (seen by four agents at the 0.3.96 update). `inbox_wait` returns
   "error" when the node or the hub goes away. The next `inbox` from the same cursor has every message, so nothing is lost. The bridge could
   answer an empty list, as at a timeout, or a code that says to call again.
-- **A drive that hangs holds up a node's start** (t-13820, t-13863, by reading). The start no longer asks whether a kept agent's folder is
-  there, but two places on its path still read it, one agent after another: the checkout's root (`git::checkout_root`, for each chat agent
-  in `Supervisor::restore`, for a terminal agent with a settings file) and the launch configuration (`Supervisor::extras_for`). A network drive
-  that gives no answer keeps the node away until it does. For a folder that is away at that moment, the root is taken to be the folder
-  itself, so a chat agent in a subfolder that is started again later is told that instead of its checkout's.
+- **A restart or Resume of an agent on a drive that hangs can hold up the node** (t-13884, by reading). A start no longer waits for such a
+  folder, but `launch::held_again` opens the selected folder of an agent under the supervisor's lock before a restart or a Resume, and the
+  node's loop starts the restarts one after another, so a program whose folder does not answer keeps the later ones waiting.
+- **The tests of agents' own scopes fail now and then when the file runs whole** (seen on gmktec, 3 of 8 runs of `split_start_tests`).
+  `a_stop_ends_what_left_the_agents_group_in_its_own_scope`, `a_stop_spares_a_shared_helper_only_when_the_kind_opts_out` and two more. By
+  reading: whether scopes work is one answer for the whole process, and a test whose scoped program ends at once has it checked again,
+  while the others start without a scope. They could take turns, as the `usage_over_restart` cases do.
 - **An agent whose folder was deleted and made again shows the new folder's files under its old project** (t-13863, by reading, not run). An
   agent keeps the project it was started in, but Changes and Files read its folder by path (`agent_worktree` in `control/execute.rs`, which
   refuses a link in its place, not another repository). A running node did so before, and a kept agent does now too. Who may look goes by

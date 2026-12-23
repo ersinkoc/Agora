@@ -166,6 +166,8 @@ pub(super) struct Planned {
     /// t-10311: a forked resume or restart, `(the id the node chose, the id it forks)`, and the hook told of it before the spawn.
     pub(super) fork: Option<(String, String)>,
     pub(super) fork_hook: Option<ForkHook>,
+    /// t-13884: the files its command line names that a take-up still owes the agent's folder.
+    pub(super) owed: Option<Arc<super::helpers::OwedFiles>>,
     /// t-10842: the id its process is written down under ([`Self::spawned`]) when it is not the agent's: a terminal sign-in's own
     /// (`signin-agent-N`), so its process is never taken for the waiting agent's.
     pub(super) recorded_as: Option<AgentId>,
@@ -251,12 +253,26 @@ impl SpawnPlan {
         self
     }
 
+    /// t-13884: a restart of an agent taken up starts only once the files its command line names are written.
+    pub(super) fn owing(mut self, owed: Option<Arc<super::helpers::OwedFiles>>) -> Self {
+        if let Some(p) = &mut self.planned {
+            p.owed = owed;
+        }
+        self
+    }
+
     /// Starts the process, without the supervisor's lock: through the holder when the plan says so and it can (ADR-0079), else by the
     /// node itself. A start that fails takes back the private temp folder its profile made.
     pub(crate) fn spawn(
         mut self,
         folder: Option<&agora_platform::HeldFolder>,
     ) -> Result<TerminalHandle, SupervisorError> {
+        // Refused while the plan is whole, so its drop takes back what it made.
+        if let Some(p) = &self.planned {
+            if let Some(owed) = &p.owed {
+                owed.settled(&p.id)?;
+            }
+        }
         let Some(mut planned) = self.planned.take() else {
             // A plan is spawned once: `spawn` takes it by value.
             return Err(SupervisorError::Spawn("spawned twice".into()));
@@ -397,6 +413,7 @@ fn spawn_planned(
         spawned: _,
         fork: _,
         fork_hook: _,
+        owed: _,
         recorded_as: _,
     } = p;
     if let Some(hub) = &holder {
@@ -561,7 +578,8 @@ pub(super) struct AdapterPlanned {
     pub(super) kind: String,
     pub(super) holder: Option<Arc<HolderHub>>,
     pub(super) spec: agora_adapters::manifest::AdapterSpec,
-    pub(super) checkout_root: PathBuf,
+    /// `None`: looked for when the plan is started, without the supervisor's lock.
+    pub(super) checkout_root: Option<PathBuf>,
     pub(super) worktree: PathBuf,
     /// The session a resume continues (t-6088 B3); `None` for a start.
     pub(super) resume: Option<String>,
@@ -625,6 +643,8 @@ impl AdapterPlan {
             hold,
             program,
         } = *p;
+        let checkout_root =
+            checkout_root.unwrap_or_else(|| super::helpers::adapter_root(&worktree));
         let started = super::launch::launch_adapter(
             &id,
             holder.as_ref(),
