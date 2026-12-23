@@ -55,6 +55,11 @@ impl Drop for Env {
 
 impl Env {
     fn new(name: &str) -> Self {
+        Self::with_process(name, "")
+    }
+
+    /// As [`Env::new`], with `process` as further lines of the kind's `[process]`.
+    fn with_process(name: &str, process: &str) -> Self {
         let home = private_home::init();
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("session-pick-{}-{name}", std::process::id()));
@@ -81,7 +86,7 @@ impl Env {
         std::fs::write(
             root.join("manifests/probe.toml"),
             format!(
-                "kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 38\n[process]\nlaunch = {launch}\n\
+                "kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 38\n[process]\nlaunch = {launch}\n{process}\
                  [session]\nid_args = [\"--fake-sid\", \"{{session_id}}\"]\n[resume]\nargv = {resume}\n\
                  [sessions]\nlaunch_args = true\nappend_system_prompt = true\nglob = \"{{config_dir}}/projects/*/*.jsonl\"\nconfig_dir = \"{{home}}/.probe-{name}\"\n\
                  id = \"sessionId\"\ncwd = \"cwd\"\ntime = \"timestamp\"\n"
@@ -769,13 +774,17 @@ fn a_look_from_before_a_restart_writes_nothing_over_the_new_run() {
 }
 
 /// t-13637: a run the loop itself starts again after a crash is in the ledger with its process within the same turn: a node that ends
-/// before the next one leaves a record the next node finds the process by.
+/// before the next one leaves a record the next node finds the process by. The agent names its own way to the user's service manager, so
+/// it is not started in a scope of its own: there its pid is `systemd-run`'s for a moment, which a turn leaves for the next one on purpose.
 #[test]
 fn a_run_the_loop_starts_again_is_recorded_with_its_process_in_the_same_turn() {
     if !supported() {
         return;
     }
-    let e = Env::new("own-restart");
+    let e = Env::with_process(
+        "own-restart",
+        "env = { XDG_RUNTIME_DIR = \"/nonexistent-agora-t13637\", DBUS_SESSION_BUS_ADDRESS = \"unix:path=/nonexistent-agora-t13637/bus\" }\n",
+    );
     let info = e.inspect();
     e.conversation("own-restart", SID, &info.path);
     let agent = e.launch(&info, SID).unwrap();
