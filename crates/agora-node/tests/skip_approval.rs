@@ -1383,8 +1383,11 @@ fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
     let (other, _) = agent(&n, &mut c);
     let sock = n.socket().unwrap().to_path_buf();
     let began = Instant::now();
+    let (progress, times) = std::sync::mpsc::channel();
     let slow = std::thread::spawn(move || {
+        let _ = progress.send(("thread started", began.elapsed()));
         let mut c2 = Client::connect(&sock).unwrap();
+        let _ = progress.send(("connected", began.elapsed()));
         let r = c2.call(Cmd::AgentStart(v1::AgentStart {
             kind: "neverreports".into(),
             ..Default::default()
@@ -1401,7 +1404,27 @@ fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
         .iter()
         .any(|v| v.kind == "neverreports")
     {
-        assert!(Instant::now() < end, "the slow agent never started");
+        if Instant::now() >= end {
+            let elapsed = began.elapsed();
+            let finished = slow.is_finished();
+            let outcome = if finished {
+                match slow.join() {
+                    Ok((answer, at)) => format!("answered at {at:?}: {answer:?}"),
+                    Err(panic) => {
+                        let reason = panic
+                            .downcast_ref::<String>()
+                            .map(String::as_str)
+                            .or_else(|| panic.downcast_ref::<&str>().copied())
+                            .unwrap_or("non-string panic");
+                        format!("panicked: {reason}")
+                    }
+                }
+            } else {
+                "still running".to_owned()
+            };
+            let steps: Vec<_> = times.try_iter().collect();
+            panic!("the slow agent never started after {elapsed:?}; {steps:?}; {outcome}");
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     let asked = Instant::now();
