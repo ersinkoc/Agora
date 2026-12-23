@@ -117,13 +117,15 @@ fn notify_until_done(
         if started.elapsed() >= within {
             for (index, (begin, end, attempts, outcomes)) in passes.into_iter().enumerate() {
                 let mut attempts: Vec<_> = attempts.into_iter().collect();
-                attempts.sort_unstable_by_key(|(_, attempted_at)| *attempted_at);
+                attempts.sort_unstable_by_key(|(_, attempt)| attempt.started);
                 let targets: Vec<_> = attempts
                     .iter()
                     .enumerate()
                     .map(|(index, (url, attempted_at))| {
-                        let next = attempts.get(index + 1).map_or(end, |(_, next)| *next);
-                        format!("{url} ({:?})", next.duration_since(*attempted_at))
+                        let next = attempts
+                            .get(index + 1)
+                            .map_or(end, |(_, next)| next.started);
+                        format!("{url} ({:?})", next.duration_since(attempted_at.started))
                     })
                     .collect();
                 eprintln!(

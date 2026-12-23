@@ -240,9 +240,10 @@ stay offline. Open the new address, run `agora hub login` on the replacement and
 screen password if asked.
 
 If the old computer returns, keep its hub off. If it has already started, run `agora down` there for a manual setup
-or stop its login service. Until it receives proof of the takeover it can still serve the old state. In 0.3.95,
-if another machine already tried to notify that address while it was off, the next attempt can take about an
-hour. If the address stays unreachable the notice may never arrive. A running
+or stop its login service. Until it receives proof of the takeover it can still serve the old state. Machines that could not connect
+or verified the old hub but timed out waiting for its reply retry after about one minute, then two, four and five
+minutes between attempts. If they cannot verify the server at the old address, they wait at least an hour. In 0.3.95 and 0.3.96 even a failed connection meant
+an hour between attempts. An unreachable machine may never receive the notice. A running
 process alone does not tell you whether it still serves requests. On the old computer `agora hub record` says when
 it has stepped down and where it kept the previous state.
 

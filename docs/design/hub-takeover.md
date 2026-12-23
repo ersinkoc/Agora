@@ -297,8 +297,12 @@ A machine that follows epoch E pins only the new CA, so its serving dial can nev
 - **What it does there.** It sends its `Hello` with the record, reads at most one frame within 5 s, and closes. No `Resume`, no
   event and no command go over it, and nothing it hears is kept (not even the epoch reached). An old hub that lies about its epoch
   gains nothing.
-- **How often.** Each address at most once an hour, whether or not the machine reaches the new hub (the new hub's own machine, NB,
-  is the first to tell the old one), until the old hub says `hub.superseded` or refuses the certificate, or 90 days pass.
+- **How often.** The node checks at startup and roughly once a minute, whether or not it reaches the new hub.
+  If TCP does not connect, or TLS verifies the old hub but the WebSocket handshake or first reply times out,
+  retries at that address are due after 1, 2, 4 and then 5 minutes. The first due retry in a pass waits up to
+  four additional seconds to spread the nodes' attempts. Other nonterminal outcomes keep the hour, including
+  TLS failure or timeout (a different machine may have the old address). Addresses are tried one at a time.
+  Redials share this schedule. Replacing the whole link starts a fresh schedule. These are minimum intervals.
 - **When it stops.** It stops for good once the old hub closes with `hub.superseded`, or refuses the machine's certificate. That
   refusal is what an old hub does once the machine renewed at the new hub.
 - **When the CA before goes.** `ca.pem.before-E` is deleted 90 days after it was set aside (logged), the same span the new hub takes

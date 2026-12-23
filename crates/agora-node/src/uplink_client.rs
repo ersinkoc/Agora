@@ -4857,7 +4857,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                     // ADR-0086 step 3: since when the hub has not taken a connection, and when this node next looks for where its
                     // Agora's hub serves now (`hub_find`).
                     // ADR-0086 step 3: the proof-only notify of the old hub (`hub_notify`), on its own task, once a minute at most
-                    // (each address once an hour), for as long as the link runs.
+                    // (per-address backoff in hub_notify), for as long as the link runs.
                     {
                         let (link, stop) = (link.clone(), Arc::clone(&stop));
                         tokio::spawn(async move {

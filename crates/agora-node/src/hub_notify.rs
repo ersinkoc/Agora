@@ -7,7 +7,7 @@
 //! Nothing here is on an agent's path.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agora_protocol::frame::{kinds, STREAM_CONTROL};
 use agora_protocol::v1::{Hello, HubRecord, Role};
@@ -19,7 +19,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 
 /// How long the one frame after the `Hello` is waited for, and the TCP and TLS steps each.
 pub const READ_WITHIN: Duration = Duration::from_secs(5);
-/// How often each address is tried at most.
+/// Minimum interval after an answer or a peer that did not prove its identity.
 pub const EVERY: Duration = Duration::from_secs(3600);
 /// How long after the takeover the CA before is kept for this (then deleted): the span the new hub takes the old certificates for.
 pub const KEEP_FOR: Duration = Duration::from_secs(90 * 24 * 3600);
@@ -36,7 +36,11 @@ pub enum Outcome {
     CertificateRefused,
     /// It answered something else (a `Welcome`, another close): sent, nothing more to do there now.
     Answered,
-    /// Not reached (nothing listens, TLS against the CA before failed, too slow): tried again later.
+    /// No TCP connection was established.
+    NoConnection,
+    /// TLS verified the old hub, but it timed out during the WebSocket handshake or before its first reply.
+    NoAnswer,
+    /// Invalid local inputs, or failure after reaching a peer (including a different TLS server).
     Unreachable,
 }
 
@@ -108,7 +112,7 @@ pub async fn notify_once(
     .await
     {
         Ok(Ok(t)) => t,
-        _ => return Outcome::Unreachable,
+        _ => return Outcome::NoConnection,
     };
     let tls = match tokio::time::timeout(READ_WITHIN, connector.connect(name, tcp)).await {
         Ok(Ok(t)) => t,
@@ -119,6 +123,7 @@ pub async fn notify_once(
         .await
     {
         Ok(Ok(c)) => c,
+        Err(_) => return Outcome::NoAnswer,
         Ok(Err(e)) if certificate_refused(&format!("{e:?}")) => return Outcome::CertificateRefused,
         _ => return Outcome::Unreachable,
     };
@@ -155,7 +160,7 @@ pub async fn notify_once(
         }
         Ok(Err(e)) if certificate_refused(&format!("{e:?}")) => Outcome::CertificateRefused,
         Ok(_) => Outcome::Answered,
-        Err(_) => Outcome::Unreachable,
+        Err(_) => Outcome::NoAnswer,
     };
     let _ = tokio::time::timeout(Duration::from_secs(1), conn.close()).await;
     outcome
@@ -202,13 +207,46 @@ fn same_pem(a: &str, b: &str) -> bool {
     !a.is_empty() && a == b
 }
 
-/// One pass of the notify (on the uplink's runtime, at most once per [`EVERY`] per address): while this node follows a takeover's
+/// Per-address state on this link. Keep the start time for the partition drill's timing trace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attempt {
+    pub started: Instant,
+    delay: Duration,
+}
+
+impl Attempt {
+    fn after(started: Instant, previous: Option<&Self>, outcome: &Outcome) -> Self {
+        let delay = match outcome {
+            Outcome::NoConnection | Outcome::NoAnswer => previous
+                .filter(|p| p.delay < EVERY)
+                .map_or(Duration::from_secs(60), |p| {
+                    (p.delay * 2).min(Duration::from_secs(300))
+                }),
+            _ => EVERY,
+        };
+        Self { started, delay }
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        now.duration_since(self.started) >= self.delay
+    }
+}
+
+/// Spread retries across nodes without delaying the first proof. One delay per pass, not per address.
+fn spread(certificate: &str) -> Duration {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    certificate.hash(&mut hash);
+    Duration::from_millis(hash.finish() % 4000)
+}
+
+/// One pass of the notify on the uplink's runtime: while this node follows a takeover's
 /// epoch, has the CA before and is not done, each address due is tried once. The CA before is deleted [`KEEP_FOR`] after it was set
 /// aside (logged). `last` keeps when each address was last tried. Returns each address tried in this pass with how it ended (for a
 /// test that must say why a pass did not finish).
 pub async fn pass(
     link: &crate::uplink_client::HubLink,
-    last: &mut std::collections::HashMap<String, std::time::Instant>,
+    last: &mut std::collections::HashMap<String, Attempt>,
 ) -> Vec<(String, Outcome)> {
     let mut tried = Vec::new();
     let (Some(dir), Some(certs)) = (link.state_dir.as_ref(), link.certs.as_ref()) else {
@@ -260,12 +298,24 @@ pub async fn pass(
             .flatten()
             .unwrap_or_else(|| (link.cert_pem.clone(), link.key_pem.clone()))
     };
+    let mut spread_retry = true;
     for url in targets(&link.url, before.as_ref(), previous_url.as_deref()) {
-        if last.get(&url).is_some_and(|t| t.elapsed() < EVERY) {
-            continue;
+        let previous = last.get(&url).copied();
+        if let Some(attempt) = previous {
+            if !attempt.due(Instant::now()) {
+                continue;
+            }
+            if spread_retry {
+                tokio::time::sleep(spread(&cert_pem)).await;
+                spread_retry = false;
+            }
         }
-        last.insert(url.clone(), std::time::Instant::now());
+        let started = Instant::now();
         let outcome = notify_once(&url, &before_ca, &cert_pem, &key_pem, &record).await;
+        last.insert(
+            url.clone(),
+            Attempt::after(started, previous.as_ref(), &outcome),
+        );
         let finished = matches!(outcome, Outcome::Superseded | Outcome::CertificateRefused);
         if finished {
             crate::log_line!(
@@ -296,6 +346,26 @@ pub(crate) mod tests {
         pub pem: String,
         key: KeyPair,
         params: CertificateParams,
+    }
+
+    #[test]
+    fn retry_intervals_are_one_two_four_then_five_minutes() {
+        let mut now = Instant::now();
+        let mut previous = None;
+        for seconds in [60, 120, 240, 300, 300] {
+            let attempt = Attempt::after(now, previous.as_ref(), &Outcome::NoConnection);
+            now += Duration::from_secs(seconds);
+            assert!(!attempt.due(now - Duration::from_millis(1)));
+            assert!(attempt.due(now));
+            previous = Some(attempt);
+        }
+        for outcome in [Outcome::Unreachable, Outcome::Answered] {
+            let slow = Attempt::after(now, previous.as_ref(), &outcome);
+            assert!(!slow.due(now + Duration::from_secs(3599)));
+            assert!(slow.due(now + EVERY));
+            let fresh = Attempt::after(now + EVERY, Some(&slow), &Outcome::NoConnection);
+            assert!(fresh.due(now + EVERY + Duration::from_secs(60)));
+        }
     }
 
     pub(crate) fn test_ca(name: &str) -> TestCa {
@@ -341,6 +411,20 @@ pub(crate) mod tests {
         welcome_epoch: Option<u64>,
         close: Option<&'static str>,
     ) -> (String, tokio::task::JoinHandle<Vec<Frame>>) {
+        old_hub_on(
+            ca,
+            welcome_epoch,
+            close,
+            std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+        )
+    }
+
+    fn old_hub_on(
+        ca: &TestCa,
+        welcome_epoch: Option<u64>,
+        close: Option<&'static str>,
+        l: std::net::TcpListener,
+    ) -> (String, tokio::task::JoinHandle<Vec<Frame>>) {
         let (cert, key) = leaf(ca, true);
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut roots = rustls::RootCertStore::empty();
@@ -370,7 +454,6 @@ pub(crate) mod tests {
             )
             .unwrap();
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.set_nonblocking(true).unwrap();
         let port = l.local_addr().unwrap().port();
         let task = tokio::spawn(async move {
@@ -547,7 +630,67 @@ pub(crate) mod tests {
         }
     }
 
-    /// The notify's lifetime: done once the old hub stepped down (no more tries, even later); each address at most once an hour; the
+    #[tokio::test]
+    async fn a_hub_back_after_a_refused_connection_gets_the_proof_on_the_first_retry() {
+        first_retry("return", false).await;
+    }
+
+    #[tokio::test]
+    async fn a_verified_but_silent_hub_gets_the_proof_again_on_the_first_retry() {
+        first_retry("silent", true).await;
+    }
+
+    async fn first_retry(name: &str, silent: bool) {
+        let dir = std::env::temp_dir().join(format!("agora-notify-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        agora_platform::write_private_durable(
+            &dir.join(crate::hub_record::FILE),
+            &record(2).encode_to_vec(),
+        )
+        .unwrap();
+        let old = test_ca("old");
+        let (cert, key) = leaf(&old, false);
+        let before = Arc::new(Before {
+            pem: old.pem.clone(),
+            at: std::time::SystemTime::now(),
+            dropped: std::sync::Mutex::new(false),
+        });
+        // Reserve the port without listening. No other test can take it between attempts.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let url = format!("wss://localhost:{}", socket.local_addr().unwrap().port());
+        let link = link_for(&dir, &url, before, &cert, &key);
+        let mut last = std::collections::HashMap::new();
+        let listener = if silent {
+            let listener = socket.listen(1).unwrap().into_std().unwrap();
+            let (_, busy) = old_hub_on(&old, None, None, listener.try_clone().unwrap());
+            assert_eq!(
+                pass(&link, &mut last).await,
+                [(url.clone(), Outcome::NoAnswer)]
+            );
+            assert_eq!(busy.await.unwrap().len(), 1);
+            listener
+        } else {
+            assert_eq!(
+                pass(&link, &mut last).await,
+                [(url.clone(), Outcome::NoConnection)]
+            );
+            socket.listen(1).unwrap().into_std().unwrap()
+        };
+        assert!(!done(&dir, 2));
+        let (_, hub) = old_hub_on(&old, None, Some("hub.superseded"), listener);
+        assert!(pass(&link, &mut last).await.is_empty());
+        let retry = last.get_mut(&url).unwrap();
+        assert_eq!(retry.delay, Duration::from_secs(60));
+        retry.delay = Duration::ZERO;
+        assert_eq!(pass(&link, &mut last).await, [(url, Outcome::Superseded)]);
+        assert!(done(&dir, 2));
+        assert_eq!(hub.await.unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The notify's lifetime: done once the old hub stepped down (no more tries, even later); no immediate retry; the
     /// CA before deleted 90 days after it was set aside, and nothing dialled then.
     #[tokio::test]
     async fn the_notify_stops_when_answered_and_its_ca_goes_after_ninety_days() {
