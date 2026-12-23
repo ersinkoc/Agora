@@ -1244,14 +1244,17 @@ fn a_bound_leaders_message_resumes_an_ended_agent_and_a_developers_does_not() {
         r#"{"project_id":"06ab78a2-d589-4494-8a79-4d505677ef3d"}"#,
     )
     .unwrap();
-    // `once`: a terminal agent that ends by itself (status 0) 1.5 s after it starts; `stay`: one that runs on (the leader).
-    for (kind, delay) in [("once", 1500), ("stay", 120_000)] {
+    // Let both short runs exit normally once the node has registered them. Their next run
+    // sees the same file and can end immediately. The leader stays up throughout.
+    let finish = dir.join("finish");
+    for kind in ["once", "stay"] {
         let script = dir.join(format!("{kind}-script.toml"));
-        std::fs::write(
-            &script,
-            format!("[[frame]]\ntext = \"{kind}\"\ndelay_ms = {delay}\n"),
-        )
-        .unwrap();
+        let gate = if kind == "once" {
+            format!("wait_file = {:?}\n", finish.to_string_lossy())
+        } else {
+            "delay_ms = 120000\n".to_owned()
+        };
+        std::fs::write(&script, format!("[[frame]]\ntext = \"{kind}\"\n{gate}")).unwrap();
         std::fs::write(
             manifests.join(format!("{kind}.toml")),
             format!(
@@ -1272,7 +1275,8 @@ fn a_bound_leaders_message_resumes_an_ended_agent_and_a_developers_does_not() {
         projects: vec![],
         limits: Default::default(),
     };
-    let node = crate::daemon::Node::start(&cfg).unwrap();
+    // The grace boundary is covered in mail_resume. Here we check who may resume whom.
+    let node = crate::daemon::Node::start_without_mail_grace(&cfg).unwrap();
     node.mesh.set_team_writer(true);
     let launch = |kind: &str| {
         let mut c = Client::connect(&cfg.socket).unwrap();
@@ -1316,6 +1320,10 @@ fn a_bound_leaders_message_resumes_an_ended_agent_and_a_developers_does_not() {
             std::thread::sleep(Duration::from_millis(100));
         }
     };
+    wait("both registered", &|| {
+        node.mesh.is_registered(&resumed) && node.mesh.is_registered(&kept)
+    });
+    std::fs::write(finish, b"").unwrap();
     wait("both dormant", &|| {
         node.mesh.is_dormant(&resumed) && node.mesh.is_dormant(&kept)
     });

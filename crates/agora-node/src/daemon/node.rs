@@ -34,7 +34,12 @@ impl Node {
     /// Like [`start`](Self::start) with an explicit size cap for the event buffer, in bytes (tests use a small one to lose events
     /// the way a long offline burst does).
     pub fn start_with_event_cap(cfg: &NodeConfig, max_bytes: u64) -> Result<Self, NodeError> {
-        Self::start_inner(cfg, max_bytes, None)
+        Self::start_inner(
+            cfg,
+            max_bytes,
+            None,
+            crate::mail_resume::MailResume::default,
+        )
     }
 
     /// [`start`](Self::start) with a terminal holder (ADR-0079): agents are started through it, and the ones it kept running while no
@@ -43,7 +48,12 @@ impl Node {
         cfg: &NodeConfig,
         holder: Option<crate::holder::HolderSetup>,
     ) -> Result<Self, NodeError> {
-        Self::start_inner(cfg, EVENT_BUFFER_BYTES, holder)
+        Self::start_inner(
+            cfg,
+            EVENT_BUFFER_BYTES,
+            holder,
+            crate::mail_resume::MailResume::default,
+        )
     }
 
     /// Audit F347: an approval's answer to an adapter (a refusal) runs on a thread of its own, so the supervisor's ticker never waits
@@ -73,10 +83,19 @@ impl Node {
         }
     }
 
+    /// Exercise the real mail worker without waiting for its batching window.
+    #[cfg(test)]
+    pub(crate) fn start_without_mail_grace(cfg: &NodeConfig) -> Result<Self, NodeError> {
+        Self::start_inner(cfg, EVENT_BUFFER_BYTES, None, || {
+            crate::mail_resume::MailResume::with_grace(Duration::ZERO)
+        })
+    }
+
     pub(super) fn start_inner(
         cfg: &NodeConfig,
         max_bytes: u64,
         holder: Option<crate::holder::HolderSetup>,
+        new_mail_resume: fn() -> crate::mail_resume::MailResume,
     ) -> Result<Self, NodeError> {
         let began = Instant::now();
         let mut taking_up = Duration::ZERO;
@@ -2694,7 +2713,7 @@ impl Node {
                 std::thread::Builder::new()
                     .name("agora-mail-resume".into())
                     .spawn(move || {
-                        let mut state = crate::mail_resume::MailResume::default();
+                        let mut state = new_mail_resume();
                         // t-6413 (F2650): the resumes of the last hour, as the ledger kept them, count against the bounds again.
                         if let Some(ledger) = mail_ctx.ledger() {
                             let now = now_ms();
