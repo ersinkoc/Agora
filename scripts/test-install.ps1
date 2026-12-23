@@ -290,15 +290,34 @@ try {
         Expect 'a signed release with its manifest installs' ok 'Agora 0.3.51'
         # ADR-0188 (S3): the second name wing.exe is the program too; an install over an earlier one renews it; another program's
         # wing.exe is left as it is, and named.
-        Expect 'the install makes the second name wing.exe, the program' ok 'Agora 0.3.51' (Join-Path $script:run 'dir\wing.exe')
-        Install-Case $shell '0.3.40' @('-Version', '0.3.51') -setup { param($r) Copy-Item -LiteralPath "$r\dir\agora.exe" -Destination "$r\dir\wing.exe" }
-        Expect 'an install over an earlier one renews its wing.exe' ok 'Agora 0.3.51' (Join-Path $script:run 'dir\wing.exe')
-        Install-Case $shell '' @('-Version', '0.3.51') -setup { param($r) Set-Content -LiteralPath "$r\dir\wing.exe" -Value 'another program' }
+        # Made only beside a program that knows it: one that says it is 0.3.99 or newer, compared as numbers.
+        foreach ($v in '0.3.99', '0.3.100', '0.4.0', '1.0.0') {
+            Publish $v $v
+            Install-Case $shell '' @('-Version', $v)
+            Expect "$v`: the install makes the second name wing.exe, the program" ok "Agora $v" (Join-Path $script:run 'dir\wing.exe')
+        }
+        Publish 0.3.98 0.3.98
+        Install-Case $shell '' @('-Version', '0.3.98')
+        Expect '0.3.98 installs' ok 'Agora 0.3.98'
+        Expect '0.3.98 does not know wing.exe: none is made' ok none (Join-Path $script:run 'dir\wing.exe')
+        Install-Case $shell '0.3.99' @('-Version', '0.3.98') -setup { param($r) Copy-Item -LiteralPath "$r\dir\agora.exe" -Destination "$r\dir\wing.exe" }
+        Expect '0.3.98 beside a wing.exe that is there: it stays as it is' ok 'Agora 0.3.99' (Join-Path $script:run 'dir\wing.exe')
+        Publish 0.3.100 unreadable
+        Install-Case $shell '' @('-Version', '0.3.100')
+        Expect 'a program that says no version installs' ok 'Agora unreadable'
+        Expect 'a program that says no version: no second name is made' ok none (Join-Path $script:run 'dir\wing.exe')
+        Publish 0.3.51 0.3.99-preview.1 0.3.51
+        Install-Case $shell '' @('-Version', '0.3.51')
+        Expect 'a preview of 0.3.99 knows wing.exe too' ok 'Agora 0.3.99-preview.1' (Join-Path $script:run 'dir\wing.exe')
+        Publish 0.3.51 0.3.51
+        Install-Case $shell '0.3.40' @('-Version', '0.3.99') -setup { param($r) Copy-Item -LiteralPath "$r\dir\agora.exe" -Destination "$r\dir\wing.exe" }
+        Expect 'an install over an earlier one renews its wing.exe' ok 'Agora 0.3.99' (Join-Path $script:run 'dir\wing.exe')
+        Install-Case $shell '' @('-Version', '0.3.99') -setup { param($r) Set-Content -LiteralPath "$r\dir\wing.exe" -Value 'another program' }
         Expect-Text "another program's wing.exe is left as it is, and named" "is another program and was left as it is"
         $kept = Get-Content -LiteralPath (Join-Path $script:run 'dir\wing.exe') -Raw
         if ($kept.Trim() -ne 'another program') { Write-Host "FAIL [$shell] another program's wing.exe was changed"; $script:failures++ }
         # Another program's wing elsewhere on PATH: ours could hide it, so none is made, and it is named.
-        Install-Case $shell '' @('-Version', '0.3.51') -setup { param($r) Set-Content -LiteralPath "$r\cwd\wing.cmd" -Value '@echo theirs'; $env:Path = "$env:Path;$r\cwd" }
+        Install-Case $shell '' @('-Version', '0.3.99') -setup { param($r) Set-Content -LiteralPath "$r\cwd\wing.cmd" -Value '@echo theirs'; $env:Path = "$env:Path;$r\cwd" }
         Expect-Text "another program's wing elsewhere on PATH is named" 'so no second name was made'
         if (Test-Path -LiteralPath (Join-Path $script:run 'dir\wing.exe')) { Write-Host "FAIL [$shell] a second name was made although another program has it"; $script:failures++ }
 

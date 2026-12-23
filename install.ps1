@@ -50,6 +50,8 @@ function Install-AgoraRelease {
     $Repo = $Repos[0]
     # ADR-0188 (S3): the program's second name, a hard link to it (a copy where the folder has none) in the same folder.
     $Second = 'wing'
+    # The first release that knows its second name: beside an older one the name would only answer with a usage error.
+    $SecondSince = '0.3.99'
     # The desktop app's name: the folder its setup installs into under %LOCALAPPDATA%.
     $AppProduct = 'Agora'
     # docs/security/release-key.pub (scripts/check-docs.sh keeps the two the same).
@@ -407,6 +409,9 @@ function Install-AgoraRelease {
             Fail "could not put the new program in place ($($_.Exception.Message)); the old one was left as it was"
         }
         $shown = (& $dest --version 2>$null)
+        # Whether it knows its second name (below): by the version it says itself. One that says none that can be read is taken not to.
+        $said = ([string]($shown | Select-Object -First 1) -split '\s+')[-1]
+        $knowsSecond = $said -match '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' -and -not (Test-Older $said $SecondSince)
         if (-not $shown) { $shown = $Version }
         Write-Host "Installed $dest ($shown)"
         # ADR-0188 (S3): the second name, wing.exe, renewed with the program. One that is neither the program replaced nor the new one
@@ -425,7 +430,10 @@ function Install-AgoraRelease {
             # A person's own `wing` elsewhere on PATH: ours could hide it, so none is made.
             $elsewhere = (Get-Command $Second -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
         }
-        if ($elsewhere) {
+        if (-not $knowsSecond) {
+            # None is made, nothing is said of it, and a wing.exe that is there stays as it is.
+        }
+        elseif ($elsewhere) {
             Write-Host "note: another program is named $Second ($elsewhere), so no second name was made; $Bin works the same"
         }
         elseif (-not $ours) {

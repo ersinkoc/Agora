@@ -249,7 +249,8 @@ The program has a second name, `wing`, installed beside it: on Linux and macOS a
 `wing run` is `agora wing run`, and every other command works the same under either name.
 
 - The installer makes it only where no other program named `wing` is in that folder or on your PATH, and never replaces one; it says so,
-  and `agora` works the same. `agora update` makes it under the same rule when you run it in your own terminal.
+  and `agora` works the same. `agora update` makes it under the same rule when you run it in your own terminal. Beside a release older
+  than 0.3.99, which does not know the name, the installer makes none.
 - On Windows `wing.exe` is a hard link or a copy of `agora.exe`, and every update renews it. If one could not (an antivirus or a locked
   file), it stays the older program, and `agora update` and `agora doctor` name it: delete `wing.exe` and run the installer again.
 - On Windows the services that `wing` starts run as `agora.exe`, so the firewall sees one program. Only `wing hub run` and `wing node run`
@@ -439,7 +440,8 @@ Stop the command-line program before removing it. The Windows desktop app is a s
 2. **Delete the program.** On Linux and macOS, delete `~/.local/bin/agora` and its second name `~/.local/bin/wing`, a link
    to it (or both in the folder named on the `Installed ...` line the installer printed). A `wing` that is no link to `agora` is another
    program: leave it. On Linux also delete `~/.local/bin/agora-desktop-linux-x86_64.AppImage`. On macOS delete `Agora.app` from
-   `/Applications` or `~/Applications`. On Windows, use `(Get-Command agora.exe).Source` to locate the program before removing it.
+   `/Applications` or `~/Applications`. On Windows, use `(Get-Command agora.exe).Source` to locate the program, then delete `agora.exe`
+   and its second name `wing.exe` in that folder; a `wing.exe` that is another program stays.
    Remove the installation folder only if it is dedicated to Agora. Keep unrelated files in a shared tools folder. If you also
    installed the desktop app, close it and uninstall it separately from **Settings → Apps → Installed apps**.
 3. **Take the folder off `PATH`.** On Linux and macOS, delete the line that ends with `# added by the agora installer` from
