@@ -13,7 +13,7 @@ import { hubNow } from '../net/hubClock';
 import { when } from '../net/time';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { backlog } from './boardChores';
-import { STAGE_TODO } from './boardColumns';
+import { columnOf, STAGE_TODO } from './boardColumns';
 import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
@@ -309,11 +309,12 @@ function Dependency({ id, task, onOpen }: { id: string; task?: BoardTaskModel; o
     className="ide-chip max-w-full cursor-pointer text-start text-ink hover:border-accent hover:text-strong">{words}</button>;
 }
 
-function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, gone }: {
+function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpenTask, gone }: {
   api: BoardEditApi;
   /** F518994: the task was deleted while this was open: kept to show what was typed, nothing can be done with it. */
   gone?: boolean;
   board: BoardModel;
+  listed: boolean;
   task: BoardTaskModel & { taskId: string };
   close: () => void;
   intent?: TaskIntent;
@@ -457,7 +458,10 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, go
     <TaskFlowSection flowKey={flowKey(board)} task={task} />
     {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}
     {state && 'error' in state && <div className="flex flex-wrap items-center gap-2">
-      <p role="alert" className="m-0 text-sm text-danger">{boardText(state.error)}</p>
+      {listed && <Tag>{t(`board-col-${columnOf(task, !!(board.shared || board.writer) && !!api.stage)}`)}</Tag>}
+      {listed && task.status === 'done' && (task.owner || task.ownerHidden) &&
+        <bdi className="text-sm wrap-anywhere">{task.owner ? visible(task.owner) : t('board-owner-elsewhere')}</bdi>}
+      <p role="alert" className="m-0 text-sm text-danger">{listed && state.error === 'refusal-task-gone' ? t('board-task-read-failed') : boardText(state.error)}</p>
       <Button size="sm" onClick={() => setRetry(value => value + 1)}>{t('board-task-retry')}</Button>
     </div>}
     {detail && <>
@@ -563,7 +567,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   const title = picked ? visibleText(picked.title).trim() || t('board-task-untitled') : (lookup ? t('board-task-find') : todo ? t('board-task-add-to', { column: t('board-col-todo') }) : t('board-task-add'));
   const [saving, setSaving] = useState(false);
   let body: ReactNode;
-  if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} {...(gone ? { gone } : {})} />;
+  if (picked?.taskId) body = <TaskDetails listed={!!task && !gone} api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} {...(gone ? { gone } : {})} />;
   else if (lookup) body = <TaskLookup onPick={setFound} />;
   else if (!task && api.edit) body = <TaskEditor board={board} edit={api.edit} {...(todo ? { stage: STAGE_TODO } : {})} {...(api.away ? { paused: 'link-offline' } : {})} onDone={onClose} onCancel={onClose} />;
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>

@@ -33,6 +33,7 @@
     {"id": "project.changes", "steps": [{"place": "Projects"}, {"click": "main [data-project-view=\"changes\"]"}], "expect": "main [data-project-view=\"changes\"][aria-current=\"page\"]"},
     {"id": "project.settings", "steps": [{"place": "Projects"}, {"click": "main [data-project-view=\"settings\"]"}], "expect": "main [data-project-view=\"settings\"][aria-current=\"page\"]"},
     {"id": "project.address.overview", "steps": [{"hash": "#/projects/{project}"}], "expect": "main [data-project-view=\"overview\"][aria-current=\"page\"]"},
+    {"id": "project.task.details", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "main [data-task-id] button[aria-label^='Details for']"}], "expect": "[data-board-task-dialog]"},
     {"id": "project.address.tasks", "steps": [{"hash": "#/projects/{project}/tasks"}], "expect": "main [data-project-view=\"columns\"][aria-current=\"page\"]"},
     {"id": "project.address.flow", "steps": [{"hash": "#/projects/{project}/flow"}], "expect": "main [data-project-view=\"flow\"][aria-current=\"page\"]"},
     {"id": "project.flow.setup", "steps": [{"hash": "#/projects/{project}/flow"}, {"click": "main [data-flow-setup-open]"}], "expect": "[data-flow-setup]"},

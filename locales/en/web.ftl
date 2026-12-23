@@ -5347,6 +5347,7 @@ board-task-finish-signature = This machine didn’t accept this device’s signa
 board-task-finish-hub-old = This machine takes Mark done and Send to review only signed by your device, and your Agora is too old to pass the signature on. Update your Agora, then try again.
 board-task-claim-changed = The assignment changed. Check the current task before trying again.
 board-task-retry = Try again
+board-task-read-failed = Could not load task details.
 board-task-loading = Reading task…
 board-task-move-up = Move up
 board-task-move-down = Move down

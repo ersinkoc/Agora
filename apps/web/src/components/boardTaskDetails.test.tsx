@@ -600,3 +600,17 @@ it('leaves no late failure of one person to the next after the drafts were forgo
   await act(async () => { fail({ code: 'rate.limited' }); for (let i = 0; i < 5; i++) await Promise.resolve(); });
   expect(document.querySelector('[data-board-late-edits]')).toBeNull();
 });
+
+it('keeps the listed assignment visible when the detail reader cannot find the task', async () => {
+  const read = vi.fn().mockRejectedValueOnce({ code: 'task.not_found' }).mockResolvedValue({ detail: 'Recovered' });
+  render(board([task('t-1', { status: 'claimed', owner: 'Violet' })], { shared: undefined }), { read });
+  await click('Details for Task t-1');
+  const dialog = document.querySelector('[data-board-task-dialog]')!;
+  expect(dialog.textContent).toContain('Task t-1');
+  expect(dialog.textContent).toContain('Violet');
+  expect(dialog.textContent).toContain('Doing');
+  expect(dialog.querySelector('[role=alert]')?.textContent).toBe('Could not load task details.');
+  await click(t('board-task-retry'));
+  expect(dialog.textContent).toContain('Recovered');
+  expect(dialog.querySelector('[role=alert]')).toBeNull();
+});

@@ -11,6 +11,7 @@ const COMMAND_WAIT: Duration = Duration::from_secs(15);
 pub(super) enum Outcome {
     Stay(String),
     Changed(String),
+    Unavailable(String),
 }
 
 impl Outcome {
@@ -24,7 +25,16 @@ impl Outcome {
                 ask.c.stale = true;
                 Self::Changed(say.text(success, &[]))
             }
-            Err(error) => Self::Stay(tasks::refusal(&error, &|id, args| say.text(id, args))),
+            Err(error) => Self::refused(&error, &|id, args| say.text(id, args)),
+        }
+    }
+
+    fn refused(error: &ErrorInfo, text: agora_tui::render::Text<'_>) -> Self {
+        let line = tasks::refusal(error, text);
+        if error.code == "board.unavailable" {
+            Self::Unavailable(line)
+        } else {
+            Self::Stay(line)
         }
     }
 }
@@ -253,6 +263,14 @@ fn confirm(
     Outcome::result(say, ask, result, success)
 }
 
+fn read_failure(listed: bool, error: &ErrorInfo, text: agora_tui::render::Text<'_>) -> String {
+    if listed && error.code == "task.not_found" {
+        text(key!("tui-task-read-failed"), &[])
+    } else {
+        tasks::refusal(error, text)
+    }
+}
+
 pub(super) fn details(
     say: &Say,
     session: &mut Session,
@@ -285,7 +303,7 @@ pub(super) fn details(
                 Some(CommandResult::TaskRead(result)) => result,
                 _ => return Outcome::Stay(say.text(key!("tui-task-read-failed"), &[])),
             },
-            Err(error) => return Outcome::Stay(tasks::refusal(&error, &text)),
+            Err(error) => return Outcome::Stay(read_failure(card.is_some(), &error, &text)),
         };
     let title = card.map_or_else(
         || board::one_line(&task_id, board::TITLE_MAX),
@@ -365,6 +383,31 @@ pub(super) fn details(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listed_card_survives_a_miss_and_only_an_unavailable_board_blocks_creation() {
+        let text = |id: &str, _: &[(&str, Arg)]| id.to_owned();
+        let mut error = ErrorInfo {
+            code: "task.not_found".into(),
+            ..Default::default()
+        };
+        assert_eq!(read_failure(true, &error, &text), "tui-task-read-failed");
+        assert_eq!(
+            read_failure(false, &error, &text),
+            tasks::refusal(&error, &text)
+        );
+        error.code = "auth.forbidden".into();
+        assert_eq!(
+            read_failure(true, &error, &text),
+            tasks::refusal(&error, &text)
+        );
+        assert!(matches!(Outcome::refused(&error, &text), Outcome::Stay(_)));
+        error.code = "board.unavailable".into();
+        assert!(matches!(
+            Outcome::refused(&error, &text),
+            Outcome::Unavailable(_)
+        ));
+    }
 
     #[test]
     fn creation_treats_unicode_and_paste_as_text_and_paste_cannot_confirm() {

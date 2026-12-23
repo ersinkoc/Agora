@@ -569,6 +569,8 @@ pub(super) fn board_view(
     // t-10875: the reports chosen for Accept several, each at the revision it had when chosen; `choosing` while the person chooses.
     let mut batch = agora_tui::board::review_batch::Batch::default();
     let mut choosing = false;
+    // A new visit can try again after the board comes back.
+    let mut creation_unavailable = false;
     loop {
         let Some(mut b) = ask.c.snapshot.as_ref().map(|s| {
             let snapshot = session.with_overflow(s);
@@ -582,6 +584,7 @@ pub(super) fn board_view(
                 session.supports(BOARD_EDIT_V1),
                 session.supports(BOARD_HISTORY_V1),
             );
+            board.task_actions.create &= !creation_unavailable;
             board
         }) else {
             return String::new();
@@ -690,6 +693,10 @@ pub(super) fn board_view(
                 match super::board_actions::create(say, session, ask, &b) {
                     super::board_actions::Outcome::Changed(line) => return line,
                     super::board_actions::Outcome::Stay(line) => notice = line,
+                    super::board_actions::Outcome::Unavailable(line) => {
+                        creation_unavailable = true;
+                        notice = line;
+                    }
                 }
                 let _ = ask.c.window.invalidate();
             }
@@ -697,7 +704,8 @@ pub(super) fn board_view(
                 let card = cards.get(at).map(|(_, card)| *card);
                 match super::board_actions::details(say, session, ask, &b, card) {
                     super::board_actions::Outcome::Changed(line) => return line,
-                    super::board_actions::Outcome::Stay(line) => notice = line,
+                    super::board_actions::Outcome::Stay(line)
+                    | super::board_actions::Outcome::Unavailable(line) => notice = line,
                 }
                 let _ = ask.c.window.invalidate();
             }
