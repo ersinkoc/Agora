@@ -1084,3 +1084,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **An enrolled machine that states a new, higher hub epoch at each connection gets an audit row each time** (t-13614, read, not run).
   The row is written once for each machine and epoch, so the same claim again adds nothing, but a new number does. Only a machine the
   owner let in can do it, and its name is in each row. A way: count the claims of one machine and write one row a minute.
+- **An address set in the few milliseconds of a phone's own step back is undone** (t-13509). Closing what is open on a phone calls
+  `history.back()` (`apps/web/src/net/backCloses.ts`), which the browser carries out 2 to 5 ms later; an address set in between is lost. None of
+  47 actions of the window does that (each sets its address before the step), so only a script or a second tap in those milliseconds can. A way:
+  `follow` remembers an address that comes while its own step is on the way, and goes on to it afterwards.
