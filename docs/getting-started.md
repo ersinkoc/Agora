@@ -3,12 +3,20 @@
 Three steps on one machine (Linux, macOS or Windows). The details are in ADR-0062. For a guided walk through each step, with what
 you should see, see the [guides](guides/README.md).
 
+On Linux, use your own account with a writable home folder. For the command below you need `curl`, CA certificates
+and `ssh-keygen` from OpenSSH 8.1 or later to verify the release. On minimal Ubuntu or Debian systems, ask for
+`curl ca-certificates openssh-client`. On Fedora, the OpenSSH package is `openssh-clients`. If you already have
+`wget`, you can replace `curl -fsSL` with `wget -O-`. Install Git if you want to work in a checkout.
+You can start Agora by hand without systemd.
+
 1. **Get the `agora` binary**: `curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh` on Linux and
    macOS, `irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1 | iex` in Windows PowerShell. Either checks the
    release's checksum and signature, installs it for you and puts it on your `PATH` (README, "Install a release"). Or download a
    release yourself, or `cargo build --release -p agora`, and put it on your `PATH`.
    After installing, open a new terminal. In Bash or Zsh you can use the default install folder in the current terminal
-   with `export PATH="$HOME/.local/bin:$PATH"`.
+   with `export PATH="$HOME/.local/bin:$PATH"`. Run `agora --version` to check the installed version.
+   If the download command was missing, the pipe to `sh` can still finish successfully without installing anything.
+   To uninstall later, follow [Remove Agora](guides/install.md#remove-agora).
 2. **Type `agora`** in a terminal, in the folder of a project if you like (a git checkout there is offered to your agents). The
    first question is:
    ```
