@@ -1500,6 +1500,16 @@ fn a_won_round_stopped_at_publication_does_not_start_or_announce_a_hub() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("hub-record-epoch"));
     let (ok, _) = rig.auto(&rig.listen());
     assert!(!ok && !rig.laptop.join("hub").exists());
+    let d = rig.laptop.join("hub");
+    std::fs::create_dir(&d).unwrap();
+    std::fs::write(d.join("ca.pem"), b"keep").unwrap();
+    rig.won(0);
+    let (ok, out) = rig.auto(&rig.listen());
+    assert!(
+        !ok && out.contains("--hub-dir DIR") && out.contains(d.to_str().unwrap()),
+        "{out}"
+    );
+    assert_eq!(std::fs::read(d.join("ca.pem")).unwrap(), b"keep");
 }
 
 #[test]

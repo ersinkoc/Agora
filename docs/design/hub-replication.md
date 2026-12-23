@@ -238,7 +238,10 @@ record, step-down by proof and partition behaviour). **Built** (t-947 slice 4e, 
    (`hub.superseded`): someone took over already. Each is a locale line ending in "Nothing was changed".
 2. The standby role is stopped (and must stay stopped: a holder of its lock refuses the takeover). Its files are read again and step 1
    runs again, since a revocation, a withdrawal or a newer epoch can land during the stop.
-3. **The hub folder** is taken only when it does not exist or is empty. `--replace` is refused with `--from-standby` (a standby machine
+3. **The hub folder** may be an empty mount when the standby is enabled. A machine configured to run its own hub
+   cannot enable the standby. An occupied or inaccessible destination is reported before lag or a missing saved
+   address. The same checks still gate the takeover. The destination is taken only when it does not exist or is empty.
+   `--replace` is refused with `--from-standby` (a standby machine
    has no hub of its own, and a late failure could otherwise remove the only backup of what was there); a folder in use takes
    `--from EXPORT --replace` instead. A hub's backup before an import (`hub.db.before-import-*`) is never removed.
    The lock file and reserved scratch directories alone do not count as data. Earlier attempts are never deleted.

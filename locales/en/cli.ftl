@@ -698,6 +698,7 @@ cli-standby-run-withdrawn = The owner withdrew this machine's permission to keep
 cli-standby-run-revoked = Your Agora says this machine was removed from it. The standby copy was kept, not deleted: remove the standby folder by hand if it should go.
 cli-standby-run-refused = Your Agora does not serve this machine's standby copy now ({ $code }). The copy is kept; asking again in 10 minutes.
 cli-standby-run-refused-no-copy = Your Agora does not serve this machine as a standby now ({ $code }); this machine holds no standby copy. Asking again in 10 minutes.
+cli-standby-enable-folder = The folder { $dir } is in use or unavailable. Leave it intact and check the folder before enabling the standby. A machine that runs your Agora itself cannot keep a standby copy.
 cli-standby-enable-hub-here = This machine runs your Agora itself, so it cannot keep a standby copy of it. Enable the standby on another machine that joined this Agora.
 cli-standby-enable-not-joined = This machine has not joined an Agora yet (`agora join`), so there is no Agora service to keep a copy of.
 cli-standby-enabled = This machine now keeps a standby copy of your Agora, in { $dir }, started with Agora. The owner allows it on the machine running your Agora with `agora hub standby allow`.
@@ -1210,7 +1211,7 @@ status-takeover-signer = Not ready to take over. This machine refused an address
 status-takeover-terminal = Not ready to take over. Sign in here as the owner with `agora tui --hub HOST:PORT --ca FILE --code CODE` and trust this terminal after checking its fingerprint.
 status-takeover-trust = Not ready to take over. This machine cannot read its trust records.
 status-takeover-link = Not ready to take over. This machine cannot read its connection details.
-status-takeover-folder = Ready with --hub-dir DIR and a new, empty folder. The copy will be checked during takeover and may lack recent changes.
+status-takeover-folder = Cannot take over automatically. The folder { $dir } is in use or unavailable. Leave it intact and check whether another machine has taken over. If a manual takeover is still needed, use --hub-dir DIR with a new, empty folder.
 status-takeover-local = Ready to take over by hand if the original machine is lost. The copy will be checked during takeover and may lack recent changes.
 status-takeover-behind = Ready to take over by hand if the original machine is lost. At last contact the copy was behind by at least { $count ->
     [one] 1 update.

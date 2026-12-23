@@ -80,3 +80,33 @@ An import uses a different check. In `hubcli.rs`, `hub_import` settles an interr
 checking for existing state. Under the database lock, `import_db` replaces its scratch file `hub.db.importing`.
 The store uses `hub.db.moving` during replacement to locate the old database and its write-ahead log. A stray
 file alone does not trigger the standby's empty-folder refusal. This comparison is from the code.
+
+## Rehearsal after the preparation changes
+
+In two isolated Debian 13 pairs the owner confirmed the address in a browser. We checked the old-name
+question in a real terminal on B. In the first pair B had no destination. In the second it had a link to
+a 0775 folder with a lock file, and another process kept that folder as its working directory. We killed
+the first attempt at the question, used Ctrl+C at the same question on the second and confirmed on the
+third. Each SIGKILL left one private 0700 attempt. Ctrl+C removed only the second attempt. Both retries
+published the database, keys and record. The linked folder stayed linked and ended at 0700. We disabled
+the leftover startup role separately. These pairs used the build under test on B and the preceding build
+with web assets on A.
+
+For unattended takeover we used the Linux integration fixture with a real original service and standby
+on loopback inside a disposable container. The fixture supplied the result of a won round. We did not run
+a voter election. A separate empty tmpfs was mounted at the destination before enabling the standby.
+We stopped the debug command without unwinding after it installed `ca.pem`. The two CA files, a lock and
+a private attempt remained. No database was published. With another simulated win, both `agora status`
+and the unattended command identified the occupied folder and advised checking for an existing replacement.
+The previous build refused to enable on an empty mount. When we linked the mount after enabling instead,
+its retry named lag and its status named a missing address.
+
+A stop just after installing `hub-record-epoch2.bin` left the record but no database. Before the startup
+guard, starting there created an empty database and accepted loopback connections. A zero-byte database
+had the same result. After the fix, neither case started a listener. Copies cut to 128 and 4,096 bytes
+already failed to start and still did. The checks used the actual replacement database on the linked
+tmpfs. We also repeated the missing-database case with the mount present from the start.
+
+We did not simulate a power loss or a filesystem without both exclusive rename and hard links. Unit tests
+selected the fallback methods directly. The window shows how to check locally while the standby is online.
+It does not receive a reason for a local folder refusal.

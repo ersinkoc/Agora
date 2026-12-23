@@ -329,6 +329,13 @@ pub fn readiness_line(say: &Say, home: &Path, data: &Path, dir: &Path, now: u64)
             &[("reason", reason.into())],
         );
     }
+    let target = home.join("hub");
+    if destination(&target).is_err() {
+        return say.text(
+            key!("status-takeover-folder"),
+            &[("dir", target.display().to_string().into())],
+        );
+    }
     let text = |id| say.text(id, &[]);
     if files.acked.is_none() {
         return text(key!("status-takeover-no-commit"));
@@ -354,9 +361,6 @@ pub fn readiness_line(say: &Say, home: &Path, data: &Path, dir: &Path, now: u64)
             crate::takeovercmd::Refusal::OtherGroup => key!("status-takeover-link"),
             _ => key!("status-takeover-terminal"),
         });
-    }
-    if destination(&home.join("hub")).is_err() {
-        return text(key!("status-takeover-folder"));
     }
     match behind(
         read_head(dir),
@@ -480,8 +484,17 @@ pub fn doctor_checks(dir: &Path) -> Vec<agora_node::doctor::Check> {
 /// `machine.toml`). Refused on the hub's own machine, and on a machine whose node has not joined a hub.
 pub fn enable(say: &Say, o: &Opts) -> ExitCode {
     let h = crate::home();
-    if crate::hubcli::hub_dir(o).is_dir() {
+    let machine = crate::frontdoor::load(&h);
+    if machine.as_ref().is_some_and(|m| m.has("hub")) {
         say.err(key!("cli-standby-enable-hub-here"), &[]);
+        return ExitCode::from(1);
+    }
+    let target = crate::hubcli::hub_dir(o);
+    if destination(&target).is_err() {
+        say.err(
+            key!("cli-standby-enable-folder"),
+            &[("dir", target.display().to_string().into())],
+        );
         return ExitCode::from(1);
     }
     if !crate::hubcli::link_dir().join("node-id").exists() {
@@ -490,7 +503,7 @@ pub fn enable(say: &Say, o: &Opts) -> ExitCode {
     }
     // A machine whose node joined without the front door (`agora node enroll`) has no machine file yet: the one `agora join` writes (it
     // runs the node), with the standby.
-    let mut m = crate::frontdoor::load(&h).unwrap_or_else(|| crate::frontdoor::Machine::joined(&h));
+    let mut m = machine.unwrap_or_else(|| crate::frontdoor::Machine::joined(&h));
     if !m.has("standby") {
         m.roles.push("standby".into());
         if let Err(e) = crate::frontdoor::save(&h, &m) {
@@ -1097,6 +1110,16 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
         }
         match auto_ready(o, &dir) {
             Ok(w) => Some(w),
+            Err("hub_dir") => {
+                say.err(
+                    key!("status-takeover-folder"),
+                    &[(
+                        "dir",
+                        crate::hubcli::hub_dir(o).display().to_string().into(),
+                    )],
+                );
+                return ExitCode::from(1);
+            }
             Err(why) => {
                 say.err(key!("cli-takeover-auto-refused"), &[("reason", why.into())]);
                 return ExitCode::from(1);
@@ -1528,6 +1551,8 @@ fn could_take_over(
         head_on_stream(dir),
     );
     if !matches!(lag, Lag::Known { positions: 0, .. }) {
+        // Waiting for the copy cannot make an occupied destination usable.
+        destination(look.hub_dir).map_err(|_| "hub_dir")?;
         return Err("lag");
     }
     let key = look_key(look);
@@ -2995,6 +3020,34 @@ mod tests {
     impl Drop for Standby {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn occupied_folder_precedes_address_and_lag_but_does_not_clear_other_refusals() {
+        let s = Standby::new("occupied-and-lag");
+        s.trust(true);
+        write_state(&s.dir, "following", "");
+        let line = || readiness_line(&say("en"), &s.root, &s.data, &s.dir, now_ms());
+        let mut cache = None;
+        for head in [Some(10), Some(11), None] {
+            let path = s.dir.join(standby_copy::HEAD_FILE);
+            if let Some(pos) = head {
+                std::fs::write(&path, format!("{pos} {}\n", now_ms())).unwrap();
+            } else {
+                std::fs::remove_file(&path).unwrap();
+            }
+            let previous = could_take_over(&s.look(), &mut cache);
+            assert!(line().contains("saved address"));
+            std::fs::create_dir_all(&s.hub_dir).unwrap();
+            std::fs::write(s.hub_dir.join("ca.pem"), b"keep").unwrap();
+            assert!(
+                line().contains("--hub-dir DIR") && line().contains(s.hub_dir.to_str().unwrap())
+            );
+            assert_eq!(could_take_over(&s.look(), &mut cache), Err("hub_dir"));
+            std::fs::remove_file(s.hub_dir.join("ca.pem")).unwrap();
+            assert_eq!(could_take_over(&s.look(), &mut cache), previous);
+            assert!(line().contains("saved address"));
         }
     }
 

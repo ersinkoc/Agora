@@ -1,0 +1,1 @@
+- You can set up a standby with an empty folder on another drive. If the destination is in use, `agora status` and automatic takeover now name it and explain what to check first. (t-13685)

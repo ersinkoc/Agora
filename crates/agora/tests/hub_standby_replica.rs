@@ -611,6 +611,16 @@ fn the_standby_is_a_role_of_the_machine() {
         })
     };
 
+    // A freshly mounted empty destination does not mean this machine runs the service.
+    let target = s.laptop.join("hub");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("keep"), b"mine").unwrap();
+    let (ok, out) = isolated(&s, &["hub", "standby", "enable"]);
+    assert!(
+        !ok && out.contains(target.to_str().unwrap()) && out.contains("in use"),
+        "{out}"
+    );
+    std::fs::remove_file(target.join("keep")).unwrap();
     let (ok, out) = isolated(&s, &["hub", "standby", "enable"]);
     assert!(ok, "{out}");
     assert!(out.contains("now keeps a standby copy"), "{out}");
@@ -645,6 +655,8 @@ fn the_standby_is_a_role_of_the_machine() {
         out.contains("Standby copy: not running.") && !out.contains("following your Agora"),
         "{out}"
     );
+    std::fs::write(target.join("hub.db.lock"), b"").unwrap();
+    std::fs::create_dir(target.join(format!(".takeover-{}", "a".repeat(32)))).unwrap();
     let (ok, out) = isolated(&s, &["hub", "standby", "enable"]);
     assert!(ok, "{out}");
     wait(
