@@ -117,7 +117,7 @@ describe('Set up a flow (t-6005)', () => {
     expect(q('[data-flow-changed-elsewhere]')).toBeNull();
     const steps = document.querySelectorAll('[data-flow-step]').length;
     render(b);
-    expect(q('[data-flow-changed-elsewhere]')?.textContent).toContain('This flow was changed in another window after you opened Set up.');
+    expect(q('[data-flow-changed-elsewhere]')?.textContent).toContain('This flow was changed after you opened Set up.');
     expect(document.querySelectorAll('[data-flow-step]')).toHaveLength(steps);
     await openConfirm();
     expect(q('[data-flow-sign-changed-elsewhere]')?.textContent).toContain('this replaces that change');
