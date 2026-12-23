@@ -60,11 +60,22 @@ fn own_copy() -> &'static Path {
         let own = copies.join(std::process::id().to_string());
         fs::create_dir_all(&own).expect("this process's fake agent folder");
         let aside = own.join(format!(".{name}.part"));
-        fs::copy(profile.join(&name), &aside).expect("copy the fake agent");
+        copy_aside(&profile.join(&name), &aside);
         fs::rename(&aside, own.join(&name)).expect("put the fake agent's copy in place");
         drop(lock);
         own.join(name)
     })
+}
+
+/// Copies the program without this process ever holding the copy open for writing: a child that another test thread starts at that
+/// moment would keep the descriptor until its own program runs, and a start of the copy meanwhile fails ("text file busy").
+fn copy_aside(from: &Path, to: &Path) {
+    if cfg!(unix) {
+        let made = Command::new("cp").arg(from).arg(to).status();
+        assert!(made.expect("run cp").success(), "copy the fake agent");
+    } else {
+        fs::copy(from, to).expect("copy the fake agent");
+    }
 }
 
 /// Copies left by test processes that ended long ago (a copy a running process uses is never older than its test run). Best effort:

@@ -4647,15 +4647,30 @@ mod scope_tests {
 
     /// ADR-0197: at a node's start, a job scope left by a node that is gone is ended, helpers and all, and a failed one's record is
     /// cleared; this node's own scopes and another live node's are never touched.
+    ///
+    /// The clean-up is for the whole user, so another copy of this test, or a node that starts meanwhile, may end the orphan first.
+    /// Nothing can be said of such a round, and it is played again; an orphan that lives on after the call fails at once.
     #[test]
     fn a_gone_nodes_job_scopes_are_ended_and_a_live_ones_kept() {
         if !wait_for_probe() {
             return;
         }
+        assert!(
+            (0..20).any(gone_nodes_round),
+            "another clean-up was first in every round"
+        );
+    }
+
+    /// One round; false when another clean-up ended the orphan before this one's call.
+    fn gone_nodes_round(round: u32) -> bool {
         // A node number no process can have (over the kernel's largest), and this process standing for a live node.
         let gone = 4_194_399u32;
-        let unit =
-            |node: u32, tag: &str| format!("agora-job-agent-1-{tag}{}-{node}", std::process::id());
+        let unit = |node: u32, tag: &str| {
+            format!(
+                "agora-job-agent-1-{tag}{round}r{}-{node}",
+                std::process::id()
+            )
+        };
         let start = |name: &str, script: &str| {
             let (argv, unit) =
                 in_job_scope(vec!["sh".into(), "-c".into(), script.into()], name, None);
@@ -4707,9 +4722,22 @@ mod scope_tests {
         {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        assert!(end_orphan_job_scopes() >= 1);
+        let first = orphan.try_wait().unwrap().is_none();
+        let ended = end_orphan_job_scopes();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut status = orphan.try_wait().unwrap();
+        while status.is_none() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            status = orphan.try_wait().unwrap();
+        }
+        if status.is_none() {
+            for c in [&mut orphan, &mut mine] {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
         assert!(
-            orphan.wait().unwrap().code().is_none(),
+            status.is_some_and(|s| s.code().is_none()),
             "the orphan's job was ended"
         );
         assert!(
@@ -4724,6 +4752,7 @@ mod scope_tests {
         let _ = mine.kill();
         let _ = mine.wait();
         let _ = job_scope_ended_by_memory(&mine_unit, std::time::Duration::ZERO);
+        first && ended >= 1
     }
 
     /// ADR-0197: a job's unit is always one the look-ups take: `agora-job-` put before a name without it, cut to 200 characters before
