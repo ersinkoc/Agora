@@ -99,3 +99,49 @@ and after. A local host served the release's own files with their own signatures
 
 Not tried on macOS: a confined agent (its own `sandbox-exec` cannot start inside this one), the window during the update, the login service,
 a chat in the middle of its work, the screen's older lines, the Intel program.
+
+## 0.3.93 to the 0.3.96 candidate on macOS (t-13719)
+
+The same day, the published 0.3.93 and a release build of `0e21d0b38` with its version raised to 0.3.96, on macOS 27.2.1 (Apple silicon), in
+an own home and one sandbox as above: nothing of the person's Agora, its ports, login entries or keychain could be reached, and their
+program, processes and login entries were the same before and after. `agora update` ran as a person types it, but against a local host and a
+test key; the release's own signature was checked with 0.3.95 above. A browser window stayed open the whole time.
+
+| | 0.3.93 → candidate | candidate restarted | `agora down --agents`, then `agora` |
+| --- | --- | --- | --- |
+| Keeper and 8 agents (three terminal, one of 400x60, a shell, three chats) | all kept, same process and start time | all kept | all ended; the chats came back by themselves in new processes, the terminals and the shell say Start again |
+| From `agora down` to the shell's reply | 2.07 s (1.29 s in a run before) | 1.73 s | stop 3.7 s, start 1.3 s |
+| Window without a connection | 1.3 s | 0.5 s | 4.0 s |
+| Unread message | kept, read normally later | kept | not in the new inbox |
+| "Joined" notices in all inboxes | 15 → 15 | 15 → 15 | new inboxes |
+| The 400x60 screen | 23,541 backgrounds and the last line, as before | the same | gone with its agent |
+| Chat in the middle of an answer | stayed working, said the rest | the same | the answer ended there |
+| Request waiting for an answer | shown again, Allow worked; its age and its 10 minutes began again | the same | not tried |
+
+The window said "Cannot reach your Agora. Retrying…", came back by itself and offered "Agora was updated. Reload to continue."
+`agora doctor` ended with "Everything Agora needs is in place."
+
+**Found (F518958), not new in 0.3.96.** With a checkout on one machine only, a card that an agent made is missing from `task_list` and
+`workspace_status` after a restart, while the window still shows it, "Doing" with its agent. The node keeps such a board over a restart only
+with `board.local_review`. A project shared by two machines keeps its board on the hub.
+
+Not tried: real agents, a confined agent, the login service, the keychain, a Mac that is joined to a hub on another machine, the app's own
+update, and older lines of the large screen.
+
+### On the Mac, in this order
+
+1. Have the agents finish what must not be repeated, and read their waiting messages. An ordinary update keeps both; this is for step 6.
+2. `agora update`. It checks the release's signature by itself and replaces only the program. It names the app in `/Applications` if that is
+   older: the app has its own installer.
+3. `agora down`, then `agora` (`agora --ui none` where no window is wanted). Without `--agents` every agent goes on; the window is away for
+   one or two seconds.
+   In a project with a checkout on this Mac only, the agents forget the board's cards at this restart, while the window still shows them:
+   note open cards first.
+4. `agora status`: both lines must say the new version. On a joined Mac also look that it says "connected to". If macOS asks whether `agora`
+   may find devices on the local network, allow it: a new program can be asked again. A hub reached through Tailscale did not need it.
+5. Press **Reload** in the open window. Answer a waiting request there; it is still open.
+6. Only if the keeper itself must become the new version: `agora down --agents`, then `agora`. This ends every agent. Chats and agents with a
+   saved conversation come back, the others wait with Start again, and messages not read by then stay behind.
+7. The app: open the release's disk image and copy Agora to Applications. The new app can be asked once for the keychain entry of the old
+   one, and an image downloaded with a browser is blocked until **System Settings > Privacy & Security > Open Anyway**.
+8. If the Mac starts Agora at login: `agora service status` must name the home in use. An entry for another home would start that one.
