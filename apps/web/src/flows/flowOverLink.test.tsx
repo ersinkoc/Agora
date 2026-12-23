@@ -20,8 +20,8 @@ const setText = (el: HTMLTextAreaElement, value: string) => {
   const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
   act(() => { set.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true })); });
 };
-function Win({ live, hub, shown = true }: { live: FlowSource | undefined; hub: object | undefined; shown?: boolean }) {
-  return <FlowContext.Provider value={useFlowSourceOverLink(live, hub, shown)}><FlowPage board={board} /></FlowContext.Provider>;
+function Win({ live, hub, shown = true, linkLive = live !== undefined }: { live: FlowSource | undefined; hub: object | undefined; shown?: boolean; linkLive?: boolean }) {
+  return <FlowContext.Provider value={useFlowSourceOverLink(live, hub, linkLive, shown)}><FlowPage board={board} /></FlowContext.Provider>;
 }
 let host: HTMLDivElement;
 let root: Root;

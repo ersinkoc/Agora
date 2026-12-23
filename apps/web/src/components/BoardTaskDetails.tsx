@@ -30,6 +30,9 @@ import { useQuotaViewAccess } from '../net/quotaView';
 import { TaskNumber, taskNumberOf } from './TaskNumber';
 
 export const BoardEditContext = createContext<BoardEditApi | undefined>(undefined);
+/** F518994: while the window's link is away, the last live edits in their away form (`awayBoardEdit`), for an open dialog alone: the
+ *  board's buttons read BoardEditContext and stay as they are while away. */
+export const BoardEditAwayContext = createContext<BoardEditApi | undefined>(undefined);
 
 /** t-4142: the agent that holds a claimed or waiting card, when one click can open it: shown to this person, on a machine that is online,
  *  and the agent the card's context names (an anchored card may name another). */
@@ -100,7 +103,7 @@ export function BoardLateEdits({ projectId }: { projectId: string }) {
 type Draft = { title: string; detail: string; priority: agora.v1.TaskPriority; labels: string; dependsOn: string[] };
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
-function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
+function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused }: {
   board: BoardModel;
   task?: BoardTaskModel;
   /** A new task's stage (`TaskStage`): To do from its column's add; absent, the Backlog. */
@@ -109,6 +112,8 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
   onDone: () => void;
   onCancel: () => void;
   edit: NonNullable<BoardEditApi['edit']>;
+  /** F518994: why it cannot be saved now (the link is away, or the task was deleted meanwhile); what is typed stays and can be copied. */
+  paused?: string;
 }) {
   const [draft, setDraft] = useState<Draft>(() => ({
     title: task?.title ?? '', detail: detail?.detail ?? '', priority: task?.fields?.priority ?? 0,
@@ -131,7 +136,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
   }, [board.projectId, task?.taskId]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy.current) return;
+    if (busy.current || paused) return;
     const { title, detail: body, priority, dependsOn } = draft;
     const labels = draft.labels.split('\n').map(label => label.trim()).filter(Boolean);
     if (!title.trim() || byteLength(title) > 512) { setProblem('board-task-title-limit'); return; }
@@ -205,10 +210,11 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit }: {
       </label>}
     </fieldset>
     {problem && <p className="m-0 text-sm text-danger" role="alert">{t(problem)}</p>}
+    {paused && <p className="m-0 text-sm text-needs-you" role="status" data-board-editor-paused={paused}>{t(paused)}</p>}
     <div className="flex flex-wrap justify-end gap-2">
       {/* F518905: Cancel stays the way out while a save is on its way; a failure then is said on the board. */}
       <Button onClick={onCancel}>{t('give-cancel')}</Button>
-      <Button type="submit" variant="primary" disabled={pending}>{t(task ? 'board-task-save' : 'board-task-add')}</Button>
+      <Button type="submit" variant="primary" disabled={pending || !!paused}>{t(task ? 'board-task-save' : 'board-task-add')}</Button>
     </div>
   </form>;
 }
@@ -301,8 +307,10 @@ function Dependency({ id, task, onOpen }: { id: string; task?: BoardTaskModel; o
     className="ide-chip max-w-full cursor-pointer text-start text-ink hover:border-accent hover:text-strong">{words}</button>;
 }
 
-function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask }: {
+function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, gone }: {
   api: BoardEditApi;
+  /** F518994: the task was deleted while this was open: kept to show what was typed, nothing can be done with it. */
+  gone?: boolean;
   board: BoardModel;
   task: BoardTaskModel & { taskId: string };
   close: () => void;
@@ -410,7 +418,9 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask }: 
     void run(() => edit(projectId, { place: { taskId, beforeTaskId } }));
   };
 
-  if (editing && canEdit && edit) return <TaskEditor board={board} task={editing.task} detail={editing.detail} edit={edit}
+  // F518994: while the link is away, or the task is gone, the editor keeps what was typed with Save off and says why.
+  const paused = gone ? 'board-task-gone-meanwhile' : api.away ? 'link-offline' : undefined;
+  if (editing && (canEdit || paused) && edit) return <TaskEditor board={board} task={editing.task} detail={editing.detail} edit={edit} paused={paused}
     onDone={() => { setEditing(undefined); setRetry(value => value + 1); }} onCancel={() => setEditing(undefined)} />;
   const claimChanged = (confirm?.kind === 'take-back' && !!state && revision?.toString() !== confirm.revision.toString())
     || (confirm?.kind === 'finish' && !!state && (task.status !== confirm.status
@@ -427,7 +437,8 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask }: 
 
   const nameOf = (id: string) => give?.agents.find(agent => agent.id === id)?.name ?? id;
   const former = useFormerLeader(board);
-  return <div className="grid gap-4">
+  return <fieldset disabled={!!paused} className="m-0 grid min-w-0 gap-4 border-0 p-0" data-board-details-paused={paused}>
+    {paused && <p className="m-0 text-sm text-needs-you" role="status">{t(paused)}</p>}
     <Holder task={task} onOpened={onOpened} />
     <TaskFlowSection flowKey={flowKey(board)} task={task} />
     {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}
@@ -486,7 +497,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask }: 
     {quotaView?.advice && task.status !== 'done' && <RouteAdviceSection access={quotaView} projectId={projectId}
       boardNode={board.writer?.id ?? ''} taskId={taskId} />}
     {detail && <History entries={detail.history ?? []} nameOf={nameOf} former={former} projectId={board.projectId} />}
-  </div>;
+  </fieldset>;
 }
 
 function TaskLookup({ onPick }: { onPick: (id: string) => void }) {
@@ -510,9 +521,11 @@ function TaskLookup({ onPick }: { onPick: (id: string) => void }) {
   </form>;
 }
 
-export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClose, onNavigate, onOpenTask, returnFocus, fallbackFocus }: {
+export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClose, onNavigate, onOpenTask, returnFocus, fallbackFocus, gone }: {
   board: BoardModel;
   task?: BoardTaskModel;
+  /** F518994: `task` is the last the dialog showed; the board no longer has it. */
+  gone?: boolean;
   api: BoardEditApi;
   lookup?: boolean;
   intent?: TaskIntent;
@@ -536,9 +549,9 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   const title = picked ? visible(picked.title).trim() || t('board-task-untitled') : (lookup ? t('board-task-find') : todo ? t('board-task-add-to', { column: t('board-col-todo') }) : t('board-task-add'));
   const [saving, setSaving] = useState(false);
   let body: ReactNode;
-  if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} />;
+  if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} {...(gone ? { gone } : {})} />;
   else if (lookup) body = <TaskLookup onPick={setFound} />;
-  else if (!task && api.edit) body = <TaskEditor board={board} edit={api.edit} {...(todo ? { stage: STAGE_TODO } : {})} onDone={onClose} onCancel={onClose} />;
+  else if (!task && api.edit) body = <TaskEditor board={board} edit={api.edit} {...(todo ? { stage: STAGE_TODO } : {})} {...(api.away ? { paused: 'link-offline' } : {})} onDone={onClose} onCancel={onClose} />;
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />

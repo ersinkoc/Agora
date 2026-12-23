@@ -135,8 +135,9 @@ import { BoardNoticesContext, type BoardNoticesApi } from './components/BoardNot
 import { BoardReviewSwitchContext, type BoardReviewSwitchApi } from './components/BoardReviewSwitch';
 import { REVIEW_SET_CAPABILITY, setReview } from './net/reviewSet';
 import { BoardPickupContext, type BoardPickupApi } from './components/BoardPickup';
-import { BoardEditContext } from './components/BoardTaskDetails';
-import { BOARD_FINISH_CAPABILITY, BOARD_FINISH_SIGNED_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_REVIEW_DEPS_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, boardEditApi, machineBoardEditApi } from './net/boardEdit';
+import { BoardEditAwayContext, BoardEditContext } from './components/BoardTaskDetails';
+import { BOARD_FINISH_CAPABILITY, BOARD_FINISH_SIGNED_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_REVIEW_DEPS_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, awayBoardEdit, boardEditApi, machineBoardEditApi } from './net/boardEdit';
+import { useHeldOverLink } from './net/overLink';
 import { BoardNoticeContext, BoardRecoverContext } from './components/BoardRecover';
 import { boardNoticeApi, boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
@@ -1395,6 +1396,9 @@ export function App() {
     return { ...boardEditApi(api.command, hubCapabilities, role),
       ...(stage || finish || readNodesKey ? { machine: machineBoardEditApi(api.command, nodes(stage), nodes(finish), nodes(readNodesKey), signer, nodes(reviewDepsNodesKey)) } : {}) };
   }, [api, link, role, hubCapabilities, stageNodesKey, finishNodesKey, readNodesKey, reviewDepsNodesKey, device]);
+  // F518994: over a dropped link an open task dialog goes on with the last live edits of this session, refused unsent (net/overLink.ts).
+  const boardEditHeld = useHeldOverLink(boardEditing, hub, link === 'live', !!live, awayBoardEdit);
+  const boardEditAway = boardEditing ? undefined : boardEditHeld;
   // ADR-0039 Amendment E: the hub offers `board.recover.v1` to the owner of the whole hub alone.
   const boardRecover = useMemo(() => api && link === 'live' && role === 'owner'
     ? boardRecoverApi(api.command, hubCapabilities) : undefined, [api, link, role, hubCapabilities]);
@@ -1424,7 +1428,7 @@ export function App() {
     });
   }, [hub, live, link, api, role, device, boardList, hubCapabilities, agents, flowsHidden]);
   // F518993: over a dropped link the flows keep the last live source of this session, with nothing it may send (flows/flowSource.ts).
-  const flowOverLink = useFlowSourceOverLink(liveFlowSourceValue, hub, !!live);
+  const flowOverLink = useFlowSourceOverLink(liveFlowSourceValue, hub, link === 'live', !!live);
   const flowSource = demoFlowSource ?? flowOverLink;
   const teamSource = useMemo<TeamSource | undefined>(() => {
     if (!hub || !live || link !== 'live') return undefined;
@@ -2100,7 +2104,7 @@ export function App() {
     <TaskRefContext.Provider value={taskRefs}>
     <BoardReviewSwitchContext.Provider value={boardReviewSwitch}>
     <BoardPickupContext.Provider value={boardPickup}>
-    <BoardEditContext.Provider value={boardEditing}>
+    <BoardEditContext.Provider value={boardEditing}><BoardEditAwayContext.Provider value={boardEditAway}>
     <BoardRecoverContext.Provider value={boardRecover}>
     <BoardNoticeContext.Provider value={boardNotice}>
     <ProjectGitHubContext.Provider value={projectGitHub}>
@@ -2225,7 +2229,7 @@ export function App() {
     </ProjectGitHubContext.Provider>
     </BoardNoticeContext.Provider>
     </BoardRecoverContext.Provider>
-    </BoardEditContext.Provider>
+    </BoardEditAwayContext.Provider></BoardEditContext.Provider>
     </BoardPickupContext.Provider>
     </BoardReviewSwitchContext.Provider>
     </TaskRefContext.Provider>

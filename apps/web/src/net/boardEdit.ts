@@ -3,6 +3,7 @@ import type { Device } from './approval';
 import { signedBoardFinish } from './boardFinish';
 import type { Live } from './live';
 import { boardFullKey, refusalKey } from './refusal';
+import { answerLost } from './requestKey';
 import { TASK_TRANSFER_CAPABILITY, TASK_TRANSFER_SHARED_CAPABILITY, type TransferRequest, type TransferResult } from './taskTransfer';
 
 export const BOARD_EDIT_CAPABILITY = 'board.edit.v1';
@@ -33,6 +34,8 @@ export type ClaimRevision = NonNullable<agora.v1.TaskReadResult.$Properties['cla
 type Edit = Omit<agora.v1.BoardEdit.$Properties, 'projectId' | 'edit'>;
 
 export interface BoardEditApi {
+  /** F518994: the link is away: the last live api with every write refused unsent; only an open dialog reads it (BoardEditAwayContext). */
+  away?: true;
   byId?: boolean;
   read?: (projectId: string, taskId: string) => Promise<agora.v1.TaskReadResult.$Properties>;
   edit?: (projectId: string, edit: Edit) => Promise<void>;
@@ -165,12 +168,25 @@ export function boardEditApi(command: Live['command'], caps: readonly string[], 
 
 export function boardEditError(error: unknown): string {
   const { code, params } = (error ?? {}) as { code?: string; params?: Record<string, string> };
+  // F518994: sent, and its answer was lost (the link ended, or the machine did not answer the hub): it may be done; nothing resends it.
+  if (answerLost((error ?? {}) as { code?: string })) return 'board-task-answer-lost';
   if (code === 'protocol.invalid_message' && params?.field === 'claim_revision') return 'board-task-claim-changed';
   // ADR-0163 Amendment A: the task or its claim changed since the window read it.
   if (code === 'task.finish_stale') return 'board-task-claim-changed';
   if (code === 'board.full') return boardFullKey(params);
   if (code === 'auth.forbidden') return 'board-task-forbidden';
+  if (code === 'link.away') return 'link-offline';
   // ADR-0163 Amendment B: the machine did not take this window's signature on a finish; an older hub drops it on the way.
   if (code === 'approval.signature_invalid') return params?.hub === 'old' ? 'board-task-finish-hub-old' : 'board-task-finish-signature';
   return (code && refusalKey(code)) || 'board-task-request-failed';
+}
+
+/** F518994: `api` while the window's link is away: the same slots, so an open editor stays as it was, and every request refused unsent
+ *  with the window's offline words (`link-offline`). */
+export function awayBoardEdit(api: BoardEditApi): BoardEditApi {
+  const refused = () => Promise.reject({ code: 'link.away' });
+  const away: BoardEditApi = { ...api, away: true };
+  for (const key of ['read', 'edit', 'takeBack', 'transfer', 'finish'] as const) if (api[key]) (away as Record<string, unknown>)[key] = refused;
+  if (api.machine) away.machine = (nodeId: string) => { const m = api.machine?.(nodeId); return m ? awayBoardEdit(m) : undefined; };
+  return away;
 }

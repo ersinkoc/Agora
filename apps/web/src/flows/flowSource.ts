@@ -1,7 +1,8 @@
 // t-6005 (ADR-0169 decision 7): what the window knows of each project's flow, and what it may do with it. The wiring (S5b, after the
 // node driver t-6003 S3b) fills it from `FlowChanged`, `TaskSnapshot.flow_run` and the machines' capabilities, and sends `FlowEnable` and
 // `FlowStop`; until then only the demo window (`?demo-flow`) has a source. With none, nothing of flows is drawn.
-import { createContext, useContext, useLayoutEffect, useMemo, useRef } from 'react';
+import { createContext, useContext } from 'react';
+import { useHeldOverLink } from '../net/overLink';
 import type { SpecialistPin } from '../net/flowEnable';
 import { teamBoard, teamKey, type TeamRoleName } from '../net/team';
 import { foldProjectId } from '../terminal/typingGrant';
@@ -170,13 +171,8 @@ export function awayFlowSource(source: FlowSource): FlowSource {
   return { ...shown, away: true, reviewSwitch: () => undefined, ...(enable ? { enable: () => Promise.reject('link-offline') } : {}) };
 }
 
-/** F518993: the flows' source over the window's link: the live one, else, while the link is away from this very `hub` (a session; a Lock,
- *  a sign-out or another person gives another or none) and its view is still `shown`, the last live one with nothing it may send. An open
- *  Set up and its words stay; the source of the return decides again. */
-export function useFlowSourceOverLink(live: FlowSource | undefined, hub: object | undefined, shown: boolean): FlowSource | undefined {
-  // The last committed source, remembered in a layout effect (render stays pure); the render the link drops in reads the one before it.
-  const held = useRef<{ hub: object; source: FlowSource } | undefined>(undefined);
-  useLayoutEffect(() => { held.current = !hub ? undefined : live ? { hub, source: live } : held.current; }, [live, hub]);
-  const h = !live && hub ? held.current : undefined;
-  return useMemo(() => live ?? (hub && shown && h?.hub === hub ? awayFlowSource(h.source) : undefined), [live, hub, shown, h]);
+/** F518993: the flows' source over the window's link: the live one, else, while the link is away from this very `hub` and its view is still
+ *  `shown`, the last live one with nothing it may send (net/overLink.ts). */
+export function useFlowSourceOverLink(live: FlowSource | undefined, hub: object | undefined, linkLive: boolean, shown: boolean): FlowSource | undefined {
+  return useHeldOverLink(live, hub, linkLive, shown, awayFlowSource);
 }

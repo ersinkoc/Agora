@@ -35,7 +35,7 @@ import { flowKey as flowKeyOf, useProjectFlow } from '../flows/flowSource';
 import { hubNow } from '../net/hubClock';
 import { ArchiveDone, archivableDone } from './ArchiveDone';
 import { boardEditError, PRIORITIES, priorityKey, waitsForReview, type BoardEditApi } from '../net/boardEdit';
-import { BoardEditContext, BoardLateEdits, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
+import { BoardEditAwayContext, BoardEditContext, BoardLateEdits, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
 import { BoardRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
 import { FoldedLane, LaneEdge, LaneFold, laneStyle } from './BoardLaneFrame';
@@ -525,6 +525,10 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   // ADR-0163 (t-6186): a machine's own board takes the owner's edits where that machine offers them (`board.stage.v1`), sent to it.
   const writerId = board.writer?.id;
   const api = useMemo(() => writerId ? editing?.machine?.(writerId) : editing, [writerId, editing]);
+  // F518994: an open dialog alone goes on over a dropped link, with the held edits in their away form; the board's buttons read `api`.
+  const awayEditing = useContext(BoardEditAwayContext);
+  const awayApi = useMemo(() => writerId ? awayEditing?.machine?.(writerId) : awayEditing, [writerId, awayEditing]);
+  const dialogEdits = api ?? awayApi;
   // Where a person moves and adds cards: the hub's shared board, or a machine's own board that takes it.
   const editable = !!board.shared || !!board.writer;
   // ADR-0155 point 10: each card says its holder's team role, and the Board filters by it.
@@ -545,15 +549,22 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
     const clock = setInterval(() => setNow(hubNow()), 30_000);
     return () => clearInterval(clock);
   }, [anyClaims]);
-  const dialogTask = dialog?.task ? board.tasks.find(task => task.id === dialog.task) : undefined;
+  const boardTask = dialog?.task ? board.tasks.find(task => task.id === dialog.task) : undefined;
+  // F518994: a task deleted while its dialog is open stays shown as it was last, so what was typed is seen before it goes.
+  const lastTask = useRef<BoardTaskModel | undefined>(undefined);
+  useLayoutEffect(() => { if (boardTask) lastTask.current = boardTask; }, [boardTask]);
+  const dialogTask = boardTask ?? (dialog?.task && lastTask.current?.id === dialog.task ? lastTask.current : undefined);
+  // Said only with the live edits back: until then (the return's snapshot and the rows that follow it) a missing task is not yet news.
+  const dialogGone = !!dialogTask && !boardTask && !!api;
   // t-6381 (#1279): a card on a machine's own board opens its details read from that machine, read-only: the hub board's edits
   // (Edit task, Archive, the backlog moves) are not offered there, since that board keeps no Archive and its moves are on the card.
   // t-6432: a person's Mark done or Send to review moved there from the card is asked in them, at the claim revision read.
-  const detailsApi = useMemo(() => writerId && api
-    ? { ...(api.read ? { read: api.read } : {}), ...(api.finish ? { finish: api.finish } : {}) }
-    : api, [writerId, api]);
-  const activeDialog = dialog && api && detailsApi && (!dialog.task || dialogTask) &&
-    <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : dialog.todo ? 'create-todo' : 'create')} board={board} task={dialogTask} api={dialog.task ? detailsApi : api}
+  const detailsApi = useMemo(() => writerId && dialogEdits
+    ? { ...(dialogEdits.read ? { read: dialogEdits.read } : {}), ...(dialogEdits.finish ? { finish: dialogEdits.finish } : {}), ...(dialogEdits.away ? { away: true as const } : {}) }
+    : dialogEdits, [writerId, dialogEdits]);
+  const activeDialog = dialog && dialogEdits && detailsApi && (!dialog.task || dialogTask) &&
+    <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : dialog.todo ? 'create-todo' : 'create')} board={board} task={dialogTask} api={dialog.task ? detailsApi : dialogEdits}
+      {...(dialogGone ? { gone: true } : {})}
       lookup={dialog.lookup} intent={dialog.intent} todo={dialog.todo} returnFocus={dialog.trigger} fallbackFocus={() => root.current} onNavigate={onNavigate}
       onOpenTask={id => setDialog(current => current === dialog ? { task: id, trigger: dialog.trigger } : current)}
       onClose={() => setDialog(current => current === dialog ? undefined : current)} />;
