@@ -2311,6 +2311,29 @@ pub fn write_private(path: &std::path::Path, contents: &[u8]) -> io::Result<()> 
     })
 }
 
+/// Creates a new, empty file private from its first byte. SQLite's `VACUUM INTO` can fill an
+/// existing empty file; pre-creating it avoids exposing a hub backup under the caller's umask.
+pub fn create_private_new(path: &std::path::Path) -> io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600);
+        options.open(path)
+    }
+    #[cfg(windows)]
+    {
+        windows::create_private_new(path, 0)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+    }
+}
+
 /// t-10976: [`write_private`] without its syncs: private and whole in the same way (written beside `path` and renamed over it), but
 /// neither the file nor its folder is synced, so it costs a fraction of a millisecond, not a disk's flush. What it wrote survives the
 /// writing process being killed (the kernel has it), not a power loss or a hard reset, which may leave the old file, an empty one or

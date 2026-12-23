@@ -1638,23 +1638,18 @@ pub fn check_import(path: &Path) -> Result<(), ImportRefusal> {
 /// what is put in place is what was checked. A copy of the file alone leaves out the commits still in the log of a hub that stopped
 /// without closing its database (t-832 F2270). Never over an existing file; `out` is removed again when the copy or its check fails.
 pub fn copy_for_import(src: &Path, out: &Path) -> Result<(), StoreError> {
-    if out.exists() {
-        return Err(StoreError(format!("{} already exists", out.display())));
+    if out.to_str().is_none() {
+        return Err(StoreError("import path is not valid UTF-8".into()));
     }
-    let path = out
-        .to_str()
-        .ok_or_else(|| StoreError("import path is not valid UTF-8".into()))?;
-    let copied = Connection::open_with_flags(src, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .and_then(|conn| conn.execute("VACUUM INTO ?1", [path]))
-        .map_err(StoreError::from)
-        .and_then(|_| {
-            check_import(out).map_err(|r| StoreError(format!("the copy is refused: {r:?}")))
-        })
+    let conn = Connection::open_with_flags(src, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    vacuum_into(&conn, out)?;
+    let checked = check_import(out)
+        .map_err(|r| StoreError(format!("the copy is refused: {r:?}")))
         .and_then(|()| repair_producers(out));
-    if copied.is_err() {
+    if checked.is_err() {
         let _ = std::fs::remove_file(out);
     }
-    copied
+    checked
 }
 
 /// ADR-0086 step 4 (the drill): raises each producer's numbering to at least the highest number its events hold, never lowers it. A
@@ -1716,7 +1711,7 @@ pub fn export_from(src: &Connection, out: &Path) -> Result<(), StoreError> {
     if out.exists() {
         return Err(StoreError(format!("{} already exists", out.display())));
     }
-    vacuum_into(src, out).inspect_err(|_| remove_copy(out))?;
+    vacuum_into(src, out)?;
     keep_exported_only(out).inspect_err(|_| remove_copy(out))
 }
 
@@ -1728,14 +1723,24 @@ fn remove_copy(out: &Path) {
 }
 
 fn vacuum_into(src: &Connection, dest: &Path) -> Result<(), StoreError> {
-    if dest.exists() {
-        return Err(StoreError(format!("{} already exists", dest.display())));
-    }
     let path = dest
         .to_str()
         .ok_or_else(|| StoreError("backup path is not valid UTF-8".into()))?;
-    src.execute("VACUUM INTO ?1", [path])?;
-    Ok(())
+    let file = agora_platform::create_private_new(dest).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            StoreError(format!("{} already exists", dest.display()))
+        } else {
+            io_error(e)
+        }
+    })?;
+    drop(file);
+    match src.execute("VACUUM INTO ?1", [path]) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(dest);
+            Err(StoreError::from(e))
+        }
+    }
 }
 
 /// The export's allow-list on a fresh copy at `out` (see [`SqliteStore::export_to`]).
@@ -1794,14 +1799,14 @@ pub fn restore(from: &Path, dest: &Path) -> Result<Option<String>, StoreError> {
     let alone = Alone::take(dest)?;
     let tmp = beside(dest, ".restoring");
     let _ = std::fs::remove_file(&tmp);
-    let tmp_str = tmp
-        .to_str()
-        .ok_or_else(|| StoreError("restore path is not valid UTF-8".into()))?;
+    if tmp.to_str().is_none() {
+        return Err(StoreError("restore path is not valid UTF-8".into()));
+    }
     // Materialize `from` together with its `-wal` sidecar into a standalone file before anything moves.
     let materialized =
         Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .and_then(|conn| conn.execute("VACUUM INTO ?1", [tmp_str]))
-            .map_err(StoreError::from);
+            .map_err(StoreError::from)
+            .and_then(|conn| vacuum_into(&conn, &tmp));
     if let Err(e) = materialized {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
@@ -2434,14 +2439,44 @@ mod tests {
         s.set_setting("k", b"v").unwrap();
         let backup = d.join("backup.db");
         s.backup_to(&backup).unwrap();
+        let before = std::fs::read(&backup).unwrap();
+        assert_eq!(
+            agora_platform::read_private_file(&backup, 16 * 1024 * 1024).unwrap(),
+            before
+        );
+        let exists = s.backup_to(&backup).unwrap_err().to_string();
+        assert!(exists.contains(backup.to_str().unwrap()) && exists.contains("already exists"));
+        assert_eq!(std::fs::read(&backup).unwrap(), before);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&backup).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "a backup contains private hub data");
+            let link = d.join("backup-link.db");
+            std::os::unix::fs::symlink(&backup, &link).unwrap();
+            assert!(s.backup_to(&link).is_err(), "never follow a backup link");
+            assert_eq!(std::fs::read(&backup).unwrap(), before);
+            let dangling_target = d.join("missing.db");
+            let dangling_link = d.join("dangling-link.db");
+            std::os::unix::fs::symlink(&dangling_target, &dangling_link).unwrap();
+            let refusal = s.backup_to(&dangling_link).unwrap_err().to_string();
+            assert!(refusal.contains(dangling_link.to_str().unwrap()));
+            assert!(!dangling_target.exists());
+            assert!(std::fs::symlink_metadata(&dangling_link).is_ok());
+        }
         // Writes after the backup are lost by restoring it, until the node replays them.
         for i in 4..=5 {
             s.append("n", i, 0, &[i as u8]).unwrap();
         }
-        assert!(s.backup_to(&backup).is_err(), "must not overwrite a backup");
         drop(s);
 
         restore(&backup, &live).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&live).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         assert!(d.join("hub.db.before-restore").exists());
         let s = SqliteStore::open(&live).unwrap();
         assert_eq!(s.acked("n").unwrap(), 3);
@@ -3251,6 +3286,14 @@ mod tests {
         // Still open: the setting is in the log, not yet in the file.
         let out = d.join("copy.db");
         copy_for_import(&src, &out).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         drop(s);
         let c = SqliteStore::open(&out).unwrap();
         assert_eq!(

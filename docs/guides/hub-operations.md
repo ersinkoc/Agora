@@ -19,7 +19,10 @@ for example `agora hub ca path --hub-dir 'D:\Team files\hub'`.
 
 1. While the hub is running, run `agora hub backup` and save the path it prints. The hub keeps the newest
    seven backups it names itself by default. For a copy you keep yourself, use `agora hub backup FILE` with
-   a new filename. Keep the copy private. The database backup leaves out separate files such as keys.
+   a new filename. Keep the copy private: it holds history, sign-in data and password hashes. The database backup
+   leaves out separate files such as keys.
+   For a backup made by Agora 0.3.95 or earlier on Linux or macOS, check its permissions with `ls -l FILE`; if anyone
+   besides you can read it, run `chmod 600 FILE` before moving or sharing it.
 2. When you need to restore, keep a separate copy of the current state first. Stop the hub using its
    service manager, or use `agora down` if you started Agora yourself. Check with `agora status`.
 3. Run `agora hub restore FILE` with the backup you chose. The previous database stays beside the restored
