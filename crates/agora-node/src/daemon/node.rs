@@ -1803,6 +1803,7 @@ impl Node {
                         // ADR-0170 decision 5 (D1): what a granted start's plan check reads, from the same readings.
                         {
                             let mut plans = plans_tick.lock().unwrap_or_else(|e| e.into_inner());
+                            plans.clock(at_ms);
                             for (kind, raw) in &file_quota {
                                 plans.offer_raw(kind, raw, at_ms);
                             }

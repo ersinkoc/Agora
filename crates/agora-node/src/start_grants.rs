@@ -579,6 +579,17 @@ pub struct PlanReadings {
 const MAX_PLAN_ROWS: usize = 256;
 
 impl PlanReadings {
+    /// The node's clock at the start of a readings tick. A backward correction must not leave the old future timestamp
+    /// ahead of every fresh reading until the clock catches up. Keep the reading, but age it from this tick at most.
+    pub fn clock(&mut self, now_ms: u64) {
+        for row in self.rows.values_mut() {
+            row.2 = row.2.min(now_ms);
+        }
+        for since in self.working.values_mut() {
+            *since = (*since).min(now_ms);
+        }
+    }
+
     /// A raw plan reading of `kind` (a usage file's `[quota]` line or a status line), bounded as the hub is sent it (ADR-0156); its time
     /// is the line's own when it has one, never later than `now_ms`. One that does not bound is ignored.
     pub fn offer_raw(&mut self, kind: &str, raw: &agora_adapters::usage::QuotaRaw, now_ms: u64) {
@@ -1525,6 +1536,57 @@ mod tests {
             }
         ));
         assert_eq!(p.plan("gemini", true, NOW + 11 * 60_000), Plan::Clear);
+    }
+
+    #[test]
+    fn a_plan_reading_after_clock_rollback_ages_again_and_accepts_new_readings() {
+        let mut p = PlanReadings::default();
+        p.working_now(["codex"], NOW);
+        p.offer("codex", "five_hour", 20, NOW + HOUR_MS, NOW);
+        assert!(matches!(p.plan("codex", true, NOW), Plan::Seen { .. }));
+        // The node's tick sees a three-hour wall correction. The old reading is retained with a bounded fresh age.
+        let back = NOW - 3 * HOUR_MS;
+        p.clock(back);
+        assert!(matches!(p.plan("codex", true, back), Plan::Seen { .. }));
+        assert_eq!(
+            p.plan("codex", true, back + PLAN_UNKNOWN_MS + 1),
+            Plan::Unknown,
+            "the old low reading cannot stay fresh until the old wall time returns"
+        );
+        // A new high reading from the corrected time replaces the clamped low one at once.
+        p.offer("codex", "five_hour", 95, NOW + HOUR_MS, back + 1);
+        assert!(matches!(
+            p.plan("codex", true, back + 1),
+            Plan::Seen {
+                used_percent: 95,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn an_idle_kinds_reading_survives_a_clock_correction_and_a_small_tick_race() {
+        let mut p = PlanReadings::default();
+        p.offer("codex", "five_hour", 95, NOW + HOUR_MS, NOW);
+        // An idle kind writes no new reading; the reset time still bounds this one.
+        let back = NOW - 3 * HOUR_MS;
+        p.clock(back);
+        assert!(matches!(
+            p.plan("codex", true, back),
+            Plan::Seen {
+                used_percent: 95,
+                ..
+            }
+        ));
+        // The start read its wall time just before the tick offered a reading 5 ms later.
+        p.offer("codex", "five_hour", 96, NOW + HOUR_MS, back + 5);
+        assert!(matches!(
+            p.plan("codex", true, back),
+            Plan::Seen {
+                used_percent: 96,
+                ..
+            }
+        ));
     }
 
     #[test]
