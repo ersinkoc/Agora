@@ -491,7 +491,7 @@ fn withdraw_task_prompts(
     for (tag, given) in queued {
         // Out of the agent's queue first; only then forgotten here.
         if ctx.sup().adapter_unqueue(&given.agent, tag) {
-            ctx.chat.drop_queued(&given.agent, &[tag], now);
+            ctx.chat.drop_queued_on_purpose(&given.agent, &[tag], now);
             dropped += mesh.dispatches().dropped(&given.agent, &[tag]).len();
         }
     }

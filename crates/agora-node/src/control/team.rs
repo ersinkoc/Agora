@@ -321,7 +321,7 @@ pub(crate) fn give_back_untyped(
     for (tag, given) in queued {
         // Out of the agent's queue first; only then forgotten here. One the queue is sending stays with the queue's own report.
         if ctx.sup().adapter_unqueue(&given.agent, tag) {
-            ctx.chat.drop_queued(&given.agent, &[tag], now);
+            ctx.chat.drop_queued_on_purpose(&given.agent, &[tag], now);
             back.extend(mesh.dispatches().dropped(&given.agent, &[tag]));
         }
     }

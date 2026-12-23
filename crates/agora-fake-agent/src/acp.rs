@@ -578,6 +578,17 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                         )?;
                     }
                     "crash" => std::process::exit(3),
+                    // F519067: a turn that ends the agent a moment later, so a prompt the person queues behind it is dropped by the node
+                    // (its adapter ended), with its words kept.
+                    "slow-crash" => {
+                        update(
+                            out,
+                            &session,
+                            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working"}}),
+                        )?;
+                        std::thread::sleep(Duration::from_millis(2500));
+                        std::process::exit(3)
+                    }
                     "crash-loud" => {
                         eprintln!(
                             "fatal: free usage limit reached (token: fake0123456789abcdefghijklmn)"

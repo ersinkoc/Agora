@@ -878,7 +878,8 @@ before it reads anything new, so the snapshot shows the earlier turns with their
 shows (a rotated file keeps that mark even when no whole entry fits): ids never start again at 1, unless the file was purged or
 removed by retention. A tool call or a plan from before the restart is changed in place under its id. A permission entry
 still pending in the file is shown cancelled (a request still open is asked again under a new approval id), and a prompt still queued
-there is dropped with an `adapter.queue_dropped` notice (also one the old node sent in its last unwritten second: the file cannot tell).
+there is dropped with an `adapter.queue_dropped` notice (also one the old node sent in its last unwritten second: the file cannot tell),
+one per prompt, which keeps the prompt's words in its text (F519067, `docs/specs/adapter-protocol.md`).
 What the file holds is held to the shapes and bounds of live entries before it is shown. An agent that loads its session on resume
 replays its conversation (ACP `session/load`, passed on by `agora acp-bridge` as chat before it answers the session's start): the
 node shows that replay only when it holds none of the conversation, so every turn appears once. A fresh start ("Start again") that went through begins a new file (the earlier

@@ -960,6 +960,7 @@ notice-adapter-agent_exited = Ajan durdu (adım { $stage }, çıkış kodu { $ex
 notice-adapter-agent_refused = Ajan başlamayı reddetti (adım { $stage }, hata { $rpc_code }): { $detail }
 notice-adapter-no_answer = Ajan bu isteği { $waited_ms } ms içinde aldığını onaylamadı. Hâlâ üzerinde çalışıyor olabilir.
 notice-adapter-queue_dropped = Bekleyen { $count } istem gönderilmedi: sıra kuyruk atılarak iptal edildi, ajan sona erdi ya da bir istem gönderilemedi.
+notice-adapter-queue_dropped-one = Bekleyen bir istem gönderilmedi: sıra kuyruk atılarak iptal edildi, ajan sona erdi ya da istem gönderilemedi.
 notice-adapter-output_dropped = Agora yeniden başlarken ajan çalışmaya devam etti. O sırada söylediklerinin { $bytes } baytı kaybedildi; bu yüzden konuşmanın o zamana ait bir kısmı eksik olabilir.
 notice-agent-transcript_unavailable = { $reason ->
     [gone] Bu ajanın konuşma dosyası artık yok, bu yüzden sohbeti burada duruyor. Terminal hâlâ her şeyi gösteriyor.
@@ -3603,6 +3604,9 @@ permission-cancelled = Yanıtlanmadı
 permission-show = İsteği göster
 chat-queued-mark = Bekliyor
 chat-not-sent-mark = Gönderilmedi
+chat-send-again = Yeniden gönder
+chat-not-sent-cut = Bu mesajın sonu saklanmadı.
+chat-not-sent-images = Taşıdığı { $count } resim saklanmadı: yeniden ekleyin.
 session-effort = Efor
 session-on = Açık
 session-off = Kapalı

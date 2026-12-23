@@ -2256,6 +2256,43 @@ mod tests {
         assert!(said.ends_with("request) boom"), "{said:?}");
     }
 
+    /// F519067: a node now keeps a dropped prompt's words in the text of its `adapter.queue_dropped` notice. This client says the notice
+    /// from its code and parameters only, as before: the words change nothing in what it shows, and nothing counts as waiting.
+    #[test]
+    fn a_drop_notice_with_words_reads_as_before_and_leaves_nothing_waiting() {
+        let notice = |text: &str| {
+            let mut n = ChatEntry {
+                entry_id: 9,
+                role: ChatRole::Agent as i32,
+                kind: ChatKind::Notice as i32,
+                text: text.into(),
+                code: "adapter.queue_dropped".into(),
+                ..Default::default()
+            };
+            n.params.insert("count".into(), "1".into());
+            n.params.insert("entries".into(), "7".into());
+            n
+        };
+        let t = |id: &str, args: &[(&str, Arg)]| {
+            let args: Vec<String> = args.iter().map(|(k, _)| (*k).to_string()).collect();
+            format!("{id}[{}]", args.join(","))
+        };
+        let with = render_chat(
+            &[notice("do this too")],
+            "a",
+            "",
+            (160, 24),
+            false,
+            &t,
+            false,
+        )
+        .join("\n");
+        let without = render_chat(&[notice("")], "a", "", (160, 24), false, &t, false).join("\n");
+        assert_eq!(with, without);
+        assert!(!with.contains("do this too"), "{with}");
+        assert_eq!(crate::chat::waiting(&[notice("do this too")]), 0);
+    }
+
     #[test]
     fn the_chat_shows_the_last_lines_and_drops_what_an_agent_could_use_to_drive_the_terminal() {
         let entry = |role: ChatRole, kind: ChatKind, text: &str| ChatEntry {

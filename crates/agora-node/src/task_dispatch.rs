@@ -364,6 +364,12 @@ impl Dispatches {
         (held, queued)
     }
 
+    /// Whether the prompt queued for `agent` under `tag` is a dispatch (its task goes back to the board when it is not sent). F519067:
+    /// such a prompt keeps no words in the notice that drops it, so nobody is offered to send the task again.
+    pub fn is_queued(&self, agent: &AgentId, tag: u64) -> bool {
+        self.st().queued.contains_key(&(agent.clone(), tag))
+    }
+
     /// A queued prompt left the queue: sent (forgotten) or not (its task, to give back).
     pub fn dequeued(&self, agent: &AgentId, tag: u64, sent: bool) -> Option<Given> {
         let g = self.st().queued.remove(&(agent.clone(), tag));

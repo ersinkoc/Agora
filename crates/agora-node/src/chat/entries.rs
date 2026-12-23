@@ -159,21 +159,50 @@ impl Transcript {
         }
     }
 
-    /// [`ChatBoard::drop_queued`] on this transcript.
-    pub(super) fn drop_queued(&mut self, entry_ids: &[u64], now_ms: u64) {
+    /// [`ChatBoard::drop_queued`] on this transcript. With `words` (F519067: the node dropped them, not the person), each prompt gets a
+    /// notice of its own whose text is the prompt's words, so a client that opens the conversation later can give them back; without,
+    /// one notice names them all, as before.
+    pub(super) fn drop_queued(&mut self, entry_ids: &[u64], now_ms: u64, words: bool) {
+        let mut said: Vec<(u64, String, usize)> = Vec::with_capacity(entry_ids.len());
         for id in entry_ids {
             if let Some(i) = self.index(*id) {
+                if let Some(e) = self.entries.get(i) {
+                    said.push((*id, e.text.clone(), e.attachments.len()));
+                }
                 self.take_out(i);
+            } else {
+                said.push((*id, String::new(), 0));
             }
         }
-        let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), now_ms);
-        n.code = "adapter.queue_dropped".into();
-        let ids: Vec<String> = entry_ids.iter().map(u64::to_string).collect();
-        n.params = HashMap::from([
-            ("count".to_string(), entry_ids.len().to_string()),
-            ("entries".to_string(), ids.join(",")),
-        ]);
-        self.add(n, now_ms);
+        if !words {
+            let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), now_ms);
+            n.code = QUEUE_DROPPED.into();
+            let ids: Vec<String> = entry_ids.iter().map(u64::to_string).collect();
+            n.params = HashMap::from([
+                ("count".to_string(), entry_ids.len().to_string()),
+                ("entries".to_string(), ids.join(",")),
+            ]);
+            self.add(n, now_ms);
+            return;
+        }
+        for (id, text, images) in said {
+            // The words as the ring held them: an entry's text is at most `MAX_ENTRY_BYTES`, cut on a character boundary when it was
+            // longer, which only a text this close to the cap can be.
+            let at_cap = text.len() + 4 > MAX_ENTRY_BYTES;
+            let mut n = entry(ChatRole::Agent, ChatKind::Notice, text, now_ms);
+            n.code = QUEUE_DROPPED.into();
+            n.params = HashMap::from([
+                ("count".to_string(), "1".to_string()),
+                ("entries".to_string(), id.to_string()),
+            ]);
+            if at_cap {
+                n.params.insert("cut".to_string(), "true".to_string());
+            }
+            if images > 0 {
+                n.params.insert("images".to_string(), images.to_string());
+            }
+            self.add(n, now_ms);
+        }
     }
 
     /// ADR-0104 C1: fills an empty transcript (one that never gave an id) from what its file gave back, and numbers on from the
@@ -259,14 +288,29 @@ impl Transcript {
                 e.permission_outcome = PermissionOutcome::Cancelled as i32;
             });
         }
-        let queued: Vec<u64> = self
+        // The queue that held them ended with the earlier node: the person did not drop them, so their words stay (F519067). A task's
+        // prompt, known by its first line (the earlier node's dispatches died with it), keeps none: nobody is offered to send it again.
+        let queued: Vec<(u64, bool)> = self
             .entries
             .iter()
             .filter(|e| e.queued)
-            .map(|e| e.entry_id)
+            .map(|e| (e.entry_id, is_task_prompt(&e.text)))
             .collect();
-        if !queued.is_empty() {
-            self.drop_queued(&queued, now_ms);
+        let tasks: Vec<u64> = queued
+            .iter()
+            .filter(|(_, t)| *t)
+            .map(|(id, _)| *id)
+            .collect();
+        let typed: Vec<u64> = queued
+            .iter()
+            .filter(|(_, t)| !*t)
+            .map(|(id, _)| *id)
+            .collect();
+        if !tasks.is_empty() {
+            self.drop_queued(&tasks, now_ms, false);
+        }
+        if !typed.is_empty() {
+            self.drop_queued(&typed, now_ms, true);
         }
         true
     }
@@ -688,6 +732,11 @@ pub(super) fn plan_status_valid(status: i32) -> i32 {
         Ok(ToolStatus::Failed) | Err(_) => 0,
         Ok(s) => s as i32,
     }
+}
+
+/// F519067: whether a queued entry's words are a task's prompt the node built: its whole first line is the task prompt's own.
+pub(super) fn is_task_prompt(text: &str) -> bool {
+    text.split('\n').next() == Some(agora_mesh::dispatch::PROMPT_FIRST_LINE)
 }
 
 pub(super) fn entry(role: ChatRole, kind: ChatKind, text: String, at_ms: u64) -> ChatEntry {

@@ -1022,16 +1022,43 @@ impl ChatBoard {
         }
     }
 
-    /// ADR-0090: queued prompts that will not be sent. Their entries leave the transcript (a new subscriber never sees them) and a
-    /// notice with the stable code `adapter.queue_dropped`, the count and (#908) `entries`, the ids of exactly those entries joined
-    /// by commas, says so to everyone following; a client that holds one of them clears its waiting mark, and only for those (one
-    /// failed send among several queued prompts drops that one only).
+    /// ADR-0090: queued prompts the node will not send, though nobody dropped them (their adapter ended, a send failed or was lost, the
+    /// agent was stopped). Their entries leave the transcript (a new subscriber never sees them, and no client counts them as waiting)
+    /// and a notice with the stable code `adapter.queue_dropped` says so to everyone following: (#908) `count` and `entries`, the ids
+    /// of exactly the entries it drops, so a client that holds one of them marks it not sent, and only those. F519067: one notice per
+    /// prompt (`count` 1), its text the prompt's words as the ring held them, `cut` when they were cut at the entry's cap and `images`
+    /// with how many images it carried (not kept), so a client that opens the conversation later can still give the words back.
     pub fn drop_queued(&self, agent: &AgentId, entry_ids: &[u64], now_ms: u64) {
         if entry_ids.is_empty() {
             return;
         }
         let mut g = self.lock();
-        slot(&mut g, agent, self.wake.as_ref()).drop_queued(entry_ids, now_ms);
+        slot(&mut g, agent, self.wake.as_ref()).drop_queued(entry_ids, now_ms, true);
+    }
+
+    /// [`Self::drop_queued`] for prompts the node could not send, of which those `given_back` names are dispatch prompts whose tasks go
+    /// back to the board (F519067): those keep no words (one notice for them, first), the person's own keep theirs.
+    pub fn drop_queued_split(
+        &self,
+        agent: &AgentId,
+        entry_ids: &[u64],
+        now_ms: u64,
+        given_back: impl Fn(u64) -> bool,
+    ) {
+        let (tasks, typed): (Vec<u64>, Vec<u64>) =
+            entry_ids.iter().partition(|id| given_back(**id));
+        self.drop_queued_on_purpose(agent, &tasks, now_ms);
+        self.drop_queued(agent, &typed, now_ms);
+    }
+
+    /// [`Self::drop_queued`] for prompts dropped on purpose: the person's own "drop the queue" with a cancel, or a dispatch prompt given
+    /// back with its task. One notice names them all and keeps no words, as before F519067.
+    pub fn drop_queued_on_purpose(&self, agent: &AgentId, entry_ids: &[u64], now_ms: u64) {
+        if entry_ids.is_empty() {
+            return;
+        }
+        let mut g = self.lock();
+        slot(&mut g, agent, self.wake.as_ref()).drop_queued(entry_ids, now_ms, false);
     }
 
     /// ADR-0110 decision 6: the prompt of entry `entry_id` went to an adapter of `kind` that did not answer within `waited_ms`, so it

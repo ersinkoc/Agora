@@ -333,6 +333,194 @@ fn a_structured_agent_mid_turn_outlives_its_node_and_its_waiting_request_is_aske
     wait_for("the next answer", || said(&node, &id, "after"));
 }
 
+/// F519067, agent-305's question 1: a chat agent the holder keeps over its node's restart (an update: `agora down`, `agora`) has a
+/// prompt queued behind its running turn. The queue was the earlier node's; what does the next node do with that prompt once the turn
+/// ends: send it, or drop it with its notice although the agent lives? Today: dropped with its notice, which keeps its words.
+#[test]
+fn a_prompt_queued_behind_a_kept_agents_turn_over_its_nodes_restart() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::with_args("queued-kept", &["--turns"]);
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let send = |node: &Node, text: &str| -> bool {
+        let mut c = Client::connect(node.socket().unwrap()).expect("control");
+        match c
+            .call(Cmd::AgentPrompt(v1::AgentPrompt {
+                attachment_ids: Vec::new(),
+                agent_id: id.clone(),
+                text: text.into(),
+            }))
+            .unwrap()
+            .unwrap()
+            .result
+        {
+            Some(Ok_::AgentPrompt(r)) => r.queued,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(!send(&node, "hold:busy"), "the first prompt is sent");
+    wait_for("the turn to run", || said(&node, &id, "busy"));
+    assert!(
+        send(&node, "after the turn"),
+        "the second one waits behind the turn"
+    );
+    let pid = pid_of(&node, &id);
+    drop(node);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(alive(pid), "the adapter ended with its node");
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up again");
+    // The held turn ends.
+    std::fs::write(rig.folder.join("go.txt"), "go").unwrap();
+    wait_for("the agent to be idle", || {
+        state_of(&node, &id) == Some(AgentState::Idle)
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    let entries = node.chat.snapshot(&AgentId::new(id.clone()));
+    // Sent: the agent answered it (the fake adapter says a prompt back); a drop notice carrying the words is not that.
+    let sent = entries.iter().any(|e| {
+        e.role == v1::ChatRole::Agent as i32 && e.code.is_empty() && e.text == "after the turn"
+    });
+    let dropped: Vec<&v1::ChatEntry> = entries
+        .iter()
+        .filter(|e| e.code == "adapter.queue_dropped")
+        .collect();
+    eprintln!("F519067 Q1: answered after the restart: {sent}; drop notices: {dropped:?}");
+    // What happens today: the next node does not hold the earlier node's queue, so the prompt is dropped with its notice, which keeps
+    // its words (F519067), and it is never sent, although the agent lives and is idle again.
+    assert!(!sent, "the queued prompt was sent after the restart");
+    assert!(
+        dropped.iter().any(|e| e.text == "after the turn"),
+        "{entries:?}"
+    );
+}
+
+/// F519067, agent-305's question 2: a dispatched task's prompt waits behind a kept chat agent's turn when its node restarts (the
+/// project's own board kept over it). Once the turn ends, the task is open again and its prompt was never sent; the notice that
+/// drops it keeps no words.
+#[test]
+fn a_dispatched_task_queued_behind_a_kept_agents_turn_over_its_nodes_restart() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::with_args("kept-task", &["--turns"]);
+    let node = rig.node();
+    let id = started(&rig, &node);
+    // The node keeps this project's own board over a restart only with `board.local_review` (F518958, t-13725): set, and in force
+    // from the next node on, so the card is there to look at after the restart below.
+    let project = node.ledger.get(&id).expect("ledger").project_id;
+    std::fs::write(
+        rig.root.join("data/policy"),
+        format!("board.local_review = {project}\n"),
+    )
+    .unwrap();
+    drop(node);
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up again");
+    let socket = rig.root.join("m").join(format!("{id}.sock"));
+    let tool = |name: &str, args: serde_json::Value| -> serde_json::Value {
+        let answer = mesh_call(&socket, name, args).expect("the mesh answers");
+        let text = answer["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("null")
+            .to_string();
+        serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text))
+    };
+    let created = tool(
+        "task_create",
+        serde_json::json!({"title": "kept task", "detail": "small"}),
+    );
+    let task = created["task_id"].as_str().expect("a task id").to_string();
+    let state = |tool: &dyn Fn(&str, serde_json::Value) -> serde_json::Value| -> String {
+        let list = tool("task_list", serde_json::json!({}));
+        list.as_array()
+            .and_then(|a| a.iter().find(|t| t["task_id"] == task.as_str()))
+            .map(|t| {
+                format!(
+                    "{} {}",
+                    t["status"].as_str().unwrap_or("?"),
+                    t["owner"].as_str().unwrap_or("-")
+                )
+            })
+            .unwrap_or_else(|| format!("not listed: {list}"))
+    };
+    let control = |node: &Node, cmd: Cmd| {
+        Client::connect(node.socket().unwrap())
+            .expect("control")
+            .call(cmd)
+            .unwrap()
+    };
+    let prompt_of = |text: &str| {
+        Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
+            agent_id: id.clone(),
+            text: text.into(),
+        })
+    };
+    assert!(control(&node, prompt_of("hold:busy")).is_ok());
+    wait_for("the turn to run", || said(&node, &id, "busy"));
+    let dispatched = control(
+        &node,
+        Cmd::TaskDispatch(v1::TaskDispatch {
+            leader_transfer: None,
+            flow_give: None,
+            leader_give: None,
+            replace_claim_revision: 0,
+            local_board_node_id: String::new(),
+            project_id: project,
+            task_id: task.clone(),
+            agent_id: id.clone(),
+            by_user: "u-test".into(),
+            dispatch_ref: Vec::new(),
+        }),
+    );
+    eprintln!("F519067 Q2: dispatched: {dispatched:?}");
+    eprintln!("F519067 Q2: before the restart: {}", state(&tool));
+    let pid = pid_of(&node, &id);
+    drop(node);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(alive(pid), "the adapter ended with its node");
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up again");
+    std::fs::write(rig.folder.join("go.txt"), "go").unwrap();
+    wait_for("the agent to be idle", || {
+        state_of(&node, &id) == Some(AgentState::Idle)
+    });
+    std::thread::sleep(Duration::from_millis(2000));
+    let entries = node.chat.snapshot(&AgentId::new(id.clone()));
+    let sent = entries.iter().any(|e| {
+        e.role == v1::ChatRole::Agent as i32
+            && e.code.is_empty()
+            && e.text.starts_with(agora_mesh::dispatch::PROMPT_FIRST_LINE)
+    });
+    let notices: Vec<(String, usize)> = entries
+        .iter()
+        .filter(|e| e.code == "adapter.queue_dropped")
+        .map(|e| {
+            (
+                e.params.get("entries").cloned().unwrap_or_default(),
+                e.text.len(),
+            )
+        })
+        .collect();
+    let after = state(&tool);
+    eprintln!(
+        "F519067 Q2: after the turn: task {after}; task prompt sent: {sent}; drop notices (entries, words): {notices:?}"
+    );
+    // The task's claim went with the earlier node's queue: open again for anyone, its prompt never sent, and its notice keeps no words
+    // (it is known as a task's prompt by its first line), so nobody is offered to send it again.
+    assert_eq!(after, "open -");
+    assert!(!sent);
+    assert!(
+        !notices.is_empty() && notices.iter().all(|(_, words)| *words == 0),
+        "{notices:?}"
+    );
+}
+
 /// The request comes while no node is there at all: the next node finds it among what nobody had read, and asks.
 #[test]
 fn a_request_made_while_no_node_ran_is_waiting_for_the_next_node() {

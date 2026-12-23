@@ -1029,6 +1029,7 @@ notice-adapter-agent_exited = The agent stopped (step { $stage }, exit code { $e
 notice-adapter-agent_refused = The agent refused to start (step { $stage }, error { $rpc_code }): { $detail }
 notice-adapter-no_answer = The agent did not confirm it got this request within { $waited_ms } ms. It may still be working on it.
 notice-adapter-queue_dropped = { $count } waiting prompts were not sent: the turn was cancelled with the queue dropped, the agent ended, or a prompt could not be sent.
+notice-adapter-queue_dropped-one = A waiting prompt was not sent: the turn was cancelled with the queue dropped, the agent ended, or the prompt could not be sent.
 notice-adapter-output_dropped = The agent kept running while Agora was restarting. { $bytes } bytes of what it said in that time were lost, so part of the conversation from that time may be missing.
 notice-agent-transcript_unavailable = { $reason ->
     [gone] This agent's conversation file is gone, so its chat stops here. The terminal still shows everything.
@@ -3799,6 +3800,12 @@ permission-cancelled = Not answered
 permission-show = Show the request
 chat-queued-mark = Waiting
 chat-not-sent-mark = Not sent
+chat-send-again = Send again
+chat-not-sent-cut = The end of this message was not kept.
+chat-not-sent-images = { $count ->
+    [one] The image it carried was not kept: add it again.
+   *[other] The { $count } images it carried were not kept: add them again.
+}
 session-effort = Effort
 session-on = On
 session-off = Off

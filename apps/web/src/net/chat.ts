@@ -123,7 +123,9 @@ export function noticeMessage(line: ChatLine, tr: TranslateNotice): string | und
   const code = line.code ?? '';
   const args = { exit_code: '?', stderr_tail: '', detail: '', rpc_code: '', restarts: '?', ...(line.params ?? {}) };
   // #902: the node leaves the exit code out when it does not know it; the give-up then says none (never `?`, never an invented one).
-  const id = code === 'adapter.gave_up' && line.params?.exit_code === undefined ? 'notice-adapter-gave_up-no_code' : noticeKey(code);
+  // F519067: a node now drops each prompt it could not send with a notice of its own, so one is the usual count: said in the singular.
+  const id = code === 'adapter.gave_up' && line.params?.exit_code === undefined ? 'notice-adapter-gave_up-no_code'
+    : code === QUEUE_DROPPED && line.params?.count === '1' ? 'notice-adapter-queue_dropped-one' : noticeKey(code);
   const errors: Error[] = [];
   const said = tr(id, args, errors);
   return said === id || errors.length ? undefined : said;

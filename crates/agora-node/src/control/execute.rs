@@ -1185,7 +1185,13 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 }
                 for e in &events {
                     if let SupervisorEvent::PromptsDropped { agent, tags } = e {
-                        ctx.chat.drop_queued(agent, tags, crate::daemon::now_ms());
+                        // F519067: a dispatch prompt's task goes back to the board, so its notice keeps no words.
+                        ctx.chat
+                            .drop_queued_split(agent, tags, crate::daemon::now_ms(), |t| {
+                                ctx.mesh
+                                    .as_ref()
+                                    .is_some_and(|m| m.dispatches().is_queued(agent, t))
+                            });
                         // ADR-0095: a dispatch prompt that waited in the stopped agent's queue gives its task back.
                         if let Some(mesh) = &ctx.mesh {
                             for g in mesh.dispatches().dropped(agent, tags) {
@@ -1255,7 +1261,8 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 .sup()
                 .adapter_turn_cancelled(&id, generation, a.drop_queue);
             let now = crate::daemon::now_ms();
-            ctx.chat.drop_queued(&id, &dropped, now);
+            // The person's own "drop the queue": no words kept (F519067).
+            ctx.chat.drop_queued_on_purpose(&id, &dropped, now);
             // ADR-0095: a dropped dispatch prompt gives its task back.
             if let Some(mesh) = &ctx.mesh {
                 for g in mesh.dispatches().dropped(&id, &dropped) {

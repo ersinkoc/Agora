@@ -1344,7 +1344,10 @@ pub(super) fn chat_event(
             if *sent {
                 chat.unqueue(agent, *tag, now);
             } else {
-                chat.drop_queued(agent, &[*tag], now);
+                // F519067: a dispatch prompt's task goes back to the board, so its notice keeps no words.
+                chat.drop_queued_split(agent, &[*tag], now, |t| {
+                    mesh.dispatches().is_queued(agent, t)
+                });
             }
             // ADR-0095: a dispatch prompt that could not be sent gives its task back.
             if let Some(g) = mesh.dispatches().dequeued(agent, *tag, *sent) {
@@ -1365,7 +1368,8 @@ pub(super) fn chat_event(
             }
         }
         SupervisorEvent::PromptsDropped { agent, tags } => {
-            chat.drop_queued(agent, tags, now);
+            // F519067: a dispatch prompt's task goes back to the board, so its notice keeps no words; the person's own keep theirs.
+            chat.drop_queued_split(agent, tags, now, |t| mesh.dispatches().is_queued(agent, t));
             for g in mesh.dispatches().dropped(agent, tags) {
                 mesh.give_back(&g);
             }

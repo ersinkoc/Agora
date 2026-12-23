@@ -1214,9 +1214,75 @@ mod board_tests {
         assert_eq!(n.params["count"], "1");
         assert_eq!(n.params["entries"], q[1].to_string());
         assert_eq!(s.iter().filter(|e| e.queued).count(), 2);
-        b.drop_queued(&a, &[q[0], q[2]], 6);
+        // F519067: dropped by the node, each prompt has a notice of its own (with its words); dropped on purpose, one names them all.
+        b.drop_queued(&a, &[q[0]], 6);
         let n = b.snapshot(&a).last().unwrap().clone();
-        assert_eq!(n.params["entries"], format!("{},{}", q[0], q[2]));
+        assert_eq!(n.params["entries"], q[0].to_string());
+        b.drop_queued_on_purpose(&a, &[q[2]], 7);
+        let n = b.snapshot(&a).last().unwrap().clone();
+        assert_eq!(n.params["entries"], q[2].to_string());
+        assert!(n.text.is_empty(), "a drop on purpose keeps no words");
+        accounted(&b, &a);
+    }
+
+    /// F519067 (t-13898): a queued prompt the node drops without the person (its machine restarted, its adapter ended, it could not be
+    /// sent) keeps its words in the notice that says so: one notice per prompt, the words in its text, so a window that opens the
+    /// conversation later can give them back. The entry itself still leaves, as before, so no client counts it as waiting.
+    #[test]
+    fn a_prompt_the_node_drops_keeps_its_words_in_its_own_notice() {
+        let b = ChatBoard::new();
+        let a = AgentId::new("a");
+        b.push_user(&a, "first".into(), 1);
+        let one = b.push_queued(&a, "please also do this".into(), 2);
+        let two = b.push_queued(&a, "and this".into(), 3);
+        b.drop_queued(&a, &[one, two], 4);
+        let s = b.snapshot(&a);
+        assert!(s.iter().all(|e| !e.queued), "the entries leave");
+        let said: Vec<(String, String, String)> = s
+            .iter()
+            .filter(|e| e.code == "adapter.queue_dropped")
+            .map(|e| {
+                (
+                    e.text.clone(),
+                    e.params["entries"].clone(),
+                    e.params["count"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (
+                    "please also do this".to_string(),
+                    one.to_string(),
+                    "1".to_string()
+                ),
+                ("and this".to_string(), two.to_string(), "1".to_string()),
+            ]
+        );
+        // Words cut at the entry's cap say so, and a prompt's images (not kept) are counted.
+        let long = b.push_queued(&a, "é".repeat(MAX_ENTRY_BYTES), 5);
+        let pictured = b.push_queued_with(&a, "see".into(), vec![image(1, "image/png")], 6);
+        b.drop_queued(&a, &[long, pictured], 7);
+        let s = b.snapshot(&a);
+        let notice_of = |id: u64| {
+            s.iter()
+                .find(|e| {
+                    e.code == "adapter.queue_dropped" && e.params["entries"] == id.to_string()
+                })
+                .unwrap()
+                .clone()
+        };
+        let cut = notice_of(long);
+        assert!(cut.text.len() <= MAX_ENTRY_BYTES && cut.text.starts_with('é'));
+        assert_eq!(cut.params.get("cut").map(String::as_str), Some("true"));
+        let with_image = notice_of(pictured);
+        assert_eq!(with_image.text, "see");
+        assert_eq!(
+            with_image.params.get("images").map(String::as_str),
+            Some("1")
+        );
+        assert!(!with_image.params.contains_key("cut"));
         accounted(&b, &a);
     }
 
@@ -1279,6 +1345,46 @@ mod board_tests {
                 at.elapsed()
             );
         }
+    }
+
+    /// F519067: at a start the earlier node's dispatches are gone, so a queued task prompt is known by its whole first line: its notice
+    /// keeps no words (nobody is offered to send the task again), while a person's prompt that only mentions that line keeps its own.
+    #[test]
+    fn a_task_prompt_queued_at_a_restart_keeps_no_words_and_a_persons_prompt_does() {
+        let (_dir, s) = store("task-at-restart");
+        let a = AgentId::new("a");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        old.push_user(&a, "hello".into(), 1);
+        let task = old.push_queued(
+            &a,
+            format!(
+                "{}\nthe rest of the task",
+                agora_mesh::dispatch::PROMPT_FIRST_LINE
+            ),
+            2,
+        );
+        let mine = format!(
+            "please look at this:\n{}",
+            agora_mesh::dispatch::PROMPT_FIRST_LINE
+        );
+        let typed = old.push_queued(&a, mine.clone(), 3);
+        save(&old);
+        let new = ChatBoard::saving(Arc::clone(&s));
+        assert!(new.seed_from_disk(&a, 10));
+        let shown = new.snapshot(&a);
+        let notice_of = |id: u64| {
+            shown
+                .iter()
+                .find(|e| {
+                    e.code == "adapter.queue_dropped"
+                        && e.params["entries"].split(',').any(|x| x == id.to_string())
+                })
+                .unwrap()
+                .clone()
+        };
+        assert!(notice_of(task).text.is_empty(), "{shown:?}");
+        assert_eq!(notice_of(typed).text, mine);
+        assert!(shown.iter().all(|e| !e.queued));
     }
 
     /// F519170 (t-13857): at a start, an interrupted agent's file is read in only when something in it waits: its open question is
@@ -2006,6 +2112,39 @@ mod review2 {
 
     fn text(t: &str) -> ChatItem {
         ChatItem::Text(t.into())
+    }
+
+    /// F519067: a queued prompt the node drops keeps its words in its notice; a secret in them is kept out of the file and away from
+    /// every follower, as in any entry: the notice carries the mark in its place.
+    #[test]
+    fn a_dropped_prompts_words_keep_a_secret_out_of_the_file_and_the_followers() {
+        let (_d, s, b) = board("dropped-secret", SECRET);
+        let a = AgentId::new("a");
+        b.push_user(&a, "hello".into(), 1);
+        let queued = b.push_queued(&a, format!("use {SECRET} for it"), 2);
+        let (_, rx) = b.follow(&a);
+        b.drop_queued(&a, &[queued], 3);
+        let sent: Vec<ChatEntry> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let notice = sent
+            .iter()
+            .find(|e| e.code == "adapter.queue_dropped")
+            .expect("the notice reaches the follower");
+        assert!(!notice.text.contains(SECRET), "{notice:?}");
+        assert!(notice.text.contains(REDACTED), "{notice:?}");
+        save(&b);
+        let f = body(&s, "a");
+        assert!(!f.contains(SECRET), "the secret on disk: {f}");
+        let kept = s
+            .read("a")
+            .entries
+            .into_iter()
+            .map(|(e, _)| e)
+            .find(|e| e.code == "adapter.queue_dropped")
+            .expect("the notice in the file");
+        assert!(
+            kept.text.contains(REDACTED) && !kept.text.contains(SECRET),
+            "{kept:?}"
+        );
     }
 
     /// Probe 1: a value streamed in three pieces; the middle one is neither the value's start nor its end.
@@ -3735,6 +3874,7 @@ mod every_cut {
             &[
                 ("use agora_adapters::text::{balanced, cap_end, cap_middle, strip_core_at, Style};", "an import"),
                 ("let params: Vec<(String, String)> = e.params.drain().collect();", "a map's whole items moved out: nothing of a text is dropped"),
+                ("n.params.insert(\"cut\".to_string(), \"true\".to_string());", "F519067: a notice parameter's name, nothing is cut"),
                 ("fn cut(text: String) -> String {", "only texts the writer makes again from redacted parts (a call's, a plan's) and seeding"),
                 ("cap_end(text, MAX_ENTRY_BYTES).0", "only texts the writer makes again from redacted parts (a call's, a plan's) and seeding"),
                 ("cap_end(text, MAX_ENTRY_BYTES)", "the place is recorded"),

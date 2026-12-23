@@ -88,6 +88,8 @@ pub(crate) use texts::{plan_text, tool_text};
 
 /// ADR-0167: the code of the node's notice that it told an agent to read its Inbox ([`ChatBoard::push_inbox_notice`]).
 pub const INBOX_NOTICE: &str = "mesh.inbox_notice";
+/// ADR-0090: the node's notice that prompts waiting behind a turn will not be sent ([`ChatBoard::drop_queued`]).
+pub const QUEUE_DROPPED: &str = "adapter.queue_dropped";
 
 /// Most entries and most bytes of text a transcript keeps; older entries are dropped first.
 pub const MAX_ENTRIES: usize = 500;
@@ -122,7 +124,7 @@ const PRE_BOUND: usize = 64 * 1024;
 /// Notice codes only the node makes. An adapter's item with one of them is dropped: it could otherwise forge the node's own words.
 pub const NODE_NOTICES: &[&str] = &[
     "agent.session_mismatch",
-    "adapter.queue_dropped",
+    QUEUE_DROPPED,
     // ADR-0110: a prompt whose adapter did not confirm it within the node's wait.
     "adapter.no_answer",
     "adapter.output_dropped",

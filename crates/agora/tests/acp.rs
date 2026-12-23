@@ -825,6 +825,118 @@ fn a_structured_agents_conversation_has_thinking_tool_status_and_plan_steps() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// F519067: a prompt that waits behind a turn whose agent then ends by itself is dropped by the node, not the person: its notice keeps
+/// the words, the queued entry leaves, and the node starts the agent again, so the window can offer to send them again.
+#[test]
+fn a_prompt_queued_behind_a_turn_whose_agent_ends_keeps_its_words() {
+    let Some((home, node)) = node_with_acp("queue-crash") else {
+        return;
+    };
+    let id = started_agent(&home);
+    let mut chat = Chat::open(&home, &id);
+    assert!(!prompt(&home, &id, "slow-crash").unwrap().queued);
+    let r = prompt(&home, &id, "keep these words").unwrap();
+    assert!(r.queued, "{r:?}");
+    chat.wait("the notice with the words", |c| {
+        c.latest()
+            .iter()
+            .any(|e| e.code == "adapter.queue_dropped" && e.text == "keep these words")
+    });
+    // A client that opens the conversation now sees no waiting prompt, only the notice with the words.
+    let mut fresh = Chat::open(&home, &id);
+    fresh.wait("the snapshot", |c| !c.seen.is_empty());
+    assert!(fresh.latest().iter().all(|e| !e.queued));
+    assert!(fresh
+        .latest()
+        .iter()
+        .any(|e| e.code == "adapter.queue_dropped" && e.text == "keep these words"));
+    wait_ready(&home, &id);
+    drop(node);
+}
+
+/// F519067, agent-305's review: a dispatched task's prompt and the person's own prompt wait behind the same turn, and the agent ends.
+/// The person's prompt keeps its words; the dispatch keeps none (its task goes back to the board, so nobody is offered to send it
+/// again), and the task is open again.
+#[test]
+fn a_dispatched_prompt_dropped_with_its_agent_keeps_no_words_and_its_task_is_open_again() {
+    let Some((home, node)) = node_with_acp("queue-crash-task") else {
+        return;
+    };
+    let author = started_agent(&home);
+    let task = created(&answer(
+        &home,
+        &author,
+        r#"mcp task_create {"title":"a task for the worker","detail":"small"}"#,
+        |t| t.contains("task_id"),
+    ));
+    let worker = started_agent(&home);
+    let mut c = Client::connect(&home.join("node.sock")).unwrap();
+    let project = match c
+        .call(Cmd::ProjectList(v1::ProjectList {}))
+        .unwrap()
+        .unwrap()
+        .result
+    {
+        Some(v1::command_ok::Result::ProjectList(p)) => p.projects[0].project_id.clone(),
+        other => panic!("{other:?}"),
+    };
+    let mut chat = Chat::open(&home, &worker);
+    assert!(!prompt(&home, &worker, "slow-crash").unwrap().queued);
+    let dispatched = c
+        .call(Cmd::TaskDispatch(v1::TaskDispatch {
+            leader_transfer: None,
+            flow_give: None,
+            leader_give: None,
+            replace_claim_revision: 0,
+            local_board_node_id: String::new(),
+            project_id: project,
+            task_id: task.clone(),
+            agent_id: worker.clone(),
+            by_user: "u-test".into(),
+            dispatch_ref: Vec::new(),
+        }))
+        .unwrap();
+    assert!(dispatched.is_ok(), "{dispatched:?}");
+    assert!(prompt(&home, &worker, "my own words").unwrap().queued);
+    chat.wait("both notices", |c| {
+        c.latest()
+            .iter()
+            .filter(|e| e.code == "adapter.queue_dropped")
+            .count()
+            == 2
+    });
+    let notices: Vec<v1::ChatEntry> = chat
+        .latest()
+        .into_iter()
+        .filter(|e| e.code == "adapter.queue_dropped")
+        .collect();
+    assert!(
+        notices.iter().any(|e| e.text == "my own words"),
+        "{notices:?}"
+    );
+    assert!(
+        notices.iter().any(|e| e.text.is_empty()),
+        "the dispatch's notice keeps no words: {notices:?}"
+    );
+    assert!(notices
+        .iter()
+        .all(|e| !e.text.contains("a task for the worker")));
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let (state, _) = task_state(&home, &author, &task);
+        if state == "open" {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "the task was never given back: {state}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    drop(c);
+    drop(node);
+}
+
 /// A prompt during a turn waits behind it, at most 8; cancelling the turn ends it and leaves the agent alive (only a stop ends the
 /// agent); `drop_queue` throws the waiting prompts away.
 #[test]

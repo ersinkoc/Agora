@@ -22,6 +22,7 @@ import { PinnedShort, SHORT_PANE_PX, useBelow } from './ApprovalRequest';
 import { NoAskBadge } from './NoAskBadge';
 import { AsksLessChip } from './AllowAlways';
 import { ConversationHistory, historyEmpty } from './ConversationHistory';
+import { DroppedPrompt, droppedWords, withWordsBack } from './DroppedPrompt';
 import { AgentQuotaButton } from './Quota';
 import { SessionBar } from './SessionBar';
 import { shownState } from './StateBadge';
@@ -163,6 +164,19 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       if (line?.kind === 'notice' && line.code === 'agent.started_again') return line;
     }
   }, [earlierSource, lines]);
+  // F519067: a prompt the node dropped without the person keeps its words in its notice; "Send again" puts them back in the composer.
+  const sendAgain = (words: string) => {
+    const next = withWordsBack(text, words);
+    caretTo.current = next.length;
+    setText(next); setCaret(next.length);
+    field.current?.focus();
+  };
+  const dropped = (line: ChatLine) => {
+    const d = droppedWords(line);
+    if (!d) return notice(line);
+    const held = lines.some((l) => l.id === d.id && l.role === 'user');
+    return <DroppedPrompt line={line} held={held} onSendAgain={send && !agent.closed && !machineAway ? sendAgain : undefined}>{notice(line)}</DroppedPrompt>;
+  };
   const drawNotice = (line: ChatLine) => line.id === freshNotice?.id ? (
     <div className="flex flex-col items-start gap-1">
       {notice(line)}
@@ -170,7 +184,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         setEarlierOpen({ agent: agent.id, trigger: event.currentTarget });
       }}>{t('chat-archive-open')}</button>
     </div>
-  ) : notice(line);
+  ) : dropped(line);
   const [shown, setShown] = useState(PAGE);
   // ADR-0089 decision 4 (M3.3): pages older than what the node's live snapshot held, from its transcript, while the source can ask. Ids
   // start at 1 and run on across restarts, so a conversation whose oldest entry held is the first has nothing older to offer (agent-160);

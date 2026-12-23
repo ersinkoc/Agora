@@ -2138,7 +2138,17 @@ fn on_ask_a_prompt_queued_at_the_restart_is_dropped_once_and_said() {
     e.start();
     assert!(!e.running(&adapter));
     let pages = pages_when(&e, &adapter, |p| p.iter().any(|x| x.code == DROPPED));
-    assert!(pages.iter().all(|x| x.text != later), "{pages:?}");
+    // F519067: the words are no user entry any more (nothing counts them as waiting), but the notice keeps them.
+    assert!(
+        pages
+            .iter()
+            .all(|x| x.role == v1::ChatRole::Agent as i32 || x.text != later),
+        "{pages:?}"
+    );
+    assert!(
+        pages.iter().any(|x| x.code == DROPPED && x.text == later),
+        "the notice keeps the words: {pages:?}"
+    );
     assert_eq!(
         pages.iter().filter(|x| x.code == DROPPED).count(),
         1,
@@ -2151,6 +2161,30 @@ fn on_ask_a_prompt_queued_at_the_restart_is_dropped_once_and_said() {
     );
     let pages = e.node().chat.history(&id, u64::MAX, 50).0;
     assert_eq!(pages.iter().filter(|x| x.code == DROPPED).count(), 1);
+    // F519067: the words stay where conversations stay. No other file of the node (its events for the hub, notices, logs) holds them.
+    let mut elsewhere = Vec::new();
+    let mut dirs = vec![e.root.join("data")];
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = f.path();
+            if path.ends_with(agora_node::transcript::TRANSCRIPTS_DIR) {
+                continue;
+            }
+            if path.is_dir() {
+                dirs.push(path);
+            } else if std::fs::read(&path)
+                .unwrap_or_default()
+                .windows(later.len())
+                .any(|w| w == later.as_bytes())
+            {
+                elsewhere.push(path);
+            }
+        }
+    }
+    assert!(
+        elsewhere.is_empty(),
+        "the words outside the conversation: {elsewhere:?}"
+    );
 }
 
 /// t-13898 (resume = auto): the agent comes back by itself, its queued prompt is not sent to it, and the conversation says so once
@@ -2167,7 +2201,17 @@ fn on_auto_a_prompt_queued_at_the_restart_is_not_sent_and_said_once() {
     e.start();
     e.wait("the agent back by itself", |e| e.running(&adapter));
     let pages = pages_when(&e, &adapter, |p| p.iter().any(|x| x.code == DROPPED));
-    assert!(pages.iter().all(|x| x.text != later), "{pages:?}");
+    // F519067: the words are no user entry any more (nothing counts them as waiting), but the notice keeps them.
+    assert!(
+        pages
+            .iter()
+            .all(|x| x.role == v1::ChatRole::Agent as i32 || x.text != later),
+        "{pages:?}"
+    );
+    assert!(
+        pages.iter().any(|x| x.code == DROPPED && x.text == later),
+        "the notice keeps the words: {pages:?}"
+    );
     assert_eq!(
         pages.iter().filter(|x| x.code == DROPPED).count(),
         1,
@@ -2175,7 +2219,9 @@ fn on_auto_a_prompt_queued_at_the_restart_is_not_sent_and_said_once() {
     );
     let shown = e.node().chat.snapshot(&id);
     assert!(
-        shown.iter().all(|x| x.text != later && !x.queued),
+        shown
+            .iter()
+            .all(|x| !x.queued && (x.role == v1::ChatRole::Agent as i32 || x.text != later)),
         "{shown:?}"
     );
     assert_eq!(
