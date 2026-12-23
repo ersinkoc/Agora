@@ -993,6 +993,15 @@ pub enum ResetKeptRefused {
     Io(std::io::Error),
 }
 
+/// A lock let go explicitly: closing the file alone leaves it with the copy a process being started just then still holds.
+struct Held(std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// t-2128 S7b (c1): the owner drops what this machine kept of `project`'s team from the hub (any spelling of its id; `None`: nothing
 /// was kept), so a hub that lost versions is taken again at its next statement, at any version. Only while no node runs on
 /// `data_dir`: the lock that makes the folder a node's is held through the rewrite, so a node cannot start in between, and the file
@@ -1013,6 +1022,7 @@ pub fn reset_kept(data_dir: &Path, project: &str) -> Result<Option<KeptNumbers>,
         Err(std::fs::TryLockError::WouldBlock) => return Err(ResetKeptRefused::Running),
         Err(std::fs::TryLockError::Error(e)) => return Err(ResetKeptRefused::Io(e)),
     }
+    let lock = Held(lock);
     let bytes = match std::fs::read(&file) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
