@@ -181,6 +181,15 @@ expect() { # case, wanted exit (0 or non-zero), wanted installed version line, a
 publish 0.3.51 0.3.51
 expect "a signed release with its manifest installs" ok "Agora 0.3.51" "$(install "" --version 0.3.51)"
 
+# A configured machine, reached from a script with no controlling terminal. /dev/tty can look writable and still refuse to open.
+if setsid -w true >/dev/null 2>&1; then
+    mkdir -p "$T/home/.agora"
+    : > "$T/home/.agora/machine.toml"
+    PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
+        setsid -w sh "$T/install.sh" --no-modify-path --no-desktop --version 0.3.51 </dev/null > "$T/out" 2>&1
+    expect "a second install without a controlling terminal finishes without asking" ok "Agora 0.3.51" "$?"
+fi
+
 # The genuine manifest of 0.3.51, with an older signed program served under its tag.
 genuine=$(sha "$T/host/v0.3.51/$name")
 publish 0.3.51 0.3.40 0.3.51 "$genuine"

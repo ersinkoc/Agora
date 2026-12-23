@@ -329,8 +329,8 @@ install_main() {
     if [ -f "$home/machine.toml" ]; then
         if [ "$service" = ask ]; then
             service=no
-            if [ -r /dev/tty ] && [ -w /dev/tty ]; then
-                printf 'Start %s when you log in? [Y/n] ' "$BIN" > /dev/tty
+            # A script without a controlling terminal may have a writable /dev/tty that cannot be opened.
+            if [ -r /dev/tty ] && { printf 'Start %s when you log in? [Y/n] ' "$BIN" > /dev/tty; } 2>/dev/null; then
                 answer=""
                 read -r answer < /dev/tty || answer=n
                 case "$answer" in ''|y|Y|yes|YES|Yes) service=yes ;; esac
