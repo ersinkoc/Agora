@@ -15,6 +15,7 @@ import { markSkipCapable } from '../net/skipApproval';
 import type { ApprovalModel } from '../net/view';
 import { ApprovalBanner } from './ApprovalBanner';
 import { ApprovalCard, FullRequest, LeftOut } from './ApprovalCard';
+import { NeedsRequest } from '../shell/NeedsRequest';
 import { ShellAnnouncesRequests, askKind, askTitle, NARROW_PX } from './ApprovalRequest';
 import { AttentionLayer } from './AttentionLayer';
 import { AttentionQueue } from './FleetConsole';
@@ -135,6 +136,46 @@ describe('card: the side panel, above a terminal, above a composer', () => {
     expect(names[1]).toHaveLength(32);
     expect(names.slice(2, 4)).toEqual(['two lines', '""']);
     expect(host.textContent?.replace(/[\u2068\u2069]/g, '')).toContain('and 2 more');
+  });
+
+  // F518956: what Allow gives is said beside it, in every place that has it.
+  it('lists the answers of a request that asks to choose, and says which one Allow gives', () => {
+    const detail = JSON.stringify({ choices: ['The production one', 'The test\u202e one'], allow_takes: 'The production one' });
+    const said = () => (host.textContent ?? '').replace(/[\u2068\u2069]/g, '');
+    const draw = [
+      () => root.render(<ApprovalBanner approval={ask({ action: 'Which one?', detail })} agent={agent} pinned onResolve={() => {}} />),
+      () => root.render(<NeedsRequest approval={ask({ action: 'Which one?', detail })} stale={false} onResolve={() => {}} />),
+    ];
+    for (const d of draw) {
+      act(d);
+      expect([...host.querySelectorAll('[data-ask-choices] li')].map((l) => l.textContent)).toEqual(['The production one', 'The test\\u{202e} one']);
+      expect(said()).toContain('Allow answers: The production one');
+      expect(host.querySelector('.approval-req__cmd')?.textContent).toBe('Which one?');
+      expect(host.querySelector('[data-left-out]')).toBeNull();
+    }
+    // The agent's own words are never read as the machine's: they stand under `request`, or say no answer that is on the list.
+    for (const none of ['{"request":{"allow_takes":"b","choices":["a","b"]}}', '{"choices":["a","b"]}', '{"choices":["a","b"],"allow_takes":"c"}', '{"choices":["a","b"],"allow_takes":"a…']) {
+      act(() => root.render(<ApprovalBanner approval={ask({ action: 'Which one?', detail: none })} agent={agent} pinned onResolve={() => {}} />));
+      expect(host.querySelector('[data-ask-choices]'), none).toBeNull();
+    }
+  });
+  it('shows every file a request changes beside its short form (F518955)', () => {
+    const files = () => [...host.querySelectorAll('[data-ask-files] code')].map((c) => c.textContent);
+    const draw = (detail: string) => act(() => root.render(<ApprovalBanner approval={ask({ action: 'Edit', detail })} agent={agent} pinned onResolve={() => {}} />));
+    draw('{"files":["src/a.ts","/etc/passwd"],"file_path":"src/a.ts"}');
+    expect(host.querySelector('.approval-req__cmd')?.textContent).toBe('Edit · src/a.ts');
+    expect(files()).toEqual(['src/a.ts', '/etc/passwd']);
+    draw(JSON.stringify({ files: Array.from({ length: 9 }, (_, i) => `f${i}`) }));
+    expect(files()).toHaveLength(6);
+    expect((host.textContent ?? '').replace(/[\u2068\u2069]/g, '')).toContain('and 3 more');
+    draw('{"files":["a","b…'); // a cut list is never shown as a whole one
+    expect(files()).toEqual([]);
+    expect(host.querySelector('.approval-req__cmd')?.textContent).toBe('Edit · {"files":["a","b…');
+  });
+  it('says so when the agent did not say what it wants (F518954)', () => {
+    const says = (action: string, detail: string) => { act(() => root.render(<ApprovalBanner approval={ask({ action, detail })} agent={agent} pinned onResolve={() => {}} />)); return !!host.querySelector('[data-says-nothing]'); };
+    expect([says('permission', ''), says('Edit', '{}'), says('execute', '')]).toEqual([true, true, true]);
+    expect([says('Read src/a.ts', ''), says('Edit', 'src/a.ts'), says('Which one?', '')]).toEqual([false, false, false]);
   });
 
   it('makes full approval request text visible', () => {

@@ -167,18 +167,44 @@ function ownKeys(s: string): { entries: Map<string, unknown>; cut?: string; cutT
   }
 }
 
+// A tool's or a kind's bare name is no word on what it is asked for; `permission` is what the bridge writes when the agent gave none at all.
+const BARE = new Set([...Object.keys(KINDS), 'permission', 'switch_mode', 'run_command', 'run', 'bash', 'shell', 'exec', 'command', 'terminal', 'write',
+  'write_file', 'edit_file', 'multiedit', 'notebookedit', 'patch', 'apply_patch', 'read_file', 'delete_file']);
+/** Whether a request names only a kind of call, with no command, file or other word (F518954): nobody can judge that. */
+export const saysNothing = (a: { action: string; detail: string }): boolean =>
+  ['', '{}', 'null'].includes(a.detail.trim()) && BARE.has(a.action.trim().toLowerCase());
+
+/** What the machine itself put into an approval's detail (F518955, F518956; `docs/specs/adapter-protocol.md`): every file the request changes
+ *  where the agent's own input does not name them all, and, for a request with more than one way to allow it, all of those by name with the
+ *  one that Allow takes. Only keys that came whole count; the agent cannot write the choices itself (the bridge moves its input then). */
+export interface AskSays { files: string[]; choices?: { names: string[]; takes: string } }
+function saysOf(entries: ReadonlyMap<string, unknown>): AskSays {
+  const texts = (v: unknown): string[] => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? v as string[] : []);
+  const names = texts(entries.get('choices'));
+  const takes = entries.get('allow_takes');
+  return { files: texts(entries.get('files')), ...(names.length > 1 && typeof takes === 'string' && names.includes(takes) ? { choices: { names, takes } } : {}) };
+}
+export function askSays(detail: string): AskSays {
+  const s = detail.trim();
+  return saysOf((s.startsWith('{') && ownKeys(s)?.entries) || new Map());
+}
+
 /** An approval's detail in words, and the names of what those words leave out (F518952), both from one reading of it.
  *
  *  A chat agent's detail is its raw input as JSON, often cut with "…"; when it reads as an object the window shows its command or file.
  *  Anything else is shown exactly as it came, and then nothing is left out. `left` names every other key of the object but an empty one
- *  (null) and the agent's own `description` where that is plain text, which most agents always send. */
+ *  (null) and the agent's own `description` where that is plain text, which most agents always send. What `askSays` reads is drawn beside
+ *  the words, so it is in neither. */
 export function readDetail(detail: string): { text: string; left: string[] } {
   const asCame = { text: detail, left: [] };
   const s = detail.trim();
   if (!s.startsWith('{')) return asCame;
   const own = ownKeys(s);
   if (!own) return asCame;
-  const { entries, cut, cutText } = own;
+  const { cut, cutText } = own;
+  const says = saysOf(own.entries);
+  const drawn = [...(says.files.length ? ['files'] : []), ...(says.choices ? ['choices', 'allow_takes'] : [])];
+  const entries = new Map([...own.entries].filter(([k]) => !drawn.includes(k)));
   const without = (shown: readonly string[]) => [
     ...[...entries].filter(([k, v]) => !shown.includes(k) && v !== null && !(k === 'description' && typeof v === 'string')).map(([k]) => k),
     ...(cut && !(cut === 'description' && cutText.startsWith('"')) ? [cut] : []),
@@ -191,6 +217,7 @@ export function readDetail(detail: string): { text: string; left: string[] } {
     return subject && !cutFirst && typeof entries.get(key) === 'string' ? { text: subject, left: without([key]) } : asCame;
   }
   if (subject) return { text: subject, left: without([key]) };
+  if (drawn.length && [...entries.values()].every((v) => v === null)) return { text: '', left: [] };
   const plain = [...entries].filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean').slice(0, 3);
   return plain.length ? { text: plain.map(([k, v]) => `${k}: ${String(v)}`).join(' · '), left: without(plain.map(([k]) => k)) } : asCame;
 }

@@ -1745,6 +1745,9 @@
   /* F518952: what the ask's short form leaves out, named under it. */
   .approval-req__left { @apply m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 text-xs text-ink; }
   .approval-req__left > code { @apply max-w-full break-all rounded-xs font-mono; padding: 0 0.25rem; background: color-mix(in oklab, var(--text) 7%, transparent); }
+  .approval-req__choices { @apply flex min-w-0 flex-col gap-1 text-xs text-ink; }
+  .approval-req__choices > ul { @apply m-0 list-disc break-words ps-5; }
+  .approval-req__takes { @apply m-0 break-words font-semibold; }
   .approval-req__foot { @apply col-start-2 col-end-4 min-w-0; }
   /* t-4362 (a): an edit request's lines in Needs you's main area (EditDiffView): the file and its counts, then the lines, framed as the
      frame draws them. Long lines wrap (nothing of what is asked scrolls out of sight sideways); a long change scrolls inside its frame. */

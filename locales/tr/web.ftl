@@ -862,6 +862,10 @@ tool-other = Adım
 approval-full-request = İsteğin tamamı
 approval-left-out = İstekte ayrıca şunlar var:
 approval-left-out-more = ve { $count } tane daha
+approval-files = Değiştireceği dosyalar:
+approval-choices = Ajan seçim yapmanızı istiyor:
+approval-allow-takes = İzin ver şu yanıtı gönderir: { $name }
+approval-says-nothing = Ajan ne yapmak istediğini söylemedi.
 # t-4362 (a): an edit request drawn as the lines it removes and adds (Needs you's main area).
 approval-diff-lines = { $added } satır eklenir, { $removed } satır silinir
 approval-diff-every = Bu metnin geçtiği her yer değişir, yalnızca ilki değil.
@@ -890,7 +894,7 @@ notice-adapter-gave_up = Ajan { $restarts } yeniden başlatmadan sonra yine bekl
 notice-adapter-gave_up-no_code = Ajan { $restarts } yeniden başlatmadan sonra yine beklenmedik şekilde durdu, bu yüzden Agora onu yeniden başlatmayı bıraktı. Devam etmek için yeni bir ajan başlatın.
 notice-other = Bu pencere ajanın gönderdiği bildirimi gösteremiyor.
 notice-approval-always_only_forbidden = Ajan “{ $action }” için izin istedi ve yalnızca hatırlayacağı bir yanıt sundu. Bu makine yalnızca tek seferlik yanıtlara izin veriyor, bu yüzden reddedildi.
-notice-adapter-permission_unanswerable = Ajan “{ $action }” için izin istedi ama izin vermenin bir yolunu sunmadı, bu yüzden reddedildi.
+notice-adapter-permission_unanswerable = Ajan “{ $action }” için izin istedi ama Agora'nın size açıkça sunabileceği bir yanıt vermedi, bu yüzden reddedildi.
 notice-chat-history_not_saved = Bu konuşma çalıştığı makinede kaydedilemedi (diski dolu olabilir). Ajan çalışmaya devam ediyor, ancak bundan sonraki adımlar Agora yeniden başladıktan sonra eksik olabilir.
 notice-agent-skip_permissions_refused = { $setting ->
     [config] Bu ajanın kendi ayarlarından biri, size sormadan komut çalıştırmasına ve dosyaları değiştirmesine izin veriyor.

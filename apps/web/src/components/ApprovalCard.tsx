@@ -4,7 +4,7 @@ import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { approvalName } from '../net/approvalText';
 import { decidableInline } from '../net/fleet';
-import { detailText, readDetail } from '../net/tool';
+import { askSays, detailText, readDetail, saysNothing } from '../net/tool';
 import { visible, type ApprovalModel } from '../net/view';
 import { kindOf } from './AgentTile';
 import { AlwaysNote, AlwaysOnly, alwaysNoteId, type AlwaysSurface } from './AllowAlways';
@@ -45,6 +45,39 @@ export function LeftOut({ detail }: { detail: string }) {
       {more > 0 && <span>{t('approval-left-out-more', { count: more })}</span>}
     </p>
   );
+}
+
+/** F518955: every file the request changes, where the agent's own words name only some of them or none. */
+export function AskFiles({ detail }: { detail: string }) {
+  const { files } = askSays(detail);
+  if (files.length === 0) return null;
+  const more = files.length - LEFT_NAMES;
+  return (
+    <p className="approval-req__left" data-ask-files={files.length}>
+      <span>{t('approval-files')}</span>
+      {files.slice(0, LEFT_NAMES).map((f) => <code key={f} dir="ltr">{visible(f)}</code>)}
+      {more > 0 && <span>{t('approval-left-out-more', { count: more })}</span>}
+    </p>
+  );
+}
+
+/** F518956: a request that asks to choose. Its answers are shown by name, and the one Allow takes is said right above the button
+ *  (`answers`: there is one here; a card that sends to Review has none). */
+export function AskChoices({ detail, answers = true }: { detail: string; answers?: boolean }) {
+  const { choices } = askSays(detail);
+  if (!choices) return null;
+  return (
+    <div className="approval-req__choices" data-ask-choices="">
+      <p className="m-0">{t('approval-choices')}</p>
+      <ul>{choices.names.map((n) => <li key={n} dir="auto">{visible(n)}</li>)}</ul>
+      {answers && <p className="approval-req__takes" data-allow-takes="">{t('approval-allow-takes', { name: visible(choices.takes) })}</p>}
+    </div>
+  );
+}
+
+/** F518954: a request that names a kind of call and nothing else says so in plain words. */
+export function SaysNothing({ approval }: { approval: Pick<ApprovalModel, 'action' | 'detail'> }) {
+  return saysNothing(approval) ? <p className="m-0 text-xs text-ink" data-says-nothing="">{t('approval-says-nothing')}</p> : null;
 }
 
 // K13 (the maintainer, 2026-12-03): the agent's words were cut before the card got them (the machine ends a cut with "…"), so the
@@ -140,6 +173,8 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         {/* t-4156: how long it waited and how long is left, under the title. */}
         {split ? <WantsLine approval={x} /> : <AskTimes approval={x} as="p" className="approval-req__times" asked />}
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>
+        <SaysNothing approval={x} />
+        {x.detail && <AskFiles detail={x.detail} />}
         {x.detail && <LeftOut detail={x.detail} />}
         {x.detail && <FullRequest detail={x.detail} />}
         <CutNote approval={x} />
@@ -148,6 +183,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         {onAnswer && guard.stale && <p id={why} className="m-0 text-xs text-muted">{t('fleet-stale-no-answer')}</p>}
         {onAnswer && sent && <p role="status" className="m-0 text-xs text-muted">{t('approval-sent')}</p>}
         {onAnswer && <ApprovalTrustNotice approvalId={x.id} />}
+        {x.detail && <AskChoices detail={x.detail} answers={!!onAnswer && !readFirst} />}
       </ApprovalRequest>
     </div>
   );

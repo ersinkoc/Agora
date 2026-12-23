@@ -16,7 +16,7 @@
 // head the card, the lines are one box, and with lines drawn the input as it came ("Full request") sits in the card's foot, under the
 // answers. Display only: the answers, their guards and their order are unchanged.
 import { useId, useMemo, type ReactNode } from 'react';
-import { CutNote, FullRequest, LeftOut, type RequestAgent } from '../components/ApprovalCard';
+import { AskChoices, AskFiles, CutNote, FullRequest, LeftOut, SaysNothing, type RequestAgent } from '../components/ApprovalCard';
 import { AlwaysNote, AlwaysOnly, alwaysNoteId } from '../components/AllowAlways';
 import { AnswerButtons, askKind, askTitle } from '../components/ApprovalRequest';
 import { useAskTimes } from '../components/AskTimes';
@@ -79,6 +79,8 @@ function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Pa
       </header>
       <div className="needs-page__card" data-needs-card="">
         {diff ? <EditDiffView diff={diff} /> : <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>}
+        <SaysNothing approval={x} />
+        {x.detail && !diff && <AskFiles detail={x.detail} />}
         {x.detail && !diff && <LeftOut detail={x.detail} />}
         {x.detail && !diff && <FullRequest detail={x.detail} open />}
         <CutNote approval={x} />
@@ -86,6 +88,7 @@ function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Pa
         <AlwaysOnly approval={x} />
         {answer && guard.stale && <p id={why} className="m-0 text-xs text-muted">{t('fleet-stale-no-answer')}</p>}
         {answer && sent && <p role="status" className="m-0 text-xs text-muted">{t('approval-sent')}</p>}
+        {x.detail && !diff && <AskChoices detail={x.detail} answers={!!onResolve} />}
         {answer && <div className="needs-page__answers" data-needs-answers="">
           <AnswerButtons approval={x} size="sm" off={off} alwaysNote={alwaysNoteId(x, 'main')}
             onDeny={() => answer(false)} onAllow={() => answer(true)} onAlways={() => answer(true, true)} />

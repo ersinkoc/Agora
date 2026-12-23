@@ -51,6 +51,7 @@ import type { WorkspaceFiles } from '../net/files';
 import { StartApproval, type StartChoice } from '../components/StartApproval';
 import { PreviewPane } from '../components/PreviewPane';
 import { kindOf } from '../components/AgentTile';
+import { AskChoices, AskFiles, CutNote, SaysNothing } from '../components/ApprovalCard';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../components/ApprovalRequest';
 import { ApprovalTrustNotice } from '../components/TrustHint';
 import { EditCounts, EditDiffView } from '../components/EditDiffView';
@@ -244,6 +245,10 @@ function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: { ask: 
           <EditDiffView diff={diff} />
           <details className="phone-card__full"><summary>{t('approval-full-request')}</summary><pre className="phone-card__detail">{visible(x.detail)}</pre></details>
         </> : x.detail && <pre className="phone-card__detail">{visible(x.detail)}</pre>}
+        <CutNote approval={x} />
+        <SaysNothing approval={x} />
+        {x.detail && !diff && <AskFiles detail={x.detail} />}
+        {x.detail && !diff && <AskChoices detail={x.detail} answers={!!onResolve} />}
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
         {!docked && <AlwaysOnly approval={x} className="mt-1" />}
         {onResolve && <ApprovalTrustNotice approvalId={x.id} />}

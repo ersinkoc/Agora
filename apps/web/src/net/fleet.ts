@@ -4,7 +4,7 @@
 // about as much as drawing one row.
 import { type AgentTileModel, type UiState, endedWithError, machineKey } from '../model';
 import { foldProjectId } from '../terminal/typingGrant';
-import { detailText } from './tool';
+import { detailText, saysNothing } from './tool';
 import type { PairCard } from './pairing';
 import { type ApprovalModel, type MachineModel, visible } from './view';
 
@@ -96,7 +96,7 @@ export function decidableInline(a: ApprovalModel): boolean {
   if (a.always?.only) return false;
   // Whitespace tricks (a tab, a no-break or wide space) can lay out text differently from how it reads: not plain.
   const oneLine = (s: string) => !/[\r\n\t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/.test(s) && visible(s) === s;
-  if (!a.action.trim() || !oneLine(a.action)) return false;
+  if (!a.action.trim() || !oneLine(a.action) || saysNothing(a)) return false;
   if (a.detail && (!oneLine(a.detail) || a.detail.trimStart().startsWith('{') || detailText(a.detail) !== a.detail)) return false;
   return askLine(a.action, a.detail).length <= INLINE_MAX;
 }

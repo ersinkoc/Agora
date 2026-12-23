@@ -920,6 +920,13 @@ approval-full-request = Full request
 # Under the short form of a request: the names of what it leaves out follow, each in its own chip, then how many more there are.
 approval-left-out = Also in the request:
 approval-left-out-more = and { $count } more
+# Under a request: every file it changes, where the agent's own words do not name them all. The files follow, each in its own chip.
+approval-files = It changes:
+# A request that asks to choose between several answers: the list of them follows, then the one that Allow gives.
+approval-choices = The agent asks you to choose:
+approval-allow-takes = Allow answers: { $name }
+# A request of an agent that gave no command, file or other word on what it is for.
+approval-says-nothing = The agent did not say what it wants to do.
 # t-4362 (a): an edit request drawn as the lines it removes and adds (Needs you's main area).
 approval-diff-lines = { $added ->
     [one] 1 line added
@@ -953,7 +960,7 @@ notice-adapter-gave_up = The agent stopped unexpectedly again after { $restarts 
 notice-adapter-gave_up-no_code = The agent stopped unexpectedly again after { $restarts } restarts, so Agora stopped starting it again. Start a new agent to go on.
 notice-other = The agent sent a notice this window cannot display.
 notice-approval-always_only_forbidden = The agent asked for “{ $action }” and offered only an answer it would remember. This machine allows single answers only, so it was refused.
-notice-adapter-permission_unanswerable = The agent asked for “{ $action }” without offering a way to allow it, so it was refused.
+notice-adapter-permission_unanswerable = The agent asked for “{ $action }” without an answer Agora could offer you clearly, so it was refused.
 notice-chat-history_not_saved = This conversation could not be saved on its machine (its disk may be full). The agent keeps working, but turns from now on may be missing after Agora restarts.
 notice-agent-skip_permissions_refused = { $setting ->
     [config] One of this agent's own settings lets it run commands and change files without asking you first.

@@ -30,7 +30,12 @@ for the kind of ask, the agent's avatar and the same order of buttons everywhere
   one click away when the short form leaves something out. Under the short form one line names what it leaves out
   ("Also in the request: cwd, env", at most six names, then "and 2 more"; F518952): every other field of the request but an empty one and
   the agent's plain-text `description`. Short form and names come from one reading (`readDetail`): the request's own fields only, never one
-  inside another value; a request that names a field twice, or cannot be read, is shown as it came (F518953). The row and the dialog offer Allow and Deny only for what `decidableInline`
+  inside another value; a request that names a field twice, or cannot be read, is shown as it came (F518953).
+- **What the machine adds is drawn beside the agent's words** (F518954 to F518956, `askSays`; [adapter-protocol.md](../specs/adapter-protocol.md#what-a-permission-request-says)),
+  never in their place: "It changes:" with the files, where the agent's own words do not show them all; and for an agent that asks to choose
+  between several answers, their list and "Allow answers: The production one" right above the button. A request that is only the bare name of a
+  kind of call says "The agent did not say what it wants to do." and is not answered from a row.
+- **In a row:** the row and the dialog offer Allow and Deny only for what `decidableInline`
   shows whole; anything else has **Review**.
 - **The side panel's card follows Home's rule** (t-4475, R6-1, agent-191's decision on the round 5 close audit): Allow (and Allow
   always) only beside a request `decidableInline` shows whole. Anything else (an edit, whose lines Home's request page draws; a long, cut or

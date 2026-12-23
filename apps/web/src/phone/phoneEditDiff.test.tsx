@@ -110,4 +110,14 @@ describe("the phone's short request card (t-4419)", () => {
     expect([...host.querySelectorAll('h1, h2')].filter((h) => h.textContent?.startsWith('Needs you'))).toHaveLength(0);
     expect(host.querySelector('.phone-section')?.getAttribute('aria-label')).toBe('Needs you');
   });
+
+  it('says that a request was shortened, beside its answers (F518955)', () => {
+    const cut = (id: string, detail: string) => {
+      draw(ask({ id, detail }));
+      if (buttons().some((b) => b.textContent === 'Review')) review();
+      expect(card().querySelector('.phone-card__detail')?.textContent).toBe(detail);
+      return !!card().querySelector('[data-request-cut]');
+    };
+    expect([cut('n1/c1', '{"files":["src/a.ts","src/b…'), cut('n1/c2', '{"files":["src/a.ts","src/b.ts"]}')]).toEqual([true, false]);
+  });
 });
