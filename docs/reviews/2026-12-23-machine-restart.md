@@ -91,12 +91,26 @@ questions and drops its queued prompts.
 
 ## Not tried
 
-The first three rows are card t-13898.
+The first three rows are card t-13898; the first two were run since (2026-12-23, evening).
 
-- **A helper with its parent.** `agent_start` from an agent waits for the person's answer in a window; no browser was used. Owed.
-- **Prompts waiting in an agent's queue.** A prompt to the fake adapter in a turn went straight to it (`adapter.no_answer` after 10 s),
-  not into the node's queue. Owed.
-- **What the window shows**, as pictures: read from the node's list and the ledger only. Owed.
+- **A helper with its parent** (run through the ledger's own record of a helper, `make_helper` in
+  `crates/agora-node/tests/session_resume.rs`; a window's `agent_start` answer was not used). On `auto` a helper comes back after its
+  parent by the agents' numbers (agent-9 before agent-10). A helper whose parent did not come back by itself (no session of its own, or
+  in its cooldown) stayed offered for good, even after the person started the parent again (F519171). Now it waits for that parent for
+  an hour from the start and comes back with it, link by link in a chain, under the resume setting as it reads then (e4bfc51b5).
+- **Prompts waiting in an agent's queue** (run). The first try went straight to the fake adapter because it did not report its turns;
+  the node queues only for an adapter that does (`--turns`). With a turn held open and a prompt queued behind it: on `ask` the prompt
+  leaves the conversation and one notice says it was not sent (`adapter.queue_dropped`), and the next start reads nothing in; on `auto`
+  the agent comes back by itself, the prompt is not sent to it, and the conversation says so once. Tests
+  `on_ask_a_prompt_queued_at_the_restart_is_dropped_once_and_said` and `on_auto_a_prompt_queued_at_the_restart_is_not_sent_and_said_once`.
+- **What the window shows**, as pictures (run once, 2026-12-23 evening: a scratch hub with two nodes, the added node stopped as
+  `agora down` stops it and started again; a shell and a chat agent with a session that had asked a question; both themes; kept
+  outside the repository). The list shows both under their machine as stopped, with Start again and Resume; the agent's page says
+  "Stopped with its machine" with both buttons. But its conversation still showed the question as waiting for the person. F519170 is
+  right on disk (the start wrote the question cancelled into the agent's file), yet after a real restart the node answers the window's
+  `chat.subscribe`, `ChatHistory` and `ChatEarlierHistory` with `agent.not_found` for the interrupted agent, so the window keeps the
+  lines it held. It reaches the window with agent-317's node fix (the conversation of an ended agent read from its file); the pictures
+  are taken again then. The agents over the limit were not looked at in pictures.
 - **A project shared across machines**: claims and leases there go through the hub's board, another path.
 - **Another boot.** The agents' identities hold the boot id (`/proc/sys/kernel/random/boot_id`) and there is no test hook for another
   one; every process was gone, so no identity could match anyway. A same-boot run does not show a wiped runtime folder or tmpfs, or pids
