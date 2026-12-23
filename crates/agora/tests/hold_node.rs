@@ -1710,8 +1710,12 @@ fn a_host_runs_provider_model_and_effort_are_still_shown_after_its_node_restarts
     );
     wait_for("the run's values", || shown(&node) == said);
     let pid = pid_of(&node, &id);
-    wait_for("the holder in the ledger", || {
-        node.ledger.get(&id).is_some_and(|e| e.holder_pid != 0)
+    // The host mode is written once the node could read the agent's process, which can be a look after the holder: a node stopped
+    // between the two leaves a run without it.
+    wait_for("the holder and the host mode in the ledger", || {
+        node.ledger
+            .get(&id)
+            .is_some_and(|e| e.holder_pid != 0 && e.host_protocol == 2)
     });
     // The ledger writes what it keeps on a thread of its own: the next node reads it from the file.
     wait_for("the kept values on disk", || {
