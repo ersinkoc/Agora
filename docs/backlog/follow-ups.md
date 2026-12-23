@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A window checking its session can hold a runtime worker** (t-13504). During a slow node commit a command waited
+  6,008 ms for the store. The single-worker test
+  `a_window_waiting_for_access_leaves_another_heartbeat_live_and_observes_revocation` was red on bb9f8f66d.
+  The second window received its heartbeat reply only after the store was released. The revoked window was refused
+  without dispatch. Keep revocation, expiry and scope checks across processes when moving this wait off the worker.
 - **Adapter registry redirects** (t-10322). `crates/agora/src/adaptercmd.rs` checks the initial registry address and uses
   its own downloader. Apply the HTTPS redirect rule there too, keeping the local HTTP test path. Cover the index,
   archive and signature. The separate agent installer already requires HTTPS and allows no redirects in
