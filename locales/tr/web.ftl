@@ -6262,6 +6262,7 @@ terminal-past-away = { $name } geri geldiğinde gösterilir.
 terminal-past-failed = Geçmiş yüklenemedi. Bağlantıyı kontrol edip yenileyin.
 # t-13780: an ended agent's terminal history after a reload (no Terminal to go back to).
 terminal-past-ended = Bu ajan sona erdi. Yalnızca makinesinin hâlâ tuttuğu satırlar gösteriliyor; önceki çıktılar eksik olabilir.
+terminal-past-kept = Bu satırlar ajan sona ermeden önce okundu. Son çıktılar eksik olabilir.
 terminal-past-ended-failed = Bu ajanın çıktısı artık makinesinde yok.
 terminal-past-refresh = Terminal geçmişini yenile
 terminal-past-newer = Daha yeni

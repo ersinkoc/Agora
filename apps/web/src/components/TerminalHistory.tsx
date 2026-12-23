@@ -17,19 +17,21 @@ const MAX_CHARS = 16384;
  *  meantime (a request would wait for a machine that is not there), and the view says so instead of loading for ever. */
 /** `ended` (t-13780): the agent has ended and its terminal is gone, as after a reload: no Terminal to go back to, and its machine may
  *  not have kept its output. */
-export function TerminalHistory({ source, away, ended }: { source: TerminalSource; away?: string; ended?: boolean }) {
+export function TerminalHistory({ source, away, ended }: { source: TerminalSource; away?: string; ended?: boolean | 'while-reading' }) {
   const [lines, setLines] = useState<string[] | 'loading' | 'failed' | 'gone'>('loading');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const [refresh, setRefresh] = useState(0);
+  // An ended terminal cannot replace the lines already on screen, even after its machine reconnects.
+  const kept = ended === 'while-reading' && Array.isArray(lines) && lines.length > 0;
   useEffect(() => {
     // Lines read before the machine went away stay shown; they are read again when it is back.
-    if (away !== undefined) return;
+    if (kept || away !== undefined) return;
     setLines('loading');
     setPage(0);
     // agent-305: an ended agent's terminal is no longer in its machine's list: a short wait, it is the common case, not an error.
     return readHistory(source, terminalPrefs().scrollback, rows => setLines(rows ?? 'failed'), ended ? 3000 : undefined);
-  }, [source, refresh, away, ended]);
+  }, [source, refresh, away, ended, kept]);
   const hits = useMemo(() => {
     if (!Array.isArray(lines)) return [];
     const term = searchFold(query);
@@ -60,9 +62,9 @@ export function TerminalHistory({ source, away, ended }: { source: TerminalSourc
       <input type="search" className="min-w-0 flex-1 basis-40 rounded-s border border-line bg-surface-1 px-2 py-1 text-sm text-ink"
         aria-label={t('terminal-find')} placeholder={t('terminal-find')} value={query} onChange={e => { setQuery(e.target.value); setPage(0); }} />
       <button type="button" className="ide-iconbtn pointer-coarse:size-11" aria-label={t('terminal-past-refresh')} title={t('terminal-past-refresh')}
-        disabled={lines === 'loading' || away !== undefined} onClick={() => setRefresh(refresh + 1)}><Icon name="refresh" /></button>
+        disabled={kept || lines === 'loading' || away !== undefined} onClick={() => setRefresh(refresh + 1)}><Icon name="refresh" /></button>
     </div>
-    {!(lines === 'gone' || ended && lines === 'failed') && <p className="m-0 text-xs text-muted">{t(ended ? 'terminal-past-ended' : 'terminal-past-limit')}</p>}
+    {!(lines === 'gone' || ended && lines === 'failed') && <p className="m-0 text-xs text-muted">{t(kept ? 'terminal-past-kept' : ended ? 'terminal-past-ended' : 'terminal-past-limit')}</p>}
     {hits.length ? <>
       <div className="flex items-center justify-between gap-1 text-xs tabular-nums">
         <button type="button" className="ide-chip pointer-coarse:min-h-11" disabled={page + 1 >= pages.length} onClick={() => setPage(page + 1)}>{t('terminal-past-older')}</button>

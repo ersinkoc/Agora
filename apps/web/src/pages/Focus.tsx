@@ -101,7 +101,9 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   const why = agent.reportedBy === 'agent' ? t('focus-why-agent') : t('focus-why-screen');
   // Use the authorized terminal source when there is no structured conversation.
   const switchable = agent.terminal !== false && !agent.closed && !!(chatSource || live);
-  const asChat = switchable && chatFor === agent.id;
+  // Keep the open scrollback on exit. A new TerminalView would subscribe to a terminal that has just gone.
+  const readingHistory = agent.closed && agent.terminal !== false && !chatSource && !!live && chatFor === agent.id;
+  const asChat = readingHistory || (switchable && chatFor === agent.id);
   const failed = endedWithError(agent);
   const code = shownExitCode(agent);
   const shown = shownState(agent, machineAway ? { online: false, lastSeenMs: machineSeenMs } : undefined);
@@ -154,7 +156,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
           {agent.terminal === false && !unknownSurface ? <PromptBox stale={stale} machineAway={machineAway} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} />
             : unknownSurface ? <EndedUnknown key={agent.id} chat={chatSource} terminal={live} away={machineAway ? agent.machine : undefined}
                 renderChat={() => <PromptBox stale={stale} machineAway={machineAway} key={`${agent.id}:ended`} agent={agent} source={chatSource} />} />
-            : (asChat && !chatSource || agent.terminalEnded) && live ? <TerminalHistory key={agent.id} source={live} away={machineAway ? agent.machine : undefined} ended={agent.terminalEnded} /> : asChat ? <PromptBox stale={stale} machineAway={machineAway} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
+            : (asChat && !chatSource || agent.terminalEnded) && live ? <TerminalHistory key={agent.id} source={live} away={machineAway ? agent.machine : undefined} ended={readingHistory ? 'while-reading' : agent.terminalEnded} /> : asChat ? <PromptBox stale={stale} machineAway={machineAway} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
             <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
               <TerminalView source={source} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} away={machineAway ? agent.machine : undefined} imageAgent={live ? agent : undefined} />
             </Suspense></PartBoundary>

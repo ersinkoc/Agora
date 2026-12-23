@@ -6675,6 +6675,7 @@ terminal-past-away = Shown when { $name } is back.
 terminal-past-failed = Could not load history. Check the connection and refresh.
 # t-13780: an ended agent's terminal history after a reload (no Terminal to go back to).
 terminal-past-ended = This agent has ended. Only the lines its machine still kept are shown; earlier output may be missing.
+terminal-past-kept = These lines were read before the agent ended. The last output may be missing.
 terminal-past-ended-failed = This agent's output is no longer available on its machine.
 terminal-past-refresh = Refresh terminal history
 terminal-past-newer = Newer

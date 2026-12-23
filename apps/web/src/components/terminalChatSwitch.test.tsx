@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ChatSource } from '../net/chat';
+import type { TerminalSource } from '../terminal/source';
 import { Focus } from '../pages/Focus';
 import { PhoneAgent } from '../phone/Phone';
 
@@ -117,4 +118,33 @@ it.each([
   expect(dialog()).toContain(t('chat-browse'));
   expect(dialog()).not.toContain(t('chat-md-download'));
   expect(older).toHaveBeenCalledTimes(1);
+});
+
+it('keeps already read lines in Focus when a terminal ends and its machine goes away and back', () => {
+  const connect = vi.fn<TerminalSource['connect']>((receive, options) => {
+    if (options?.historyLines) receive({ type: 'snapshot', bytes: new Uint8Array(), history: new TextEncoder().encode('KEPT SUNFLOWER 308') });
+    return { close() {}, sendInput() {}, resize() {} };
+  });
+  const source = { connect };
+  const show = (closed: boolean, away = false) => act(() => root.render(
+    <Focus agent={{ ...agent, terminal: true, closed }} source={source} machineAway={away} onBack={() => {}} />,
+  ));
+  show(false);
+  choose('chat');
+  const rows = () => host.querySelector('[data-terminal-history] pre')?.textContent;
+  expect(rows()).toBe('KEPT SUNFLOWER 308');
+  connect.mockClear();
+  for (const away of [false, true, false]) {
+    show(true, away);
+    expect(rows()).toBe('KEPT SUNFLOWER 308');
+    expect(switchOf()).toBeNull();
+    expect(host.querySelector('textarea')).toBeNull();
+    expect(host.textContent).toContain('The last output may be missing.');
+    expect(host.querySelector<HTMLButtonElement>('[data-terminal-history] button')?.disabled).toBe(true);
+  }
+  expect(connect).not.toHaveBeenCalled();
+  show(false);
+  expect(connect).toHaveBeenCalledOnce();
+  expect(host.textContent).toContain(t('terminal-past-limit'));
+  expect(host.querySelector<HTMLButtonElement>('[data-terminal-history] button')?.disabled).toBe(false);
 });
