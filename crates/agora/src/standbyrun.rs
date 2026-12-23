@@ -3930,7 +3930,13 @@ mod tests {
         assert!(made.publish(&dest, "record").is_err());
         assert!(!dest.join("ca.key").exists());
         drop(lock);
-        made.publish(&dest, "record").unwrap();
+        // A child that another test of this program is just starting holds the lock too, until its exec.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while let Err(e) = made.publish(&dest, "record") {
+            assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock, "{e}");
+            assert!(std::time::Instant::now() < until, "still locked");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         drop(made);
         assert!(dest.join("hub.db.lock").exists());
         assert_eq!(std::fs::read(dest.join("hub.db")).unwrap(), b"hub.db");
