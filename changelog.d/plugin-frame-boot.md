@@ -1,1 +1,0 @@
-- A plugin’s panel could stay empty when it loaded quickly. It now opens on the first try (ADR-0114).

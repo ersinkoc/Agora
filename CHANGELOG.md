@@ -6,6 +6,145 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.94
+
+### Before you update
+- Once per machine, after the update and at a moment when every agent and open terminal on it may end, run `agora down --agents`, then `agora`, unless you already did so with 0.3.93. It replaces the program that holds the machine's agents. Until then, agents that run on through a restart of Agora no longer report their own state, and WrongStack agents are not woken for messages; `agora doctor` says so.
+- Agents that have run for a long time come back with an empty screen in this update. Most agents draw it again within a few seconds; a plain terminal does so at its next output. From the update after this one their screen itself is kept.
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- On Linux 7.1 or newer, after going back to 0.3.93, stop and resume the confined agents that 0.3.94 started.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- Open windows need a reload after the hub is updated.
+- Known, and in earlier versions too: when a machine is so busy that the program holding its agents gives no answer for more than ten seconds, Agora ends the agents there and starts them again. We are working on it.
+
+### Agents and their models
+- After an update or a restart, an agent that has run for a long time shows its screen again instead of a blank one.
+- **A resumed WrongStack keeps its provider.** An agent started with a provider other than WrongStack's own default now comes back
+  with it. Before, only the model and effort were given back, and WrongStack asked for a provider.
+- **After a computer's clock was wrong and was set right, agents no longer lose the files they had reserved.** Until the clock's old time was
+  reached again, which could take hours, reservations ran out unnoticed and another agent could take the same files.
+- On Linux and macOS a machine with many agents no longer runs out of open files: past about 90 agents on Linux, and fewer where the
+  system's limit is lower, it refused new agents and could lose its connection. A Mac that started Agora at login refused about the 30th agent, with a wrong reason. Agents run under the limit they had before.
+- **On Linux, a confined agent's heavy job now has a memory limit and ends cleanly, as any other agent's job does.** Before, it ran with no
+  limit, and a process that left the job kept running after it. Where the limit can't be set, the job doesn't start. On a machine with no
+  systemd user session, or with one that has no message bus (some servers and containers), nothing changes.
+- An agent that runs a heavy job through Agora can now see the job's memory limit and, when the job was ended early, why (`job_status` and
+  `job_wait`).
+- **On Linux 7.1 or newer, a confined agent can no longer reach your other programs through their socket files** (an SSH agent, the desktop
+  session, Docker, tmux). To let it reach one, list that socket in `sandbox.sockets` in the machine's policy file. The agent's own servers
+  still work, with one exception: a heavy job of the agent can't reach a server the agent started in `/tmp`; put that socket in the
+  agent's folder. On older kernels nothing changes; `agora doctor` says what this machine can refuse.
+  If you go back from 0.3.94 to an earlier version on such a kernel, confined agents that 0.3.94 started lose the mesh tools: stop and
+  resume them.
+
+### Nothing is lost, nothing stays behind
+- **A message to an agent is no longer done twice when the connection breaks at the wrong moment.** The message had arrived, but the window
+  said "It did not go through. Try again.", and trying again gave it to the agent a second time. Now it says that the message may have
+  arrived, and sending the same words again reaches the agent once. The first message of a ready-made agent is kept from going twice in
+  the same way. It works with machines on older versions too: nothing has to be updated on them.
+- **An Allow or Deny given just as the connection breaks is told as it is.** The window said "The answer did not go through. Try again."
+  and went on saying so after the connection was back, although the machine had taken the answer. Now it says that your answer may have
+  arrived, and the line goes away once the request is no longer open.
+- A terminal now says when what you typed may not have reached its machine, after a lost connection or when the machine was away, and when
+  there is no connection and nothing you type is sent. Before, those keys were lost without a word.
+- **A hub restore or import that was stopped midway no longer costs you the hub's last changes.** Run the command again, or start the hub:
+  it has the database it had before. `agora hub restore` and `agora hub import` also refuse while an Agora or another command has the
+  database open, and a second restore keeps what the first one replaced and says under which name.
+- What happens on a machine while its disk is full now reaches Agora once there is room: an agent that ended there no longer shows as
+  running, and the record of messages has no gaps. Up to 4 MiB wait in memory, and what waits is lost if Agora on that machine ends
+  before there is room.
+- An agent you stopped while its machine's disk was full stays stopped. If Agora on that machine then ended unexpectedly, automatic
+  resume could start it again. Agora now writes the stop as soon as there is room. If it ends while the disk is still full, that can
+  still happen.
+- A machine whose disk is full no longer shows as offline again and again while its agents go on working.
+- **When the disk is full, Agora says so.** `agora` names the folder and says to free some space, instead of "No space left on device (os
+  error 28)". `agora status` says it too. `agora doctor` reports a full disk as a failure, also inside a container, on a network disk and
+  when a quota is used up.
+- Starting an agent on a machine whose disk is full now says that the disk is full. Before, it said that the request was not valid. The
+  window also says so when a machine has less free space than it is set to keep, where it told you to stop an agent.
+- `agora status` no longer says "connected" for a link that has ended when the machine cannot save the change, for example on a full disk.
+- An agent that crashed and was about to be started again is no longer counted as finished when its machine shuts down or Agora
+  stops in that moment: after the restart it is offered with Resume, and brought back by itself where the machine does that.
+
+### The window and the desktop app
+- **The lists say when an agent's machine is away.** An agent on a sleeping laptop stood in the agents list, on its card and on a phone's Home
+  as "Idle" or "Working" with a running time, as if it were so now. It says "Machine away" there too, as its own page did.
+- **A laptop that went to sleep with Agora open no longer keeps a shared terminal small for everyone else.** The others get their size back
+  after at most about a minute and a half; the laptop's window reconnects by itself when it wakes. A terminal
+  client that sleeps or is suspended (Ctrl-Z) has ten minutes, and reconnects by itself too.
+- A plugin’s panel could stay empty when it loaded quickly. It now opens on the first try.
+- The window does less work, both when nothing changes and while many agents write at once.
+- Before the first agent starts, Home says “No agents running”. If a machine needs to trust your browser, Add a project links to Devices and trust and remembers your folder when you come back.
+- Shift+wheel over WrongStack and other full-screen terminal programs scrolls only the window's own history. Before, it could send arrow
+  keys to the program. The wheel alone scrolls the program, as before.
+- The desktop app on Linux now saves files to the Downloads folder: a settings file, a theme, a layout, a conversation or a file from
+  Files. Before, nothing was saved and nothing was said.
+- The desktop app on macOS and Linux tells you where a file you save went ("Saved theme.json in Downloads.") and says so when it could not
+  be saved. Two notices at once no longer cover each other.
+- In the macOS desktop app, changing or deleting a specialist and using a saved brief over the length limit work again: the question is now asked in the window, where before nothing happened.
+- Plugin panels work in the macOS and Linux desktop apps again: since 0.3.88 a plugin's panel opened there but stayed empty.
+- On a tablet, long agent names have more room in the sidebar: Rename and the other actions are behind the arrow beside the name. In
+  Machines, "Update all agents" is now beside "Add a machine", and on phones "Manage" has a row of its own.
+- With larger text, map labels grow to fit their lines and the Details panel keeps its tabs and close button in reach. Notices wrap long machine names.
+- A screen reader says once who is asking and what they want, and no longer interrupts you each time the remaining time changes. The time is
+  there when you read the request.
+- When you close the card design editor in Settings, the keyboard focus goes back to "Choose a design".
+
+### The phone and touch screens
+- **What you typed to an agent survives a page that the phone throws away.** A phone drops the page while you are in another app; the words in
+  the message box were gone when you came back. Now they are there, in the same tab, and a message that was still on its way is there
+  too, with a line that it may have arrived; sending it again reaches the agent once.
+- **On a phone, Back closes what is open.** With Start an agent, Search, a menu or an agent's Files open, Back changed the page under it and
+  left it open, or left the agent. Now Back closes it first and you stay where you were.
+- On a phone, drag up or down to scroll a terminal program that tracks the mouse.
+- On a phone held sideways, you can scroll past the project controls to read and select tasks. Long machine names, disk warnings and permission actions wrap on narrow screens.
+- On a phone, a link to a machine that is no longer listed now explains what happened and offers a link back to All machines.
+- On touch screens, the machine frame colours and Leave safe mode are easier to tap.
+
+### The terminal client
+- **The terminal client no longer types into an agent what you typed while it had no connection.** Those keys are thrown away until you see
+  a live screen again, and a line says that they may not have reached the machine. You can also quit while it is trying to connect again.
+- The terminal client no longer connects again and redraws its screen for the changes that come often: an agent's state and tokens, a
+  machine's numbers, changed files and messages now go straight into its list.
+- The terminal client keeps answering its hub while a question is on the screen, so a question left open for long does not cost the
+  connection.
+- On a narrow terminal, the line about typing that may be lost is shown whole, in fewer words.
+
+### Machines and the command line
+- Agora uses less CPU in the background when many agents and terminals are open.
+- On a Mac that keeps Agora off the local network, the desktop app, `agora node enroll`, `agora tui --hub` and `agora panel` now say so
+  and name the permission to turn on, instead of "did not answer", an internal error text or "connection lost". `agora status` no longer
+  blames macOS when your Agora's machine is only off or this Mac has no network, and no longer says your Agora ended a connection that was
+  never made.
+- `agora service status` says when the login service starts another Agora folder than the one you use. `agora service install` leaves such a
+  service as it is and says how to replace it. `agora service remove` names that folder first and does not stop the Agora you use
+  (Linux and macOS).
+- On macOS Agora no longer takes its own login service for somebody else's after you log in: `agora service status` names it as
+  Agora's, and `agora service install` and `remove` work on it again.
+- `agora status` shows the current address alongside a change saved for the next start. First setup explains when automatic startup is unavailable, and `agora agent start --worktree` explains when Git, a checkout or a first commit is missing.
+- If another program takes the address you chose, `agora` and `agora status` say so within seconds.
+  You can choose another port without waiting 20 seconds for the connection to fail.
+- After a manual takeover, the terminal shows how to start the hub with the right address and folder. It tells you when to keep the terminal open and how to restart the hub.
+- If Git is installed but fails to start, `agora doctor` and `agora agent start --worktree` now suggest checking `git --version`.
+- If Git cannot run, background checks for changes pause for five minutes. Starting an agent prompts an earlier check.
+
+### Windows
+- Windows: at a log off, shutdown or restart the local service is now told before the agents are, and its supervisor is ended last,
+  so an agent that the computer stops is offered to Resume (or brought back by itself) after the next login instead of being taken
+  for one that finished.
+- On Windows an agent's first Mesh call starts faster. With 40 idle agents, the node's average CPU use
+  fell from 3.39% to 2.59% of one core in our tests.
+- Windows (with agent confinement turned on): when an agent cannot start because a folder it would use cannot be marked for confined
+  agents, or lets every user write, the message now says where: the folder it works in, which folder inside it, or another folder it
+  is given.
+- Windows, with confinement switched on (it is off by default): a confined start is refused, naming the file, when a file in a folder
+  the agent may write has permissions that cannot be read, instead of being let through as if nobody else could write it.
+- Windows, with confinement switched on (it is off by default): a confined agent's permissions are no longer taken back because
+  another agent's record of them could not be read for a moment, or because the folder they are on sits on a drive or share that is
+  not there right now. Such a record is kept and tried again at the next start, and the node's log names it once. A dead share no
+  longer holds up a starting agent while the node tidies old records.
+
 ## 0.3.93
 
 ### Before you update

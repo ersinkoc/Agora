@@ -1,1 +1,0 @@
-- On touch screens, the machine frame colours and Leave safe mode are easier to tap (t-12457).

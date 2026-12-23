@@ -1,1 +1,0 @@
-- On a phone held sideways, you can scroll past the project controls to read and select tasks. Long machine names, disk warnings and permission actions wrap on narrow screens (t-13301).

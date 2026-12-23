@@ -1,1 +1,0 @@
-- After an update or a restart, an agent that has run for a long time shows its screen again instead of a blank one (t-13437).

@@ -1,1 +1,0 @@
-- Agora uses less CPU in the background when many agents and terminals are open (t-13076).

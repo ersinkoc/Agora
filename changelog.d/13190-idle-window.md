@@ -1,1 +1,0 @@
-- The window does less work, both when nothing changes and while many agents write at once (t-13190).

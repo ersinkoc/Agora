@@ -1,1 +1,0 @@
-- With larger text, map labels grow to fit their lines and the Details panel keeps its tabs and close button in reach. Notices wrap long machine names (t-13301).

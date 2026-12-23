@@ -1,1 +1,0 @@
-- Plugin panels work in the macOS and Linux desktop apps again: since 0.3.88 a plugin's panel opened there but stayed empty. (t-6678)

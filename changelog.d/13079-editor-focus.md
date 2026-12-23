@@ -1,1 +1,0 @@
-- When you close the card design editor in Settings, the keyboard focus goes back to "Choose a design" (t-13079).
