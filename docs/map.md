@@ -23,7 +23,7 @@ Closing, killing or freezing an interface changes nothing below it. A node keeps
 
 | Thing | What it is | Owned by | Lives in |
 | --- | --- | --- | --- |
-| **Machine / node** | one computer's daemon; runs agents | node | its data folder (`~/.agora`) |
+| **Machine / node** | one computer's daemon; runs agents | node | its data folder (`~/.agora/data`) |
 | **Hub** | the group's meeting point and memory | hub | its data folder (SQLite) |
 | **Interface (client)** | a window onto the hub | nobody (stateless) | browser / terminal / app |
 | **Project** | a group of folders/checkouts across machines (identity: `.agent-project.json` or git remote + root) | hub (derived) | events |
@@ -70,6 +70,6 @@ Each rung ships alone, is usable on its own, and has its own tests. Do not start
 | **3 honest environment** | tools like `wstack`, `claude`, `codex` are found; a missing one says why | login-shell PATH captured |
 | **4 coming back (built)** | after a restart the agents that were running are resumed (asked once, default yes; 8 at a time) | ledger (ADR-0060) |
 | **5 autostart (built)** | it all starts when you log in (`agora service`: systemd user unit / LaunchAgent / logon task) | per-OS service |
-| **6 care (partly built)** | `agora status` / `down`, logs, restart-on-failure are built; version mismatch hints are not | — |
+| **6 care (partly built)** | `agora status` / `down`, logs, restart-on-failure and version mismatch hints are built | — |
 | parallel | trust without typed commands (ADR-0061), a proper terminal UI (ADR-0063): both built | — |
 | pairing (built) | find a hub, compare a number, approve on the hub (ADR-0065, `docs/specs/pairing.md`; `agora pair`, `agora join`); what is next is in `docs/backlog/roadmap.md` | — |
