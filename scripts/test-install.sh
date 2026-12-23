@@ -443,6 +443,56 @@ HDI
     publish_desktop 0.3.63 0.3.63 0.3.64
     expect_app "macOS: from 0.3.63, a desktop manifest of another version is refused" refused none none \
         "$(install "" --version 0.3.63 --desktop)"
+    # t-13686: no room for the app: the older one stays, no part of the new one is left, and the program's own steps are all done.
+    publish_desktop 0.3.61 0.3.61
+    mv "$T/fake/ditto" "$T/fake/ditto-works"
+    # shellcheck disable=SC2016 # the fake's own arguments
+    printf '#!/bin/sh\nmkdir -p "$2/Contents"; echo partial > "$2/Contents/part"; echo "simulated full disk" >&2; exit 1\n' > "$T/fake/ditto"
+    chmod 755 "$T/fake/ditto"
+    for asked in "" --desktop; do
+        rm -rf "${T:?}/home" "${T:?}/dir"
+        mkdir -p "$T/home/Applications/Agora.app/Contents" "$T/dir"
+        sed 's|<string>0.3.61</string>|<string>0.3.59</string>|' "$T/dmg/Agora.app/Contents/Info.plist" > "$T/home/Applications/Agora.app/Contents/Info.plist"
+        # shellcheck disable=SC2086 # no word when the app is not asked for by name
+        PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" SHELL=/bin/sh \
+            sh "$T/install.sh" --no-service --version 0.3.61 $asked > "$T/out" 2>&1
+        code=$?
+        left=$(find "$T/home/Applications" -name '.Agora.app.*')
+        want=0; [ -z "$asked" ] || want=1
+        if [ "$code" = "$want" ] && [ -z "$left" ] && [ "$(installed)" = "Agora 0.3.61" ] && [ "$(installed_app)" = "app 0.3.59" ] \
+            && [ -s "$T/home/.agora/release-key" ] && grep -q "added by the agora installer" "$T/home/.profile" \
+            && grep -q 'simulated full disk' "$T/out" && grep -q 'the desktop app could not be installed' "$T/out"; then
+            echo "ok   macOS: no room for the app${asked:+ asked for with $asked}: the program is set up, the older app stays, nothing half is left"
+        else
+            echo "FAIL macOS: no room for the app $asked: exit $code (wanted $want), program $(installed), app $(installed_app), left: $left"
+            sed 's/^/     /' "$T/out"
+            failures=$((failures + 1))
+        fi
+    done
+    mv -f "$T/fake/ditto-works" "$T/fake/ditto"
+    # The new app cannot take its place and the older one cannot be put back: the person is told where theirs is.
+    cat > "$T/fake/mv" << 'MV'
+#!/bin/sh
+case "$2" in */Agora.app) echo "simulated refusal" >&2; exit 1 ;; esac
+exec /bin/mv "$@"
+MV
+    chmod 755 "$T/fake/mv"
+    rm -rf "${T:?}/home" "${T:?}/dir"
+    mkdir -p "$T/home/Applications/Agora.app/Contents" "$T/dir"
+    sed 's|<string>0.3.61</string>|<string>0.3.59</string>|' "$T/dmg/Agora.app/Contents/Info.plist" > "$T/home/Applications/Agora.app/Contents/Info.plist"
+    PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
+        sh "$T/install.sh" --no-modify-path --no-service --version 0.3.61 > "$T/out" 2>&1
+    code=$?
+    rm "$T/fake/mv"
+    kept=$(find "$T/home/Applications" -name '.Agora.app.old.*')
+    if [ "$code" = 0 ] && [ -n "$kept" ] && [ -f "$kept/Contents/Info.plist" ] && grep -qF "it is in $kept:" "$T/out" \
+        && [ -z "$(find "$T/home/Applications" -name '.Agora.app.new.*')" ]; then
+        echo "ok   macOS: an older app that cannot be put back is kept, and the script says where"
+    else
+        echo "FAIL macOS: an older app that cannot be put back: exit $code, kept: $kept"
+        sed 's/^/     /' "$T/out"
+        failures=$((failures + 1))
+    fi
     # A running app is left as it is: the program still installs, the app is not replaced.
     publish_desktop 0.3.61 0.3.61
     rm -rf "${T:?}/home" "${T:?}/dir"

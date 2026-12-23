@@ -121,7 +121,7 @@ install_main() {
     tmp=$(mktemp -d 2>/dev/null || mktemp -d -t "$BIN-install")
     mounted=""
     pending_copy=""
-    trap 'detach_image; rm -rf "$tmp"; if [ -n "$pending_copy" ]; then rm -f "$pending_copy"; fi' EXIT
+    trap 'detach_image; rm -rf "$tmp"; if [ -n "$pending_copy" ]; then rm -rf "$pending_copy"; fi' EXIT
     trap 'exit 130' INT TERM
 
     # Which address the files come from, and (when none was named) the newest release: see pick_base.
@@ -298,13 +298,15 @@ install_main() {
         die "$version is older than the $BIN $old_version installed in $dir: to install it anyway, pass --version $version"
     fi
     # A new file beside the old one, then a rename: a running Agora keeps its program until it restarts.
-    install_executable "$name" "$BIN"
+    install_executable "$name" "$BIN" || die "could not write $dir/$BIN (nothing was installed)"
     say "Installed $dir/$BIN ($("$dir/$BIN" --version 2>/dev/null || echo "$version"))"
 
     if [ -n "$previous" ] && [ "$previous" != "$dir/$BIN" ]; then
         say "note: another $BIN is at $previous; whichever folder comes first in PATH wins"
     fi
-    [ -z "$app" ] || install_desktop_app
+    # The program is in place: an app that cannot be put there (a full disk) does not stop the steps the program still needs.
+    app_failed=0
+    [ -z "$app" ] || install_desktop_app || app_failed=1
 
     path_note=""
     case ":$PATH:" in
@@ -354,6 +356,11 @@ install_main() {
         fi
     fi
     [ -z "$path_note" ] || say "$path_note"
+    if [ "$app_failed" = 1 ]; then
+        say "warning: the desktop app could not be installed (see the message above); $BIN itself is. With enough free space, run the installer again."
+        # Asked for by name, so the installer did not do all it was told.
+        [ "$desktop" != 1 ] || exit 1
+    fi
 }
 
 usage() {
@@ -386,13 +393,17 @@ has_graphical_session() {
     return 1
 }
 
-# Keep the path for the exit trap if the copy runs out of space.
+# Fails, with no copy left behind, when the file cannot be written (a full disk). `pending_copy` is for the exit trap, should this be
+# interrupted. Each step is checked by hand: `set -e` does not act in a function whose result is asked for.
 install_executable() {
-    pending_copy=$(mktemp "$dir/.$2.new.XXXXXXXX")
-    cp "$tmp/$1" "$pending_copy"
-    chmod 755 "$pending_copy"
-    mv -f "$pending_copy" "$dir/$2"
+    pending_copy=$(mktemp "$dir/.$2.new.XXXXXXXX") || return 1
+    if cp "$tmp/$1" "$pending_copy" && chmod 755 "$pending_copy" && mv -f "$pending_copy" "$dir/$2"; then
+        pending_copy=""
+        return 0
+    fi
+    rm -f "$pending_copy"
     pending_copy=""
+    return 1
 }
 
 # The desktop app, checked already, put in place (ADR-0048 Amendment G). A new copy goes in beside the old one, then a rename.
@@ -401,7 +412,7 @@ install_desktop_app() {
         *.AppImage)
             # A running AppImage keeps its own file until it is closed: the rename does not touch it, so the new one is used from the
             # next start.
-            install_executable "$app" "$app"
+            install_executable "$app" "$app" || return 1
             say "Installed the desktop app $dir/$app (it needs WebKitGTK 4.1, libwebkit2gtk-4.1-0)"
             case "$dir" in
                 "$HOME/.local/bin" | "$HOME/Applications") say "'$BIN desktop' opens it" ;;
@@ -410,22 +421,35 @@ install_desktop_app() {
             say "note: the .deb, which adds a menu entry, needs root and stays your own step (see the install guide)"
             ;;
         *.dmg)
-            if [ -w /Applications ]; then apps=/Applications; else apps="$HOME/Applications"; mkdir -p "$apps"; fi
+            if [ -w /Applications ]; then apps=/Applications; else apps="$HOME/Applications"; mkdir -p "$apps" || return 1; fi
             bundle="$apps/$APP_NAME.app"
             staged="$apps/.$APP_NAME.app.new.$$"
+            old="$apps/.$APP_NAME.app.old.$$"
             rm -rf "$staged"
-            ditto "$tmp/image/$APP_NAME.app" "$staged"
+            pending_copy="$staged"
+            if ! ditto "$tmp/image/$APP_NAME.app" "$staged"; then
+                rm -rf "$staged"
+                pending_copy=""
+                return 1
+            fi
             if app_running "$bundle"; then
                 rm -rf "$staged"
+                pending_copy=""
                 say "warning: the desktop app is running from $bundle, so it was left as it is: quit it, then run"
                 say "  curl -fsSL https://raw.githubusercontent.com/${REPOS%% *}/main/install.sh | sh -s -- --version $version"
                 return 0
             fi
             if [ -e "$bundle" ]; then
-                mv "$bundle" "$apps/.$APP_NAME.app.old.$$"
+                mv "$bundle" "$old" || return 1
             fi
-            mv "$staged" "$bundle"
-            rm -rf "$apps/.$APP_NAME.app.old.$$"
+            if ! mv "$staged" "$bundle"; then
+                if [ -e "$old" ] && ! mv "$old" "$bundle"; then
+                    say "warning: your earlier desktop app could not be put back; it is in $old: move it to $bundle"
+                fi
+                return 1
+            fi
+            pending_copy=""
+            rm -rf "$old"
             say "Installed the desktop app $bundle ($version); '$BIN desktop' opens it"
             ;;
     esac

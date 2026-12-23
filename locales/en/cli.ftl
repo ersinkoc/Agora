@@ -337,7 +337,7 @@ doctor-agent-outside-path = { $detail } ({ $from ->
        *[folder] from the manifests folder
     }): `{ $program }` is in `{ $folder }`, outside Agora's PATH. { $os ->
         [windows] Sign out of Windows and sign back in, or restart Agora from a terminal where `{ $program }` runs.
-       *[other] Run `agora service install` again from a terminal where `{ $program }` runs, then restart Agora.
+       *[other] Restart Agora from a terminal where `{ $program }` runs (`agora down`, then `agora`). If Agora starts when you log in, run `agora service install` there first.
     }
 doctor-agent-install-dir-refused = { $detail }: its install folder { $dir } is not searched: it is, holds or leads into { $why ->
     [node] Agora's own folders

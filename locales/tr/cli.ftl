@@ -333,7 +333,7 @@ doctor-agent-outside-path = { $detail } ({ $from ->
        *[folder] tanımlar klasöründen
     }): `{ $program }` programı Agora'nın PATH dışında kalan `{ $folder }` klasöründe. { $os ->
         [windows] Windows oturumunu kapatıp tekrar açın veya Agora'yı `{ $program }` programının çalıştığı bir terminalden yeniden başlatın.
-       *[other] `{ $program }` programının çalıştığı bir terminalden `agora service install` komutunu tekrar çalıştırın ve Agora'yı yeniden başlatın.
+       *[other] Agora'yı `{ $program }` programının çalıştığı bir terminalden yeniden başlatın (`agora down`, sonra `agora`). Agora oturum açtığınızda başlıyorsa orada önce `agora service install` komutunu çalıştırın.
     }
 doctor-agent-install-dir-refused = { $detail }: kurulum klasörü { $dir } aranmıyor: { $why ->
     [node] Agora'nın kendi klasörlerinden biri, onlardan birini içeriyor ya da onlara gidiyor

@@ -161,7 +161,8 @@ To install the program alone, pass `--no-desktop` to the Linux or macOS installe
 to the command in step 1. If you saved `install.ps1` locally, use `& .\install.ps1 -NoDesktop`.
 To request the app, use `--desktop` (`-Desktop` on Windows). On a Mac, check the installer's output even if it succeeds.
 An Intel Mac gets only the program. On Apple silicon, if the app at the destination is running, the installer updates
-the program and leaves the app alone. Quit the app and run the command the installer prints.
+the program and leaves the app alone. Quit the app and run the command the installer prints. If the disk has no room for the app, the
+installer sets the program up, keeps an older app and says so.
 Choose only one of these options.
 
 On Linux (x86_64) the script puts the runnable AppImage beside the program. The `agora desktop` command looks
@@ -183,8 +184,11 @@ PowerShell does not support the `< FILE` input redirection above. On Windows, us
 for the verified download. It checks the setup program before running it. Close a running desktop app first, or the script
 leaves that app in place.
 
-The installers are not signed with an Apple or Microsoft code-signing identity yet, so macOS asks you to open the app from
-right-click > Open the first time, and Windows SmartScreen asks you to choose More info > Run anyway.
+The installers are not signed with an Apple or Microsoft code-signing identity yet. macOS therefore blocks an app from a disk image you
+downloaded with a browser the first time you open it: close the message, open **System Settings > Privacy & Security**, choose
+**Open Anyway** beside Agora and confirm. (On macOS 14 and older, right-click > Open does the same.) The install script checks the
+release's signature itself and leaves no such mark, so the app it installs is not blocked for this reason. Windows SmartScreen asks you
+to choose More info > Run anyway.
 
 ### Connect the desktop app
 
