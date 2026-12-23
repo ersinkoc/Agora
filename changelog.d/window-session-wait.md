@@ -1,0 +1,1 @@
+- A window waiting for its session check no longer pauses other windows while the hub store is busy.

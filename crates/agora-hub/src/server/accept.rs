@@ -192,12 +192,24 @@ where
                 None => Err(ServeError::Refused),
             }
         }
-        (STREAM_EVENTS, kinds::SUBSCRIBE) if token.is_some_and(|t| state.auth.check(t)) => {
-            // K16: a window that proved itself is no longer opening, and its address is signed in.
-            slot.proved(now_ms());
-            // The token was good when the connection opened; an expired or revoked session must not keep a live one.
+        (STREAM_EVENTS, kinds::SUBSCRIBE) if token.is_some() => {
             let token = token.unwrap_or_default();
             let role = || state.auth.access(token);
+            let ready = || state.auth.access_if_ready(token);
+            // Prove the slot only after a live token was checked, including after any store wait.
+            if super::client::access_when_ready(
+                &role,
+                Some(&ready),
+                first_frame,
+                &|| !state.hub.lease_lapsed(),
+                state.hub.store().access_turn(),
+            )
+            .await
+            .is_none()
+            {
+                return Err(ServeError::Refused);
+            }
+            slot.proved(now_ms());
             // ADR-0086 step 3: a hub that stepped down serves no window either (the subscribe is refused, an open one ends). Nor
             // does one whose enforced lease lapsed (Amendment E, S4), until a majority is back.
             serve_client_while(
@@ -205,11 +217,8 @@ where
                 &state.hub,
                 first,
                 &role,
-                &|| {
-                    state.auth.check(token)
-                        && state.hub.superseded().is_none()
-                        && !state.hub.lease_lapsed()
-                },
+                Some(&ready),
+                &|| !state.hub.lease_lapsed() && state.hub.superseded().is_none(),
                 life,
             )
             .await

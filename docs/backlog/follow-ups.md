@@ -13,11 +13,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   writable by everyone and cannot store the narrower mode required by T53. The writer refuses the
   replacement before rename. The mode decision has unit coverage, with no run on a real FAT volume.
 
-- **A window checking its session can hold a runtime worker** (t-13504). During a slow node commit a command waited
-  6,008 ms for the store. The single-worker test
-  `a_window_waiting_for_access_leaves_another_heartbeat_live_and_observes_revocation` was red on bb9f8f66d.
-  The second window received its heartbeat reply only after the store was released. The revoked window was refused
-  without dispatch. Keep revocation, expiry and scope checks across processes when moving this wait off the worker.
+- **Some window work still waits on the hub store on a runtime worker** (t-13504 follow-up). Session checks now yield while the store connection is busy, but the reply audit and GitHub grant verification in
+  `crates/agora-hub/src/server/commands.rs:1332,1400,1503`, unanswered audit completion in
+  `crates/agora-hub/src/server/client.rs:1791`, and the takeover check in
+  `crates/agora-hub/src/server/accept.rs:220` still call into the store. In a single-worker measurement, 100 finished audit writes under a repeated 20/25 ms hold delayed another window's heartbeat by up to 29.1 ms; one write under a 500 ms hold delayed it by 500.9 ms. Moving the write off the worker needs a pending-row handoff through cancellation and an uncontended direct path. See the [window access wait report](../reviews/2026-12-23-window-access-wait.md).
+- **Window access queue under 64 competing windows** (t-13504 follow-up). The fair queue kept a second window's heartbeat live during a 500 ms store hold, but raised route p95 by roughly 50–75 ms under a repeated 20/25 ms hold on Linux; remeasure and tune if this load becomes typical.
 - **Adapter registry redirects** (t-10322). `crates/agora/src/adaptercmd.rs` checks the initial registry address and uses
   its own downloader. Apply the HTTPS redirect rule there too, keeping the local HTTP test path. Cover the index,
   archive and signature. The separate agent installer already requires HTTPS and allows no redirects in

@@ -4,9 +4,74 @@ use super::life::Life;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The longest a session check may wait. A live browser window has this silence deadline.
+const ACCESS_WAIT: Duration = super::life::CLIENT_SILENCE;
+
+/// The command frame has already been read when this waits. If the peer closes
+/// during the wait, a permitted command still runs when the lock clears, as before.
+/// Dropping this future makes no access decision and routes no command.
+pub(super) async fn access_when_ready(
+    access: &(dyn Fn() -> Option<crate::users::Access> + Sync),
+    ready: Option<&(dyn Fn() -> Option<Option<crate::users::Access>> + Sync)>,
+    limit: Duration,
+    valid: &(dyn Fn() -> bool + Sync),
+    turn: &tokio::sync::Semaphore,
+) -> Option<crate::users::Access> {
+    if !valid() {
+        return None;
+    }
+    let Some(ready) = ready else {
+        return access();
+    };
+    let deadline = tokio::time::Instant::now() + limit;
+    // With no contention, the normal command path does not enter the queue.
+    // Once a waiter owns the turn, new checks do not barge into its free gap.
+    if turn.available_permits() > 0 {
+        if let Some(decision) = ready() {
+            return decision;
+        }
+    }
+    // Preserve this acquire future across validity checks so the FIFO place is not lost.
+    let acquire = turn.acquire();
+    tokio::pin!(acquire);
+    let _permit = loop {
+        if !valid() {
+            return None;
+        }
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => return None,
+            permit = &mut acquire => break permit.ok()?,
+            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+        }
+    };
+    // One holder at a time retries; the next waiter tries immediately when this
+    // check finishes. The store guard never outlives ready(), so lock order stays simple.
+    loop {
+        if tokio::time::Instant::now() >= deadline || !valid() {
+            return None;
+        }
+        if let Some(decision) = ready() {
+            return decision;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+struct AccessGate<'a> {
+    access: &'a (dyn Fn() -> Option<crate::users::Access> + Sync),
+    ready: Option<&'a (dyn Fn() -> Option<Option<crate::users::Access>> + Sync)>,
+    valid: &'a (dyn Fn() -> bool + Sync),
+}
+
 /// Decides whether a bearer token is a signed-in user.
 pub trait ClientAuth {
     fn check(&self, token: &str) -> bool;
+    /// A busy store has made no decision. The outer option is absent only while waiting.
+    fn access_if_ready(&self, token: &str) -> Option<Option<crate::users::Access>> {
+        Some(self.access(token))
+    }
+
     /// What the holder of a live token may do (ADR-0049); `None` when it is not one. The default is the owner's, which is what a
     /// hub with one person has always meant.
     fn access(&self, token: &str) -> Option<crate::users::Access> {
@@ -1592,7 +1657,7 @@ where
             session: String::new(),
         })
     };
-    serve_client_while(conn, hub, first, &owner, &|| true, Some(&life)).await
+    serve_client_while(conn, hub, first, &owner, None, &|| true, Some(&life)).await
 }
 
 /// [`serve_client`] for a person with a role (ADR-0049). `role` is asked for every command, so a demotion or a removed person takes
@@ -1606,7 +1671,7 @@ pub async fn serve_client_as<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    serve_client_while(conn, hub, first, access, &|| true, None).await
+    serve_client_while(conn, hub, first, access, None, &|| true, None).await
 }
 
 /// [`serve_client_as`] that also ends the connection as soon as `valid` turns false (a session that expired, was signed out or
@@ -1616,12 +1681,14 @@ pub(super) async fn serve_client_while<S>(
     hub: &Hub,
     first: Frame,
     access: &(dyn Fn() -> Option<crate::users::Access> + Sync),
+    ready: Option<&(dyn Fn() -> Option<Option<crate::users::Access>> + Sync)>,
     valid: &(dyn Fn() -> bool + Sync),
     life: Option<&Life>,
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let limit = life.map_or(ACCESS_WAIT, Life::limit);
     let mut inflight: Vec<Inflight> = Vec::new();
     // F2783: the session's clone inbox outlives the loop until the unanswered commands are settled, so a clone the node answers after this
     // window left is still kept for its asker's other windows.
@@ -1636,8 +1703,9 @@ where
     let result = tokio::select! {
         // The conversation first: what waits in the socket is read, and counts as life, before anyone asks how long it was quiet.
         biased;
-        r = serve_client_loop_with_clone_inbox(conn, hub, first, access, &mut inflight, &mut clone_inbox, life) => r,
+        r = serve_client_loop_with_clone_inbox(conn, hub, first, AccessGate { access, ready, valid }, &mut inflight, &mut clone_inbox, life) => r,
         () = still(valid) => Err(ServeError::Refused),
+        () = still_access(limit, access, ready, valid, hub.store().access_turn()), if ready.is_some() => Err(ServeError::Refused),
         () = silent => {
             // Without a name or an address: enough to answer why a window reconnected.
             crate::log_line!("a window gave no sign of life; its connection is ended");
@@ -1647,6 +1715,25 @@ where
     finish_unanswered(hub, inflight).await;
     drop(clone_inbox);
     result
+}
+
+/// Refuse an idle window when its live session ends. Busy checks yield the worker.
+async fn still_access(
+    limit: Duration,
+    access: &(dyn Fn() -> Option<crate::users::Access> + Sync),
+    ready: Option<&(dyn Fn() -> Option<Option<crate::users::Access>> + Sync)>,
+    valid: &(dyn Fn() -> bool + Sync),
+    turn: &tokio::sync::Semaphore,
+) {
+    loop {
+        tokio::time::sleep(super::accept::recheck()).await;
+        if access_when_ready(access, ready, limit, valid, turn)
+            .await
+            .is_none()
+        {
+            return;
+        }
+    }
 }
 
 /// Commands still on their way when the client left (a reload, a closed tab) or was refused: nobody will read their answers, but
@@ -1746,15 +1833,27 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut clone_inbox = None;
-    serve_client_loop_with_clone_inbox(conn, hub, first, access, inflight, &mut clone_inbox, None)
-        .await
+    serve_client_loop_with_clone_inbox(
+        conn,
+        hub,
+        first,
+        AccessGate {
+            access,
+            ready: None,
+            valid: &|| true,
+        },
+        inflight,
+        &mut clone_inbox,
+        None,
+    )
+    .await
 }
 
 async fn serve_client_loop_with_clone_inbox<'h, S>(
     mut conn: Conn<S>,
     hub: &'h Hub,
     first: Frame,
-    access: &(dyn Fn() -> Option<crate::users::Access> + Sync),
+    gate: AccessGate<'_>,
     inflight: &mut Vec<Inflight>,
     clone_inbox: &mut Option<crate::clone_watch::Inbox<'h>>,
     life: Option<&Life>,
@@ -1762,11 +1861,20 @@ async fn serve_client_loop_with_clone_inbox<'h, S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let limit = life.map_or(ACCESS_WAIT, Life::limit);
     if (first.stream_id, first.kind) != (STREAM_EVENTS, kinds::SUBSCRIBE) {
         return Err(invalid("frame"));
     }
     let sub = v1::Subscribe::decode(first.payload.as_slice()).map_err(|_| invalid("subscribe"))?;
-    let current = access().ok_or(ServeError::Refused)?;
+    let current = access_when_ready(
+        gate.access,
+        gate.ready,
+        limit,
+        gate.valid,
+        hub.store().access_turn(),
+    )
+    .await
+    .ok_or(ServeError::Refused)?;
     // ADR-0086 step 3: a hub that stepped down serves no window.
     if let Some(r) = hub.superseded() {
         return Err(ServeError::Protocol(
@@ -1897,7 +2005,7 @@ where
     let mut self_update_feed =
         (owner && current.projects.is_none()).then(|| hub.self_update_lines().feed());
     loop {
-        answer_ready(&mut conn, inflight, hub, scope.as_ref(), access).await?;
+        answer_ready(&mut conn, inflight, hub, scope.as_ref(), gate.access).await?;
         if let Some(feed) = pair_feed.as_mut() {
             for f in feed.poll(hub) {
                 conn.send(&f).await?;
@@ -1924,7 +2032,17 @@ where
         // A role or a grant that changed ends this connection; the client reconnects into what it may now see.
         if checked.elapsed() >= Duration::from_secs(1) {
             checked = tokio::time::Instant::now();
-            if access().as_ref() != Some(&current) {
+            if access_when_ready(
+                gate.access,
+                gate.ready,
+                limit,
+                gate.valid,
+                hub.store().access_turn(),
+            )
+            .await
+            .as_ref()
+                != Some(&current)
+            {
                 return Err(ServeError::Refused);
             }
         }
@@ -2021,7 +2139,17 @@ where
         // A legacy stream has no removal event. Refresh the board without
         // dropping terminal relays, at most once per second across a batch.
         if refresh_at.is_some_and(|at| tokio::time::Instant::now() >= at) {
-            if access().as_ref() != Some(&current) {
+            if access_when_ready(
+                gate.access,
+                gate.ready,
+                limit,
+                gate.valid,
+                hub.store().access_turn(),
+            )
+            .await
+            .as_ref()
+                != Some(&current)
+            {
                 return Err(ServeError::Refused);
             }
             let hub_local = (owner && !restricted)
@@ -2126,7 +2254,15 @@ where
             Ok(Ok(Some(f))) => match (f.stream_id, f.kind) {
                 // A command; a terminal subscription arrives on the dynamic stream the client chose for it.
                 (stream, 0) if stream == STREAM_COMMANDS || stream >= FIRST_DYNAMIC_STREAM => {
-                    let Some(who) = access() else {
+                    let Some(who) = access_when_ready(
+                        gate.access,
+                        gate.ready,
+                        limit,
+                        gate.valid,
+                        hub.store().access_turn(),
+                    )
+                    .await
+                    else {
                         return Err(ServeError::Refused);
                     };
                     if who != current {

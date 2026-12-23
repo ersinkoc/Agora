@@ -51,6 +51,10 @@ impl Life {
         }
     }
 
+    pub(super) fn limit(&self) -> Duration {
+        self.limit
+    }
+
     fn note(&self) {
         let now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
         self.heard.store(now, Ordering::Relaxed);

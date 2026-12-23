@@ -163,6 +163,8 @@ pub(crate) fn write_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_
 }
 
 pub struct SqliteStore {
+    /// Fair turn for window session checks that found the connection busy.
+    access_turn: tokio::sync::Semaphore,
     /// Shared with the hub's checkpoint thread (`crate::checkpoint`), which holds it for the pass that lets the log start over.
     conn: std::sync::Arc<Mutex<Connection>>,
     /// K18: which signed decisions the hub routed and how their commands ended, so a decision the machine reports without one gets
@@ -850,6 +852,7 @@ impl SqliteStore {
             tx.commit()?;
         }
         Ok(Self {
+            access_turn: tokio::sync::Semaphore::new(1),
             conn: std::sync::Arc::new(Mutex::new(conn)),
             late_decisions: Mutex::new(crate::late_decisions::Tracker::default()),
             wal: std::sync::Arc::default(),
@@ -1321,6 +1324,23 @@ impl SqliteStore {
         conn.path()
             .filter(|p| !p.is_empty())
             .map(std::path::PathBuf::from)
+    }
+
+    pub(crate) fn access_turn(&self) -> &tokio::sync::Semaphore {
+        &self.access_turn
+    }
+
+    /// One attempt to take the shared connection without parking a runtime worker.
+    pub(crate) fn try_lock(
+        &self,
+    ) -> Result<Option<std::sync::MutexGuard<'_, Connection>>, StoreError> {
+        match self.conn.try_lock() {
+            Ok(held) => Ok(Some(held)),
+            Err(std::sync::TryLockError::WouldBlock) => Ok(None),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                Err(StoreError("store lock poisoned".into()))
+            }
+        }
     }
 
     pub(crate) fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, StoreError> {

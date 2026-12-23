@@ -521,19 +521,32 @@ fn is_file_token(file_token: &str, token: &str) -> bool {
             == 0
 }
 
+impl ClientTokens {
+    fn owner_access() -> agora_hub::users::Access {
+        agora_hub::users::Access {
+            role: agora_hub::users::Role::Owner,
+            user: "owner".into(),
+            projects: None,
+            session: String::new(),
+        }
+    }
+}
+
 impl ClientAuth for ClientTokens {
+    fn access_if_ready(&self, token: &str) -> Option<Option<agora_hub::users::Access>> {
+        if self.file_token.matches(token) {
+            return Some(Some(Self::owner_access()));
+        }
+        agora_hub::server::ClientAuth::access_if_ready(&*self.sessions, token)
+    }
+
     fn check(&self, token: &str) -> bool {
         self.file_token.matches(token) || self.sessions.check(token)
     }
 
     fn access(&self, token: &str) -> Option<agora_hub::users::Access> {
         if self.file_token.matches(token) {
-            return Some(agora_hub::users::Access {
-                role: agora_hub::users::Role::Owner,
-                user: "owner".into(),
-                projects: None,
-                session: String::new(),
-            });
+            return Some(Self::owner_access());
         }
         agora_hub::server::ClientAuth::access(&*self.sessions, token)
     }

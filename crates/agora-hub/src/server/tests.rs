@@ -1535,6 +1535,915 @@ mod event_writer_tests {
         assert_eq!(reply.payload, payload);
     }
 
+    // Drain the welcome and snapshot before arming the store hold. The second connection uses
+    // the test owner so its heartbeat needs no database access of its own.
+    async fn window_ping(window: &mut Conn<DuplexStream>) {
+        window
+            .send(&frame(STREAM_CONTROL, kinds::PING, vec![7]))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let f = window.recv().await.unwrap().unwrap();
+                if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::PONG) {
+                    assert_eq!(f.payload, [7]);
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("window heartbeat");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_window_waiting_for_access_leaves_another_heartbeat_live_and_observes_revocation() {
+        window_during_access(true, false).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_valid_command_waiting_for_access_is_routed_once() {
+        window_during_access(false, false).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_cancelled_window_wait_makes_no_late_access_decision_or_dispatch() {
+        window_during_access(false, true).await;
+    }
+
+    async fn window_during_access(revoke_session: bool, cancel_wait: bool) {
+        use crate::enroll::Lockout;
+        use crate::signin::SignIn;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc;
+
+        let dir = std::env::temp_dir().join(format!(
+            "agora-window-check-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let hub = Arc::new(Hub::open(SqliteStore::open(&path).unwrap()).unwrap());
+        let other = SqliteStore::open(&path).unwrap();
+        let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+        let token = signin
+            .redeem(&signin.create_code(now_ms()).unwrap(), now_ms())
+            .unwrap();
+        drop(signin);
+        let support = support();
+        let mut session = crate::session::NodeSession::new(hub.store(), "sender", &support);
+        session.hello(&hello(), 0).unwrap();
+        session.resume(&v1::Resume::default()).unwrap();
+        hub.ingest(&mut session, &online("sender", 1)).unwrap();
+        drop(session);
+        let (_registration, mut routed) = hub.router().register("sender");
+        let subscribe = || {
+            frame(
+                STREAM_EVENTS,
+                kinds::SUBSCRIBE,
+                v1::Subscribe::default().encode_to_vec(),
+            )
+        };
+
+        let armed = Arc::new(AtomicBool::new(false));
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let checked = tokio::spawn({
+            let hub = Arc::clone(&hub);
+            let armed = Arc::clone(&armed);
+            let entered = Arc::clone(&entered);
+            async move {
+                let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+                let auth = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+                let role = || auth.access(&token, now_ms());
+                let ready = || {
+                    if armed.swap(false, Ordering::SeqCst) {
+                        entered.notify_one();
+                    }
+                    auth.access_if_ready(&token, now_ms())
+                };
+                serve_client_while(conn, &hub, subscribe(), &role, Some(&ready), &|| true, None)
+                    .await
+            }
+        });
+        let mut first = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let independent = tokio::spawn({
+            let hub = Arc::clone(&hub);
+            async move {
+                let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+                serve_client(conn, &hub, subscribe()).await
+            }
+        });
+        let mut second = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        window_ping(&mut second).await;
+        window_ping(&mut first).await;
+
+        // A runtime timer cannot free a blocked single worker. This thread always releases the
+        // mutex, even on the failing build, and commits the sign-out through another handle first.
+        let (locked, ready) = oneshot::channel();
+        let (pong, seen) = mpsc::channel();
+        let holder = std::thread::spawn({
+            let hub = Arc::clone(&hub);
+            move || {
+                let guard = hub.store().lock().unwrap();
+                locked.send(()).unwrap();
+                let before_release = seen.recv_timeout(Duration::from_secs(2)).is_ok();
+                if revoke_session {
+                    let revoke = SignIn::new(&other, Arc::new(Lockout::new()));
+                    assert_eq!(revoke.revoke_all().unwrap(), 1);
+                }
+                drop(guard);
+                before_release
+            }
+        });
+        ready.await.unwrap();
+        armed.store(true, Ordering::SeqCst);
+        let input = v1::CommandRequest {
+            request_id: "key".into(),
+            target_node: "sender".into(),
+            command: Some(command_request::Command::TerminalInput(v1::TerminalInput {
+                terminal_id: "t".into(),
+                data: vec![b'x'],
+            })),
+            ..Default::default()
+        };
+        first
+            .send(&frame(STREAM_COMMANDS, 0, input.encode_to_vec()))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .expect("session check started");
+        window_ping(&mut second).await;
+        if cancel_wait {
+            checked.abort();
+            let _ = checked.await;
+            let _ = pong.send(());
+            let before_release = holder.join().unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(matches!(
+                routed.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+            ));
+            assert!(before_release);
+            first.close().await;
+            second.close().await;
+            let _ = independent.await.unwrap();
+            drop(hub);
+            std::fs::remove_dir_all(dir).unwrap();
+            return;
+        }
+        let _ = pong.send(());
+        let before_release = holder.join().unwrap();
+        if revoke_session {
+            let result = tokio::time::timeout(Duration::from_secs(5), checked)
+                .await
+                .expect("revocation ends the connection")
+                .unwrap();
+            assert!(matches!(result, Err(ServeError::Refused)));
+            assert!(matches!(
+                routed.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+            ));
+            let after = tokio::time::timeout(Duration::from_secs(2), first.recv())
+                .await
+                .expect("refused window closed");
+            assert!(
+                !matches!(after, Ok(Some(_))),
+                "no window data after refusal"
+            );
+        } else {
+            let _one = tokio::time::timeout(Duration::from_secs(5), routed.recv())
+                .await
+                .expect("the valid command is routed")
+                .expect("router is open");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(matches!(
+                routed.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+            ));
+            first.close().await;
+            checked.abort();
+            let _ = checked.await;
+        }
+        second.close().await;
+        let _ = independent.await.unwrap();
+        drop(hub);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(
+            before_release,
+            "another window must receive its pong while the store is held"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_expiry_while_the_store_is_busy_refuses_the_waiting_window() {
+        use crate::enroll::Lockout;
+        use crate::signin::{SignIn, SESSION_TTL_MS};
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let signin = SignIn::new(&store, Arc::new(Lockout::new()));
+        let token = signin.start_session(0).unwrap();
+        let now = Arc::new(AtomicU64::new(1));
+        let (locked, ready) = oneshot::channel();
+        let (release, done) = std::sync::mpsc::channel();
+        let holding = {
+            let store = Arc::clone(&store);
+            std::thread::spawn(move || {
+                let guard = store.lock().unwrap();
+                locked.send(()).unwrap();
+                done.recv().unwrap();
+                drop(guard);
+            })
+        };
+        ready.await.unwrap();
+        let clock = Arc::clone(&now);
+        let expires = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            clock.store(SESSION_TTL_MS, Ordering::SeqCst);
+            let _ = release.send(());
+        });
+        let role = || signin.access(&token, now.load(Ordering::SeqCst));
+        let probe = || signin.access_if_ready(&token, now.load(Ordering::SeqCst));
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            access_when_ready(
+                &role,
+                Some(&probe),
+                Duration::from_secs(1),
+                &|| true,
+                store.access_turn(),
+            ),
+        )
+        .await
+        .expect("bounded access check");
+        expires.await.unwrap();
+        holding.join().unwrap();
+        assert!(result.is_none());
+        assert!(
+            signin.access(&token, 1).is_none(),
+            "expired session remains ended after clock rollback"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_lost_lease_refuses_an_access_wait_before_the_store_is_free() {
+        use crate::enroll::Lockout;
+        use crate::signin::SignIn;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+        let token = signin.start_session(0).unwrap();
+        let (locked, ready) = oneshot::channel();
+        let (release, done) = std::sync::mpsc::channel();
+        let holding = {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || {
+                let guard = hub.store().lock().unwrap();
+                locked.send(()).unwrap();
+                done.recv().unwrap();
+                drop(guard);
+            })
+        };
+        ready.await.unwrap();
+        let gate = Arc::clone(&hub);
+        let lapse = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            gate.lease_gate().set(true, false);
+        });
+        let role = || signin.access(&token, 1);
+        let probe = || signin.access_if_ready(&token, 1);
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            access_when_ready(
+                &role,
+                Some(&probe),
+                Duration::from_secs(2),
+                &|| !hub.lease_lapsed(),
+                hub.store().access_turn(),
+            ),
+        )
+        .await
+        .expect("lease loss ends the wait");
+        assert!(result.is_none());
+        lapse.await.unwrap();
+        let _ = release.send(());
+        holding.join().unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "measurement"]
+    async fn window_command_latency_without_a_store_wait() {
+        for round in 0..6 {
+            let old = route_latencies(false, None).await;
+            let new = route_latencies(true, None).await;
+            for (name, mut samples) in [("old", old), ("ready", new)] {
+                samples.sort_unstable();
+                println!(
+                    "round={round} {name} command route n={} p50={} us p95={} us max={} us",
+                    samples.len(),
+                    samples[samples.len() / 2],
+                    samples[samples.len() * 95 / 100],
+                    samples[samples.len() - 1]
+                );
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "measurement"]
+    async fn window_command_latency_with_store_contention() {
+        for (scenario, hold, period) in [("5/10", 5, 10), ("20/25", 20, 25), ("100-once", 100, 0)] {
+            for round in 0..3 {
+                for (name, ready) in [("old", false), ("ready", true)] {
+                    let mut samples = route_latencies(ready, Some((hold, period))).await;
+                    samples.sort_unstable();
+                    println!("scenario={scenario} round={round} {name} route n={} p50={} us p95={} us max={} us",
+                        samples.len(), samples[samples.len()/2], samples[samples.len()*95/100], samples[samples.len()-1]);
+                }
+            }
+        }
+    }
+
+    async fn route_latencies(ready_path: bool, hold: Option<(u64, u64)>) -> Vec<u128> {
+        use crate::enroll::Lockout;
+        use crate::signin::SignIn;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+        let token = signin.start_session(now_ms()).unwrap();
+        drop(signin);
+        let support = support();
+        let mut session = crate::session::NodeSession::new(hub.store(), "sender", &support);
+        session.hello(&hello(), 0).unwrap();
+        session.resume(&v1::Resume::default()).unwrap();
+        hub.ingest(&mut session, &online("sender", 1)).unwrap();
+        drop(session);
+        let (_registration, mut routed) = hub.router().register("sender");
+        let subscribe = || {
+            frame(
+                STREAM_EVENTS,
+                kinds::SUBSCRIBE,
+                v1::Subscribe::default().encode_to_vec(),
+            )
+        };
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let checked = tokio::spawn({
+            let hub = Arc::clone(&hub);
+            async move {
+                let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+                let auth = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+                let role = || auth.access(&token, now_ms());
+                let ready = || auth.access_if_ready(&token, now_ms());
+                serve_client_while(
+                    conn,
+                    &hub,
+                    subscribe(),
+                    &role,
+                    ready_path.then_some(
+                        &ready as &(dyn Fn() -> Option<Option<crate::users::Access>> + Sync),
+                    ),
+                    &|| true,
+                    None,
+                )
+                .await
+            }
+        });
+        let mut window = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        window_ping(&mut window).await;
+        let holder = hold.map(|(busy_ms, period_ms)| {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread_stop = Arc::clone(&stop);
+            let thread_hub = Arc::clone(&hub);
+            let (started, ready) = oneshot::channel();
+            let thread = std::thread::spawn(move || {
+                let mut started = Some(started);
+                loop {
+                    let guard = thread_hub.store().lock().unwrap();
+                    if let Some(tx) = started.take() {
+                        let _ = tx.send(());
+                    }
+                    std::thread::sleep(Duration::from_millis(busy_ms));
+                    drop(guard);
+                    if period_ms == 0 || thread_stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(period_ms - busy_ms));
+                }
+            });
+            (stop, thread, ready)
+        });
+        let holder = if let Some((stop, thread, ready)) = holder {
+            ready.await.unwrap();
+            Some((stop, thread))
+        } else {
+            None
+        };
+        let mut samples = Vec::new();
+        for i in 0..100 {
+            let input = v1::CommandRequest {
+                request_id: format!("route-{i}"),
+                target_node: "sender".into(),
+                command: Some(command_request::Command::TerminalInput(v1::TerminalInput {
+                    terminal_id: "t".into(),
+                    data: vec![b'x'],
+                })),
+                ..Default::default()
+            };
+            let at = std::time::Instant::now();
+            window
+                .send(&frame(STREAM_COMMANDS, 0, input.encode_to_vec()))
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), routed.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            samples.push(at.elapsed().as_micros());
+        }
+        checked.abort();
+        let _ = checked.await;
+        if let Some((stop, thread)) = holder {
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            thread.join().unwrap();
+        }
+        samples
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "measurement"]
+    async fn sixty_four_waiters_share_the_store_with_a_steady_writer() {
+        use crate::enroll::Lockout;
+        use crate::signin::SignIn;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+        let token = signin.start_session(now_ms()).unwrap();
+        drop(signin);
+        let (locked, ready) = oneshot::channel();
+        let holder = {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || {
+                let mut first = Some(locked);
+                let until = std::time::Instant::now() + Duration::from_secs(1);
+                while std::time::Instant::now() < until {
+                    let guard = hub.store().lock().unwrap();
+                    if let Some(tx) = first.take() {
+                        let _ = tx.send(());
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                    drop(guard);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            })
+        };
+        ready.await.unwrap();
+        let mut jobs = tokio::task::JoinSet::new();
+        for _ in 0..64 {
+            let hub = Arc::clone(&hub);
+            let token = token.clone();
+            jobs.spawn(async move {
+                let auth = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+                let role = || auth.access(&token, now_ms());
+                let probe = || auth.access_if_ready(&token, now_ms());
+                let at = std::time::Instant::now();
+                assert!(access_when_ready(
+                    &role,
+                    Some(&probe),
+                    Duration::from_secs(3),
+                    &|| true,
+                    hub.store().access_turn()
+                )
+                .await
+                .is_some());
+                at.elapsed().as_micros()
+            });
+        }
+        let mut waits = Vec::new();
+        while let Some(done) = tokio::time::timeout(Duration::from_secs(4), jobs.join_next())
+            .await
+            .unwrap()
+        {
+            waits.push(done.unwrap());
+        }
+        holder.join().unwrap();
+        waits.sort_unstable();
+        println!(
+            "64 waiters with 20/25 writer: p50={} us p95={} us max={} us",
+            waits[32], waits[60], waits[63]
+        );
+        assert_eq!(waits.len(), 64);
+        assert!(
+            waits[63] < 1_000_000,
+            "a waiter survived only after the writer stopped"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "measurement"]
+    async fn sixty_four_windows_route_during_a_steady_writer() {
+        route_sixty_four_windows(true).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "measurement"]
+    async fn sixty_four_windows_route_with_the_previous_wait() {
+        route_sixty_four_windows(false).await;
+    }
+
+    async fn route_sixty_four_windows(ready_path: bool) {
+        use crate::enroll::Lockout;
+        use crate::router::ToNode;
+        use crate::signin::SignIn;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+        let token = signin.start_session(now_ms()).unwrap();
+        drop(signin);
+        let support = support();
+        let mut session = crate::session::NodeSession::new(hub.store(), "sender", &support);
+        session.hello(&hello(), 0).unwrap();
+        session.resume(&v1::Resume::default()).unwrap();
+        hub.ingest(&mut session, &online("sender", 1)).unwrap();
+        drop(session);
+        let (_registration, mut routed) = hub.router().register("sender");
+        let mut windows = Vec::new();
+        for _ in 0..64 {
+            let (client, server) = tokio::io::duplex(64 * 1024);
+            let checked = tokio::spawn({
+                let hub = Arc::clone(&hub);
+                let token = token.clone();
+                async move {
+                    let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+                    let auth = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+                    let role = || auth.access(&token, now_ms());
+                    let ready = || auth.access_if_ready(&token, now_ms());
+                    serve_client_while(
+                        conn,
+                        &hub,
+                        frame(
+                            STREAM_EVENTS,
+                            kinds::SUBSCRIBE,
+                            v1::Subscribe::default().encode_to_vec(),
+                        ),
+                        &role,
+                        ready_path.then_some(
+                            &ready as &(dyn Fn() -> Option<Option<crate::users::Access>> + Sync),
+                        ),
+                        &|| true,
+                        None,
+                    )
+                    .await
+                }
+            });
+            let mut window = agora_protocol::ws::connect(client, "ws://localhost/")
+                .await
+                .unwrap();
+            window_ping(&mut window).await;
+            windows.push((checked, window));
+        }
+        let collector = tokio::spawn(async move {
+            let mut arrivals = Vec::new();
+            while arrivals.len() < 64 {
+                let routed = routed.recv().await.unwrap();
+                if let ToNode::Command { request, .. } = routed {
+                    if let Some(command_request::Command::TerminalInput(input)) = request.command {
+                        arrivals.push((input.data[0] as usize, std::time::Instant::now()));
+                    }
+                }
+            }
+            arrivals
+        });
+        let (locked, ready) = oneshot::channel();
+        let holder = {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || {
+                let mut first = Some(locked);
+                let until = std::time::Instant::now() + Duration::from_secs(1);
+                while std::time::Instant::now() < until {
+                    let guard = hub.store().lock().unwrap();
+                    if let Some(tx) = first.take() {
+                        let _ = tx.send(());
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                    drop(guard);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            })
+        };
+        ready.await.unwrap();
+        let mut sent = Vec::new();
+        for (i, (_, window)) in windows.iter_mut().enumerate() {
+            let input = v1::CommandRequest {
+                request_id: format!("route-{i}"),
+                target_node: "sender".into(),
+                command: Some(command_request::Command::TerminalInput(v1::TerminalInput {
+                    terminal_id: "t".into(),
+                    data: vec![i as u8],
+                })),
+                ..Default::default()
+            };
+            sent.push(std::time::Instant::now());
+            window
+                .send(&frame(STREAM_COMMANDS, 0, input.encode_to_vec()))
+                .await
+                .unwrap();
+        }
+        let arrivals = tokio::time::timeout(Duration::from_secs(3), collector)
+            .await
+            .unwrap()
+            .unwrap();
+        holder.join().unwrap();
+        let mut times: Vec<u128> = arrivals
+            .into_iter()
+            .map(|(i, at)| at.duration_since(sent[i]).as_micros())
+            .collect();
+        times.sort_unstable();
+        println!(
+            "64 windows ready={ready_path} with 20/25 writer: p50={} us p95={} us max={} us",
+            times[32], times[60], times[63]
+        );
+        assert_eq!(times.len(), 64);
+        assert!(
+            times[63] < 1_000_000,
+            "a window waited for the writer to stop"
+        );
+        for (checked, _) in windows {
+            checked.abort();
+            let _ = checked.await;
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancelling_the_turn_holder_lets_the_next_window_check_access() {
+        use crate::enroll::Lockout;
+        use crate::signin::SignIn;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+        let token = signin.start_session(now_ms()).unwrap();
+        drop(signin);
+        let (locked, ready) = oneshot::channel();
+        let (release, done) = std::sync::mpsc::channel();
+        let holding = {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || {
+                let guard = hub.store().lock().unwrap();
+                locked.send(()).unwrap();
+                done.recv().unwrap();
+                drop(guard);
+            })
+        };
+        ready.await.unwrap();
+        let spawn_check = |hub: Arc<Hub>, token: String| {
+            tokio::spawn(async move {
+                let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+                let role = || signin.access(&token, now_ms());
+                let probe = || signin.access_if_ready(&token, now_ms());
+                access_when_ready(
+                    &role,
+                    Some(&probe),
+                    Duration::from_secs(2),
+                    &|| true,
+                    hub.store().access_turn(),
+                )
+                .await
+            })
+        };
+        let first = spawn_check(Arc::clone(&hub), token.clone());
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while hub.store().access_turn().available_permits() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("first holds the turn");
+        let second = spawn_check(Arc::clone(&hub), token);
+        first.abort();
+        let _ = first.await;
+        let _ = release.send(());
+        let access = tokio::time::timeout(Duration::from_secs(2), second)
+            .await
+            .unwrap()
+            .unwrap();
+        holding.join().unwrap();
+        assert!(access.is_some());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_opening_access_wait_refuses_at_its_bound() {
+        use crate::enroll::Lockout;
+        use crate::signin::SignIn;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+        let token = signin.start_session(now_ms()).unwrap();
+        let (locked, ready) = oneshot::channel();
+        let (release, done) = std::sync::mpsc::channel();
+        let holding = {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || {
+                let guard = hub.store().lock().unwrap();
+                locked.send(()).unwrap();
+                done.recv().unwrap();
+                drop(guard);
+            })
+        };
+        ready.await.unwrap();
+        let role = || signin.access(&token, now_ms());
+        let probe = || signin.access_if_ready(&token, now_ms());
+        let at = std::time::Instant::now();
+        let answer = access_when_ready(
+            &role,
+            Some(&probe),
+            Duration::from_millis(30),
+            &|| true,
+            hub.store().access_turn(),
+        )
+        .await;
+        assert!(answer.is_none());
+        assert!(at.elapsed() < Duration::from_millis(100));
+        let _ = release.send(());
+        holding.join().unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "measurement"]
+    async fn another_window_heartbeat_during_store_contention() {
+        for (scenario, hold, period) in [("20/25", 20, 25), ("500-once", 500, 0)] {
+            for (name, ready) in [("old", false), ("queue", true)] {
+                let mut times = heartbeat_latencies(ready, hold, period).await;
+                times.sort_unstable();
+                println!(
+                    "scenario={scenario} {name} heartbeat n={} p50={} us p95={} us max={} us",
+                    times.len(),
+                    times[times.len() / 2],
+                    times[times.len() * 95 / 100],
+                    times[times.len() - 1]
+                );
+            }
+        }
+    }
+
+    async fn heartbeat_latencies(ready_path: bool, hold_ms: u64, period_ms: u64) -> Vec<u128> {
+        use crate::enroll::Lockout;
+        use crate::signin::SignIn;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+        let token = signin.start_session(now_ms()).unwrap();
+        drop(signin);
+        let support = support();
+        let mut session = crate::session::NodeSession::new(hub.store(), "sender", &support);
+        session.hello(&hello(), 0).unwrap();
+        session.resume(&v1::Resume::default()).unwrap();
+        hub.ingest(&mut session, &online("sender", 1)).unwrap();
+        drop(session);
+        let (_registration, _routed) = hub.router().register("sender");
+        let subscribe = || {
+            frame(
+                STREAM_EVENTS,
+                kinds::SUBSCRIBE,
+                v1::Subscribe::default().encode_to_vec(),
+            )
+        };
+        let (first_client, first_server) = tokio::io::duplex(64 * 1024);
+        let first_task = tokio::spawn({
+            let hub = Arc::clone(&hub);
+            async move {
+                let (conn, _) = agora_protocol::ws::accept_with_token(first_server)
+                    .await
+                    .unwrap();
+                let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+                let role = || signin.access(&token, now_ms());
+                let ready = || signin.access_if_ready(&token, now_ms());
+                serve_client_while(
+                    conn,
+                    &hub,
+                    subscribe(),
+                    &role,
+                    ready_path.then_some(
+                        &ready as &(dyn Fn() -> Option<Option<crate::users::Access>> + Sync),
+                    ),
+                    &|| true,
+                    None,
+                )
+                .await
+            }
+        });
+        let (second_client, second_server) = tokio::io::duplex(64 * 1024);
+        let second_task = tokio::spawn({
+            let hub = Arc::clone(&hub);
+            async move {
+                let (conn, _) = agora_protocol::ws::accept_with_token(second_server)
+                    .await
+                    .unwrap();
+                serve_client(conn, &hub, subscribe()).await
+            }
+        });
+        let (first_ready, first_is_ready) = oneshot::channel();
+        let (second_ready, second_is_ready) = oneshot::channel();
+        let (first_start, first_go) = std::sync::mpsc::channel();
+        let (second_start, second_go) = std::sync::mpsc::channel();
+        let (measure, measured) = oneshot::channel();
+        let first_client_thread = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let mut window = agora_protocol::ws::connect(first_client, "ws://localhost/")
+                    .await
+                    .unwrap();
+                window_ping(&mut window).await;
+                first_ready.send(()).unwrap();
+                first_go.recv().unwrap();
+                for i in 0..100 {
+                    let input = v1::CommandRequest {
+                        request_id: format!("key-{i}"),
+                        target_node: "sender".into(),
+                        command: Some(command_request::Command::TerminalInput(v1::TerminalInput {
+                            terminal_id: "t".into(),
+                            data: vec![b'x'],
+                        })),
+                        ..Default::default()
+                    };
+                    window
+                        .send(&frame(STREAM_COMMANDS, 0, input.encode_to_vec()))
+                        .await
+                        .unwrap();
+                    if i == 0 {
+                        second_start.send(()).unwrap();
+                    }
+                }
+            });
+        });
+        let second_client_thread = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let mut window = agora_protocol::ws::connect(second_client, "ws://localhost/")
+                    .await
+                    .unwrap();
+                window_ping(&mut window).await;
+                second_ready.send(()).unwrap();
+                second_go.recv().unwrap();
+                let mut times = Vec::new();
+                for _ in 0..50 {
+                    let at = std::time::Instant::now();
+                    window_ping(&mut window).await;
+                    times.push(at.elapsed().as_micros());
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                measure.send(times).unwrap();
+            });
+        });
+        first_is_ready.await.unwrap();
+        second_is_ready.await.unwrap();
+        let (locked, store_ready) = oneshot::channel();
+        let holder = {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || {
+                let mut first = Some(locked);
+                let until = std::time::Instant::now() + Duration::from_secs(1);
+                loop {
+                    let guard = hub.store().lock().unwrap();
+                    if let Some(tx) = first.take() {
+                        let _ = tx.send(());
+                    }
+                    std::thread::sleep(Duration::from_millis(hold_ms));
+                    drop(guard);
+                    if period_ms == 0 || std::time::Instant::now() >= until {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(period_ms - hold_ms));
+                }
+            })
+        };
+        store_ready.await.unwrap();
+        first_start.send(()).unwrap();
+        let times = tokio::time::timeout(Duration::from_secs(5), measured)
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::task::spawn_blocking(move || holder.join().unwrap())
+            .await
+            .unwrap();
+        tokio::task::spawn_blocking(move || first_client_thread.join().unwrap())
+            .await
+            .unwrap();
+        tokio::task::spawn_blocking(move || second_client_thread.join().unwrap())
+            .await
+            .unwrap();
+        first_task.abort();
+        second_task.abort();
+        times
+    }
+
     async fn connect(
         hub: &Arc<Hub>,
         node_id: &'static str,

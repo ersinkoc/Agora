@@ -307,6 +307,29 @@ impl<'a> SignIn<'a> {
     /// What the holder of this session may do (ADR-0049); `None` for a session that is not live or whose person was removed.
     pub fn access(&self, token: &str, now_ms: u64) -> Option<crate::users::Access> {
         let mut conn = self.store.lock().ok()?;
+        Self::access_in(&mut conn, token, now_ms)
+    }
+
+    /// The outer option says whether the store was available for a decision.
+    /// A busy store has made no decision and the caller must wait before retrying.
+    pub fn access_if_ready(
+        &self,
+        token: &str,
+        now_ms: u64,
+    ) -> Option<Option<crate::users::Access>> {
+        let mut conn = match self.store.try_lock() {
+            Ok(Some(conn)) => conn,
+            Ok(None) => return None,
+            Err(_) => return Some(None),
+        };
+        Some(Self::access_in(&mut conn, token, now_ms))
+    }
+
+    fn access_in(
+        conn: &mut rusqlite::Connection,
+        token: &str,
+        now_ms: u64,
+    ) -> Option<crate::users::Access> {
         let hash = token_hash(token);
         let tx = conn.unchecked_transaction().ok()?;
         let expires_ms = tx
@@ -323,7 +346,7 @@ impl<'a> SignIn<'a> {
             return crate::users::Users::access_of_session_in(&tx, &hash);
         }
         drop(tx);
-        let tx = crate::store::write_tx(&mut conn).ok()?;
+        let tx = crate::store::write_tx(conn).ok()?;
         if !Self::check_in_tx(&tx, &hash, now_ms) {
             let _ = tx.commit();
             return None;
@@ -1205,6 +1228,11 @@ impl HubSessions {
 }
 
 impl crate::server::ClientAuth for HubSessions {
+    fn access_if_ready(&self, token: &str) -> Option<Option<crate::users::Access>> {
+        self.signin()
+            .access_if_ready(token, crate::server::now_ms())
+    }
+
     fn check(&self, token: &str) -> bool {
         self.access(token).is_some()
     }
@@ -1221,6 +1249,75 @@ mod tests {
 
     fn si(store: &SqliteStore) -> SignIn<'_> {
         SignIn::new(store, Arc::new(Lockout::new()))
+    }
+
+    #[test]
+    fn a_busy_store_makes_no_access_decision() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let signin = si(&store);
+        let token = signin.start_session(0).unwrap();
+        let held = store.lock().unwrap();
+        assert!(signin.access_if_ready(&token, 1).is_none());
+        drop(held);
+        assert!(signin.access_if_ready(&token, 1).flatten().is_some());
+        assert!(signin.access_if_ready("wrong", 1).flatten().is_none());
+    }
+
+    #[test]
+    fn a_ready_check_keeps_renewal_and_expiry_deletion() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let signin = si(&store);
+        let token = signin.start_session(0).unwrap();
+        let held = store.lock().unwrap();
+        assert!(signin
+            .access_if_ready(&token, SESSION_TTL_MS * 3 / 4)
+            .is_none());
+        drop(held);
+        assert!(signin
+            .access_if_ready(&token, SESSION_TTL_MS * 3 / 4)
+            .flatten()
+            .is_some());
+        assert!(signin
+            .access_if_ready(&token, SESSION_TTL_MS + 1)
+            .flatten()
+            .is_some());
+        let expired = signin.start_session(0).unwrap();
+        assert!(signin
+            .access_if_ready(&expired, SESSION_TTL_MS)
+            .flatten()
+            .is_none());
+        assert!(signin.access_if_ready(&expired, 1).flatten().is_none());
+    }
+
+    #[test]
+    fn a_ready_check_reads_the_current_role_after_the_wait() {
+        use crate::users::{Role, Users};
+        let store = SqliteStore::open_in_memory().unwrap();
+        let signin = si(&store);
+        let user = Users::new(&store).add("Eda", Role::Viewer, 1).unwrap();
+        let token = signin
+            .redeem(&signin.create_code_for(Some(&user.id), 10).unwrap(), 11)
+            .unwrap();
+        let held = store.lock().unwrap();
+        assert!(signin.access_if_ready(&token, 12).is_none());
+        drop(held);
+        Users::new(&store).set_role(&user.id, Role::Member).unwrap();
+        assert_eq!(
+            signin.access_if_ready(&token, 12).flatten().map(|a| a.role),
+            Some(Role::Member)
+        );
+    }
+
+    #[test]
+    fn a_ready_check_observes_an_in_process_sign_out() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let signin = si(&store);
+        let token = signin.start_session(0).unwrap();
+        let held = store.lock().unwrap();
+        assert!(signin.access_if_ready(&token, 1).is_none());
+        drop(held);
+        assert_eq!(signin.revoke_all().unwrap(), 1);
+        assert!(signin.access_if_ready(&token, 1).unwrap().is_none());
     }
 
     #[test]
