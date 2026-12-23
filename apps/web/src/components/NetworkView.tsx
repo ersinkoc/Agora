@@ -361,7 +361,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
   // The meter is this machine's share of the memory Agora uses on all the machines listed: the one total the window knows.
   const percent = share === undefined ? 0 : Math.max(1, Math.round(share * 100));
   const startAccess = useStartGrantAccess();
-  const { grants: startGrants, reload: reloadStartGrants } = useMachineStartGrants(m);
+  const { grants: startGrants, known: startGrantsKnown, reload: reloadStartGrants } = useMachineStartGrants(m, linkLive);
   const startMenu = onStartGrant ? startGrantItems(m, startAccess, startGrants, (ask) => onStartGrant(ask, reloadStartGrants)) : [];
   const acts = { onStart, onNewTerminal, onCleanUp, updateTo, onUpdate, takeOver: [...takeOverMenu, ...startMenu], onRename, onRestart };
   const menu = contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, acts));
@@ -372,7 +372,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
   const grants = m.online && <>
     {held && <div data-held-grants><HelperGrants view={m.id} list={held.list} revoke={held.revoke} refresh={m.agentsRunning} live={held.live} /></div>}
     <TakeOverLine m={m} />
-    <StartGrantLines m={m} grants={startGrants} now={now} />
+    <StartGrantLines m={m} grants={startGrants} now={now} known={startGrantsKnown} />
   </>;
   const show = (p: MachinePart) => !part || part === p;
   const maintenance = m.online && <><RootStepNotice m={m} /><AgentNamespacesNotice m={m} /><SelfUpdate m={m} /><StandbyFollowingLine m={m} now={now} owner={owner} confirmAddressFirst={confirmAddressFirst} /></>;

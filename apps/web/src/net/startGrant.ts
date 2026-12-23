@@ -8,6 +8,7 @@ import type { agora } from '../gen/agora.js';
 import type { Device } from './approval';
 import type { CommandBody } from './live';
 import { freshNonce } from './quotaShare';
+import { answerLost } from './requestKey';
 import { uint64 } from './teamActions';
 
 const enc = new TextEncoder();
@@ -194,8 +195,10 @@ interface StartGrantProject {
 }
 
 /** Why a change did not happen: a refusal's code, or the code with its parameters as the machine sent them (t-11993: a machine that
- *  cannot read a trust file names itself and the file). */
-export type StartGrantFailure = string | { code: string; params?: Record<string, unknown> };
+ *  cannot read a trust file names itself and the file).
+ *  `unanswered` (F519016): the change was sent and no answer came (the link ended, or the machine did not answer the hub in time), so it
+ *  may have been done. */
+export type StartGrantFailure = string | { code: string; params?: Record<string, unknown>; unanswered?: true };
 
 /** What the owner's window can do on a machine; each change resolves to `undefined` when the machine took it, else its refusal
  *  (`StartGrantFailure`). */
@@ -211,7 +214,8 @@ export interface StartGrantAccess {
 
 type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
 const failureOf = (e: unknown): StartGrantFailure => {
-  const { code, params } = (e ?? {}) as { code?: unknown; params?: unknown };
+  const { code, params, unanswered } = (e ?? {}) as { code?: unknown; params?: unknown; unanswered?: unknown };
+  if (answerLost({ code: typeof code === 'string' ? code : undefined, unanswered: unanswered === true })) return { code: String(code), unanswered: true };
   if (typeof code !== 'string') return 'hub.unreachable';
   return typeof params === 'object' && params !== null ? { code, params: params as Record<string, unknown> } : code;
 };

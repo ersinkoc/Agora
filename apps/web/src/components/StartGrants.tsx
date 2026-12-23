@@ -24,8 +24,10 @@ export type StartGrantAsk =
   | { what: 'set'; machine: MachineModel; projectId?: string; current?: StartGrantInForce }
   | { what: 'end' | 'stop'; machine: MachineModel; projectId: string; running: number };
 
-/** Why a change did not happen: the window's own words for the refusals a person can act on, the shared words for the rest. */
-export function failureText(failure: StartGrantFailure): string {
+/** Why a change did not happen: the window's own words for the refusals a person can act on, the shared words for the rest. A change
+ *  whose answer was lost (F519016) may have been done: `what` it was says which. */
+export function failureText(failure: StartGrantFailure, what: 'set' | 'end' | 'stop' = 'set'): string {
+  if (typeof failure !== 'string' && failure.unanswered) return t(`start-grant-unanswered-${what}`);
   const { code, params } = typeof failure === 'string' ? { code: failure, params: undefined } : failure;
   const own = startGrantFailureKey(code);
   if (own) return t(own);
@@ -34,23 +36,45 @@ export function failureText(failure: StartGrantFailure): string {
   return errorText(code, shown) ?? t('start-grant-failed');
 }
 
-/** The machine's permissions in force, read when the card shows (and again after a change); none where the window cannot ask. */
-export function useMachineStartGrants(m: MachineModel): { grants: StartGrantInForce[]; reload: () => void } {
+/** While a card's permissions are not known, how long until they are read again by themselves: then every last one (F519016). */
+export const START_GRANT_REREAD_MS = [5_000, 15_000, 60_000] as const;
+
+/** The machine's permissions in force, read when the card shows (and again after a change); none where the window cannot ask.
+ *  F519016: a read that failed leaves them not `known` (never "none"); they are read again once the window's link is live, and, while the
+ *  card shows and they are not known, by themselves (START_GRANT_REREAD_MS: a machine that was busy answers later). */
+export function useMachineStartGrants(m: MachineModel, linkLive = true): { grants: StartGrantInForce[]; known: boolean; reload: () => void } {
   const access = useStartGrantAccess();
   const offered = !!access && startGrantOffered(m);
   const [grants, setGrants] = useState<StartGrantInForce[]>([]);
+  const [known, setKnown] = useState(true);
+  const knownRef = useRef(true);
   const gen = useRef(0);
   const reload = useCallback(() => {
     const current = ++gen.current;
-    if (!access || !offered) { setGrants([]); return; }
-    access.list(m.id).then((g) => { if (gen.current === current) setGrants(g); }, () => { if (gen.current === current) setGrants([]); });
+    const read = (g: StartGrantInForce[], ok: boolean) => { if (gen.current === current) { setGrants(g); setKnown(ok); knownRef.current = ok; } };
+    if (!access || !offered) { read([], true); return; }
+    access.list(m.id).then((g) => read(g, true), () => read([], false));
   }, [access, offered, m.id]);
   useEffect(() => {
     setGrants([]);
     reload();
     return () => { gen.current++; };
   }, [reload]);
-  return { grants, reload };
+  useEffect(() => {
+    if (linkLive && !knownRef.current) reload();
+  }, [linkLive]); // eslint-disable-line react-hooks/exhaustive-deps
+  // One timer while not known: a read is harmless to repeat; it stops once one works, and with the card.
+  useEffect(() => {
+    if (known) return undefined;
+    let n = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = () => {
+      timer = setTimeout(() => { n += 1; reload(); next(); }, START_GRANT_REREAD_MS[Math.min(n, START_GRANT_REREAD_MS.length - 1)]);
+    };
+    next();
+    return () => { if (timer !== undefined) clearTimeout(timer); };
+  }, [known, reload]);
+  return { grants, known, reload };
 }
 
 /** A project's name on the machine: the folder's last part as the window knows it, else its id. */
@@ -71,8 +95,13 @@ export function untilText(atMs: number, now: number): string {
 }
 
 /** The card's lines: one per project where agents may start agents there now. */
-export function StartGrantLines({ m, grants, now }: { m: MachineModel; grants: readonly StartGrantInForce[]; now: number }) {
+export function StartGrantLines({ m, grants, now, known = true }: { m: MachineModel; grants: readonly StartGrantInForce[]; now: number; known?: boolean }) {
   const access = useStartGrantAccess();
+  if (access && !known && startGrantOffered(m)) {
+    return <p className="m-0 flex items-center gap-1.5 text-xs text-muted" data-start-grant-unknown="">
+      <Icon name="agents" className="size-3.5 shrink-0" />{t('start-grant-unknown')}
+    </p>;
+  }
   if (!access || grants.length === 0) return null;
   return <>{grants.map((g) => (
     <p key={g.projectId} className="m-0 flex items-center gap-1.5 text-xs text-muted" data-start-grant={g.projectId}>
@@ -147,7 +176,7 @@ export function StartGrantConfirm({ ask, onClose, onDone }: { ask: Extract<Start
     try {
       const code = ask.what === 'end' ? await access.end(ask.machine.id, ask.projectId) : await access.stopStarted(ask.machine.id, ask.projectId);
       if (genRef.current !== gen) return;
-      if (code === undefined) { onDone(); onClose(); } else setFailed(code);
+      if (code === undefined) { onDone(); onClose(); } else { setFailed(code); if (typeof code !== 'string' && code.unanswered) onDone(); }
     } catch {
       if (genRef.current === gen) setFailed('hub.unreachable');
     } finally {
@@ -159,7 +188,7 @@ export function StartGrantConfirm({ ask, onClose, onDone }: { ask: Extract<Start
       title={t(ask.what === 'end' ? 'start-grant-end-title' : 'start-grant-stop-title', { project, machine })}>
       <div className="col-start-2 m-0 min-w-0 text-muted">
         <p className="m-0">{t(ask.what === 'end' ? 'start-grant-end-body' : 'start-grant-stop-body', { project, machine, count: ask.running })}</p>
-        {failed && <p role="alert" className="m-0 mt-1 text-danger">{failureText(failed)}</p>}
+        {failed && <p role="alert" className="m-0 mt-1 text-danger">{failureText(failed, ask.what)}</p>}
       </div>
       <div className="col-span-2 mt-4 flex flex-wrap justify-end gap-2">
         <Button data-start-grant-first disabled={busy} onClick={onClose}>{t('start-grant-cancel')}</Button>
@@ -233,7 +262,7 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
     try {
       const code = await access.set(request);
       if (genRef.current !== gen) return;
-      if (code === undefined) { onDone(); onClose(); } else setFailed(code);
+      if (code === undefined) { onDone(); onClose(); } else { setFailed(code); if (typeof code !== 'string' && code.unanswered) onDone(); }
     } catch {
       if (genRef.current === gen) setFailed('hub.unreachable');
     } finally {

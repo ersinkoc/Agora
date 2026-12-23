@@ -1461,6 +1461,11 @@ start-grant-failed-signature = Bu makine bu cihazın imzasını kabul etmedi. Bu
 start-grant-failed-ended = Bu izin sona erdi.
 start-grant-failed-unsupported = Bu makine bunu henüz yapamıyor. Önce güncelleyin.
 start-grant-failed-forbidden = Bunu yalnızca sahip değiştirebilir.
+# F519016: needs a native read.
+start-grant-unanswered-set = Karşılık gelmedi; izin verilmiş olabilir. Yeniden okunduğunda makinenin kartı yürürlükte olanı gösterir.
+start-grant-unanswered-end = Karşılık gelmedi; izin sona ermiş olabilir. Yeniden okunduğunda makinenin kartı yürürlükte olanı gösterir.
+start-grant-unanswered-stop = Karşılık gelmedi; ajanlar çoktan durdurulmuş olabilir. Yeniden okunduğunda makinenin kartı yürürlükte olanı gösterir.
+start-grant-unknown = Burada ajanların ajan başlatıp başlatamayacağı şu an bilinmiyor. Agora yeniden bakıyor.
 take-over-failed-untrusted = Değiştirilmedi: bu tarayıcı artık bu Agora'da güvendiğiniz cihazlardan biri değil.
 take-over-failed-changed = Değiştirilmedi: bu arada başka bir yerden değiştirildi. Yeniden bakıp bir kez daha deneyin.
 take-over-failed-unknown = Değiştirilmedi: bu makine artık bu Agora'nın parçası değil.

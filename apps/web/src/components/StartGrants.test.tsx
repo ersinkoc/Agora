@@ -3,7 +3,8 @@ import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
-import { setStartGrantAccess, START_GRANT_CAPABILITY, type StartGrantAccess, type StartGrantInForce } from '../net/startGrant';
+import { CommandError } from '../net/live';
+import { setStartGrantAccess, startGrantAccess, START_GRANT_CAPABILITY, type StartGrantAccess, type StartGrantInForce } from '../net/startGrant';
 import type { MachineModel } from '../net/view';
 import { CoordinatorGrantDialog, StartGrantConfirm, StartGrantDialog, StartGrantLines, startGrantItems, untilText, useMachineStartGrants } from './StartGrants';
 
@@ -260,5 +261,113 @@ describe('useMachineStartGrants', () => {
     });
     expect(document.body.textContent).toContain('/home/a/repo');
     expect(document.body.textContent).toContain('my-repo');
+  });
+});
+
+// F519016 (t-14047): a change whose answer was lost may have been done: it is said so for what it was, the card reads the permissions
+// again, and a list that could not be read is said as not known, never as none, until a read works (again once the link is live).
+describe('a start permission whose answer was lost', () => {
+  const device = {} as Parameters<typeof startGrantAccess>[1];
+  const real = (command: (node: string) => Promise<never>) => startGrantAccess(command, device, () => [{ projectId: 'p', name: 'shop', path: '/x' }]);
+  const confirm = async (what: 'end' | 'stop', fail: () => Error) => {
+    setStartGrantAccess(real(async () => { throw fail(); }));
+    const onDone = vi.fn();
+    await act(async () => root.render(<StartGrantConfirm ask={{ what, machine: machine(), projectId: 'p', running: 2 }} onClose={() => {}} onDone={onDone} />));
+    await act(async () => button(t(what === 'end' ? 'start-grant-end-confirm' : 'start-grant-stop-confirm'))?.click());
+    await flush();
+    return { text: document.body.textContent ?? '', onDone };
+  };
+
+  it('says it may have been done, for what it was, and reads the list again', async () => {
+    const end = await confirm('end', () => new CommandError('node.offline', {}, true));
+    expect(end.text).toContain(t('start-grant-unanswered-end'));
+    expect(end.text).not.toContain(t('start-grant-failed'));
+    expect(end.onDone).toHaveBeenCalledTimes(1);
+    const stop = await confirm('stop', () => new CommandError('node.timeout'));
+    expect(stop.text).toContain(t('start-grant-unanswered-stop'));
+    expect(stop.onDone).toHaveBeenCalledTimes(1);
+    // An answer that refuses keeps its own words, and nothing is read again for it.
+    const refused = await confirm('end', () => new CommandError('agent.start_not_granted'));
+    expect(refused.text).toContain(t('start-grant-failed-ended'));
+    expect(refused.text).not.toContain(t('start-grant-unanswered-end'));
+    expect(refused.onDone).not.toHaveBeenCalled();
+    expect(t('start-grant-unanswered-set')).not.toBe(t('start-grant-unanswered-end'));
+  });
+
+  it('shows a list that could not be read as not known, and reads it again once the link is live', async () => {
+    let fail = true;
+    const list = vi.fn(async () => { if (fail) throw new CommandError('node.offline', {}, true); return [inForce({ projectId: 'github.com/acme/shop' })]; });
+    setStartGrantAccess(access({ list }));
+    function Card({ live }: { live: boolean }) {
+      const { grants, known } = useMachineStartGrants(machine(), live);
+      return <StartGrantLines m={machine()} grants={grants} now={0} known={known} />;
+    }
+    await act(async () => root.render(<Card live />));
+    await flush();
+    expect(host.querySelector('[data-start-grant-unknown]')?.textContent).toBe(t('start-grant-unknown'));
+    expect(host.querySelector('[data-start-grant]')).toBeNull();
+    // Not read again at once (the timer's first read is seconds away: the next test).
+    expect(list).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(<Card live={false} />));
+    fail = false;
+    await act(async () => root.render(<Card live />));
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-start-grant-unknown]')).toBeNull();
+    expect(host.querySelector('[data-start-grant]')).not.toBeNull();
+    // Known now: the link's next return asks nothing.
+    await act(async () => root.render(<Card live={false} />));
+    await act(async () => root.render(<Card live />));
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads an unknown list again by itself, slowly, until a read works, and then asks nothing', async () => {
+    vi.useFakeTimers();
+    try {
+      let fails = 2;
+      const list = vi.fn(async () => { if (fails-- > 0) throw new CommandError('node.timeout'); return [inForce({ projectId: 'github.com/acme/shop', running: 1 })]; });
+      const a = access({ list });
+      setStartGrantAccess(a);
+      let menu: string[] = [];
+      function Card() {
+        const { grants, known } = useMachineStartGrants(machine());
+        menu = startGrantItems(machine(), a, grants, () => {}).map((i) => i.label);
+        return <StartGrantLines m={machine()} grants={grants} now={0} known={known} />;
+      }
+      await act(async () => root.render(<Card />));
+      await flush();
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('[data-start-grant-unknown]')?.textContent).toBe(t('start-grant-unknown'));
+      await act(async () => { vi.advanceTimersByTime(4_999); });
+      expect(list).toHaveBeenCalledTimes(1);
+      await act(async () => { vi.advanceTimersByTime(1); });
+      await flush();
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(host.querySelector('[data-start-grant-unknown]')).not.toBeNull();
+      await act(async () => { vi.advanceTimersByTime(15_000); });
+      await flush();
+      expect(list).toHaveBeenCalledTimes(3);
+      expect(host.querySelector('[data-start-grant-unknown]')).toBeNull();
+      expect(host.querySelector('[data-start-grant]')).not.toBeNull();
+      expect(menu).toContain(t('start-grant-menu-end', { project: 'shop' }));
+      await act(async () => { vi.advanceTimersByTime(10 * 60_000); });
+      await flush();
+      expect(list).toHaveBeenCalledTimes(3);
+      // A card unmounted while not known: its timer goes with it.
+      fails = 5;
+      act(() => root.unmount());
+      root = createRoot(host);
+      await act(async () => root.render(<Card />));
+      await flush();
+      expect(host.querySelector('[data-start-grant-unknown]')).not.toBeNull();
+      const before = list.mock.calls.length;
+      act(() => root.unmount());
+      root = createRoot(host);
+      await act(async () => { vi.advanceTimersByTime(10 * 60_000); });
+      expect(list.mock.calls.length).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

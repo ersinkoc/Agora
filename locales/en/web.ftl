@@ -1535,6 +1535,11 @@ start-grant-failed-signature = This machine did not accept this device's signatu
 start-grant-failed-ended = That permission has ended.
 start-grant-failed-unsupported = This machine cannot do this yet. Update it first.
 start-grant-failed-forbidden = Only the owner can change this.
+# F519016: a change whose answer was lost may have been done; the card reads the permissions again.
+start-grant-unanswered-set = No answer came back, so the permission may have been given. The machine's card shows what is in force once it is read again.
+start-grant-unanswered-end = No answer came back, so the permission may have ended. The machine's card shows what is in force once it is read again.
+start-grant-unanswered-stop = No answer came back, so the agents may have been stopped already. The machine's card shows what is in force once it is read again.
+start-grant-unknown = Not known right now whether agents may start agents here. Agora keeps checking.
 take-over-failed-untrusted = It was not changed: this browser is not one of your trusted devices on this Agora any more.
 take-over-failed-changed = It was not changed: it was changed from somewhere else meanwhile. Look again and try once more.
 take-over-failed-unknown = It was not changed: this machine is no longer part of this Agora.
