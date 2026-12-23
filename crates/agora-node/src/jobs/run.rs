@@ -634,13 +634,18 @@ pub fn run(
         (None, other) => other,
     };
     let found = scope.found.is_some();
+    // One ended at its cap had that much, whatever was read before: it may have grown and ended since the last look.
+    let reached = place
+        .memory_cap
+        .filter(|_| matches!(ended, Ended::MemoryCap));
     Outcome {
         ended,
         duration: started.elapsed(),
         memory_peak_bytes: found
             .then_some(scope.peak)
             .or(tree_usage.as_ref().map(|u| u.memory_peak_bytes))
-            .or(watched.peak),
+            .or(watched.peak)
+            .max(reached),
         cpu_ms: found
             .then_some(scope.cpu_usec / 1000)
             .or(tree_usage.as_ref().map(|u| u.cpu_usec / 1000)),
@@ -1266,20 +1271,29 @@ mod tests {
         if !scopes_here() {
             return;
         }
-        let (_d, root) = checkout();
-        let mut p = place(&root, "cap");
-        p.memory_cap = Some(32 << 20);
-        let (_l, file) = log_in(&root);
-        let out = run(
-            &job("sleep 0.5; x=$(head -c 200000000 /dev/zero | tr '\\0' a); echo ${#x}"),
-            &p,
-            file,
-            &no_secrets,
-            &AtomicBool::new(false),
-        );
-        assert_eq!(out.ended, Ended::MemoryCap);
-        assert_eq!(out.memory_cap_bytes, Some(32 << 20));
-        assert!(out.memory_peak_bytes.unwrap() > 0);
+        // Also one that is over before its figures were read once, as any may be on a busy machine.
+        for (name, first) in [("cap", "sleep 0.5; "), ("cap-at-once", "")] {
+            let (_d, root) = checkout();
+            let mut p = place(&root, name);
+            p.memory_cap = Some(32 << 20);
+            let (_l, file) = log_in(&root);
+            let out = run(
+                &job(&format!(
+                    "{first}x=$(head -c 200000000 /dev/zero | tr '\\0' a); echo ${{#x}}"
+                )),
+                &p,
+                file,
+                &no_secrets,
+                &AtomicBool::new(false),
+            );
+            assert_eq!(out.ended, Ended::MemoryCap);
+            assert_eq!(out.memory_cap_bytes, Some(32 << 20));
+            assert!(
+                out.memory_peak_bytes >= Some(32 << 20),
+                "{:?}",
+                out.memory_peak_bytes
+            );
+        }
     }
 
     /// t-12690: where the system holds a job to no memory cap (macOS), one whose tree passes its limit is ended, a child that grows
