@@ -7,7 +7,7 @@ import { setLanguage, t } from '../i18n';
 import { attentionPrefs } from '../net/attention';
 import { when } from '../net/time';
 import { DevicePage, type MyDevice } from '../pages/DevicePage';
-import { browserName, deviceLabel } from '../net/devices';
+import { browserName, deviceLabel, removeFailure } from '../net/devices';
 import { themeStore } from '../themes/store';
 import type { MachineModel } from '../net/view';
 import { demoSettingsKinds } from '../fixtures';
@@ -224,6 +224,47 @@ describe('Your other devices', () => {
     expect(onRemove).toHaveBeenCalledWith('web-aaaa1111');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(host.querySelector('#settings-devices [role="alert"]')?.textContent).toBe('Could not remove it.');
+  });
+
+  // t-13635 row 7: a removal whose answer was lost may have happened. The row says so, never that it could not, and the device list
+  // decides: once it says Removed, no line under it says otherwise.
+  const removeNow = async () => {
+    click(byName('button', /^Remove Chrome/)!);
+    await flush();
+    click([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === 'Remove')!);
+    await flush();
+  };
+  it('says a removal whose answer was lost may have been done, never that it could not', async () => {
+    const onRemove = vi.fn(async () => 'lost' as const);
+    render(page({ onRemove }));
+    await removeNow();
+    const devices = host.querySelector('#settings-devices')!;
+    expect(devices.querySelector('[role="alert"]')).toBeNull();
+    expect(devices.querySelector('[role="status"]')?.textContent).toBe(t('device-remove-lost'));
+    expect(t('device-remove-lost')).not.toBe('device-remove-lost');
+    // Not out yet in the list: Remove can be pressed again.
+    expect(byName('button', /^Remove Chrome/)?.hasAttribute('disabled')).toBe(false);
+  });
+  it('leaves neither line under a device the list shows as removed', async () => {
+    for (const outcome of [false, 'lost' as const]) {
+      const onRemove = vi.fn(async () => outcome);
+      render(page({ onRemove, others: [other()] }));
+      await removeNow();
+      expect(host.querySelector('#settings-devices [role="alert"], #settings-devices [role="status"]')).not.toBeNull();
+      render(page({ onRemove, others: [other({ removed: true })] }));
+      const devices = host.querySelector('#settings-devices')!;
+      expect(devices.querySelector('.kit-pill')?.textContent).toBe('Removed');
+      expect(devices.querySelector('[role="alert"], [role="status"]')).toBeNull();
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+  });
+  it('tells a lost answer apart from a refusal or a removal never sent', () => {
+    expect(removeFailure({ code: 'node.offline', unanswered: true })).toBe('lost');
+    expect(removeFailure({ code: 'node.timeout' })).toBe('lost');
+    expect(removeFailure({ code: 'node.offline' })).toBe(false);
+    expect(removeFailure({ code: 'auth.forbidden' })).toBe(false);
+    expect(removeFailure(new Error('x'))).toBe(false);
   });
 });
 

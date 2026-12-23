@@ -203,6 +203,7 @@ device-trusted-nowhere = Hiçbir makinede güvenilmiyor
 device-last-used = son kullanım { $when }
 device-remove = Kaldır
 device-remove-failed = Kaldırılamadı.
+device-remove-lost = Yanıt gelmedi, kaldırılmış olabilir. Bağlantı gelince listede Kaldırıldı yazmıyorsa yeniden kaldırın.
 device-request-title = { $name } güvenilir olmak istiyor
 device-request-compare = O cihazın Ayarlar > Cihazlar ve güven altında gösterdiği parmak iziyle karşılaştırın. Yalnızca aynıysa onaylayın.
 device-request-machines = Şu makinelerde

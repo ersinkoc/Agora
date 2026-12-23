@@ -2045,6 +2045,7 @@
   .set-item__end { @apply ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2; }
   .set-item__end .kit-pill { @apply max-w-full overflow-hidden text-ellipsis; }
   .set-item__alert { @apply m-0 basis-full text-danger; font-size: var(--text-caption); }
+  .set-item__alert--lost { @apply text-muted; }
   .set-item__note { @apply m-0 basis-full text-muted; font-size: var(--text-caption); padding-inline-start: 2.75rem; }
   .set-os { @apply grid size-8 flex-none place-items-center rounded-s bg-surface-2 text-ink; }
   .set-fp { @apply font-mono tracking-wide; overflow-wrap: anywhere; }

@@ -8,6 +8,7 @@ import { visible } from './hidden';
 import { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
 import { inDesktopApp } from './desktopNotify';
+import { answerLost } from './requestKey';
 
 export type DeviceInfo = agora.v1.IDeviceInfo;
 
@@ -185,6 +186,10 @@ export async function signRevocation(device: Device, deviceId: string, nowMs: nu
   const signature = new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey, revokeMessage(deviceId, nowMs, device.id) as BufferSource));
   return { deviceId, issuedAtMs: nowMs, revokerDeviceId: device.id, signature };
 }
+
+/** t-13635: what a removal that failed with `e` came to. `'lost'`: the link ended or the machine did not answer in time after it was sent, so
+ *  it may have been done (the device list says); `false`: it was refused, or never sent. */
+export const removeFailure = (e: unknown): false | 'lost' => (answerLost((e ?? {}) as { code?: string; unanswered?: boolean }) ? 'lost' : false);
 
 // The machines that say they trust `deviceId` (each node reports its trusted devices, ADR-0061).
 export function trustedBy(trusted: ReadonlyMap<string, readonly string[]> | undefined, deviceId: string): string[] {

@@ -65,7 +65,8 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   /** This browser's device was removed by the owner: asking fails for good; it may start again with a new key (audit F493). */
   removed?: boolean;
   onStartAgain?: () => Promise<boolean>;
-  onRemove?: (id: string) => Promise<boolean>;
+  /** `'lost'`: the answer was lost after it was sent, so it may have been done (the device list says). */
+  onRemove?: (id: string) => Promise<boolean | 'lost'>;
   // What a machine can start (Settings → Agents); without it (no live hub) the section is not offered.
   loadKinds?: (node: string) => Promise<KindChoice[]>;
   /** ADR-0142: installing agents on the machines that offer it (the owner's window). */
@@ -101,10 +102,11 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   useEffect(() => { askGen.current++; askBusyRef.current = false; setAskBusy(false); }, [onAsk]);
   useEffect(() => () => { askGen.current++; askBusyRef.current = false; }, []);
   const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [removeFailedIds, setRemoveFailedIds] = useState<ReadonlySet<string>>(() => new Set());
+  // What the last removal of each device came to when it was not done: refused or never sent, or its answer lost (it may have been).
+  const [removeFailedIds, setRemoveFailedIds] = useState<ReadonlyMap<string, 'failed' | 'lost'>>(() => new Map());
   const removeGen = useRef(0);
   const removingRef = useRef(new Set<string>());
-  useEffect(() => { removeGen.current++; removingRef.current.clear(); setRemovingIds(new Set()); setRemoveFailedIds(new Set()); }, [onRemove]);
+  useEffect(() => { removeGen.current++; removingRef.current.clear(); setRemovingIds(new Set()); setRemoveFailedIds(new Map()); }, [onRemove]);
   useEffect(() => () => { removeGen.current++; removingRef.current.clear(); }, []);
   const [confirming, setConfirming] = useState<MyDevice | undefined>();
   const removeOpener = useRef<HTMLButtonElement>(null);
@@ -154,19 +156,19 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
     removingRef.current.add(d.id);
     const gen = removeGen.current;
     setRemovingIds((s) => { const n = new Set(s); n.add(d.id); return n; });
-    setRemoveFailedIds((s) => { if (!s.has(d.id)) return s; const n = new Set(s); n.delete(d.id); return n; });
+    setRemoveFailedIds((s) => { if (!s.has(d.id)) return s; const n = new Map(s); n.delete(d.id); return n; });
     void onRemove(d.id).then(
       (ok) => {
         if (removeGen.current !== gen) return;
         removingRef.current.delete(d.id);
         setRemovingIds((s) => { if (!s.has(d.id)) return s; const n = new Set(s); n.delete(d.id); return n; });
-        if (!ok) setRemoveFailedIds((s) => { const n = new Set(s); n.add(d.id); return n; });
+        if (ok !== true) setRemoveFailedIds((s) => new Map(s).set(d.id, ok === 'lost' ? 'lost' : 'failed'));
       },
       () => {
         if (removeGen.current !== gen) return;
         removingRef.current.delete(d.id);
         setRemovingIds((s) => { if (!s.has(d.id)) return s; const n = new Set(s); n.delete(d.id); return n; });
-        setRemoveFailedIds((s) => { const n = new Set(s); n.add(d.id); return n; });
+        setRemoveFailedIds((s) => new Map(s).set(d.id, 'failed'));
       },
     );
   };
@@ -284,7 +286,9 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
                             </Button>
                           )}
                         </span>
-                        {removeFailedIds.has(d.id) && <p role="alert" className="set-item__alert">{t('device-remove-failed')}</p>}
+                        {/* t-13635: the device list decides; under a device it shows as removed, no line says otherwise. */}
+                        {!d.removed && removeFailedIds.get(d.id) === 'failed' && <p role="alert" className="set-item__alert">{t('device-remove-failed')}</p>}
+                        {!d.removed && removeFailedIds.get(d.id) === 'lost' && <p role="status" className="set-item__alert set-item__alert--lost">{t('device-remove-lost')}</p>}
                       </li>
                     );
                   })}

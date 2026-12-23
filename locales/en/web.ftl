@@ -210,6 +210,7 @@ device-trusted-nowhere = Not trusted on any machine
 device-last-used = used { $when }
 device-remove = Remove
 device-remove-failed = Could not remove it.
+device-remove-lost = No answer came, so it may have been removed. If the list does not say Removed once the connection is back, remove it again.
 device-request-title = { $name } asks to be trusted
 device-request-compare = Compare it with the fingerprint that device shows in Settings > Devices and trust. Approve only if they are the same.
 device-request-machines = On these machines
