@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 pub(crate) mod fields;
+mod inboxes;
 mod job_notices;
 pub mod team;
 pub use fields::{
@@ -815,13 +816,8 @@ pub struct Mesh {
     outbox: Vec<Outbound>,
     limits: Limits,
     agents: BTreeMap<AgentId, AgentInfo>,
-    inboxes: BTreeMap<AgentId, VecDeque<Message>>,
+    inboxes: inboxes::Inboxes,
     job_mail: job_notices::JobMail,
-    handoff_inboxes: BTreeMap<AgentId, BTreeMap<u64, Arc<Message>>>,
-    /// t-10672: the numbers of durable items the node is writing for each agent outside the broker's lock, each with when its write
-    /// began (and whether that write was already said to be slow). Nothing numbered above an agent's lowest one is handed out or
-    /// counted as unread until it is published or let go ([`Self::hold_durable`]).
-    durable_holds: BTreeMap<AgentId, BTreeMap<u64, (u64, bool)>>,
     sent: BTreeMap<AgentId, VecDeque<u64>>,
     /// F2530: when each other machine's posts were delivered here, for [`MACHINE_POSTS_IN_AGENTS`].
     sent_by_machine: BTreeMap<String, VecDeque<u64>>,
@@ -897,10 +893,8 @@ impl Mesh {
             outbox: Vec::new(),
             limits,
             agents: BTreeMap::new(),
-            inboxes: BTreeMap::new(),
+            inboxes: inboxes::Inboxes::default(),
             job_mail: job_notices::JobMail::default(),
-            handoff_inboxes: BTreeMap::new(),
-            durable_holds: BTreeMap::new(),
             sent: BTreeMap::new(),
             sent_by_machine: BTreeMap::new(),
             rates_swept_ms: 0,
@@ -1089,7 +1083,7 @@ impl Mesh {
             // another sender's message; with none of its posts there, the post is refused (before it counts against any rate).
             let full = self
                 .inboxes
-                .get(&recipient.id)
+                .ordinary(&recipient.id)
                 .is_some_and(|inbox| inbox.len() >= self.limits.inbox_capacity);
             let own_oldest = full
                 .then(|| self.oldest_from_machine(&recipient.id, origin))
@@ -1098,8 +1092,8 @@ impl Mesh {
                 return Err(MeshError::RateLimited);
             }
             self.check_machine_rate(origin, &sender, now_ms)?;
-            if let (Some(at), Some(inbox)) = (own_oldest, self.inboxes.get_mut(&recipient.id)) {
-                inbox.remove(at);
+            if let Some(at) = own_oldest {
+                self.inboxes.remove_at(&recipient.id, at);
             }
         }
         let m = Message {
@@ -1334,11 +1328,7 @@ impl Mesh {
             post_id: None,
             broadcast: None,
         };
-        let inbox = self.inboxes.entry(info.id).or_default();
-        inbox.push_back(m);
-        while inbox.len() > self.limits.inbox_capacity {
-            inbox.pop_front();
-        }
+        self.inboxes.push(&info.id, m, self.limits.inbox_capacity);
     }
 
     /// Whether recent broker changes still have events to publish.
@@ -1362,7 +1352,7 @@ impl Mesh {
         // t-6322: a dormant agent coming back (a resume keeps its id) finds its kept inbox and read mark where they were.
         self.dormant.remove(&info.id);
         self.dormant_arrivals.remove(&info.id);
-        self.inboxes.entry(info.id.clone()).or_default();
+        self.inboxes.open(&info.id);
         self.agents.insert(info.id.clone(), info);
     }
 
@@ -1436,12 +1426,12 @@ impl Mesh {
             return;
         };
         let jobs = self.job_mail.bound.remove(agent);
-        let inbox = self.inboxes.remove(agent).unwrap_or_default();
+        let inbox = self.inboxes.take_ordinary(agent);
         let mark = self.read_marks.remove(agent);
         // t-6459 (F2681): what its senders were told stays with the kept inbox, so a resume tells nobody twice.
         let noticed = self.noticed.remove(agent);
         self.leave(agent, reason, now_ms);
-        self.inboxes.insert(agent.clone(), inbox);
+        self.inboxes.set_ordinary(agent, inbox);
         if let Some(owner) = jobs {
             self.job_mail.bound.insert(agent.clone(), owner);
         }
@@ -1460,7 +1450,7 @@ impl Mesh {
         if self.agents.contains_key(&info.id) {
             return;
         }
-        self.inboxes.entry(info.id.clone()).or_default();
+        self.inboxes.open(&info.id);
         self.dormant.insert(info.id.clone(), (info, until_ms));
     }
 
@@ -1471,7 +1461,7 @@ impl Mesh {
             return false;
         }
         self.unbind_job_inbox(agent);
-        self.inboxes.remove(agent);
+        self.inboxes.take_ordinary(agent);
         self.read_marks.remove(agent);
         self.noticed.remove(agent);
         self.dormant_arrivals.remove(agent);
@@ -1613,11 +1603,7 @@ impl Mesh {
                 post_id: None,
                 broadcast: None,
             };
-            let inbox = self.inboxes.entry(r.id).or_default();
-            inbox.push_back(m);
-            while inbox.len() > self.limits.inbox_capacity {
-                inbox.pop_front();
-            }
+            self.inboxes.push(&r.id, m, self.limits.inbox_capacity);
         }
     }
 
@@ -1853,11 +1839,11 @@ impl Mesh {
             }
         }
         self.unbind_job_inbox(agent);
-        self.inboxes.remove(agent);
+        self.inboxes.take_ordinary(agent);
         // t-6322: a stop, forget or close of a dormant id drops what was kept for it ([`Self::leave_dormant`] keeps it again after).
         self.dormant.remove(agent);
         self.dormant_arrivals.remove(agent);
-        self.handoff_inboxes.remove(agent);
+        self.inboxes.drop_durable(agent);
         self.connected.remove(agent);
         self.no_route.remove(agent);
         self.host_restarted.remove(agent);
@@ -2029,7 +2015,7 @@ impl Mesh {
     /// F2530: where the oldest post `origin` (another machine) delivered sits in `agent`'s inbox, if it holds one.
     fn oldest_from_machine(&self, agent: &AgentId, origin: &str) -> Option<usize> {
         let prefix = format!("{origin}/");
-        self.inboxes.get(agent)?.iter().position(|m| {
+        self.inboxes.ordinary(agent)?.iter().position(|m| {
             m.provenance.node == origin && m.provenance.from.as_str().starts_with(&prefix)
         })
     }
@@ -2125,11 +2111,7 @@ impl Mesh {
             if is_direct(m) && m.broadcast.is_none() {
                 self.note_dormant_arrival(r, inbox_message_number(&m.id).unwrap_or(0), m);
             }
-            let inbox = self.inboxes.entry(r.clone()).or_default();
-            inbox.push_back(m.clone());
-            while inbox.len() > self.limits.inbox_capacity {
-                inbox.pop_front();
-            }
+            self.inboxes.push(r, m.clone(), self.limits.inbox_capacity);
         }
     }
 
@@ -2197,7 +2179,7 @@ impl Mesh {
                     None => (String::new(), String::new()),
                     Some(r) => match self
                         .inboxes
-                        .get(&info.id)
+                        .ordinary(&info.id)
                         .and_then(|inbox| inbox.iter().find(|x| x.id == r))
                         .and_then(|x| x.remote.as_deref())
                     {
@@ -2415,7 +2397,7 @@ impl Mesh {
     /// items numbered above `after`, oldest first: what the node's durable copy of the inbox has not written yet. Numbers grow along
     /// the ring, so it reads from the newest end and stops at the first at or below `after`.
     pub fn ordinary_after(&self, agent: &AgentId, after: u64) -> Vec<Message> {
-        let Some(inbox) = self.inboxes.get(agent) else {
+        let Some(inbox) = self.inboxes.ordinary(agent) else {
             return Vec::new();
         };
         let mut out: Vec<Message> = inbox
@@ -2432,7 +2414,7 @@ impl Mesh {
     /// number with what its inbox holds now (that one kept when a number is in both), oldest first, the newest `inbox_capacity` kept.
     /// The durable handoffs stay apart and [`Self::inbox`] merges them by number as before.
     pub fn restore_inbox(&mut self, agent: &AgentId, messages: impl IntoIterator<Item = Message>) {
-        let inbox = self.inboxes.entry(agent.clone()).or_default();
+        let now = self.inboxes.take_ordinary(agent);
         let mut by_number: BTreeMap<u64, Message> = BTreeMap::new();
         for m in messages {
             if let Some(n) = inbox_message_number(&m.id) {
@@ -2443,13 +2425,14 @@ impl Mesh {
         // t-6459 (F2681): only that copy, not what the inbox holds beside it: a run resumed for mail starts with no copy, and the mail
         // that came while it was dormant is told of at its ten minutes (its senders' marks were kept with it).
         let held = by_number.keys().next_back().copied();
-        for m in inbox.drain(..) {
+        for m in now {
             if let Some(n) = inbox_message_number(&m.id) {
                 by_number.insert(n, m);
             }
         }
         let skip = by_number.len().saturating_sub(self.limits.inbox_capacity);
-        inbox.extend(by_number.into_values().skip(skip));
+        let all = by_number.into_values().skip(skip).collect();
+        self.inboxes.set_ordinary(agent, all);
         self.notice_floor(agent, held);
     }
 
@@ -2470,11 +2453,7 @@ impl Mesh {
     ) {
         let inbox: BTreeMap<_, _> = messages.map(|(n, m)| (n, Arc::new(m))).collect();
         self.notice_floor(agent, inbox.keys().next_back().copied());
-        if inbox.is_empty() {
-            self.handoff_inboxes.remove(agent);
-        } else {
-            self.handoff_inboxes.insert(agent.clone(), inbox);
-        }
+        self.inboxes.set_durable(agent, inbox);
     }
 
     /// t-10672: the node took `number` for a durable item to `agent` and writes it outside the broker's lock. Until it is published
@@ -2482,29 +2461,18 @@ impl Mesh {
     /// numbered above it and nothing above it counts as unread: an item filed meanwhile (a higher number) can never be read past it,
     /// which would leave it below the agent's cursor and read mark for good. Other agents are not held. In memory only.
     pub fn hold_durable(&mut self, agent: &AgentId, number: u64, now_ms: u64) {
-        self.durable_holds
-            .entry(agent.clone())
-            .or_default()
-            .insert(number, (now_ms, false));
+        self.inboxes.hold(agent, number, now_ms);
     }
 
     /// t-10672: the durable item `number` for `agent` is not coming (its write failed or was given up), or it was stored without
     /// being shown (its run changed meanwhile): the hold ends.
     pub fn release_durable(&mut self, agent: &AgentId, number: u64) {
-        if let Some(holds) = self.durable_holds.get_mut(agent) {
-            holds.remove(&number);
-            if holds.is_empty() {
-                self.durable_holds.remove(agent);
-            }
-        }
+        self.inboxes.release(agent, number);
     }
 
     /// t-10672: the highest number `agent` may be handed or counted now (every number when nothing is held for it).
     fn handed_ceiling(&self, agent: &AgentId) -> u64 {
-        self.durable_holds
-            .get(agent)
-            .and_then(|holds| holds.keys().next())
-            .map_or(u64::MAX, |lowest| lowest.saturating_sub(1))
+        self.inboxes.ceiling(agent)
     }
 
     /// t-10672: the holds whose write began `older_than_ms` or more before `now_ms` and was not said to be slow yet, as (agent,
@@ -2514,17 +2482,7 @@ impl Mesh {
         now_ms: u64,
         older_than_ms: u64,
     ) -> Vec<(AgentId, u64, u64)> {
-        let mut slow = Vec::new();
-        for (agent, holds) in &mut self.durable_holds {
-            for (number, (since, told)) in holds.iter_mut() {
-                let age = now_ms.saturating_sub(*since);
-                if !*told && age >= older_than_ms {
-                    *told = true;
-                    slow.push((agent.clone(), *number, age));
-                }
-            }
-        }
-        slow
+        self.inboxes.slow_holds(now_ms, older_than_ms)
     }
 
     /// The node persisted a new handoff. It stays outside the ordinary inbox ring.
@@ -2546,7 +2504,6 @@ impl Mesh {
     }
 
     pub fn publish_handoff(&mut self, agent: &AgentId, number: u64, m: Message) {
-        self.release_durable(agent, number);
         // t-6322 (step 2b-2b): a cross-machine handoff for a dormant agent resumes it as other mail does.
         self.note_dormant_arrival(agent, number, &m);
         self.events.push(Body::MessagePosted(MessagePosted {
@@ -2555,27 +2512,17 @@ impl Mesh {
             to: m.to.clone(),
             body: m.body.clone(),
         }));
-        self.handoff_inboxes
-            .entry(agent.clone())
-            .or_default()
-            .insert(number, Arc::new(m));
+        self.inboxes.publish(agent, number, m);
     }
 
     pub fn publish_task_acceptance(&mut self, agent: &AgentId, number: u64, message: Message) {
-        self.release_durable(agent, number);
         self.note_dormant_arrival(agent, number, &message);
-        self.handoff_inboxes
-            .entry(agent.clone())
-            .or_default()
-            .insert(number, Arc::new(message));
+        self.inboxes.publish(agent, number, message);
     }
 
     pub fn retain_task_acceptances(&mut self, numbers: &BTreeSet<u64>) {
-        self.handoff_inboxes.retain(|_, inbox| {
-            inbox.retain(|number, message| {
-                message.task_acceptance.is_none() || numbers.contains(number)
-            });
-            !inbox.is_empty()
+        self.inboxes.retain_durable(|number, message| {
+            message.task_acceptance.is_none() || numbers.contains(&number)
         });
     }
 
@@ -2586,15 +2533,15 @@ impl Mesh {
         self.caller(agent).ok()?;
         let ordinary = self
             .inboxes
-            .get(agent)
+            .ordinary(agent)
             .into_iter()
             .flatten()
             .filter_map(|m| inbox_message_number(&m.id))
             .next_back()
             .unwrap_or(0);
         let durable = self
-            .handoff_inboxes
-            .get(agent)
+            .inboxes
+            .durable(agent)
             .and_then(|d| d.keys().next_back().copied())
             .unwrap_or(0);
         // t-10672: never past a durable item still being written (a cursor taken from this would skip it).
@@ -2611,12 +2558,12 @@ impl Mesh {
         let after = since.and_then(inbox_message_number).unwrap_or(0);
         // t-10672: nothing above a durable item still being written.
         let ceiling = self.handed_ceiling(agent);
-        let ordinary = self.inboxes.get(agent).into_iter().flatten();
+        let ordinary = self.inboxes.ordinary(agent).into_iter().flatten();
         let ordinary = ordinary
             .filter_map(|m| Some((inbox_message_number(&m.id)?, m)))
             .filter(|(n, _)| *n > after && *n <= ceiling)
             .take(limit);
-        let Some(durable) = self.handoff_inboxes.get(agent) else {
+        let Some(durable) = self.inboxes.durable(agent) else {
             return Ok(ordinary.map(|(_, m)| m.clone()).collect());
         };
         let durable = durable
@@ -2756,13 +2703,13 @@ impl Mesh {
             let floor = noticed.map_or(0, |n| n.floor);
             let ordinary = self
                 .inboxes
-                .get(recipient)
+                .ordinary(recipient)
                 .into_iter()
                 .flatten()
                 .filter_map(|m| Some((inbox_message_number(&m.id)?, m)));
             let durable = self
-                .handoff_inboxes
-                .get(recipient)
+                .inboxes
+                .durable(recipient)
                 .into_iter()
                 .flatten()
                 .map(|(n, m)| (*n, m.as_ref(), true));
@@ -2898,7 +2845,7 @@ impl Mesh {
         let sender = AgentId::new(format!("{origin}/{from_agent}"));
         let full = self
             .inboxes
-            .get(&recipient)
+            .ordinary(&recipient)
             .is_some_and(|inbox| inbox.len() >= self.limits.inbox_capacity);
         let own_oldest = full
             .then(|| self.oldest_from_machine(&recipient, origin))
@@ -2907,8 +2854,8 @@ impl Mesh {
             return Err(MeshError::RateLimited);
         }
         self.check_machine_rate(origin, &sender, now_ms)?;
-        if let (Some(at), Some(inbox)) = (own_oldest, self.inboxes.get_mut(&recipient)) {
-            inbox.remove(at);
+        if let Some(at) = own_oldest {
+            self.inboxes.remove_at(&recipient, at);
         }
         let reply_to = self.remote_reply_to(origin, link, here);
         let about = Provenance {
@@ -2972,11 +2919,7 @@ impl Mesh {
             post_id: None,
             broadcast: None,
         };
-        let inbox = self.inboxes.entry(to.clone()).or_default();
-        inbox.push_back(m);
-        while inbox.len() > self.limits.inbox_capacity {
-            inbox.pop_front();
-        }
+        self.inboxes.push(to, m, self.limits.inbox_capacity);
     }
 
     /// F517954: tells `agent` that its lease on `paths` ended though it did not release it, in the shape of the board's notices:
@@ -3020,11 +2963,7 @@ impl Mesh {
             post_id: None,
             broadcast: None,
         };
-        let inbox = self.inboxes.entry(agent.clone()).or_default();
-        inbox.push_back(m);
-        while inbox.len() > self.limits.inbox_capacity {
-            inbox.pop_front();
-        }
+        self.inboxes.push(agent, m, self.limits.inbox_capacity);
     }
 
     /// ADR-0147: the mark kept with `agent`'s run, put back (a node restart that took the run up again); never lowers it.
@@ -3216,7 +3155,7 @@ impl Mesh {
     pub(crate) fn unread_team_notice(&self, agent: &AgentId) -> Option<String> {
         let mark = self.read_marks.get(agent);
         let upto = mark.map_or(0, |m| m.upto);
-        self.inboxes.get(agent)?.iter().rev().find_map(|m| {
+        self.inboxes.ordinary(agent)?.iter().rev().find_map(|m| {
             let n = inbox_message_number(&m.id)?;
             (m.kind == "team" && n > upto && !mark.is_some_and(|k| k.also.contains(&n)))
                 .then(|| m.id.clone())
@@ -3240,13 +3179,13 @@ impl Mesh {
         let ceiling = self.handed_ceiling(agent);
         let ordinary = self
             .inboxes
-            .get(agent)
+            .ordinary(agent)
             .into_iter()
             .flatten()
             .filter_map(|m| Some((inbox_message_number(&m.id)?, m)));
         let durable = self
-            .handoff_inboxes
-            .get(agent)
+            .inboxes
+            .durable(agent)
             .into_iter()
             .flatten()
             .map(|(n, m)| (*n, m.as_ref()));
@@ -3280,13 +3219,13 @@ impl Mesh {
         let ceiling = self.handed_ceiling(agent);
         let ordinary = self
             .inboxes
-            .get(agent)
+            .ordinary(agent)
             .into_iter()
             .flatten()
             .filter_map(|m| Some((inbox_message_number(&m.id)?, m)));
         let durable = self
-            .handoff_inboxes
-            .get(agent)
+            .inboxes
+            .durable(agent)
             .into_iter()
             .flatten()
             .map(|(n, m)| (*n, m.as_ref()));
@@ -3683,7 +3622,7 @@ impl Mesh {
         candidate
             .events
             .retain(|event| !matches!(event, Body::MessagePosted(_)));
-        for (recipient, messages) in std::mem::take(&mut candidate.inboxes) {
+        for (recipient, messages) in candidate.inboxes.take_all_ordinary() {
             for mut message in messages {
                 message.id = self.id("m");
                 self.deliver(std::slice::from_ref(&recipient), &message);
@@ -4176,11 +4115,7 @@ impl Mesh {
             broadcast: None,
         };
         let id = m.id.clone();
-        let inbox = self.inboxes.entry(info.id).or_default();
-        inbox.push_back(m);
-        while inbox.len() > self.limits.inbox_capacity {
-            inbox.pop_front();
-        }
+        self.inboxes.push(&info.id, m, self.limits.inbox_capacity);
         Some(id)
     }
 
@@ -5158,7 +5093,7 @@ mod tests {
         let text = "x".repeat(1024);
         for agent in ["a", "b", "c"] {
             mesh.inboxes
-                .insert(id(agent), (1..=1000).map(|id| item(id, &text)).collect());
+                .set_ordinary(&id(agent), (1..=1000).map(|id| item(id, &text)).collect());
         }
         for number in 0..100 {
             mesh.task_create(&id("a"), &format!("Task {number}"), "", &[])
@@ -8473,6 +8408,160 @@ mod tests {
         let arrivals = m.take_dormant_arrivals();
         assert_eq!(arrivals.len(), 1);
         assert_eq!(arrivals[0].1.count, 1);
+    }
+
+    /// t-13368: every way something new comes to `a`'s inbox: what is there before, then what brings it. A durable item that is given
+    /// up brings something too: what was held back behind it (`release_durable`).
+    type WayIn = (&'static str, fn(&mut Mesh), fn(&mut Mesh));
+    const WAYS_IN: [WayIn; 17] = [
+        (
+            "a message",
+            |_| (),
+            |m| {
+                m.send_message(&id("b"), "a", "x", &[], None, 5).unwrap();
+            },
+        ),
+        (
+            "a channel post",
+            |_| (),
+            |m| {
+                m.send_message(&id("b"), "#p", "x", &[], None, 5).unwrap();
+            },
+        ),
+        (
+            "another machine's post",
+            |_| (),
+            |m| {
+                m.deliver_remote("far", "x", &id("a"), "x", &[], 5).unwrap();
+            },
+        ),
+        (
+            "an agent joined",
+            |_| (),
+            |m| {
+                m.join(agent("d", "p", "laptop"), 5);
+            },
+        ),
+        (
+            "a post that failed",
+            |_| (),
+            |m| {
+                m.delivery_failed(&id("a"), "m-1", "far/x", "node.offline", 5);
+            },
+        ),
+        (
+            "a waiting notice",
+            |_| (),
+            |m| {
+                let about = item(1, "x").provenance;
+                m.delivery_waiting(&id("a"), about, &unread_notice(1), None, 5);
+            },
+        ),
+        (
+            "a lease that ended",
+            |_| (),
+            |m| {
+                m.lease_ended(&id("a"), &["x".into()], None, 5);
+            },
+        ),
+        (
+            "a task that moved",
+            |_| (),
+            |m| {
+                assert!(m.task_moved_notice(&id("a"), "t-1", 5));
+            },
+        ),
+        (
+            "a team notice",
+            |_| (),
+            |m| {
+                assert!(m.team_notice(&id("a"), 5));
+            },
+        ),
+        (
+            "a flow notice",
+            |_| (),
+            |m| {
+                assert!(m.flow_notice(&id("a"), "f", "x", 5));
+            },
+        ),
+        (
+            "a finished job",
+            |m| m.bind_job_inbox(job_owner(1)),
+            |m| {
+                let body = serde_json::json!({"job_id": "01".repeat(16)}).to_string();
+                m.job_done(job_owner(1), body, 5);
+            },
+        ),
+        (
+            "a staged handoff",
+            |_| (),
+            |m| {
+                let task = m.task_create(&id("b"), "Task", "", &[]).unwrap();
+                m.task_claim(&id("b"), task.as_str()).unwrap();
+                let mut staged = m.stage_project_handoff("p", &id("b"));
+                staged
+                    .handoff(&id("b"), "a", Some(task.as_str()), "x", &[], 5)
+                    .unwrap();
+                m.reserve_staged_handoff(&staged, &id("b")).unwrap();
+                m.publish_project_handoff("p", staged);
+            },
+        ),
+        (
+            "a durable handoff",
+            |m| m.hold_durable(&id("a"), 900, 5),
+            |m| m.publish_handoff(&id("a"), 900, item(900, "x")),
+        ),
+        (
+            "a durable acceptance",
+            |m| m.hold_durable(&id("a"), 900, 5),
+            |m| m.publish_task_acceptance(&id("a"), 900, item(900, "x")),
+        ),
+        (
+            "a durable item given up",
+            |m| {
+                let n = m.next_handoff_number(&id("far/x"), 5).unwrap();
+                m.hold_durable(&id("a"), n, 5);
+                m.send_message(&id("b"), "a", "held back", &[], None, 5)
+                    .unwrap();
+            },
+            |m| {
+                let held = m.slow_durable_holds(5, 0).remove(0);
+                m.release_durable(&held.0, held.1);
+            },
+        ),
+        (
+            "the kept copy put back",
+            |_| (),
+            |m| {
+                m.restore_inbox(&id("a"), [item(900, "x")]);
+            },
+        ),
+        (
+            "the kept durable items put back",
+            |_| (),
+            |m| {
+                m.restore_handoff_inbox(&id("a"), [(900, item(900, "x"))].into_iter());
+            },
+        ),
+    ];
+
+    /// t-13368: each of them goes through `Inboxes::let_in`, and what it brings can be read at once.
+    #[test]
+    fn every_way_into_an_inbox_is_let_in_once_what_it_brings_can_be_read() {
+        for (way, before, act) in WAYS_IN {
+            let mut m = mesh();
+            before(&mut m);
+            let newest = m.inbox_newest(&id("a")).unwrap();
+            let _ = inboxes::take_let_in();
+            act(&mut m);
+            let let_in = inboxes::take_let_in();
+            assert!(
+                m.inbox_newest(&id("a")).unwrap() > newest,
+                "{way}: nothing new"
+            );
+            assert!(let_in.contains(&id("a")), "{way}: past the one way in");
+        }
     }
 
     /// t-10672: while the node writes a durable item numbered `n` for `a` outside the lock, `a` is handed and counted nothing above

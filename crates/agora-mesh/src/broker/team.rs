@@ -282,11 +282,7 @@ impl Mesh {
             post_id: None,
             broadcast: None,
         };
-        let inbox = self.inboxes.entry(info.id).or_default();
-        inbox.push_back(m);
-        while inbox.len() > self.limits.inbox_capacity {
-            inbox.pop_front();
-        }
+        self.inboxes.push(&info.id, m, self.limits.inbox_capacity);
         true
     }
 
@@ -319,11 +315,7 @@ impl Mesh {
             post_id: None,
             broadcast: None,
         };
-        let inbox = self.inboxes.entry(info.id).or_default();
-        inbox.push_back(m);
-        while inbox.len() > self.limits.inbox_capacity {
-            inbox.pop_front();
-        }
+        self.inboxes.push(&info.id, m, self.limits.inbox_capacity);
         true
     }
 

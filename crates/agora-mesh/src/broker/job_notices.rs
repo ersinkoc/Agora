@@ -96,7 +96,7 @@ impl Mesh {
         let mark = self.read_marks.get(agent);
         for m in self
             .inboxes
-            .get(agent)
+            .ordinary(agent)
             .into_iter()
             .flatten()
             .filter(|m| m.kind == KIND)
@@ -112,9 +112,7 @@ impl Mesh {
     pub fn forget_job_inbox(&mut self, agent: &AgentId) {
         self.job_mail.bound.remove(agent);
         self.job_mail.pending.retain(|(who, _)| who.agent != *agent);
-        if let Some(inbox) = self.inboxes.get_mut(agent) {
-            inbox.retain(|m| m.kind != KIND);
-        }
+        self.inboxes.retain_ordinary(agent, |m| m.kind != KIND);
     }
 
     /// Only the node's runner calls this, after matching the ledger identity and
@@ -130,7 +128,7 @@ impl Mesh {
         let same = |m: &Message| m.kind == KIND && job_id(&m.body).as_ref() == Some(&job);
         if self
             .inboxes
-            .get(&owner.agent)
+            .ordinary(&owner.agent)
             .is_some_and(|inbox| inbox.iter().any(same))
             || self
                 .job_mail
@@ -168,15 +166,15 @@ impl Mesh {
     }
 
     fn file_job(&mut self, m: Message) {
-        let inbox = self.inboxes.entry(AgentId::new(&m.to)).or_default();
-        if inbox.iter().filter(|item| item.kind == KIND).count() >= KEPT {
-            if let Some(index) = inbox.iter().position(|item| item.kind == KIND) {
-                inbox.remove(index);
-            }
+        let agent = AgentId::new(&m.to);
+        let jobs = |m: &&Message| m.kind == KIND;
+        let first = self.inboxes.ordinary(&agent).and_then(|inbox| {
+            let full = inbox.iter().filter(jobs).count() >= KEPT;
+            full.then(|| inbox.iter().position(|m| m.kind == KIND))?
+        });
+        if let Some(at) = first {
+            self.inboxes.remove_at(&agent, at);
         }
-        inbox.push_back(m);
-        while inbox.len() > self.limits.inbox_capacity {
-            inbox.pop_front();
-        }
+        self.inboxes.push(&agent, m, self.limits.inbox_capacity);
     }
 }
