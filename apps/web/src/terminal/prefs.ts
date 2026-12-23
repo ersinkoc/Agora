@@ -47,11 +47,27 @@ export function parsePrefs(raw: string | null | undefined): TerminalPrefs {
   };
 }
 
-let prefs: TerminalPrefs = DEFAULT_PREFS;
-try { prefs = parsePrefs(window.localStorage.getItem(PREFS_KEY)); } catch { /* default */ }
+const stored = (): TerminalPrefs | undefined => { try { return parsePrefs(window.localStorage.getItem(PREFS_KEY)); } catch { return undefined; } };
+let prefs: TerminalPrefs = stored() ?? DEFAULT_PREFS;
+// Whether this window's last choice reached storage; when it did not (storage full or blocked), this window's own copy is the newer one.
+let kept = true;
 export const terminalPrefs = () => prefs;
 export function setTerminalPrefs(next: Partial<TerminalPrefs>) {
-  prefs = parsePrefs(JSON.stringify({ ...prefs, ...next }));
-  try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* holds for this visit */ }
+  // F519015: another window of this browser may have changed another of these since this one read them; the change goes onto what is
+  // stored now, so it never undoes that window's.
+  prefs = parsePrefs(JSON.stringify({ ...((kept && stored()) || prefs), ...next }));
+  try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); kept = true; } catch { kept = false; /* holds for this visit */ }
   window.dispatchEvent(new Event('agora-terminal-prefs'));
+}
+// The browser tells every other window when one writes storage (`null`: it was cleared): this window follows at once, as the
+// Notifications choices do (net/attention.ts, net/sounds.ts).
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== null && e.key !== PREFS_KEY) return;
+    const now = stored();
+    if (!now) return;
+    prefs = now;
+    kept = true;
+    window.dispatchEvent(new Event('agora-terminal-prefs'));
+  });
 }
