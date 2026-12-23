@@ -1,1 +1,0 @@
-- Plugins loaded from a file are said to be kept "in this window", as Settings says it elsewhere (t-13635).

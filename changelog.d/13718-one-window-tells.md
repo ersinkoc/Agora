@@ -1,1 +1,0 @@
-- One computer tells once: while one Agora window is in front, the others in the background no longer sound or notify, and of several windows in the background only one does (t-13718).

@@ -1,1 +1,0 @@
-- Settings says "Kept in this window" the same way in every section that keeps its choices here (Notifications, Terminal, Advanced), and the idle lock no longer says "only" this window, since every window of this browser or app uses it (t-13635).

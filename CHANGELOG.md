@@ -6,6 +6,79 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.97
+
+### Before you update
+- Usage totals from before this version can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Known, and in earlier versions too: when a machine is so busy that the program holding its agents gives no answer for more than ten seconds while Agora runs, Agora ends the agents there and starts them again. We are working on it.
+- Known, and in earlier versions too: in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards when Agora restarts, also after an update, while the window still shows them. Note open cards before you update. Projects shared by two or more machines are not affected.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.92 or older, or if you have not done it since: once per machine, after the update and at a moment when every agent and open terminal on it may end, run `agora down --agents`, then `agora`. It replaces the program that holds the machine's agents. Agents with a saved session and chats can be resumed; unread messages between agents are not handed to the new run.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Your agents
+- After an update or a restart, a machine with many running agents is back sooner: Agora no longer reads each agent's whole Git history
+  first, and no longer ends a running agent because its folder could not be read at that moment.
+- An agent whose folder became a Git project while it ran keeps its old project in the window until you start it again. Before, a restart of
+  Agora moved it.
+- Usage no longer counts a terminal agent's tokens again after its machine's Agora restarts (an update, a stop and start, a crash) while the agent keeps running. Totals from before this version may be too high for agents that were running over such a restart.
+- An agent that Agora started again by itself right before Agora stopped is taken up again as it was started. It could be taken up with
+  the record of its earlier run, for example as not confined to its folder.
+- An agent that waits for messages gets one at once instead of after up to a tenth of a second, and waiting costs far less processor
+  time: 0.1% of one core instead of 0.9% for 40 waiting agents in our Linux tests.
+- If a chat permission request ends before your answer reaches the agent, the ACP bridge now tells you that the request ended and nothing was sent.
+- The terminal client lists the choices, the option Allow selects, and the files an agent names alongside the original permission request. It flags shortened requests and missing explanations.
+- A permission or a request that has run out stays ended when the computer's clock is set back.
+- Plan usage readings recover after the computer's clock is set back: new readings are used at once, and old ones age out on schedule.
+- Usage no longer says "0 tokens" above a project whose agents have reported none yet; it says "no tokens yet", as the project's row does.
+
+### Notifications
+- One computer tells once: while one Agora window is in front, the others in the background no longer sound or notify, and of several windows in the background only one does.
+- A browser notification that an agent needs you goes away once nothing waits any more, as when the request was answered on the phone or in another window.
+- A window opened or reloaded while a request has waited a while sends one notification about it, not a reminder and a notification at once.
+- Reminders about a request that waits keep coming after the computer's clock is set back, instead of stopping until the clock catches up again.
+- Turning notifications or reminders on or off in one window holds at once in the other windows of the same browser, as the sound settings already did.
+
+### The window
+- A machine's own task board that stays apart from a project's shared board because both have roles now says so on its Team tab, with what to do: clear its roles there, and its tasks join the shared board by themselves within about a minute. Before, one of its tasks also had to change.
+- When a listed task's details cannot be loaded, the window and terminal keep the card visible and say that reading them failed. The terminal stops offering Add task after the board says it is unavailable until you reopen the board.
+- Signing out another session in Settings › Sign-in no longer says "It was not signed out" when no answer came: it says it may be signed out already, and to press Sign out again to make sure.
+- Turning Tailscale access on or off in Settings › Sign-in no longer says the machine that runs your Agora is not connected when only the answer was lost: it says access may have changed and reads the card again once the connection is back. A press while this window is not connected says nothing was changed.
+- New terminal sign-ins show the terminal client and operating system in your sessions list.
+- The "Applies to" line above each Settings section is now true for every choice in it: Advanced says this window, Helpers your account, and Appearance, Sign-in and Plugins name the one choice each keeps elsewhere.
+- Settings says "Kept in this window" the same way in every section that keeps its choices here (Notifications, Terminal, Advanced), and the idle lock no longer says "only" this window, since every window of this browser or app uses it.
+- Plugins loaded from a file are said to be kept "in this window", as Settings says it elsewhere.
+- The settings file's line in Advanced says what it holds: the choices this window keeps in Settings; keyboard shortcuts have their own file in Keyboard.
+
+### A second machine that can take over
+- On a standby machine’s Updates tab, owners can see how to check whether the machine can take over.
+- On a standby machine, `agora status` now checks local requirements for manual takeover and reports whether the copy was behind at last contact.
+- If a standby takeover finds its destination in use, the command explains how to retry with an empty folder and keep using that folder.
+- You can set up a standby with an empty folder on another drive. If the destination is in use, `agora status` and automatic takeover now name it and explain what to check first.
+- If a standby takeover stops while it waits for confirmation, you can retry in the same folder. Earlier attempts stay private and are left untouched.
+- If a takeover succeeds but the standby may still start at login, the command tells you to disable it without repeating the takeover.
+- After a takeover, `agora status` on the previous machine tells you when its hub has stopped serving requests, even if the process is still running.
+- After a takeover, machines retry sooner when the computer that used to run your Agora is offline or slow to reply. This helps it learn about the move when it comes back.
+
+### Mac, Windows and backups
+- On a Mac without Apple's command-line tools, Agora no longer calls the `git` stand-in that opens Apple's install dialog, which it did
+  many times when an agent started in a checkout and again every few minutes. `agora doctor` and a refused separate worktree now name
+  `xcode-select --install`, and Git is used without a restart once it is there. A folder that has become a Git checkout since the last
+  start says so when it asks you to accept its new project identity.
+- On a Mac whose disk is too full for the desktop app, the installer no longer stops halfway: it sets up the `agora` command, keeps an
+  older app and leaves no hidden partial copy. `agora doctor` no longer tells you to renew a login entry you never made when it finds an
+  agent's program outside its PATH.
+- Windows: `agora service status`, `install` and `remove` now say when the login task starts the Agora of another folder than the one
+  they are run for, as on Linux and macOS; `install` then changes nothing.
+- Windows: `agora hub restore` and `agora hub import` say when another program has the hub's database open and change nothing, in
+  place of the system's own error; a failed restore or import no longer leaves its copy (`hub.db.restoring`, `hub.db.importing`)
+  behind.
+- `agora hub restore` now refuses a hub folder missing either certificate authority file. Its message explains how to restore with the saved original files or import the backup and join machines again.
+
 ## 0.3.96
 
 ### Before you update

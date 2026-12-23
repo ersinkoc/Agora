@@ -1,1 +1,0 @@
-- After a takeover, `agora status` on the previous machine tells you when its hub has stopped serving requests, even if the process is still running. (t-13685)

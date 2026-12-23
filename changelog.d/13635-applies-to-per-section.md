@@ -1,1 +1,0 @@
-- The "Applies to" line above each Settings section is now true for every choice in it: Advanced says this window, Helpers your account, and Appearance, Sign-in and Plugins name the one choice each keeps elsewhere (t-13635).

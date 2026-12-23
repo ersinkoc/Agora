@@ -1,1 +1,0 @@
-- If a takeover succeeds but the standby may still start at login, the command tells you to disable it without repeating the takeover. (t-13685)

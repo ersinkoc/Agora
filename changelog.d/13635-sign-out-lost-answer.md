@@ -1,1 +1,0 @@
-- Signing out another session in Settings › Sign-in no longer says "It was not signed out" when no answer came: it says it may be signed out already, and to press Sign out again to make sure (t-13635).

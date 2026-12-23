@@ -1,1 +1,0 @@
-- After a takeover, machines retry sooner when the computer that used to run your Agora is offline or slow to reply. This helps it learn about the move when it comes back. (t-13685)

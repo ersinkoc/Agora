@@ -1,1 +1,0 @@
-- Plan usage readings recover after the computer's clock is set back: new readings are used at once, and old ones age out on schedule.

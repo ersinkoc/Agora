@@ -1,1 +1,0 @@
-- A machine's own task board that stays apart from a project's shared board because both have roles now says so on its Team tab, with what to do: clear its roles there, and its tasks join the shared board within about a minute (t-13635).

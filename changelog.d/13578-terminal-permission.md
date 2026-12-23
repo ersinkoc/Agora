@@ -1,1 +1,0 @@
-- The terminal client lists the choices, the option Allow selects, and the files an agent names alongside the original permission request. It flags shortened requests and missing explanations (t-13578).

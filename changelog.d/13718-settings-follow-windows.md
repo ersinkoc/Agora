@@ -1,1 +1,0 @@
-- Turning notifications or reminders on or off in one window holds at once in the other windows of the same browser, as the sound settings already did (t-13718).

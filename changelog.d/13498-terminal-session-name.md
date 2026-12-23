@@ -1,1 +1,0 @@
-- New terminal sign-ins show the terminal client and operating system in your sessions list (t-13498).

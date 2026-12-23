@@ -1,1 +1,0 @@
-- If a standby takeover stops while it waits for confirmation, you can retry in the same folder. Earlier attempts stay private and are left untouched. (t-13685)

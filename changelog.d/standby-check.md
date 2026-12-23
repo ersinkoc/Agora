@@ -1,1 +1,0 @@
-- On a standby machine’s Updates tab, owners can see how to check whether the machine can take over. (t-13685)

@@ -1,1 +1,0 @@
-- Turning Tailscale access on or off in Settings › Sign-in no longer says the machine that runs your Agora is not connected when only the answer was lost: it says access may have changed and reads the card again once the connection is back. A press while this window is not connected says nothing was changed (t-13635).

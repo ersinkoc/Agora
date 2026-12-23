@@ -1,1 +1,0 @@
-- When a listed task's details cannot be loaded, the window and terminal keep the card visible and explain the read failed. The terminal stops offering Add task after the board says it is unavailable until you reopen the board (t-13517).

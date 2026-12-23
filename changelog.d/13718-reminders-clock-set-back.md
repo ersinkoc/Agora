@@ -1,1 +1,0 @@
-- Reminders about a request that waits keep coming after the computer's clock is set back, instead of stopping until the clock catches up again (t-13718).
