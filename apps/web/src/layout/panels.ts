@@ -26,6 +26,7 @@ import type { PreviewReviewSession } from '../components/previewReviewSession';
 import type { EntryResult, Forward, PreviewSuggestion } from '../net/preview';
 import type { OpenUrlOffer } from '../net/openUrl';
 import type { OpenBrowser } from '../net/browsers';
+import type { Refusal } from '../net/errorText';
 
 /** Where a panel is offered and what it is about:
  *  - `global`: about no one agent (Needs you, Usage); listed in Show… and the empty pane's chooser.
@@ -205,7 +206,7 @@ export interface PanelActions {
   /** Machines asking to join, with their answers (ADR-0065), for an owner's session. */
   readonly pairing?: PairingUi;
   /** Close an agent (`AgentStop`); undefined where this window cannot. */
-  readonly closeAgent?: (agent: AgentTileModel) => Promise<string | undefined>;
+  readonly closeAgent?: (agent: AgentTileModel) => Promise<string | Refusal | undefined>;
   /** ADR-0150: an agent's last reply ("Copy last reply" in its menu); undefined where this window cannot ask for it. */
   readonly lastReply?: import('../components/LastReply').LastReplyAccess;
   /** ADR-0168: whether a terminal agent has a structured conversation source. */

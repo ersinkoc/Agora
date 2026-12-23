@@ -401,6 +401,7 @@ refused-offline = { $named ->
     [yes] { $machine } is not connected.
    *[no] That machine is not connected.
 }
+refused-no-answer = The agent did not confirm it in time.
 refused-unknown-machine = { $named ->
     [yes] Your Agora does not know { $machine } any more.
    *[no] Your Agora does not know that machine any more.
@@ -3096,6 +3097,8 @@ machine-restart-err-capability = The machine does not take a restart from your A
 machine-restart-err-offline = The machine is not connected. Try again when it is back.
 machine-restart-err-other = The restart did not go through.
 machine-update-err-other = The update did not go through. Try again later.
+machine-update-not-done = Nothing was changed.
+machine-update-uncertain = The update may have started: look at the machine's version once it answers.
 workspaces-title = Clean up workspaces on { $name }
 workspaces-explain = The folders this machine made for agents that ended. Only those where nothing would be lost can go; the others stay and say why.
 workspaces-loading = Asking { $name }…
@@ -3615,6 +3618,9 @@ team-chat-post-old-machine = That agent's machine runs an older version that can
 team-chat-post-rate = Too many messages in a minute. Wait a moment, then send it again.
 team-chat-post-forbidden = You cannot write in this project's Team chat.
 team-chat-post-failed = The message was not sent. Try again.
+team-chat-post-not-sent = The message was not sent.
+team-chat-post-uncertain = It may have been posted: look above before you send it again.
+team-chat-post-link-lost = The connection was lost. Send it again: it is posted only once.
 empty-board-title = No projects yet
 empty-board-hint = Project folders from your machines appear here.
 # ADR-0157 Amendment A: a folder of a machine's own projects that the machine could not open at its latest start.
@@ -3781,6 +3787,8 @@ slash-menu = Commands the agent offers
 turn-stop = Stop turn
 turn-stop-hint = Ends this turn only. The agent keeps running and you can send it another message.
 turn-stop-failed = The turn did not stop.
+turn-stop-not-stopped = The turn was not stopped.
+turn-stop-uncertain = It may have stopped: look at the agent.
 chat-trimmed = { $count ->
     [one] 1 earlier entry is not loaded.
    *[other] { $count } earlier entries are not loaded.
@@ -3874,6 +3882,10 @@ close-failed-timeout = that machine did not answer in time
 close-failed-gone = the machine no longer knows this agent
 close-failed-unsupported = that machine cannot do it yet. Update it
 close-failed-hub = your Agora could not be reached
+close-failed-not-sent = your window is not connected to your Agora
+close-failed-general = It was not closed. Try again.
+close-not-closed = It was not closed.
+close-uncertain = It may have closed: look at the agent list.
 restart-title = Restart { $name }?
 restart-body = It stops, then the Start window opens with its machine, folder, kind, settings and conversation. A new agent starts when you press Start there; if you cancel, it stays stopped.
 restart-go = Stop and restart…
@@ -5169,6 +5181,8 @@ sign-in-err-signature = That machine did not accept this device's signature. Che
 sign-in-err-capability = That machine cannot sign agents in from the window yet.
 sign-in-err-offline = That machine is not connected.
 sign-in-err-other = The sign-in could not be sent.
+sign-in-not-sent = The sign-in was not sent.
+sign-in-uncertain = It may have reached the machine: look at the agent before you sign in again.
 sign-in-terminal-runs = Runs the agent's own program in a terminal on that machine, with: { $args }
 sign-in-terminal-runs-vars = Runs the agent's own program in a terminal on that machine, with: { $args } (and sets { $vars })
 sign-in-running-terminal = The agent's sign-in runs in this terminal on { $machine }. Follow what it asks; the agent starts when it ends well.

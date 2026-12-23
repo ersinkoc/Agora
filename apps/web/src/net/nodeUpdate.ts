@@ -5,6 +5,7 @@
 import type { agora } from '../gen/agora';
 import { toHex, type Device } from './approval';
 import type { MachineModel } from './view';
+import type { Outcome } from './errorText';
 
 const enc = new TextEncoder();
 
@@ -138,6 +139,8 @@ export async function signUpdate(device: Device, nodeId: string, offer: UpdateOf
     signature,
   };
 }
+
+export const UPDATE_OUTCOME: Outcome = { general: 'machine-update-err-other', notDone: 'machine-update-not-done', uncertain: 'machine-update-uncertain' };
 
 /** The locale key of an update refusal (`update.*` and the few others an update can meet). */
 export function updateErrorKey(code: string | undefined): string {

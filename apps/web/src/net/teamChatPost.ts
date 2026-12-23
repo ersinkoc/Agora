@@ -6,6 +6,8 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { agora } from '../gen/agora.js';
 import { num } from './view';
+import { t } from '../i18n';
+import { refusalSentence, UNCERTAIN, type Outcome } from './errorText';
 
 export const TEAM_CHAT_POST_CAPABILITY = 'team_chat.post.v1';
 /** The most bytes the hub takes, after trimming (UTF-8). */
@@ -30,6 +32,17 @@ export function teamChatPostAccess(command: Command): TeamChatPostAccess {
       return posted;
     },
   };
+}
+
+export const TEAM_CHAT_OUTCOME: Outcome = { general: 'team-chat-post-failed', notDone: 'team-chat-post-not-sent', uncertain: 'team-chat-post-uncertain' };
+
+/** The words of a refused post (t-13602): this window's own lost link, the table's words, else what happened and whether it was posted. */
+export function postErrorWords(code: string, params: Readonly<Record<string, string>> = {}): string {
+  // This window's own lost link: the draft keeps its key, and the hub keeps a post's key with the post for a day, through its restart
+  // (crates/agora-hub/src/hub/team_chat.rs), so sending it again posts it once.
+  if (code === 'node.offline' && !params.node_id) return t('team-chat-post-link-lost');
+  const key = postErrorKey(code, params);
+  return key === 'team-chat-post-failed' || UNCERTAIN.has(code) ? refusalSentence({ code, params }, TEAM_CHAT_OUTCOME) : t(key);
 }
 
 /** The UTF-8 length of what would be sent (the hub counts bytes after trimming). */

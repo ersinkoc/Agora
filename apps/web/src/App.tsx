@@ -119,7 +119,7 @@ import { agentTarget } from './components/sessionChoice';
 import { ChatActionsContext, type ChatActions, type PromptResult } from './components/chatActions';
 import { CloseAgentContext, RestartAgentContext, type RestartAgent } from './components/CloseAgent';
 import { heldSession, restartPlan, type RestartPlan } from './net/restartAgent';
-import { closeAsk } from './net/closeAgent';
+import { closeAsk, NOT_SENT } from './net/closeAgent';
 import { LastReplyContext, LastReplyDialog, type LastReplyAccess } from './components/LastReply';
 import { lastReplyAsk, offersLastReply } from './net/lastReply';
 import { offersTranscript, TranscriptContext } from './net/transcriptView';
@@ -128,7 +128,7 @@ import { GiveContext, GiveDialog, type GiveApi } from './components/GiveTask';
 import { plainProse } from './components/boardColumns';
 import { failure, type ActionResult } from './net/refusal';
 import { refusalCode, startRefusalKey, type StartRefused } from './net/startRefusal';
-import { stringParams } from './net/errorText';
+import { refusalOf, stringParams, type Refusal } from './net/errorText';
 import { accountRefusal, accountsOf, rememberAccounts, setAccountResolver, type AccountRow } from './net/accounts';
 import { sessionsOf, type SessionRow } from './net/sessions';
 import { useUsageReport } from './net/useUsage';
@@ -690,10 +690,10 @@ export function App() {
   }, [api, device]);
   // Ends a running agent (`AgentStop`, as `agora agent stop` does) for exactly the agent it is given; undefined when it was sent, else the error
   // code. The node may ask for a grant first (the dialog then repeats this command once it is allowed); the agent then lands in the closed list.
-  const closeAgent = useCallback(async (agent: AgentTileModel): Promise<string | undefined> => {
-    if (!api || !agent.machineId) return 'hub.unreachable';
+  const closeAgent = useCallback(async (agent: AgentTileModel): Promise<string | Refusal | undefined> => {
+    if (!api || !agent.machineId) return NOT_SENT;
     const local = agent.id.slice(agent.id.indexOf('/') + 1);
-    try { await api.command(agent.machineId, { agentStop: { agentId: local, stopHelpers: false } }); return undefined; } catch (e) { return (e as { code?: string }).code ?? 'hub.unreachable'; }
+    try { await api.command(agent.machineId, { agentStop: { agentId: local, stopHelpers: false } }); return undefined; } catch (e) { return refusalOf(e) ?? 'hub.unreachable'; }
   }, [api]);
   // t-4126: a pane's Restart…. Before the stop it reads which conversation the agent holds (its folder's list names the agent only while it
   // runs; the owner's window only, as the list), and once the agent is seen closed it opens the start window with what it ran with.
@@ -1080,14 +1080,14 @@ export function App() {
     }
   };
   const signInOutcome = shownSignIn ? live?.signInsEnded?.find((x) => x.key === `${shownSignIn.node}/${shownSignIn.agentId}`)?.outcome : undefined;
-  const sendSignIn = async (p: PendingSignIn, m: SignInMethodV): Promise<{ code?: string; terminalId?: string }> => {
+  const sendSignIn = async (p: PendingSignIn, m: SignInMethodV): Promise<{ code?: string; params?: Record<string, string>; terminalId?: string }> => {
     if (!api || !device) return { code: 'protocol.capability_missing' };
     try {
       const s = await signSignIn(device, p, m);
       const ok = await api.command(p.node, { agentSignIn: s });
       setSigning(p);
       return { terminalId: ok.agentSignInAccepted?.terminalId ?? '' };
-    } catch (e) { return { code: (e as { code?: string }).code ?? 'error' }; }
+    } catch (e) { return { code: (e as { code?: string }).code ?? 'error', params: stringParams(e) }; }
   };
   const others: MyDevice[] = mine.filter((d) => d.deviceId && d.deviceId !== device?.id).map((d) => ({
     id: d.deviceId ?? '', name: d.name ?? '', fingerprint: prints.get(d.deviceId ?? '') ?? '', lastUsedMs: num(d.lastUsedMs),
@@ -1622,10 +1622,10 @@ export function App() {
     if (!api || !to) return false;
     try { await api.command(to.node, { agentSetConfig: { agentId: to.agentId, configId, value } }); return true; } catch (e) { return failure(to.node, e); }
   }, [api]);
-  const cancelTurn = useCallback(async (agentKey: string, dropQueue: boolean): Promise<ActionResult> => {
+  const cancelTurn = useCallback(async (agentKey: string, dropQueue: boolean): Promise<ActionResult | Refusal> => {
     const to = agentTarget(agentKey);
     if (!api || !to) return false;
-    try { await api.command(to.node, { agentCancelTurn: { agentId: to.agentId, dropQueue } }); return true; } catch (e) { return (e as { code?: string }).code ?? false; }
+    try { await api.command(to.node, { agentCancelTurn: { agentId: to.agentId, dropQueue } }); return true; } catch (e) { return refusalOf(e) ?? false; }
   }, [api]);
   // The approvals that wait now (hub-wide keys), so a control that sent a switch knows when its card is gone.
   const waitingApprovals = useMemo<ReadonlySet<string>>(() => new Set(live ? [...live.approvals.keys()] : []), [live]);

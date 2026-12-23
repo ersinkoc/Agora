@@ -6,7 +6,12 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { languageReady, setLanguage, t } from '../i18n';
-import { PROMPT_OUTCOME, promptFailure } from '../components/chatActions';
+import { PROMPT_OUTCOME, promptFailure, TURN_STOP_OUTCOME, turnStopWords } from '../components/chatActions';
+import { updateFailureText } from '../components/MachineUpdate';
+import { CLOSE_OUTCOME, closeWords, NOT_SENT } from './closeAgent';
+import { UPDATE_OUTCOME, type UpdateOffer } from './nodeUpdate';
+import { SIGN_IN_OUTCOME, signInErrorWords } from './signIn';
+import { postErrorWords, TEAM_CHAT_OUTCOME } from './teamChatPost';
 import { approvalNotice, noticeWords, APPROVAL_OUTCOME } from './approval';
 import { refusalSentence, STAYS_GENERAL, UNCERTAIN, type Outcome } from './errorText';
 import { ROLE_REFUSAL, START_OUTCOME, startRefusalKey } from './startRefusal';
@@ -31,6 +36,13 @@ const flows: Flow[] = [
     return failure === 'failed' ? refusalSentence({ code, params }, PROMPT_OUTCOME)
       : t({ full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', unanswered: 'prompt-unanswered' }[failure]);
   } },
+  // Rank 2: each flow's own table first, then the shared words.
+  { name: 'stop a turn', outcome: TURN_STOP_OUTCOME, words: (code, params) => turnStopWords({ code, params }) },
+  { name: 'close an agent', outcome: CLOSE_OUTCOME, words: (code, params) => closeWords({ code, params }, false) },
+  { name: 'restart an agent (its stop)', outcome: CLOSE_OUTCOME, words: (code, params) => closeWords({ code, params }, true) },
+  { name: 'post in Team chat', outcome: TEAM_CHAT_OUTCOME, words: (code, params) => postErrorWords(code, { node_id: 'laptop', ...params }) },
+  { name: 'update a machine', outcome: UPDATE_OUTCOME, words: (code, params) => updateFailureText(code, { version: '9.9.9' } as UpdateOffer, '9.9.9', params) },
+  { name: 'sign an agent in', outcome: SIGN_IN_OUTCOME, words: (code, params) => signInErrorWords(code, params) },
 ];
 const all = [...codes, { code: ROLE_REFUSAL, params: {} }];
 // A window sentence as the flows here say it: they pass no machine's name, so it is "that machine".
@@ -79,6 +91,25 @@ describe('what follows a refusal (t-13602)', () => {
         expect(f.words(code, params), `${f.name}, ${code}`).not.toContain(t(f.outcome.notDone));
       }
     }
+  });
+  it('ends with the flow\'s own "it may have happened" for every refusal that can come after the effect, its own table included (agent-305)', () => {
+    // A flow's own careful words for one code, each with why it is safe without the flow's uncertain sentence.
+    const OWN_CAREFUL: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+      'send a message': { 'adapter.no_answer': 'its own words say the agent did not confirm it, and to send again only if nothing happens' },
+      'answer an approval': { 'adapter.no_answer': 'its ran-out words stay (agent-305): the window shows the request only while it is open, so answering again cannot answer it twice' },
+    };
+    for (const f of flows) {
+      for (const code of UNCERTAIN) {
+        if (OWN_CAREFUL[f.name]?.[code]) continue;
+        const params = codes.find((c) => c.code === code)?.params ?? {};
+        expect(f.words(code, params).endsWith(t(f.outcome.uncertain, { named: 'no', machine: '' })), `${f.name}, ${code}: ${f.words(code, params)}`).toBe(true);
+      }
+    }
+  });
+  it('says certain words where nothing was sent, and that a lost post is posted once when sent again (agent-305)', () => {
+    expect(closeWords(NOT_SENT, false)).toBe(t('close-failed-prefix', { reason: t('close-failed-not-sent') }));
+    expect(postErrorWords('node.offline', {})).toBe(t('team-chat-post-link-lost'));
+    expect(updateFailureText('update.hub_put_back', { version: '9.9.9' } as UpdateOffer, '9.9.8')).toBe('Your Agora 9.9.9 did not start in time, so the previous version was put back.');
   });
   it('tells this window\'s own link from a machine\'s: not sent when it was closed before, may have been when lost after (net/live.ts)', () => {
     const unsent = refusalSentence({ code: 'node.offline', params: {}, unanswered: false }, PROMPT_OUTCOME, 'laptop');

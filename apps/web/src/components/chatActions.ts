@@ -1,7 +1,8 @@
-import type { Outcome } from '../net/errorText';
+import { refusalSentence, type Outcome, type Refusal } from '../net/errorText';
+import { t } from '../i18n';
 import { createContext } from 'react';
 import type { AgentTileModel } from '../model';
-import type { ActionResult } from '../net/refusal';
+import { refusalKey, type ActionResult } from '../net/refusal';
 
 // What a chat window can ask of an agent beyond a prompt (ADR-0090). A context, so the app provides it once and the conversation screen
 // (in the console, the full-size view and the phone) reads it without each of them passing it down. Absent in the gallery and the demo.
@@ -9,7 +10,7 @@ export interface ChatActions {
   // `AgentSetConfig`: set one of the agent's own settings (model, mode, effort, ...). Resolves false when the agent or node refused.
   setConfig?: (agentKey: string, configId: string, value: string) => Promise<ActionResult>;
   // `AgentCancelTurn`: end the agent's current turn (the agent stays); `dropQueue` also drops the prompts waiting behind it.
-  cancelTurn?: (agentKey: string, dropQueue: boolean) => Promise<ActionResult>;
+  cancelTurn?: (agentKey: string, dropQueue: boolean) => Promise<ActionResult | Refusal>;
   // Hub-wide keys of agents whose node answered a prompt in the rich form (`AgentPromptResult`): the node speaks `chat.rich`.
   rich?: ReadonlySet<string>;
   // Hub-wide keys `<node>/<approval id>` of the approvals that wait now: a control that sent a switch needing approval watches for its card to go.
@@ -21,6 +22,16 @@ export const ChatActionsContext = createContext<ChatActions>({});
 // `unanswered` (F518530): it was sent and no answer came, so it may have arrived.
 // `params` (t-13602): what the refusal named, so the composer can say what happened.
 export interface PromptResult { ok: boolean; queued?: boolean; code?: string; params?: Readonly<Record<string, string>>; unanswered?: boolean }
+/** t-13602: a stopped turn's outcome when its refusal has no words of its own here. */
+export const TURN_STOP_OUTCOME: Outcome = { general: 'turn-stop-failed', notDone: 'turn-stop-not-stopped', uncertain: 'turn-stop-uncertain' };
+/** The words of a turn that was not stopped (t-13602): the window's own words for a refusal it knows, else what happened and whether it
+ *  was stopped. A refusal that can come after the stop arrived never says it was not stopped. */
+export function turnStopWords(refused: string | Refusal, machine?: string): string {
+  const refusal = typeof refused === 'string' ? (refused ? { code: refused } : undefined) : refused;
+  const own = refusal ? refusalKey(refusal.code) : undefined;
+  return own ? t(own) : refusalSentence(refusal, TURN_STOP_OUTCOME, machine);
+}
+
 /** t-13602: a message's outcome when its refusal has no words of its own here. */
 export const PROMPT_OUTCOME: Outcome = { general: 'prompt-failed', notDone: 'prompt-not-sent', uncertain: 'prompt-uncertain' };
 /** Why a prompt did not go through, as the composer says it: too many waiting, the agent did not take it in time (ADR-0110), the agent

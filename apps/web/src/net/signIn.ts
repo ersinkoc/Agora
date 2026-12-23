@@ -1,6 +1,8 @@
 import type { agora } from '../gen/agora';
 import { toHex, type Device } from './approval';
 import { num, type MachineModel } from './view';
+import { t } from '../i18n';
+import { refusalSentence, UNCERTAIN, type Outcome } from './errorText';
 
 // t-606 (ADR-0092 decision 4, option A): an ACP agent nobody signed in on its machine. The machine keeps the start as a pending sign-in
 // and announces how the agent signs in (`AgentSignInRequired`); the owner picks a method and this device signs it
@@ -113,6 +115,14 @@ export function outcomeOf(n: number | null | undefined): SignInOutcome {
     case 4: return 'still-required';
     default: return 'unknown';
   }
+}
+
+export const SIGN_IN_OUTCOME: Outcome = { general: 'sign-in-err-other', notDone: 'sign-in-not-sent', uncertain: 'sign-in-uncertain' };
+
+/** The words of a refused `AgentSignIn` (t-13602): its own where it has them, else what happened and whether it was sent. */
+export function signInErrorWords(code: string | undefined, params?: Readonly<Record<string, string>>, machine?: string): string {
+  const key = signInErrorKey(code);
+  return code && (key === 'sign-in-err-other' || UNCERTAIN.has(code)) ? refusalSentence({ code, params }, SIGN_IN_OUTCOME, machine) : t(key);
 }
 
 /** The locale key of a refused `AgentSignIn`. */

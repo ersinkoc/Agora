@@ -4,7 +4,7 @@ import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, use
 import { t } from '../i18n';
 import { useLanguage } from '../useLanguage';
 import type { AgentTileModel } from '../model';
-import { closeAsk, closeReasonKey, losesWork, useCloseAsk, type CloseAsk } from '../net/closeAgent';
+import { closeAsk, closeWords, losesWork, useCloseAsk, type CloseAsk } from '../net/closeAgent';
 import { RESTART_WAIT_MS, type RestartPlan } from '../net/restartAgent';
 import { Menu, type MenuItem } from '../layout/Menu';
 import { soundPrefs } from '../net/sounds';
@@ -15,10 +15,11 @@ import { Button } from './kit';
 import { visible } from '../net/hidden';
 import { lastReplyAsk } from '../net/lastReply';
 import { LastReplyContext } from './LastReply';
+import type { Refusal } from '../net/errorText';
 
 // What the window can do to end an agent: `AgentStop` for the agent it is given (undefined when it ended, else the error code). A context, so
 // the console, the full-size view and the phone read it without passing it down. Absent without a hub (the gallery and the demo): no control.
-export const CloseAgentContext = createContext<((agent: AgentTileModel) => Promise<string | undefined>) | undefined>(undefined);
+export const CloseAgentContext = createContext<((agent: AgentTileModel) => Promise<string | Refusal | undefined>) | undefined>(undefined);
 
 /** Whether this agent can be closed from here: running, and the window can send the command. */
 export const useCanClose = (agent: AgentTileModel): boolean => !!useContext(CloseAgentContext) && !agent.closed;
@@ -134,7 +135,7 @@ function ActiveConfirm({ agent, where, asked }: { agent: AgentTileModel; where: 
     return () => clearTimeout(timer);
   }, [waiting]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<string | Refusal | undefined>();
   const content = useRef<HTMLDivElement>(null);
   const goGen = useRef(0);
   const body = `close-body-${useId()}`;
@@ -167,12 +168,13 @@ function ActiveConfirm({ agent, where, asked }: { agent: AgentTileModel; where: 
         if (!plan || !ask) { setError('agent.not_found'); return; }
         restartSent = { ask, plan };
       }
-      const code = await close(agent);
+      const refused = await close(agent);
+      const code = typeof refused === 'object' ? refused.code : refused;
       if (goGen.current !== gen) return;
       // A stop that needs a permission first is sent again by its own dialog once allowed, so Restart… still ends in the start window;
       // any other refusal is the end of it.
       // While that permission is asked the confirm waits as after a sent stop (agent-193: a second click would ask a second time).
-      if (code) { setError(code); if (again && code === 'approval.grant_required') setWaiting('yes'); else restartSent = undefined; } else if (again) setWaiting('yes'); else closeAsk.cancel();
+      if (refused && code) { setError(refused); if (again && code === 'approval.grant_required') setWaiting('yes'); else restartSent = undefined; } else if (again) setWaiting('yes'); else closeAsk.cancel();
     } catch {
       if (goGen.current === gen) setError('hub.unreachable');
     } finally {
@@ -198,7 +200,7 @@ function ActiveConfirm({ agent, where, asked }: { agent: AgentTileModel; where: 
           <div id={body} className="col-start-2 m-0 min-w-0 text-muted">
             <p className="m-0">{t(again ? 'restart-body' : 'close-body')}</p>
             {losesWork(agent) && <p className="m-0 mt-1 text-danger" data-close-warning>{t('close-working')}</p>}
-            {error && <p role="alert" className="m-0 mt-1 text-danger">{t(again ? 'restart-failed-prefix' : 'close-failed-prefix', { reason: t(closeReasonKey(error)) })}</p>}
+            {error && <p role="alert" className="m-0 mt-1 text-danger">{closeWords(error, again, agent.machine || undefined)}</p>}
             {waiting === 'yes' && <p role="status" className="m-0 mt-1" data-restart-waiting>{t('restart-waiting')}</p>}
             {waiting === 'slow' && <p role="alert" className="m-0 mt-1 text-warn" data-restart-slow>{t('restart-slow')}</p>}
           </div>

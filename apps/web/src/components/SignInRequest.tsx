@@ -4,7 +4,7 @@ import { t } from '../i18n';
 import { plainText } from '../net/agentKinds';
 import { visible } from '../net/hidden';
 import { kindWords } from '../net/view';
-import { isTerminalMethod, signInErrorKey, type PendingSignIn, type SignInMethodV, type SignInOutcome } from '../net/signIn';
+import { isTerminalMethod, signInErrorWords, type PendingSignIn, type SignInMethodV, type SignInOutcome } from '../net/signIn';
 import type { TerminalSource } from '../terminal/source';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -24,7 +24,7 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
   outcome?: SignInOutcome;
   /** Signs and sends the choice; resolves to a refusal's error code, or, when the machine took it, the terminal a terminal method runs
    *  in (empty for the others). */
-  onSignIn: (method: SignInMethodV) => Promise<{ code?: string; terminalId?: string }>;
+  onSignIn: (method: SignInMethodV) => Promise<{ code?: string; params?: Record<string, string>; terminalId?: string }>;
   /** t-606 step B: a terminal of that machine, to show a terminal method's sign-in in the card (the person types there). */
   terminal?: (terminalId: string) => TerminalSource;
   onLater: () => void;
@@ -51,9 +51,9 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
     try {
       const r = await onSignIn(m);
       if (!live.current || reqGen.current !== gen) return;
-      if (r.code) { setFailure(signInErrorKey(r.code)); setState('idle'); } else { setTerminalId(r.terminalId || undefined); setState('sent'); }
+      if (r.code) { setFailure(signInErrorWords(r.code, r.params, machine || undefined)); setState('idle'); } else { setTerminalId(r.terminalId || undefined); setState('sent'); }
     } catch {
-      if (live.current && reqGen.current === gen) { setFailure(signInErrorKey(undefined)); setState('idle'); }
+      if (live.current && reqGen.current === gen) { setFailure(signInErrorWords(undefined)); setState('idle'); }
     } finally {
       if (reqGen.current === gen) busyRef.current = false;
     }
@@ -101,7 +101,7 @@ export function SignInRequest({ request, machine, agentName, outcome, onSignIn, 
           </ul>
         </>
       )}
-      {failure && <p role="alert" className="m-0 text-danger">{t(failure)}</p>}
+      {failure && <p role="alert" className="m-0 text-danger">{failure}</p>}
       <div className="flex justify-end gap-2">
         <Button disabled={state === 'busy'} onClick={onLater}>{t(ended || state === 'sent' ? 'sign-in-close' : 'sign-in-later')}</Button>
       </div>

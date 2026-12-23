@@ -13,7 +13,7 @@ import { endedGroups, flagOf, transcript, windowed } from '../net/transcript';
 import { EmptyChat, FilesChanged, Item, PlanStrip, Turn, WorkingLine } from './ChatEntry';
 import { CloseAgentContext } from './CloseAgent';
 import { closeAsk, isCloseCommand } from '../net/closeAgent';
-import { ChatActionsContext, PROMPT_OUTCOME, promptFailure, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
+import { ChatActionsContext, PROMPT_OUTCOME, turnStopWords, promptFailure, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
 import { refusalSentence } from '../net/errorText';
 import { IME_GRACE_MS, sendsOnEnter } from './composer';
 import { useComposerClear } from './composerClear';
@@ -150,7 +150,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const [slashOff, setSlashOff] = useState(false);
   // Stopping the turn, and dropping the queue (which asks first, because it also stops the turn).
   const [stopping, setStopping] = useState<'busy' | undefined>();
-  const [stopFailed, setStopFailed] = useState<string | undefined>(); // the locale key of why the turn did not stop
+  const [stopFailed, setStopFailed] = useState<string | undefined>(); // the words of why the turn did not stop
   const [dropAsk, setDropAsk] = useState(false);
   const log = useRef<HTMLDivElement>(null);
   const linkHint = useLinkHint();
@@ -676,10 +676,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     try {
       const r = await actions.cancelTurn(agent.id, dropQueue);
       if (stopGen.current !== gen) return;
-      if (r !== true) setStopFailed(refusalKey(typeof r === 'string' ? r : '') ?? 'turn-stop-failed');
+      // Its own words where it has them (t-13602), else what happened from the shared words, and whether the turn was stopped.
+      if (r !== true) setStopFailed(turnStopWords(typeof r === 'string' || (typeof r === 'object' && 'code' in r) ? r : '', agent.machine || undefined));
       if (r === true) setDropAsk(false);
     } catch {
-      if (stopGen.current === gen) setStopFailed('turn-stop-failed');
+      if (stopGen.current === gen) setStopFailed(t('turn-stop-failed'));
     } finally {
       if (stopGen.current === gen) { stopBusyRef.current = false; setStopping(undefined); }
     }
@@ -892,7 +893,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             : images.images.length > 0 && !text.trim() && !imageTarget.wordless ? <span className="text-xs text-muted" data-composer-images-note>{t('image-needs-words')}</span>
             : null)}
           {sentWords && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentWords}</span>}
-          {stopFailed && <span role="status" className="text-xs text-danger">{t(stopFailed)}</span>}
+          {stopFailed && <span role="status" className="text-xs text-danger">{stopFailed}</span>}
           {/* `data-prompt-hint`: a short agent pane leaves the hint out (app.css, the `agent-body` container), so its chat keeps room. */}
           {send && !agent.closed && <span ref={hintEl} id={hintId} className={hintOffAt === undefined ? 'text-xs text-muted' : 'sr-only'} data-prompt-hint>{t('prompt-hint')}</span>}
           {!send && agent.closed && <span className="text-xs text-muted" data-prompt-hint>{t('prompt-closed')}</span>}

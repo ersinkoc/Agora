@@ -1,7 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { compareVersions, localNetworkHint, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
+import { compareVersions, localNetworkHint, updatable, updateErrorKey, UPDATE_OUTCOME, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
+import { errorText, refusalOf, refusalSentence, UNCERTAIN, type Refusal } from '../net/errorText';
 import type { AgentTileModel } from '../model';
 import { updateAgentsLines } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
@@ -12,9 +13,16 @@ import { isolated } from './pairChoice';
 
 /** Why an update of `offer` did not go through, in words: a refusal (`update.*` and the others), a put-back (`put_back`), a release the
  *  hub no longer keeps, or a hub older than the release. Shared with the whole-fleet dialog. */
-export function updateFailureText(code: string, offer: UpdateOffer, hubVersion: string): string {
+export function updateFailureText(code: string, offer: UpdateOffer, hubVersion: string, params?: Readonly<Record<string, string>>): string {
   if (code === 'put_back') return t('machine-update-put-back', { version: offer.version });
-  if (code !== 'update.not_available') return t(updateErrorKey(code));
+  // The hub's own update that was put back says so whole: it was tried, and the previous version runs (agent-305).
+  if (code === 'update.hub_put_back') return errorText(code, { version: params?.version ?? offer.version }) ?? t('machine-update-err-other');
+  if (code !== 'update.not_available') {
+    // t-13602: a refusal that can come after the update was sent (no answer in time, the link ended) never invites a second update; any
+    // other code without words of its own says what happened and that nothing was changed.
+    const key = updateErrorKey(code);
+    return UNCERTAIN.has(code) || key === 'machine-update-err-other' ? refusalSentence({ code, params }, UPDATE_OUTCOME) : t(key);
+  }
   return compareVersions(offer.version, hubVersion) > 0
     ? t('machine-update-err-hub-older', { from: hubVersion, version: offer.version })
     : t('machine-update-err-not-available', { version: offer.version });
@@ -39,7 +47,7 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
 } & DialogReturnFocus) {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string>();
+  const [failure, setFailure] = useState<Refusal>();
   const busyRef = useRef(false);
   // The machine's last word on an update before this send: progress from an earlier attempt is not this one's.
   const since = useRef<number | undefined>(undefined);
@@ -64,7 +72,7 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
       await actions.update(machine.id, offer);
       if (mounted.current) setSent(true);
     } catch (e) {
-      if (mounted.current) setFailure((e as { code?: string })?.code ?? 'error');
+      if (mounted.current) setFailure(refusalOf(e) ?? { code: 'error' });
     } finally {
       busyRef.current = false;
       if (mounted.current) setBusy(false);
@@ -124,7 +132,7 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
             <p className="m-0 font-medium">{t('machine-local-network-title', { name: isolated(machine.name) })}</p>
             <p className="muted m-0">{t('machine-local-network-explain')}</p>
           </div>}
-          {failure && <p role="alert" className="m-0 text-danger">{failureText(failure)}</p>}
+          {failure && <p role="alert" className="m-0 text-danger">{updateFailureText(failure.code, offer, hubVersion, failure.params)}</p>}
           {stale && <p className="muted m-0">{t('machine-update-stale')}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button data-keep variant="secondary" disabled={busy} onClick={onClose}>{t(sent ? 'machine-update-close' : 'machine-update-cancel')}</Button>

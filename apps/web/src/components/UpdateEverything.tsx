@@ -14,6 +14,7 @@ import { Button } from './kit';
 import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { updateFailureText } from './MachineUpdate';
 import { isolated } from './pairChoice';
+import { stringParams } from '../net/errorText';
 
 type PartState = 'waiting' | 'updating' | 'done' | 'skipped' | 'failed';
 interface Part { state: PartState; text?: string }
@@ -144,7 +145,7 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, ag
     try {
       await actions.update(home.id, offer);
     } catch (e) {
-      fail(setHomePart, updateFailureText((e as { code?: string })?.code ?? 'error', offer, version));
+      fail(setHomePart, updateFailureText((e as { code?: string })?.code ?? 'error', offer, version, stringParams(e)));
       return;
     }
     if (!mounted.current) return;

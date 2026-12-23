@@ -4,3 +4,6 @@
   "Try again" is offered only where trying again can help. A machine's own explanation is shown with its name in front.
 - A message refused because its machine was not connected is sent again as the same message when you send the same words, so if
   it had arrived after all, the agent gets it once.
+- Stopping a turn, closing an agent, posting in Team chat, updating a machine and signing an agent in say the same way what happened
+  when they are refused, and when the machine may have done it after all (its link ended, it did not answer in time) they say so
+  instead of "It was not closed" or "Try again when it is back".

@@ -85,6 +85,7 @@ export function refusalWords(key: string, general: string, refusal: unknown): st
  *  say "this machine" for another one, and show protocol names (a capability, a rule, a command's schema name). */
 const WINDOW_WORDS: Readonly<Record<string, string>> = {
   'node.offline': 'refused-offline',
+  'adapter.no_answer': 'refused-no-answer',
   'node.unknown': 'refused-unknown-machine',
   'hub.unreachable': 'refused-hub-unreachable',
   'auth.forbidden': 'refused-forbidden',
@@ -122,6 +123,15 @@ export const STAYS_GENERAL: Readonly<Record<string, string>> = {
 // "config.toml" or a program "claude.exe" are names the person knows (agent-305).
 const IDENTIFIER = /^[a-z][a-z0-9]*(?:[._][a-z0-9]+)+$|^[A-Z][a-z]+(?:[A-Z][a-z]+)+$/;
 const PROTOCOL_PARAMS = new Set(['rule', 'capability', 'action', 'command', 'reason', 'detail', 'call', 'stage', 'domain', 'field']);
+/** A refusal as a flow keeps it: the stable code and its parameters (only the string ones). */
+export interface Refusal { readonly code: string; readonly params?: Readonly<Record<string, string>>; readonly unanswered?: boolean }
+/** The refusal a thrown command error carries, if it has a code. */
+export function refusalOf(e: unknown): Refusal | undefined {
+  const err = e as { code?: unknown; unanswered?: unknown } | null | undefined;
+  const code = err?.code;
+  return typeof code === 'string' ? { code, params: stringParams(e), ...(typeof err?.unanswered === 'boolean' ? { unanswered: err.unanswered } : {}) } : undefined;
+}
+
 /** A flow's own sentences: `general` (its "did not go through"), `notDone` (certain it was not done: "The message was not sent."), and
  *  `uncertain` (what to do when it may have been done: look before doing it again). */
 export interface Outcome { readonly general: string; readonly notDone: string; readonly uncertain: string;
@@ -162,14 +172,19 @@ export function refusalSentence(refusal: unknown, o: Outcome, machine?: string):
   let what = own && (own !== 'refused-confined' || shown.kind) ? t(own, { named: name ? 'yes' : 'no', machine: name, kind: shown.kind ?? '' }) : undefined;
   if (!what) {
     const shared = errorText(code, shown);
-    if (!shared || Object.entries(shown).some(([k, v]) => PROTOCOL_PARAMS.has(k) && IDENTIFIER.test(v) && shared.includes(v))) return t(o.general);
+    if (!shared || Object.entries(shown).some(([k, v]) => PROTOCOL_PARAMS.has(k) && IDENTIFIER.test(v) && shared.includes(v))) {
+      // No words that can be shown (a flow that carries the code alone, or a protocol word): a refusal that can come after the effect still
+      // says that it may have happened, never the general "…Try again." (agent-305).
+      return UNCERTAIN.has(code) ? t(o.uncertain, { named: name ? 'yes' : 'no', machine: name }) : t(o.general);
+    }
     // The shared words speak from the machine's side ("this machine"): with its name in front they are true in the window too (agent-305).
     // Not where the sentence names it already, nor for a refusal of the hub's, which has no machine.
     const namesIt = shared.includes(name) || (shown.node_id !== undefined && shared.includes(shown.node_id));
     what = name && !namesIt ? t('refused-on-machine', { machine: name, sentence: shared }) : shared;
     if (o.sharedSaysIt && !UNCERTAIN.has(code)) return AGAIN.has(code) ? `${what} ${t('refused-try-again')}` : what;
   }
-  if (UNCERTAIN.has(code)) return `${what} ${t(o.uncertain)}`;
+  // An outcome sentence may name the machine too ("look at the agent list once laptop is back").
+  if (UNCERTAIN.has(code)) return `${what} ${t(o.uncertain, { named: name ? 'yes' : 'no', machine: name })}`;
   if (COMPLETE.has(code)) return what;
   return [what, t(o.notDone), ...(AGAIN.has(code) ? [t('refused-try-again')] : [])].join(' ');
 }

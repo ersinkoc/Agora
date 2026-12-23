@@ -83,14 +83,24 @@ describe('Restart…: the confirm', () => {
 
   it('shows a failed stop and opens nothing', async () => {
     const restart = { plan: async () => plan, open: vi.fn() };
+    draw(agent(), async () => 'node.policy_denied', restart);
+    act(() => closeAsk.ask('n1/a-1', 'pane', true));
+    click(byText(t('restart-go')));
+    await flush();
+    expect(confirmBox()?.textContent).toContain(t('restart-failed-prefix', { reason: t('close-failed-policy') }));
+    draw(agent({ closed: true }), async () => 'node.policy_denied', restart);
+    await flush();
+    expect(restart.open).not.toHaveBeenCalled();
+  });
+
+  it('never says it was not stopped when the machine may have stopped it (t-13602)', async () => {
+    const restart = { plan: async () => plan, open: vi.fn() };
     draw(agent(), async () => 'node.offline', restart);
     act(() => closeAsk.ask('n1/a-1', 'pane', true));
     click(byText(t('restart-go')));
     await flush();
-    expect(confirmBox()?.textContent).toContain(t('restart-failed-prefix', { reason: t('close-failed-offline') }));
-    draw(agent({ closed: true }), async () => 'node.offline', restart);
-    await flush();
-    expect(restart.open).not.toHaveBeenCalled();
+    expect(confirmBox()?.textContent).toContain(t('close-uncertain'));
+    expect(confirmBox()?.textContent).not.toContain(t('restart-failed-prefix', { reason: t('close-failed-offline') }));
   });
 
   it('says when the agent has not stopped after a while, and keeps waiting or closes on the person\'s word', async () => {

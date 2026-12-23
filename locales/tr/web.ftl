@@ -385,6 +385,7 @@ refused-offline = { $named ->
     [yes] { $machine } bağlı değil.
    *[no] O makine bağlı değil.
 }
+refused-no-answer = Ajan zamanında onaylamadı.
 refused-unknown-machine = { $named ->
     [yes] Agora'nız artık bu makineyi tanımıyor: { $machine }.
    *[no] Agora'nız o makineyi artık tanımıyor.
@@ -2974,6 +2975,8 @@ machine-restart-err-capability = Makine Agora'nızdan yeniden başlatma almıyor
 machine-restart-err-offline = Makine çevrimdışı. Bağlandığında yeniden deneyin.
 machine-restart-err-other = Yeniden başlatma gerçekleşmedi.
 machine-update-err-other = Güncelleme gerçekleşmedi. Daha sonra yeniden deneyin.
+machine-update-not-done = Hiçbir şey değişmedi.
+machine-update-uncertain = Güncelleme başlamış olabilir: makine yanıt verdiğinde sürümüne bakın.
 workspaces-title = { $name } üzerindeki çalışma alanlarını temizle
 workspaces-explain = Bu makinenin biten ajanlar için oluşturduğu klasörler. Yalnızca hiçbir şey kaybolmayacak olanlar gidebilir; diğerleri kalır ve nedenini söyler.
 workspaces-loading = { $name } soruluyor…
@@ -3435,6 +3438,9 @@ team-chat-post-old-machine = O ajanın makinesi bir kişinin mesajını alamayan
 team-chat-post-rate = Bir dakikada çok fazla mesaj. Biraz bekleyip yeniden gönderin.
 team-chat-post-forbidden = Bu projenin Ekip sohbetine yazamazsınız.
 team-chat-post-failed = Mesaj gönderilmedi. Yeniden deneyin.
+team-chat-post-not-sent = Mesaj gönderilmedi.
+team-chat-post-uncertain = Gönderilmiş olabilir: yeniden göndermeden önce yukarıya bakın.
+team-chat-post-link-lost = Bağlantı kesildi. Yeniden gönderin: yalnızca bir kez gönderilir.
 empty-board-title = Henüz proje yok
 empty-board-hint = Makinelerinizdeki proje klasörleri burada görünür.
 # ADR-0157 Amendment A: a folder of a machine's own projects that the machine could not open at its latest start.
@@ -3592,6 +3598,8 @@ slash-menu = Ajanın sunduğu komutlar
 turn-stop = Turu durdur
 turn-stop-hint = Yalnızca bu turu bitirir. Ajan çalışmaya devam eder ve ona başka bir mesaj gönderebilirsiniz.
 turn-stop-failed = Tur durmadı.
+turn-stop-not-stopped = Tur durdurulmadı.
+turn-stop-uncertain = Durmuş olabilir: ajana bakın.
 chat-trimmed = { $count ->
     [one] 1 eski kayıt yüklenmedi.
    *[other] { $count } eski kayıt yüklenmedi.
@@ -3680,6 +3688,10 @@ close-failed-gone = makine bu ajanı artık tanımıyor
 close-failed-unsupported = o makine bunu henüz yapamıyor. Güncelleyin
 # t-935: changed with the English text; needs a native read.
 close-failed-hub = Agora'nıza ulaşılamadı
+close-failed-not-sent = pencereniz Agora'nıza bağlı değil
+close-failed-general = Kapatılmadı. Yeniden deneyin.
+close-not-closed = Kapatılmadı.
+close-uncertain = Kapanmış olabilir: ajan listesine bakın.
 restart-title = { $name } yeniden başlatılsın mı?
 restart-body = Durur, ardından Başlat penceresi makinesi, klasörü, türü, ayarları ve konuşmasıyla açılır. Orada Başlat'a bastığınızda yeni bir ajan başlar; vazgeçerseniz durmuş olarak kalır.
 restart-go = Durdur ve yeniden başlat…
@@ -4907,6 +4919,8 @@ sign-in-err-signature = O makine bu cihazın imzasını kabul etmedi. Bu cihaza 
 sign-in-err-capability = O makine henüz pencereden ajanlara oturum açamıyor.
 sign-in-err-offline = O makine bağlı değil.
 sign-in-err-other = Oturum açma gönderilemedi.
+sign-in-not-sent = Oturum açma gönderilmedi.
+sign-in-uncertain = Makineye ulaşmış olabilir: yeniden oturum açmadan önce ajana bakın.
 sign-in-terminal-runs = Ajanın kendi programını o makinede bir terminalde şunlarla çalıştırır: { $args }
 sign-in-terminal-runs-vars = Ajanın kendi programını o makinede bir terminalde şunlarla çalıştırır: { $args } ({ $vars } ayarlanır)
 sign-in-running-terminal = Ajanın oturum açması { $machine } üzerinde bu terminalde sürüyor. İstediklerini izleyin; iyi biterse ajan başlar.

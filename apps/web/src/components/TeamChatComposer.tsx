@@ -6,7 +6,7 @@ import { visible } from '../net/hidden';
 import { foldProjectId } from '../terminal/typingGrant';
 import { projectNames, roomKey } from '../net/chatRooms';
 import { draftBusy, draftsCleared, keepDraft, keptDraft, registerReloadDraft, takeKeptDraft, takeReloadDraft } from '../net/reloadDrafts';
-import { postBytes, postErrorKey, TEAM_CHAT_MAX_BYTES, useTeamChatPostAccess } from '../net/teamChatPost';
+import { postBytes, postErrorWords, TEAM_CHAT_MAX_BYTES, useTeamChatPostAccess } from '../net/teamChatPost';
 import { Icon } from './Icon';
 import { roleWords } from './kit/RoleBadge';
 import { useAgentRoles } from './useAgentRole';
@@ -190,7 +190,7 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
         return;
       }
       const err = e as { code?: string; params?: Record<string, string> } | undefined;
-      setState({ busy: false, error: true, said: t(postErrorKey(err?.code ?? '', err?.params)) });
+      setState({ busy: false, error: true, said: postErrorWords(err?.code ?? '', err?.params) });
     } finally {
       if (genRef.current === gen) busyRef.current = false;
     }

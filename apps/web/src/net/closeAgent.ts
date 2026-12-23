@@ -2,6 +2,11 @@
 // sends; nothing here is a new message. Pure, so it is tested without a page.
 import { useSyncExternalStore } from 'react';
 import type { AgentTileModel, CommandModel } from '../model';
+import { t } from '../i18n';
+import { refusalSentence, UNCERTAIN, type Outcome, type Refusal } from './errorText';
+
+/** The window's own mark for a close it never sent (no link to the hub, or an agent without a machine): certain it was not closed. */
+export const NOT_SENT = 'window.not_sent';
 
 /** Why a close did not happen, as one of the web's own texts. A grant that is still needed is asked for by its own dialog. */
 export function closeReasonKey(code: string): string {
@@ -15,8 +20,21 @@ export function closeReasonKey(code: string): string {
     case 'agent.not_found': return 'close-failed-gone';
     case 'protocol.capability_missing': return 'close-failed-unsupported';
     case 'hub.unreachable': return 'close-failed-hub';
+    case NOT_SENT: return 'close-failed-not-sent';
     default: return 'close-failed';
   }
+}
+
+export const CLOSE_OUTCOME: Outcome = { general: 'close-failed-general', notDone: 'close-not-closed', uncertain: 'close-uncertain' };
+
+/** The words of a close (or Restart…'s stop) that did not happen (t-13602). Its own reasons keep their frame ("It was not closed: …"). A
+ *  refusal that can come after the stop arrived (the machine's link ended, no answer in time, the hub not reached) never says it was not
+ *  closed; any other code says what happened in the shared words, with the machine's name, and that it was not closed. */
+export function closeWords(refused: string | Refusal, restart: boolean, machine?: string): string {
+  const refusal = typeof refused === 'string' ? { code: refused } : refused;
+  const own = closeReasonKey(refusal.code);
+  if (UNCERTAIN.has(refusal.code) || own === 'close-failed') return refusalSentence(refusal, CLOSE_OUTCOME, machine);
+  return t(restart ? 'restart-failed-prefix' : 'close-failed-prefix', { reason: t(own) });
 }
 
 const bare = (name: string): string => name.replace(/^\/+/, '').toLowerCase();
