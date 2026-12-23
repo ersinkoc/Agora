@@ -28,12 +28,25 @@ export function FullRequest({ detail, open }: { detail: string; open?: boolean }
   );
 }
 
+/** F518768: what the well-known fields of agents' tools are called here. Matched exactly; any other name is the agent's own word. */
+const FIELD_WORDS = new Map<string, string>([
+  ...['old_string', 'old_str', 'oldText'].map((k): [string, string] => [k, 'approval-field-old']),
+  ...['new_string', 'new_str', 'newText'].map((k): [string, string] => [k, 'approval-field-new']),
+  ['content', 'approval-field-content'],
+  ...['cwd', 'workdir', 'working_directory'].map((k): [string, string] => [k, 'approval-field-folder']),
+  ['env', 'approval-field-env'],
+  ...['timeout', 'timeout_ms'].map((k): [string, string] => [k, 'approval-field-timeout']),
+  ['replace_all', 'approval-field-all'],
+  ['run_in_background', 'approval-field-background'],
+]);
+
 const LEFT_NAMES = 6;
 const LEFT_NAME_MAX = 32;
 
 /** F518952: the short form of an ask names one thing; where the request holds more, this line under it names the rest, so nobody allows
  *  `ls` without a sign that it runs with another PATH. The names are the agent's own: each in a chip of its own, hidden characters as their
- *  codes (the strict rule), cut to one short line; what is past the last name is a number. The values stay in the full request. */
+ *  codes (the strict rule), cut to one short line; what is past the last name is a number. A well-known name is said in words, outside a
+ *  chip and with the name in its tooltip, unless another field of the request has the same word. The values stay in the full request. */
 export function LeftOut({ detail }: { detail: string }) {
   const { left } = readDetail(detail);
   if (left.length === 0) return null;
@@ -41,7 +54,13 @@ export function LeftOut({ detail }: { detail: string }) {
   return (
     <p className="approval-req__left" data-left-out={left.length}>
       <span>{t('approval-left-out')}</span>
-      {left.slice(0, LEFT_NAMES).map((name) => <code key={name} dir="auto" title={visible(name)}>{plain(name, LEFT_NAME_MAX) || '""'}</code>)}
+      {left.slice(0, LEFT_NAMES).map((name, i, shown) => {
+        const word = FIELD_WORDS.get(name);
+        const comma = word && i < shown.length - 1 ? ',' : '';
+        return word && left.filter((x) => FIELD_WORDS.get(x) === word).length === 1
+          ? <span key={name}><span title={name} data-left-word="">{t(word)}</span>{comma}</span>
+          : <code key={name} dir="auto" title={visible(name)}>{plain(name, LEFT_NAME_MAX) || '""'}</code>;
+      })}
       {more > 0 && <span>{t('approval-left-out-more', { count: more })}</span>}
     </p>
   );

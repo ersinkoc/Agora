@@ -180,6 +180,7 @@ const STORES: Record<string, string> = {
   'net/files.ts:FAILURES': 'constant',
   'net/agentLife.ts:timer': 'kept: clock',
   'net/agentLife.ts:now': 'kept: clock',
+  'components/ApprovalCard.tsx:FIELD_WORDS': 'constant',
   'net/tool.ts:BARE': 'constant',
   'net/view.ts:AUTO_OFF_WORDS': 'constant',
   'net/view.ts:AUTO_WORDS': 'constant',

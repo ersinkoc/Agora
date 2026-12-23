@@ -28,7 +28,8 @@ for the kind of ask, the agent's avatar and the same order of buttons everywhere
   what is decided on.
 - **Never decided on cut text:** where Allow is offered the ask is one mono chip that wraps, never truncated; the agent's whole request is
   one click away when the short form leaves something out. Under the short form one line names what it leaves out
-  ("Also in the request: cwd, env", at most six names, then "and 2 more"; F518952): every other field of the request but an empty one and
+  ("Also in the request: the folder it runs in, environment values", at most six, then "and 2 more"; F518952; a well-known field in words
+  with its own name in the tooltip, any other as the agent wrote it, F518768): every other field of the request but an empty one and
   the agent's plain-text `description`. Short form and names come from one reading (`readDetail`): the request's own fields only, never one
   inside another value; a request that names a field twice, or cannot be read, is shown as it came (F518953).
 - **What the machine adds is drawn beside the agent's words** (F518954 to F518956, `askSays`; [adapter-protocol.md](../specs/adapter-protocol.md#what-a-permission-request-says)),

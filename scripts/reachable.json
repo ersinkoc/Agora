@@ -47,6 +47,7 @@
     {"id": "machines.agents-use", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-health-row]"}], "expect": "[data-agent-use] tbody tr", "wait": 60000},
     {"id": "machines.jobs", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-health-row]"}], "expect": "[data-machine-jobs] [data-job]", "wait": 60000},
     {"id": "machines.job-output", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-health-row]"}, {"click": "[data-machine-jobs] [data-machine-jobs-ended][aria-expanded=\"false\"]"}, {"click": "[data-machine-jobs] [data-job-output]"}], "expect": "[data-job-output-panel] h3", "wait": 60000},
+    {"id": "gallery.approval-field-words", "steps": [{"hash": "#/gallery"}], "expect": "[data-left-word][title=\"old_string\"]:text-is('the old text')", "wait": 60000},
     {"id": "gallery.machine-jobs", "steps": [{"hash": "#/gallery"}], "expect": "[data-gallery-jobs] [data-machine-jobs] [data-job]", "wait": 60000},
     {"id": "gallery.agent-use-helpers", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-popover] [data-agent-use-helpers]", "wait": 60000},
     {"id": "machines.map", "steps": [{"hash": "#/machines/map"}], "expect": "main[data-place=\"machines\"]"},

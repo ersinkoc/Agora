@@ -937,6 +937,16 @@ tool-other = Step
 approval-full-request = Full request
 # Under the short form of a request: the names of what it leaves out follow, each in its own chip, then how many more there are.
 approval-left-out = Also in the request:
+# What follows "Also in the request:", one after another with commas: well-known fields of an agent's tool. Each says that the request holds it,
+# not what it is set to.
+approval-field-old = the old text
+approval-field-new = the new text
+approval-field-content = the text
+approval-field-folder = the folder it runs in
+approval-field-env = environment values
+approval-field-timeout = a time limit
+approval-field-all = whether it replaces every match
+approval-field-background = whether it runs in the background
 approval-left-out-more = and { $count } more
 # Under a request: every file it changes, where the agent's own words do not name them all. The files follow, each in its own chip.
 approval-files = It changes:

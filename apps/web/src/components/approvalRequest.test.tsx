@@ -121,10 +121,23 @@ describe('card: the side panel, above a terminal, above a composer', () => {
     const line = () => host.querySelector('[data-left-out]');
     const detail = JSON.stringify({ command: 'ls', description: 'List', cwd: '/etc', env: { PATH: '/tmp/x' } });
     act(() => root.render(<ApprovalBanner approval={ask({ detail })} agent={agent} pinned onResolve={() => {}} />));
-    expect(line()?.textContent).toBe('Also in the request:cwdenv');
+    expect(line()?.textContent).toBe('Also in the request:the folder it runs in,environment values');
     expect(buttons(host).map((b) => b.textContent)).toContain('Allow');
     act(() => root.render(<ApprovalBanner approval={ask({ detail: '{"command":"ls","description":"List"}' })} agent={agent} pinned onResolve={() => {}} />));
     expect(line()).toBeNull();
+  });
+  it('says a well-known field in plain words, its own name in the tooltip, and any other as the agent wrote it (F518768)', () => {
+    const left = (o: object) => {
+      act(() => root.render(<LeftOut detail={JSON.stringify({ command: 'x', ...o })} />));
+      return [...host.querySelectorAll('code, [data-left-word]')].map((e) => [e.tagName, e.textContent, e.getAttribute('title')]);
+    };
+    expect(left({ old_string: 'a', new_string: 'b', cwd: '/', env: {} })).toEqual([['SPAN', 'the old text', 'old_string'],
+      ['SPAN', 'the new text', 'new_string'], ['SPAN', 'the folder it runs in', 'cwd'], ['SPAN', 'environment values', 'env']]);
+    // Only the exact name, and never one word for two fields.
+    expect(left({ Old_String: 'a', 'the old text': 'b', constructor: 1 }).map((x) => x[0])).toEqual(['CODE', 'CODE', 'CODE']);
+    expect(left({ old_string: 'a', oldText: 'b' }).map((x) => x[1])).toEqual(['old_string', 'oldText']);
+    act(() => setLanguage('tr'));
+    try { expect(left({ new_string: 'b' })[0]?.[1]).toBe('yeni metin'); } finally { act(() => setLanguage('en')); }
   });
   it('shows the names by the strict rule, short, and counts the ones past the last', () => {
     const long = 'k'.repeat(500);
