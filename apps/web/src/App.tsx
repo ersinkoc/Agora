@@ -1229,6 +1229,8 @@ export function App() {
   const token = hub?.token;
   const loadSessions = useCallback(() => (token ? listSessions(token) : Promise.resolve(undefined)), [token]);
   const endOwn = useCallback((id: string) => (token ? endOwnSession(token, id) : Promise.resolve('failed' as const)), [token]);
+  // Settings › Sign-in's reach card reads when it opens and after a change, not at every render of the window (t-13635).
+  const loadOwnReach = useCallback(() => (token ? loadReach(token) : Promise.resolve(undefined)), [token]);
   // Rung 4: while the hub is reachable at a public name the window says so, asked at sign-in and every minute after.
   const [publicNames, setPublicNames] = useState<readonly string[]>([]);
   useEffect(() => {
@@ -2009,7 +2011,7 @@ export function App() {
       onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined,
     sessions: hub ? <>
       <SignedInSettings load={loadSessions} end={endOwn} />
-      {role === 'owner' && <ReachSettings load={() => loadReach(hub.token)} address={openAddress()} toggle={device ? setAccess : undefined} linkLive={link === 'live'} />}
+      {role === 'owner' && <ReachSettings load={loadOwnReach} address={openAddress()} toggle={device ? setAccess : undefined} linkLive={link === 'live'} />}
     </> : undefined,
   };
   // t-5518 step 2: a machine's page (#/machines/<id>) runs its agents' own updaters, with what Settings → Agents had for them.
