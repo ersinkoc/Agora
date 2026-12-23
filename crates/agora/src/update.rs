@@ -111,6 +111,13 @@ fn fetch_program(url: &str, file: &Path, max: u64) -> Result<(), Download> {
     }
 }
 
+/// Whether curl's exit code and what it wrote (the body, then the status on a line of its own) say that the server answered 404. `--fail`
+/// writes no body on an HTTP error and ends with 22, which also covers 5xx and other HTTP errors, so the status decides. Over HTTP/2 an
+/// older curl, macOS's own 8.7.1 among them, ends with 56 ("failure in receiving") for the same complete answer (F518968).
+fn is_not_found(code: Option<i32>, written: &[u8]) -> bool {
+    matches!(code, Some(22 | 56)) && written == b"\n404"
+}
+
 /// Like `fetch_small`, with a clean HTTP 404 reported separately from other fetch failures.
 fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
@@ -157,8 +164,7 @@ fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String
             body.truncate(end);
             Ok(Some(body))
         }
-        // --fail emits no body on a clean HTTP error. Code 22 alone also covers 5xx and other HTTP errors.
-        Ok(status) if status.code() == Some(22) && body == b"\n404" => Ok(None),
+        Ok(status) if is_not_found(status.code(), &body) => Ok(None),
         // curl's own "maximum file size exceeded": the length the host announced is over the limit, so nothing was read.
         Ok(status) if status.code() == Some(63) => Err(too_large()),
         _ => Err(small_fetch_error(url)),
@@ -1382,6 +1388,27 @@ fn desktop_installer(os: &str, arch: &str, app: &Path) -> Option<&'static str> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// F518968: macOS's own curl (8.7.1) ends with 56 for a 404 over HTTP/2, 22 over HTTP/1.1. Both are the server's "not found"; a
+    /// connection that broke before an answer, another HTTP error and an answer with a body are not.
+    #[test]
+    fn a_404_is_not_found_whichever_code_curl_ends_with() {
+        assert!(is_not_found(Some(22), b"\n404"));
+        assert!(is_not_found(Some(56), b"\n404"));
+        for (code, written) in [
+            (Some(56), &b"\n000"[..]),
+            (Some(56), b"\n200"),
+            (Some(56), b"\n503"),
+            (Some(22), b"\n503"),
+            (Some(22), b"half\n404"),
+            (Some(56), b""),
+            (Some(28), b"\n404"),
+            (Some(0), b"\n404"),
+            (None, b"\n404"),
+        ] {
+            assert!(!is_not_found(code, written), "{code:?} {written:?}");
+        }
+    }
 
     /// t-10452: the root updater is asked for the Agora folder a login service running the root copy runs, written however it is
     /// (through a link too); for another folder the update names the services' one, and with none readable it says so.
