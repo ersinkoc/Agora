@@ -1373,6 +1373,34 @@ fn manual_hub(m: &Machine) -> Option<bool> {
         .ok()?
 }
 
+/// How long [`ends_after_its_supervisor`] gives a role to end.
+const ORPHAN_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether a role that answers although no live process holds its lock was the ended supervisor's and is gone now (or another `agora` has
+/// started it again). A role ends with its supervisor ([`agora_platform::spawn_bound`]), but what it had open goes on answering for a
+/// moment: taken for a running role, nothing would be started and nothing would run a moment later. One started by hand (`agora node run`)
+/// takes no lock: it still answers after [`ORPHAN_WAIT`] beside a dead supervisor's lock, which is then removed, so this waits only once.
+fn ends_after_its_supervisor(home: &Path, m: &Machine, role: Role) -> bool {
+    let lock = role.lock(home);
+    let Some(dead) = read_lock(&lock).filter(|l| !l.alive()) else {
+        return false;
+    };
+    let end = Instant::now() + ORPHAN_WAIT;
+    // Two looks in a row: a busy machine's one missed answer must not start a second role beside one that runs.
+    let mut missed = false;
+    while Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100));
+        let gone = !role_answers(home, m, role);
+        if holder(home, role).is_some() || (gone && missed) {
+            return true;
+        }
+        missed = gone;
+    }
+    // Left where it is when it cannot be removed: the next start waits again.
+    let _ = remove_lock_of(&lock, &dead);
+    false
+}
+
 /// Starts `role` detached under its supervisor unless it runs already, then waits for it to answer. The lock is this process's
 /// until the supervisor's id replaces it; the supervisor waits for that before it starts the role.
 pub(crate) fn ensure(
@@ -1385,7 +1413,8 @@ pub(crate) fn ensure(
     let lock = role.lock(home);
     let log = role.log(home);
     let unheld = holder(home, role).is_none();
-    let answers = unheld && role_answers(home, m, role);
+    let answers =
+        unheld && role_answers(home, m, role) && !ends_after_its_supervisor(home, m, role);
     if answers && role == Role::Hub && manual_hub(m) == Some(false) && holder(home, role).is_none()
     {
         say.err(
@@ -1394,9 +1423,11 @@ pub(crate) fn ensure(
         );
         return Err(ExitCode::from(1));
     }
+    let mut started_here = false;
     if unheld && !answers {
         let mine = claim(&lock).map_err(|e| lock_failed(say, &lock, &e))?;
         if let Claim::Mine = mine {
+            started_here = true;
             say.out(
                 key!("frontdoor-starting"),
                 &[("role", role.label(say).into())],
@@ -1463,6 +1494,10 @@ pub(crate) fn ensure(
     while !ready() {
         // A process that ended will not answer: say so now instead of at the end of the wait.
         let ended = read_lock(&lock).is_some_and(|l| !l.alive());
+        // One found here that was just ending (its supervisor killed a moment ago) is no failed start: it is started now.
+        if ended && !started_here {
+            return ensure(say, home, m, role, resume);
+        }
         if ended || Instant::now() > end {
             say.err(
                 key!("frontdoor-not-ready"),

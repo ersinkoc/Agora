@@ -2340,6 +2340,64 @@ fn an_agent_that_waits_for_its_restart_when_the_node_is_killed_is_offered_to_res
     });
 }
 
+/// t-13637's follow-up: `agora` right after the node's supervisor was killed, while the node it leaves still answers (here it is stopped
+/// before it can end, elsewhere its last threads close its socket a moment later). It used to say all was well and start nothing. A node
+/// started by hand, which holds no lock, is still taken as running beside an ended supervisor's lock.
+#[cfg(unix)]
+#[test]
+fn a_node_that_ends_after_its_killed_supervisor_is_started_again() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let (home, _) = node_home_with_an_adapter_kind("orphan");
+    let _down = Down(home.to_path_buf());
+    // The lock's process is still there when `agora` looks and ends while it waits: that is no failed start either.
+    let lock = home.join("run/node.lock");
+    std::fs::create_dir_all(home.join("run")).unwrap();
+    let mut ending = Command::new("sleep").arg("2").spawn().unwrap();
+    let start = agora_platform::process_start_time(ending.id()).unwrap();
+    std::fs::write(&lock, format!("{} {start}\n", ending.id())).unwrap();
+    let (code, out, err) = std::thread::scope(|s| {
+        s.spawn(|| ending.wait().unwrap());
+        run(&home, &[])
+    });
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+
+    let supervisor = lock_pid(&home, "node").unwrap();
+    let node = supervised_child(supervisor).unwrap();
+    signal(node, "STOP");
+    kill_outright(supervisor);
+    wait_for("the supervisor's end", Duration::from_secs(20), || {
+        !alive(supervisor)
+    });
+    let (code, out, err) = std::thread::scope(|s| {
+        let up = s.spawn(|| run(&home, &[]));
+        std::thread::sleep(Duration::from_secs(1));
+        signal(node, "CONT");
+        up.join().unwrap()
+    });
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    wait_for("the first node's end", Duration::from_secs(20), || {
+        !alive(node)
+    });
+    let (code, out, err) = run(&home, &["agent", "list"]);
+    assert_eq!(code, 0, "nothing runs: {out}{err}{}", logs(&home));
+    let by = lock_pid(&home, "node").unwrap();
+    assert!(by != supervisor && alive(by), "supervised by {by}");
+    assert_eq!(run(&home, &["down"]).0, 0);
+
+    // By hand, beside the lock of a supervisor that ended.
+    let mut hand = Client(agora(&home, &["node", "run"]).spawn().unwrap());
+    wait_for("the node run by hand", Duration::from_secs(30), || {
+        run(&home, &["agent", "list"]).0 == 0
+    });
+    std::fs::write(&lock, format!("{supervisor} 1\n")).unwrap();
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    assert!(hand.0.try_wait().unwrap().is_none(), "it still runs");
+    assert!(!lock.exists(), "no second node, and the old lock is gone");
+}
+
 /// t-13371: the Windows half of the test above. The end of a session reaches each process in the order of its shutdown level, the
 /// node's hidden window as WM_ENDSESSION and an agent's console as its end. Here the order is chosen: `agents_first` ends two agents
 /// 20 ms before the node's and its supervisor's windows hear the end, otherwise 20 ms after; a third agent is slow and is ended only
