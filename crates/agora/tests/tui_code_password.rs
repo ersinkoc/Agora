@@ -297,3 +297,73 @@ fn signing_out_elsewhere_ends_a_terminal_session_but_an_outage_does_not_refuse_i
     ));
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// t-13879: what the start says of the person's own files (a keybindings file that cannot be used) is read once the hub has answered:
+/// "Connecting" was written over it, and the default keys were in force without a word.
+#[test]
+fn a_keybindings_file_that_cannot_be_used_is_said_after_the_connection() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("agora-tui-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (home, dir) = (root.join("home"), root.join("hub"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("keybindings.json"),
+        r#"{ "version": 1, "bindings": [{ "command": "layout.maximise", "keys": ["ctrl+g z"] }] }"#,
+    )
+    .unwrap();
+    let addr = format!("127.0.0.1:{}", free_port());
+    let mut child = agora(&home, &["hub", "run", "--listen", &addr, "--hub-dir"])
+        .arg(&dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let running = Running(child);
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    assert!(line.contains("running on"));
+    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    let mut client = agora_platform::spawn(&agora_platform::PtyConfig {
+        argv: [AGORA, "tui", "--hub", &addr, "--hub-dir"]
+            .iter()
+            .map(ToString::to_string)
+            .chain([dir.display().to_string()])
+            .collect(),
+        cwd: None,
+        env: vec![
+            ("AGORA_HOME".into(), home.display().to_string()),
+            ("AGORA_LANG".into(), "en".into()),
+        ],
+        cols: 200,
+        rows: 40,
+        limits: agora_platform::ProcessLimits::default(),
+        sandbox: None,
+        identity: None,
+        env_remove: vec![],
+        pass: None,
+        spawned: None,
+    })
+    .unwrap();
+    let mut shown = String::new();
+    let start = std::time::Instant::now();
+    while !shown.contains("layout.maximise") && start.elapsed().as_secs() < 30 {
+        if let Ok(b) = client
+            .output()
+            .recv_timeout(std::time::Duration::from_millis(100))
+        {
+            shown.push_str(&String::from_utf8_lossy(&b));
+        }
+    }
+    let _ = client.write_input(b"\x03");
+    drop(client);
+    drop(running);
+    let _ = std::fs::remove_dir_all(root);
+    assert!(
+        shown.contains("layout.maximise"),
+        "the notice was never drawn: {shown}"
+    );
+}

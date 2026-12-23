@@ -456,6 +456,11 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
             };
         }
     }
+    // Said once the hub has answered: "Connecting" is written over it first (t-13879).
+    let mut own_files = console_state
+        .as_ref()
+        .map(|c| c.notice.clone())
+        .unwrap_or_default();
     let _full = FullScreen(keys && console_state.is_none());
     if keys && console_state.is_none() {
         let _ = write!(std::io::stdout(), "\x1b[?1049h");
@@ -603,6 +608,9 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                 &mut c.pair,
                 &mut c.role,
             );
+            if c.notice.is_empty() {
+                c.notice = std::mem::take(&mut own_files);
+            }
             let next = console(say, &mut session, &rx, &hub_arg, color, c);
             c.typing_lost |= session.typing_left_unsure();
             match next {
