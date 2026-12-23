@@ -5137,7 +5137,15 @@ handon-no-targets-shared = Bu projenin, devri alabilecek bir makinede çalışan
 handon-target-on = { $agent } ({ $machine })
 handon-pending = Devrediliyor… Diğer makine önce kendi kopyasını denetler; bu bir dakikayı bulabilir.
 handon-machine-old = O ajanın makinesinin devredilen bir görevi alabilmesi için Agora güncellemesi gerekiyor. Hiçbir şey değişmedi.
-handon-machine-silent = { $machine } zamanında yanıt vermedi. Yeniden devredin: aynı istek tekrar gider, görev en fazla bir kez taşınır.
+handon-machine-silent = { $machine ->
+    [none] O makine zamanında yanıt vermedi. Yeniden devredin: aynı istek tekrar gider, görev en fazla bir kez taşınır.
+   *[other] { $machine } zamanında yanıt vermedi. Yeniden devredin: aynı istek tekrar gider, görev en fazla bir kez taşınır.
+}
+handon-machine-offline = { $machine ->
+    [none] O makine bağlı değil. Geri geldiğinde yeniden devredin: aynı istek yeniden gider, böylece görev en fazla bir kez taşınır.
+   *[other] { $machine } bağlı değil. Geri geldiğinde yeniden devredin: aynı istek yeniden gider, böylece görev en fazla bir kez taşınır.
+}
+handon-link-lost = Bağlantı kesildi. Yeniden devredin: aynı istek yeniden gider, böylece görev en fazla bir kez taşınır.
 board-task-stale = Atama ilgi bekliyor
 board-task-created-by = Oluşturan { $name }
 board-task-created-by-on-machine = Oluşturan { $name }, { $machine } makinesinin söylediğine göre

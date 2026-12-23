@@ -5413,7 +5413,15 @@ handon-no-targets-shared = No other agent of this project runs now on a machine 
 handon-target-on = { $agent } on { $machine }
 handon-pending = Handing on… The other machine checks its copy first, which can take up to a minute.
 handon-machine-old = That agent's machine needs an Agora update before it can take a task handed on. Nothing was changed.
-handon-machine-silent = { $machine } did not answer in time. Hand on again: the same request goes again, so the task moves at most once.
+handon-machine-silent = { $machine ->
+    [none] That machine did not answer in time. Hand on again: the same request goes again, so the task moves at most once.
+   *[other] { $machine } did not answer in time. Hand on again: the same request goes again, so the task moves at most once.
+}
+handon-machine-offline = { $machine ->
+    [none] That machine is not connected. Hand on again once it is back: the same request goes again, so the task moves at most once.
+   *[other] { $machine } is not connected. Hand on again once it is back: the same request goes again, so the task moves at most once.
+}
+handon-link-lost = The connection was lost. Hand on again: the same request goes again, so the task moves at most once.
 board-task-stale = Assignment needs attention
 board-task-created-by = Created by { $name }
 board-task-created-by-on-machine = Created by { $name }, as { $machine } says

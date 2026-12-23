@@ -90,7 +90,11 @@ export function handOnError(error: unknown): { key: string; args?: Record<string
     return { key: 'handon-machine-old' };
   }
   if (code === 'protocol.capability_missing') return { key: 'handon-not-yet' };
-  if (code === 'node.offline' || code === 'node.timeout') return { key: 'handon-machine-silent', args: { machine: params?.node_id ?? '' } };
+  // t-13602: the task keeps each hand-on's receipt, durable before its answer, and the confirmation keeps the hand-on's id, so the same
+  // request sent again moves the task at most once: each says so, in words true for what happened.
+  if (code === 'node.timeout') return { key: 'handon-machine-silent', args: { machine: params?.node_id || 'none' } };
+  if (code === 'node.offline') return { key: 'handon-machine-offline', args: { machine: params?.node_id || 'none' } };
+  if (code === 'hub.unreachable') return { key: 'handon-link-lost' };
   if (code === 'protocol.invalid_message' && params?.field === 'claim_revision') return { key: 'board-task-claim-changed' };
   if (code === 'protocol.invalid_message' && (params?.field === 'target' || params?.field === 'target_run_id')) return { key: 'handon-target-gone' };
   if (code === 'task.checkpoint_missing') return { key: 'handon-no-checkpoint' };

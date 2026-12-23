@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { handOnError, handOnOf, handOnTargets, leaderOfLine, newTransferId, transferRequest } from './taskTransfer';
 
@@ -82,7 +83,12 @@ describe('handing a task on at its checkpoint', () => {
     expect(e('protocol.capability_missing', { capability: 'task.dispatch_ref.v1' }).key).toBe('handon-machine-old');
     expect(e('protocol.capability_missing', { capability: 'task.transfer.target.v1' }).key).toBe('handon-machine-old');
     expect(e('node.timeout', { node_id: 'desk' })).toEqual({ key: 'handon-machine-silent', args: { machine: 'desk' } });
-    expect(e('node.offline', { node_id: 'desk' }).key).toBe('handon-machine-silent');
+    // t-13602: not connected is not "did not answer in time"; a lost link says to hand on again, as the same request.
+    expect(e('node.offline', { node_id: 'desk' })).toEqual({ key: 'handon-machine-offline', args: { machine: 'desk' } });
+    expect(e('hub.unreachable', {}).key).toBe('handon-link-lost');
+    // Without the machine's name: "that machine", never a sentence that begins with an empty name.
+    expect(t('handon-machine-offline', e('node.offline', {}).args)).toMatch(/^That machine is not connected\./);
+    expect(t('handon-machine-silent', e('node.timeout', {}).args)).toMatch(/^That machine did not answer in time\./);
   });
 });
 
