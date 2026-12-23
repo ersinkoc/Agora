@@ -1199,7 +1199,8 @@ impl From<UplinkError> for LinkError {
     }
 }
 
-pub(crate) fn split_url(url: &str) -> Result<(bool, String, String), LinkError> {
+/// The transport, TLS name and socket address the node actually dials for a hub URL.
+pub fn split_url(url: &str) -> Result<(bool, String, String), LinkError> {
     let (tls, rest) = if let Some(r) = url.strip_prefix("wss://") {
         (true, r)
     } else if let Some(r) = url.strip_prefix("ws://") {

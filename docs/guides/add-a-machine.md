@@ -84,22 +84,29 @@ On your Agora's machine the same number appears:
 The new machine says:
 ```
 Joined. This machine is "laptop". The certificate authority fingerprint for your Agora (SHA-256) is 1A:6E:50:...; the owner can check it with `agora hub fingerprint`.
+```
+If Agora is not already running on the new machine, it then says:
+```
 Start this machine with `agora`; it connects to your Agora by itself.
 ```
+If Agora is already running and needs a restart for the new connection, it instead says to run `agora down`, then `agora` on that
+machine. Answer any browser trust prompt below first, then restart before waiting for the machine to appear online in your Agora's
+window. The restart may end agents on machines that cannot keep them running; check
+[confinement limits](keep-confined-agents-running.md) before restarting a machine with agents.
 If the new machine offers to trust a browser, compare its fingerprint with the one in **Settings** > **Devices and trust**.
 Answer `y` only if they match. If no browser has signed in yet, sign in first, then run `agora node trust --from-hub` on the
 new machine and compare the fingerprints as described in [Start an agent](add-an-agent.md), step 2.
 
 Your Agora closes itself to new machines after one joins (`Your Agora is closed to new machines again.`); open it again for the next one.
 
-## 5. Start the new machine
+## 5. Start or restart the new machine
 
-On the new machine:
+On the new machine, run the command `agora join` told you to run. If it said to restart, run `agora down` first. Then run:
 ```
 agora
 ```
-It asks `Bring agents back by themselves after a restart? [Y/n]` (Enter is yes) and starts the local service. On a computer with
-a desktop, it opens your Agora's window through the new machine. In an SSH session or on Linux without a display, it starts the
+On a new setup, it may ask `Bring agents back by themselves after a restart? [Y/n]` (Enter is yes). It starts the local service.
+On a computer with a desktop, it opens your Agora's window through the new machine. In an SSH session or on Linux without a display, it starts the
 local service and prints `Agora is running on this machine.` Run `agora web` there if you need the browser address.
 Use `agora --ui none` from any terminal to start it without opening an interface.
 

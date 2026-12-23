@@ -1,0 +1,1 @@
+- After joining or re-enrolling a machine whose Agora is already running, the CLI tells you when to restart it to use the new connection (t-13978).

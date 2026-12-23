@@ -4310,10 +4310,16 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
         );
         return ExitCode::from(1);
     };
+    let before = EnrollmentStart::capture(o);
     match enroll_and_save_with_devices(url, &ca_pem, code, id) {
         Ok((dir, devices)) => {
+            let notice = if before.needs_restart() {
+                key!("cli-enrolled-restart")
+            } else {
+                key!("cli-enrolled")
+            };
             say.out(
-                key!("cli-enrolled"),
+                notice,
                 &[
                     ("id", id.as_str().into()),
                     ("dir", dir.display().to_string().into()),
@@ -4348,6 +4354,69 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// A guarded snapshot taken before joining or enrolling, so the CLI can say whether the running local node needs to restart.
+pub(crate) struct EnrollmentStart {
+    socket: PathBuf,
+    link: std::io::Result<Option<(String, HubLink)>>,
+    running: bool,
+}
+
+impl EnrollmentStart {
+    pub(crate) fn capture(o: &Opts) -> Self {
+        let socket = crate::socket_path(o);
+        let link = load_link(socket.clone());
+        let running = agora_node::control::Client::connect(&socket).is_ok();
+        Self {
+            socket,
+            link,
+            running,
+        }
+    }
+
+    pub(crate) fn needs_restart(&self) -> bool {
+        let Ok(before) = &self.link else {
+            // A busy or unreadable link folder gives us no reliable before value.
+            return false;
+        };
+        let after = load_link(self.socket.clone()).ok().flatten();
+        enrollment_needs_node_restart(
+            self.running && agora_node::control::Client::connect(&self.socket).is_ok(),
+            before
+                .as_ref()
+                .map(|(id, link)| (id.as_str(), link.ca_pem.as_str(), link.url.as_str())),
+            after
+                .as_ref()
+                .map(|(id, link)| (id.as_str(), link.ca_pem.as_str(), link.url.as_str())),
+        )
+    }
+}
+
+/// The running node can follow one new link value at a time. A new identity, or a new CA and dial address together, needs a restart.
+fn enrollment_needs_node_restart(
+    running: bool,
+    before: Option<(&str, &str, &str)>,
+    after: Option<(&str, &str, &str)>,
+) -> bool {
+    if !running {
+        return false;
+    }
+    match (before, after) {
+        (None, Some(_)) => true,
+        (Some((old_id, old_ca, old_url)), Some((new_id, new_ca, new_url))) => {
+            old_id != new_id
+                || (old_ca != new_ca && hub_dial_address(old_url) != hub_dial_address(new_url))
+        }
+        _ => false,
+    }
+}
+
+/// Compare the address the uplink dials, including its default port, rather than URL spelling or path.
+fn hub_dial_address(url: &str) -> Option<(bool, String, u16)> {
+    let (tls, _, address) = agora_node::uplink_client::split_url(url).ok()?;
+    let (host, port) = address.rsplit_once(':')?;
+    Some((tls, host.to_ascii_lowercase(), port.parse().ok()?))
 }
 
 /// The words for an enrollment whose connection failed: on macOS (`needs_permission`) a refused dial names the Local Network permission.
@@ -5459,6 +5528,43 @@ fn link_files(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reenrollment_restart_notice_matches_live_link_changes() {
+        let old = Some(("node", "old CA", "wss://Hub.example:443/old"));
+        for (running, after, warn) in [
+            (
+                true,
+                Some(("node", "old CA", "wss://hub.example/new")),
+                false,
+            ),
+            (true, Some(("node", "old CA", "wss://other.example")), false),
+            (true, Some(("node", "new CA", "wss://hub.example")), false),
+            (true, Some(("node", "new CA", "wss://other.example")), true),
+            (
+                true,
+                Some(("other node", "old CA", "wss://hub.example")),
+                true,
+            ),
+            (
+                false,
+                Some(("node", "new CA", "wss://other.example")),
+                false,
+            ),
+            (true, None, false),
+        ] {
+            assert_eq!(enrollment_needs_node_restart(running, old, after), warn);
+        }
+        assert!(enrollment_needs_node_restart(
+            true,
+            None,
+            Some(("node", "new CA", "wss://other.example"))
+        ));
+        assert_eq!(
+            hub_dial_address("wss://HUB.example:0443/path"),
+            hub_dial_address("wss://hub.example")
+        );
+    }
 
     /// F517957: an enrollment whose dial failed says so in words; only a refusal by macOS names its permission.
     #[test]

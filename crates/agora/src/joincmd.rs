@@ -12,7 +12,7 @@ use agora_hub::ca::{csr_der, new_device_request};
 use agora_i18n::key;
 use agora_node::pairing_client::{pair, split_address, PairError, Timeouts, Wanted};
 
-use crate::hubcli::{hold_link, link_dir};
+use crate::hubcli::{hold_link, link_dir, EnrollmentStart};
 use crate::{Opts, Say};
 
 /// A machine that joined: the id the hub knows it by, and the devices the hub listed with its approval (ADR-0065 decision 5).
@@ -322,6 +322,7 @@ pub fn join(say: &Say, o: &Opts, address: Option<&str>) -> ExitCode {
             &found
         }
     };
+    let before = EnrollmentStart::capture(o);
     match run(
         say,
         address,
@@ -337,7 +338,12 @@ pub fn join(say: &Say, o: &Opts, address: Option<&str>) -> ExitCode {
                     say.err(key!("join-settings-unsaved"), &[]);
                 }
             }
-            say.out(key!("join-start"), &[("id", joined.id.into())]);
+            let notice = if before.needs_restart() {
+                key!("join-restart")
+            } else {
+                key!("join-start")
+            };
+            say.out(notice, &[("id", joined.id.into())]);
             offer_devices(say, o, &joined.devices)
         }
         Err(stop) => stop.code(),
