@@ -75,7 +75,8 @@ export interface ComposerImages extends AttachTarget {
   /** ADR-0199 Amendment B: the machine takes images with no words, so Send goes with an image alone. */
   wordless?: true;
 }
-export type ComposerImagesLookup = (agent: AgentTileModel) => ComposerImages | undefined;
+type ComposerImageStatus = ComposerImages | 'machine' | 'kind' | undefined;
+export type ComposerImagesLookup = (agent: AgentTileModel) => ComposerImageStatus;
 /** The window's lookup for chat composers; undefined (no window, a demo, a viewer) means no composer offers images. */
 export const ComposerImagesContext = createContext<ComposerImagesLookup | undefined>(undefined);
 
@@ -86,14 +87,17 @@ export const ComposerImagesContext = createContext<ComposerImagesLookup | undefi
  * to the agent as image blocks, or as paths in the text when the agent did not say it takes images (internal to the node).
  */
 export function composerImagesFor(agent: AgentTileModel, machines: ReadonlyMap<string, PaneMachine>, send: AttachTarget['send'],
-  pasteOf: (node: string, kind: string) => { image: string; prefix: string } | undefined): ComposerImages | undefined {
+  pasteOf: (node: string, kind: string) => { image: string; prefix: string } | undefined): ComposerImageStatus {
   if (agent.terminal !== false || agent.closed) return undefined;
   const own = agent.hostKind || agent.kind || '';
   if (!own || own === 'shell') return undefined;
   const node = machineKey(agent);
   const m = machines.get(node);
-  if (!m || !m.online || !m.capabilities?.includes(AGENT_ATTACH_CAPABILITY)) return undefined;
-  if (pasteOf(node, own)?.image !== 'acp') return undefined;
+  if (!m || !m.online || !m.capabilities) return undefined;
+  if (!m.capabilities.includes(AGENT_ATTACH_CAPABILITY)) return 'machine';
+  const paste = pasteOf(node, own);
+  if (!paste) return undefined;
+  if (paste.image !== 'acp') return 'kind';
   const slash = agent.id.indexOf('/');
   return { node, agentId: slash >= 0 ? agent.id.slice(slash + 1) : agent.id, send, machine: m.name || agent.machine,
     ...(m.capabilities.includes(CHAT_IMAGES_ONLY_CAPABILITY) ? { wordless: true as const } : {}) };

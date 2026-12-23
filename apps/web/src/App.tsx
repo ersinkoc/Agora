@@ -178,7 +178,7 @@ import { PasteRefusedNotice } from './components/PasteRefusedNotice';
 import { SavedNotice } from './components/SavedNotice';
 import { ReleaseToast } from './components/ReleaseNotice';
 import { bundleEntry, watchBundle } from './net/bundleUpdate';
-import { clearReloadDrafts } from './net/reloadDrafts';
+import { clearReloadDrafts, setDraftOwner } from './net/reloadDrafts';
 import { ownAddress, useHash, writeAddress } from './shell/nav';
 import { AgentAlerts } from './components/AgentAlerts';
 import { canPlaySounds, unlockSounds } from './components/chime';
@@ -1183,7 +1183,7 @@ export function App() {
     forgetSession('start');
     const bundle = watchBundle(bundleEntry(document));
     const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)),
-      onState: (state) => { setLink(state); bundle.link(state === 'live'); }, onPair: pairing.dispatch, onRole: setRole, onPerson: (person) => { setMyPersonId(person); setTellScope(person ? tellScope(hub.url, person) : undefined); }, onCapabilities: setHubCapabilities,
+      onState: (state) => { setLink(state); bundle.link(state === 'live'); }, onPair: pairing.dispatch, onRole: setRole, onPerson: (person) => { if (person) setDraftOwner(hub.url, person); setMyPersonId(person); setTellScope(person ? tellScope(hub.url, person) : undefined); }, onCapabilities: setHubCapabilities,
       onCloneProgress: (line) => cloneBoard.progress(line), onCloneFinished: (f) => cloneBoard.finished(f),
       onRejected: () => {
         forgetToken(hub.token);
@@ -2186,7 +2186,7 @@ export function App() {
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <div className="window-notices">
-        <UpdatedNotice live={!hub || link === 'live'} />
+        <UpdatedNotice live={!hub || link === 'live'} agents={agents} onOpen={open} />
         <CopyRefusedNotice />
         <PasteRefusedNotice />
         <SavedNotice />

@@ -36,8 +36,14 @@ export function turnStopWords(refused: string | Refusal, machine?: string): stri
 export const PROMPT_OUTCOME: Outcome = { general: 'prompt-failed', notDone: 'prompt-not-sent', uncertain: 'prompt-uncertain' };
 /** Why a prompt did not go through, as the composer says it: too many waiting, the agent did not take it in time (ADR-0110), the agent
  *  stopped (ADR-0110), its answer was lost on the way (F518530, `PromptResult.unanswered`), or anything else. */
-export type PromptFailure = 'full' | 'no_answer' | 'exited' | 'unanswered' | 'failed';
-export function promptFailure(code: string | undefined): PromptFailure {
+export type PromptFailure = 'full' | 'no_answer' | 'exited' | 'unanswered' | 'failed' | 'too_long';
+/** t-13750: the longest message that may wait behind the agent's turn, in UTF-8 bytes, as the machine has it (agora-node supervisor
+ *  `MAX_QUEUED_PROMPT_BYTES`, ADR-0090); a longer one is refused as `protocol.invalid_message`. One sent while the agent is idle has no
+ *  such bound. */
+export const MAX_QUEUED_PROMPT_BYTES = 64 * 1024;
+export const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
+/** The failure a refusal's code says; `too_long` is the composer's own (it knows the text). */
+export function promptFailure(code: string | undefined): Exclude<PromptFailure, 'too_long'> {
   switch (code) {
     case 'agent.queue_full': return 'full';
     case 'adapter.no_answer': return 'no_answer';

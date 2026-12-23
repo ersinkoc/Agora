@@ -1,9 +1,32 @@
 // The open composers' drafts outlive the page, in this tab only: over a deliberate Reload from the update notice, and (F518531) over a page
 // that goes away by itself. A phone throws the page away once the person is in another app, and the words they had typed with it.
 const KEY = 'agora.reloadDrafts.v1';
+const OWNER = KEY + '.owner';
+
+// t-13424: this tab can sign in as another person (or to another hub) between two visits: their drafts are forgotten then. Never put a
+// session token in a draft.
+export function setDraftOwner(hub: string, person: string): void {
+  const identity = JSON.stringify([hub, person]);
+  try {
+    // A previous bundle may have saved words for an update before it knew about owner markers.
+    const previous = sessionStorage.getItem(OWNER);
+    if (previous === identity) return;
+    if (previous !== null) clearReloadDrafts();
+    sessionStorage.setItem(OWNER, identity);
+  } catch { /* Storage is unavailable. */ }
+}
+
+export interface ImageBudget { left: number }
+/** t-13424: one allowance for the images of every draft of the page. Base64 for 1.5 MiB takes 2 MiB of a typical 5 MiB tab. The open
+ *  composers draw on it first, then the chats left, newest first. */
+export const DRAFT_IMAGE_BYTES = 1536 * 1024;
+/** What a draft's images come to in storage within `budget`: `{ images }`, `{ missingImages: true }` when they do not fit, or `{}`
+ *  when there are none (components/draftImages.ts). */
+export type DraftImages = (budget: ImageBudget) => object;
+
 export const draftBusy = Symbol('draftBusy');
 /** `leaving`: the page may be gone the next moment, so nobody waits for a send in flight: what it carries, or `draftBusy` to be left out. */
-type Read = (leaving?: boolean) => object | typeof draftBusy | undefined;
+type Read = (leaving: boolean, budget: ImageBudget) => object | typeof draftBusy | undefined;
 const open = new Map<string, Read>();
 
 export function registerReloadDraft(key: string, read: Read): () => void {
@@ -17,14 +40,180 @@ function stored(): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-export function saveReloadDrafts(): 'busy' | 'unavailable' | undefined {
-  const entries = [...open].map(([key, read]) => [key, read()] as const);
+// t-13750: the draft of a chat the person left (they opened another agent), so that a reload of the page brings it back as the open
+// chat's comes back. This tab only, at most LEFT_DRAFTS_MAX (the newest), none longer than LEFT_DRAFT_MAX_CHARS (never cut: kept whole or
+// not at all), forgotten with the session as the others (`clearReloadDrafts`). An open composer's own draft goes before its left one.
+// t-13424: its waiting images too, within what the open composers left of DRAFT_IMAGE_BYTES; the ones that do not fit are marked missing.
+export const LEFT_DRAFTS_MAX = 10;
+export const LEFT_DRAFT_MAX_CHARS = 100_000;
+export interface LeftDraft {
+  text: string;
+  /** The key a message that was sent and never answered went under (F518530); dropped with its images. */
+  key?: string;
+  /** Images the draft had and could not keep (an earlier reload, or no room). */
+  missingImages?: boolean;
+  /** Its images are more than a reload can ever keep (they are not held, and the update notice names the chat). */
+  imagesTooLarge?: boolean;
+  /** How many bytes its images are, and what they come to in storage. */
+  imageBytes?: number;
+  images?: DraftImages;
+}
+const left = new Map<string, LeftDraft>();
+/** Keeps (or with no value forgets) the draft of a composer that is not drawn now, under its reload key. In the stored record it is marked
+ *  `left`, so the bound holds there too, over reloads: the newest LEFT_DRAFTS_MAX, and none at all when storage refuses them, before the
+ *  open chats' drafts are ever given up (`write`). */
+export function keepLeftDraft(key: string, value?: LeftDraft): void {
+  left.delete(key);
+  const something = !!value && (!!value.text || !!value.imageBytes || !!value.missingImages || !!value.imagesTooLarge);
+  if (value && something && value.text.length <= LEFT_DRAFT_MAX_CHARS) {
+    watch();
+    left.set(key, value);
+    while (left.size > LEFT_DRAFTS_MAX) left.delete(left.keys().next().value as string);
+  }
+  draftMoved();
+}
+const leftNotOpen = () => [...left].filter(([key]) => !open.has(key));
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object';
+const isLeft = (value: unknown) => isObject(value) && value.left === true;
+
+/** A left draft as stored: its images within `budget`, and without its key once they are missing. */
+function leftRecord(draft: LeftDraft, budget: ImageBudget): object {
+  const pictures = draft.images && draft.imageBytes ? draft.images(budget) : {};
+  const missing = !!draft.missingImages || 'missingImages' in pictures;
+  return { text: draft.text, ...(!missing && draft.key && { key: draft.key }), ...pictures, ...(missing && { missingImages: true }), left: true };
+}
+
+/** What would be stored now: the open composers first draw on the image allowance, then the chats left, newest first. In the record the
+ *  left ones come first, newest last. */
+function collect(leaving: boolean): { entries: [string, unknown][]; budget: ImageBudget } {
+  const budget = { left: DRAFT_IMAGE_BYTES };
+  const opened = [...open].map(([key, read]) => [key, read(leaving, budget)] as [string, unknown]);
+  const lefts = leftNotOpen().reverse().map(([key, draft]) => [key, leftRecord(draft, budget)] as [string, unknown]).reverse();
+  return { entries: [...lefts, ...opened], budget };
+}
+
+/** The decoded bytes of a stored draft's images; anything that is not a list of `{ data }` strings counts as none. */
+function storedImageBytes(value: unknown): number {
+  if (!isObject(value) || !Array.isArray(value.images)) return 0;
+  let bytes = 0;
+  for (const item of value.images as unknown[]) {
+    const data = isObject(item) && typeof item.data === 'string' ? item.data : '';
+    bytes += Math.max(0, Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0));
+  }
+  return bytes;
+}
+
+/** agent-305: drafts stored by an earlier page (chats not opened since) draw on what this page's own drafts left of the allowance, newest
+ *  first, so the record never holds more than DRAFT_IMAGE_BYTES of images over reloads. Their keys over it, oldest first; with `apply`
+ *  they are kept without their images (and without their key) in `record`. A key this page holds itself counts once, as its own. */
+function fitEarlier(sizes: readonly (readonly [string, number])[], mine: ReadonlySet<string>, budget: ImageBudget): string[] {
+  const over: string[] = [];
+  for (const [key, bytes] of [...sizes].reverse()) {
+    if (mine.has(key) || !bytes) continue;
+    if (bytes > budget.left) over.push(key);
+    else budget.left -= bytes;
+  }
+  return over.reverse();
+}
+const sizesOf = (record: Record<string, unknown>) => Object.keys(record).map((key) => [key, storedImageBytes(record[key])] as const);
+/** `fitEarlier` applied to a record about to be written. */
+function fitEarlierIn(record: Record<string, unknown>, mine: ReadonlySet<string>, budget: ImageBudget): void {
+  for (const key of fitEarlier(sizesOf(record), mine, budget)) record[key] = withoutImages(record[key]);
+}
+
+// agent-305: the notice asks `leftImagesNotKept` at every draw and every key; the stored record (up to 2 MiB) is parsed for it only after
+// this tab's storage was written (only this page writes it: session storage is the tab's own).
+let storedWrites = 0;
+let storedSizesSeen: { at: number; sizes: (readonly [string, number])[] } | undefined;
+function storedSizes(): (readonly [string, number])[] {
+  if (storedSizesSeen?.at === storedWrites) return storedSizesSeen.sizes;
+  const sizes = sizesOf(stored()).filter(([, bytes]) => bytes > 0);
+  storedSizesSeen = { at: storedWrites, sizes };
+  return sizes;
+}
+
+/** t-13424, agent-305: the chats left whose images would not be kept by a reload now (with what the open composers take first). The
+ *  update notice names them before Reload is pressed. */
+export function leftImagesNotKept(): string[] {
+  const budget = { left: DRAFT_IMAGE_BYTES };
+  for (const [, read] of open) {
+    try { read(false, budget); } catch { /* A composer that cannot say counts for nothing here. */ }
+  }
+  const out: string[] = [];
+  for (const [key, draft] of leftNotOpen().reverse()) {
+    if (draft.imagesTooLarge) { out.push(key); continue; }
+    if (!draft.imageBytes) continue;
+    if (draft.imageBytes > budget.left) out.push(key);
+    else budget.left -= draft.imageBytes;
+  }
+  let earlier: string[] = [];
+  try {
+    earlier = fitEarlier(storedSizes(), new Set([...open.keys(), ...left.keys()]), budget).filter((key) => key.startsWith('prompt:'));
+  } catch { /* Storage is unavailable: nothing earlier to name. */ }
+  return [...earlier, ...out.reverse()];
+}
+
+/** A draft's images given up: it says they are missing, and loses the key of the message they went with. */
+function withoutImages(value: unknown): unknown {
+  if (!isObject(value) || !('images' in value)) return value;
+  const { images: _images, key: _key, ...rest } = value;
+  return { ...rest, missingImages: true };
+}
+
+/** Writes the record: its left drafts bounded to the newest LEFT_DRAFTS_MAX (the record keeps the order they were kept in). When storage
+ *  refuses, it gives up, step by step: the left chats' images, the left chats' drafts, then the open chats' images, so the open chats'
+ *  words are never the price. Throws when even that is refused. */
+function write(next: Record<string, unknown>, pressed = false): 'images' | undefined {
+  const lefts = Object.keys(next).filter((key) => isLeft(next[key]));
+  for (const key of lefts.slice(0, Math.max(0, lefts.length - LEFT_DRAFTS_MAX))) delete next[key];
+  const put = (record: Record<string, unknown>) => {
+    storedWrites++;
+    if (Object.keys(record).length === 0) sessionStorage.removeItem(KEY);
+    else sessionStorage.setItem(KEY, JSON.stringify(record));
+  };
+  const map = (record: Record<string, unknown>, change: (value: unknown) => unknown) =>
+    Object.fromEntries(Object.entries(record).flatMap(([key, value]) => {
+      const changed = change(value);
+      return changed === undefined ? [] : [[key, changed]];
+    }));
+  const steps = [
+    next,
+    map(next, (value) => isLeft(value) ? withoutImages(value) : value),
+    map(next, (value) => isLeft(value) ? undefined : value),
+    map(next, (value) => isLeft(value) ? undefined : withoutImages(value)),
+  ];
+  let refused: unknown;
+  for (const step of steps.slice(0, pressed ? 3 : 4)) {
+    try { put(step); return; } catch (e) { refused = e; }
+  }
+  if (pressed) {
+    // agent-305: a pressed Reload does not give up an open chat's images; it says so ('images') when that alone would let the drafts be
+    // stored, and leaves the storage as it was before the press either way, so a cancelled Reload leaves no copy to come back later.
+    const was = sessionStorage.getItem(KEY);
+    put(steps[3] ?? next);
+    if (was === null) sessionStorage.removeItem(KEY); else sessionStorage.setItem(KEY, was);
+    storedWrites++;
+    return 'images';
+  }
+  throw refused;
+}
+/** Puts `value` last in `next`, so the newest come last. */
+const putLast = (next: Record<string, unknown>, key: string, value: unknown) => { delete next[key]; next[key] = value; };
+
+/** Before the update notice's Reload: `busy` while a message is on its way, `images` while an open composer's waiting images would not be
+ *  kept (its reader says `imagesNotKept`; images lost in an earlier reload do not hold it, nor do a left chat's: the notice names those
+ *  before, see `leftImagesNotKept`), and also when storage would take the drafts only without an open chat's images; `unavailable` when it
+ *  refuses even that. Either way the storage is left as it was. A left chat's images given up by a refusal here are said on its return. */
+export function saveReloadDrafts(): 'busy' | 'images' | 'unavailable' | undefined {
+  const { entries, budget } = collect(false);
   if (entries.some(([, value]) => value === draftBusy)) return 'busy';
+  if (entries.some(([key, value]) => open.has(key) && isObject(value) && value.imagesNotKept === true)) return 'images';
   if (!entries.some(([, value]) => value !== undefined)) return;
   try {
-    const next = Object.assign(Object.create(null), stored());
-    for (const [key, value] of entries) next[key] = value;
-    sessionStorage.setItem(KEY, JSON.stringify(next));
+    const next = Object.assign(Object.create(null), stored()) as Record<string, unknown>;
+    for (const [key, value] of entries) putLast(next, key, value);
+    fitEarlierIn(next, new Set(entries.map(([key]) => key)), budget);
+    return write(next, true);
   } catch { return 'unavailable'; }
 }
 
@@ -34,6 +223,7 @@ export function takeReloadDraft(key: string): unknown {
     if (!Object.hasOwn(drafts, key)) return;
     const value = drafts[key];
     delete drafts[key];
+    storedWrites++;
     if (Object.keys(drafts).length === 0) sessionStorage.removeItem(KEY);
     else sessionStorage.setItem(KEY, JSON.stringify(drafts));
     return value;
@@ -49,12 +239,12 @@ function leave(): void {
   try {
     before ??= { was: sessionStorage.getItem(KEY) };
     const next = Object.assign(Object.create(null), JSON.parse(before.was ?? '{}')) as Record<string, unknown>;
-    for (const [key, read] of open) {
-      const value = read(true);
-      if (value !== undefined && value !== draftBusy) next[key] = value;
+    const { entries, budget } = collect(true);
+    for (const [key, value] of entries) {
+      if (value !== undefined && value !== draftBusy) putLast(next, key, value);
     }
-    if (Object.keys(next).length === 0) sessionStorage.removeItem(KEY);
-    else sessionStorage.setItem(KEY, JSON.stringify(next));
+    fitEarlierIn(next, new Set(entries.map(([key]) => key)), budget);
+    write(next);
   } catch { /* Storage is unavailable: the words live as long as the page. */ }
 }
 
@@ -62,6 +252,7 @@ function stay(): void {
   if (!before) return;
   const { was } = before;
   before = undefined;
+  storedWrites++;
   try { if (was === null) sessionStorage.removeItem(KEY); else sessionStorage.setItem(KEY, was); } catch { /* As above. */ }
 }
 
@@ -73,21 +264,30 @@ function watch(): void {
   window.addEventListener('pageshow', stay);
 }
 
+const movedListeners = new Set<() => void>();
+/** Called on every move of a draft (the update notice reads `leftImagesNotKept` again). */
+export function onDraftMoved(listener: () => void): () => void { movedListeners.add(listener); return () => { movedListeners.delete(listener); }; }
+
 /** A composer's words or its send changed: said again to the copy when the window is hidden, so a message that was answered meanwhile does
  *  not come back as unsent. */
 export function draftMoved(): void {
   if (before) leave();
+  for (const listener of [...movedListeners]) listener();
 }
 
 export function clearReloadDrafts(): void {
+  open.clear();
   if (before) before = { was: null };
   kept.clear();
+  left.clear();
   cleared++;
-  try { sessionStorage.removeItem(KEY); } catch { /* Storage is unavailable. */ }
+  storedWrites++;
+  try { sessionStorage.removeItem(KEY); sessionStorage.removeItem(OWNER); } catch { /* Storage is unavailable. */ }
+  for (const listener of [...movedListeners]) listener();
 }
 
 // F518903: drafts of composers that are not drawn now (Team chat's, by place and room), in memory only: a person who only looked at another
-// tab finds theirs again. Forgotten with the rest above (sign-out, Lock, a refused sign-in), and by their composer once sent.
+// tab finds theirs again. Forgotten with the rest above (sign-out, Lock, a refused sign-in, another owner), and by their composer once sent.
 const kept = new Map<string, unknown>();
 /** How many times the drafts were forgotten. A composer drawn before the last time keeps nothing more (its unmount and a late answer come
  *  after a sign-out, Lock or refused token clears, and the next person must not read them). */

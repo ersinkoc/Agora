@@ -498,6 +498,28 @@ describe('a prompt that did not go through (ADR-0110)', () => {
     expect(await said('internal')).toBe(t('prompt-failed'));
     expect(await said(undefined)).toBe(t('prompt-failed'));
   });
+  it('a text too long to wait behind the turn is not sent while the agent works: it says why and what helps, and the text stays (t-13750)', async () => {
+    const send = vi.fn(async () => ({ ok: true, queued: true }));
+    act(() => root.render(<PromptBox agent={agent({ state: 'working' })} source={{ connect(on) { on([], true); return { close() {} }; } }} send={send} />));
+    const box = host.querySelector('textarea') as HTMLTextAreaElement;
+    const long = `a log ${'é'.repeat(33 * 1024)}`; // 66 KiB in UTF-8: past the 64 KiB a waiting message may have
+    act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, long); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); });
+    expect(send).not.toHaveBeenCalled();
+    expect([...host.querySelectorAll('[role=status]')].map((e) => e.textContent).find(Boolean)).toBe(t('prompt-queue-too-long'));
+    expect((host.querySelector('textarea') as HTMLTextAreaElement).value).toBe(long);
+  });
+  it('the machine\'s refusal of a waiting text that is too long gets the same words, not "try again" (t-13750)', async () => {
+    const send = vi.fn(async () => ({ ok: false, code: 'protocol.invalid_message' }));
+    act(() => root.render(<PromptBox agent={agent({ state: 'idle' })} source={{ connect(on) { on([], true); return { close() {} }; } }} send={send} />));
+    const box = host.querySelector('textarea') as HTMLTextAreaElement;
+    const long = 'x'.repeat(65 * 1024); // the window thought the agent idle; it had just started a turn
+    act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, long); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect([...host.querySelectorAll('[role=status]')].map((e) => e.textContent).find(Boolean)).toBe(t('prompt-queue-too-long'));
+    expect((host.querySelector('textarea') as HTMLTextAreaElement).value).toBe(long);
+  });
   it('the node\'s mark on a prompt the agent did not confirm in time is said in words, never as the general notice', () => {
     const said = noticeText(L(5, { kind: 'notice', code: 'adapter.no_answer', params: { kind: 'claude', call: 'prompt', waited_ms: '10000', entries: '4' } }), t);
     expect(said).toBe(t('notice-adapter-no_answer', { waited_ms: '10000' }));

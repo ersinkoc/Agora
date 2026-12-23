@@ -1678,6 +1678,9 @@ image-sent = { $count ->
 image-needs-ok = Allow typing into this agent, and the image goes.
 image-off-machine = This agent's machine can't take images yet.
 image-off-kind = This agent takes no images.
+image-draft-lost = The images could not be restored. Add them again before sending.
+image-draft-remove = Remove the images to send the text alone.
+image-draft-dismiss = Dismiss
 image-refused-type = Only PNG, JPEG, GIF and WebP images can be sent.
 image-refused-too-large = This image is too big to send (up to 8 MB).
 image-refused-too-many = Up to 6 images per message.
@@ -1685,6 +1688,16 @@ image-refused-uploads-busy = This agent has 16 image uploads in progress. Wait f
 image-refused-files-full = This agent already has 64 images. Start another agent to send more.
 image-refused-agent-full = This agent holds as many images as it can. They are cleared when it ends.
 image-refused-other = The image could not be sent. Try again.
+# t-13750: several files added at once and more than one left out: how many and which (three names at most), then each reason once.
+image-left-out = { $count ->
+    [one] One file was left out: { $names }.
+   *[other] { $count } files were left out: { $names }.
+}
+image-left-out-unnamed = { $count ->
+    [one] One file was left out.
+   *[other] { $count } files were left out.
+}
+image-left-out-more = and { $count } more
 # ADR-0199 step 2b (t-11708): images in a chat agent's composer, sent with the next message.
 image-add = Add images
 image-add-label = Add images (up to { $count })
@@ -3794,6 +3807,8 @@ session-more = More settings
 session-settings = Session settings
 prompt-queued = Waiting for this turn to end.
 prompt-queue-full = Too many messages are waiting. Wait for the agent, or stop its turn.
+# t-13750: a message over 64 KB written while the agent works: it was not sent and stays in the box.
+prompt-queue-too-long = This is too long to wait for the agent's turn to end (64 KB at most). Send it once the agent has finished, or stop its turn.
 prompt-placeholder-commands = What should it do? Type / for commands.
 prompt-machine-away = Waiting for { $name } to connect again. What you type here is kept, and you can send it once it is back.
 queue-count = { $count ->
@@ -4399,7 +4414,15 @@ app-updated-close = Close
 file-saved = Saved { $name } in { $folder }.
 file-not-saved = { $name } was not saved in { $folder }. Check that the folder can be written to and has space, then try again.
 app-updated-draft-busy = Wait for the message to finish sending, then reload.
+app-updated-draft-images = Send or remove the waiting images before reloading.
 app-updated-draft-unavailable = Your draft could not be saved. Copy it before reloading.
+# t-13424: before Reload, the chats left whose waiting images a reload would not keep.
+app-updated-left-images-named = The images waiting in the chat with { $name } are not kept by a reload.
+app-updated-left-images = { $count ->
+    [one] The images waiting in another chat are not kept by a reload.
+   *[other] The images waiting in { $count } other chats are not kept by a reload.
+}
+app-updated-left-images-open = Open the chat
 # t-4500: how long ago something happened, short ("6 min ago"); $time is the browser's short unit ("6 min").
 time-ago = { $time } ago
 board-review-read = Read report

@@ -55,6 +55,7 @@ earlier conversation, the plugin's prepared text and its guard, the desktop drop
 | Plugin's prepared text, its line and its question | composer | Unchanged. |
 | "/" menu | above the composer | Unchanged; on a phone it keeps the composer's width and a max of 5 rows. |
 | Queue strip: "1 queued", the prompt, "Sent when this turn ends", Drop the queue | above the composer | Unchanged. |
+| A message too long to wait (over 64 KB while the agent works) | composer, row 2 | Not sent: "This is too long to wait for the agent's turn to end (64 KB at most)…", the text stays; the machine's own refusal of one gets the same words (t-13750). |
 | Pinned requests (`[data-pinned-approvals]`) | above the composer | Unchanged. |
 | Chat bar: state, usage (`AgentQuotaButton`), History | top of the chat | State and History stay. Usage stays where the surrounding frame has no usage button of its own (the full page); in a pane the frame's own one is it. M5. On the phone the whole bar goes: the state is in the top bar's subtitle and History moves into the agent's ⋯ menu. M6. |
 | Your message: text, time, Copy, Waiting / Not sent | log, right | Time beside the bubble's foot on one line with Copy, outside the bubble; a one-line prompt is one line high. Waiting and Not sent as today. |

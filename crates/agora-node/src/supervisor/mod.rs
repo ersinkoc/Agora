@@ -458,7 +458,8 @@ pub struct Reattach {
 pub const MAX_PROMPT_QUEUE: usize = 8;
 
 /// ADR-0090: the longest prompt that is queued behind a turn (a longer one is refused with `protocol.invalid_message`, field `text`).
-/// A prompt sent at once is not bounded here, as before.
+/// A prompt sent at once is not bounded here, as before. The window checks the same bound before it sends (t-13750,
+/// `apps/web/src/components/chatActions.ts` `MAX_QUEUED_PROMPT_BYTES`): change both together.
 pub const MAX_QUEUED_PROMPT_BYTES: usize = 64 * 1024;
 
 /// How long after a cancelled turn the node waits for the adapter to say it ended before it reads the turn as over (an adapter that

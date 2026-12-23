@@ -1,6 +1,8 @@
 // Images to agents (ADR-0199, docs/ux/image-paste.md, t-11708): what the window checks, shrinks and cuts before it uploads an image to an
 // agent's node. Loaded lazily, on the first image a person pastes, drops or picks: nothing here is in the window's entry.
 // The node decides (type by leading bytes, 8 MiB an image, 6 a message, 32 MiB an agent); the window refuses early in the same words.
+import { sniffImage } from './sniffImage';
+export { sniffImage } from './sniffImage';
 import type { agora } from '../gen/agora.js';
 import type { CommandBody } from './live';
 import { quotePath } from './desktopDrop';
@@ -29,17 +31,6 @@ export const ATTACH_MAX_PER_MESSAGE = 6;
 export const ATTACH_CHUNK_BYTES = 512 * 1024;
 /** A screenshot's longest side after shrinking; most pastes are far under the node's bound then. */
 export const ATTACH_LONGEST_SIDE = 2048;
-
-const starts = (b: Uint8Array, sig: readonly number[], at = 0) => b.length >= at + sig.length && sig.every((x, i) => b[at + i] === x);
-
-/** The image type of a file's first bytes (12 are enough), or undefined for anything else. */
-export function sniffImage(head: Uint8Array): ImageType | undefined {
-  if (starts(head, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
-  if (starts(head, [0xff, 0xd8, 0xff])) return 'image/jpeg';
-  if (starts(head, [0x47, 0x49, 0x46, 0x38]) && (head[4] === 0x37 || head[4] === 0x39) && head[5] === 0x61) return 'image/gif';
-  if (starts(head, [0x52, 0x49, 0x46, 0x46]) && starts(head, [0x57, 0x45, 0x42, 0x50], 8)) return 'image/webp';
-  return undefined;
-}
 
 /** The size to redraw an image at so its longest side is `max`, or undefined when it already fits. */
 export function fitLongestSide(width: number, height: number, max = ATTACH_LONGEST_SIDE): { width: number; height: number } | undefined {

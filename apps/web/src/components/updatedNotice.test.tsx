@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { appUpdated } from '../net/preloadError';
+import { clearReloadDrafts, keepLeftDraft } from '../net/reloadDrafts';
 import { canRun, runCommand } from '../keys/registry';
 import { lazyPart, PartBoundary, PartMissing, UpdatedNotice, UpdatedToast } from './UpdatedNotice';
 
@@ -152,5 +153,46 @@ describe('the notice in the Tab order of Safari (t-10851)', () => {
     act(() => root.render(<UpdatedToast onClose={() => {}} />));
     const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-updated-notice] button')];
     expect(buttons.map((b) => b.getAttribute('tabindex'))).toEqual(['0', '0']);
+  });
+});
+
+describe("a chat left whose waiting images a reload would not keep (t-13424, agent-305)", () => {
+  afterEach(() => { clearReloadDrafts(); sessionStorage.clear(); });
+  const big = (budget: { left: number }) => (2_000_000 > budget.left ? { missingImages: true } : { images: [] });
+  const line = () => document.querySelector('[data-updated-left-images]');
+
+  it('is named in the notice before Reload is pressed, with the way to its chat, and the line goes once it is dealt with', () => {
+    const onOpen = vi.fn();
+    act(() => root.render(<UpdatedNotice live agents={[{ id: 'n/a1', name: 'claude · amber' }]} onOpen={onOpen} />));
+    act(() => appUpdated.mark());
+    expect(line()).toBeNull();
+    act(() => keepLeftDraft('prompt:n/a1', { text: 'see', imageBytes: 2_000_000, images: big }));
+    expect(line()?.textContent).toContain('The images waiting in the chat with claude · amber are not kept by a reload.');
+    act(() => document.querySelector<HTMLButtonElement>('[data-updated-left-images-open]')!.click());
+    expect(onOpen).toHaveBeenCalledWith('n/a1');
+    act(() => keepLeftDraft('prompt:n/a1'));
+    expect(line()).toBeNull();
+  });
+
+  it('leaves out an agent the window knows is closed, and counts one missing from the list without a name or a way to it', () => {
+    act(() => root.render(<UpdatedNotice live agents={[{ id: 'n/gone', name: 'ended', closed: true }]} onOpen={vi.fn()} />));
+    act(() => appUpdated.mark());
+    act(() => keepLeftDraft('prompt:n/gone', { text: '', imageBytes: 2_000_000, images: big }));
+    expect(line()).toBeNull();
+    act(() => keepLeftDraft('prompt:n/away', { text: '', imageBytes: 2_000_000, images: big }));
+    expect(line()?.textContent).toContain('The images waiting in another chat are not kept by a reload.');
+    expect(document.querySelector('[data-updated-left-images-open]')).toBeNull();
+  });
+
+  it('counts them when there are several, in Turkish too', () => {
+    setLanguage('tr');
+    act(() => root.render(<UpdatedNotice live agents={[]} />));
+    act(() => appUpdated.mark());
+    act(() => { keepLeftDraft('prompt:n/a1', { text: '', imageBytes: 2_000_000, images: big }); keepLeftDraft('prompt:n/a2', { text: '', imageBytes: 2_000_000, images: big }); });
+    expect(line()?.textContent).toContain('2 başka sohbette bekleyen görseller yeniden yüklemede korunmaz.');
+    expect(document.querySelector('[data-updated-left-images-open]')).toBeNull();
+    // One of them opened (its composer takes its draft): the line counts down to the other.
+    act(() => keepLeftDraft('prompt:n/a2'));
+    expect(line()?.textContent).toContain('Başka bir sohbette bekleyen görseller yeniden yüklemede korunmaz.');
   });
 });

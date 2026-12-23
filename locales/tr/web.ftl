@@ -1604,6 +1604,9 @@ image-sent = { $count ->
 image-needs-ok = Bu ajana yazmaya izin verin, görsel gider.
 image-off-machine = Bu ajanın makinesi henüz görsel alamıyor.
 image-off-kind = Bu ajan görsel almıyor.
+image-draft-lost = Görseller geri yüklenemedi. Göndermeden önce tekrar ekleyin.
+image-draft-remove = Yalnızca metni göndermek için görselleri kaldırın.
+image-draft-dismiss = Kapat
 image-refused-type = Yalnızca PNG, JPEG, GIF ve WebP görselleri gönderilebilir.
 image-refused-too-large = Bu görsel gönderilemeyecek kadar büyük (en çok 8 MB).
 image-refused-too-many = Bir iletide en çok 6 görsel.
@@ -1611,6 +1614,9 @@ image-refused-uploads-busy = Bu ajana aynı anda 16 görsel yükleniyor. Birinin
 image-refused-files-full = Bu ajanda 64 görsel var. Daha fazlasını göndermek için başka bir ajan başlatın.
 image-refused-agent-full = Bu ajan alabileceği kadar görsel tutuyor. Ajan bitince silinir.
 image-refused-other = Görsel gönderilemedi. Yeniden deneyin.
+image-left-out = { $count } dosya eklenmedi: { $names }.
+image-left-out-unnamed = { $count } dosya eklenmedi.
+image-left-out-more = ve { $count } dosya daha
 # ADR-0199 step 2b (t-11708): images in a chat agent's composer, sent with the next message.
 image-add = Görsel ekle
 image-add-label = Görsel ekle (en çok { $count })
@@ -3605,6 +3611,7 @@ session-more = Diğer ayarlar
 session-settings = Oturum ayarları
 prompt-queued = Bu turun bitmesi bekleniyor.
 prompt-queue-full = Çok fazla mesaj bekliyor. Ajanı bekleyin ya da turunu durdurun.
+prompt-queue-too-long = Bu, ajanın turunun bitmesini beklemek için fazla uzun (en çok 64 KB). Ajan bitince gönderin ya da turunu durdurun.
 prompt-placeholder-commands = Ne yapmalı? Komutlar için / yazın.
 prompt-machine-away = { $name } makinesinin yeniden bağlanması bekleniyor. Buraya yazdıklarınız korunur; makine geri gelince gönderebilirsiniz.
 queue-count = { $count ->
@@ -4212,7 +4219,15 @@ app-updated-close = Kapat
 file-saved = { $name } kaydedildi. Klasör: { $folder }.
 file-not-saved = { $name } kaydedilemedi. Klasör: { $folder }. Klasöre yazılabildiğini ve yer olduğunu denetleyip yeniden deneyin.
 app-updated-draft-busy = Mesajın gönderilmesini bekleyin, sonra yeniden yükleyin.
+app-updated-draft-images = Yeniden yüklemeden önce bekleyen görselleri gönderin veya kaldırın.
 app-updated-draft-unavailable = Taslağınız kaydedilemedi. Yeniden yüklemeden önce kopyalayın.
+# t-13424: before Reload, the chats left whose waiting images a reload would not keep.
+app-updated-left-images-named = { $name } ile sohbette bekleyen görseller yeniden yüklemede korunmaz.
+app-updated-left-images = { $count ->
+    [one] Başka bir sohbette bekleyen görseller yeniden yüklemede korunmaz.
+   *[other] { $count } başka sohbette bekleyen görseller yeniden yüklemede korunmaz.
+}
+app-updated-left-images-open = Sohbeti aç
 time-ago = { $time } önce
 board-review-read = Raporu oku
 board-review-return = Bekleyenlere geri gönder

@@ -157,6 +157,10 @@
   .window-notices > .updated-notice { @apply pointer-events-auto static max-w-full; }
   .updated-notice__icon { @apply size-4 text-accent; }
   .updated-notice__text { @apply min-w-0 flex-1; }
+  /* t-13424 (agent-305): with a chat's images named, a phone puts Reload and Close on a row under the text, the text keeps the width. */
+  .updated-notice--stacked { @apply max-[40rem]:flex-wrap; }
+  .updated-notice--stacked > .updated-notice__text { @apply max-[40rem]:basis-[calc(100%-1.75rem)]; }
+  .updated-notice--stacked > [data-updated-reload] { @apply max-[40rem]:ms-7; }
   .part-updated { @apply grid h-full min-h-0 place-items-center p-4; }
   .ide-iconbtn { @apply inline-grid size-7 place-items-center rounded-xs text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink disabled:opacity-40; }
   .ide-iconbtn[aria-pressed='true'] { @apply bg-surface-2 text-ink; }

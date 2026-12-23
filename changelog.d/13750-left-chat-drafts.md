@@ -1,0 +1,1 @@
+- The words typed in an agent's chat you left for another agent come back after the page is reloaded or dropped, as the open chat's already did (t-13750).

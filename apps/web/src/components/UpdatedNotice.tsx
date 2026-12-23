@@ -1,7 +1,7 @@
 import { Component, lazy, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { appUpdated } from '../net/preloadError';
-import { saveReloadDrafts } from '../net/reloadDrafts';
+import { leftImagesNotKept, onDraftMoved, saveReloadDrafts } from '../net/reloadDrafts';
 import { Icon } from './Icon';
 import { useCommands } from '../keys/registry';
 import { Button, Callout } from './kit';
@@ -35,13 +35,14 @@ export function lazyPart<T extends ComponentType<any>>(load: () => Promise<{ def
 }
 
 function useReload() {
-  const [problem, setProblem] = useState<'busy' | 'unavailable'>();
+  const [problem, setProblem] = useState<ReturnType<typeof saveReloadDrafts>>();
   const reload = () => {
     const failure = saveReloadDrafts();
     if (failure) { setProblem(failure); return; }
     window.location.reload();
   };
-  return { reload, problem: problem && t(problem === 'busy' ? 'app-updated-draft-busy' : 'app-updated-draft-unavailable') };
+  return { reload, problem: problem && t(problem === 'busy' ? 'app-updated-draft-busy'
+    : problem === 'images' ? 'app-updated-draft-images' : 'app-updated-draft-unavailable') };
 }
 
 /** The words and the button, in the place of the part that could not be loaded. */
@@ -67,17 +68,38 @@ export class PartBoundary extends Component<{ children: ReactNode }, { error?: u
   }
 }
 
+/** t-13424, agent-305: the chats left whose waiting images a reload would not keep, said before Reload is pressed, not only after. */
+export interface LeftImages {
+  agents?: readonly { id: string; name: string; closed?: boolean }[];
+  onOpen?: (agentId: string) => void;
+  /** The gallery's fixed list of reload keys, in place of this tab's drafts. */
+  notKept?: readonly string[];
+}
+const notKeptNow = () => leftImagesNotKept().join('\n');
+function useLeftImages({ agents, notKept }: LeftImages) {
+  const live = useSyncExternalStore(onDraftMoved, notKeptNow);
+  const keys = notKept ? notKept.join('\n') : live;
+  // agent-305: an agent the window knows is closed has no composer to deal with its images, so it is not named; one that is only missing
+  // from the list now (its machine away, the list not here yet) still counts, without a name and without the way to it.
+  const listed = (id: string) => agents?.find((a) => a.id === id);
+  const ids = (keys ? keys.split('\n').map((key) => key.replace(/^prompt:/, '')) : []).filter((id) => !listed(id)?.closed);
+  if (ids.length === 0) return undefined;
+  const last = ids[ids.length - 1];
+  return { count: ids.length, name: ids.length === 1 && ids[0] ? listed(ids[0])?.name : undefined, open: last && listed(last) ? last : undefined };
+}
+
 /** The window's one toast, once a part was found missing: quiet (a status, not an alert), Reload, and a close that keeps it closed. */
-export function UpdatedNotice({ live = true }: { live?: boolean }) {
+export function UpdatedNotice({ live = true, agents, onOpen }: { live?: boolean } & LeftImages) {
   const updated = useSyncExternalStore(appUpdated.subscribe, appUpdated.get);
   const [closed, setClosed] = useState(false);
   if (!live || !updated || closed) return null;
-  return <UpdatedToast onClose={() => setClosed(true)} />;
+  return <UpdatedToast onClose={() => setClosed(true)} agents={agents} onOpen={onOpen} />;
 }
 
 /** The toast itself; `inline` draws it in the page's flow (the gallery), not over the window. */
-export function UpdatedToast({ onClose, inline }: { onClose: () => void; inline?: boolean }) {
+export function UpdatedToast({ onClose, inline, agents, onOpen, notKept }: { onClose: () => void; inline?: boolean } & LeftImages) {
   const { reload, problem } = useReload();
+  const left = useLeftImages({ agents, notKept });
   // t-6414: it is drawn after the panes, so Tab cannot reach it past a terminal (which keeps Tab for its program). "Go to the notice"
   // (the command palette, which Ctrl+Shift+K opens from a terminal too) moves the keyboard to its Reload.
   // t-10851: Safari on macOS leaves buttons out of the Tab order unless Full Keyboard Access is on, but it tabs to an element with a
@@ -85,9 +107,17 @@ export function UpdatedToast({ onClose, inline }: { onClose: () => void; inline?
   const box = useRef<HTMLDivElement>(null);
   useCommands({ 'notice.focus': inline ? undefined : { run: () => box.current?.querySelector<HTMLButtonElement>('[data-updated-reload]')?.focus() } });
   return (
-    <div ref={box} role="status" aria-live="polite" data-updated-notice="" className={`updated-notice${inline ? ' updated-notice--inline' : ''}`}>
+    <div ref={box} role="status" aria-live="polite" data-updated-notice="" className={`updated-notice${inline ? ' updated-notice--inline' : ''}${left ? ' updated-notice--stacked' : ''}`}>
       <Icon name="download" className="updated-notice__icon" />
-      <span className="updated-notice__text">{problem ?? t('app-updated')}</span>
+      {/* agent-305: with a chat's images named, the sentence, the warning and its link stand in one column (stacked), so a phone does
+          not squeeze the warning beside the update sentence; without it the notice is as it was. */}
+      {left ? (
+        <div className="updated-notice__text flex flex-col items-start gap-1">
+          <span>{problem ?? t('app-updated')}</span>
+          <span data-updated-left-images="">{left.name ? t('app-updated-left-images-named', { name: left.name }) : t('app-updated-left-images', { count: left.count })}</span>
+          {onOpen && left.open && <button type="button" tabIndex={0} className="text-start underline pointer-coarse:min-h-11" onClick={() => left.open && onOpen(left.open)} data-updated-left-images-open="">{t('app-updated-left-images-open')}</button>}
+        </div>
+      ) : <span className="updated-notice__text">{problem ?? t('app-updated')}</span>}
       <Button data-updated-reload="" tabIndex={0} variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>
       <button type="button" tabIndex={0} className="ide-iconbtn" aria-label={t('app-updated-close')} title={t('app-updated-close')} onClick={onClose}><Icon name="close" /></button>
     </div>

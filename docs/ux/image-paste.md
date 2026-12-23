@@ -66,6 +66,9 @@ so a person learns it at once and not after an upload:
 | `attach.too_large` (32) | the agent holds 32 MiB | This agent holds as many images as it can. They are cleared when it ends. | Bu ajan alabileceği kadar görsel tutuyor. Ajan bitince silinir. |
 | `attach.unknown` / other | anything else | The image could not be sent. Try again. | Görsel gönderilemedi. Yeniden deneyin. |
 
+Several files added at once, more than one left out (t-13750): the line says how many and which, three names at most ("3 files were
+left out: notes.txt, big.png, b.pdf."; more: "… and 2 more"), then each reason above once. One file left out keeps its own line.
+
 - **Shrinking:** a PNG, JPEG or WebP with a longest side over 2048 px is redrawn at 2048 in a canvas, keeping its type (JPEG at quality
   0.9). A GIF is sent as it is, since it may be animated.
 - **What a photo says besides its pixels never goes** (`net/imageMeta.ts`). A PNG, JPEG or WebP is sent without its EXIF, XMP, IPTC,
@@ -195,7 +198,19 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
 - **Drawn again:** the composer's unsent words and waiting images stay, per agent, for the window's connection when it is drawn again:
   the window crossing the phone width, or another agent opened and this one again (t-11898). Another agent's composer starts empty.
   Nothing being sent is kept, and an image already uploaded keeps its id for the same agent. The window holds at most 6 images (each at
-  most 8 MiB) per agent this way, and only as long as the connection: a reload or a new connection starts empty.
+  most 8 MiB) per agent this way.
+- **When the page goes away** (t-13424). When the tab goes into the background or the page closes, it tries to keep drafts in
+  session storage for the same tab, hub, person and agent, including chats already left. Signing out clears them. There is no write on
+  each keystroke while the page is visible. Each snapshot allows 1.5 MiB of unsent image bytes across composers, in whole sets,
+  without upload handles or previews: the open chats draw on it first, then the chats left, newest first (the ten newest of
+  those are kept, with their words, t-13750). When a set does not fit, the tab keeps the words and warns on return
+  before Send; a message that was sent and never answered then counts as a new one, since it lost its images. When storage refuses
+  the snapshot, the tab gives up, in this order: the left chats' images, the left chats' drafts, the open chats' images (only when the
+  page goes away by itself); never the open chats' words. The update notice's Reload waits while an open chat's images or its draft
+  cannot be saved, and leaves what was stored as it was; a chat left whose
+  images will not fit is named in the notice before Reload is pressed, with a way to open it (t-13424). A left chat whose images
+  storage itself refuses at the press cannot be named before; it says so when it is opened again. If the browser denies
+  storage or kills the page before it can save, the draft can still be lost.
 - **Keyboard:** each remove button is in the tab order before the text box, and Backspace at the very start of the box removes the last
   image, as chips do.
 

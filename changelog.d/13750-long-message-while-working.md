@@ -1,0 +1,1 @@
+- A message over 64 KB written while the agent works is no longer refused with "Try again": the chat says it is too long to wait for the turn to end, and keeps it until the agent has finished (t-13750).

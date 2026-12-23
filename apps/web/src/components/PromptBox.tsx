@@ -13,7 +13,7 @@ import { endedGroups, flagOf, transcript, windowed } from '../net/transcript';
 import { EmptyChat, FilesChanged, Item, PlanStrip, Turn, WorkingLine } from './ChatEntry';
 import { CloseAgentContext } from './CloseAgent';
 import { closeAsk, isCloseCommand } from '../net/closeAgent';
-import { ChatActionsContext, PROMPT_OUTCOME, turnStopWords, promptFailure, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
+import { ChatActionsContext, MAX_QUEUED_PROMPT_BYTES, PROMPT_OUTCOME, turnStopWords, promptFailure, utf8Bytes, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
 import { refusalSentence } from '../net/errorText';
 import { IME_GRACE_MS, sendsOnEnter } from './composer';
 import { useComposerClear } from './composerClear';
@@ -28,7 +28,8 @@ import { shownState } from './StateBadge';
 import { actsFreely, type OptionKind } from './sessionChoice';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { drafts } from '../plugins/drafts';
-import { draftBusy, draftMoved, registerReloadDraft, takeReloadDraft } from '../net/reloadDrafts';
+import { draftImages, readDraftImages } from './draftImages';
+import { DRAFT_IMAGE_BYTES, draftBusy, draftMoved, draftsCleared, keepLeftDraft, registerReloadDraft, takeReloadDraft } from '../net/reloadDrafts';
 import { newRequestKey } from '../net/requestKey';
 import { PluginMark } from '../plugins/PluginMark';
 import { EarlierChat } from './EarlierChat';
@@ -36,7 +37,7 @@ import { useLinkHint } from './LinkHint';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote, type DropRefusal } from '../net/desktopDrop';
 import { isolated } from './pairChoice';
 import { ComposerImagesContext } from '../terminal/paneImages';
-import { COMPOSER_MAX_IMAGES, composerNoteKey, useComposerImages, type ComposerImage } from './composerImages';
+import { COMPOSER_MAX_IMAGES, composerNoteWords, useComposerImages, type ComposerImage } from './composerImages';
 import { ComposerImageRow } from './ComposerImageRow';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
@@ -84,7 +85,39 @@ const keptLines = new WeakMap<ChatSource, { lines: ChatLine[]; trimmed: number }
 // again there) unmounts the composer. Only keep a person's unsent draft, its words and its waiting images, in this connection, never a
 // prepared plugin message or a submission in flight (one that then does not go is kept after all, see `go`; F518901: what the box got after
 // it, words and images, is kept, `after`, and a message that then does not go comes back before it).
-const composerDrafts = new WeakMap<ChatSource, { agent: string; text: string; images: readonly ComposerImage[]; asked?: Asked; after?: true }>();
+interface ComposerDraft { agent: string; text: string; images: readonly ComposerImage[]; asked?: Asked; missingImages?: boolean; after?: true }
+const composerDrafts = new WeakMap<ChatSource, ComposerDraft & { generation: number }>();
+function remembered(source: ChatSource) {
+  const draft = composerDrafts.get(source);
+  return draft?.generation === draftsCleared() ? draft : undefined;
+}
+
+function sameDraft(mine: Asked | undefined, text: string, images: readonly ComposerImage[]) {
+  return mine && mine.body === text.trim() && mine.images.length === images.length &&
+    mine.images.every((im, i) => im === images[i]) ? mine : undefined;
+}
+
+function rememberComposer(source: ChatSource, draft: ComposerDraft, generation: number) {
+  if (generation !== draftsCleared()) return;
+  const kept = { ...draft, generation };
+  composerDrafts.set(source, kept);
+  // t-13750, t-13424: the draft of a chat left outlives a reload too, words and waiting images (net/reloadDrafts.ts keepLeftDraft).
+  // Images that could never fit the allowance are not held here at all: at most ten chats keep at most DRAFT_IMAGE_BYTES each.
+  const imageBytes = draft.images.reduce((n, image) => n + image.bytes.length, 0);
+  const holds = imageBytes > 0 && imageBytes <= DRAFT_IMAGE_BYTES && draft.images.length <= COMPOSER_MAX_IMAGES;
+  const images = holds ? draft.images : [];
+  keepLeftDraft(`prompt:${draft.agent}`, {
+    text: draft.text, key: holds || !imageBytes ? sameDraft(draft.asked, draft.text, draft.images)?.key : undefined,
+    missingImages: draft.missingImages || (imageBytes > 0 && !holds) || undefined, imagesTooLarge: (imageBytes > 0 && !holds) || undefined,
+    imageBytes: holds ? imageBytes : 0, images: holds ? (budget) => draftImages(images, budget) : undefined,
+  });
+}
+
+/** agent-305: a cleanup that keeps nothing forgets what an earlier one kept for this chat. The cleanup also runs while the composer stays
+ *  (its source changed): a draft kept then, and the box sent and left empty afterwards, would come back as a draft after a reload. */
+function forgetLeft(agent: string, generation: number) {
+  if (generation === draftsCleared()) keepLeftDraft(`prompt:${agent}`);
+}
 
 /** F518530: a message that was sent and never answered, with the key it went under. The very same draft goes again under that key, so an
  *  agent that did get it does not get it twice; a changed one is a message of its own. */
@@ -213,11 +246,17 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   // ADR-0199 step 2b (docs/ux/image-paste.md section 5): a chat agent whose machine and kind take images gets an image button; picked,
   // pasted and dropped images wait as thumbnails and go with the next message. A viewer's window and a closed agent get none.
   const imagesFor = useContext(ComposerImagesContext);
-  const imageTarget = send && !agent.closed ? imagesFor?.(agent) : undefined;
+  const imageStatus = send && !agent.closed ? imagesFor?.(agent) : undefined;
+  const imageTarget = typeof imageStatus === 'string' ? undefined : imageStatus;
+  const generation = useRef(draftsCleared()).current;
+  const [imagesLost, setImagesLost] = useState(false);
+  const lostNow = useRef(imagesLost);
+  lostNow.current = imagesLost;
   const draftSource = !agent.closed && send ? source : undefined;
   const images = useComposerImages(agent.id);
   // ADR-0199 Amendment B: on a machine that takes images with no words, an image alone is a message (Send goes without words).
   const imagesAlone = !!imageTarget?.wordless && images.images.length > 0;
+  const imagesBlocked = imagesLost || (!imageTarget && images.images.length > 0);
   const restoreImages = images.restore;
   const imagesNow = useRef(images.images);
   imagesNow.current = images.images;
@@ -246,6 +285,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     textNow.current = '';
     setBusy(false);
     setImagesSending(0);
+    setImagesLost(false);
     setSent(undefined);
     setSentMark(0);
     setText('');
@@ -262,7 +302,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   pluginNow.current = fromPlugin;
   useLayoutEffect(() => {
     if (!draftSource) return;
-    const saved = composerDrafts.get(draftSource);
+    const saved = remembered(draftSource);
     if (saved?.agent === agent.id) composerDrafts.delete(draftSource);
     if (saved?.agent === agent.id && saved.text && !textNow.current) {
       textNow.current = saved.text;
@@ -271,31 +311,39 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     // Here, not in the first draw's state: the window swaps a layout in one commit, drawing the new composer before the old one's
     // cleanup below has kept its draft.
     if (saved?.agent === agent.id && saved.images.length > 0 && imagesNow.current.length === 0) restoreImages(saved.images);
+    if (saved?.agent === agent.id && saved.missingImages) setImagesLost(true);
     if (saved?.agent === agent.id && saved.asked?.body === textNow.current.trim()) asked.current = saved.asked;
     return () => {
       const text = pluginNow.current ? '' : textNow.current;
-      if (!busyRef.current && (text || imagesNow.current.length > 0)) {
-        composerDrafts.set(draftSource, { agent: agent.id, text, images: imagesNow.current, asked: asked.current?.body === text.trim() ? asked.current : undefined });
+      if (!busyRef.current && (text || imagesNow.current.length > 0 || lostNow.current)) {
+        rememberComposer(draftSource, { agent: agent.id, text, images: imagesNow.current, missingImages: lostNow.current,
+          asked: sameDraft(asked.current, text, imagesNow.current) }, generation);
       } else if (busyRef.current) {
         // F518901: left while a message is on its way, what the box got after Send is the person's (`go` keeps it when the box stays):
         // words that no longer read as that message, images it did not carry. Not the message itself: its answer settles it (`keepUnsent`).
         const carried = flying.current?.images ?? [];
         const later = text.trim() !== flying.current?.body ? text : '';
         const added = imagesNow.current.filter((i) => !carried.includes(i));
-        if (later.trim() || added.length > 0) composerDrafts.set(draftSource, { agent: agent.id, text: later, images: added, after: true });
-      }
+        if (later.trim() || added.length > 0) rememberComposer(draftSource, { agent: agent.id, text: later, images: added, after: true }, generation);
+        else forgetLeft(agent.id, generation);
+      } else forgetLeft(agent.id, generation);
       asked.current = undefined;
     };
-  }, [draftSource, agent.id, restoreImages]);
+  }, [draftSource, agent.id, restoreImages, generation]);
   const reloadKey = `prompt:${agent.id}`;
   useEffect(() => {
     if (!send || agent.closed) return;
-    const saved = takeReloadDraft(reloadKey) as { text?: unknown; key?: unknown; plugin?: { name?: unknown; dev?: unknown } } | undefined;
+    const saved = takeReloadDraft(reloadKey) as { text?: unknown; key?: unknown; images?: unknown; missingImages?: boolean; plugin?: { name?: unknown; dev?: unknown } } | undefined;
+    // This composer holds its own draft now; what was kept for it as a left chat goes (t-13750), after it was taken back above.
+    keepLeftDraft(reloadKey);
     if (saved && typeof saved.text === 'string' && !textNow.current) {
       textNow.current = saved.text;
       setText(saved.text);
-      if (typeof saved.key === 'string') {
-        asked.current = { body: saved.text.trim(), images: [], key: saved.key };
+      const restored = readDraftImages(saved.images);
+      if (saved.missingImages || !restored) setImagesLost(true);
+      if (restored?.length) restoreImages(restored);
+      if (typeof saved.key === 'string' && restored && !saved.missingImages) {
+        asked.current = { body: saved.text.trim(), images: restored, key: saved.key };
         setSent('unanswered');
       }
       if (saved.plugin) {
@@ -308,16 +356,22 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         }
       }
     }
-    return registerReloadDraft(reloadKey, (leaving) => {
+    return registerReloadDraft(reloadKey, (leaving, budget) => {
       if (busyRef.current && !leaving) return draftBusy;
-      // Never answered, or not yet: with its key, so that sending it again after the reload does it once. Images do not outlive the page,
-      // so a message that had some is a new one.
       const mine = busyRef.current ? flying.current : asked.current;
-      const key = mine && mine.images.length === 0 && mine.body === textNow.current.trim() ? mine.key : undefined;
-      if (textNow.current) return { text: textNow.current, plugin: pluginNow.current, key };
+      const list = imagesNow.current;
+      const key = sameDraft(mine, textNow.current, list)?.key;
+      if (!textNow.current && !list.length && !lostNow.current) return;
+      const pictures = draftImages(list, budget);
+      // A draft whose images are not kept is no longer the message that went: it loses its key (t-13424 with t-13750).
+      const missing = lostNow.current || 'missingImages' in pictures;
+      // Images waiting now that do not fit hold the update's Reload (`saveReloadDrafts`); a loss from an earlier reload is said in the chat
+      // already and does not (agent-305).
+      return { text: textNow.current, plugin: pluginNow.current, ...(!missing && { key }), ...pictures, ...(missing && { missingImages: true }),
+        ...('missingImages' in pictures && { imagesNotKept: true }) };
     });
-  }, [reloadKey, agent.closed, send]);
-  useEffect(draftMoved, [text, busy]);
+  }, [reloadKey, agent.closed, send, restoreImages]);
+  useEffect(draftMoved, [text, busy, images.images, imagesLost]);
   useEffect(() => drafts.register(agent.id, () => textNow.current), [agent.id]);
   // Inside the desktop app, a file dropped on the chat of an agent on this machine goes into the message box at the caret, quoted as in
   // a terminal; nothing is sent until the person sends it (net/desktopDrop.ts). On the chat of another machine's agent whose composer
@@ -525,7 +579,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const body = text.trim();
     // `/exit` and `/quit` end this agent (after a confirm in the page); they are never sent as text, unless the agent offers a command of that name.
     if (canClose && !agent.closed && isCloseCommand(body, commands)) { closeAsk.ask(agent.id, 'pane'); setText(''); return; }
+    if (imagesBlocked) return;
     if ((!body && !imagesAlone) || !send || busyRef.current || agent.closed || machineAway) return;
+    // t-13750: a message that would wait behind the turn may be 64 KiB at most; a longer one is not sent and stays, with why and what helps.
+    const tooLong = utf8Bytes(body) > MAX_QUEUED_PROMPT_BYTES;
+    if (tooLong && (working || waitingCount > 0)) { setRefused(undefined); setSent('too_long'); setSentSeq((n) => n + 1); return; }
     busyRef.current = true;
     const gen = ++sendGen.current;
     setBusy(true);
@@ -536,9 +594,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     // Limits: the connection holds one draft, so one already kept there stays and this message is lost; and a person already back in
     // this chat sees the message only when they open it the next time.
     const prepared = !!pluginNow.current;
-    const before = asked.current;
-    const again = before && before.body === body && before.images.length === carried.length && before.images.every((im, i) => im === carried[i]);
-    const key = again ? before.key : newRequestKey();
+    const again = sameDraft(asked.current, body, carried);
+    const key = again?.key ?? newRequestKey();
     flying.current = { body, images: carried, key };
     // Unanswered now, or refused as not connected: the machine's link may have ended after the message arrived, so nobody has said yet
     // what became of it, and the same words go again under the same key (t-13602). The machine keeps the keys in memory only: a resend
@@ -547,12 +604,12 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       typeof r !== 'boolean' && !r.ok && (r.unanswered || r.code === 'node.offline') ? { body, images: carried, key } : undefined;
     const keepUnsent = (r?: boolean | PromptResult) => {
       if (!draftSource || prepared) return;
-      const kept = composerDrafts.get(draftSource);
-      if (!kept) composerDrafts.set(draftSource, { agent: agent.id, text, images: carried, asked: r === undefined ? undefined : stillAsked(r) });
+      const kept = remembered(draftSource);
+      if (!kept) rememberComposer(draftSource, { agent: agent.id, text, images: carried, asked: r === undefined ? undefined : stillAsked(r) }, generation);
       // F518901: the words typed after Send were kept when the box was left; the message that did not go comes back before them.
       else if (kept.after && kept.agent === agent.id) {
         const words = !kept.text.trim() ? text : kept.text.trimStart().startsWith(body) ? kept.text : `${body}\n\n${kept.text}`;
-        composerDrafts.set(draftSource, { agent: agent.id, text: words, images: [...carried, ...kept.images.filter((i) => !carried.includes(i))] });
+        rememberComposer(draftSource, { agent: agent.id, text: words, images: [...carried, ...kept.images.filter((i) => !carried.includes(i))] }, generation);
       }
     };
     let r: boolean | PromptResult;
@@ -588,7 +645,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     }
     busyRef.current = false;
     setBusy(false);
-    const outcome = res.ok ? (res.queued ? 'queued' : 'ok') : asked.current ? 'unanswered' : promptFailure(res.code);
+    // The machine refused it as unreadable: a long one met a turn the window did not know of yet (t-13750).
+    const outcome = res.ok ? (res.queued ? 'queued' : 'ok') : asked.current ? 'unanswered'
+      : res.code === 'protocol.invalid_message' && tooLong ? 'too_long' : promptFailure(res.code);
     setRefused(outcome === 'failed' ? res : undefined);
     setSent(outcome);
     setSentSeq((n) => n + 1);
@@ -721,7 +780,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const el = log.current;
     if (el && !atBottom(el)) leave();
   };
-  const sentText = sent && (sent !== 'queued' || queuedNote(sent, waitingCount, arrived, working)) && t({ ok: 'prompt-sent', queued: 'prompt-queued', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', unanswered: 'prompt-unanswered', failed: 'prompt-failed' }[sent]);
+  const sentText = sent && (sent !== 'queued' || queuedNote(sent, waitingCount, arrived, working)) && t({ ok: 'prompt-sent', queued: 'prompt-queued', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', unanswered: 'prompt-unanswered', failed: 'prompt-failed', too_long: 'prompt-queue-too-long' }[sent]);
   const sentWords = sent === 'failed' ? refusalSentence(refused, PROMPT_OUTCOME, agent.machine || undefined) : sentText;
 
   return (
@@ -834,7 +893,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           </div>
         )}
         {send && agent.closed && <p className="m-0 px-1 text-sm text-muted" data-closed-line>{t('prompt-closed')}</p>}
-        {imageTarget && <ComposerImageRow images={images.images} onRemove={(key) => { images.remove(key); field.current?.focus(); }} />}
+        {imagesLost && <div role="alert" className="flex items-center gap-2 text-xs text-danger" data-draft-images-lost>
+          {t('image-draft-lost')}
+          <button type="button" className="shrink-0 underline pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => setImagesLost(false)}>{t('image-draft-dismiss')}</button>
+        </div>}
+        {images.images.length > 0 && typeof imageStatus === 'string' && <p role="status" className="m-0 px-1 text-xs text-danger" data-image-blocked>
+          {t(imageStatus === 'machine' ? 'image-off-machine' : 'image-off-kind')} {t('image-draft-remove')}
+        </p>}
+        {images.images.length > 0 && <ComposerImageRow images={images.images} onRemove={(key) => { images.remove(key); field.current?.focus(); }} />}
         {imageTarget && <input ref={imagePick} type="file" hidden multiple accept="image/png,image/jpeg,image/gif,image/webp" data-composer-image-pick
           onChange={(e) => { const picked = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; void images.add(picked); }} />}
         {boxShown && <textarea ref={field} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setSlashOff(false); setSlashAt(0); }}
@@ -889,7 +955,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           {dropNote && <span role="status" className="text-xs text-ink" data-drop-note="">{t(dropNoteKey(dropNote))}</span>}
           {imageTarget && (imagesSending > 0
             ? <span role="status" className="text-xs text-muted" data-composer-images-note>{t('image-sending-count', { count: imagesSending })}</span>
-            : images.note ? <span role="status" className="text-xs text-danger" data-composer-images-note>{t(composerNoteKey(images.note))}</span>
+            : images.note ? <span role="status" className="text-xs text-danger" data-composer-images-note>{composerNoteWords(images.note, images.leftOut, t)}</span>
             : images.images.length > 0 && !text.trim() && !imageTarget.wordless ? <span className="text-xs text-muted" data-composer-images-note>{t('image-needs-words')}</span>
             : null)}
           {sentWords && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentWords}</span>}
@@ -905,7 +971,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             ? <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} disabled={stopping === 'busy'} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
               <svg aria-hidden viewBox="0 0 16 16" className="size-3 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg><span className="sr-only">{t('turn-stop')}</span>
             </button>
-            : send && !agent.closed && <button key="send" type="submit" className={`${ROUND} chat-send hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>
+            : send && !agent.closed && <button key="send" type="submit" className={`${ROUND} chat-send hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={imagesBlocked || busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>
               <Icon name="arrowUp" className="size-4" /><span className="sr-only">{t('prompt-send')}</span>
             </button>}
         </div>

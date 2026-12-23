@@ -41,6 +41,19 @@ const NOTE_KEY: Record<ComposerImagesNote, string> = {
 };
 export const composerNoteKey = (n: ComposerImagesNote): string => NOTE_KEY[n];
 
+/** t-13750: a file the last add left out, and why. */
+export interface LeftOut { readonly name: string; readonly reason: ComposerImagesNote }
+const NONE: readonly LeftOut[] = [];
+/** The note's words: one file left out says why, as before; several say how many, which (three names at most) and each reason once. */
+export function composerNoteWords(note: ComposerImagesNote, leftOut: readonly LeftOut[], t: (id: string, args?: Record<string, string | number>) => string): string {
+  if (leftOut.length < 2) return t(NOTE_KEY[note]);
+  const named = leftOut.map((l) => l.name).filter(Boolean);
+  const shown = named.slice(0, 3).join(', ');
+  const names = named.length > 3 ? `${shown} ${t('image-left-out-more', { count: named.length - 3 })}` : shown;
+  const reasons = [...new Set(leftOut.map((l) => NOTE_KEY[l.reason]))].map((key) => t(key));
+  return [t(names ? 'image-left-out' : 'image-left-out-unnamed', { count: leftOut.length, names }), ...reasons].join(' ');
+}
+
 /** What sending ended in: the message's own result, or a note about its images (then nothing was sent). */
 export type ShipResult = { result: boolean | PromptResult } | { note: ComposerImagesNote };
 
@@ -74,7 +87,10 @@ const codeOf = (r: boolean | PromptResult) => (typeof r === 'object' && !r.ok ? 
 /** The composer's images for one agent: they are dropped when the composer shows another agent. */
 export function useComposerImages(agentKey: string) {
   const [images, setImages] = useState<readonly ComposerImage[]>([]);
-  const [note, setNote] = useState<ComposerImagesNote | undefined>(undefined);
+  const [note, setNoteState] = useState<ComposerImagesNote | undefined>(undefined);
+  const [leftOut, setLeftOut] = useState<readonly LeftOut[]>(NONE);
+  // Any note but an add's own names no file.
+  const setNote = useCallback((n: ComposerImagesNote | undefined) => { setNoteState(n); setLeftOut(NONE); }, []);
   const now = useRef(images);
   now.current = images;
   const seq = useRef(0);
@@ -105,24 +121,27 @@ export function useComposerImages(agentKey: string) {
   const add = useCallback(async (files: readonly Blob[], earlier: readonly AttachRefusal[] = []) => {
     if (files.length === 0 && earlier.length === 0) return;
     let refused: ComposerImagesNote | undefined = earlier[0];
-    if (files.length === 0) { setNote(refused); return; }
+    const outs: LeftOut[] = earlier.map((reason) => ({ name: '', reason }));
+    const nameOf = (file: Blob) => (file instanceof File ? file.name : '');
+    if (files.length === 0) { setNote(refused); setLeftOut(outs); return; }
     const mine = gen.current;
     const { prepareImage } = await load();
-    for (const file of files) {
+    for (const [i, file] of files.entries()) {
       if (gen.current !== mine) return;
-      if (now.current.length >= COMPOSER_MAX_IMAGES) { refused = 'too-many'; break; }
+      if (now.current.length >= COMPOSER_MAX_IMAGES) { refused = 'too-many'; outs.push(...files.slice(i).map((f) => ({ name: nameOf(f), reason: 'too-many' as const }))); break; }
       const ready = await prepareImage(file);
       if (gen.current !== mine) return;
-      if ('refused' in ready) { refused ??= ready.refused; continue; }
+      if ('refused' in ready) { refused ??= ready.refused; outs.push({ name: nameOf(file), reason: ready.refused }); continue; }
       const thumb = await thumbOf(ready.bytes, ready.type);
       if (gen.current !== mine) return;
-      if (now.current.length >= COMPOSER_MAX_IMAGES) { refused = 'too-many'; break; }
+      if (now.current.length >= COMPOSER_MAX_IMAGES) { refused = 'too-many'; outs.push(...files.slice(i).map((f) => ({ name: nameOf(f), reason: 'too-many' as const }))); break; }
       const image: ComposerImage = { key: ++seq.current, name: file instanceof File ? file.name : '', bytes: ready.bytes, type: ready.type, ...(thumb ? { thumb } : {}) };
       now.current = [...now.current, image];
       setImages(now.current);
     }
     setNote(refused);
-  }, []);
+    setLeftOut(outs);
+  }, [setNote]);
 
   const remove = useCallback((key: number) => {
     now.current = now.current.filter((i) => i.key !== key);
@@ -182,5 +201,5 @@ export function useComposerImages(agentKey: string) {
     return { note: 'other' };
   }, []);
 
-  return { images, note, add, remove, ship, restore, clearNote: useCallback(() => setNote(undefined), []) };
+  return { images, note, leftOut, add, remove, ship, restore, clearNote: useCallback(() => setNote(undefined), [setNote]) };
 }

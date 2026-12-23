@@ -71,26 +71,28 @@ describe('composerImagesFor', () => {
     expect(composerImagesFor(chat(), machines(), send, paste())).toEqual({ node: 'n1', agentId: 'agent-7', send, machine: 'laptop' });
     // The grant question's chat-agent set is keyed by the hub-wide id: the upload's node and id name the same agent (agent-249's N1).
     const t = composerImagesFor(chat(), machines(), send, paste());
+    if (typeof t === 'string') throw new Error(t);
     expect(`${t?.node}/${t?.agentId}`).toBe(chat().id);
   });
   it('says when the machine takes images with no words (ADR-0199 Amendment B)', () => {
     const both = machines({ capabilities: [AGENT_ATTACH_CAPABILITY, CHAT_IMAGES_ONLY_CAPABILITY] });
-    expect(composerImagesFor(chat(), both, send, paste())?.wordless).toBe(true);
-    expect(composerImagesFor(chat(), machines(), send, paste())?.wordless).toBeUndefined();
+    expect(composerImagesFor(chat(), both, send, paste())).toMatchObject({ wordless: true });
+    expect(composerImagesFor(chat(), machines(), send, paste())).not.toHaveProperty('wordless');
     // Without `agent.attach.v1` there are no images at all, whatever else the machine offers.
-    expect(composerImagesFor(chat(), machines({ capabilities: [CHAT_IMAGES_ONLY_CAPABILITY] }), send, paste())).toBeUndefined();
+    expect(composerImagesFor(chat(), machines({ capabilities: [CHAT_IMAGES_ONLY_CAPABILITY] }), send, paste())).toBe('machine');
   });
   it('offers none for a terminal agent, a path or none kind, an unlisted kind, a Shell, or a closed agent', () => {
     expect(composerImagesFor(agent(), machines(), send, paste())).toBeUndefined();
-    expect(composerImagesFor(chat({ kind: 'claude-code' }), machines(), send, paste())).toBeUndefined();
-    expect(composerImagesFor(chat({ kind: 'wrongstack' }), machines(), send, paste())).toBeUndefined();
-    expect(composerImagesFor(chat({ kind: 'old' }), machines(), send, paste())).toBeUndefined();
-    expect(composerImagesFor(chat({ kind: 'unlisted' }), machines(), send, paste())).toBeUndefined();
+    expect(composerImagesFor(chat({ kind: 'claude-code' }), machines(), send, paste())).toBe('kind');
+    expect(composerImagesFor(chat({ kind: 'wrongstack' }), machines(), send, paste())).toBe('kind');
+    expect(composerImagesFor(chat({ kind: 'old' }), machines(), send, paste())).toBe('kind');
+    expect(composerImagesFor(chat({ kind: 'unlisted' }), machines(), send, paste())).toBe('kind');
     expect(composerImagesFor(chat({ kind: 'shell' }), machines(), send, paste({ shell: { image: 'acp', prefix: '' } }))).toBeUndefined();
     expect(composerImagesFor(chat({ closed: true } as Partial<AgentTileModel>), machines(), send, paste())).toBeUndefined();
   });
   it('offers none on a machine without agent.attach.v1, away or unknown (never attachment ids a node would ignore)', () => {
-    expect(composerImagesFor(chat(), machines({ capabilities: ['agent.restart.v1'] }), send, paste())).toBeUndefined();
+    expect(composerImagesFor(chat(), machines({ capabilities: ['agent.restart.v1'] }), send, paste())).toBe('machine');
+    expect(composerImagesFor(chat(), machines(), send, () => undefined)).toBeUndefined();
     expect(composerImagesFor(chat(), machines({ online: false }), send, paste())).toBeUndefined();
     expect(composerImagesFor(chat({ machineId: 'n2' }), machines(), send, paste())).toBeUndefined();
   });

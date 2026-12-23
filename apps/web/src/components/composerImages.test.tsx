@@ -3,8 +3,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { draftImages, readDraftImages } from './draftImages';
+import { clearReloadDrafts, leftImagesNotKept, saveReloadDrafts, setDraftOwner } from '../net/reloadDrafts';
 import { idHex, sentImage } from '../net/sentImages';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ChatSource } from '../net/chat';
 import { ComposerImagesContext, type ComposerImages } from '../terminal/paneImages';
@@ -40,7 +42,7 @@ function machine(fail?: () => unknown) {
   return { send, target };
 }
 
-function show(target: ComposerImages | undefined, prompt: (a: AgentTileModel, text: string, ids?: readonly Uint8Array[]) => Promise<boolean | PromptResult>, a = agent()) {
+function show(target: ComposerImages | 'machine' | 'kind' | undefined, prompt: (a: AgentTileModel, text: string, ids?: readonly Uint8Array[]) => Promise<boolean | PromptResult>, a = agent()) {
   act(() => root.render(<ComposerImagesContext.Provider value={() => target}><PromptBox agent={a} source={source} send={prompt} /></ComposerImagesContext.Provider>));
 }
 const box = () => host.querySelector('textarea') as HTMLTextAreaElement;
@@ -66,6 +68,25 @@ async function submit() {
   await until(() => !/Sending/.test(note()));
   await settle();
 }
+
+describe('several files, some left out (t-13750)', () => {
+  it('says how many were left out, which, and why, each reason once', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    const big = new File([new Uint8Array(9 * 1024 * 1024)], 'big.png', { type: 'image/png' });
+    await pick(gif('a.gif'), new File(['hello'], 'notes.txt', { type: 'text/plain' }), big, new File(['x'], 'b.pdf', { type: 'application/pdf' }));
+    await until(() => thumbs() === 1 && note() !== '');
+    expect(thumbs()).toBe(1);
+    expect(note()).toBe(`${t('image-left-out', { count: 3, names: 'notes.txt, big.png, b.pdf' })} ${t('image-refused-type')}`);
+  });
+  it('one file left out: the words as before', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    await pick(gif('a.gif'), new File(['hello'], 'notes.txt', { type: 'text/plain' }));
+    await until(() => note() !== '');
+    expect(note()).toBe(t('image-refused-type'));
+  });
+});
 
 describe("a chat composer's images", () => {
   it('offers an image button only where the window has a target for the agent', () => {
@@ -513,3 +534,215 @@ describe("a chat composer's draft across a new draw", () => {
   });
 });
 
+describe('restoring chat drafts after a phone drops the page', () => {
+  const leave = () => window.dispatchEvent(new Event('pagehide'));
+  const reload = () => {
+    act(() => root.unmount());
+    root = createRoot(host);
+    source = { connect(on) { on([], true); return { close() {} }; } };
+  };
+  afterEach(() => {
+    window.dispatchEvent(new Event('pageshow'));
+    vi.restoreAllMocks();
+    clearReloadDrafts();
+  });
+
+  it('reserves a whole set or none of it and checks the bytes again on return', () => {
+    const image = { key: 1, bytes: GIF, name: 'one.gif', type: 'image/gif' as const };
+    const budget = { left: GIF.length };
+    expect(draftImages([image, image], budget)).toEqual({ missingImages: true });
+    expect(budget.left).toBe(GIF.length);
+    const saved = draftImages([image], budget);
+    expect(budget.left).toBe(0);
+    expect(readDraftImages(saved.images)).toEqual([image]);
+    expect(readDraftImages([{ name: 'bad.gif', data: '!!!!' }])).toBeUndefined();
+    expect(readDraftImages([{ name: 'bad.gif', data: btoa('not an image') }])).toBeUndefined();
+  });
+
+  it('cannot put back a signed-out draft from a late cleanup', async () => {
+    setDraftOwner('local', 'owner');
+    const { target } = machine();
+    show(target, vi.fn());
+    type('private');
+    await pick(gif('forgotten.gif'));
+    leave();
+    clearReloadDrafts();
+    reload();
+    setDraftOwner('local', 'owner');
+    leave();
+    show(target, vi.fn());
+    expect(box().value).toBe('');
+    expect(thumbs()).toBe(0);
+  });
+
+  it('recovers the chat already left, without putting its images in the open chat', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    type('dün yazdım');
+    await pick(gif('önce.gif'));
+    reload();
+    const other = agent({ id: 'n1/agent-5' });
+    show(target, vi.fn(), other);
+    type('different');
+    leave();
+    reload();
+    show(target, vi.fn(), other);
+    expect(box().value).toBe('different');
+    expect(thumbs()).toBe(0);
+    reload();
+    show(target, vi.fn());
+    expect(box().value).toBe('dün yazdım');
+    expect(thumbs()).toBe(1);
+  });
+
+  it('does not silently send only the words before image support is known', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    type('with picture');
+    await pick(gif('waiting.gif'));
+    leave();
+    reload();
+    const send = vi.fn(async () => true);
+    show(undefined, send);
+    expect(thumbs()).toBe(1);
+    await submit();
+    expect(send).not.toHaveBeenCalled();
+    show(target, send);
+    await submit();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['machine', 'kind'] as const)('explains why a restored image blocks sending (%s)', async (reason) => {
+    const { target } = machine();
+    show(target, vi.fn());
+    type('see this');
+    await pick(gif('waiting.gif'));
+    leave();
+    reload();
+    const send = vi.fn(async () => true);
+    show(undefined, send);
+    expect(host.querySelector('[data-image-blocked]')).toBeNull();
+    show(reason, send);
+    expect(host.querySelector('[data-image-blocked]')?.textContent).toContain(reason === 'machine' ? 'machine' : 'takes no images');
+    await submit();
+    expect(send).not.toHaveBeenCalled();
+    act(() => host.querySelector<HTMLButtonElement>('[data-composer-image-remove]')!.click());
+    expect(host.querySelector('[data-image-blocked]')).toBeNull();
+    await submit();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps waiting images without words, then clears them after a successful send', async () => {
+    const { target } = machine();
+    target.wordless = true;
+    show(target, vi.fn());
+    await pick(gif('only.gif'));
+    leave();
+    reload();
+    const send = vi.fn(async () => true);
+    show(target, send);
+    expect(thumbs()).toBe(1);
+    expect(send).not.toHaveBeenCalled();
+    await submit();
+    expect(send).toHaveBeenCalledTimes(1);
+    leave();
+    reload();
+    show(target, vi.fn());
+    expect(thumbs()).toBe(0);
+  });
+
+  it('keeps the words and warns before sending when the tab has room for no images', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    type('keep this');
+    await pick(gif('large.gif'));
+    const write = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (value.includes('large.gif')) throw new Error('quota');
+      write.call(this, key, value);
+    });
+    leave();
+    reload();
+    const send = vi.fn(async () => true);
+    show(target, send);
+    leave();
+    reload();
+    show(target, send);
+    expect(box().value).toBe('keep this');
+    expect(thumbs()).toBe(0);
+    expect(host.querySelector('[data-draft-images-lost]')).not.toBeNull();
+    // agent-305: a loss from an earlier reload is said here already and does not hold the update's Reload.
+    expect(saveReloadDrafts()).toBeUndefined();
+    await submit();
+    expect(send).not.toHaveBeenCalled();
+    act(() => host.querySelector<HTMLButtonElement>('[data-draft-images-lost] button')!.click());
+    await submit();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['other', 'owner'], ['local', 'someone']])('never restores for a different hub or person (%s / %s)', async (hub, person) => {
+    setDraftOwner('local', 'owner');
+    const { target } = machine();
+    show(target, vi.fn());
+    type('private');
+    await pick(gif('private.gif'));
+    leave();
+    setDraftOwner(hub, person);
+    reload();
+    leave();
+    show(target, vi.fn());
+    expect(box().value).toBe('');
+    expect(thumbs()).toBe(0);
+    expect(JSON.stringify(sessionStorage)).not.toContain('private');
+  });
+
+  it('writes nothing on a visible keystroke and forgets a discarded draft', async () => {
+    const { target } = machine();
+    const writes = vi.spyOn(Storage.prototype, 'setItem');
+    show(target, vi.fn());
+    type('first');
+    type('second');
+    await pick(gif('gone.gif'));
+    expect(writes).not.toHaveBeenCalled();
+    act(() => host.querySelector<HTMLButtonElement>('[data-composer-image-remove]')!.click());
+    type('');
+    leave();
+    reload();
+    show(target, vi.fn());
+    expect(box().value).toBe('');
+    expect(thumbs()).toBe(0);
+  });
+
+  // t-13424 joined with t-13750: the real path of a chat left, through the composer (not a stand-in reader).
+  const bigGif = (name: string, bytes: number) => new File([GIF, new Uint8Array(bytes - GIF.length)], name, { type: 'image/gif' });
+  const MiB = 1024 * 1024;
+
+  it('names a chat left with more images than a reload can ever keep, and keeps none of them in memory for it', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    type('look at these');
+    await pick(bigGif('huge.gif', 1.6 * MiB));
+    show(target, vi.fn(), agent({ id: 'n1/agent-5' }));
+    expect(leftImagesNotKept()).toEqual(['prompt:n1/agent-4']);
+  });
+
+  it("an image-only chat left with no room: after the reload its loss is said once, no thumbnails, and Send waits", async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    await pick(bigGif('left.gif', 0.3 * MiB));
+    const other = agent({ id: 'n1/agent-5' });
+    show(target, vi.fn(), other);
+    type('the open chat');
+    await pick(bigGif('open.gif', 1.4 * MiB));
+    expect(leftImagesNotKept()).toEqual(['prompt:n1/agent-4']);
+    leave();
+    reload();
+    const send = vi.fn(async () => true);
+    show(target, send);
+    expect(host.querySelectorAll('[data-draft-images-lost]')).toHaveLength(1);
+    expect(thumbs()).toBe(0);
+    type('now with words');
+    await submit();
+    expect(send).not.toHaveBeenCalled();
+  });
+});

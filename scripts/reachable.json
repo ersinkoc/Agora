@@ -173,6 +173,7 @@
     {"id": "phone.settings.gear", "steps": [{"hash": "#/"}, {"click": "[data-phone-settings]"}], "expect": ".page-frame main"},
     {"id": "phone.agent.session-warning", "steps": [{"hash": "#/agent/laptop%2Fagent-5"}], "expect": ".phone__top [data-no-ask='session']"},
     {"id": "phone.agent.subtitle", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}], "expect": ".phone__top [data-phone-machine]"},
+    {"id": "phone.agent.draft-images", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"chooseImage": "form [data-composer-image-add]"}], "expect": "form [data-composer-image-remove]"},
     {"id": "phone.agent.chat-composer", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}], "expect": "form textarea[aria-describedby]"},
     {"id": "phone.agent.history-menu", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}, {"click": "button[aria-label^=\"Actions for\"]"}], "expect": "[role=\"menuitem\"]:has-text(\"History\")"},
     {"id": "phone.agent.terminal-scroll", "steps": [{"hash": "#/agent/laptop%2Fagent-3"}], "expect": ".xterm-screen"},
@@ -208,6 +209,7 @@
     {"id": "phone.machine.missing", "steps": [{"hash": "#/machines/removed-machine/permissions"}], "expect": "[data-missing-machine] a[href='#/machines']"},
     {"id": "phone.machine.missing-back", "steps": [{"hash": "#/machines/removed-machine/permissions"}, {"click": "[data-missing-machine] a"}], "expect": ".machine-card__actions a[href^='#/machines/']"},
     {"id": "gallery.kit-popover", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-popover] [data-agent-use-children]"},
+    {"id": "gallery.update-left-images", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-updated] [data-updated-left-images-open]", "wait": 60000},
     {"id": "gallery.typing-lost", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-typing-lost] [data-typing-lost] button"},
     {"id": "gallery.kit-brandmark", "steps": [{"hash": "#/gallery"}], "expect": ".kit-brandmark--xl svg path"}
   ]
