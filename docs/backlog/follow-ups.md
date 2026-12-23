@@ -1081,3 +1081,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   silent for more than 20 s and ended). `log_line!` writes each part of a formatted line by itself to stderr, which is not buffered,
   and holds stderr's lock meanwhile, so another task's line waits too. The lines about a slow store go through a blocking thread
   (`log_aside` in `server/node.rs`); the others do not. A way: the macro formats first, writes once and off the task.
+- **An enrolled machine that states a new, higher hub epoch at each connection gets an audit row each time** (t-13614, read, not run).
+  The row is written once for each machine and epoch, so the same claim again adds nothing, but a new number does. Only a machine the
+  owner let in can do it, and its name is in each row. A way: count the claims of one machine and write one row a minute.
