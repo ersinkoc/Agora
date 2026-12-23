@@ -1304,7 +1304,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
-/// ADR-0019 Amendment C, C0 (t-5509): on the machine that runs the hub (its data folder is there), the release `agora update` installed
+/// ADR-0019 Amendment C, C0 (t-5509): on the machine that runs the hub ([`hub_that_keeps`]), the release `agora update` installed
 /// is kept for the hub's nodes too, exactly as `agora hub releases add` keeps it (every program of the manifest downloaded and checked,
 /// the newest three of each channel kept), under the key this update checked it with. So the window can offer it to the other machines
 /// without a second command. Never with `--unsigned`, never again for a release kept already, and never fails the command: a release
@@ -1313,12 +1313,8 @@ fn keep_for_hub(say: &Say, o: &Opts, version: &str) {
     if o.unsigned {
         return;
     }
-    // The hub's data folder: `--hub-dir`, else the one `machine.toml` names for this machine's hub (a hub set up by `agora` may keep
-    // it elsewhere than `<home>/hub`, as `hub-lan`), else `<home>/hub`.
-    let hub = match (&o.hub_dir, crate::frontdoor::load(&home())) {
-        (Some(dir), _) => dir.clone(),
-        (None, Some(m)) if m.has("hub") => m.hub_dir.clone(),
-        _ => crate::hubcli::hub_dir(o),
+    let Some(hub) = hub_that_keeps(o) else {
+        return;
     };
     if !hub.is_dir() || agora_hub::releases::dir_in(&hub).join(version).exists() {
         return;
@@ -1348,6 +1344,25 @@ fn keep_for_hub(say: &Say, o: &Opts, version: &str) {
             key!("cli-update-hub-keep-failed"),
             &[("version", version.into()), ("reason", reason.into())],
         ),
+    }
+}
+
+/// The hub's data folder releases are kept in: `--hub-dir`, else the one `machine.toml` names for this machine's hub (a hub set up by
+/// `agora` may keep it elsewhere than `<home>/hub`, as `hub-lan`), else `<home>/hub`. `None` on a machine whose settings name neither a
+/// hub nor a standby: a folder left there by an earlier hub serves no machine (214 MB a release on a Mac that had joined another hub),
+/// unless a hub started by hand answers at the address it wrote there.
+fn hub_that_keeps(o: &Opts) -> Option<PathBuf> {
+    let usual = crate::hubcli::hub_dir(o);
+    if o.hub_dir.is_some() {
+        return Some(usual);
+    }
+    match crate::frontdoor::load(&home()) {
+        Some(m) if m.has("hub") => Some(m.hub_dir),
+        Some(m) if !m.has("standby") => crate::hubcli::own_hub_addr(&usual)
+            .and_then(|a| a.parse().ok())
+            .is_some_and(crate::frontdoor::answers)
+            .then_some(usual),
+        _ => Some(usual),
     }
 }
 

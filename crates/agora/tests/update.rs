@@ -1741,7 +1741,7 @@ fn assert_staging_folder_made_private(dir: &Path, program: &Path) {
 
 /// ADR-0019 Amendment C, C0 (t-5509): `agora update` on the machine that runs the hub (its data folder is there, where `machine.toml`
 /// names it) also keeps the release for the hub's nodes, as `agora hub releases add` would, so the window can offer it. A machine
-/// without a hub folder keeps nothing; a release kept already is not fetched again; an older one asked for by name is not kept; a release
+/// without a hub folder keeps nothing, nor one that joined a hub elsewhere; a release kept already is not fetched again; an older one asked for by name is not kept; a release
 /// this program already is gets kept when the hub lacks it (a hub updated before this); a release whose other programs do not check out
 /// is reported, the update itself done, and nothing is kept.
 #[test]
@@ -1931,6 +1931,47 @@ fn update_on_the_hubs_machine_keeps_the_release_for_its_nodes() {
     );
     assert!(lan.join("releases").join("9.9.9").join(&name).is_file());
     assert!(!lan_home.join("hub").exists());
+
+    // A machine that joined a hub elsewhere keeps nothing, although an old hub folder is still there; what is in it stays.
+    let joined_home = dir.join("joined-home");
+    let left_over = joined_home.join("hub").join("releases");
+    std::fs::create_dir_all(left_over.join("0.0.2")).unwrap();
+    std::fs::copy(&key, joined_home.join("release-key")).unwrap();
+    let settings = |roles: &str| {
+        std::fs::write(
+            joined_home.join("machine.toml"),
+            format!("roles = [{roles}]\nui = \"none\"\nhub_listen = \"\"\nhub_names = []\nnode_projects = []\n"),
+        )
+        .unwrap();
+    };
+    settings("\"node\"");
+    let (ok, out, err) = run(&["--version", "9.9.9"], &joined_home);
+    assert!(ok && !out.contains("keeps release"), "{out} {err}");
+    assert!(!left_over.join("9.9.9").exists());
+    assert!(left_over.join("0.0.2").is_dir());
+    // The same machine while a hub started by hand serves from that folder: kept for it.
+    let by_hand = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    std::fs::write(
+        joined_home.join("hub").join("listen"),
+        by_hand.local_addr().unwrap().to_string(),
+    )
+    .unwrap();
+    let (ok, out, err) = run(&["--version", "9.9.9"], &joined_home);
+    assert!(
+        ok && out.contains("also keeps release 9.9.9"),
+        "{out} {err}"
+    );
+    // That hub has ended and its address file is left: nothing more is kept. A standby may become the hub, so it keeps releases.
+    drop(by_hand);
+    std::fs::remove_dir_all(left_over.join("9.9.9")).unwrap();
+    let (ok, out, err) = run(&["--version", "9.9.9"], &joined_home);
+    assert!(ok && !out.contains("keeps release"), "{out} {err}");
+    settings("\"node\", \"standby\"");
+    let (ok, out, err) = run(&["--version", "9.9.9"], &joined_home);
+    assert!(
+        ok && out.contains("also keeps release 9.9.9"),
+        "{out} {err}"
+    );
 
     // `--check` changes nothing, also on the hub's machine.
     std::fs::remove_dir_all(releases.join(current)).unwrap();

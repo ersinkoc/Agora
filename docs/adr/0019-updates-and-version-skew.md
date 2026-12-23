@@ -354,6 +354,10 @@ Built (2026-12-09, t-5509 step 0, C0 only; agent-204 OK'd it before the rest was
 - It never keeps anything with `--unsigned`, for an older release asked for by name, for one kept already, or for `--check`.
 - A release that cannot be kept is reported with the command that keeps it, and the update stays done.
 - With no release kept, Machines says so, and that `agora update` on the hub's machine keeps one.
+- Since 2026-12-23 (t-13973) a machine whose `machine.toml` names neither a hub nor a standby keeps none, although an earlier hub's
+  folder is still there: it stored 214 MB a release that no machine would fetch. `--hub-dir` still names a folder outright, and a hub
+  started by hand counts while it answers at the address in its folder. Releases already stored there stay: the folder does not say
+  which ones a person added. `agora hub releases remove VERSION` removes one.
 
 Build notes (t-5509, agent-227; agent-224 OK'd them 2026-12-10, none changes a decision above):
 - **The HubRestart guard is the program's SHA-256, not `update-pending`.** C3 step 3 named the node's `update-pending` record as the
