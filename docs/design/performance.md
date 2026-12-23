@@ -372,6 +372,10 @@ without t-13731's): the node 200 a second with no agent, 226 with 8 quiet ones, 
 keeper 21; the supervisor 0. The threads are the same with the same figures: uplink 48, inbox writer 20, keeper 21, the hub's links 52, stop
 watch, workspaces, Git and control 10 each. The other seven at 10 each are those t-13731 put to sleep. The 8 terminals took 22 there.
 
+**After the two changes, on Linux** (agent-69 on gmktec, the same count over 30 s, 8 quiet fake agents, no window; the published 0.3.97
+against `06ac0e446`): the node 226.8 → 115.9 a second, the hub 89.4 → 51.1, the keeper 20.5 → 21.4, the supervisors 0. CPU time is not
+compared: one is a release build, the other a debug build.
+
 #### How much of the idle node goes to the inbox writer? (t-13360)
 
 On WHITE at `8f4eb36c2` two instrumented release runs with 40 quiet terminals attributed 78.8% and 81.1%
