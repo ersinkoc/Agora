@@ -1,0 +1,1 @@
+- The terminal client names your own keys in its footer, its commands and its hints once a keybindings file changes them; it kept naming the default ones.

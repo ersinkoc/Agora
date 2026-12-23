@@ -6,6 +6,7 @@ pub mod commands;
 pub mod file;
 pub mod map;
 pub mod strokes;
+pub mod words;
 
 pub use map::{Keymap, Press};
 

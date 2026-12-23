@@ -11,6 +11,7 @@ Dosyada adı geçmeyen komutlar varsayılan tuşlarını korur. Her iki istemci 
   Sorun varsa dosyanın tamamı reddedilir, sorunlar listelenir ve hiçbir şey değişmez.
 - **Terminal istemcisi** için dosyayı Agora klasörüne (`$AGORA_HOME`, tanımlı değilse `~/.agora`) `keybindings.json` adıyla kaydedin.
   `agora tui` dosyayı açılışta okur. Sonraki değişiklikler bir sonraki açılışta uygulanır. Sorun varsa varsayılan tuşlar kullanılır ve alt satırda nedeni gösterilir.
+  Alt satır, komutlar ve ipuçları yürürlükteki tuşları gösterir. Tuşu olmayan komutun yanında tuş yazmaz.
 
 İstemci desteklemediği komutu dosyada tutar ve ona tuş atamaz. Böylece iki istemci için tek dosya kullanabilirsiniz.
 

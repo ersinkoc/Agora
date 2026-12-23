@@ -861,11 +861,20 @@ fn classic_of(ws: &layout_engine::Workspace) -> Option<(Vec<String>, usize)> {
 
 /// The footer's keys as they fit beside the notice: whole items (the words between ` · `), as many as fit from the first, never a
 /// word cut in half; and the mouse state after them, kept when the footer has room for it and a few keys too (whether the mouse is
-/// held is what decides whether text can be selected). The notice is never shortened here.
-fn footer_fit(width: usize, notice: &str, keys: &str, mouse: &str) -> (String, Option<String>) {
+/// held is what decides whether text can be selected), or `state`, the same without its key, where the whole does not fit. The notice
+/// is never shortened here.
+fn footer_fit(
+    width: usize,
+    notice: &str,
+    keys: &str,
+    mouse: &str,
+    state: &str,
+) -> (String, Option<String>) {
     let mut room = width.saturating_sub(text_width(notice));
-    let mouse = format!(" · {mouse}");
-    let mouse = (room >= text_width(&mouse) + FOOTER_KEYS).then_some(mouse);
+    let mouse = [mouse, state]
+        .into_iter()
+        .map(|m| format!(" · {m}"))
+        .find(|m| room >= text_width(m) + FOOTER_KEYS);
     room -= mouse.as_deref().map_or(0, text_width);
     let mut shown = String::new();
     for item in keys.split(" · ") {

@@ -350,6 +350,11 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
         ca_pem,
     };
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    // F518975: the sentences that name a key take it from the keys in force: the person's in the console, below; the plain list's are
+    // the defaults.
+    let words = say;
+    let keyed = |keys: &agora_tui::keys::Keymap| Say(agora_tui::keys::words::fill(&words.0, keys));
+    let say = &keyed(&agora_tui::keys::Keymap::default());
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     let hub_arg = [("hub", Arg::Str(addr))];
     // t-6158: a code sign-in from another machine gives the hub's screen password when the hub asks for one (ADR-0067), read here with
@@ -424,6 +429,13 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
     } else {
         None
     };
+    // ADR-0068 decision 6: the person's keys (`keybindings.json` in the Agora folder, the web window's format); the defaults when there
+    // is none, and when it cannot be used (the notice says why).
+    let keys_notice = console_state
+        .as_mut()
+        .and_then(|c| use_keys(say, &mut c.app, &keys_file()));
+    let own_words = console_state.as_ref().map(|c| keyed(&c.app.keys));
+    let say = own_words.as_ref().unwrap_or(say);
     // ADR-0113: the theme kept from the last run (none: the terminal's own colours).
     if let Some(c) = console_state.as_mut() {
         let choice = agora_tui::theme::folder::load_choice(
@@ -446,9 +458,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
         c.app.bell = c.alerts.prefs.sound;
         c.settings_file = Some(settings);
         c.alerts_tty = std::io::stdout().is_terminal();
-        // ADR-0068 decision 6: the person's keys (`keybindings.json` in the Agora folder, the web window's format); the defaults when
-        // there is none, and when it cannot be used (the notice says why).
-        if let Some(n) = use_keys(say, &mut c.app, &keys_file()) {
+        if let Some(n) = keys_notice {
             c.notice = if c.notice.is_empty() {
                 n
             } else {

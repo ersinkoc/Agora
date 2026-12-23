@@ -23,6 +23,14 @@ mod app_tests {
         s
     }
 
+    /// The sentences as the client has them, with the default keys in.
+    pub(super) fn in_words(locale: &str) -> agora_i18n::Catalog {
+        crate::keys::words::fill(
+            &agora_i18n::Catalog::for_locale(locale),
+            &crate::keys::Keymap::default(),
+        )
+    }
+
     fn rows() -> Vec<Row> {
         ["claude", "codex", "shell"]
             .iter()
@@ -151,7 +159,7 @@ mod app_tests {
     fn the_palette_fits_the_bell_command_or_marks_the_cut_in_both_languages() {
         let rows = rows();
         for (locale, query) in [("en", "bell"), ("tr", "zil")] {
-            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let catalog = in_words(locale);
             let translate = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
             let bell = translate("tui-app-cmd-bell-off", &[]);
             let ctx = Ctx {
@@ -182,7 +190,7 @@ mod app_tests {
     #[test]
     fn the_turkish_task_shortcut_names_tasks_in_the_menu_and_the_footer() {
         let rows = rows();
-        let catalog = agora_i18n::Catalog::for_locale("tr");
+        let catalog = in_words("tr");
         let translate = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
         let mut app = App::default();
         let render = |app: &App| draw_at(app, &rows, None, ColorMode::Mono, None, 320, &translate);
@@ -204,7 +212,7 @@ mod app_tests {
             ..App::default()
         };
         for locale in ["en", "tr"] {
-            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let catalog = in_words(locale);
             let translate = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
             let lines = draw_at(&app, &rows, None, ColorMode::Mono, None, 80, &translate);
             assert!(
@@ -287,14 +295,14 @@ mod app_tests {
     fn the_footer_shows_whole_keys_and_the_mouse_when_there_is_room() {
         let keys = "Ctrl K commands · Enter open · s start · q quit";
         assert_eq!(
-            footer_fit(200, "Started.  ", keys, "mouse on"),
+            footer_fit(200, "Started.  ", keys, "mouse on", "mouse on"),
             (keys.to_string(), Some(" · mouse on".to_string()))
         );
         // Narrow: the keys that fit whole, never a cut word; the mouse state waits for room.
-        let (shown, mouse) = footer_fit(40, "Started.  ", keys, "mouse on");
+        let (shown, mouse) = footer_fit(40, "Started.  ", keys, "mouse on", "mouse on");
         assert_eq!(shown, "Ctrl K commands · Enter open");
         assert_eq!(mouse, None);
-        let (shown, _) = footer_fit(12, "", keys, "mouse on");
+        let (shown, _) = footer_fit(12, "", keys, "mouse on", "mouse on");
         assert_eq!(shown, "");
     }
 
@@ -782,7 +790,7 @@ mod app_tests {
         let rows = rows();
         let mut displayed = Vec::new();
         for (locale, query, marker) in [("en", "typing", "hour"), ("tr", "yazmaya", "saat")] {
-            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let catalog = in_words(locale);
             let text =
                 |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
             let mut app = App::default();
@@ -1246,7 +1254,7 @@ mod app_tests {
     fn narrow_trees_identify_waiting_agents_even_with_a_long_translated_state() {
         let app = App::default();
         for locale in ["en", "tr"] {
-            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let catalog = in_words(locale);
             let translate = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
             let mut rows = rows();
             for (row, name) in rows.iter_mut().zip(["Ada", "Bob"]) {
@@ -3994,7 +4002,7 @@ mod layout_tests {
     fn narrow_notice_uses_the_space_above_the_footer_and_keeps_its_hint() -> Result<(), &'static str>
     {
         for locale in ["en", "tr"] {
-            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let catalog = super::app_tests::in_words(locale);
             let notice = catalog
                 .render(
                     "tui-not-trusted",

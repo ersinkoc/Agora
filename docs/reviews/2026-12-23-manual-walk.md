@@ -69,8 +69,8 @@ The pages' example keybindings, theme and layout files work as written. Then eac
 | layout: a comma left out | "this is not valid JSON" |
 | layout: a wrong field name or direction | "this is not a layout this client can read", not where (**F518974**, open) |
 
-A file that is not JSON now names the line in all three (fixed here). Own keys work, but the footer and the commands keep showing the
-default ones (**F518975**, open).
+A file that is not JSON now names the line in all three (fixed here). Own keys worked, but the footer and the commands
+kept showing the default ones (**F518975**, fixed here): they now come from the keys in force.
 
 ## Not tried
 

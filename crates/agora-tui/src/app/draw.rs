@@ -437,6 +437,17 @@ impl App {
             &notice,
             &(s.t)(keys, &[]),
             &mouse,
+            // The person's own key can be longer than the one the footer was made for: it goes before the state does.
+            if self
+                .keys
+                .bound
+                .iter()
+                .any(|b| b.own && b.command == "window.mouse")
+            {
+                mouse.split(" (").next().unwrap_or(&mouse)
+            } else {
+                &mouse
+            },
         );
         let mut foot = vec![Span::styled(notice, strong), Span::styled(keys, footer.dim)];
         if let Some(m) = mouse {

@@ -194,6 +194,16 @@ impl Catalog {
         self.messages.keys().map(String::as_str)
     }
 
+    /// The source text of message `id`, as [`Catalog::render`] reads it.
+    pub fn source(&self, id: &str) -> Option<&str> {
+        self.messages.get(id).map(|b| b.trim_matches(FLUENT_BLANK))
+    }
+
+    /// Replaces the source text of message `id`.
+    pub fn set(&mut self, id: &str, body: String) {
+        self.messages.insert(id.to_string(), body);
+    }
+
     /// Render message `id`. Missing placeholders render as the empty string. As in Fluent, the blank around a message's
     /// value is trimmed from its source, before anything is interpolated, never from the result: a string literal at either
     /// end (`{" "}· removed`) and an argument's own spaces stay in the rendered text.

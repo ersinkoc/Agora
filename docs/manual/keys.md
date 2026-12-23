@@ -11,7 +11,7 @@ same file with the same rules, so a file is valid in one exactly when it is vali
   `keybindings.json`. A problem refuses the whole file and is listed; nothing changes.
 - **Terminal client:** save it as `keybindings.json` in the Agora folder (`$AGORA_HOME`, else `~/.agora`). `agora tui` reads it when
   it starts; a file changed later is used after the next start. When the file has a problem, the default keys are in force and the
-  footer says why.
+  footer says why. The footer, the commands and every "press ..." name the keys in force; a command without a key shows none.
 
 A command one client does not have (the other client's) is kept and binds nothing there, so one file can serve both.
 

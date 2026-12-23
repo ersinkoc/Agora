@@ -155,6 +155,35 @@ impl Keymap {
             .collect()
     }
 
+    /// The first key of a command that does run it when it is pressed (in the list, or with `tab` inside an agent's tab): a key another
+    /// command's own key or chord takes first is not one. What the sentences show
+    /// ([`super::words`]); whether the command has something to act on now (a selected agent) is not asked, as it never was.
+    pub fn reachable(&self, command: &str, tab: bool) -> Option<&Binding> {
+        self.bound.iter().enumerate().find_map(|(i, b)| {
+            let taken = |o: &Bound| o.command != b.command && self.acts(o, true, tab);
+            let good = b.command == command
+                && self.acts(b, true, tab)
+                && !self.bound[..i]
+                    .iter()
+                    .any(|o| o.binding == b.binding && taken(o))
+                && !(b.binding.len() == 1
+                    && !tab
+                    && self.bound.iter().any(|o| {
+                        o.binding.len() == 2
+                            && o.binding[0] == b.binding[0]
+                            && self.acts(o, true, tab)
+                    }));
+            good.then_some(&b.binding)
+        })
+    }
+
+    /// Whether the person's file gave `command` this key.
+    pub fn is_own(&self, command: &str, binding: &Binding) -> bool {
+        self.bound
+            .iter()
+            .any(|b| b.own && b.command == command && b.binding == *binding)
+    }
+
     /// One key pressed. `list`: the agent list has the keyboard (else the details, or `tab`: an agent's tab). `chord` is the first key
     /// of a chord waiting since its time; it is taken here, and set again when this key starts one.
     pub fn press(
