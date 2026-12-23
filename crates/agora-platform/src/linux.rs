@@ -4093,8 +4093,9 @@ fn node_holds(pid: u32, members: &[u32]) -> bool {
 }
 
 /// [`crate::end_orphan_job_scopes`] on Linux: each running job scope whose node no longer holds it has what is left in it ended at
-/// once; then each failed job scope's record whose node is gone is cleared. Another live node's scopes (a second node of this user, a
-/// test's) are never touched. The look-up of failed units passes systemctl one fixed pattern, never a name from elsewhere.
+/// once; then each failed job scope's record whose node is gone is cleared. This is for the whole user on purpose, whatever home the dead
+/// node had: no job is meant to outlive its node (ADR-0197), so a neighbour only ends it earlier. Another live node's scopes (a second
+/// node of this user, a test's) are never touched. The look-up of failed units passes systemctl one fixed pattern, never a name from elsewhere.
 pub(crate) fn end_orphan_job_scopes() -> usize {
     if !user_scopes() {
         return 0;

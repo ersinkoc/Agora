@@ -16,6 +16,7 @@ mod fake_agent_bin;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use agora_node::control::Client;
@@ -242,6 +243,9 @@ fn a_job_ends_with_its_node(
     if !agora_platform::PTY_SUPPORTED || !agora_platform::HOLDER_BUILT {
         return;
     }
+    // One case at a time: the node one starts would end the job another's killed node left.
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let mut rig = Rig::new(tag, no_scopes);
     let (agent, agent_process) = rig.agent();
     // A process that is no job's, in a session of its own as a job is.
@@ -309,8 +313,27 @@ fn a_stopped_nodes_jobs_leave_nothing_running() {
     });
 }
 
-/// The kill leaves the two that the watcher's one `SIGTERM` does not end; the next node ends them.
-fn a_killed_nodes_job_ends(tag: &str, no_scopes: bool) {
+/// The kill leaves the two that the watcher's one `SIGTERM` does not end; the next node ends them. On Linux a node that another test
+/// program starts in between ends a dead node's job scope first ([`agora_platform::end_orphan_job_scopes`]): then nothing is left to see
+/// and the case is played again, so a pass always means the two were left and then gone.
+fn a_killed_nodes_job_ends(tags: [&str; 3], no_scopes: bool) {
+    let shared = cfg!(target_os = "linux") && !no_scopes;
+    for tag in tags {
+        let mut seen = true;
+        a_killed_nodes_job_ends_once(tag, no_scopes, |runs| {
+            seen = !shared || runs != [false; 4];
+            if seen {
+                assert_eq!(runs, [false, false, true, true], "what the kill left");
+            }
+        });
+        if seen {
+            return;
+        }
+    }
+    panic!("three times nothing was left after the kill: another node was faster each time, or the kill now ends everything");
+}
+
+fn a_killed_nodes_job_ends_once(tag: &str, no_scopes: bool, mut left: impl FnMut(&[bool])) {
     a_job_ends_with_its_node(tag, no_scopes, |rig, last, started| {
         #[cfg(target_os = "linux")]
         if no_scopes {
@@ -326,19 +349,19 @@ fn a_killed_nodes_job_ends(tag: &str, no_scopes: bool) {
             .iter()
             .map(agora_platform::process_still_running)
             .collect();
-        assert_eq!(runs, [false, false, true, true], "what the kill left");
+        left(&runs);
         rig.start_node();
     });
 }
 
 #[test]
 fn a_killed_nodes_jobs_leave_nothing_running_once_a_node_starts() {
-    a_killed_nodes_job_ends("k", false);
+    a_killed_nodes_job_ends(["k", "l", "m"], false);
 }
 
 /// On Linux the job's scope is swept by the next node too: here there is none, so only what the node kept says what was the job's.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_killed_nodes_jobs_leave_nothing_running_without_a_scope() {
-    a_killed_nodes_job_ends("n", true);
+    a_killed_nodes_job_ends(["n", "o", "p"], true);
 }
