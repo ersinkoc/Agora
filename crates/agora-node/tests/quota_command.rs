@@ -4,7 +4,9 @@
 //! within five minutes. The agents are plain shells; never a real tool or account.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::{Path, PathBuf};
+#[path = "private_home/session.rs"]
+mod session;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -68,15 +70,8 @@ fn a_kinds_usage_command_reaches_the_event_log_as_numbers_only_once_for_the_kind
         eprintln!("skipped: needs sh scripts and a PTY");
         return;
     }
-    let dir: PathBuf = std::env::temp_dir().join(format!(
-        "agora-quota-cmd-e2e-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
+    let scratch = session::Session::new();
+    let dir = scratch.0.clone();
     let repo = dir.join("myproject");
     let home = dir.join("home");
     std::fs::create_dir_all(&repo).unwrap();
@@ -167,7 +162,6 @@ resets = "reset_time"
     let runs = std::fs::read_to_string(dir.join("runs")).unwrap_or_default();
     let log = format!("{:?}", n.events.events_after(0));
     drop(n);
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(got.len(), 2, "{got:?}");
     let by = |w: &str| got.iter().find(|q| q.window == w).unwrap();
     let (seven, five_h) = (by("seven_day"), by("five_hour"));

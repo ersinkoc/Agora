@@ -21,13 +21,19 @@ impl Session {
         {
             let bin = session.0.join("tools");
             std::fs::create_dir(&bin).unwrap();
-            for name in ["git", "sh", "sleep"] {
+            for name in ["git", "sh", "sleep", "cat"] {
                 agora_platform::symlink(&folder(name).join(name), &bin.join(name)).unwrap();
             }
             std::env::set_var("PATH", bin);
         }
         #[cfg(not(unix))]
-        std::env::set_var("PATH", folder("git"));
+        {
+            // `sh` comes with Git, in a folder of its own that not every install puts on PATH.
+            let sh = std::env::split_paths(&path)
+                .find(|dir| agora_platform::runnable_program_in(dir, "sh"));
+            let folders = std::iter::once(folder("git")).chain(sh);
+            std::env::set_var("PATH", std::env::join_paths(folders).unwrap());
+        }
         std::env::set_var("GIT_CONFIG_GLOBAL", session.0.join("no-gitconfig"));
         session
     }

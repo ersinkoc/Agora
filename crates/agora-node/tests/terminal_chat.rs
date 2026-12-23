@@ -5,7 +5,9 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
-use std::path::{Path, PathBuf};
+#[path = "private_home/session.rs"]
+mod session;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -99,9 +101,10 @@ fn a_terminal_agents_conversation_streams_from_its_session_file() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
-    let dir: PathBuf =
-        std::env::temp_dir().join(format!("agora-terminal-chat-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    // Before the private home takes over PATH: this may build the fake agent with Cargo.
+    let _ = fake_agent_bin::path();
+    let scratch = session::Session::new();
+    let dir = scratch.0.clone();
     let repo = dir.join("myproject");
     let home = dir.join("home");
     std::fs::create_dir_all(&repo).unwrap();
@@ -321,5 +324,4 @@ fn a_terminal_agents_conversation_streams_from_its_session_file() {
     }
     drop(c);
     drop(n);
-    let _ = std::fs::remove_dir_all(dir);
 }

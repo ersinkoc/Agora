@@ -3,8 +3,10 @@
 //! A file of another directory never counts. The agent is a plain shell; the file is written by the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "private_home/session.rs"]
+mod session;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -81,8 +83,8 @@ fn a_running_agents_plan_limits_reach_the_event_log_as_numbers_only() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
-    let dir: PathBuf = std::env::temp_dir().join(format!("agora-quota-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let scratch = session::Session::new();
+    let dir = scratch.0.clone();
     let repo = dir.join("myproject");
     let home = dir.join("home");
     std::fs::create_dir_all(&repo).unwrap();
@@ -239,5 +241,4 @@ resets = "payload.rate_limits.secondary.resets_at"
         stop_helpers: false,
     }));
     drop(n);
-    let _ = std::fs::remove_dir_all(dir);
 }
