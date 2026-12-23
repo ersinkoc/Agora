@@ -116,7 +116,8 @@
     {"id": "home.working-card-opens", "steps": [{"hash": "#/home/overview"}, {"click": "main [data-working-card]"}], "expect": "main[data-place=\"agents\"]", "wait": 20000},
     {"id": "agent.chat-stop-turn", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"click": "form [data-stop-turn]"}], "expect": "form [data-send]", "wait": 20000},
     {"id": "home.overview-needs-link", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}, {"fill": "form textarea", "text": "ask"}, {"click": "form [data-send]"}, {"hash": "#/home/overview"}], "expect": "main[data-place=\"home\"] [data-home-needs-link]", "wait": 20000},
-    {"id": "home.overview-needs-link-opens", "steps": [{"hash": "#/home/overview"}, {"click": "main [data-home-needs-link]"}], "expect": "main[data-place=\"home\"] button:has-text(\"Deny\")", "wait": 20000}
+    {"id": "home.overview-needs-link-opens", "steps": [{"hash": "#/home/overview"}, {"click": "main [data-home-needs-link]"}], "expect": "main[data-place=\"home\"] button:has-text(\"Deny\")", "wait": 20000},
+    {"id": "agent.chat-image-limit", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"chooseImage": "form [data-composer-image-add]", "count": 7}], "expect": "form [data-composer-images-note]:has-text(\"Up to 6 images per message.\")"}
   ],
   "tablet": [
     {"id": "layout.machines-update", "steps": [{"hash": "#/machines"}], "expect": ".shell-main-head [data-update-all-agents]"},

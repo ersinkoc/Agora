@@ -1,0 +1,1 @@
+- English and Turkish error messages now suggest a next step, including how to reopen an unavailable preview (t-13526).

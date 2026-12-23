@@ -92,7 +92,7 @@ describe('the Preview pane', () => {
       await act(async () => { vi.advanceTimersByTime(4999); });
       expect(host.querySelector('[role="alert"]')).toBeNull();
       await act(async () => { vi.advanceTimersByTime(1); });
-      expect(host.querySelector('[role="alert"]')?.textContent).toContain('That preview has ended.');
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('This preview is unavailable. Check that the server is running, then open a new preview for its port.');
       await render(announced(), a);
       expect(a.enter).toHaveBeenCalledOnce();
     } finally { vi.useRealTimers(); }
@@ -104,7 +104,7 @@ describe('the Preview pane', () => {
     await act(async () => { button('View')!.click(); });
     await render(announced(), a);
     expect(a.enter).toHaveBeenCalledOnce();
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('That preview has ended.');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('This preview is unavailable. Check that the server is running, then open a new preview for its port.');
   });
 
   it('shows a second refusal without waiting again', async () => {
@@ -114,7 +114,7 @@ describe('the Preview pane', () => {
     await render(announced(), a);
     await render(announced(), a);
     expect(a.enter).toHaveBeenCalledTimes(2);
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('That preview has ended.');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('This preview is unavailable. Check that the server is running, then open a new preview for its port.');
   });
 
 

@@ -80,13 +80,13 @@ describe('an Activity outcome', () => {
 
   it('leaves out what a parameter it does not know would have said, in every language', () => {
     expect(errorText('approval.signature_invalid')).toBe('Could not verify the answer.');
-    expect(errorText('auth.forbidden')).toBe('You are not allowed to do this.');
-    expect(errorText('auth.forbidden', { action: 'agent.start' })).toBe('You are not allowed to do this (agent.start).');
+    expect(errorText('auth.forbidden')).toBe('You are not allowed to do this. The owner of this Agora can review your access.');
+    expect(errorText('auth.forbidden', { action: 'agent.start' })).toBe('You are not allowed to do this (agent.start). The owner of this Agora can review your access.');
     expect(errorText('no.such_code')).toBeUndefined();
     // Turkish puts the approval first: without it the caller supplies the fallback.
     setLanguage('tr');
     expect(errorText('approval.signature_invalid')).toBeUndefined();
-    expect(errorText('auth.forbidden')).toBe('Bunu yapmaya izniniz yok.');
+    expect(errorText('auth.forbidden')).toBe('Bunu yapmaya izniniz yok. Bu Agora\'nın sahibi erişim izninizi gözden geçirebilir.');
   });
 
   // Review of 08789c34b: "Is too large (limit:)", "Is in use by agent until", "Is not signed in on machine X".
@@ -97,7 +97,7 @@ describe('an Activity outcome', () => {
     expect(errorText('node.resource_limit')).toBeUndefined(); // "Machine limit reached for." would be cut short
     expect(errorText('mesh.body_too_large')).toBe('The message is too large. Send a reference instead.');
     expect(errorText('mesh.too_many_refs')).toBe('Too many references.');
-    expect(errorText('node.offline', { node_id: 'rm-two' })).toBe('Machine rm-two is not connected.');
+    expect(errorText('node.offline', { node_id: 'rm-two' })).toBe('Machine rm-two is not connected. Check that it is on, connected to the network and running Agora, then try again.');
   });
 });
 

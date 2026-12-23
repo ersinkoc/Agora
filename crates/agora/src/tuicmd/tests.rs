@@ -1208,7 +1208,7 @@ mod forget_tests {
             .to_info();
         assert_eq!(
             forget_notice(&tr, Err(denied)),
-            "Kaldırılamadı: Bunu yapmaya izniniz yok (ajanı kaldırma)."
+            "Kaldırılamadı: Bunu yapmaya izniniz yok (ajanı kaldırma). Bu Agora'nın sahibi erişim izninizi gözden geçirebilir."
         );
     }
 

@@ -135,6 +135,11 @@ describe('uploadImage', () => {
   });
 
   it("ends on the node's refusal without retrying, and on a grant question so the pane can ask", async () => {
+    for (const [limit, refused] of [['16', 'uploads-busy'], ['64', 'files-full']] as const) {
+      const full = target([() => err('attach.too_many', { limit })]);
+      expect(await uploadImage(full.t as never, new Uint8Array(5), 'image/png')).toEqual({ refused });
+      expect(full.sent).toHaveLength(1);
+    }
     const big = target([() => err('attach.too_large', { limit: '32' })]);
     expect(await uploadImage(big.t as never, new Uint8Array(5), 'image/png')).toEqual({ refused: 'agent-full' });
     expect(big.sent.length).toBe(1);

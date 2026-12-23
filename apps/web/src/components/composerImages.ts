@@ -34,6 +34,8 @@ const NOTE_KEY: Record<ComposerImagesNote, string> = {
   type: 'image-refused-type',
   'too-large': 'image-refused-too-large',
   'too-many': 'image-refused-too-many',
+  'uploads-busy': 'image-refused-uploads-busy',
+  'files-full': 'image-refused-files-full',
   'agent-full': 'image-refused-agent-full',
   other: 'image-refused-other',
 };

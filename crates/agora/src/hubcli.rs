@@ -3244,7 +3244,9 @@ mod ssh_install_message_tests {
                 assert!(shown.contains('…'));
                 if !suffix.is_empty() {
                     assert!(
-                        shown.ends_with("a signature did not check out (the downloaded release).")
+                        shown.ends_with(
+                            "a signature did not check out (the downloaded release). Wait for a verified release before trying again."
+                        )
                     );
                 }
             }

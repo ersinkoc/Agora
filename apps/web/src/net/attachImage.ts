@@ -63,12 +63,17 @@ export function attachmentId(): Uint8Array {
 }
 
 /** Why an image cannot go, as the node says it (its stable codes) or as the window finds before uploading. */
-export type AttachRefusal = 'type' | 'too-large' | 'too-many' | 'agent-full' | 'other';
+export type AttachRefusal = 'type' | 'too-large' | 'too-many' | 'uploads-busy' | 'files-full' | 'agent-full' | 'other';
 
 /** The node's stable error code (and its `limit` parameter) as a refusal. */
 export function refusalOf(code: string, limit?: string | number): AttachRefusal {
   if (code === 'attach.type_unsupported') return 'type';
-  if (code === 'attach.too_many') return 'too-many';
+  // agora-node/src/attachments.rs reports UPLOADS (16), FILES (64) or PER_MESSAGE (6).
+  if (code === 'attach.too_many') {
+    if (Number(limit) === 16) return 'uploads-busy';
+    if (Number(limit) === 64) return 'files-full';
+    return 'too-many';
+  }
   if (code === 'attach.too_large') return Number(limit) === 32 ? 'agent-full' : 'too-large';
   return 'other';
 }
@@ -78,6 +83,8 @@ export const REFUSAL_KEY: Record<AttachRefusal, string> = {
   type: 'image-refused-type',
   'too-large': 'image-refused-too-large',
   'too-many': 'image-refused-too-many',
+  'uploads-busy': 'image-refused-uploads-busy',
+  'files-full': 'image-refused-files-full',
   'agent-full': 'image-refused-agent-full',
   other: 'image-refused-other',
 };

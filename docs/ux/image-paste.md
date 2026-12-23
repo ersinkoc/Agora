@@ -61,6 +61,8 @@ so a person learns it at once and not after an upload:
 | `attach.type_unsupported` | not PNG, JPEG, GIF or WebP by its leading bytes (an SVG never) | Only PNG, JPEG, GIF and WebP images can be sent. | Yalnızca PNG, JPEG, GIF ve WebP görselleri gönderilebilir. |
 | `attach.too_large` (8) | over 8 MiB after shrinking | This image is too big to send (up to 8 MB). | Bu görsel gönderilemeyecek kadar büyük (en çok 8 MB). |
 | `attach.too_many` | a 7th image on one message | Up to 6 images per message. | Bir iletide en çok 6 görsel. |
+| `attach.too_many` (16) | 16 uploads in progress | This agent has 16 image uploads in progress. Wait for one to finish and try again. | Bu ajana aynı anda 16 görsel yükleniyor. Birinin bitmesini bekleyip yeniden deneyin. |
+| `attach.too_many` (64) | 64 images held | This agent already has 64 images. Start another agent to send more. | Bu ajanda 64 görsel var. Daha fazlasını göndermek için başka bir ajan başlatın. |
 | `attach.too_large` (32) | the agent holds 32 MiB | This agent holds as many images as it can. They are cleared when it ends. | Bu ajan alabileceği kadar görsel tutuyor. Ajan bitince silinir. |
 | `attach.unknown` / other | anything else | The image could not be sent. Try again. | Görsel gönderilemedi. Yeniden deneyin. |
 
