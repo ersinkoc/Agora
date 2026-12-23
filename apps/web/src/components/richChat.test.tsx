@@ -417,6 +417,17 @@ describe('a prompt whose answer was lost on the way (F518530)', () => {
     expect(c.keys()[1]).not.toBe(c.keys()[0]);
   });
 
+  it('keeps its key after a machine that was not connected, so a link that ended after it arrived cannot bring it twice (t-13602)', async () => {
+    const c = await lost({ ok: false, code: 'node.offline' });
+    c.send.mockResolvedValue({ ok: true });
+    await c.submit();
+    expect(c.keys()[1]).toBe(c.keys()[0]);
+    const d = await lost({ ok: false, code: 'node.offline' });
+    d.write('go on');
+    await d.submit();
+    expect(d.keys()[1], 'changed words are a new message').not.toBe(d.keys()[0]);
+  });
+
   it('keeps its key while the window has no link to send it on', async () => {
     const c = await lost(gone);
     c.send.mockResolvedValue({ ok: false, code: 'node.offline' });

@@ -1,3 +1,4 @@
+import type { Outcome } from '../net/errorText';
 import { createContext } from 'react';
 import type { AgentTileModel } from '../model';
 import type { ActionResult } from '../net/refusal';
@@ -18,7 +19,10 @@ export const ChatActionsContext = createContext<ChatActions>({});
 
 // The outcome of sending a prompt, when the app tells more than yes or no.
 // `unanswered` (F518530): it was sent and no answer came, so it may have arrived.
-export interface PromptResult { ok: boolean; queued?: boolean; code?: string; unanswered?: boolean }
+// `params` (t-13602): what the refusal named, so the composer can say what happened.
+export interface PromptResult { ok: boolean; queued?: boolean; code?: string; params?: Readonly<Record<string, string>>; unanswered?: boolean }
+/** t-13602: a message's outcome when its refusal has no words of its own here. */
+export const PROMPT_OUTCOME: Outcome = { general: 'prompt-failed', notDone: 'prompt-not-sent', uncertain: 'prompt-uncertain' };
 /** Why a prompt did not go through, as the composer says it: too many waiting, the agent did not take it in time (ADR-0110), the agent
  *  stopped (ADR-0110), its answer was lost on the way (F518530, `PromptResult.unanswered`), or anything else. */
 export type PromptFailure = 'full' | 'no_answer' | 'exited' | 'unanswered' | 'failed';

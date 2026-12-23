@@ -396,6 +396,52 @@ start-node-restart-needed = Agora on that machine was updated while it was runni
 start-limit = That machine is at its limit. Stop an agent and try again.
 start-disk-full = That machine's disk is full or nearly full. Free some space on it, then try again.
 start-failed = The agent did not start. Try again.
+# t-13602: what happened, for a refusal any command can meet (apps/web/src/net/errorText.ts `refusalSentence`), and each flow's outcome.
+refused-offline = { $named ->
+    [yes] { $machine } is not connected.
+   *[no] That machine is not connected.
+}
+refused-unknown-machine = { $named ->
+    [yes] Your Agora does not know { $machine } any more.
+   *[no] Your Agora does not know that machine any more.
+}
+refused-hub-unreachable = Your Agora could not be reached.
+refused-window-offline = This window is not connected to your Agora.
+refused-link-lost = Your connection to your Agora ended before the answer.
+refused-forbidden = { $named ->
+    [yes] You are not allowed to do this on { $machine }.
+   *[no] You are not allowed to do this on that machine.
+}
+refused-role = Your role does not allow this here. Ask the owner if you need it.
+refused-old-machine = { $named ->
+    [yes] Agora on { $machine } is too old for this. Update it there.
+   *[no] Agora on that machine is too old for this. Update it there.
+}
+refused-policy = { $named ->
+    [yes] The policy of { $machine } does not allow this.
+   *[no] That machine's policy does not allow this.
+}
+refused-limit = { $named ->
+    [yes] { $machine } is at its limit.
+   *[no] That machine is at its limit.
+}
+refused-rate = Too many requests in a short time.
+refused-try-again = Try again in a moment.
+refused-on-machine = { $machine }: { $sentence }
+refused-confined = { $named ->
+    [yes] { $machine } confines its agents, and { $kind } cannot be confined there, so it was not started.
+   *[no] That machine confines its agents, and { $kind } cannot be confined there, so it was not started.
+}
+refused-agent-gone = { $named ->
+    [yes] That agent is no longer on { $machine }.
+   *[no] That agent is no longer on that machine.
+}
+prompt-not-sent = The message was not sent.
+prompt-uncertain = It may have arrived: look above before you send it again.
+approval-not-taken = Your answer was not taken.
+approval-uncertain = Your answer may have arrived: if the request is still here once the machine is back, answer it again.
+start-not-started = The agent was not started.
+start-uncertain = It may have started: look at that machine's agents before you start another.
 start-needs-sign-in = This agent needs signing in on that machine before it can start. Its owner can sign it in from their window, or sign in there with the agent's own login; then start it again.
 start-sign-in-confined = This agent signs in only through a browser, which it cannot open on that machine while it is confined to its folder. Sign it in there with the agent's own login in a terminal, then start it again.
 signin-passkey = Use a passkey

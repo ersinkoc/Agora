@@ -1,6 +1,8 @@
 // What the start window says when a start was refused for a reason without its own handling in App's `launchAgent`: the locale key for
 // the refusal's stable code, and the general "did not start" sentence for any other code.
 
+import type { Outcome } from './errorText';
+
 const KEYS: Record<string, string> = {
   'agent.mode_unsupported': 'start-directory-agent-unsupported',
   'approval.signature_invalid': 'approval-not-trusted',
@@ -49,3 +51,9 @@ export function refusalCode(e: unknown, command: string): string | undefined {
 /** The locale key for a refused start's code. */
 export const startRefusalKey = (code: string | undefined): string =>
   code !== undefined && Object.prototype.hasOwnProperty.call(KEYS, code) ? KEYS[code] as string : 'start-failed';
+
+/** t-13602: a start's outcome when its refusal has no words of its own here. A start that may have happened says to look before starting
+ *  another (a second start would be a second agent). */
+export const START_OUTCOME: Outcome = { general: 'start-failed', notDone: 'start-not-started', uncertain: 'start-uncertain', sharedSaysIt: true };
+/** t-13602: a refused start with no words of its own here, kept whole so the start window can say what happened. */
+export interface StartRefused { readonly refusal: { readonly code: string; readonly params?: Readonly<Record<string, string>>; readonly unanswered?: boolean } }

@@ -127,7 +127,8 @@ import { canStartFor, forgetGiveSupport, forgetOffline, givableTasks, giveAsk, g
 import { GiveContext, GiveDialog, type GiveApi } from './components/GiveTask';
 import { plainProse } from './components/boardColumns';
 import { failure, type ActionResult } from './net/refusal';
-import { refusalCode, startRefusalKey } from './net/startRefusal';
+import { refusalCode, startRefusalKey, type StartRefused } from './net/startRefusal';
+import { stringParams } from './net/errorText';
 import { accountRefusal, accountsOf, rememberAccounts, setAccountResolver, type AccountRow } from './net/accounts';
 import { sessionsOf, type SessionRow } from './net/sessions';
 import { useUsageReport } from './net/useUsage';
@@ -612,7 +613,7 @@ export function App() {
   useEffect(() => { if (finishedInstalls) settleInstalls(finishedInstalls); }, [finishedInstalls]);
   // The ordinary start command (ADR-0052, ADR-0059, ADR-0066), signed by this device: the new agent's id on its machine, or the refusal's
   // locale key. "Start an agent" and "Start a new agent for this task" (ADR-0095 step 3) both start through this and nothing else.
-  const launchAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string; session?: string; prompt?: PromptSelection }): Promise<{ agentId: string } | { failure: string }> => {
+  const launchAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string; session?: string; prompt?: PromptSelection }): Promise<{ agentId: string } | { failure: string; refusal?: StartRefused['refusal'] }> => {
     try {
       if (!api || !device) return { failure: 'approval-not-trusted' };
       // ADR-0059: the device signs the chosen launch options too, so the hub can neither add nor remove one.
@@ -649,14 +650,16 @@ export function App() {
       if (code === 'protocol.capability_missing' && launch.session) return { failure: 'start-session-unsupported' };
       if (code === 'protocol.capability_missing' && launch.settings.length > 0) return { failure: 'start-settings-unsupported' };
       if (code === 'protocol.capability_missing' && launch.ids.length > 0) return { failure: 'start-options-unsupported' };
-      return { failure: startRefusalKey(code) };
+      const key = startRefusalKey(code);
+      // t-13602: a code with no words of its own here is kept whole, so the start window can say what happened.
+      return key === 'start-failed' && code ? { failure: key, refusal: { code, ...(stringParams(e) ? { params: stringParams(e) } : {}), ...(typeof (e as { unanswered?: unknown }).unanswered === 'boolean' ? { unanswered: (e as { unanswered: boolean }).unanswered } : {}) } } : { failure: key };
     }
   }, [api, device, live, role, changes]);
-  const startAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string; session?: string; prompt?: PromptSelection }, first?: FirstMessage): Promise<string | undefined> => {
+  const startAgent = useCallback(async (node: string, info: DirectoryInfo, kind: string, separateWorktree: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string; session?: string; prompt?: PromptSelection }, first?: FirstMessage): Promise<string | StartRefused | undefined> => {
     const r = await launchAgent(node, info, kind, separateWorktree, acceptIdentityChange, launch);
     // t-606 (t-621 F4): the start window steps aside for the sign-in card (shown again even if put off before).
     if ('failure' in r && r.failure === SIGN_IN_CARD) { setSignInLater(new Set()); setStarting(false); return undefined; }
-    if ('failure' in r) return r.failure;
+    if ('failure' in r) return r.refusal ? { refusal: r.refusal } : r.failure;
     const id = r.agentId;
     // docs/ux/sidebar-projects.md: the project's usual agent on this device is the kind last started in it (a terminal is not one).
     if (kind !== 'shell') rememberProjectStart(info.projectId, { node, kind, path: info.path });
@@ -837,7 +840,7 @@ export function App() {
       forgetSkipAnswer(a.id);
       const code = refusalCode(e, 'ApprovalResolve');
       if (isUntrustedRefusal(code, timed)) setUntrustedApprovals((m) => new Map(m).set(a.id, a.node));
-      else setNotice(approvalNotice(e, timed, a.id));
+      else setNotice(approvalNotice(e, timed, a.id, a.machineName || undefined));
       return false;
     }
   }, [api, device]);
@@ -1595,7 +1598,7 @@ export function App() {
       const r = ok.agentPrompt;
       if (r) setRich((s) => (s.has(a.id) ? s : new Set(s).add(a.id)));
       return { ok: true, queued: !!r?.queued };
-    } catch (e) { return { ok: false, code: (e as { code?: string }).code, unanswered: answerLost(e as { code?: string; unanswered?: boolean }) }; }
+    } catch (e) { return { ok: false, code: (e as { code?: string }).code, params: stringParams(e), unanswered: answerLost(e as { code?: string; unanswered?: boolean }) }; }
   }, [api]);
 
   // ADR-0096: a ready agent's instruction, sent as its first message once it is in the view and between turns (readyAgent/instruction.ts).

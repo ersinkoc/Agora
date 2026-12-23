@@ -79,3 +79,104 @@ export function sharedRefusal(key: string, general: string, refusal: unknown): s
 export function refusalWords(key: string, general: string, refusal: unknown): string {
   return sharedRefusal(key, general, refusal) ?? t(key);
 }
+
+// t-13602 (agent-305): a refusal a flow has no words of its own for, said once for every flow.
+/** What happened, in this window's own words, for the refusals any command can meet: the shared error words name machines by their id,
+ *  say "this machine" for another one, and show protocol names (a capability, a rule, a command's schema name). */
+const WINDOW_WORDS: Readonly<Record<string, string>> = {
+  'node.offline': 'refused-offline',
+  'node.unknown': 'refused-unknown-machine',
+  'hub.unreachable': 'refused-hub-unreachable',
+  'auth.forbidden': 'refused-forbidden',
+  role: 'refused-role',
+  'protocol.capability_missing': 'refused-old-machine',
+  'node.policy_denied': 'refused-policy',
+  'node.resource_limit': 'refused-limit',
+  'node.resource_limit.disk': 'start-disk-full',
+  'approval.signature_invalid': 'approval-not-trusted',
+  'approval.expired': 'approval-clock-off',
+  'rate.limited': 'refused-rate',
+  'agent.sandbox_unavailable': 'refused-confined',
+  'agent.not_found': 'refused-agent-gone',
+};
+/** Window words that say the outcome themselves ("so it was not started", "no longer there"): no second one after them. */
+const COMPLETE = new Set(['agent.sandbox_unavailable', 'agent.not_found']);
+/** The command may have reached the machine all the same: the hub says `node.offline` both when it could not send it and when the
+ *  machine's link ended before its answer (server/commands.rs), and `node.timeout` when no answer came in time, so the flow never says it
+ *  was not done. */
+// Read off docs/specs/error-codes.md with one question, "can this come after the effect?" (agent-305): an adapter that did not confirm
+// the call (ADR-0110), an input no kept receipt confirms, an adapter that crashed after the text was handed over, a mesh bridge that lost
+// the call or its answer (ADR-0075).
+export const UNCERTAIN: ReadonlySet<string> = new Set(['node.offline', 'node.timeout', 'hub.unreachable', 'adapter.no_answer', 'agent.input_unknown',
+  'adapter.crashed', 'mesh.unavailable']);
+/** Trying again can work: the machine comes back, room frees up, the minute passes. Nothing else says "Try again". */
+const AGAIN = new Set(['node.resource_limit', 'rate.limited']);
+/** Refusals with nothing in them a person can act on: the flow's general sentence, each for its reason. */
+export const STAYS_GENERAL: Readonly<Record<string, string>> = {
+  internal: 'a failure inside Agora; its reference is in the machine\'s log',
+  'protocol.invalid_message': 'this window sent something the machine could not read: a fault of the window, not of the person',
+  'auth.unauthenticated': 'the window signs in again by itself',
+};
+// A protocol identifier as a refusal's parameter: a dotted code or capability (agent.resume), a snake_case word (registry_off), or a
+// schema name (AgentPrompt). Only the parameters that carry protocol words are checked: a machine "vps.example.com", a file
+// "config.toml" or a program "claude.exe" are names the person knows (agent-305).
+const IDENTIFIER = /^[a-z][a-z0-9]*(?:[._][a-z0-9]+)+$|^[A-Z][a-z]+(?:[A-Z][a-z]+)+$/;
+const PROTOCOL_PARAMS = new Set(['rule', 'capability', 'action', 'command', 'reason', 'detail', 'call', 'stage', 'domain', 'field']);
+/** A flow's own sentences: `general` (its "did not go through"), `notDone` (certain it was not done: "The message was not sent."), and
+ *  `uncertain` (what to do when it may have been done: look before doing it again). */
+export interface Outcome { readonly general: string; readonly notDone: string; readonly uncertain: string;
+  /** The shared error words for this flow's refusals already say it was not done ("{ $kind } was not started: …"), so `notDone` is not
+   *  said again after them; it is still said after this window's own words. */
+  readonly sharedSaysIt?: boolean }
+
+/** `node.offline` without a machine's id is this window's own link to your Agora, not a machine's (net/live.ts): `unsent` when it was
+ *  closed before the command left (`unanswered` false), `lost` when it ended before the answer (`unanswered` true). A refusal without
+ *  parameters, or without the flag, says nothing of this and is read as a machine's, carefully. */
+export function windowLink(refusal: unknown): 'unsent' | 'lost' | undefined {
+  if (typeof refusal !== 'object' || refusal === null) return undefined;
+  const { code, params, unanswered } = refusal as { code?: unknown; params?: unknown; unanswered?: unknown };
+  if (code !== 'node.offline' || typeof params !== 'object' || params === null || (params as { node_id?: unknown }).node_id) return undefined;
+  // Only a flag that is really there decides (agent-305): without it, the careful reading of a machine's refusal.
+  return unanswered === true ? 'lost' : unanswered === false ? 'unsent' : undefined;
+}
+
+/** t-13602: a refusal the flow has no words of its own for, as one sentence or three: what happened (this window's words for the codes
+ *  any command can meet, else the shared error words with the refusal's parameters made visible and, for a command sent to `machine`,
+ *  that machine's name in front), then the flow's outcome only where it is certain, then "Try again." only where trying again can work.
+ *  An unknown code, one the shared words cannot say whole, or one in `STAYS_GENERAL`: the flow's general sentence. */
+export function refusalSentence(refusal: unknown, o: Outcome, machine?: string): string {
+  // The window's own link (net/live.ts): `node.offline` with no machine named. Refused before it was sent, it certainly was not done;
+  // lost after it was sent (`unanswered`), it may have been.
+  const link = windowLink(refusal);
+  if (link === 'unsent') return `${t('refused-window-offline')} ${t(o.notDone)}`;
+  if (link === 'lost') return `${t('refused-link-lost')} ${t(o.uncertain, { named: 'no', machine: '' })}`;
+  const { code, params } = (typeof refusal === 'object' && refusal !== null ? refusal : {}) as { code?: unknown; params?: unknown };
+  if (typeof code !== 'string' || code in STAYS_GENERAL) return t(o.general);
+  const shown: Record<string, string> = {};
+  if (typeof params === 'object' && params !== null) {
+    for (const [k, v] of Object.entries(params)) if (typeof v === 'string') shown[k] = visible(v);
+  }
+  const name = machine ? visible(machine) : '';
+  const own = WINDOW_WORDS[code];
+  // The machine by its name where it is known (a person often has several), "that machine" where not (agent-305).
+  let what = own && (own !== 'refused-confined' || shown.kind) ? t(own, { named: name ? 'yes' : 'no', machine: name, kind: shown.kind ?? '' }) : undefined;
+  if (!what) {
+    const shared = errorText(code, shown);
+    if (!shared || Object.entries(shown).some(([k, v]) => PROTOCOL_PARAMS.has(k) && IDENTIFIER.test(v) && shared.includes(v))) return t(o.general);
+    // The shared words speak from the machine's side ("this machine"): with its name in front they are true in the window too (agent-305).
+    // Not where the sentence names it already, nor for a refusal of the hub's, which has no machine.
+    const namesIt = shared.includes(name) || (shown.node_id !== undefined && shared.includes(shown.node_id));
+    what = name && !namesIt ? t('refused-on-machine', { machine: name, sentence: shared }) : shared;
+    if (o.sharedSaysIt && !UNCERTAIN.has(code)) return AGAIN.has(code) ? `${what} ${t('refused-try-again')}` : what;
+  }
+  if (UNCERTAIN.has(code)) return `${what} ${t(o.uncertain)}`;
+  if (COMPLETE.has(code)) return what;
+  return [what, t(o.notDone), ...(AGAIN.has(code) ? [t('refused-try-again')] : [])].join(' ');
+}
+
+/** t-13602: a refusal's text parameters, as the window keeps them beside its code (numbers and the rest are left out). */
+export function stringParams(error: unknown): Record<string, string> | undefined {
+  const params = (typeof error === 'object' && error !== null ? (error as { params?: unknown }).params : undefined);
+  if (typeof params !== 'object' || params === null) return undefined;
+  return Object.fromEntries(Object.entries(params).filter((p): p is [string, string] => typeof p[1] === 'string'));
+}

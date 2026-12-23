@@ -13,7 +13,8 @@ import { endedGroups, flagOf, transcript, windowed } from '../net/transcript';
 import { EmptyChat, FilesChanged, Item, PlanStrip, Turn, WorkingLine } from './ChatEntry';
 import { CloseAgentContext } from './CloseAgent';
 import { closeAsk, isCloseCommand } from '../net/closeAgent';
-import { ChatActionsContext, promptFailure, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
+import { ChatActionsContext, PROMPT_OUTCOME, promptFailure, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
+import { refusalSentence } from '../net/errorText';
 import { IME_GRACE_MS, sendsOnEnter } from './composer';
 import { useComposerClear } from './composerClear';
 import { Icon } from './Icon';
@@ -105,6 +106,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const canClose = !!useContext(CloseAgentContext);
   const [text, setText] = useState('');
   const [sent, setSent] = useState<'ok' | 'queued' | PromptFailure | undefined>();
+  // t-13602: the refusal of the last message that was refused with no words of its own here, to say what happened.
+  const [refused, setRefused] = useState<PromptResult | undefined>();
   // Counts each answer, so a second "Sent." within the note's time is said for its whole time too.
   const [sentSeq, setSentSeq] = useState(0);
   useEffect(() => {
@@ -537,9 +540,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const again = before && before.body === body && before.images.length === carried.length && before.images.every((im, i) => im === carried[i]);
     const key = again ? before.key : newRequestKey();
     flying.current = { body, images: carried, key };
-    // Unanswered now, or not even sent now (no link) after an earlier try that was: nobody has said yet what became of it.
+    // Unanswered now, or refused as not connected: the machine's link may have ended after the message arrived, so nobody has said yet
+    // what became of it, and the same words go again under the same key (t-13602). The machine keeps the keys in memory only: a resend
+    // across its restart can still arrive twice (docs/backlog/follow-ups.md).
     const stillAsked = (r: boolean | PromptResult): Asked | undefined =>
-      typeof r !== 'boolean' && !r.ok && (r.unanswered || (again && r.code === 'node.offline')) ? { body, images: carried, key } : undefined;
+      typeof r !== 'boolean' && !r.ok && (r.unanswered || r.code === 'node.offline') ? { body, images: carried, key } : undefined;
     const keepUnsent = (r?: boolean | PromptResult) => {
       if (!draftSource || prepared) return;
       const kept = composerDrafts.get(draftSource);
@@ -568,6 +573,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       busyRef.current = false;
       setBusy(false);
       setImagesSending(0);
+      setRefused(undefined);
       setSent(promptFailure(undefined));
       setSentSeq((n) => n + 1);
       return;
@@ -582,7 +588,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     }
     busyRef.current = false;
     setBusy(false);
-    setSent(res.ok ? (res.queued ? 'queued' : 'ok') : asked.current ? 'unanswered' : promptFailure(res.code));
+    const outcome = res.ok ? (res.queued ? 'queued' : 'ok') : asked.current ? 'unanswered' : promptFailure(res.code);
+    setRefused(outcome === 'failed' ? res : undefined);
+    setSent(outcome);
     setSentSeq((n) => n + 1);
     // Only what was sent is cleared: text typed while the send was in flight stays.
     if (res.ok) { setExpanded(false); setText((now) => (now.trim() === body ? '' : now)); toLatest(); }
@@ -713,6 +721,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     if (el && !atBottom(el)) leave();
   };
   const sentText = sent && (sent !== 'queued' || queuedNote(sent, waitingCount, arrived, working)) && t({ ok: 'prompt-sent', queued: 'prompt-queued', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', unanswered: 'prompt-unanswered', failed: 'prompt-failed' }[sent]);
+  const sentWords = sent === 'failed' ? refusalSentence(refused, PROMPT_OUTCOME, agent.machine || undefined) : sentText;
 
   return (
     <div ref={pane} className="flex h-full min-h-0 flex-col bg-surface-0">
@@ -882,7 +891,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             : images.note ? <span role="status" className="text-xs text-danger" data-composer-images-note>{t(composerNoteKey(images.note))}</span>
             : images.images.length > 0 && !text.trim() && !imageTarget.wordless ? <span className="text-xs text-muted" data-composer-images-note>{t('image-needs-words')}</span>
             : null)}
-          {sentText && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentText}</span>}
+          {sentWords && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentWords}</span>}
           {stopFailed && <span role="status" className="text-xs text-danger">{t(stopFailed)}</span>}
           {/* `data-prompt-hint`: a short agent pane leaves the hint out (app.css, the `agent-body` container), so its chat keeps room. */}
           {send && !agent.closed && <span ref={hintEl} id={hintId} className={hintOffAt === undefined ? 'text-xs text-muted' : 'sr-only'} data-prompt-hint>{t('prompt-hint')}</span>}

@@ -7,7 +7,8 @@ import { t } from '../i18n';
 import { sharesName } from '../model';
 import type { MachineModel, ProjectChoice } from '../net/view';
 import { childPath, directoryReasonKey, folderGone, knownFolders, parentPath, type DirectoryInfo, type DirectoryListing } from '../net/directory';
-import { ROLE_REFUSAL, refusalCode } from '../net/startRefusal';
+import { ROLE_REFUSAL, refusalCode, START_OUTCOME, type StartRefused } from '../net/startRefusal';
+import { refusalSentence } from '../net/errorText';
 import { isRegistryKind } from '../net/agentKinds';
 import { visible } from '../net/hidden';
 import { sameProject } from '../terminal/typingGrant';
@@ -166,7 +167,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   // A failure is a Fluent message id, translated when rendered so an open form follows a language change.
   // `level` is the chosen kind's integration level as the machine listed it (3 ACP, 4 adapter: it has a conversation); it is not sent.
   // `launch.account`: an account id, or `none` (ADR-0134); absent, the machine's own choice as before.
-  onStart: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string; session?: string; prompt?: PromptSelection }, first?: FirstMessage) => Promise<string | undefined>;
+  onStart: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string; session?: string; prompt?: PromptSelection }, first?: FirstMessage) => Promise<string | StartRefused | undefined>;
   onClose: () => void;
 }) {
   // The dialog has no Radix trigger. Remember the opener before the folder input takes focus.
@@ -297,7 +298,8 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   };
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<Step>('agent');
-  const [error, setError] = useState<string>();
+  // A locale key, or (t-13602) a refused start with no words of its own here, said by `refusalSentence`.
+  const [error, setError] = useState<string | StartRefused>();
   // The folder picker: what the machine answered for the folder being looked at.
   // `nearest`: the folder asked for, when it could not be opened and the nearest one above it that could is shown instead (t-6195).
   const [browse, setBrowse] = useState<{ listing?: DirectoryListing; busy: boolean; failed?: boolean; reason?: string; nearest?: string } | undefined>();
@@ -731,7 +733,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
           </div>
           {error && <div className="border-t border-line px-5 py-3">{error === 'approval-not-trusted' && trust
             ? <TrustHint machine={machineLabel} os={machineOs} binary={binary} askApproval={askApproval?.can(node) ? askApproval.ask : undefined} />
-            : <p role="alert" className="m-0 text-danger">{t(...refusalWords(error, chosenKind?.program))}</p>}</div>}
+            : <p role="alert" className="m-0 text-danger">{typeof error === 'string' ? t(...refusalWords(error, chosenKind?.program)) : refusalSentence(error.refusal, START_OUTCOME, machineLabel)}</p>}</div>}
         </div>}
         {forgetting.dialog}
         <ConfirmDialog stacked keepFirst open={!!pendingOption} icon="bolt" title={t('session-confirm-title')} body={pendingOption ? t('start-confirm-skip-body', { name: skipName(pendingOption) }) : ''}

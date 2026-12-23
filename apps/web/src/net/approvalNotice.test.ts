@@ -26,7 +26,8 @@ describe('the notice for an answer nobody confirmed (F518533)', () => {
   });
   it('leaves an answer that never left this window, and one the machine refused, as they were', () => {
     const unsent = approvalNotice(new CommandError('node.offline'), false, 'n1/p1');
-    expect(noticeWords(unsent)).toBe(t('approval-failed'));
+    // t-13602: this window's own link was closed before the answer left: it says so, and that the answer was not taken.
+    expect(noticeWords(unsent)).toBe(`${t('refused-window-offline')} ${t('approval-not-taken')}`);
     expect(noticeOver(unsent, [])).toBe(false);
     expect(noticeOver(approvalNotice(new CommandError('approval.signature_invalid'), false, 'n1/p1'), [])).toBe(false);
     expect(noticeOver(undefined, [])).toBe(false);

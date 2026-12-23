@@ -380,6 +380,52 @@ start-node-restart-needed = O makinedeki Agora çalışırken güncellendi, bu y
 start-limit = Makine kapasitesine ulaştı. Bir ajanı durdurup yeniden deneyin.
 start-disk-full = O makinenin diski dolu ya da dolmak üzere. Üzerinde biraz yer açıp yeniden deneyin.
 start-failed = Ajan başlamadı. Yeniden deneyin.
+# t-13602: bir komutun karşılaşabileceği bir ret için ne olduğu (apps/web/src/net/errorText.ts `refusalSentence`) ve her akışın sonucu.
+refused-offline = { $named ->
+    [yes] { $machine } bağlı değil.
+   *[no] O makine bağlı değil.
+}
+refused-unknown-machine = { $named ->
+    [yes] Agora'nız artık bu makineyi tanımıyor: { $machine }.
+   *[no] Agora'nız o makineyi artık tanımıyor.
+}
+refused-hub-unreachable = Agora'nıza ulaşılamadı.
+refused-window-offline = Bu pencere Agora'nıza bağlı değil.
+refused-link-lost = Agora'nızla bağlantınız yanıttan önce kesildi.
+refused-forbidden = { $named ->
+    [yes] Bunu şu makinede yapmanıza izin verilmiyor: { $machine }.
+   *[no] Bunu o makinede yapmanıza izin verilmiyor.
+}
+refused-role = Rolünüz burada buna izin vermiyor. Gerekirse sahibine sorun.
+refused-old-machine = { $named ->
+    [yes] { $machine } üzerindeki Agora bunun için çok eski. Orada güncelleyin.
+   *[no] O makinedeki Agora bunun için çok eski. Orada güncelleyin.
+}
+refused-policy = { $named ->
+    [yes] { $machine } makinesinin politikası buna izin vermiyor.
+   *[no] O makinenin politikası buna izin vermiyor.
+}
+refused-limit = { $named ->
+    [yes] { $machine } kapasitesine ulaştı.
+   *[no] O makine kapasitesine ulaştı.
+}
+refused-rate = Kısa sürede çok fazla istek geldi.
+refused-try-again = Biraz sonra yeniden deneyin.
+refused-on-machine = { $machine }: { $sentence }
+refused-confined = { $named ->
+    [yes] { $machine } ajanlarını kendi klasörleriyle sınırlıyor ve { $kind } orada sınırlandırılamıyor, bu yüzden başlatılmadı.
+   *[no] O makine ajanlarını kendi klasörleriyle sınırlıyor ve { $kind } orada sınırlandırılamıyor, bu yüzden başlatılmadı.
+}
+refused-agent-gone = { $named ->
+    [yes] O ajan artık { $machine } üzerinde değil.
+   *[no] O ajan artık o makinede değil.
+}
+prompt-not-sent = Mesaj gönderilmedi.
+prompt-uncertain = Ulaşmış olabilir: yeniden göndermeden önce yukarıya bakın.
+approval-not-taken = Yanıtınız alınmadı.
+approval-uncertain = Yanıtınız ulaşmış olabilir: makine geri geldiğinde istek hâlâ buradaysa yeniden yanıtlayın.
+start-not-started = Ajan başlatılmadı.
+start-uncertain = Başlamış olabilir: başka bir tane başlatmadan önce o makinedeki ajanlara bakın.
 start-needs-sign-in = Bu ajanın başlayabilmesi için o makinede oturum açılması gerekiyor. Makinenin sahibi kendi penceresinden oturum açtırabilir ya da orada ajanın kendi girişiyle oturum açılabilir; sonra yeniden başlatın.
 # t-606 (mac/agent-40): needs a native read.
 start-sign-in-confined = Bu ajan yalnızca bir tarayıcıyla oturum açıyor, ama o makinede klasörüyle sınırlıyken tarayıcı açamıyor. Orada bir terminalde ajanın kendi girişiyle oturum açın, sonra ajanı yeniden başlatın.

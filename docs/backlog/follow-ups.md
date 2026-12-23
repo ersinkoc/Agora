@@ -8,6 +8,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Two web timing tests fail under load** (t-13602). In a whole vitest run with three workers on WHITE, `src/net/fleetMap.test.ts`
+  "lays out 100 agents quickly" took 5.1 ms against its 4 ms limit, and `src/net/markdown.test.ts` "reads a long line of spaces in
+  linear time" took 235 ms against 200. Both are green run alone. A limit measured against a baseline taken in the same run, or a
+  count of steps instead of time, would not depend on the machine's load.
+- **A message sent again across a machine's restart can arrive twice** (t-13602). The window sends a message again under its first
+  request key after a lost answer or a "not connected" refusal, and the machine answers a key it has seen with its kept answer. It keeps
+  those keys in memory only, the last 256 (`crates/agora-node/src/control/mod.rs` `IdempotencyCache`), so after the machine restarts, or
+  under heavy traffic, the same message can reach the agent again. The window says "It may have arrived: look above" for that reason. No
+  fix proposed yet.
 - **Unread messages after a full restart** (t-13642, **decision**). An agent that resumes the same conversation after
   `agora down --agents` gets a new inbox. The [Linux rehearsal](../reviews/2026-12-23-update-rehearsal.md) found the old
   messages in history only. `crates/agora-node/src/inbox_store.rs` binds them to a run. Decide whether unread messages

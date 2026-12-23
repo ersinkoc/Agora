@@ -2,7 +2,8 @@
 // message the node rebuilds (crates/agora-node/src/approvals.rs `signed_message`). The private key never leaves the
 // browser (non-extractable); the node only accepts it after its owner ran `agora node trust` with the public key.
 import { answerLost } from './requestKey';
-import { refusalWords } from './errorText';
+import { t } from '../i18n';
+import { refusalSentence, type Outcome } from './errorText';
 import { refusalCode, ROLE_REFUSAL } from './startRefusal';
 
 export function signedMessage(nodeId: string, approvalId: string, approved: boolean): Uint8Array {
@@ -181,22 +182,27 @@ export function approvalFailureKey(code: string | undefined): string {
 
 /** The window's notice about an answer: its key, and for a refused answer what the machine answered (t-11979). */
 export interface Notice { key: string; refusal?: unknown;
+  /** t-13602: the name of the machine the answer was for, put in front of the machine's own words. */
+  machine?: string;
   /** F518533: the request whose answer was lost on the way. The list of open requests is the truth about it, so once the request is gone
    *  from there the notice is over (`noticeOver`). */
   request?: string }
 
 /** The notice for a refused answer (`ApprovalResolve`): `timed` as for `remoteStartFailureKey`. */
-export const approvalNotice = (error: unknown, timed: boolean, request?: string): Notice => request !== undefined && answerLost(error as { code?: string; unanswered?: boolean })
+export const approvalNotice = (error: unknown, timed: boolean, request?: string, machine?: string): Notice => request !== undefined && answerLost(error as { code?: string; unanswered?: boolean })
   ? { key: 'approval-unanswered', request }
-  : ({ key: remoteStartFailureKey(refusalCode(error, 'ApprovalResolve'), timed), refusal: error });
+  : ({ key: remoteStartFailureKey(refusalCode(error, 'ApprovalResolve'), timed), refusal: error, ...(machine ? { machine } : {}) });
 
 /** Whether what `notice` says is over: nobody could say whether the answer arrived, and the request is no longer open. */
 export const noticeOver = (notice: Notice | undefined, open: readonly { id: string }[]): boolean =>
   notice?.request !== undefined && !open.some((a) => a.id === notice.request);
 
-/** A notice in words: its key's, or for a refusal with no words of its own here the shared error words with its parameters (a machine
- *  that cannot read a trust file names itself and the file). */
-export const noticeWords = (n: Notice): string => refusalWords(n.key, 'approval-failed', n.refusal);
+/** t-13602: an answer's outcome when the refusal has no words of its own here. An answer that may have arrived says to look before
+ *  answering again (the request stays listed while it is open). */
+export const APPROVAL_OUTCOME: Outcome = { general: 'approval-failed', notDone: 'approval-not-taken', uncertain: 'approval-uncertain' };
+/** A notice in words: its key's, or for a refusal with no words of its own here what happened and what follows (`refusalSentence`: a
+ *  machine that cannot read a trust file names itself and the file). */
+export const noticeWords = (n: Notice): string => (n.key === APPROVAL_OUTCOME.general ? refusalSentence(n.refusal, APPROVAL_OUTCOME, n.machine) : t(n.key));
 
 export function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
