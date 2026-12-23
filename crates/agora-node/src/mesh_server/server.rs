@@ -69,6 +69,7 @@ impl MeshServer {
             notice_link: Arc::new(AtomicBool::new(false)),
             wake_notice_link: Arc::new(AtomicBool::new(false)),
             untold_gone: Arc::default(),
+            lost_mail: Arc::default(),
             team_hub: Arc::new(std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF)),
             hub_leaders: Arc::default(),
             first_seen: Mutex::default(),
@@ -899,12 +900,7 @@ impl MeshServer {
     /// at this start its agents run on (t-13472), and the start that takes them up again finds their mail and read marks. The ledger
     /// bounds how many (it forgets an interrupted agent in time), and a later sweep takes the rest.
     pub(crate) fn sweep_inboxes(&self, ledger: &crate::ledger::Ledger) {
-        let spare: Vec<[u8; 16]> = ledger
-            .interrupted()
-            .iter()
-            .filter(|e| !e.process_gone())
-            .filter_map(|e| e.run)
-            .collect();
+        let spare = spare_runs(ledger);
         if let Some(store) = self
             .inbox_store
             .lock()
@@ -913,6 +909,188 @@ impl MeshServer {
         {
             store.sweep(&spare);
         }
+    }
+
+    /// t-13886: before [`Self::sweep_inboxes`] at a start: the unread mail in the files the sweep removes, as one notice per
+    /// recipient and sender ([`crate::lost_mail`], [`agora_mesh::broker::Mesh::senders_of_lost`]), written with what an earlier start
+    /// left into `data_dir`'s list before any file goes. `Err` when the list cannot be written: the caller then sweeps nothing this
+    /// time (the files wait for the next start), so no deleted mail goes untold. Returns how many notices were planned.
+    pub(crate) fn plan_lost_mail(
+        &self,
+        ledger: &crate::ledger::Ledger,
+        node_id: &str,
+        data_dir: &Path,
+        now_ms: u64,
+    ) -> io::Result<usize> {
+        let path = crate::lost_mail::path(data_dir);
+        let mut state = self.lost_mail.lock().unwrap_or_else(|e| e.into_inner());
+        state.path = Some(path.clone());
+        let unread = self
+            .inbox_store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|s| s.unread_of_swept(&spare_runs(ledger)))
+            .unwrap_or_default();
+        let mut by_recipient: std::collections::BTreeMap<String, Vec<agora_mesh::broker::Message>> =
+            std::collections::BTreeMap::new();
+        for m in unread {
+            by_recipient.entry(m.to.clone()).or_default().push(m);
+        }
+        let planned: Vec<crate::lost_mail::Lost> = {
+            let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            by_recipient
+                .iter()
+                .flat_map(|(recipient, items)| {
+                    let (kind, project) = ledger
+                        .get(recipient)
+                        .map(|e| (e.kind, e.project_id))
+                        .unwrap_or_default();
+                    m.senders_of_lost(&AgentId::new(recipient.clone()), items)
+                        .into_iter()
+                        .map(move |o| {
+                            crate::lost_mail::Lost::of(&o, node_id, &kind, &project, now_ms)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        let planned_count = planned.len();
+        let mut list = crate::lost_mail::load(&path);
+        list.extend(planned);
+        let list = crate::lost_mail::bounded(list, now_ms);
+        crate::lost_mail::save(&path, &list)?;
+        state.writes += 1;
+        state.list = list;
+        Ok(planned_count)
+    }
+
+    /// t-13886: tells the senders on [`Self::plan_lost_mail`]'s list, `notice=gone count=<n> route=none reason=deleted_at_restart`: one
+    /// of this node in its inbox at once while it runs (one whose run ended reads no ring and is not told), one on another machine
+    /// through its machine while the hub link carries notices. Each leaves the list once filed, or once the hub took it or refused it
+    /// for good; one the hub could not take now is handed again [`super::UNTOLD_GONE_AGAIN_MS`] later. A local sender's notice is in its
+    /// ring when it leaves the list, which its inbox writer saves within 50 ms: a crash inside that window loses it, as any mail (the
+    /// mesh's at-most-once). Run after the start's sweep and at each round of the resume for mail; with nothing on the list it touches no
+    /// file, and it writes the file only when the list changed. Returns how many were filed or handed on.
+    pub(crate) fn tell_lost(&self, now_ms: u64) -> usize {
+        use agora_mesh::broker::{WaitNotice, WaitWord};
+        let mut state = self.lost_mail.lock().unwrap_or_else(|e| e.into_inner());
+        if state.list.is_empty() {
+            return 0;
+        }
+        let link = self.notice_remote();
+        let before = state.list.len();
+        let list = crate::lost_mail::bounded(std::mem::take(&mut state.list), now_ms);
+        let mut changed = list.len() != before;
+        let (mut keep, mut post, mut filed) = (Vec::new(), Vec::new(), 0);
+        {
+            let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            for l in list {
+                let Some(notice) = WaitNotice::new(
+                    WaitWord::Gone,
+                    l.count,
+                    crate::lost_mail::ROUTE,
+                    crate::lost_mail::REASON,
+                ) else {
+                    changed = true;
+                    continue;
+                };
+                if l.local {
+                    let sender = AgentId::new(l.sender.clone());
+                    if m.agent_info(&sender).is_some() {
+                        let about = agora_mesh::broker::Provenance {
+                            from: AgentId::new(l.recipient.clone()),
+                            kind: l.recipient_kind.clone(),
+                            node: l.recipient_node.clone(),
+                            project: l.project.clone(),
+                            name: String::new(),
+                        };
+                        m.delivery_waiting(
+                            &sender,
+                            about,
+                            &notice,
+                            Some(l.newest_id.clone()),
+                            now_ms,
+                        );
+                        filed += 1;
+                    }
+                    changed = true;
+                    continue;
+                }
+                let key = l.key();
+                let due = state.next_try.get(&key).is_none_or(|at| *at <= now_ms);
+                if link.is_some() && due && !state.in_flight.contains(&key) {
+                    state.in_flight.insert(key);
+                    post.push((l.clone(), notice));
+                }
+                keep.push(l);
+            }
+        }
+        state.list = keep;
+        if changed {
+            state.save();
+        }
+        drop(state);
+        let posted = post.len();
+        if let Some(link) = &link {
+            for (l, notice) in post {
+                self.post_lost(link, l, notice);
+            }
+        }
+        filed + posted
+    }
+
+    /// t-13886: hands the hub one notice of [`Self::tell_lost`] for a sender on another machine. Taken or refused for good, it leaves
+    /// the list; one the hub could not take now (`node.offline`, `node.timeout`, `node.resource_limit`) is handed again later.
+    fn post_lost(
+        &self,
+        link: &Arc<dyn RemoteLink>,
+        l: crate::lost_mail::Lost,
+        notice: agora_mesh::broker::WaitNotice,
+    ) {
+        let o = l.overdue();
+        let key = l.key();
+        let state = Arc::clone(&self.lost_mail);
+        let answered = move |state: &Mutex<LostMail>, again: bool| {
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+            st.in_flight.remove(&key);
+            if again {
+                st.next_try
+                    .insert(key, now_ms() + super::UNTOLD_GONE_AGAIN_MS);
+                return;
+            }
+            st.next_try.remove(&key);
+            let before = st.list.len();
+            st.list.retain(|x| x.key() != key);
+            if st.list.len() != before {
+                st.save();
+            }
+        };
+        let Some((_, agent)) = o.sender.as_str().split_once('/') else {
+            answered(&state, false);
+            return;
+        };
+        let (reply_to, reply_to_node) = o
+            .newest_remote
+            .as_ref()
+            .map_or(("", ""), |named| (named.id.as_str(), named.node.as_str()));
+        let to = format!("{}/{agent}", o.sender_node);
+        link.post_notice(
+            o.recipient.as_str(),
+            &to,
+            notice.word().post_word(),
+            &notice.post_body(),
+            &agora_mesh::broker::PostLink {
+                message_id: "",
+                reply_to,
+                reply_to_node,
+                post_id: "",
+            },
+            Box::new(move |r| {
+                let again = matches!(&r, Err(code) if matches!(code.as_str(), "node.offline" | "node.timeout" | "node.resource_limit"));
+                answered(&state, again);
+            }),
+        );
     }
 
     /// Writes what entered the runs' inboxes since the last pass (the node stops: nothing waits for the writer's next pass).
@@ -4435,4 +4613,15 @@ fn bound_leader(status: &Value) -> Option<(String, String)> {
     let node = l.get("node")?.as_str()?;
     let agent = l.get("agent")?.as_str()?;
     (!node.is_empty() && !agent.is_empty()).then(|| (node.to_string(), agent.to_string()))
+}
+
+/// The runs whose inbox files a start keeps for agents it may still take up ([`MeshServer::sweep_inboxes`], t-13655): an interrupted
+/// agent's whose process is not surely gone.
+fn spare_runs(ledger: &crate::ledger::Ledger) -> Vec<[u8; 16]> {
+    ledger
+        .interrupted()
+        .iter()
+        .filter(|e| !e.process_gone())
+        .filter_map(|e| e.run)
+        .collect()
 }

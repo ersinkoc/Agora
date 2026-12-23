@@ -73,6 +73,7 @@ pub mod limits;
 pub mod link_renewal;
 pub mod link_state;
 pub mod login_identity;
+mod lost_mail;
 pub mod machine;
 pub mod mail_resume;
 pub mod manifests;

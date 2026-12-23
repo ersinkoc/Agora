@@ -257,6 +257,11 @@ fn is_direct(m: &Message) -> bool {
     !m.to.starts_with('#') && m.post_id.is_none()
 }
 
+/// The number of a message id this broker made (`m-<number>`); `None` for any other.
+fn message_number(id: &str) -> Option<u64> {
+    id.strip_prefix("m-")?.parse().ok()
+}
+
 /// What may wake the agent an item is for (ADR-0167, ADR-0175): an item addressed to it ([`is_direct`]), or (ADR-0192) a person's
 /// message to every agent that asked to wake. Never used to tell a sender its items wait ([`Mesh::overdue`]): a person is not told.
 fn wakes(m: &Message) -> bool {
@@ -2862,6 +2867,52 @@ impl Mesh {
         };
         self.delivery_waiting(&recipient, about, notice, reply_to, now_ms);
         Ok(())
+    }
+
+    /// t-13886: the senders of `items`, unread mail a node's start found in the inbox file of `recipient`'s run, which nobody takes up
+    /// and which goes now (a machine's restart ended the keeper too). Counted as [`Self::overdue`] counts: the kinds [`UNREAD_KINDS`]
+    /// counts, items addressed to the agent ([`is_direct`]: never a channel post or a person's message to every agent), not its own.
+    /// One per sender with how many and the newest. A sender of this broker only while it is registered (an ended run reads no ring);
+    /// one on another machine only for an item that came from it with its own id, as [`Self::overdue`] requires.
+    pub fn senders_of_lost(&self, recipient: &AgentId, items: &[Message]) -> Vec<Overdue> {
+        // Per sender: count, newest number, its id and its id on its sender's machine.
+        type Seen = (usize, u64, String, Option<RemoteId>);
+        let mut by_sender: BTreeMap<(String, AgentId), Seen> = BTreeMap::new();
+        for m in items {
+            if !UNREAD_KINDS.contains(&m.kind) || m.provenance.from == *recipient || !is_direct(m) {
+                continue;
+            }
+            let n = message_number(&m.id).unwrap_or(0);
+            let e = by_sender
+                .entry((m.provenance.node.clone(), m.provenance.from.clone()))
+                .or_default();
+            e.0 += 1;
+            if n >= e.1 {
+                e.1 = n;
+                e.2 = m.id.clone();
+                e.3 = m.remote.as_deref().cloned();
+            }
+        }
+        by_sender
+            .into_iter()
+            .filter_map(
+                |((node, sender), (count, newest, newest_id, newest_remote))| {
+                    let local = self.agents.contains_key(&sender);
+                    let reachable = local || newest_remote.as_ref().is_some_and(|r| r.node == node);
+                    reachable.then(|| Overdue {
+                        recipient: recipient.clone(),
+                        local,
+                        sender,
+                        sender_node: node,
+                        count,
+                        newest,
+                        newest_id,
+                        newest_remote,
+                        told_before: 0,
+                    })
+                },
+            )
+            .collect()
     }
 
     /// ADR-0175 decision 6 (t-6332): tells `o`'s sender, an agent of this broker, that its items wait unread for `o.recipient`:

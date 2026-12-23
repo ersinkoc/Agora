@@ -7811,6 +7811,248 @@ mod server_tests {
         assert!(mail(&server, "b1").is_empty(), "its process is gone");
     }
 
+    /// t-13886: a start that deletes an ended run's inbox (a machine's restart: no keeper took the run up) tells each sender of what was
+    /// never read, once: one of this node in its inbox, `notice=gone count=<n> route=none reason=deleted_at_restart`, answering the newest
+    /// item. The plan is on the disk before any file goes, so a start that ends before it tells leaves it to the next; nothing goes to a
+    /// sender whose own run ended, nothing about a run taken up (its mail is there), and nothing again at a later start.
+    #[test]
+    fn a_start_tells_each_sender_once_of_mail_it_deleted() {
+        use agora_protocol::v1::{self, event::Body};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("lost-mail");
+        let data = guard.0.join("data");
+        let living = agora_platform::process_identity(std::process::id()).unwrap();
+        let mut dead = living.clone();
+        dead.started += 1;
+        // r1: interrupted, its process gone, so its inbox goes; s1: a sender taken up again; s2: a sender whose run ended; t1: taken up.
+        let agents = [("r1", 1u8), ("s1", 2), ("s2", 3), ("t1", 4)];
+        let node = |up: &[&str]| {
+            let server = MeshServer::new(&guard.0.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            server.mesh.lock().unwrap().reserve_ids(10_000, 1_000_000);
+            for (id, run) in agents.iter().filter(|(id, _)| up.contains(id)) {
+                server.bind_handoff_run(&AgentId::new(*id), "p", Some([*run; 16]));
+                server.register(notice_info(id)).unwrap();
+            }
+            server
+        };
+        let items = |server: &MeshServer, id: &str, kind: &str| -> Vec<(String, Option<String>)> {
+            server
+                .mesh
+                .lock()
+                .unwrap()
+                .inbox(&AgentId::new(id), None, 50)
+                .unwrap()
+                .into_iter()
+                .filter(|x| x.kind == kind)
+                .map(|x| (x.body, x.reply_to))
+                .collect()
+        };
+        let newest = {
+            let ledger = crate::ledger::Ledger::open(&data, 1_000).unwrap();
+            let server = node(&["r1", "s1", "s2", "t1"]);
+            for (id, run) in &agents {
+                let started = v1::AgentStarted {
+                    agent_id: (*id).into(),
+                    project_id: "p".into(),
+                    worktree_id: "/wt/a".into(),
+                    kind: "fixture".into(),
+                    run_id: vec![*run; 16],
+                    ..Default::default()
+                };
+                ledger.observe(&Body::AgentStarted(started), 1_000);
+                let gone = matches!(*id, "r1" | "s2");
+                ledger.set_process(
+                    id,
+                    Some(if gone { dead.clone() } else { living.clone() }),
+                    0,
+                    1_000,
+                );
+            }
+            let newest = {
+                let mut m = server.mesh.lock().unwrap();
+                let (s1, s2) = (AgentId::new("s1"), AgentId::new("s2"));
+                m.send_message(&s1, "r1", "one", &[], None, now_ms())
+                    .unwrap();
+                m.send_message(&s1, "r1", "two", &[], None, now_ms())
+                    .unwrap();
+                m.send_message(&s2, "r1", "three", &[], None, now_ms())
+                    .unwrap();
+                m.send_message(&s1, "t1", "four", &[], None, now_ms())
+                    .unwrap();
+                m.inbox(&AgentId::new("r1"), None, 50)
+                    .unwrap()
+                    .into_iter()
+                    .find(|x| x.body == "two")
+                    .unwrap()
+                    .id
+            };
+            server.flush_inboxes();
+            ledger.flush().unwrap();
+            newest
+        };
+        let lost = data.join(crate::lost_mail::FILE);
+        {
+            let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+            let server = node(&["s1", "t1"]);
+            assert_eq!(
+                server
+                    .plan_lost_mail(&ledger, "n", &data, now_ms())
+                    .unwrap(),
+                1,
+                "s2's run ended: nobody reads its ring"
+            );
+            assert!(lost.exists(), "kept before any file goes");
+            server.sweep_inboxes(&ledger);
+            // The node ends here, before it tells anyone.
+            server.flush_inboxes();
+        }
+        {
+            let ledger = crate::ledger::Ledger::open(&data, 3_000).unwrap();
+            let server = node(&["s1", "t1"]);
+            assert_eq!(
+                server
+                    .plan_lost_mail(&ledger, "n", &data, now_ms())
+                    .unwrap(),
+                0
+            );
+            server.sweep_inboxes(&ledger);
+            assert_eq!(
+                server.tell_lost(now_ms()),
+                1,
+                "told from what the start before kept"
+            );
+            assert_eq!(
+                items(&server, "s1", "delivery_waiting"),
+                [(
+                    "notice=gone count=2 route=none reason=deleted_at_restart".to_string(),
+                    Some(newest.clone())
+                )]
+            );
+            assert!(
+                items(&server, "t1", "message")
+                    .iter()
+                    .any(|(b, _)| b == "four"),
+                "a run taken up keeps its mail"
+            );
+            assert!(!lost.exists(), "told: off the list");
+            assert_eq!(server.tell_lost(now_ms()), 0);
+            server.flush_inboxes();
+        }
+        let ledger = crate::ledger::Ledger::open(&data, 4_000).unwrap();
+        let server = node(&["s1", "t1"]);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger, "n", &data, now_ms())
+                .unwrap(),
+            0
+        );
+        server.sweep_inboxes(&ledger);
+        assert_eq!(
+            server.tell_lost(now_ms()),
+            0,
+            "a later start tells nobody again"
+        );
+    }
+
+    /// t-13886: a sender on another machine is told through its machine (B3), in words today's peers file ([`WaitNotice::parse`]), and
+    /// the notice leaves the list only once the hub took it: one the hub could not take now is handed again at the next round.
+    #[test]
+    fn a_sender_on_another_machine_is_told_of_mail_a_start_deleted_once_the_hub_takes_it() {
+        use agora_protocol::v1::{self, event::Body};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("lost-mail-remote");
+        let data = guard.0.join("data");
+        let mut dead = agora_platform::process_identity(std::process::id()).unwrap();
+        dead.started += 1;
+        let r1 = AgentId::new("r1");
+        {
+            let ledger = crate::ledger::Ledger::open(&data, 1_000).unwrap();
+            let server = MeshServer::new(&guard.0.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            server.mesh.lock().unwrap().reserve_ids(10_000, 1_000_000);
+            server.bind_handoff_run(&r1, "p", Some([1; 16]));
+            server.register(notice_info("r1")).unwrap();
+            let started = v1::AgentStarted {
+                agent_id: "r1".into(),
+                project_id: "p".into(),
+                worktree_id: "/wt/a".into(),
+                kind: "fixture".into(),
+                run_id: vec![1; 16],
+                ..Default::default()
+            };
+            ledger.observe(&Body::AgentStarted(started), 1_000);
+            ledger.set_process("r1", Some(dead), 0, 1_000);
+            server
+                .deliver_remote_linked(
+                    "mac",
+                    "lead",
+                    &r1,
+                    "ping",
+                    &[],
+                    &agora_mesh::broker::PostLink {
+                        message_id: "m-41",
+                        ..Default::default()
+                    },
+                    "n",
+                )
+                .unwrap();
+            server.flush_inboxes();
+            ledger.flush().unwrap();
+        }
+        let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+        let server = MeshServer::new(&guard.0.join("m"), Limits::default()).unwrap();
+        server.open_inboxes(&data).unwrap();
+        server.mesh.lock().unwrap().reserve_ids(10_000, 1_000_000);
+        let link = Arc::new(NoticeLink::default());
+        link.answers.lock().unwrap().push("node.offline".into());
+        server.set_remote(link.clone());
+        let now = now_ms();
+        assert_eq!(server.plan_lost_mail(&ledger, "n", &data, now).unwrap(), 1);
+        server.sweep_inboxes(&ledger);
+        let writes = || server.lost_mail.lock().unwrap().writes;
+        let planned = writes();
+        // The link carries no notices yet: kept, and a round that changes nothing writes nothing.
+        assert_eq!(server.tell_lost(now), 0);
+        assert_eq!(server.tell_lost(now), 0);
+        assert_eq!(writes(), planned, "nothing changed: not written again");
+        server.hub_welcomed(&[agora_protocol::handshake::MESH_NOTICE_V1.to_string()]);
+        // The hub cannot take it now: kept, and not handed again at once.
+        assert_eq!(server.tell_lost(now), 1);
+        let lost = data.join(crate::lost_mail::FILE);
+        assert!(lost.exists());
+        assert_eq!(server.tell_lost(now), 0, "handed again only a while later");
+        assert_eq!(writes(), planned);
+        // A while later it is handed again, and taken.
+        assert_eq!(
+            server.tell_lost(now + super::UNTOLD_GONE_AGAIN_MS + 60_000),
+            1
+        );
+        assert!(!lost.exists(), "taken: off the list");
+        // Nothing left: a round touches no file (it would set this one aside).
+        std::fs::write(&lost, b"not a list").unwrap();
+        assert_eq!(server.tell_lost(now), 0);
+        assert_eq!(std::fs::read(&lost).unwrap(), b"not a list");
+        let sent = link.sent.lock().unwrap().clone();
+        let words = (
+            "r1".to_string(),
+            "mac/lead".to_string(),
+            "gone".to_string(),
+            "count=1 route=none reason=deleted_at_restart".to_string(),
+            "m-41".to_string(),
+            "mac".to_string(),
+        );
+        assert_eq!(sent, [words.clone(), words]);
+        assert!(
+            agora_mesh::broker::WaitNotice::parse(&sent[0].2, &sent[0].3).is_some(),
+            "a peer of today files it"
+        );
+    }
+
     /// t-6322 (ADR-0167 Amendment B): a run that ended by itself and went dormant keeps its inbox and read mark through a restart of
     /// the node: what came while it was dormant is written with the run that ended, put back at the next start before the sweep, and
     /// the agent that comes back (a resume keeps its id) finds it all, read as far as it had read.

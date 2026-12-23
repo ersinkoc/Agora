@@ -504,13 +504,7 @@ impl InboxStore {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return;
         };
-        let keep: Vec<String> = self
-            .bound
-            .values()
-            .map(|b| &b.run)
-            .chain(spare)
-            .map(hex)
-            .collect();
+        let keep = self.keeps(spare);
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -521,6 +515,50 @@ impl InboxStore {
                 let _ = std::fs::remove_file(&path);
             }
         }
+    }
+}
+
+impl InboxStore {
+    /// The runs whose files [`Self::sweep`] keeps: the bound ones and `spare`.
+    fn keeps(&self, spare: &[[u8; 16]]) -> Vec<String> {
+        self.bound
+            .values()
+            .map(|b| &b.run)
+            .chain(spare)
+            .map(hex)
+            .collect()
+    }
+
+    /// t-13886: what [`Self::sweep`] removes and its agent never read: from each run file it removes, the items above the run's read
+    /// mark (every item when the mark cannot be read; none when the run has no mark file, whose items a node before ADR-0147 left and
+    /// which are taken as read). A file that cannot be read gives nothing.
+    pub(crate) fn unread_of_swept(&self, spare: &[[u8; 16]]) -> Vec<Message> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let keep = self.keeps(spare);
+        let mut unread = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if run_of(&entry.path()).is_none() || keep.contains(&name) {
+                continue;
+            }
+            let Ok(Some(bytes)) = crate::if_there::bytes(&entry.path()) else {
+                continue;
+            };
+            let mark = match crate::if_there::text(&self.dir.join(format!("{name}{MARK_SUFFIX}"))) {
+                Err(_) => 0,
+                Ok(None) => continue,
+                Ok(Some(t)) => t.trim().parse::<u64>().unwrap_or(0),
+            };
+            let (records, _) = read_records(&bytes);
+            unread.extend(
+                records
+                    .into_iter()
+                    .filter(|m| number(&m.id).is_some_and(|n| n > mark)),
+            );
+        }
+        unread
     }
 }
 

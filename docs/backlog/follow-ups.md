@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A person's message to an agent whose mail a restart deletes is lost without a word** (t-13886, read, not built). A start that
+  removes the inbox file of a run nobody takes up now tells each sending agent (`reason=deleted_at_restart`), but a message the person
+  wrote to that agent from a window (provenance `person:<id>`) is in the same file and nobody is told: the person is no mesh address.
+  A way: say it in the window on the agent's row after the start, from the same plan.
 - **Show whether the standby can take over in the owner's window** (t-13685, **decision**). The window knows how recently
   the copy followed and whether it has seen a signed address, but only the standby knows which address it accepted and
   which signing devices it trusts. The owner checks with `agora status` there today. Showing that result in the window

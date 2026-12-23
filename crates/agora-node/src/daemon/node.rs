@@ -526,8 +526,18 @@ impl Node {
         // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
         mesh.forget_unadopted_lease_renewals();
         mesh.release_unadopted_local_board_claims();
-        // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go.
-        mesh.sweep_inboxes(&ledger);
+        // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go. t-13886: what in them was
+        // never read is told to its senders, planned onto the disk before any file goes; a plan that cannot be kept keeps the files.
+        match mesh.plan_lost_mail(&ledger, &cfg.node_id, &cfg.data_dir, now_ms()) {
+            Ok(_) => {
+                mesh.sweep_inboxes(&ledger);
+                mesh.tell_lost(now_ms());
+            }
+            // Operational log, not UI text.
+            Err(e) => crate::log_line!(
+                "mesh: unread mail of ended runs not planned ({e}); their inboxes stay"
+            ),
+        }
         // t-12834: after the take-up above, so an agent that kept running keeps the folder its rules name.
         mesh.sweep_socket_folders(|id| ledger.get(id).is_none_or(|e| e.ended));
         let views = sup.list();

@@ -2317,6 +2317,33 @@ fn acceptance_message(
 /// in memory only: a node's restart loses them, as it loses the told marks.
 pub(crate) type UntoldGone = std::collections::VecDeque<UntoldNotice>;
 
+/// t-13886: the notices about deleted mail ([`crate::lost_mail`]), held here from the start's plan on, so a round with nothing to do
+/// touches no file: the list, its file (written only when the list changes), the notices handed to the hub and not answered yet (the
+/// link always answers, a dropped post as `node.offline`), and when one the hub could not take may be handed again
+/// ([`UNTOLD_GONE_AGAIN_MS`] later). `writes` counts the file's writes, for the tests.
+#[derive(Default)]
+pub(crate) struct LostMail {
+    path: Option<std::path::PathBuf>,
+    list: Vec<crate::lost_mail::Lost>,
+    in_flight: std::collections::HashSet<String>,
+    next_try: HashMap<String, u64>,
+    writes: u64,
+}
+
+impl LostMail {
+    /// Writes the list (none when it is empty) to its file; a failure is logged and tried again at the next change.
+    fn save(&mut self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        self.writes += 1;
+        if let Err(e) = crate::lost_mail::save(path, &self.list) {
+            // Operational log, not UI text.
+            crate::log_line!("mesh: {} not written ({e})", path.display());
+        }
+    }
+}
+
 /// t-6452: one of [`UntoldGone`]: the sender's look, its notice, when first left untold and when it may be posted again (ms).
 pub(crate) type UntoldNotice = (
     agora_mesh::broker::Overdue,
@@ -2381,6 +2408,8 @@ pub struct MeshServer {
     wake_notice_link: Arc<AtomicBool>,
     /// t-6452: the "gone" notices for senders on other machines not told yet ([`MeshServer::retell_gone`]).
     untold_gone: Arc<Mutex<UntoldGone>>,
+    /// t-13886: where the notices about mail a start deleted are kept, and which of them the hub has now.
+    lost_mail: Arc<Mutex<LostMail>>,
     /// ADR-0155 (t-3069): whether the hub answers a shared project's team tools on its board (`HUB_TEAM_*`).
     team_hub: Arc<std::sync::atomic::AtomicU8>,
     /// t-6321: each shared project's bound leader as the hub's board last said it (`None`: none bound), and when, for a node that
