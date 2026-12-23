@@ -175,7 +175,21 @@ The machine keeps the copy in its Agora folder (`standby/`) and updates it as yo
 including at login if you set that up. The standby copy has no network listener. Use `agora status` to check whether the copy is
 following your Agora and how recently it updated.
 
-Before you need to take over, [sign in on the joined machine](#sign-in-on-the-joined-machine) while the original hub still runs.
+**Check before you lose the original machine.** A copy that says “following” can still be missing the signed address
+needed to take over.
+
+1. On the original machine run `agora hub record`. If it says “No saved address yet”, open `agora web` as the owner.
+   In **Confirm your Agora's address**, check the name and addresses and compare the fingerprint with
+   `agora hub fingerprint` on that machine. Confirm only if they match. Run `agora hub record` again and look for
+   **Saved address** with the correct network address.
+2. [Sign in on the joined machine](#sign-in-on-the-joined-machine) as the owner while the original still runs.
+   Trust the terminal that will sign the takeover. On each machine that should follow the move, check
+   `agora node trust --from-hub` against the signing browser in **Settings** > **Devices and trust** and the
+   terminal's fingerprint from `v`. Trust only devices you have verified.
+3. On the standby, run `agora status`. This local check also works when your Agora cannot be reached.
+   Check for **Saved address** with the same epoch and record number, and
+   **Standby copy: following** with a committed position. Check the age of the last commit. An old commit can
+   also mean there have been no changes. These checks do not prove that every recent change has reached the copy.
 
 The machine checks your device's signature before deleting its copy after you withdraw permission. If your Agora removes the machine
 or refuses it for another reason, the machine keeps the copy and `agora status` and `agora doctor` explain why. Use
@@ -201,9 +215,10 @@ The terminal client on this machine signs the takeover. On a freshly joined mach
 
 On the machine that keeps the copy, from a terminal where you signed in as the owner with `agora tui`:
 ```
-agora hub takeover --from-standby
+agora hub takeover --from-standby --listen ADDRESS:PORT
 ```
-The command shows when the copy last contacted your Agora and how many updates it is known to have missed. It asks before taking
+Use the standby's own network address and port, for example `192.168.2.50:7443`. Keep the old hub off, including
+any service that starts it at login. The command shows when the copy last contacted your Agora and how many updates it is known to have missed. It asks before taking
 over. The copy may be missing more updates that your Agora saved after they last spoke. If you decline, the machine keeps trying
 to follow your Agora.
 
@@ -212,13 +227,24 @@ known to lack more than N positions. If the command has no measurement of how fa
 takeover and asks you to run it in a terminal. If the command could not measure how far behind the copy was, the activity record says so.
 
 Confirm only if you have lost the machine that ran your Agora. The command warns if that machine still answers.
-It prepares the replacement and keeps its last standby copy in `standby/`. Start the hub with the command it prints.
+Type the previous machine's name to confirm. It prepares the replacement and keeps its last standby copy in
+`standby/`. If it says the replacement is ready but the standby could not be removed from startup, run
+`agora hub standby disable` on the replacement and keep the copy. Start the hub with the command it printed.
 On a joined machine, use `agora hub run --listen ADDRESS:PORT` with the printed address. Keep the terminal open
 and run the same command again after a restart. Follow the signed record on the replacement too, as in
 [recovery steps 2 and 3](hub-operations.md#recover-from-an-export-after-losing-the-hub).
 
 Other machines that discover the replacement follow it. The command lists any machines that have to join again.
-If the previous machine comes back, its Agora service stops serving requests once it learns of the takeover.
+Check `agora status` on each machine for a connection to the replacement and the new epoch. An old browser tab may
+stay offline. Open the new address, run `agora hub login` on the replacement and sign in with the code and your
+screen password if asked.
+
+If the old computer returns, keep its hub off. If it has already started, run `agora down` there for a manual setup
+or stop its login service. Until it receives proof of the takeover it can still serve the old state. In 0.3.95,
+if another machine already tried to notify that address while it was off, the next attempt can take about an
+hour. If the address stays unreachable the notice may never arrive. A running
+process alone does not tell you whether it still serves requests. On the old computer `agora hub record` says when
+it has stepped down and where it kept the previous state.
 
 ### Let machines take over by themselves
 

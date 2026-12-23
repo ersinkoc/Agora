@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **An interrupted standby takeover can leave the destination occupied** (t-13685). In the
+  [Linux drill](../reviews/2026-12-23-standby-takeover.md) on 0.3.95 the terminal closed during preparation.
+  A retry refused the nonempty hub folder. A fresh `--hub-dir` worked. Check cleanup on interruption without
+  deleting existing files. Also check the exit after successful preparation on a machine without systemd.
+  The command reported the replacement ready, then failed removing the standby from startup (`systemctl`).
+  Running `agora hub standby disable` separately succeeded.
+
 - **Two web timing tests fail under load** (t-13602). In a whole vitest run with three workers on WHITE, `src/net/fleetMap.test.ts`
   "lays out 100 agents quickly" took 5.1 ms against its 4 ms limit, and `src/net/markdown.test.ts` "reads a long line of spaces in
   linear time" took 235 ms against 200. Both are green run alone. A limit measured against a baseline taken in the same run, or a
