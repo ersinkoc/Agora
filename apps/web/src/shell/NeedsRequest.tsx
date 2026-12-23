@@ -16,7 +16,7 @@
 // head the card, the lines are one box, and with lines drawn the input as it came ("Full request") sits in the card's foot, under the
 // answers. Display only: the answers, their guards and their order are unchanged.
 import { useId, useMemo, type ReactNode } from 'react';
-import { CutNote, FullRequest, type RequestAgent } from '../components/ApprovalCard';
+import { CutNote, FullRequest, LeftOut, type RequestAgent } from '../components/ApprovalCard';
 import { AlwaysNote, AlwaysOnly, alwaysNoteId } from '../components/AllowAlways';
 import { AnswerButtons, askKind, askTitle } from '../components/ApprovalRequest';
 import { useAskTimes } from '../components/AskTimes';
@@ -79,6 +79,7 @@ function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Pa
       </header>
       <div className="needs-page__card" data-needs-card="">
         {diff ? <EditDiffView diff={diff} /> : <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>}
+        {x.detail && !diff && <LeftOut detail={x.detail} />}
         {x.detail && !diff && <FullRequest detail={x.detail} open />}
         <CutNote approval={x} />
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}

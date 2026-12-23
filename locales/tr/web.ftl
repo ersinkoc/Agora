@@ -860,6 +860,8 @@ tool-move = Taşıma
 tool-think = Düşünme
 tool-other = Adım
 approval-full-request = İsteğin tamamı
+approval-left-out = İstekte ayrıca şunlar var:
+approval-left-out-more = ve { $count } tane daha
 # t-4362 (a): an edit request drawn as the lines it removes and adds (Needs you's main area).
 approval-diff-lines = { $added } satır eklenir, { $removed } satır silinir
 approval-diff-every = Bu metnin geçtiği her yer değişir, yalnızca ilki değil.

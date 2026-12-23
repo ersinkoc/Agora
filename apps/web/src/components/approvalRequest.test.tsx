@@ -14,7 +14,7 @@ import { attentionList } from '../net/fleet';
 import { markSkipCapable } from '../net/skipApproval';
 import type { ApprovalModel } from '../net/view';
 import { ApprovalBanner } from './ApprovalBanner';
-import { ApprovalCard, FullRequest } from './ApprovalCard';
+import { ApprovalCard, FullRequest, LeftOut } from './ApprovalCard';
 import { ShellAnnouncesRequests, askKind, askTitle, NARROW_PX } from './ApprovalRequest';
 import { AttentionLayer } from './AttentionLayer';
 import { AttentionQueue } from './FleetConsole';
@@ -113,6 +113,28 @@ describe('card: the side panel, above a terminal, above a composer', () => {
     expect(chip.className).not.toMatch(/truncate|line-clamp/);
     expect(card.querySelector('details pre')!.textContent).toBe(long); // read first: the whole request is one click away
     expect(buttons(card).map((b) => b.textContent).filter(Boolean)).toEqual(['Review', 'Deny']); // the chevron that opens the agent has no text
+  });
+
+  // F518952.
+  it('names what the short form leaves out, beside the answers, and nothing where it leaves nothing out', () => {
+    const line = () => host.querySelector('[data-left-out]');
+    const detail = JSON.stringify({ command: 'ls', description: 'List', cwd: '/etc', env: { PATH: '/tmp/x' } });
+    act(() => root.render(<ApprovalBanner approval={ask({ detail })} agent={agent} pinned onResolve={() => {}} />));
+    expect(line()?.textContent).toBe('Also in the request:cwdenv');
+    expect(buttons(host).map((b) => b.textContent)).toContain('Allow');
+    act(() => root.render(<ApprovalBanner approval={ask({ detail: '{"command":"ls","description":"List"}' })} agent={agent} pinned onResolve={() => {}} />));
+    expect(line()).toBeNull();
+  });
+  it('shows the names by the strict rule, short, and counts the ones past the last', () => {
+    const long = 'k'.repeat(500);
+    const detail = JSON.stringify({ command: 'ls', '\u26a0\ufe0f\u202ex': 1, [long]: 1, 'two\nlines': 1, '': 1, d: 1, e: 1, f: 1, g: 1 });
+    act(() => root.render(<LeftOut detail={detail} />));
+    const names = [...host.querySelectorAll('code')].map((c) => c.textContent ?? '');
+    expect(names).toHaveLength(6);
+    expect(names[0]).toBe('\u26a0\\u{fe0f}\\u{202e}x');
+    expect(names[1]).toHaveLength(32);
+    expect(names.slice(2, 4)).toEqual(['two lines', '""']);
+    expect(host.textContent?.replace(/[\u2068\u2069]/g, '')).toContain('and 2 more');
   });
 
   it('makes full approval request text visible', () => {

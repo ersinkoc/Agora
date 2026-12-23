@@ -42,8 +42,9 @@ function asText(v: unknown): string {
   if (typeof v === 'string') return v;
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
   if (Array.isArray(v) && v.every((x) => typeof x === 'string')) {
-    // `["bash", "-lc", "cargo test"]`: the shell is noise, the script is the command.
-    if (v.length === 3 && /(^|\/)(ba|z|da)?sh$|^(pwsh|powershell|cmd)(\.exe)?$/i.test(v[0] as string) && /^(-l?c|\/c|-Command)$/i.test(v[1] as string)) return v[2] as string;
+    // `["bash", "-lc", "cargo test"]`: the shell is noise, the script is the command. A shell at another place
+    // (`/tmp/x/bash`) is not: it is shown.
+    if (v.length === 3 && /^((\/usr(\/local)?)?\/bin\/)?(ba|z|da)?sh$|^(pwsh|powershell|cmd)(\.exe)?$/i.test(v[0] as string) && /^(-l?c|\/c|-Command)$/i.test(v[1] as string)) return v[2] as string;
     return v.join(' ');
   }
   try { return JSON.stringify(v, null, 2) ?? ''; } catch { return ''; }
@@ -121,27 +122,80 @@ export function toolView(text: string): ToolView {
   return { action: kind && kind !== 'other' ? kind : infer(EDIT_KEYS.filter((k) => text.includes(`"${k}"`)), hint), title, subject, code, name, details: rest && rest !== 'null' ? [['', rest]] : [], raw: '' };
 }
 
-// An approval's detail in words. A chat agent's detail is its raw input as JSON, often cut at 300 characters with "…"; when it reads
-// as an object (or a cut one still names its command or file) the window shows that thing. Anything else is shown exactly as it came.
-export function detailText(detail: string): string {
-  const s = detail.trim();
-  if (!s.startsWith('{')) return detail;
-  let parsed: unknown;
-  try { parsed = JSON.parse(s); } catch { parsed = undefined; }
-  if (isObject(parsed)) {
-    const { subject } = pickSubject(parsed, true);
-    if (subject) return subject;
-    const plain = Object.entries(parsed).filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean');
-    return plain.length ? plain.slice(0, 3).map(([k, v]) => `${k}: ${String(v)}`).join(' · ') : detail;
+// The object at the start of an approval's detail: each of its own keys with its value, in the order they came. A detail the machine cut
+// ends in "…": then the values that came whole, and in `cut` the key whose value did not ('' when the cut fell between two). Undefined for
+// anything else that is not one JSON object, and for a key that stands twice: two readers may take either, so the text is shown as it came.
+function ownKeys(s: string): { entries: Map<string, unknown>; cut?: string; cutText: string } | undefined {
+  const entries = new Map<string, unknown>();
+  const whole = !s.endsWith('…');
+  const end = whole ? s.length : s.length - 1;
+  const cutAt = (key: string, text = '') => (whole ? undefined : { entries, cut: key, cutText: text });
+  let i = 1;
+  const blank = () => { while (i < end && /[ \t\r\n]/.test(s[i] as string)) i++; };
+  // From `i` to the end of the string or value that starts there: strings and brackets inside it are passed over whole.
+  const past = (stop: RegExp): string | undefined => {
+    const from = i;
+    let depth = 0;
+    let quoted = false;
+    for (; i < end; i++) {
+      const c = s[i] as string;
+      if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false; } else if (c === '"') quoted = true;
+      else if (depth === 0 && stop.test(c)) return s.slice(from, i);
+      else if (c === '{' || c === '[') depth++;
+      else if (c === '}' || c === ']') depth--;
+    }
+    return undefined;
+  };
+  for (;;) {
+    blank();
+    if (i >= end) return cutAt('');
+    if (s[i] === '}' && entries.size === 0) return whole && i === end - 1 ? { entries, cutText: '' } : undefined;
+    if (s[i] !== '"') return undefined;
+    const name = past(/:/);
+    if (name === undefined) return cutAt('');
+    i++;
+    blank();
+    const from = i;
+    const value = past(/[,}]/);
+    let key: unknown;
+    try { key = JSON.parse(name); } catch { return undefined; }
+    if (typeof key !== 'string' || entries.has(key)) return undefined;
+    if (value === undefined) return cutAt(key, s.slice(from, end));
+    try { entries.set(key, JSON.parse(value)); } catch { return undefined; }
+    if (s[i] === '}') return whole && i === end - 1 ? { entries, cutText: '' } : undefined;
+    i++;
   }
-  for (const [key] of SUBJECTS) {
-    const v = stringField(s, key);
-    if (v) return v;
-    // A key that is there but cut (or not text): a later key would show something else than what is asked, so the detail as it came.
-    if (s.includes(`"${key}"`)) return detail;
-  }
-  return detail;
 }
+
+/** An approval's detail in words, and the names of what those words leave out (F518952), both from one reading of it.
+ *
+ *  A chat agent's detail is its raw input as JSON, often cut with "…"; when it reads as an object the window shows its command or file.
+ *  Anything else is shown exactly as it came, and then nothing is left out. `left` names every other key of the object but an empty one
+ *  (null) and the agent's own `description` where that is plain text, which most agents always send. */
+export function readDetail(detail: string): { text: string; left: string[] } {
+  const asCame = { text: detail, left: [] };
+  const s = detail.trim();
+  if (!s.startsWith('{')) return asCame;
+  const own = ownKeys(s);
+  if (!own) return asCame;
+  const { entries, cut, cutText } = own;
+  const without = (shown: readonly string[]) => [
+    ...[...entries].filter(([k, v]) => !shown.includes(k) && v !== null && !(k === 'description' && typeof v === 'string')).map(([k]) => k),
+    ...(cut && !(cut === 'description' && cutText.startsWith('"')) ? [cut] : []),
+  ];
+  const { subject, key } = pickSubject(Object.fromEntries(entries), true);
+  if (cut !== undefined) {
+    // A cut command is never replaced by a later key, and only a text that came whole is shown in its place.
+    const order = SUBJECTS.map(([k]) => k);
+    const cutFirst = order.includes(cut) && order.indexOf(cut) < order.indexOf(key);
+    return subject && !cutFirst && typeof entries.get(key) === 'string' ? { text: subject, left: without([key]) } : asCame;
+  }
+  if (subject) return { text: subject, left: without([key]) };
+  const plain = [...entries].filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean').slice(0, 3);
+  return plain.length ? { text: plain.map(([k, v]) => `${k}: ${String(v)}`).join(' · '), left: without(plain.map(([k]) => k)) } : asCame;
+}
+
+export const detailText = (detail: string): string => readDetail(detail).text;
 
 // Whether the title already says the subject, so it is not shown twice ("Read src/a.rs" and "src/a.rs").
 export function titleSays(title: string, subject: string): boolean {

@@ -1742,6 +1742,9 @@
   .approval-req__wants-sep { @apply inline-block text-center; width: var(--wants-sep); white-space: pre; }
   .approval-req__what { @apply m-0 min-w-0 break-words text-ink; }
   .approval-req__cmd { @apply inline-block max-w-full rounded-xs align-top font-mono; font-size: var(--text-caption); padding: 0.0625rem 0.375rem; background: color-mix(in oklab, var(--text) 7%, transparent); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 16rem; overflow-y: auto; }
+  /* F518952: what the ask's short form leaves out, named under it. */
+  .approval-req__left { @apply m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 text-xs text-ink; }
+  .approval-req__left > code { @apply max-w-full break-all rounded-xs font-mono; padding: 0 0.25rem; background: color-mix(in oklab, var(--text) 7%, transparent); }
   .approval-req__foot { @apply col-start-2 col-end-4 min-w-0; }
   /* t-4362 (a): an edit request's lines in Needs you's main area (EditDiffView): the file and its counts, then the lines, framed as the
      frame draws them. Long lines wrap (nothing of what is asked scrolls out of sight sideways); a long change scrolls inside its frame. */

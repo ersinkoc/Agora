@@ -27,7 +27,10 @@ for the kind of ask, the agent's avatar and the same order of buttons everywhere
   "… asks permission". The words come from the agent, so the action and detail stay on the line under the title, whole, and that line is
   what is decided on.
 - **Never decided on cut text:** where Allow is offered the ask is one mono chip that wraps, never truncated; the agent's whole request is
-  one click away when the short form leaves something out. The row and the dialog offer Allow and Deny only for what `decidableInline`
+  one click away when the short form leaves something out. Under the short form one line names what it leaves out
+  ("Also in the request: cwd, env", at most six names, then "and 2 more"; F518952): every other field of the request but an empty one and
+  the agent's plain-text `description`. Short form and names come from one reading (`readDetail`): the request's own fields only, never one
+  inside another value; a request that names a field twice, or cannot be read, is shown as it came (F518953). The row and the dialog offer Allow and Deny only for what `decidableInline`
   shows whole; anything else has **Review**.
 - **The side panel's card follows Home's rule** (t-4475, R6-1, agent-191's decision on the round 5 close audit): Allow (and Allow
   always) only beside a request `decidableInline` shows whole. Anything else (an edit, whose lines Home's request page draws; a long, cut or

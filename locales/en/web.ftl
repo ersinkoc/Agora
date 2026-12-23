@@ -917,6 +917,9 @@ tool-move = Move
 tool-think = Thinking
 tool-other = Step
 approval-full-request = Full request
+# Under the short form of a request: the names of what it leaves out follow, each in its own chip, then how many more there are.
+approval-left-out = Also in the request:
+approval-left-out-more = and { $count } more
 # t-4362 (a): an edit request drawn as the lines it removes and adds (Needs you's main area).
 approval-diff-lines = { $added ->
     [one] 1 line added

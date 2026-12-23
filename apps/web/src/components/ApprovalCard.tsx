@@ -4,11 +4,12 @@ import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { approvalName } from '../net/approvalText';
 import { decidableInline } from '../net/fleet';
-import { detailText } from '../net/tool';
+import { detailText, readDetail } from '../net/tool';
 import { visible, type ApprovalModel } from '../net/view';
 import { kindOf } from './AgentTile';
 import { AlwaysNote, AlwaysOnly, alwaysNoteId, type AlwaysSurface } from './AllowAlways';
 import { ApprovalRequest, AnswerButtons, ASK_ICON, askKind, askTitle, askWants, type ApprovalDensity, PINNED_ANSWERS_REM, useBelowRem, useNarrowPane, usePinnedRow } from './ApprovalRequest';
+import { plain } from './boardColumns';
 import { Icon } from './Icon';
 import { AgentAvatar, Button } from './kit';
 import { ReviewableRequest } from './ReviewRequest';
@@ -24,6 +25,25 @@ export function FullRequest({ detail, open }: { detail: string; open?: boolean }
       <summary className="min-h-6 cursor-pointer leading-6">{t('approval-full-request')}</summary>
       <pre dir="ltr" className="m-0 mt-1 max-h-48 overflow-auto font-mono break-all whitespace-pre-wrap">{visible(detail)}</pre>
     </details>
+  );
+}
+
+const LEFT_NAMES = 6;
+const LEFT_NAME_MAX = 32;
+
+/** F518952: the short form of an ask names one thing; where the request holds more, this line under it names the rest, so nobody allows
+ *  `ls` without a sign that it runs with another PATH. The names are the agent's own: each in a chip of its own, hidden characters as their
+ *  codes (the strict rule), cut to one short line; what is past the last name is a number. The values stay in the full request. */
+export function LeftOut({ detail }: { detail: string }) {
+  const { left } = readDetail(detail);
+  if (left.length === 0) return null;
+  const more = left.length - LEFT_NAMES;
+  return (
+    <p className="approval-req__left" data-left-out={left.length}>
+      <span>{t('approval-left-out')}</span>
+      {left.slice(0, LEFT_NAMES).map((name) => <code key={name} dir="auto" title={visible(name)}>{plain(name, LEFT_NAME_MAX) || '""'}</code>)}
+      {more > 0 && <span>{t('approval-left-out-more', { count: more })}</span>}
+    </p>
   );
 }
 
@@ -120,6 +140,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         {/* t-4156: how long it waited and how long is left, under the title. */}
         {split ? <WantsLine approval={x} /> : <AskTimes approval={x} as="p" className="approval-req__times" asked />}
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>
+        {x.detail && <LeftOut detail={x.detail} />}
         {x.detail && <FullRequest detail={x.detail} />}
         <CutNote approval={x} />
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}

@@ -83,10 +83,11 @@ export function attentionList(approvals: readonly ApprovalModel[], fleet: readon
 }
 
 // Approve or Deny in the row only where the request is a plain yes or no that needs no reading, and the row shows ALL of it: no start
-// request (it carries a folder, a prompt and settings), no settings, one line each of action and detail, no structured text the agent wrote,
-// no character that is invisible or changes how the text looks, and no more than INLINE_MAX characters in all (the text as the row writes
-// it, "action · detail"). The row never cuts or clamps what it shows for such a request, it grows to hold it. Anything else is opened in
-// the full card, where it is read in full before it is answered: a decision is never taken on text that was cut or hidden.
+// request (it carries a folder, a prompt and settings), no settings, one line each of action and detail, no structured text the agent wrote
+// (also not one shown as it came, where a key may stand twice), no character that is invisible or changes how the text looks, and no more
+// than INLINE_MAX characters in all (the text as the row writes it, "action · detail"). The row never cuts or clamps what it shows for such
+// a request, it grows to hold it. Anything else is opened in the full card, where it is read in full before it is answered: a decision is
+// never taken on text that was cut or hidden.
 export const INLINE_MAX = 120;
 export const askLine = (action: string, detail: string): string => (detail ? `${action} · ${detail}` : action);
 export function decidableInline(a: ApprovalModel): boolean {
@@ -96,7 +97,7 @@ export function decidableInline(a: ApprovalModel): boolean {
   // Whitespace tricks (a tab, a no-break or wide space) can lay out text differently from how it reads: not plain.
   const oneLine = (s: string) => !/[\r\n\t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/.test(s) && visible(s) === s;
   if (!a.action.trim() || !oneLine(a.action)) return false;
-  if (a.detail && (!oneLine(a.detail) || detailText(a.detail) !== a.detail)) return false;
+  if (a.detail && (!oneLine(a.detail) || a.detail.trimStart().startsWith('{') || detailText(a.detail) !== a.detail)) return false;
   return askLine(a.action, a.detail).length <= INLINE_MAX;
 }
 

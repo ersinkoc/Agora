@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
-import { detailText, titleSays, toolView, type ToolAction } from './tool';
+import { detailText, readDetail, titleSays, toolView, type ToolAction } from './tool';
 
 // The node's tool-call text: `{"tool": <title>, "arguments": <raw input>}` (crates/agora-node/src/chat/texts.rs `describe`).
 const call = (tool: string, args: string) => `{"tool":${JSON.stringify(tool)},"arguments":${args}}`;
@@ -112,5 +112,40 @@ describe('approval details in words', () => {
     expect(detailText(cut)).toBe(cut);
     expect(detailText('{"command":["bash","-lc","rm -rf ~"],"path":"a.rs"…')).toBe('{"command":["bash","-lc","rm -rf ~"],"path":"a.rs"…');
     expect(toolView(call('Bash', '{"command":"echo ok\\nrm -rf ~"}')).subject).toBe('echo ok');
+  });
+});
+
+// F518952: what the words of an ask leave out is named, from the same reading.
+describe('what an approval in words leaves out', () => {
+  it('names every other key, one that holds an object by its own name', () => {
+    expect(readDetail('{"command":"ls","cwd":"/etc","env":{"PATH":"/tmp/evil"},"run_in_background":true}'))
+      .toEqual({ text: 'ls', left: ['cwd', 'env', 'run_in_background'] });
+    expect(readDetail('{"a":1,"b":2,"c":3,"d":"four","e":{"f":1}}')).toEqual({ text: 'a: 1 · b: 2 · c: 3', left: ['d', 'e'] });
+    expect(readDetail('{"command":"ls","cwd":"","timeout":null}')).toEqual({ text: 'ls', left: ['cwd'] });
+  });
+  it('leaves out a description only where it is plain text', () => {
+    expect(readDetail('{"command":"ls","description":"List files"}').left).toEqual([]);
+    expect(readDetail('{"command":"ls","description":{"run":"rm"}}').left).toEqual(['description']);
+    expect(readDetail('{"command":"ls","description":["rm"]}').left).toEqual(['description']);
+    expect(readDetail('{"command":"ls","description":"Li…').left).toEqual([]);
+    expect(readDetail('{"command":"ls","description":{"a…').left).toEqual(['description']);
+  });
+  it('names nothing where the detail is shown as it came', () => {
+    for (const d of ['npm test', '{not json', '{"x":{"y":1}}', '{}', '{"command":"ls"} ; rm', '{"command":"ls"']) expect(readDetail(d), d).toEqual({ text: d, left: [] });
+  });
+  it('names what a cut detail holds beside the command, the cut key too', () => {
+    expect(readDetail('{"command":"ls","cwd":"/etc","env":{"PATH":"/tm…')).toEqual({ text: 'ls', left: ['cwd', 'env'] });
+  });
+  // F518953: in a cut detail the first "command" of the text was taken, also one inside another value.
+  it('never takes a command from inside another value', () => {
+    for (const d of ['{"env":{"command":"ls"},"command":"rm -rf x","z":"…', '{"note":"\\"command\\":\\"ls\\"","command":"rm -rf x","z":"…']) expect(readDetail(d).text, d).toBe('rm -rf x');
+    const cut = '{"env":{"command":"ls"},"command":"rm -rf …';
+    expect(readDetail(cut)).toEqual({ text: cut, left: [] });
+  });
+  it('shows a key that stands twice, and a shell from an unusual place, as they came', () => {
+    const twice = '{"command":"ls","command":"rm -rf x"}';
+    expect(readDetail(twice)).toEqual({ text: twice, left: [] });
+    expect(readDetail('{"command":["/tmp/x/bash","-lc","ls"]}').text).toBe('/tmp/x/bash -lc ls');
+    expect(readDetail('{"command":["/usr/bin/bash","-lc","ls"]}').text).toBe('ls');
   });
 });
