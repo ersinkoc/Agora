@@ -3,9 +3,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
+import { CommandError } from '../net/live';
 import type { Reach } from '../net/hubReach';
-import { ReachSettings } from './ReachSettings';
+import { ReachSettings, type AccessResult } from './ReachSettings';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const base: Reach = { passwordSet: true, listen: { addr: '0.0.0.0:7443', beyondLoopback: true, public: false }, tailscale: { state: 'ok', name: 'box.tail1234.ts.net' },
@@ -112,6 +113,69 @@ describe('the reach card', () => {
       await press(/Turn on/);
       expect(host.querySelector('[role="alert"]')?.textContent).toContain('remote.from_window');
       expect(host.querySelector('[data-reach-access]')?.textContent).toContain('Turn on Tailscale access');
+    });
+    // t-13635 row 9: a change whose answer was lost may have happened. The card says so, never that the machine is not connected, and
+    // is read again once the connection is back (at once when it stayed).
+    // The hub gives the same reach answer again for 10 s (REACH_TTL): a read before then shows the state from before the change.
+    const hubWithTtl = (before: Reach, after: Reach) => {
+      let changedAt: number | undefined;
+      const load = vi.fn(async () => (changedAt !== undefined && Date.now() >= changedAt + 10_000 ? after : before));
+      return { load, change: () => { changedAt = Date.now(); } };
+    };
+    it('says a turn on whose answer was lost may have happened, offers nothing until a fresh read, and reads again when the connection is back', async () => {
+      vi.useFakeTimers();
+      try {
+        const hub = hubWithTtl({ ...base, serve: undefined, fromWindow: true }, { ...base, fromWindow: true });
+        let fail: (e: unknown) => void = () => {};
+        const toggle = () => { hub.change(); return new Promise<AccessResult>((_, reject) => { fail = reject; }); };
+        await act(async () => { root.render(<ReachSettings load={hub.load} toggle={toggle} linkLive />); });
+        await press(/Turn on/);
+        await act(async () => { root.render(<ReachSettings load={hub.load} toggle={toggle} linkLive={false} />); });
+        await act(async () => { fail(new CommandError('node.offline', {}, true)); });
+        const said = host.querySelector('[role="status"], [role="alert"]')?.textContent;
+        expect(said).not.toBe(t('reach-access-err-offline'));
+        expect(said).toBe(t('reach-access-lost'));
+        expect(t('reach-access-lost')).not.toBe('reach-access-lost');
+        // Back at once: the hub still gives the old answer, so no button yet (it would say "Turn on" while access is on).
+        await act(async () => { root.render(<ReachSettings load={hub.load} toggle={toggle} linkLive />); });
+        expect(host.querySelector('[data-reach-access] button')).toBeNull();
+        await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+        expect(host.querySelector('[data-reach-access] button')?.textContent).toContain('Turn off');
+      } finally { vi.useRealTimers(); }
+    });
+    it('after a lost answer while the connection stayed, says it reads again in a few seconds and offers the new state only then', async () => {
+      vi.useFakeTimers();
+      try {
+        const hub = hubWithTtl({ ...base, fromWindow: true }, { ...base, serve: undefined, fromWindow: true });
+        const toggle = async () => { hub.change(); throw new CommandError('node.timeout'); };
+        await act(async () => { root.render(<ReachSettings load={hub.load} toggle={toggle} linkLive />); });
+        await press(/Turn off/);
+        expect(host.querySelector('[role="status"], [role="alert"]')?.textContent).toBe(t('reach-access-lost-soon'));
+        expect(t('reach-access-lost-soon')).not.toBe('reach-access-lost-soon');
+        expect(host.querySelector('[data-reach-access] button')).toBeNull();
+        // A read in between gives the old state, and brings no button back.
+        await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+        expect(host.querySelector('[data-reach-access] button')).toBeNull();
+        await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+        expect(host.querySelector('[data-reach-access] button')?.textContent).toContain('Turn on');
+      } finally { vi.useRealTimers(); }
+    });
+    it('while this window is not connected, offers no button and says the card is from before', async () => {
+      await act(async () => { root.render(<ReachSettings load={async () => ({ ...base, fromWindow: true })} toggle={async () => ({})} linkLive={false} />); });
+      expect(host.querySelector('[data-reach-access] button')).toBeNull();
+      expect(host.querySelector('[data-reach-away]')?.textContent).toBe(t('reach-access-away'));
+      expect(t('reach-access-away')).not.toBe('reach-access-away');
+    });
+    it('says a change never sent because the connection went at the press changed nothing, and blames no machine', async () => {
+      let fail: (e: unknown) => void = () => {};
+      const toggle = () => new Promise<AccessResult>((_, reject) => { fail = reject; });
+      const load = async () => ({ ...base, fromWindow: true });
+      await act(async () => { root.render(<ReachSettings load={load} toggle={toggle} linkLive />); });
+      await press(/Turn off/);
+      await act(async () => { root.render(<ReachSettings load={load} toggle={toggle} linkLive={false} />); });
+      await act(async () => { fail(new CommandError('node.offline')); });
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('reach-access-err-away'));
+      expect(t('reach-access-err-away')).not.toBe('reach-access-err-away');
     });
     it('ignores rapid double-click on access toggle before re-render (F516926)', async () => {
       const toggle = vi.fn(() => new Promise<never>(() => {}));

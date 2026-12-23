@@ -2009,7 +2009,7 @@ export function App() {
       onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined,
     sessions: hub ? <>
       <SignedInSettings load={loadSessions} end={endOwn} />
-      {role === 'owner' && <ReachSettings load={() => loadReach(hub.token)} address={openAddress()} toggle={device ? setAccess : undefined} />}
+      {role === 'owner' && <ReachSettings load={() => loadReach(hub.token)} address={openAddress()} toggle={device ? setAccess : undefined} linkLive={link === 'live'} />}
     </> : undefined,
   };
   // t-5518 step 2: a machine's page (#/machines/<id>) runs its agents' own updaters, with what Settings → Agents had for them.
