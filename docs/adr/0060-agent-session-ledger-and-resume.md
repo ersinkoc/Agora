@@ -203,3 +203,30 @@ file system of that kind, which needs root. On tmpfs it can be measured without.
 
 **Not chosen.** A reserve file that is given up when the disk is full would also save the events waiting in memory, but it takes space on
 every machine, and another program can take the room it gives up first.
+
+## Amendment E (Proposed, 2026-12-24, t-14062): Stop ends an agent's process also when its program's name changed
+**What happens today.** The implementation note above says that a process whose program name (`comm`) differs from the recorded one is
+never touched. A launcher can replace itself with the agent's program after the node wrote the name down: the pid, the start time and
+the boot stay the same, only the name changes. When such an agent outlives its node, it is listed as still running and its Stop is
+refused with the process number. The person has to end that process on the machine by hand before they can resume the agent.
+
+**Proposal.** For a process the ledger recorded, `agent.stop` compares the pid, the start time and the boot, not the name. It reads what
+the process is now and ends exactly that one (its group when it leads one). If one of the three differs, or cannot be read, nothing is
+signalled, as today.
+
+**What gets less strict.** The name was a second guard against a ledger written by someone else that points a stop at another program.
+Without it, such a ledger has to give the pid, exact start time and boot of a running process. Whoever can write the owner-only ledger
+as this user can already read those values and end the user's processes themselves, so the name keeps out no one who has that access.
+
+**Why a reused pid is still told apart.** The start time belongs to the process and does not change when it replaces its program.
+
+| System | Start time | Boot |
+|---|---|---|
+| Linux | clock ticks since boot (normally 1/100 s) | `boot_id` |
+| macOS | microseconds, wall clock | in the start time |
+| Windows | 100 ns units, wall clock | in the start time |
+
+On Linux a wrong match needs the pid to come round again within the same tick. On macOS and Windows a clock set back would also have
+to land on the same microsecond or 100 ns unit.
+
+**Not changed.** Shared items and jobs compare the name in their own code; the same reasoning fits them, but they are a separate step.
