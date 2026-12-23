@@ -773,15 +773,49 @@ fn decode_all(mut bytes: &[u8]) -> Option<Vec<v1::StartGrant>> {
 mod tests {
     use super::*;
     use agora_protocol::start_grant::message_of;
+    use std::ffi::OsStr;
+    use std::ops::Deref;
 
     const NODE: &str = "node-a";
     const NOW: u64 = 1_800_000_000_000;
 
-    fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("agora-sg-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    struct TestDir(PathBuf);
+
+    impl Deref for TestDir {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for TestDir {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<OsStr> for TestDir {
+        fn as_ref(&self) -> &OsStr {
+            self.0.as_os_str()
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn dir(name: &str) -> TestDir {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let d =
+            std::env::temp_dir().join(format!("agora-sg-{name}-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&d).unwrap();
+        TestDir(d)
     }
 
     fn grant(project: &str, folder: &Path) -> v1::StartGrant {

@@ -19,9 +19,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   removes the inbox file of a run nobody takes up now tells each sending agent (`reason=deleted_at_restart`), but a message the person
   wrote to that agent from a window (provenance `person:<id>`) is in the same file and nobody is told: the person is no mesh address.
   A way: say it in the window on the agent's row after the start, from the same plan.
-- **Clean up the remaining temporary test files** (t-13756). A full Linux node run in an empty temporary directory
-  left 36 small entries (296 KiB on disk) besides the three session fixtures. Start with the 23 `agora-sg-*` entries
-  in the grant tests, then the runner, Git, flow and holder fixtures. Use cleanup guards on the paths each test owns.
+- **Clean up the remaining temporary test files** (t-13756, t-14039). A full Linux node run in an empty temporary directory
+  left 36 small entries (296 KiB on disk) besides the three session fixtures. The 23 `agora-sg-*` entries from grant tests
+  are fixed in t-14039; the runner, Git, flow and holder fixtures remain. Use cleanup guards on the paths each test owns.
 - **Handle interrupted installer and release scratch files** (t-13756). The shell installer uses an exit trap and
   the PowerShell installer uses `finally`. A hard kill can leave their staging directories, as it can for an update
   that had to use the system temporary directory. Give those files a private owner before considering recovery.
