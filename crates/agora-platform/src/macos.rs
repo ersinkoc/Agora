@@ -1574,6 +1574,11 @@ fn sysctl_u64(name: &CStr) -> io::Result<u64> {
     Ok(value)
 }
 
+/// See [`crate::terminals_limit`].
+pub(crate) fn terminals_limit() -> Option<u64> {
+    sysctl_u64(c"kern.tty.ptmx_max").ok()
+}
+
 /// The machine's CPU ticks (user, system, idle, nice; summed over every CPU) as the kernel counts them, in 32 bits.
 #[allow(deprecated)] // see `host_port`
 fn cpu_ticks() -> io::Result<[u32; 4]> {

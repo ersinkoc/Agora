@@ -220,6 +220,10 @@ struct Rig {
 impl Rig {
     /// `limit`: the `ulimit` option the node gets [`GIVEN`] by.
     fn start(tag: &str, limit: &str) -> Self {
+        Self::start_with(tag, limit, &[])
+    }
+
+    fn start_with(tag: &str, limit: &str, env: &[(&str, &str)]) -> Self {
         let home = scratch(tag);
         let repo = home.join("demo");
         std::fs::create_dir_all(home.join("manifests")).unwrap();
@@ -251,6 +255,7 @@ impl Rig {
                 .args(["node", "run", "--project"])
                 .arg(&repo)
                 .env("AGORA_HOME", &home)
+                .envs(env.iter().copied())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(std::fs::File::create(home.join("node.log")).unwrap())
@@ -374,5 +379,36 @@ fn a_node_without_room_for_files_says_so_and_goes_on() {
             "{refused:#?}\n{log}"
         );
         assert!(!said.contains("identity"), "{refused:#?}");
+    }
+}
+
+/// t-14133: a machine with no terminal left to give says that, and what to do, on a start; any other failure of a terminal stays the
+/// general error, whose cause is in the log. The system's refusal comes from a seam: the test must not use up the machine's terminals.
+#[cfg(debug_assertions)]
+#[test]
+fn a_start_without_a_terminal_left_says_so() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    for (tag, refusal, none_left) in [("tty", "full", true), ("tty-io", "io", false)] {
+        let rig = Rig::start_with(tag, "-Sn", &[("AGORA_TEST_PTY_REFUSED", refusal)]);
+        let refused = rig.agents(1);
+        let (ok, list) = rig.cli(&["agent", "list"]);
+        let log = rig.end();
+        assert!(ok, "the node goes on: {list}\n{log}");
+        let [said] = refused.as_slice() else {
+            panic!("not refused once: {refused:?}\n{log}");
+        };
+        assert_eq!(
+            said.contains("no terminal left"),
+            none_left,
+            "{said}\n{log}"
+        );
+        assert_eq!(said.contains("node.resource_limit"), none_left, "{said}");
+        assert_eq!(said.contains("Something went wrong"), !none_left, "{said}");
+        assert!(
+            log.contains("agent start failed"),
+            "the cause is in the log: {log}"
+        );
     }
 }

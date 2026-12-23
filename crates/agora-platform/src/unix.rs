@@ -866,6 +866,42 @@ pub(crate) fn close_from(first: libc::c_int) {
     }
 }
 
+/// What the system answers when it has no terminal left to give (t-14133). macOS, openpty(3): `ENXIO` at the limit
+/// `kern.tty.ptmx_max`, `EAGAIN` with none available.
+#[cfg(target_os = "macos")]
+const NO_TERMINAL_LEFT: &[libc::c_int] = &[libc::ENXIO, libc::EAGAIN];
+/// Linux, fs/devpts/inode.c `devpts_new_index`: `ENOSPC` at `kernel.pty.max`, less the reserve outside the first mount, and at a
+/// mount's own `max=`. A full `/dev` cannot be meant: opening `ptmx` makes no file there but the terminal's.
+#[cfg(target_os = "linux")]
+const NO_TERMINAL_LEFT: &[libc::c_int] = &[libc::ENOSPC];
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const NO_TERMINAL_LEFT: &[libc::c_int] = &[];
+
+/// `e`, a new terminal's failure, as the error [`crate::out_of_terminals`] knows when it says that none is left; else as it was.
+fn terminal_refused(e: io::Error) -> io::Error {
+    match e.raw_os_error() {
+        Some(n) if NO_TERMINAL_LEFT.contains(&n) => io::Error::other(crate::NoTerminalLeft(e)),
+        _ => e,
+    }
+}
+
+/// See [`crate::terminals_limit`].
+pub(crate) fn terminals_limit() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::terminals_limit()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let max = std::fs::read_to_string("/proc/sys/kernel/pty/max").ok()?;
+        max.trim().parse().ok()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
 /// The most open files this process asks for: far more than any number of agents needs, and what macOS takes at most (`OPEN_MAX`).
 const OPEN_FILES: u64 = 10_240;
 
@@ -1425,6 +1461,12 @@ pub(crate) fn spawn_via(
 fn new_pty(
     ws: &mut libc::winsize,
 ) -> io::Result<(OwnedFd, OwnedFd, Option<std::sync::MutexGuard<'static, ()>>)> {
+    // Debug builds only: the system's own refusal of a terminal, for a test that must not use up the machine's (t-14133).
+    #[cfg(debug_assertions)]
+    if let Some(n) = std::env::var_os("AGORA_TEST_PTY_REFUSED") {
+        let full = NO_TERMINAL_LEFT.first().copied().filter(|_| n == "full");
+        return Err(io::Error::from_raw_os_error(full.unwrap_or(libc::EIO)));
+    }
     #[cfg(target_os = "linux")]
     if let Some((master, slave)) = crate::linux::open_pty(ws)? {
         return Ok((master, slave, None));
@@ -1606,7 +1648,7 @@ pub(crate) fn start_child_with(
     let passed = config.pass.as_ref().map(|p| p.take()).transpose()?;
     let mut ws = winsize(config.cols, config.rows);
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let (master, slave, mut _guard) = new_pty(&mut ws)?;
+    let (master, slave, mut _guard) = new_pty(&mut ws).map_err(terminal_refused)?;
 
     let Some((program, args)) = config.argv.split_first() else {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "argv is empty"));
@@ -2999,6 +3041,33 @@ mod exclusive_bind_tests {
 #[cfg(test)]
 #[allow(clippy::expect_used)] // expect is allowed in tests
 mod tests {
+    /// t-14133: only the system's own words for "no terminal left" are read as that; any other failure of a terminal stays what it is.
+    #[test]
+    fn only_a_machine_without_terminals_is_said_to_have_none() {
+        let read = |n| {
+            let e = super::terminal_refused(std::io::Error::from_raw_os_error(n));
+            (crate::out_of_terminals(&e), e)
+        };
+        for &n in super::NO_TERMINAL_LEFT {
+            let (none_left, e) = read(n);
+            assert!(none_left, "{n}");
+            assert!(e.to_string().contains(&format!("os error {n}")), "{e}");
+        }
+        for n in [
+            libc::EMFILE,
+            libc::ENFILE,
+            libc::EIO,
+            libc::EACCES,
+            libc::ENOMEM,
+            libc::ENOENT,
+        ] {
+            let (none_left, e) = read(n);
+            assert!(!none_left, "{n}");
+            assert_eq!(e.raw_os_error(), Some(n));
+        }
+        assert!(crate::terminals_limit().is_some_and(|n| n > 0));
+    }
+
     /// A descriptor this process left without close-on-exec (as a `pipe` or `socket` on macOS is, until its flag is set) reaches a
     /// program started with no step, and never one started with [`super::keep_only_standard_streams`] (t-4600: on macOS through the
     /// listed open descriptors, elsewhere through `close_range` or the loop).

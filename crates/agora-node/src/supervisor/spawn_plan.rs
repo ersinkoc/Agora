@@ -510,6 +510,13 @@ fn spawn_planned(
         if agora_platform::batch_argument_refused(&e) {
             return SupervisorError::BatchArgumentRefused;
         }
+        if agora_platform::out_of_terminals(&e) {
+            crate::log_line!("agent start failed: {:?}", e.to_string());
+            return SupervisorError::ResourceLimit {
+                resource: "terminals",
+                limit: agora_platform::terminals_limit().unwrap_or_default(),
+            };
+        }
         // A folder the confinement cannot keep closed (a broad write grant, ADR-0050 Amendment B, 4) or whose label cannot be set
         // (2) is refused before the agent starts: `agent.sandbox_unavailable` with the reason, not an internal error.
         match agora_platform::sandbox_refusal(&e) {

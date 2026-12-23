@@ -7900,6 +7900,39 @@ pub fn out_of_open_files(e: &io::Error) -> bool {
     }
 }
 
+/// The inner error of a start that failed because the machine has no terminal left to give ([`out_of_terminals`]), with what the system
+/// said.
+#[derive(Debug)]
+pub struct NoTerminalLeft(pub io::Error);
+
+impl std::fmt::Display for NoTerminalLeft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no terminal left on this machine: {}", self.0)
+    }
+}
+
+impl std::error::Error for NoTerminalLeft {}
+
+/// t-14133: whether a start ([`spawn`], [`spawn_in`]) failed because the machine has no terminal left to give: macOS allows 511 and
+/// Linux 4,096 for every program together. `false` for every other failure, and always on Windows: a ConPTY has no such limit.
+pub fn out_of_terminals(e: &io::Error) -> bool {
+    e.get_ref()
+        .is_some_and(|inner| inner.is::<NoTerminalLeft>())
+}
+
+/// How many terminals this machine gives to all its programs together; `None` where there is no such limit (Windows) or it cannot be
+/// read.
+pub fn terminals_limit() -> Option<u64> {
+    #[cfg(unix)]
+    {
+        unix::terminals_limit()
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
 /// Whether `n` more files can be open at once right now: asked after something failed that does not say why. It tries, and closes them.
 pub fn room_for_open_files(n: usize) -> bool {
     #[cfg(unix)]

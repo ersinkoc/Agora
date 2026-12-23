@@ -53,6 +53,14 @@ poll for commands, and the supervisor copied a full screen per agent per tick ju
 resize and kill now go straight to the PTY on the caller's thread (`PtyControl`), the actor blocks on output, and
 the supervisor reads the exit status without copying anything.
 
+### How many agents a node's open files hold (macOS, 2026-12-24)
+
+A node (debug build of `b9c9c967b`, no keeper, no hub) with plain terminal agents (`/bin/sh` running `sleep`) had 11 files open, and 8 more
+per agent and 2 per open connection (counted with `lsof` at 0, 10, 30 and 60 agents). Given the 256 a macOS login may give, it started all 60
+(491 files), since it raises its own limit to 10,240 (t-13471); by arithmetic that holds about 1,270 such agents. Where the hard limit is 256
+too, the 30th was refused with the reason. Agents with a chat or mesh connections take more; windows through a hub were not counted. The
+machine's terminals run out first: macOS gives 511 to all programs together, and a start then says so (t-14133).
+
 ### Windows node, hub and terminal holder under load (t-13076, 2026-12-22)
 
 **Idle CPU exceeds the 1% node budget (F517980).** At 14 agents the node used 1.885% and 2.34% of one logical CPU,
