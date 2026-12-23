@@ -17,6 +17,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   those keys in memory only, the last 256 (`crates/agora-node/src/control/mod.rs` `IdempotencyCache`), so after the machine restarts, or
   under heavy traffic, the same message can reach the agent again. The window says "It may have arrived: look above" for that reason. No
   fix proposed yet.
+- **The window's size is at 98.3 % of its budget** (measured by agent-313 for 0.3.96). The next larger change will meet the size check. Do
+  not raise the budget for it: first look at what loads at the start and could load later (t-13718 measures that).
+- **A wait that is open while Agora restarts ends in a bare error** (seen by four agents at the 0.3.96 update). `inbox_wait` returns
+  "error" when the node or the hub goes away. The next `inbox` from the same cursor has every message, so nothing is lost. The bridge could
+  answer an empty list, as at a timeout, or a code that says to call again.
 - **Unread messages after a full restart** (t-13642, **decision**). An agent that resumes the same conversation after
   `agora down --agents` gets a new inbox. The [Linux rehearsal](../reviews/2026-12-23-update-rehearsal.md) found the old
   messages in history only. `crates/agora-node/src/inbox_store.rs` binds them to a run. Decide whether unread messages
