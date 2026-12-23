@@ -152,7 +152,10 @@ fn a_mac_without_the_command_line_tools_is_never_asked_for_them() {
     let start = ["agent", "start", "tool", "--cwd", &here, "--worktree"];
     let (code, text) = agora(&root, &start);
     assert_ne!(code, 0, "{text}");
-    assert!(text.contains("--accept-project-id-change"), "{text}");
+    assert!(
+        text.contains("Git checkout now") && text.contains("--accept-project-id-change"),
+        "{text}"
+    );
     let (code, text) = agora(
         &root,
         &[&start[..], &["--accept-project-id-change"]].concat(),

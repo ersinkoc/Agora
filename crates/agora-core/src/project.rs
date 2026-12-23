@@ -61,6 +61,11 @@ impl ProjectId {
         }
     }
 
+    /// Whether a written identity is a plain folder's ([`ProjectId::directory`]).
+    pub fn is_directory(written: &str) -> bool {
+        written.starts_with("folder:")
+    }
+
     pub fn remote(&self) -> Option<&str> {
         self.remote.as_deref()
     }

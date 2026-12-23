@@ -3042,7 +3042,15 @@ fn launch_checked(
         {
             return Err(invalid("directory.git_root").with("reason", "git_missing"));
         }
-        return Err(invalid("directory.identity_changed"));
+        let changed = invalid("directory.identity_changed");
+        // Git installed since, or `git init`: said as what happened (t-13694).
+        let now_checkout = !info.git_root.is_empty()
+            && agora_core::ProjectId::is_directory(&bindings.previous(&info));
+        return Err(if now_checkout {
+            changed.with("reason", "now_checkout")
+        } else {
+            changed
+        });
     }
     let n = ctx.names.fetch_add(1, Ordering::SeqCst);
     let stamp = crate::grants::now_ms();

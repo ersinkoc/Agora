@@ -79,6 +79,20 @@ describe('the start window, one step at a time', () => {
     expect(open()).toBe('agent');
     expect(start().disabled).toBe(false);
   });
+
+  it('says that a plain folder has become a Git checkout, and the general sentence for any other change', async () => {
+    const at = (previousProjectId: string, gitRoot: string) => render({ inspect: async (_n, path) => ({ path, projectId: 'p', previousProjectId, gitRoot, branch: '', portable: false }) });
+    await at('folder:n1:/work', '/work');
+    click(useFolder()); await flush();
+    expect(column('where').textContent).toContain(t('start-identity-now-git'));
+    expect(column('where').textContent).not.toContain(t('start-identity-explain'));
+    for (const [before, git] of [['github.com/a/b#1', '/work'], ['folder:n1:/work', '']] as [string, string][]) {
+      act(() => root.unmount()); root = createRoot(host);
+      await at(before, git);
+      click(useFolder()); await flush();
+      expect(column('where').textContent).toContain(t('start-identity-explain'));
+    }
+  });
 });
 
 describe('the start window, its machines', () => {

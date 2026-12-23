@@ -678,7 +678,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
           {info && (info.gitRoot || info.previousProjectId) && <div className="start-section grid gap-2" data-start-asks={unanswered || undefined}>
               <h3 className={H}>{t('ide-options')}</h3>
               {info.gitRoot && <CheckLine label={t('start-separate-worktree')} about={resuming ? t('start-session-own-folder') : t('start-separate-explain')} checked={separate && !resuming} disabled={busy || resuming} onChange={setSeparate} />}
-              {info.previousProjectId && <CheckLine label={t('start-identity-change')} about={t('start-identity-explain')} checked={acceptIdentityChange} disabled={busy} onChange={(on) => { setAcceptIdentityChange(on); if (on) setStep('agent'); }} />}
+              {info.previousProjectId && <CheckLine label={t('start-identity-change')} about={t(info.gitRoot && info.previousProjectId.startsWith('folder:') ? 'start-identity-now-git' : 'start-identity-explain')} checked={acceptIdentityChange} disabled={busy} onChange={(on) => { setAcceptIdentityChange(on); if (on) setStep('agent'); }} />}
             </div>}
           </div>
           <div data-start-column="agent" data-open={open === 'agent' || undefined} className={`${COLUMN} min-[56rem]:flex min-[56rem]:flex-col`}

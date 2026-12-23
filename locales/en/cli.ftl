@@ -221,6 +221,7 @@ cli-team-refused-moving = The board of { $project } is moving to be shared. Try 
 cli-team-refused-project = That machine does not keep the team of { $project } now, or its board has moved to be shared. Read it again with `agora team show { $project }`, then choose again. Nothing was changed.
 cli-error = Error { $code }: { $message }
 cli-invalid-directory-identity_changed = This folder's project identity changed since an agent last started here. Add --accept-project-id-change to start one anyway.
+cli-invalid-directory-now-checkout = This folder is a Git checkout now. When an agent last started here, Agora saw a plain folder. Add --accept-project-id-change to start one as part of the Git project.
 cli-worktree-git-missing = Git is missing or could not run on this machine. Check with `git --version` and install or repair Git. On a Mac, `xcode-select --install` installs it.
 cli-worktree-no-checkout = No usable Git checkout was found here. Choose a repository you own. For a new project, run `git init` and make a first commit.
 cli-worktree-no-commit = This Git repository has no commit yet. Review your staged files and run `git commit`.

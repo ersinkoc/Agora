@@ -1225,6 +1225,7 @@ start-separate-worktree = Ayrı bir çalışma kopyası oluştur
 start-separate-explain = Ajan, bu klasörün Git ile açılan ayrı bir kopyasında ve kendi dalında çalışır; buradaki dosyalar olduğu gibi kalır.
 start-identity-change = Bu klasörü değişen proje kimliğiyle eşleştir
 start-identity-explain = Bu klasörün proje kimliği geçen seferkinden farklı. Değişikliği onaylayana kadar başlatma bekler.
+start-identity-now-git = Bu klasör artık bir Git deposu. Burada son kez ajan başlatıldığında Agora düz bir klasör görmüştü. Değişikliği onaylayana kadar başlatma bekler.
 start-directory-unsupported = Seçilen klasörde ajan başlatmak için bu makineyi güncelleyin.
 start-directory-failed = Klasör seçilemedi. Yolu ve erişim izinlerini kontrol edin.
 start-directory-forbidden = Bu cihaz bu makinede başka projelerle sınırlı. Üzerinde çalıştığınız bir projenin klasörünü seçin ya da makinenin sahibine sorun.

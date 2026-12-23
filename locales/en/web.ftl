@@ -1296,6 +1296,7 @@ start-separate-worktree = Create an isolated working copy
 start-separate-explain = The agent works in a Git copy of this folder on a branch of its own, so the files here stay as they are.
 start-identity-change = Associate this folder with its changed project identity
 start-identity-explain = This folder's project identity is not the one it had last time. Start waits until you accept the change.
+start-identity-now-git = This folder is a Git checkout now. When an agent last started here, Agora saw a plain folder. Start waits until you accept the change.
 start-directory-unsupported = This machine needs an update to start agents in selected folders.
 start-directory-failed = The folder could not be selected. Check its path and permissions.
 start-directory-forbidden = This device is limited to other projects on this machine. Choose a folder of a project you work in, or ask the machine's owner.

@@ -280,6 +280,8 @@ under ADR-0142 Amendment C, or `rules_list` (the detection-rule list: missing si
 
 For `protocol.invalid_message` with `field = directory.git_root`, a refused separate worktree on a local agent launch can also include `reason` (`git_missing`, `no_checkout` or `no_commit`). The node reports `git_missing` if it cannot start `git --version` or the command exits unsuccessfully. Older nodes may omit the reason.
 
+With `field = directory.identity_changed`, `reason = now_checkout` says that the folder was a plain folder when an agent last started there and is a Git checkout now. Any other change of identity has no `reason`.
+
 ### Command-line codes (ADR-0067 rung 3)
 
 Printed by `agora remote` and `agora hub run` as `Error CODE: sentence`; never sent over the protocol and not in the table above, so they are not in `ErrorCode`. The sentences are in `locales/<lang>/cli.ftl` (`remote-<code>`).

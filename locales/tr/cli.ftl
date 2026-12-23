@@ -217,6 +217,7 @@ cli-team-refused-moving = { $project } projesinin görevleri ortak görev listes
 cli-team-refused-project = O makine artık { $project } projesinin ekibini tutmuyor ya da görevler ortak görev listesine taşındı. `agora team show { $project }` ile yeniden kontrol edip seçiminizi yapın. Hiçbir şey değiştirilmedi.
 cli-error = Hata { $code }: { $message }
 cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
+cli-invalid-directory-now-checkout = Bu klasör artık bir Git deposu. Burada son kez ajan başlatıldığında Agora düz bir klasör görmüştü. Git projesinin parçası olarak başlatmak için --accept-project-id-change ekleyin.
 cli-worktree-git-missing = Bu makinede Git bulunamadı veya çalıştırılamadı. `git --version` ile kontrol edip Git’i kurun veya onarın. Mac’te `xcode-select --install` komutu Git’i kurar.
 cli-worktree-no-checkout = Bu klasörde kullanılabilir bir Git deposu bulunamadı. Size ait bir depo seçin. Yeni bir proje için `git init` çalıştırıp ilk commit’i oluşturun.
 cli-worktree-no-commit = Bu Git deposunda henüz commit yok. Hazırladığınız dosyaları gözden geçirip `git commit` çalıştırın.

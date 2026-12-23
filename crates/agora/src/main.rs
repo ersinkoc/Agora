@@ -465,6 +465,11 @@ impl Say {
                 return Some(self.text(key, &[]));
             }
         }
+        if field == "directory.identity_changed"
+            && matches!(e.params.get("reason").and_then(|v| v.value.as_ref()), Some(Value::Str(r)) if r == "now_checkout")
+        {
+            return Some(self.text(key!("cli-invalid-directory-now-checkout"), &[]));
+        }
         self.0
             .render(&format!("cli-invalid-{}", field.replace('.', "-")), args)
     }
@@ -2708,6 +2713,21 @@ mod remote_error_tests {
         let tr = Say(Catalog::turkish()).remote_error_text(&e);
         assert!(tr.contains("--accept-project-id-change"), "{tr}");
         assert!(tr.contains("proje kimliği"), "{tr}");
+        // A plain folder that is a Git checkout now says so.
+        let e = Error::new(ErrorCode::ProtocolInvalidMessage)
+            .with("field", "directory.identity_changed")
+            .with("reason", "now_checkout")
+            .to_info();
+        for (say, word) in [
+            (Catalog::english(), "Git checkout now"),
+            (Catalog::turkish(), "artık bir Git"),
+        ] {
+            let line = Say(say).remote_error_text(&e);
+            assert!(
+                line.contains(word) && line.contains("--accept-project-id-change"),
+                "{line}"
+            );
+        }
         // A field without a sentence of its own keeps the generic one.
         let other = Error::new(ErrorCode::ProtocolInvalidMessage)
             .with("field", "directory.project_id")
