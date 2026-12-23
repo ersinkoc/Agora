@@ -39,6 +39,137 @@ pub(crate) fn any_registered() -> bool {
     })
 }
 
+/// What is registered to start at login for the roles this machine runs (F519301).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AtLogin {
+    /// Nothing for any of its roles.
+    Unset,
+    /// Each of its roles has an entry that is on.
+    Set,
+    /// An entry is there, but one is missing for a role, turned off, or starts another Agora folder: the person's own arrangement.
+    Partly,
+    /// The system could not say.
+    Unknown,
+}
+
+fn at_login_of(states: impl IntoIterator<Item = std::io::Result<ServiceState>>) -> AtLogin {
+    let (mut on, mut off, mut none) = (0, 0, 0);
+    for s in states {
+        match s {
+            Ok(ServiceState::Installed { enabled: true }) => on += 1,
+            Ok(ServiceState::Installed { enabled: false }) => off += 1,
+            Ok(ServiceState::NotInstalled) => none += 1,
+            Err(_) => return AtLogin::Unknown,
+        }
+    }
+    match (on, off, none) {
+        (0, 0, 0) => AtLogin::Unknown,
+        (0, 0, _) => AtLogin::Unset,
+        (_, 0, 0) => AtLogin::Set,
+        _ => AtLogin::Partly,
+    }
+}
+
+/// [`AtLogin`] for `m`'s roles in the Agora folder `h`. Only reads; nothing is registered.
+pub(crate) fn at_login(h: &Path, m: &Machine) -> AtLogin {
+    at_login_of(roles(m).into_iter().map(|r| {
+        let name = service_name(r);
+        match agora_platform::service_status(&name)? {
+            // It starts, but not this folder's Agora.
+            ServiceState::Installed { .. } if other_folder(h, &name).is_some() => {
+                Ok(ServiceState::Installed { enabled: false })
+            }
+            state => Ok(state),
+        }
+    }))
+}
+
+/// Says which of `m`'s registered login services are not Agora's own or start another Agora folder. They are left as they are.
+pub(crate) fn name_others(say: &Say, h: &Path, m: &Machine) {
+    for role in roles(m) {
+        let name = service_name(role);
+        if !matches!(
+            agora_platform::service_status(&name),
+            Ok(ServiceState::Installed { .. })
+        ) || !mine(say, &name)
+        {
+            continue;
+        }
+        if let Some(folder) = other_folder(h, &name) {
+            say.err(
+                key!("service-already-other-folder"),
+                &folders(role.label(say).into(), &name, &folder, h),
+            );
+        }
+    }
+}
+
+/// `agora status`: the sentence for a role without a login service of Agora's that is on; `None` when it has one or the system could
+/// not say. Something else (a system unit, a container) may start it, so it never says that nothing does.
+pub(crate) fn not_at_login_line(say: &Say, h: &Path, role: Role) -> Option<String> {
+    let name = service_name(role);
+    let state = agora_platform::service_status(&name).ok()?;
+    if matches!(state, ServiceState::Installed { .. }) {
+        if let Some(folder) = other_folder(h, &name) {
+            return Some(say.text(
+                key!("status-login-other-folder"),
+                &folders(role.label(say).into(), &name, &folder, h),
+            ));
+        }
+    }
+    not_at_login_text(say, role, &name, state)
+}
+
+fn not_at_login_text(say: &Say, role: Role, name: &str, state: ServiceState) -> Option<String> {
+    let key = match state {
+        ServiceState::Installed { enabled: true } => return None,
+        ServiceState::Installed { enabled: false } => key!("service-status-disabled"),
+        ServiceState::NotInstalled => key!("status-login-none"),
+    };
+    Some(say.text(
+        key,
+        &[("role", role.label(say).into()), ("name", name.into())],
+    ))
+}
+
+/// `agora doctor`: whether this machine's Agora comes back at login. Nothing where the system could not say.
+pub(crate) fn doctor_checks(at: AtLogin) -> Vec<agora_node::doctor::Check> {
+    use agora_node::doctor::{Check, Status};
+    let (id, status) = match at {
+        AtLogin::Set => ("login-start", Status::Ok),
+        AtLogin::Unset => ("login-start-none", Status::Warn),
+        AtLogin::Partly => ("login-start-partly", Status::Warn),
+        AtLogin::Unknown => return Vec::new(),
+    };
+    vec![Check {
+        id,
+        status,
+        detail: String::new(),
+        args: Vec::new(),
+    }]
+}
+
+/// `agora doctor`: each of `services` ([`registered_programs`]) that runs another program file than `own`. Only where the system says
+/// which program an entry runs (Linux); one it does not say is not named.
+pub(crate) fn other_program_checks(
+    services: &[(String, Option<std::path::PathBuf>)],
+    own: &Path,
+) -> Vec<agora_node::doctor::Check> {
+    let ours = crate::confinementcmd::services_running(services, own);
+    services
+        .iter()
+        .filter(|(name, _)| !ours.contains(name))
+        .filter_map(|(name, program)| {
+            Some(agora_node::doctor::Check {
+                id: "login-start-program",
+                status: agora_node::doctor::Status::Warn,
+                detail: name.clone(),
+                args: vec![("program", program.as_ref()?.display().to_string())],
+            })
+        })
+        .collect()
+}
+
 /// t-6046: each registered login service of the three roles, with the program its registration runs when this system says
 /// (`agora_platform::service_program`): the hub first and the standby last.
 pub(crate) fn registered_programs() -> Vec<(String, Option<std::path::PathBuf>)> {
@@ -696,6 +827,64 @@ mod tests {
             !s.keep_children_on_stop,
             "the standby has no children to outlive it"
         );
+    }
+
+    /// F519301: one entry for any role is the person's own arrangement, and what the system could not say is never "nothing there".
+    #[test]
+    fn a_machine_starts_at_login_only_when_each_of_its_roles_does() {
+        let (on, off, none) = (
+            || Ok(ServiceState::Installed { enabled: true }),
+            || Ok(ServiceState::Installed { enabled: false }),
+            || Ok(ServiceState::NotInstalled),
+        );
+        let err = || Err(std::io::Error::other("no answer"));
+        assert_eq!(at_login_of([none()]), AtLogin::Unset);
+        assert_eq!(at_login_of([none(), none()]), AtLogin::Unset);
+        assert_eq!(at_login_of([on(), on()]), AtLogin::Set);
+        assert_eq!(at_login_of([on(), none()]), AtLogin::Partly);
+        assert_eq!(at_login_of([off()]), AtLogin::Partly);
+        assert_eq!(at_login_of([none(), err()]), AtLogin::Unknown);
+        assert_eq!(at_login_of([]), AtLogin::Unknown);
+    }
+
+    #[test]
+    fn status_and_doctor_say_when_agora_does_not_start_at_login() {
+        let say = Say(agora_i18n::Catalog::for_locale("en"));
+        let line = |s| not_at_login_text(&say, Role::Node, "agora-node", s);
+        assert_eq!(line(ServiceState::Installed { enabled: true }), None);
+        let none = line(ServiceState::NotInstalled).unwrap();
+        assert!(none.contains("agora service install"), "{none}");
+        let off = line(ServiceState::Installed { enabled: false }).unwrap();
+        assert!(
+            off.contains("agora-node") && off.contains("turned off"),
+            "{off}"
+        );
+
+        assert!(doctor_checks(AtLogin::Unknown).is_empty());
+        for at in [AtLogin::Set, AtLogin::Unset, AtLogin::Partly] {
+            let checks = doctor_checks(at);
+            assert_eq!(checks.len(), 1);
+            assert!(crate::doctor_sentence(&checks[0]).is_some(), "{at:?}");
+            assert!(agora_node::doctor::healthy(&checks), "{at:?}");
+        }
+    }
+
+    #[test]
+    fn doctor_names_a_login_service_that_runs_another_program() {
+        let base = std::env::temp_dir().join("agora-login-program");
+        let (own, other) = (base.join("agora"), base.join("old").join("agora"));
+        let checks = other_program_checks(
+            &[
+                ("agora-hub".into(), Some(own.clone())),
+                ("agora-node".into(), Some(other.clone())),
+                ("agora-standby".into(), None),
+            ],
+            &own,
+        );
+        assert_eq!(checks.len(), 1, "{checks:?}");
+        assert_eq!(checks[0].detail, "agora-node");
+        assert_eq!(checks[0].args, [("program", other.display().to_string())]);
+        assert!(crate::doctor_sentence(&checks[0]).is_some());
     }
 
     #[test]

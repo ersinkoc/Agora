@@ -534,8 +534,11 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
     };
     let h = home();
     let mut first_run = false;
+    // F519301: a machine that joined has settings before its first `agora`, so its first run is the one that answers the resume question.
+    let mut unanswered = false;
     let m = match load(&h) {
         Some(mut m) => {
+            unanswered = m.resume.is_none();
             let mut changed = false;
             if let Some(l) = listen
                 .as_ref()
@@ -641,16 +644,23 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
     // ADR-0062 item 6: the end of the first run asks once whether to start Agora at login. Always a question, never automatic; a no
     // (or no answer) leaves it to `agora service install`.
     // Only where this machine can register one (Linux: systemd's `systemctl`, found at run time).
-    if first_run && agora_platform::services_available() {
-        prompt(
-            &mut std::io::stdout(),
-            &say.text(key!("frontdoor-autostart-question"), &[]),
+    if (first_run || unanswered) && agora_platform::services_available() {
+        let step = login_step(
+            first_run,
+            m.resume.is_some(),
+            std::io::stdin().is_terminal(),
+            || crate::servicecmd::at_login(&h, &m),
         );
-        if wants_autostart(read_answer(&mut std::io::stdin().lock()).as_deref()) {
-            // Registered for the roles that run now; the output says so (they run already, so nothing starts twice).
-            let _ = crate::servicecmd::install_at_setup(say, &h, &m);
-        } else {
-            say.out(key!("frontdoor-autostart-later"), &[]);
+        match step {
+            LoginStep::Ask => {
+                if ask_autostart(say, &mut std::io::stdin().lock(), &mut std::io::stdout()) {
+                    // Registered for the roles that run now; the output says so (they run already, so nothing starts twice).
+                    let _ = crate::servicecmd::install_at_setup(say, &h, &m);
+                }
+            }
+            LoginStep::Later => say.out(key!("frontdoor-autostart-later"), &[]),
+            LoginStep::NameOthers => crate::servicecmd::name_others(say, &h, &m),
+            LoginStep::Nothing => {}
         }
     }
     let ui = ui.unwrap_or(m.ui);
@@ -686,6 +696,61 @@ fn ask_resume(say: &Say, input: &mut dyn BufRead, out: &mut dyn Write) -> Option
 /// Only a no is a no: Enter, yes, or anything else is yes.
 fn wants_resume(answer: &str) -> bool {
     !matches!(answer, "n" | "no" | "h" | "hayır" | "hayir")
+}
+
+/// What the end of a machine's setup does about starting at login.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoginStep {
+    Ask,
+    /// Nobody can answer here: say how to set it up, register nothing.
+    Later,
+    /// Something is registered: left as it is, and said when it is not this Agora's.
+    NameOthers,
+    Nothing,
+}
+
+/// F519301: the first run asks, and so does the run that answers the resume question on a machine that had settings without that answer
+/// (it joined a hub elsewhere, or is older than the question). `answered`: the resume answer is kept now, so neither question comes
+/// again, whatever the answer to this one. `at_login` is looked up only where it matters.
+fn login_step(
+    first_run: bool,
+    answered: bool,
+    terminal: bool,
+    at_login: impl FnOnce() -> crate::servicecmd::AtLogin,
+) -> LoginStep {
+    use crate::servicecmd::AtLogin;
+    if first_run {
+        return LoginStep::Ask;
+    }
+    if terminal && !answered {
+        return LoginStep::Nothing;
+    }
+    match (at_login(), terminal) {
+        (AtLogin::Unset, true) => LoginStep::Ask,
+        (AtLogin::Unset, false) => LoginStep::Later,
+        (AtLogin::Set | AtLogin::Partly, true) => LoginStep::NameOthers,
+        _ => LoginStep::Nothing,
+    }
+}
+
+/// Whether the next `agora` in a terminal on this machine asks about starting at login (once its resume question is answered).
+pub(crate) fn asks_at_login(home: &Path) -> bool {
+    load(home).is_some_and(|m| {
+        m.resume.is_none()
+            && agora_platform::services_available()
+            && login_step(false, true, true, || crate::servicecmd::at_login(home, &m))
+                == LoginStep::Ask
+    })
+}
+
+/// ADR-0062 item 6: "Start Agora when you log in? [Y/n]". A no, or no answer at all, says how to set it up later.
+fn ask_autostart(say: &Say, input: &mut dyn BufRead, out: &mut dyn Write) -> bool {
+    prompt(out, &say.text(key!("frontdoor-autostart-question"), &[]));
+    let yes = wants_autostart(read_answer(input).as_deref());
+    if !yes {
+        let _ = writeln!(out, "{}", say.text(key!("frontdoor-autostart-later"), &[]));
+    }
+    yes
 }
 
 /// The answer to "Start Agora when you log in? [Y/n]": Enter or yes is yes, no is no, and no answer at all (the input ended) is no.
@@ -2080,6 +2145,7 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
         args.extend(full.args.into_iter().map(|(k, v)| (k, v.into())));
         detail(say, key!("doctor-open-files-full"), &args);
     }
+    let at_login_asked = agora_platform::services_available();
     for role in [Role::Hub, Role::Node, Role::Standby] {
         if !m.has(role.name()) {
             continue;
@@ -2139,6 +2205,12 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
             ),
             (None, true) => say.out(key!("status-running-other"), &[("role", label)]),
             (None, false) => say.out(key!("status-stopped"), &[("role", label)]),
+        }
+        // F519301: a role that will not be there after the next restart of the computer.
+        if at_login_asked {
+            if let Some(line) = crate::servicecmd::not_at_login_line(say, &h, role) {
+                detail_text(&line);
+            }
         }
         // The installed program is this one: `agora status` runs from the launcher on disk.
         const INSTALLED: &str = env!("CARGO_PKG_VERSION");
@@ -3658,6 +3730,60 @@ mod tests {
         // Input that ended is no answer: asked again next time.
         let mut input: &[u8] = b"";
         assert_eq!(ask_resume(&say(), &mut input, &mut Vec::new()), None);
+    }
+
+    #[test]
+    fn a_joined_machine_is_asked_once_whether_to_start_at_login() {
+        use crate::servicecmd::AtLogin;
+        let step = |first, answered, terminal, at| login_step(first, answered, terminal, || at);
+        // The first run asks as before and does not look.
+        assert_eq!(
+            login_step(true, true, true, || unreachable!("not looked up")),
+            LoginStep::Ask
+        );
+        // The joined machine's first run in a terminal: asked only where nothing is registered.
+        assert_eq!(step(false, true, true, AtLogin::Unset), LoginStep::Ask);
+        for at in [AtLogin::Set, AtLogin::Partly] {
+            assert_eq!(step(false, true, true, at), LoginStep::NameOthers);
+        }
+        assert_eq!(
+            step(false, true, true, AtLogin::Unknown),
+            LoginStep::Nothing
+        );
+        // The resume question had no answer: both come again next time.
+        assert_eq!(step(false, false, true, AtLogin::Unset), LoginStep::Nothing);
+        // No terminal: never a question; one line where nothing is registered.
+        for answered in [false, true] {
+            assert_eq!(
+                step(false, answered, false, AtLogin::Unset),
+                LoginStep::Later
+            );
+            for at in [AtLogin::Set, AtLogin::Partly, AtLogin::Unknown] {
+                assert_eq!(step(false, answered, false, at), LoginStep::Nothing);
+            }
+        }
+        // A machine that joined has no resume answer yet, and one that answered keeps it: that is what makes it once.
+        let mut m = Machine::joined(Path::new("home"));
+        assert_eq!(m.resume, None);
+        m.resume = Some(false);
+        assert_eq!(Machine::parse(&m.to_toml()).unwrap().resume, Some(false));
+    }
+
+    #[test]
+    fn a_no_to_starting_at_login_says_how_to_change_it() {
+        let ask = |answer: &str| {
+            let (mut input, mut out) = (answer.as_bytes(), Vec::new());
+            let yes = ask_autostart(&say(), &mut input, &mut out);
+            (yes, String::from_utf8(out).unwrap())
+        };
+        for answer in ["\n", "y\n"] {
+            let (yes, out) = ask(answer);
+            assert!(yes && !out.contains("agora service install"), "{out}");
+        }
+        for answer in ["n\n", ""] {
+            let (yes, out) = ask(answer);
+            assert!(!yes && out.contains("agora service install"), "{out}");
+        }
     }
 
     #[test]

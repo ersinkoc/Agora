@@ -87,7 +87,7 @@ Joined. This machine is "laptop". The certificate authority fingerprint for your
 ```
 If Agora is not already running on the new machine, it then says:
 ```
-Start this machine with `agora`; it connects to your Agora by itself.
+Start this machine with `agora`; it connects to your Agora by itself. The first time, it asks whether to start when you log in, so this machine is back after a restart.
 ```
 If Agora is already running and needs a restart for the new connection, it instead says to run `agora down`, then `agora` on that
 machine. Answer any browser trust prompt below first, then restart before waiting for the machine to appear online in your Agora's
@@ -113,7 +113,10 @@ Use `agora --ui none` from any terminal to start it without opening an interface
 To sign in to that browser window, run `agora hub login` on **your Agora's machine** and enter the code in the browser. Keep the
 terminal that opened the window running. Ctrl+C closes the browser connection while the local service keeps running.
 
-It does not ask about starting at login on a joined machine: run `agora service install` for that.
+The first time, it also asks `Start Agora when you log in? [Y/n]`. Enter (yes) brings this machine back after a restart of the
+computer. After `n` it stays **Offline** until you run `agora` there. It asks only once; `agora service install` sets it up later, and
+`agora service remove` undoes it. It does not ask when a login service is there already. Run by a script, where no one can answer, it
+sets nothing up and says how to. `agora status` and `agora doctor` say when no login service of Agora's own is set up.
 
 In the window, choose **Machines** on the bar on the left: the new machine is in the list, and its own page says **Online**. The page
 gives each machine its role: **Hub** on the machine your Agora runs on,

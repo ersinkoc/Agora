@@ -338,8 +338,11 @@ pub fn join(say: &Say, o: &Opts, address: Option<&str>) -> ExitCode {
                     say.err(key!("join-settings-unsaved"), &[]);
                 }
             }
+            // The question is promised only where the next `agora` asks it.
             let notice = if before.needs_restart() {
                 key!("join-restart")
+            } else if crate::frontdoor::asks_at_login(&crate::home()) {
+                key!("join-start-asks")
             } else {
                 key!("join-start")
             };

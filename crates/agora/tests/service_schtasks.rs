@@ -133,3 +133,51 @@ fn a_login_task_of_another_folder_is_named_and_not_taken_over() {
     }
     assert!(!s.calls().is_empty(), "the fake scheduler was never asked");
 }
+
+/// F519301: `status` and `doctor` say whether this machine's Agora comes back at login: yes for the folder the task starts, not for
+/// another one, and how to set it up where there is no task. They only ask the scheduler.
+#[test]
+fn status_and_doctor_say_whether_agora_starts_at_login() {
+    let s = Scratch::new("agsvc-win-login");
+    let status = |home: &Path| s.run(home, &["status"]).1;
+    let doctor = |home: &Path| s.run(home, &["doctor"]).1;
+
+    let out = status(&s.one());
+    assert!(!out.contains("agora service install"), "{out}");
+    let out = doctor(&s.one());
+    assert!(out.contains("[ok] Agora starts by itself"), "{out}");
+
+    let out = status(&s.two());
+    assert!(
+        out.contains("not the one in") && !out.contains("Nothing was changed"),
+        "{out}"
+    );
+    let out = doctor(&s.two());
+    assert!(out.contains("[note] Agora's own login services"), "{out}");
+
+    // No task at all: the list is another program's only.
+    std::fs::write(
+        s.scheduler(),
+        "@echo off\r\n\
+         echo %*>>\"%~dp0schtasks.log\"\r\n\
+         if /i \"%~1\"==\"/query\" if /i \"%~2\"==\"/fo\" (\r\n\
+           echo \"\\another-task\",\"N/A\",\"Ready\"\r\n\
+           exit /b 0\r\n\
+         )\r\n\
+         exit /b 1\r\n",
+    )
+    .unwrap();
+    for out in [status(&s.one()), doctor(&s.one())] {
+        assert!(
+            out.contains("No login service of Agora's own")
+                && out.contains("`agora service install`"),
+            "{out}"
+        );
+    }
+    for call in s.calls().lines() {
+        assert!(
+            call.trim_start().to_ascii_lowercase().starts_with("/query"),
+            "the scheduler was asked to change a task: {call}"
+        );
+    }
+}

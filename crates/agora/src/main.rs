@@ -1529,6 +1529,10 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("manifest-parse", _) => key!("doctor-manifest-parse"),
         ("manifest-field", _) => key!("doctor-manifest-field"),
         ("manifest-engine", _) => key!("doctor-manifest-engine"),
+        ("login-start", _) => key!("doctor-login-start"),
+        ("login-start-none", _) => key!("doctor-login-start-none"),
+        ("login-start-program", _) => key!("doctor-login-start-program"),
+        ("login-start-partly", _) => key!("doctor-login-start-partly"),
         ("desktop-app", Status::Ok) => key!("doctor-desktop-app"),
         ("desktop-app-none", _) => key!("doctor-desktop-app-none"),
         ("desktop-app-missing", _) => key!("doctor-desktop-app-missing"),
@@ -1600,6 +1604,16 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     // t-3228 follow-up: a project of this machine's node that it cannot open any more, so the node runs without it.
     if let Some(m) = frontdoor::load(&h) {
         checks.extend(agora_node::doctor::project_checks(&m.node_projects));
+        // F519301: whether this machine's Agora comes back by itself after a restart of the computer.
+        if agora_platform::services_available() {
+            checks.extend(servicecmd::doctor_checks(servicecmd::at_login(&h, &m)));
+            if let Ok(own) = agora_platform::own_program() {
+                checks.extend(servicecmd::other_program_checks(
+                    &servicecmd::registered_programs(),
+                    &own,
+                ));
+            }
+        }
     }
     // ADR-0048 Amendment F: the desktop app `agora --ui desktop` opens, found or not.
     checks.extend(frontdoor::desktop_app_checks(
