@@ -79,7 +79,11 @@
 .flow-row { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; padding: 0.375rem 0; border-top: 1px solid var(--border); }
 /* ADR-0169 Amendment D (t-11088 c2): the flows in force, each chosen to show its page under the list, with its own Stop. */
 .flow-row.flow-list__row { grid-template-columns: minmax(0, 1fr) auto; }
-.flow-list__choose { gap: 0.125rem; margin: -0.25rem 0; padding: 0.25rem 0.5rem; border: 1px solid transparent; border-radius: var(--radius-s); background: none; color: var(--text); cursor: pointer; }
+.flow-list__choose { container-type: inline-size; gap: 0.125rem; margin: -0.25rem 0; padding: 0.25rem 0.5rem; border: 1px solid transparent; border-radius: var(--radius-s); background: none; color: var(--text); cursor: pointer; }
+@container (max-width: 32rem) {
+  .flow-list__choose .flow-list__facts { display: none; }
+  .flow-list__choose .flow-list__brief { display: block; }
+}
 .flow-list__choose:hover { background: var(--surface-2); }
 .flow-list__choose[aria-pressed="true"] { border-color: var(--accent); background: var(--tint-accent); }
 .flow-list__choose:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

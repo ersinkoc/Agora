@@ -1,0 +1,1 @@
+- Narrow cards show which machines can take over and how many checks a flow allows each hour (t-13922).

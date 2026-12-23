@@ -630,7 +630,7 @@ from S4 on), the machines page has an **Automatic take-over** card under the sta
 allowed to take over, and never to a member, a viewer or the demo. Off, it says how many machines here may take over and has
 **Set up…**; on, it says until when, what happens ("If the machine this Agora runs on is gone for about two minutes and most machines
 agree, the first machine on the list that can reach the others takes over") and the list in order, each "can take over" or "only votes",
-with **Turn off…** and **Change…**.
+with **Turn off…** and **Change…**. When the card is narrow the actions sit below the text and each machine's role can wrap.
 
 **Set up…** and **Change…** open "Take over by themselves?": the machines allowed to take over, each with a box, a role (**Can take
 over** or **Only votes**; a Windows machine only votes for now, said under it) and up and down buttons for the order, then **For** 7 or

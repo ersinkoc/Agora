@@ -64,7 +64,7 @@ this task** (the owner) asks once. The task's history shows each step as "**Flow
 - **Paused, ended, stopped:** the line of the board over the same page, with **Set up again…**.
 - **Several in force** (ADR-0169 Amendment D): a list over the page, "3 flows in force", each row the flow's name, its state, what of
   its limits is used and its own **Stop flow**. Choosing a row shows that flow's page under the list; the one enabled last is shown
-  first. With one flow in force there is no list.
+  first. A narrow row shows the hourly check limit above task usage. With one flow in force there is no list.
 
 ## Set up a flow (frames 4, 4b)
 

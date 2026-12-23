@@ -268,6 +268,17 @@ describe('several flows on a board (ADR-0169 Amendment D, t-11088 c2)', () => {
     expect(line.querySelector('[data-flow-stop]')).toBeNull();
   });
 
+  it('puts the hourly limit first on narrow rows and never invents usage for an earlier flow', () => {
+    const { source, bugs, features, review } = three();
+    const flows = () => [bugs, { ...features, used: { tasks: 2, checksThisHour: 7 } }, { ...review, known: 'runs' as const }];
+    mount({ ...source, flows }, <FlowPage board={board} />);
+    const rows = [...host.querySelectorAll('.flow-list__brief')];
+    expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual([
+      'Checks per hour: 20', 'Checks this hour: 7/20', 'set up before this window opened',
+    ]);
+    expect(rows[2]?.children).toHaveLength(1);
+  });
+
   it('the Flow page lists them, shows the one enabled last, shows another when chosen, and stops each by its own hash', async () => {
     const { source, bugs, review, stop } = three();
     mount(source, <FlowPage board={board} />);

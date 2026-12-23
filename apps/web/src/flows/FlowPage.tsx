@@ -55,11 +55,21 @@ function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { bo
   const now = source.now ?? hubNow();
   return <Panel title={t('flow-list-title', { count: flows.length })}>
     <ul className="m-0 grid list-none p-0" data-flow-list="">{flows.map((f) => {
-      const facts = f.known ? [t('flow-facts-earlier')] : flowFactParts(f, now, tasksTaken(board.tasks, f));
+      const facts = flowFactParts(f, now, tasksTaken(board.tasks, f));
+      const checks = f.used?.checksThisHour;
       return <li key={f.sha} className="flow-row flow-list__row" data-flow-list-row={f.sha} data-chosen={f.sha === chosen ? '' : undefined}>
         <button type="button" className="flow-list__choose grid min-w-0 flex-1 text-start" aria-pressed={f.sha === chosen} onClick={() => onChoose(f.sha)}>
           <span className="flex min-w-0 items-center gap-2"><b className="truncate">{f.name}</b><FlowStatePill state={f.state} /></span>
-          <span className="truncate text-caption text-muted" title={facts.join(' · ')}>{facts.join(' · ')}</span>
+          <span className="min-w-0 text-caption text-muted" title={facts.join(' · ')}>
+            <span className="flow-list__facts block truncate">{facts.join(' · ')}</span>
+            {/* A touch window cannot rely on the title. Give the hourly limit the first of two lines. */}
+            <span className="flow-list__brief hidden">
+              {!f.known && <span className="block truncate">{checks === undefined
+                ? t('flow-list-hour', { limit: f.limits.checksPerHour })
+                : t('flow-list-hour-used', { used: checks, limit: f.limits.checksPerHour })}</span>}
+              <span className="block truncate">{facts[0]}</span>
+            </span>
+          </span>
         </button>
         {!phone && <StopFlowButton source={source} flow={f} fallbackFocus={fallbackFocus} />}
       </li>;

@@ -34,22 +34,24 @@ export function AutoTakeoverStrip({ machines, now, onSet, onOff, host: given }: 
   if (!access || (!state.on && able.length < MIN_LISTED)) return null;
   return <section aria-labelledby="auto-takeover-title" data-auto-takeover={state.on ? 'on' : 'off'} className="kit-card auto-takeover">
     <span aria-hidden className={`kit-chip ${state.on ? 'kit-tone-accent' : 'kit-tone-plain'}`}><Icon name="restore" /></span>
-    <div className="grid min-w-0 flex-1 gap-1">
-      <h2 id="auto-takeover-title" className="m-0 text-sm font-semibold">{t('auto-takeover-title')}</h2>
-      {state.on
-        ? <>
-          <p className="m-0 text-xs text-muted">{t('auto-takeover-on', { when: when(state.untilMs, now) })}</p>
-          <ol className="m-0 grid list-none gap-0.5 p-0 text-xs">
-            {state.members.map((m, i) => <li key={m.nodeId} className="min-w-0 truncate">
-              {t('auto-takeover-member', { n: i + 1, name: nameOf(machines, m.nodeId), role: m.candidate ? 'candidate' : 'voter' })}
-            </li>)}
-          </ol>
-        </>
-        : <p className="m-0 text-xs text-muted">{t('auto-takeover-off', { count: able.length })}</p>}
-    </div>
-    <div className="flex flex-wrap items-center gap-2">
-      {state.on && <Button size="sm" onClick={(event) => onOff(event.currentTarget)}>{t('auto-takeover-turn-off')}</Button>}
-      <Button size="sm" variant={state.on ? 'secondary' : 'primary'} onClick={(event) => onSet(event.currentTarget)}>{t(state.on ? 'auto-takeover-change' : 'auto-takeover-set-up')}</Button>
+    <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-2">
+      <div className="grid min-w-0 flex-[1_1_14rem] gap-1">
+        <h2 id="auto-takeover-title" className="m-0 text-sm font-semibold">{t('auto-takeover-title')}</h2>
+        {state.on
+          ? <>
+            <p className="m-0 text-xs text-muted">{t('auto-takeover-on', { when: when(state.untilMs, now) })}</p>
+            <ol className="m-0 grid list-none gap-0.5 p-0 text-xs">
+              {state.members.map((m, i) => <li key={m.nodeId} className="min-w-0 wrap-anywhere">
+                {t('auto-takeover-member', { n: i + 1, name: nameOf(machines, m.nodeId), role: m.candidate ? 'candidate' : 'voter' })}
+              </li>)}
+            </ol>
+          </>
+          : <p className="m-0 text-xs text-muted">{t('auto-takeover-off', { count: able.length })}</p>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {state.on && <Button size="sm" onClick={(event) => onOff(event.currentTarget)}>{t('auto-takeover-turn-off')}</Button>}
+        <Button size="sm" variant={state.on ? 'secondary' : 'primary'} onClick={(event) => onSet(event.currentTarget)}>{t(state.on ? 'auto-takeover-change' : 'auto-takeover-set-up')}</Button>
+      </div>
     </div>
   </section>;
 }

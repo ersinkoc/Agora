@@ -5875,6 +5875,8 @@ flow-set-up-by-owner = { $device } üzerinde { $time } saatinde sahibi tarafınd
 flow-steps-title = Adımlar
 flow-steps-unread = Bu pencere bu akışın adımlarını okuyamıyor.
 flow-tasks-title = Akıştaki görevler
+flow-list-hour = Saatlik denetim: { $limit }
+flow-list-hour-used = Bu saatte { $used }/{ $limit } denetim
 flow-list-title = { $count ->
     [one] Yürürlükte bir akış
    *[other] Yürürlükte { $count } akış

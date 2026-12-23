@@ -209,6 +209,8 @@
     {"id": "phone.machine.missing", "steps": [{"hash": "#/machines/removed-machine/permissions"}], "expect": "[data-missing-machine] a[href='#/machines']"},
     {"id": "phone.machine.missing-back", "steps": [{"hash": "#/machines/removed-machine/permissions"}, {"click": "[data-missing-machine] a"}], "expect": ".machine-card__actions a[href^='#/machines/']"},
     {"id": "gallery.kit-popover", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-popover] [data-agent-use-children]"},
+    {"id": "gallery.takeover-actions", "steps": [{"hash": "#/gallery"}], "expect": "[data-auto-takeover=on] button:last-child", "wait": 60000},
+    {"id": "gallery.flow-limits", "steps": [{"hash": "#/gallery"}], "expect": "[data-flow-list-row] .flow-list__brief", "wait": 60000},
     {"id": "gallery.update-left-images", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-updated] [data-updated-left-images-open]", "wait": 60000},
     {"id": "gallery.typing-lost", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-typing-lost] [data-typing-lost] button"},
     {"id": "gallery.kit-brandmark", "steps": [{"hash": "#/gallery"}], "expect": ".kit-brandmark--xl svg path"}

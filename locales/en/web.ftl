@@ -6272,6 +6272,8 @@ flow-set-up-by-owner = Set up by the owner on { $device } at { $time }
 flow-steps-title = The steps
 flow-steps-unread = This window cannot read this flow’s steps.
 flow-tasks-title = Tasks in the flow
+flow-list-hour = Checks per hour: { $limit }
+flow-list-hour-used = Checks this hour: { $used }/{ $limit }
 flow-list-title = { $count ->
     [one] One flow in force
    *[other] { $count } flows in force
