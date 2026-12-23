@@ -13,6 +13,7 @@ import { isolated } from './pairChoice';
 import { startsConversation, type ChatLine } from '../net/chat';
 
 type Message = Extract<TranscriptItem, { kind: 'user' | 'reply' }>;
+const messages = (items: TranscriptItem[]) => items.filter((i): i is Message => i.kind === 'reply' || (i.kind === 'user' && !i.line.queued));
 const body = (item: Message) => item.kind === 'user' ? item.line.text : item.text;
 
 /** F519065 (t-13705): whether the chat holds its conversation from the beginning, as the chat itself decides before it says "Nothing said
@@ -36,12 +37,11 @@ const emptyWords = (e: HistoryEmpty): string => e.kind === 'said' ? t('chat-empt
   : e.kind === 'away' ? t('terminal-past-away', { name: isolated(e.machine) })
   : e.kind === 'older' ? `${t('chat-browse-none-loaded')} ${t('chat-browse-load-older')}` : t('chat-browse-none-loaded');
 
-// Freeze the loaded messages on opening. Live output and paging cannot move the reader's cursor.
+// Freeze the first nonempty batch. Live output and paging cannot move the reader's cursor.
 export function ConversationHistory({ items, name, older, agentId, trigger = true, empty = { kind: 'none' } }: { older?: ChatSource['older']; items: TranscriptItem[]; name: string;
   /** With `trigger` false, the dialog has no button and opens when the agent's menu asks for `agentId` (historyAsk). */ agentId?: string; trigger?: boolean;
   /** What an empty History says ([`historyEmpty`]): "Nothing said yet." only when the chat holds the conversation from its beginning. */ empty?: HistoryEmpty }) {
   const [snapshot, setSnapshot] = useState<Message[]>();
-  const [emptyAtOpen, setEmptyAtOpen] = useState<HistoryEmpty>({ kind: 'none' });
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
@@ -56,9 +56,15 @@ export function ConversationHistory({ items, name, older, agentId, trigger = tru
     setOpen(now);
     setQuery('');
     setOffset(0);
-    setSnapshot(now ? items.filter((i): i is Message => i.kind === 'reply' || (i.kind === 'user' && !i.line.queued)) : undefined);
-    setEmptyAtOpen(empty);
+    setSnapshot(now ? messages(items) : undefined);
   };
+  // An empty dialog has no selection to lose. Keep its search while the conversation loads.
+  const waiting = snapshot?.length === 0;
+  useEffect(() => {
+    if (!waiting || empty.kind === 'away') return;
+    const loaded = messages(items);
+    if (loaded.length) setSnapshot(loaded);
+  }, [waiting, empty.kind, items]);
   const asked = useSyncExternalStore(historyAsk.subscribe, historyAsk.get, historyAsk.get);
   useEffect(() => {
     if (trigger || agentId === undefined || asked !== agentId) return;
@@ -98,7 +104,7 @@ export function ConversationHistory({ items, name, older, agentId, trigger = tru
               {!!time && <time className="shrink-0">{new Date(time).toLocaleString(getLanguage())}</time>}
             </div>
             <Item item={item} notice={() => null} />
-          </> : <p className="text-sm text-muted">{snapshot?.length ? t('chat-no-match') : emptyWords(emptyAtOpen)}</p>}
+          </> : <p className="text-sm text-muted">{snapshot?.length ? t('chat-no-match') : emptyWords(empty)}</p>}
         </div>
       </Dialog.Content>
     </Dialog.Portal>

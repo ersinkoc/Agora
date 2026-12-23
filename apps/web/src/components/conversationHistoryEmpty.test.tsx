@@ -85,3 +85,30 @@ it('how to load more is said only when older messages can be loaded now', () => 
   expect(historyEmpty({ ...tools, past: 'failed' })).toEqual({ kind: 'older' });
   expect(historyEmpty({ ...at, machine: 'Laptop', older: true })).toEqual({ kind: 'said' });
 });
+
+it.each(['away', 'none', 'older', 'said'] as const)('loads the first messages in an empty History (%s), then holds them in place', async kind => {
+  setLanguage('en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const show = (items: TranscriptItem[], empty: HistoryEmpty) =>
+    act(async () => root.render(<ConversationHistory name="one" items={items} empty={empty} />));
+  const text = () => document.querySelector('[role="dialog"]')?.textContent ?? '';
+  try {
+    await show([], kind === 'away' ? { kind, machine: 'Harbor' } : { kind });
+    await act(async () => host.querySelector('button')!.click());
+    if (kind === 'away') {
+      expect(text()).toContain('Harbor');
+      await show([], { kind: 'none' });
+      expect(text()).toContain(t('chat-browse-none-loaded'));
+      expect(text()).not.toContain('Harbor');
+    }
+    await show([reply], { kind: 'none' });
+    expect(text()).toContain('hello there');
+    await show([reply, { kind: 'reply', id: 'r2', text: 'another answer', atMs: 2 }], { kind: 'none' });
+    expect(text()).toContain('hello there');
+    expect(text()).not.toContain('another answer');
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

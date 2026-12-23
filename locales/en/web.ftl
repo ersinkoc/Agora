@@ -6655,7 +6655,7 @@ chat-md-notice = Notice
 chat-md-permission = Permission request
 chat-md-diff = Changes
 chat-browse = History
-chat-browse-hint = Browse the messages loaded when you opened history. Load older messages in the conversation to include them.
+chat-browse-hint = History keeps the first messages it loads in place. To include older messages, load them in the conversation before opening History.
 chat-browse-none-loaded = No messages are loaded here yet.
 chat-browse-load-older = Load earlier messages in the conversation to browse them.
 # t-11614 slice 2: the usage dialog's first row, what the chat bar says of the conversation ("This conversation: Context 31% · 78.3K tokens
