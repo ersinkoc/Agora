@@ -196,14 +196,16 @@ next frame's.
   stays interrupted (offered for resume); its status and output are not replayed.
   **Nothing is left attached and unread:** `Attach` made the holder stop reading each terminal and forget its buffer, and the node drops
   a master it does not take, so a running agent left like that would block on a full terminal for good. Every held agent the node does
-  not take up (the ledger does not know it or names another holder, its folder is gone, or taking it up failed) is ended
+  not take up (the ledger does not know it or names another holder, no project is known for it, or taking it up failed) is ended
   through the holder (stop, wait for the exit, `Release`). If one cannot be settled the holder is not used for new agents for 30
   seconds, and the next attempt ends it first. The same happens when a new session finds agents its own broken link left behind.
 - **The project of a kept agent** (t-13820) is the one the ledger recorded when the agent started, in a picked folder as in a worktree the
   node made. The start reads no Git history for it: 14 folders read one after another held one machine's node up for more than two
   minutes, and a read that failed ended a running agent. So a folder whose project changed while the agent ran (`git init`, another
   `.agent-project.json`) keeps the agent in its old project until it is started again, where the full check runs (ADR-0052). Only a record
-  that names no project is looked up at the start.
+  that names no project is looked up at the start. Nor does the start ask whether the folder is there (t-13863): a running node ends no
+  agent for a folder that went away, a drive not mounted yet answers like a deleted folder, and the project, which decides who may see the
+  agent, is the recorded one either way. A new start in a folder that is not there is refused as before.
 - **When the holder dies:** a terminal whose holder cannot be asked reports the agent's end with no status; the supervisor's
   restart rule then applies (a new holder is started on the next start, or the node runs it). The group-member listing of decision 8
   (`SIGTERM` then `SIGKILL` to every recorded member) is **not built**: the node closes its copies of the masters (the kernel's hangup)
@@ -383,7 +385,7 @@ wants to write that cannot fit one frame fails that write on the node's side, be
   after its node. Either way the node gets one request. An adapter that really ended just before the stop, whose end the loop had not taken, is let go like the others and its end is
   not recorded (the stop cannot act on it): the next node finds it ended in the holder, does not take it up, the holder lets it go, and
   the ledger offers it for Resume (#1119). Windows stops the same way, through the node's stop event ("Stopping on Windows" above).
-  An agent the node does not take up (unknown to the ledger, another holder, ended, its folder gone, no session recorded) is ended through the holder.
+  An agent the node does not take up (unknown to the ledger, another holder, ended, no project known for it, no session recorded) is ended through the holder.
 - **Rebuilding what waited on the person (decision 3):** the `seen` lines are read once (`agora_adapters::host::replay`, which also gives the newest
   reports above; `pending_approvals` is its requests), which keeps an `approval/request` unless a later
   `state/update` shows the agent went on (a state other than `blocked`); the `fresh` lines are read as if they had just arrived. A kept request becomes an

@@ -1339,7 +1339,7 @@ fn next_node_finds(tag: &str, change: impl FnOnce(&Rig)) -> (Rig, Node, u32) {
     (rig, node, pid)
 }
 
-/// An agent the holder kept that the next node does not take up (nothing in the ledger knows it, or its folder is gone) must not be
+/// An agent the holder kept that the next node does not take up (nothing in the ledger knows it) must not be
 /// left attached and unread: the attach made the holder stop reading it, so it would block on a full terminal for good. It is ended.
 #[test]
 fn a_held_agent_the_ledger_does_not_know_is_ended_not_left_unread() {
@@ -1357,8 +1357,10 @@ fn a_held_agent_the_ledger_does_not_know_is_ended_not_left_unread() {
     assert!(held(&node, &id));
 }
 
+/// t-13863: a folder deleted under a running agent ends it no more at a node's start than it does while a node runs: it is taken up, is
+/// read, and the person can stop it.
 #[test]
-fn a_held_agent_whose_folder_is_gone_is_ended_not_left_unread() {
+fn a_held_agent_whose_folder_is_deleted_is_taken_up_and_can_be_stopped() {
     // Windows does not remove a folder a running process works in (sharing violation), so an agent's folder cannot go while it runs
     // there.
     if !holder_here() || cfg!(windows) {
@@ -1368,9 +1370,17 @@ fn a_held_agent_whose_folder_is_gone_is_ended_not_left_unread() {
     let (rig, node, pid) = next_node_finds("nofolder", |rig| {
         std::fs::remove_dir_all(&rig.folder).expect("folder");
     });
+    let id = {
+        let views = node.supervisor.lock().unwrap().list();
+        assert_eq!(views.len(), 1);
+        views[0].id.as_str().to_string()
+    };
+    assert!(alive(pid) && held(&node, &id), "the agent was ended");
+    assert_eq!(pid_of(&node, &id), pid);
+    let stopped = node.supervisor.lock().unwrap().stop(&AgentId::new(id));
+    stopped.expect("stop");
     wait_for("the agent to be ended", || !alive(pid));
-    wait_for("the holder to end", || !rig.hold_pid_file().exists());
-    assert!(node.supervisor.lock().unwrap().list().is_empty());
+    drop(rig);
 }
 
 /// The holder starts the agent but the answer never reaches the node: the node must find that agent and end it before it starts again,
@@ -2182,6 +2192,27 @@ fn held_agents_whose_picked_folder_cannot_be_read_now_are_taken_up() {
     let (rig, agents) = kept_in_a_picked_repository("pick-half", |folder| {
         std::fs::write(folder.join(".agent-project.json"), "{\"project_id\": \"").expect("file");
     });
+    let node = rig.node();
+    assert_all_kept(&node, &agents);
+}
+
+/// t-13863: a folder that is not there at the node's start (a drive not mounted yet, or a folder deleted under its agents) ends no agent
+/// that runs in it, as a running node ends none for it. Each stays in its project, so who may see it does not change.
+#[test]
+fn held_agents_whose_folder_is_away_are_taken_up() {
+    if !holder_here() || cfg!(windows) {
+        // Windows moves no folder a process runs in.
+        return;
+    }
+    let _serial = serial();
+    let (rig, agents) = kept_in_a_picked_repository("pick-away", |folder| {
+        std::fs::rename(folder, folder.with_extension("away")).expect("move");
+    });
+    let node = rig.node();
+    assert_all_kept(&node, &agents);
+    drop(node);
+    std::thread::sleep(Duration::from_millis(300));
+    std::fs::rename(rig.folder.with_extension("away"), &rig.folder).expect("move back");
     let node = rig.node();
     assert_all_kept(&node, &agents);
 }

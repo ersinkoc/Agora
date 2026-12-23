@@ -2161,37 +2161,38 @@ fn test_take_up_unconfined() -> bool {
 /// worktree the node made. It is never worked out again here (t-13820): that reads the folder's whole Git history, one run after
 /// another before the control socket is there, and a Git that is slow, has no room or meets a half-written file would end a run that is
 /// fine. Nor may what a run (or another in its repository) writes meanwhile move it to another project (T8b). A project that changed is
-/// seen when the agent is started again, whose check stays as strict as it was. Only a record that names no project is looked up now.
-/// `None` when the folder is gone, or no project is known: the run is ended.
+/// seen when the agent is started again, whose check stays as strict as it was.
+/// Nor is it asked whether the folder is there (t-13863): a running node ends no agent for that, a drive that is not mounted yet answers
+/// like a deleted folder, and one that hangs would hold up the start. Only a record that names no project is looked up now; `None` when
+/// that finds none: the run is ended, as no rule about who may see it could be asked.
 fn project_of_held(
     entry: &crate::ledger::Entry,
     folder: &std::path::Path,
     node_id: &str,
 ) -> Option<agora_core::ProjectId> {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
-    // Any other error (no permission, a drive that gives one) says nothing about the folder and ends no run. A drive that is not mounted
-    // answers "not found" like a deleted folder, so what runs there is still ended (follow-ups).
-    let gone = match std::fs::metadata(folder) {
-        Ok(m) => !m.is_dir(),
-        Err(e) => matches!(e.kind(), NotFound | NotADirectory),
-    };
-    if gone {
-        return None;
-    }
     if let Some(project) = entry.recorded_project() {
         return Some(project);
     }
-    if !entry.directory {
-        return git::discover_checkout(folder).ok().map(|c| c.project);
+    let found = if entry.directory {
+        // A folder outside any repository is its own project, named by its path on this machine.
+        let own = agora_core::ProjectId::directory(node_id, &entry.folder);
+        if own.to_string() == entry.project_id {
+            return Some(own);
+        }
+        crate::directory::inspect(&entry.folder, node_id, false)
+            .ok()
+            .map(|(_, p)| p)
+    } else {
+        git::discover_checkout(folder).ok().map(|c| c.project)
+    };
+    if found.is_none() {
+        // Operational log, not UI text.
+        crate::log_line!(
+            "holder: {} is ended: its record names no project and its folder gives none",
+            entry.agent_id
+        );
     }
-    // A folder outside any repository is its own project, named by its path on this machine.
-    let own = agora_core::ProjectId::directory(node_id, &entry.folder);
-    if own.to_string() == entry.project_id {
-        return Some(own);
-    }
-    crate::directory::inspect(&entry.folder, node_id, false)
-        .ok()
-        .map(|(_, p)| p)
+    found
 }
 
 /// Says in the node's log which kept agent held up the start for a second or longer, when its turn is over (t-13820).
@@ -2215,7 +2216,7 @@ impl Drop for TakeUpTurn {
 /// attached and unread: the attach made the holder stop reading each terminal and forget its buffer, and the node drops what it does
 /// not take, so a running agent left like that would block on a full terminal for good. That is an agent that ended while no node was
 /// there (released; its entry stays interrupted, offered for resume), one the ledger does not know or names another holder, one whose
-/// folder is gone, and one that could not be taken up. When one cannot be ended the holder is not used for new agents.
+/// project is not known, and one that could not be taken up. When one cannot be ended the holder is not used for new agents.
 /// Every agent is taken up in the project the ledger recorded for it ([`project_of_held`]).
 /// t-6472 follow-up: a terminal agent whose entry names no holder (its node went before a supervision tick wrote one) is this holder's
 /// too when the node's spawn record (`spawned`) or the ledger's process names the very process the holder reports for it

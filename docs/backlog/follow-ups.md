@@ -35,11 +35,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A wait that is open while Agora restarts ends in a bare error** (seen by four agents at the 0.3.96 update). `inbox_wait` returns
   "error" when the node or the hub goes away. The next `inbox` from the same cursor has every message, so nothing is lost. The bridge could
   answer an empty list, as at a timeout, or a code that says to call again.
-- **A running agent is ended at a start when its folder is missing** (t-13820). `crates/agora-node/src/daemon/workers.rs`
-  `project_of_held` answers no project for a folder that is not found, and the run is ended. A drive that is not mounted at that moment
-  answers the same as a deleted folder. Decide whether a process that still runs needs to be ended for it at all.
-- **A drive that hangs holds up a node's start** (t-13820, by reading). The start asks the system whether each kept agent's folder is there,
-  one after another, and a network drive that gives no answer keeps the node away until it does.
+- **A drive that hangs holds up a node's start** (t-13820, t-13863, by reading). The start no longer asks whether a kept agent's folder is
+  there, but two places on its path still read it, one agent after another: the checkout's root (`git::checkout_root`, for each chat agent
+  in `Supervisor::restore`, for a terminal agent with a settings file) and the launch configuration (`Supervisor::extras_for`). A network drive
+  that gives no answer keeps the node away until it does. For a folder that is away at that moment, the root is taken to be the folder
+  itself, so a chat agent in a subfolder that is started again later is told that instead of its checkout's.
+- **An agent whose folder was deleted and made again shows the new folder's files under its old project** (t-13863, by reading, not run). An
+  agent keeps the project it was started in, but Changes and Files read its folder by path (`agent_worktree` in `control/execute.rs`, which
+  refuses a link in its place, not another repository). A running node did so before, and a kept agent does now too. Who may look goes by
+  the project, what they see by the path.
 - **A Git that does not answer for a node's own project holds up its start** (t-13820, by reading). `daemon/node.rs` `checkouts_of` asks for the
   projects of `node run --project` four at a time, before the control socket and with no time limit. The window needs their ids at once; a
   limit would have to say what a project is called until Git answers.
