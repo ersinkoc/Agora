@@ -2156,12 +2156,14 @@ impl Grants {
 
     /// Checks again every live grant made or last checked under older trust, or whose signer's term ran out, and ends each one its
     /// signer no longer vouches for (audit F270). Returns the trust generation the live grants now stand under, or `None` when there
-    /// are none (then nothing is read). A grant that fails ends for good: trusting its signer again later does not bring it back.
+    /// are none (then nothing is read). A grant that fails ends for good: trusting its signer again later does not bring it back. Only
+    /// while the trusted devices cannot be read none ends (t-13471, [`NodeApprovals::trust_look`]); it stays stale, so it covers nothing.
     fn recheck(&self, now_ms: u64) -> Option<u64> {
         if self.st().live.is_empty() {
             return None;
         }
         // One read of the trusted-devices file (compared with what was read last); signatures are checked only after a change.
+        let look = self.approvals.trust_look();
         let generation = self.approvals.trust_generation();
         let stale: Vec<Live> = self
             .st()
@@ -2181,6 +2183,8 @@ impl Grants {
                 (g.info.grant_id, verdict)
             })
             .collect();
+        let known = verdicts.iter().all(|(_, v)| v.is_some())
+            || look.is_some() && self.approvals.trust_look() == look;
         let mut st = self.st();
         for (id, verdict) in verdicts {
             match verdict {
@@ -2190,7 +2194,8 @@ impl Grants {
                         x.until = term.until;
                     }
                 }
-                None => st.live.retain(|x| x.info.grant_id != id),
+                None if known => st.live.retain(|x| x.info.grant_id != id),
+                None => {}
             }
         }
         Some(generation)
@@ -4238,6 +4243,49 @@ mod tests {
             "trusted again: the old grant stays ended"
         );
         assert!(g.gate(&typing("a-1"), NOW + 2).is_ok());
+    }
+
+    /// t-13471: while the trusted-devices file is there and cannot be read, a grant covers nothing and is not ended; read again, it holds.
+    #[test]
+    fn a_grant_outlives_a_look_that_could_not_read_the_trusted_devices() {
+        let dir = std::env::temp_dir().join(format!("agora-unread-grant-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let away = dir.join("away");
+        std::fs::write(&file, "").unwrap();
+        let trusted = || Box::new(Trusted(vec![("owner", FOREVER)]));
+        let approvals = Arc::new(NodeApprovals::new("node-a", trusted()));
+        approvals.follow_trust_file(&file);
+        approvals.set_verifier(trusted());
+        let g = Grants::new(
+            "node-a",
+            Arc::clone(&approvals),
+            SignedCommands(vec!["agent.prompt".into()]),
+        );
+        g.create(&signed_by("owner", "g-o", "node", "agent.prompt"), NOW)
+            .unwrap();
+        assert!(g.gate(&prompt("a-1"), NOW).is_ok());
+
+        std::fs::rename(&file, &away).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(refused(g.gate(&prompt("a-1"), NOW + 1)), "not known");
+        assert!(
+            refused(g.gate(&prompt("a-1"), NOW + 1)),
+            "nor the next time"
+        );
+        assert_eq!(g.list(NOW + 1).len(), 1, "kept");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+        approvals.set_verifier(trusted());
+        assert!(g.gate(&prompt("a-1"), NOW + 2).is_ok(), "read again");
+
+        // Gone is not "could not be read": nobody is trusted, and the grant ends for good.
+        std::fs::remove_file(&file).unwrap();
+        assert!(refused(g.gate(&prompt("a-1"), NOW + 3)));
+        std::fs::write(&file, "").unwrap();
+        approvals.set_verifier(trusted());
+        assert!(refused(g.gate(&prompt("a-1"), NOW + 4)), "stays ended");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

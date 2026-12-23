@@ -27,6 +27,9 @@ use crate::approvals::NodeApprovals;
 /// Whether a device this node trusts (in its term, not limited to projects) signed `message`: `(signer, message, signature, now_ms)`.
 pub type Vouch = Box<dyn Fn(&str, &[u8], &[u8], u64) -> bool + Send + Sync>;
 
+/// Whether this node's trusted devices are known now ([`NodeApprovals::trust_look`]).
+type Look = Box<dyn Fn() -> Option<u64> + Send + Sync>;
+
 /// How often the hub is asked for the list.
 pub const POLL: Duration = Duration::from_secs(60);
 /// How soon the list is asked again when the hub could not answer (the link not up yet, or down).
@@ -251,6 +254,9 @@ struct State {
     policy: SharePolicy,
     /// The words in use, by name (verified, kept on disk).
     used: BTreeMap<String, ShareItemSigned>,
+    /// t-13471: at the last look the trusted devices could not be read, so whether the signers of `used` still count is not known:
+    /// nothing in it is given, and nothing is unloaded for it.
+    trust_unknown: bool,
     /// The newest `issued_ms` seen for each name (kept on disk; never goes back).
     newest: BTreeMap<String, u64>,
     /// The file of `newest` was read (or there is none): until then no word is judged, as an older one could not be told.
@@ -288,6 +294,7 @@ pub struct SharedItems {
     dir: PathBuf,
     node_id: String,
     vouch: Vouch,
+    look: Look,
     state: Mutex<State>,
     link: Mutex<Option<Arc<crate::uplink_client::MeshOut>>>,
     from_link: Arc<Mutex<Vec<FromLink>>>,
@@ -897,7 +904,8 @@ impl SharedItems {
         approvals: Arc<NodeApprovals>,
         policy: SharePolicy,
     ) -> Self {
-        Self::open_with(
+        let trust = Arc::clone(&approvals);
+        Self::open_looking(
             data,
             node_id,
             Box::new(move |signer, message, signature, now_ms| {
@@ -905,17 +913,29 @@ impl SharedItems {
                     .remote_grant_term(signer, message, signature, now_ms)
                     .is_some()
             }),
+            Box::new(move || trust.trust_look()),
             policy,
         )
     }
 
     /// [`Self::open`] with the trust check given (tests).
     pub fn open_with(data: &Path, node_id: &str, vouch: Vouch, policy: SharePolicy) -> Self {
+        Self::open_looking(data, node_id, vouch, Box::new(|| Some(0)), policy)
+    }
+
+    fn open_looking(
+        data: &Path,
+        node_id: &str,
+        vouch: Vouch,
+        look: Look,
+        policy: SharePolicy,
+    ) -> Self {
         let dir = data.join(DIR);
         let me = Self {
             dir,
             node_id: node_id.to_string(),
             vouch,
+            look,
             state: Mutex::new(State {
                 policy,
                 ..State::default()
@@ -1145,7 +1165,7 @@ impl SharedItems {
     /// The items in use, not replaced, whose scope covers `project` and `kind`, at most `cap`, in name order.
     fn in_scope(&self, project: &str, kind: &str, cap: usize) -> Vec<ShareItemSigned> {
         let st = self.st();
-        if !st.policy.on {
+        if !st.policy.on || st.trust_unknown {
             return Vec::new();
         }
         st.used
@@ -1880,7 +1900,7 @@ impl SharedItems {
         self.rejudge();
         let m = {
             let st = self.st();
-            if !st.policy.on {
+            if !st.policy.on || st.trust_unknown {
                 return Err("unknown_item");
             }
             // The version the agent was given, and a scope that still covers it (the owner may have changed or narrowed it since).
@@ -2667,18 +2687,27 @@ impl SharedItems {
 
     /// Judges every item in use again with today's trust and policy: one whose signer no longer holds here (untrusted, out of its
     /// term, limited to projects) or that the policy no longer allows is unloaded and said (`signer_untrusted`, or the policy's
-    /// reason). Called at every poll, and before a launch hands items out (step 3b).
+    /// reason). Called at every poll, and before a launch hands items out (step 3b). While the trusted devices cannot be read none is
+    /// unloaded, and none is given (t-13471): unloading one forgets it until its next version.
     pub fn rejudge(&self) {
         let now_ms = crate::daemon::now_ms();
         let mut st = self.st();
+        let look = (self.look)();
         let words: Vec<ShareItemSigned> = st.used.values().cloned().collect();
+        let mut out = Vec::new();
         for w in words {
             let newest = st.newest.get(&w.name).copied();
-            let Err(r) = judge(&w, newest, &st.policy, |signer, message, signature| {
+            if let Err(r) = judge(&w, newest, &st.policy, |signer, message, signature| {
                 (self.vouch)(signer, message, signature, now_ms)
-            }) else {
-                continue;
-            };
+            }) {
+                out.push((w, r));
+            }
+        }
+        st.trust_unknown = look.is_none() || !out.is_empty() && (self.look)() != look;
+        if st.trust_unknown {
+            return;
+        }
+        for (w, r) in out {
             let reason = if r.code == "approval.signature_invalid" {
                 "signer_untrusted"
             } else {
@@ -2737,9 +2766,14 @@ impl SharedItems {
             return;
         }
         let newest = st.newest.get(&w.name).copied();
+        let look = (self.look)();
         let verdict = judge(&w, newest, &st.policy, |signer, message, signature| {
             (self.vouch)(signer, message, signature, now_ms)
         });
+        // As above: whether its signer counts is not known, which is no refusal.
+        if verdict.is_err() && (look.is_none() || (self.look)() != look) {
+            return;
+        }
         match verdict {
             Ok(()) => {
                 st.newest.insert(w.name.clone(), w.issued_ms);
@@ -3263,6 +3297,71 @@ mod tests {
         trust.store(false, Ordering::SeqCst);
         s.rejudge();
         assert!(s.for_launch("p", "codex").is_empty());
+        let said = s.take_events();
+        assert!(matches!(&said[..], [Body::ShareItemRefused(r)] if r.reason == "signer_untrusted"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-13471: while the trusted-devices file is there and cannot be read, no item is given, and none is unloaded, deleted or refused for
+    /// good (it was, and came back only with its next version). Read again, all are given as before.
+    #[test]
+    fn an_item_outlives_a_look_that_could_not_read_the_trusted_devices() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
+        let hex: String = pair
+            .public_key()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let d = temp("unread-trust");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let away = d.join("away");
+        crate::approvals::trust_device(&file, "owner", &hex).unwrap();
+        let approvals = Arc::new(NodeApprovals::new(
+            "blackview",
+            Box::new(crate::approvals::P256Verifier::new()),
+        ));
+        approvals.follow_trust_file(&file);
+        let s = SharedItems::open(&d, "blackview", approvals, SharePolicy::default());
+        let mut w = word("db", Some(item("db", "npx", "")), 20, ShareScope::default());
+        w.signer_device_id = "owner".into();
+        w.signature = pair
+            .sign(
+                &rng,
+                &signed_message(
+                    Action::Publish,
+                    &w.name,
+                    &w.item_hash,
+                    w.scope.as_ref().unwrap(),
+                    w.issued_ms,
+                ),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        s.take(w.clone());
+        let given = |s: &SharedItems| {
+            s.servers_for("agent-1", "p", "codex", Path::new("/run/m/a.sock"))
+                .len()
+        };
+        assert_eq!(given(&s), 1);
+        std::fs::rename(&file, &away).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(given(&s), 0, "not known: not given");
+        // Nor is the same word, come from the hub meanwhile, refused for good.
+        s.take(w);
+        assert!(s.take_events().is_empty(), "nothing is said to be refused");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+        assert_eq!(given(&s), 1, "read again");
+        // Gone is not "could not be read".
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(given(&s), 0);
         let said = s.take_events();
         assert!(matches!(&said[..], [Body::ShareItemRefused(r)] if r.reason == "signer_untrusted"));
         let _ = std::fs::remove_dir_all(&d);

@@ -1266,6 +1266,8 @@ pub struct NodeApprovals {
     /// The file and what was last read from it. The content is compared, not only the modification time: an edit within the
     /// filesystem's timestamp granularity (or one that restores the time) must still take a revoked device out at once.
     trust_file: std::sync::Mutex<Option<(std::path::PathBuf, Seen)>>,
+    /// How many looks found the file there and could not read it ([`Self::trust_look`]).
+    unread: std::sync::atomic::AtomicU64,
     /// What each trusted device may answer (ADR-0049).
     limits: std::sync::Mutex<Option<std::sync::Arc<crate::limits::DeviceLimits>>>,
     /// Requests a late decision took out of the queue (refused as expired before the sweep saw them): the next
@@ -1550,8 +1552,9 @@ impl NodeApprovals {
     }
 
     /// Ends for good every helper grant `which` selects whose signer no longer vouches for it (audit F290). The trusted-devices file
-    /// is read again first when it changed, so a device removed by another process counts at once.
-    fn recheck_helper_grants(&self, which: impl Fn(&HelperGrant) -> bool) {
+    /// is read again first when it changed, so a device removed by another process counts at once. `false`: whether they are vouched for
+    /// is not known now ([`Self::trust_look`]); none has ended, and none may be used.
+    fn recheck_helper_grants(&self, which: impl Fn(&HelperGrant) -> bool) -> bool {
         let check: Vec<LiveHelper> = self
             .hg()
             .iter()
@@ -1559,9 +1562,11 @@ impl NodeApprovals {
             .cloned()
             .collect();
         if check.is_empty() {
-            return;
+            return true;
         }
-        self.reload_trust_if_changed();
+        let Some(look) = self.trust_look() else {
+            return false;
+        };
         let now = crate::grants::now_ms();
         // Checked without holding the grants: the limits may ask the supervisor for an agent's project.
         let ended: Vec<String> = check
@@ -1570,8 +1575,12 @@ impl NodeApprovals {
             .map(|h| h.grant.id)
             .collect();
         if !ended.is_empty() {
+            if self.trust_look() != Some(look) {
+                return false;
+            }
             self.hg().retain(|h| !ended.contains(&h.grant.id));
         }
+        true
     }
 
     /// Uses one start of a live grant of `agent` for `kind` in `folder`: `Some(helpers_may_start)` if one covered it.
@@ -1589,7 +1598,9 @@ impl NodeApprovals {
                 && g.worktree == worktree
                 && g.remaining > 0
         };
-        self.recheck_helper_grants(covers);
+        if !self.recheck_helper_grants(covers) {
+            return None;
+        }
         let mut grants = self.hg();
         let g = &mut grants.iter_mut().find(|h| covers(&h.grant))?.grant;
         g.remaining -= 1;
@@ -1598,7 +1609,8 @@ impl NodeApprovals {
         Some(nested)
     }
 
-    /// Every live helper grant, as `GrantList` shows them (one whose signer no longer vouches for it has ended).
+    /// Every live helper grant, as `GrantList` shows them (one whose signer no longer vouches for it has ended; while that is not known,
+    /// all are shown, so they can be revoked).
     pub fn helper_grants(&self) -> Vec<HelperGrant> {
         self.recheck_helper_grants(|_| true);
         self.hg().iter().map(|h| h.grant.clone()).collect()
@@ -1695,6 +1707,7 @@ impl NodeApprovals {
             queue: std::sync::Mutex::new(Approvals::new(node_id, verifier)),
             routes: std::sync::Mutex::new(std::collections::HashMap::new()),
             trust_file: std::sync::Mutex::new(None),
+            unread: std::sync::atomic::AtomicU64::new(0),
             limits: std::sync::Mutex::new(None),
             late: std::sync::Mutex::new(Vec::new()),
             flights: std::sync::Mutex::new(Flights::default()),
@@ -1735,12 +1748,33 @@ impl NodeApprovals {
             Some((path.to_path_buf(), None));
     }
 
-    fn reload_trust_if_changed(&self) {
+    /// t-13471: reads the trusted devices again when they changed, and answers whether they are known: `None` when the file is there and
+    /// could not be read. Nobody is trusted then, but nobody was removed either, so whoever ends something for good because its signer
+    /// is not trusted (a grant, a shared item) takes this before it checks, and ends it only if a second look gives the same `Some`: no
+    /// look in between failed, here or in another thread, and left the checks with an empty list. Else it ends nothing in this round,
+    /// and what it checked counts as not vouched for until the file is read.
+    pub(crate) fn trust_look(&self) -> Option<u64> {
+        self.reload_trust_if_changed()
+            .then(|| self.unread.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    /// Whether the file could be read, or is not there.
+    fn reload_trust_if_changed(&self) -> bool {
         let mut guard = self.trust_file.lock().unwrap_or_else(|e| e.into_inner());
         let Some((path, seen)) = guard.as_mut() else {
-            return;
+            return true;
         };
-        let now = crate::device_trust::read_bytes(path).ok();
+        let read = crate::device_trust::read_bytes(path);
+        let known = match &read {
+            Ok(_) => true,
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        if !known {
+            // Before the verifier changes, so a check that saw the empty list finds the count moved.
+            self.unread
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        let now = read.ok();
         if seen.as_ref() != Some(&now) {
             // From the bytes compared, never from a second read: one that failed would leave nobody trusted until the next change.
             let entries = match now.as_deref().map(std::str::from_utf8) {
@@ -1751,6 +1785,7 @@ impl NodeApprovals {
             *seen = Some(now);
             self.q().set_verifier(Box::new(P256Verifier::of(entries).0));
         }
+        known
     }
 
     /// Does `device_id` (as the trusted-devices file lists it now) vouch for `message`? Used for grants (ADR-0041).
@@ -4356,6 +4391,48 @@ mod tests {
             "narrowed"
         );
         assert!(n.helper_grants().is_empty());
+    }
+
+    /// t-13471: "could not be read" is not "removed". While the trusted-devices file is there and cannot be read (no more open files; here
+    /// a folder stands in its place), a helper grant covers nothing, and it is not ended: read again, it holds as before.
+    #[test]
+    fn a_helper_grant_outlives_a_look_that_could_not_read_the_trusted_devices() {
+        let me = agora_core::AgentId::new("a");
+        let first = Term {
+            since: Some(1),
+            until: None,
+        };
+        let phone = || Box::new(Terms(vec![("phone", "s3cret", first)]));
+        let dir = std::env::temp_dir().join(format!("agora-unread-helper-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(TRUSTED_DEVICES_FILE);
+        let away = dir.join("away");
+        std::fs::write(&file, "").unwrap();
+        let n = NodeApprovals::new("node-1", phone());
+        n.follow_trust_file(&file);
+        // The verifier stands for what the file says (as a reload sets it).
+        n.set_verifier(phone());
+        add(&n, "g1");
+        assert_eq!(n.use_helper_grant(&me, "codex", "/w", false), Some(false));
+
+        std::fs::rename(&file, &away).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(n.use_helper_grant(&me, "codex", "/w", false), None);
+        assert_eq!(n.helper_grants().len(), 1, "kept, and still revocable");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+        n.set_verifier(phone());
+        assert_eq!(n.use_helper_grant(&me, "codex", "/w", false), Some(false));
+
+        // Really gone: the file is not there, so nobody is trusted, and the grant ends for good.
+        add(&n, "g2");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(n.use_helper_grant(&me, "codex", "/w", false), None);
+        std::fs::write(&file, "").unwrap();
+        n.set_verifier(phone());
+        assert_eq!(n.use_helper_grant(&me, "codex", "/w", false), None);
+        assert!(n.helper_grants().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

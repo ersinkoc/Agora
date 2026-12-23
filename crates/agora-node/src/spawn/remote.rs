@@ -417,13 +417,14 @@ impl Spawner {
                 return self.remote_granted(g, h, &asker, req);
             }
         }
-        self.recheck_remote_grants(now_ms);
-        let granted = {
+        let granted = if self.recheck_remote_grants(now_ms) {
             // The view of the node is taken under this lock, so starts covered at once by one grant each see the others.
             let mut st = self.st();
             let views = self.sup().list();
             let running = self.remote_running(&st, &views);
             Self::covering_grant(&mut st, &running, &asker, &req, now_ms)
+        } else {
+            None
         };
         if let Some(grant_id) = granted {
             let parent = RemoteParent {
@@ -558,8 +559,10 @@ impl Spawner {
     }
 
     /// Ends every standing grant whose signer no longer vouches for it, in the term it was made in (revoked, out of its term, or now
-    /// limited to some projects). Checked without holding the spawner's lock.
-    fn recheck_remote_grants(&self, now_ms: u64) {
+    /// limited to some projects). Checked without holding the spawner's lock. `false`: the trusted devices cannot be read now (t-13471,
+    /// `NodeApprovals::trust_look`): none has ended, and none may be used.
+    fn recheck_remote_grants(&self, now_ms: u64) -> bool {
+        let look = self.approvals.trust_look();
         let check: Vec<Vouch> = self
             .st()
             .remote
@@ -584,9 +587,14 @@ impl Spawner {
             })
             .map(|(id, ..)| id)
             .collect();
-        if !ended.is_empty() {
+        if ended.is_empty() {
+            return true;
+        }
+        let known = look.is_some() && self.approvals.trust_look() == look;
+        if known {
             self.st().remote.grants.retain(|g| !ended.contains(&g.id));
         }
+        known
     }
 
     fn grant_allows_chain(&self, grant_id: &str) -> bool {

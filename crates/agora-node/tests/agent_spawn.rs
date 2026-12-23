@@ -2621,6 +2621,27 @@ fn a_standing_grant_ends_when_its_signer_is_no_longer_trusted() {
         }))
         .unwrap()
         .unwrap();
+    // t-13471: the file is there and cannot be read (a folder stands in its place): the grant decides nothing, and it has not ended.
+    let file = e.root.join("data/trusted-devices");
+    let away = e.root.join("data/trusted-devices-away");
+    std::fs::rename(&file, &away).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let ask = remote_ask(&e, 4, 9);
+    let unknown = sp.remote_start(&ask, wall_ms()).unwrap();
+    assert!(!unknown.granted, "{unknown:?}");
+    assert_eq!(sp.remote_grants(wall_ms()).len(), 1);
+    // Its card is withdrawn: it would count as one of the asker's three helpers.
+    sp.remote_release(&v1::HelperRelease {
+        from_agent: ask.from_agent.clone(),
+        from_run_id: ask.from_run_id.clone(),
+        start_id: ask.start_id.clone(),
+        stop_helpers: false,
+        origin: ask.origin.clone(),
+    })
+    .unwrap();
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(&away, &file).unwrap();
+    // Read again, the grant decides as before.
     assert!(
         sp.remote_start(&remote_ask(&e, 2, 9), wall_ms())
             .unwrap()
