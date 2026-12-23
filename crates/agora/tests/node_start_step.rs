@@ -867,6 +867,77 @@ fn held_probe_taken_up(
     (next, pid, git)
 }
 
+/// t-13688, what a restart during an update meets: a held confined agent ends by itself, its node starts it again, and is stopped
+/// before its loop comes round once more. The ledger it leaves names the new run's process, holder and confinement, and the next node
+/// takes that run up as it was started: the same process, still confined, with its own Git file.
+#[test]
+fn a_held_confined_agent_its_node_started_again_right_before_it_stopped_is_taken_up_confined() {
+    if !held_supported() {
+        eprintln!("skipped: no start step, confinement or holder on this machine");
+        return;
+    }
+    let (dir, home, repo, _) = held_probe_home("own-restart");
+    let log = repo.join("probe.log");
+    let service = Service::start(&home, &dir);
+    let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
+    assert_eq!(code, 0, "start: {said}");
+    let first = ledger_entry(&home, "agent-1", |e| {
+        e["confined_by"] == agora_platform::CONFINED_BY && e["process_started"].as_u64() != Some(0)
+    });
+    let pid = u32::try_from(first["pid"].as_u64().unwrap()).unwrap();
+    assert_eq!(lines(&log, 1).len(), 1);
+    assert!(Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .unwrap()
+        .success());
+    // The node stops as soon as the new run is on disk.
+    let file = home.join("data/sessions/ledger.json");
+    let end = Instant::now() + Duration::from_secs(30);
+    let new_run = || {
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
+        let entries = v["entries"].as_array()?;
+        let e = entries.iter().find(|e| e["agent_id"] == "agent-1")?;
+        (e["run"] != first["run"]).then_some(())
+    };
+    while new_run().is_none() {
+        assert!(Instant::now() < end, "never started again");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    service.down_keeping_agents();
+    let line = lines(&log, 2).pop().unwrap();
+    let parts: Vec<&str> = line.split('|').collect();
+    let again: u32 = parts[2].parse().unwrap();
+    assert!(running(again), "the new run ended with its node");
+    let left = ledger_entry(&home, "agent-1", |_| true);
+    assert_eq!(left["pid"], again, "{left}");
+    assert_eq!(left["confined_by"], agora_platform::CONFINED_BY, "{left}");
+    assert_ne!(left["holder_pid"].as_u64().unwrap_or(0), 0, "{left}");
+    assert_eq!(left["git_config"], parts[4], "{left}");
+
+    let _next = Service::start(&home, &dir);
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let (_, listed) = cli(&home, &["agent", "list"]);
+        if listed
+            .lines()
+            .any(|l| l.contains("agent-1") && l.contains("running"))
+        {
+            break;
+        }
+        assert!(Instant::now() < end, "agent-1 was not taken up: {listed}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Some ticks later the next node still says so: what it checked, not only what it found written.
+    std::thread::sleep(Duration::from_secs(1));
+    let entry = ledger_entry(&home, "agent-1", |_| true);
+    assert_eq!(entry["pid"], again, "a new process stands for it: {entry}");
+    assert_eq!(entry["confinement"], "worktree", "{entry}");
+    assert_eq!(entry["confined_by"], agora_platform::CONFINED_BY, "{entry}");
+    assert!(running(again));
+    assert_eq!(lines(&log, 2).len(), 2, "started once more");
+}
+
 /// ADR-0160 Amendment A (t-6584 step 5): the next node takes up the confined agent the holder kept, checks that it is still the
 /// confined process the ledger recorded (the holder's child, `NoNewPrivs`, the same process), keeps its level, takes over its Git
 /// file, and removes that file when the agent is stopped. Without the check's pass (`AGORA_TEST_TAKE_UP_UNCONFINED`, a debug build's
