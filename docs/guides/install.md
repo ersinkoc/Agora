@@ -159,17 +159,20 @@ Use the [install command for your system](#1-install-the-program).
 
 To install the program alone, pass `--no-desktop` to the Linux or macOS installer. In PowerShell, append `-NoDesktop`
 to the command in step 1. If you saved `install.ps1` locally, use `& .\install.ps1 -NoDesktop`.
-To require the app, use `--desktop` (`-Desktop` on Windows). The script then stops if the app cannot be installed.
+To request the app, use `--desktop` (`-Desktop` on Windows). On a Mac, check the installer's output even if it succeeds.
+An Intel Mac gets only the program. On Apple silicon, if the app at the destination is running, the installer updates
+the program and leaves the app alone. Quit the app and run the command the installer prints.
 Choose only one of these options.
 
-On Linux (x86_64) it puts the AppImage in `~/.local/bin`, runnable; the `.deb` needs root and stays your own step. On a Mac with Apple
-silicon it copies `Agora.app` from the disk image to `/Applications` when you may write there, else to `~/Applications`. On Windows it
+On Linux (x86_64) the script puts the runnable AppImage beside the program. The `agora desktop` command looks
+for AppImages in `~/.local/bin` and `~/Applications` even if you installed elsewhere. Installing the `.deb` requires root and is a separate step.
+On a Mac with Apple silicon it copies `Agora.app` from the disk image to `/Applications` when you may write there, else to `~/Applications`. On Windows it
 runs the setup silently for you only (`%LOCALAPPDATA%\Agora`, a desktop shortcut too). The app is left out, with one line saying why,
 when `install.sh` runs as root (Linux, macOS), on a Linux machine with no graphical session (no `DISPLAY`, no `WAYLAND_DISPLAY`, and no desktop
 environment installed: a server you reach over SSH; a desktop computer you reach over SSH still gets it), for a release older than
-0.3.61, and for a release whose installers are not published yet (on Windows too, where there is no root and no graphical-session case). A system with no installer in the release (Linux on Arm, a Mac with Intel) gets the program alone. An app that is running on a
-Mac is left as it is: the script says so, installs the program, and you run it again once the app is closed. On Linux the running
-AppImage keeps its file until it is closed, and the next start uses the new one.
+0.3.61, and for a release whose installers are not published yet (on Windows too, where there is no root and no graphical-session case). A system with no installer in the release (Linux on Arm, a Mac with Intel) gets the program alone.
+On Windows, if the installer detects a running app, it warns and leaves the app alone even with `-Desktop`. Quit it and retry.
+On Linux the running AppImage keeps its file until it is closed, and the next start uses the new one.
 
 **By hand (Linux shell).** Each file has a `.sha256` and a release signature (`.sig`) beside it. Check them before you install, as `agora update` does
 for the program: `sha256sum -c agora-desktop-….sha256`, then, with the release key from
@@ -202,10 +205,11 @@ above, using the folder named by `hub_dir` in `machine.toml`. Keep the private k
 
 ### Update the desktop app
 
-The app updates separately from `agora`: when a machine
-has the app, `agora update` ends with the link to the same release's installer for it, and installs nothing itself. It reads the app's
-version and gives the link only while the app is older than the release: on Windows from the program's version resource, on Linux from an
-AppImage named as it is built (`Agora_0.3.61_amd64.AppImage`) or from the installed `.deb`. The release's
+The app updates separately. `agora update` updates the command-line program and leaves the app alone. When it finds the app
+and the release offers an installer for this system, it gives the link if the app is older or the versions cannot be compared.
+On Apple silicon it checks `/Applications/Agora.app` before `~/Applications/Agora.app` and reads the version from
+`Contents/Info.plist`. If both copies exist, check which one you open. On Windows it reads the program's version resource,
+and on Linux it reads the version from an AppImage named as it is built (`Agora_0.3.61_amd64.AppImage`) or from the installed `.deb`. The release's
 `agora-desktop-linux-x86_64.AppImage` name holds no version, so `agora update` reads the release's signed installers' manifest instead
 (`agora-desktop-manifest.json`, from 0.3.63): when its signature verifies and its entry names exactly this file's size and SHA-256, the
 app is that release and no link follows. The file is only read, never run. Any other file, or a release without the manifest, gets the
@@ -230,6 +234,13 @@ A local release folder named with `--release-url file:///…` reads files direct
 Run `agora update` on the hub machine first, then on each connected machine. Update the desktop app
 separately using the installer or the script above. For the browser trust option and terminal link panels,
 use 0.3.77 or later on both sides.
+
+**On Linux and macOS with many agents.** Run `agora status` after restarting to check which version is running. From 0.3.94, each
+new hub, standby, node and keeper tries to raise its own open-file limit to 10,240 or the system hard limit, whichever is
+lower. A higher limit stays as it is. This does not change your shell's limit. Windows skips this step. An older keeper can stay running through
+`agora down` and `agora`, with its old limit. If this still prevents starts, save your work and wait until you can stop
+**all agents and open Agora terminals on this machine**. Then run `agora down --agents`. Once it succeeds, run `agora`. The next agent that needs
+a keeper can start a new one. Your login entries stay in place.
 
 ### Preview releases
 
@@ -353,11 +364,11 @@ transaction once the installed release is newer than the pending version.
 - `agora` opens your interface again and starts Agora first if it is stopped.
 - `agora status` shows which services are running, their versions and addresses, and how many agents are running.
 - `agora down` stops Agora on this machine. Agents whose terminals Agora keeps open continue running and return to the window the
-  next time you run `agora`, including on Windows. Use `agora down --agents` to stop the agents too.
+  next time you run `agora`, including on Windows. Save your work before using `agora down --agents` to end all agents and close all open Agora terminals on this machine.
 - **To restart Agora** after changing the address with `agora --listen ADDRESS:PORT` or updating, run
   `agora down`, then `agora`. On Linux with the login service, restart
   the service with `systemctl --user restart agora-hub agora-node`. Specify only `agora-node` on a machine you added. Include
-  `agora-standby` on a machine that keeps a standby copy. The agents keep running and the restarted local service reconnects to them.
+  `agora-standby` on a machine that keeps a standby copy. The restarted local service reconnects to the agents held by the keeper.
   An agent keeps what it reports itself (Claude Code's hooks, for example) through the restart when the keeper that holds it (the
   small program that keeps agents running through a restart) is of this version or later. The keeper is replaced only once no agent
   runs on that machine, so after an update this holds for agents started after all agents had stopped once. Any other agent shows
