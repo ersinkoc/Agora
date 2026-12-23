@@ -142,3 +142,71 @@ inbox and leaves A's history intact (`agora-mesh/src/broker.rs`). A can read tha
 It describes the earlier delivery attempt and does not count as unread mail. Keep it. This sequence does not
 establish that a new overdue notice was generated after departure. Require a trace of that ordering before
 changing delivery.
+
+## Amendment B. Give a busy folder time before another notice (2026-12-23)
+
+**Status: Proposed.** For the maintainer to decide. No implementation or schema change.
+
+On WHITE, agent-176 saw three notices in 15 minutes while a person was working. The held count
+went from 33 to 45 to 56. Both increases clear the ten-path test in
+`agora-core/src/held.rs` (`NoticeTracker::notice`). Each increase in commits ahead also bypasses
+the interval. No existing row in `docs/backlog/follow-ups.md` covered this case at `c09ef80d9`.
+
+### Options
+
+1. Keep decision 5. This reports growth quickly but permits another interruption at every observation.
+2. Remove early repeats. This needs no extra clock but even a large new backlog waits a full threshold.
+3. **Recommended.** Limit early repeats and put these reports in the inbox without waking an idle agent.
+   A leader can still see a sudden increase on the next read. An idle leader may learn of the first
+   report later, a trade-off for avoiding an automatic turn about work the leader may be unable to resolve.
+
+### Timing for option 3
+
+Use the same tracker for local and shared folders. Let T be the configured threshold. Keep the first
+notice. Check the ordinary deadline first, T after the last folder notice for changed work or 4T for
+unchanged work. If it is too soon, allow an early repeat only when all three conditions hold.
+
+- At least T/2 has elapsed since the last folder notice.
+- No early repeat for this folder occurred in the preceding T. At exactly T it is eligible again.
+- Compared with the last folder notice, the held count has at least doubled **and** grown by at least
+  ten, or the ahead count has increased. The ten-path minimum also covers a previous count of zero.
+
+Check the latest report at each tick. A suppressed spike that recedes before the floor does not earn
+an early repeat. It still counts as a change under Amendment A. An early repeat starts the ordinary
+clock again. Keep the last early time separately, use saturating elapsed times and compare counts in
+a wider integer type. Clear both clocks on clearing or forgetting. A new leader's immediate copy
+consumes neither interval. All other Amendment A behaviour stays, including freshness, recipients,
+the bounded sample, the off switch and the window.
+
+### Delivery and attribution
+
+Today `agora-hub/src/hub/held_notices.rs` sends a direct `MeshPost` from `hub/workspace` with
+`node_notice` empty. The node's `uplink_client.rs` takes the ordinary `deliver_remote_linked`
+path. Local delivery uses `deliver_remote` with the same sender in `daemon/workers.rs`.
+In `agora-mesh/src/broker.rs` the item becomes a `message`. It counts as unread and is eligible
+for a direct wake under the recipient's rules. A `presence` item stays in the inbox but is excluded
+from that unread count and wake.
+
+For option 3, keep the same post and sender. Apply the presence unread and wake rules to these
+reports at the receiving broker, including first notices and handovers. Identify them by the
+reserved hub origin and workspace sender together, never by body or sender name alone. Keep the
+item visible to both inbox tools with the usual cursors. An already waiting reader can still receive
+it. Leave ordinary messages and presence events alone. Older nodes keep today's wake behaviour.
+
+`WorkspaceHeldChanged` (`schema/agora/v1/events.proto`) names the folder's running agents at
+observation time and samples at most ten paths. It has no path-to-agent mapping or author.
+An empty list says nobody ran there at that observation. A nonempty one cannot say who touched
+a path, or even whether any agent did. Keep decision 6. A running leader can still receive the
+report with an empty list. With neither leader nor fallback agent, only the window shows the state.
+
+### Acceptance checks if approved
+
+- With a fake clock and default T, 33 → 45 → 56 within 15 minutes gives one notice. Check 33 → 65
+  versus 66, 1 → 2 versus 11, and ahead-only growth just before and exactly at T/2.
+- After an early repeat, double again and increase ahead. Neither bypasses the common cooldown.
+  At T the ordinary reminder wins once. Test a receding spike, clock rollback and large counts.
+- Repeat Amendment A's T and 4T boundaries, clearing, forgetting, stale reports and a handover
+  during cooldown. Exercise both delivery paths with empty and nonempty agent lists.
+- Check mixed inbox pages, a pending wait and an idle recipient. A workspace report alone adds no
+  unread count or wake. A real direct message still does, including one from a non-hub agent
+  named `workspace`. No skipped item, duplicate delivery or invented author.
