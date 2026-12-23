@@ -1141,9 +1141,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **One `allow_once` and one `reject_once` can be a choice too** (ADR-0200 option D, t-13509): "The production one" and "The test one", where Deny
   sends the second. The card names neither. Option D carries every option by its name; for ACP it needs the options on the adapter's
   `approval/request` and the chosen one on `approval/resolve`, which ADR-0200's schema section does not list yet.
-- **`the_socket_diagnostics_and_proc_name_the_same_listeners` fails when another program listens on its port** (t-13368 round,
-  2026-12-23, once in a whole run, then 30 of 30 alone; by reading). It asks for a free port on 127.0.0.2 and then says that no listener
-  on this machine's loopback has that number, but another program may have it on 127.0.0.1. A way: compare the socket's inode.
 - **A log line written in a link's task still waits for the log's disk once** (t-13529). It was one wait for each part of the line, all
   under stderr's lock (a machine's link was silent for more than 20 s with 4 s for every disk call); now it is one write for the line. Lines
   of many links at the same moment still wait one after the other. A way: a bounded queue and a thread that writes, emptied before the

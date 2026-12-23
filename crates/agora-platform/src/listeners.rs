@@ -779,8 +779,15 @@ mod tests {
         assert_eq!(from_diag.len(), ports.len(), "{from_diag:?}");
         assert_eq!(from_diag, pick(proc_listening().unwrap()));
         if let Some(l) = elsewhere {
-            let p = l.local_addr().unwrap().port();
-            assert!(!diag::listening().unwrap().iter().any(|(_, q, _)| *q == p));
+            // By its socket, not its port: another program may listen on the same number on 127.0.0.1.
+            use std::os::fd::AsRawFd;
+            let link = std::fs::read_link(format!("/proc/self/fd/{}", l.as_raw_fd())).unwrap();
+            let link = link.to_string_lossy().into_owned();
+            let inode: u64 = link["socket:[".len()..link.len() - 1].parse().unwrap();
+            assert!(!diag::listening()
+                .unwrap()
+                .iter()
+                .any(|(i, _, _)| *i == inode));
         }
     }
 
