@@ -1004,12 +1004,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - M7.8 (2026-12-02): the first real update of each OS from a published release, through the window, once the release after 0.3.50 is
   cut (the rehearsal used test keys and loopback): on macOS whether an ad hoc program swapped in asks for Local Network again on a LAN
   hub address; a put-back is reported only by programs from that release on.
-- `key→echo` p95 is still ~70 ms under 16 flooding panes, far over budget (`t-5963`, 2026-12-11, `a116b7de3`: `perf-panes.mjs 16` 3-run
-  medians `key->echo` p50 30.1 / p95 71.0 ms); next suspect: client-side xterm write/DOM draw under flood (`back->drawn` p50 19.1 /
-  p95 53.9 ms) and hub/relay-to-window frame queuing (`out->back` p50 1.9 / p95 31.9 ms). `t-6285` (2026-12-11) tested `WebglAddon`
-  on Mac Apple M4 (`key->echo` `29.2/39.3 -> 29.0/39.5 ms`), `batch-raf` (`27.7/66.2 -> 34.5/79.1 ms`), and checked inactive tabs
-  (`Workspace.tsx` already unmounts `!visible` tabs); DOM default kept, leaving xterm.js synchronous parse/layout or `out->back`
-  queuing as the remaining bottlenecks.
+- **Keep typing responsive beside many busy terminals** (t-13459). In [headless Linux runs](../design/performance.md#typing-beside-16-active-terminals-t-13459)
+  the echo appeared at p95 85–116.4 ms with 16 staggered redraws and 429.5–648 ms with 16 continuous writers.
+  The old 16 MB command used five writers. Repeat the one gmktec sample per mode without other projects running.
+  Measure send to return first (median 185.6 ms on gmktec and 218–249 ms on blackview under continuous output)
+  by testing reserved credit for the pane that just received a key, with an ADR first if this changes ADR-0139.
+  Keep stream order, the credit limit and the final output of every pane. WHITE's heavy runs show CPU governor stalls.
 - **A repository literally named `repo.git` folds into `repo`** (ADR-0115, 2026-12-15; suspected, no reported case). `fold_project_id` strips a lowercase `.git` as the transport suffix, so `owner/repo.git.git` and `owner/repo` become one project id. A fix that kept the literal name was pushed (366764f5c) and taken back: the web's fold, the TUI's board test and ADR-0115 all say a `.git` spelling names the same project, so the fix has to change the Rust and TypeScript folds and their tests together, with the ADR's wording.
 - **A hub's project notices and a node's GitHub journals still go by one look at the clock** (F517953 round, 2026-12-22, read, not run).
   `project_notice.rs` (`KEEP_MS`), `github/webhook/journal.rs` (`RETENTION_MS`) and `github/actions/delivery.rs` (`DELIVERED_KEPT_MS`) drop

@@ -2383,6 +2383,117 @@ processes (the person confirmed it caps CPU); a CPU burner started from a shell 
 50 ms. So the stalls are WHITE's CPU cap, neither Chromium's nor Agora's; the earlier note that a job CPU-rate cap was ruled
 out was wrong. A Windows machine without such a governor is not expected to show them.
 
+#### Typing beside 16 active terminals (t-13459, 2026-12-22)
+
+**Before timing on WHITE, check the test process and its children for a job CPU limit.** Read
+`QueryInformationJobObject(NULL, JobObjectCpuRateControlInformation, ...)` from a test process during
+the workload as well as before it. If a hard cap is present or the trace shows the simultaneous holds
+described above, flag the run and repeat on an independent machine before attributing the tail to Agora.
+A single uncapped sample from the parent does not establish that the children ran uncapped.
+
+The argument in `node scripts/perf-panes.mjs 16` is a size in MB. The original echo test has **five**
+background terminals. The release comparison used `e88880fa8` with the harness guard from `fd36fdb39`,
+a local hub and node in disposable homes and headless Chromium at 1440 × 900. Set `AGORA_PERF_BIN`
+to the release executable and `PERF_SPLIT` to a new JSON path per run. Set `PERF_WRITERS=1`, `4` or
+`16` to add exactly that many writers beside the echo pane. The writers wait for a common start.
+For 16 writers also try `PERF_REDRAW=1` (staggered coloured updates of about 1 KB at up to 10 Hz) and,
+separately, `PERF_RATE=1` (up to 1 MB/s per writer).
+
+Each cell gives p50 / p95 / maximum in milliseconds over 60 keys. The clock stops at the animation
+frame following the echo's change to the terminal rows. This includes the browser's frame pacing and
+the trip through the hub. These measurements do not certify the 16 ms direct-path budget.
+
+| Machine and background workload | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| blackview, 16 quiet | 36 / 40 / 54 | 36 / 43 / 46 | 36 / 42 / 125 |
+| blackview, 1 flood | 20 / 46 / 66 | 20 / 45 / 59 | 20 / 51 / 67 |
+| blackview, 4 floods | 44 / 144 / 150 | 40 / 140 / 149 | 42 / 123 / 139 |
+| blackview, 16 floods | 372 / 648 / 928 | 391 / 628 / 727 | 370 / 648 / 748 |
+| blackview, 16 redraws | 76 / 86 / 99 | 80 / 94 / 121 | 75 / 85 / 97 |
+| blackview, 16 rate limited | 109 / 140 / 158 | 105 / 144 / 187 | 105 / 138 / 176 |
+| WHITE, 1 flood | 37 / 253 / 254 | 37 / 211 / 243 | 37 / 263 / 272 |
+| WHITE, 4 floods | 44 / 492 / 1085 | 48 / 509 / 649 | 46 / 488 / 506 |
+| WHITE, 16 quiet before each flood | 36 / 40 / 52 | 36 / 40 / 58 | 45 / 72 / 3441 |
+| WHITE, 16 floods, CPU governor | 1203 / 2335 / 2381 | 582 / 1229 / 1706 | 1130 / 1736 / 1770 |
+| WHITE, 16 redraws | 36 / 55 / 64 | 36 / 52 / 52 | 36 / 53 / 525 |
+| WHITE, 16 rate limited | 83 / 382 / 976 | 77 / 425 / 681 | 86 / 907 / 964 |
+
+**Independent Linux check on gmktec, 2026-12-23.** One run per mode on 16 logical processors
+with the same release build revision and script, headless Chromium build 1255 and the DOM renderer.
+Another project's Go test ran at the start. The one-minute load average before the flood was 11.4,
+including part of the build. These runs show a range under those conditions. They do not rank the
+machines. Each row recorded all 60 keys within two seconds both before and during the workload.
+All 16 writers were still active at the end.
+
+| 16 writers | Quiet p50 / p95 / max (ms) | Busy p50 / p95 / max (ms) | Median key to send / send to return / return to frame (ms) |
+| --- | ---: | ---: | ---: |
+| Continuous | 36.0 / 40.8 / 84.0 | 290.8 / 429.5 / 614.4 | 0.3 / 185.6 / 98.7 |
+| Staggered redraws | 36.3 / 42.7 / 51.4 | 83.9 / 116.4 / 121.2 | 0.2 / 53.6 / 32.1 |
+| Up to 1 MB/s each | 35.6 / 48.1 / 53.0 | 105.5 / 171.5 / 208.3 | 0.2 / 51.9 / 52.9 |
+
+Across the Linux samples the busy p95 ranged from 429.5 to 648 ms for continuous writers,
+85 to 116.4 ms for redraws and 138 to 171.5 ms at up to 1 MB/s each. On gmktec the median
+time from sending the command to its acknowledgement was 18.1, 52.7 and 41.9 ms respectively.
+For continuous output, Chromium, hub, node and writers used 89%, 9%, 474% and 380% of one core.
+For redraws they used 153%, 3%, 6% and 3%. The page does substantial work even in the redraw case.
+
+On blackview, agent-304 repeated the first single-writer run (80 / 317 / 405) after overlapping load.
+The writer had used 16% of one core there and about 99% in the three runs shown. With 16 floods on
+that 12-thread host, the node, writers, hub and Chromium used about 447%, 326%, 8% and 68% of one
+core respectively. With 16 redraws they used 4%, 3%, 2% and 139%. Browser CPU counts processes
+present at both samples. Children started between samples are excluded.
+
+**WHITE's heavy runs measure the governor as well as the application.** A separate probe in a child
+of the test runner reported flags 5 and a rate of 625 (6.25%, equivalent to two of the 32 logical
+processors). Another sample showed no cap. We did not change it. With 16 ASCII writers a renderer
+task lasted 1137 ms with 25 ms of thread CPU. During another style pass, trace events across the
+browser stopped together for 543 ms. A separate 20 ms timer in the first trace never took more than
+27 ms. Hiding only the writers while keeping their geometry still gave p95 1760 ms. Requesting WebGL
+gave 16 canvases for 17 panes and p95 1130 and 1156 ms under different host loads. A Consolas CSS
+override still showed a 1143 ms style pass with 28 ms of thread CPU. None of these comparisons
+isolates a rendering improvement. Even the third redraw run had a 525 ms outlier. The first two had
+no echo over 64 ms and a separate redraw trace recorded no long task.
+
+For the 16-writer Windows floods we kept the completion marker visible until the page saw it and
+extended the observation window from two to ten seconds. Four, zero and zero keys respectively took
+more than two seconds. We excluded attempts with a writer watchdog expiry, a marker scrolled away
+by the prompt and a key timeout. In the last run the initial stream ID changed or was misidentified.
+Its 60 end-to-end times are present but its wire split is unusable. The quiet sample just before it
+already had one key over three seconds. A separate repeat between the first and second runs recorded
+49 / 113 / 676 ms quiet and 1131 / 1739 / 2243 ms under load, with 59 of 60 keys shown within two
+seconds under load. All 60 keys in each half of this repeat had complete timing data.
+
+**One key through the stack.** A separate Windows diagnostic build timestamped the synthetic input
+and its return without changing protocol frames. Each column gives p50 / p95 in ms. The flood column
+has 57 complete paths out of 60. Each leg has its own distribution, so the columns cannot be summed.
+
+| Leg | 16 redraws | 16 floods, governor present on WHITE |
+| --- | ---: | ---: |
+| Browser sends → hub receives | 0.5 / 0.7 | 0.6 / 6.3 |
+| Hub forwards | 0.3 / 0.6 | 0.6 / 3.9 |
+| Hub sends → node receives | 0.1 / 0.2 | 0.1 / 0.4 |
+| Node receives → local command | 0.1 / 0.1 | 0.1 / 0.2 |
+| Local command → terminal write | 0.0 / 0.0 | 0.0 / 0.1 |
+| Terminal write → echoed bytes read | 7.4 / 17.4 | 10.1 / 551.8 |
+| Terminal read → local relay | 0.1 / 0.1 | 0.1 / 0.1 |
+| Local relay → node sends | 0.1 / 0.1 | 0.1 / 0.2 |
+| Node sends → hub receives | 0.1 / 0.2 | 0.1 / 3.8 |
+| Hub receives → forwards to browser | 0.0 / 0.1 | 512.8 / 600.6 |
+| Hub sends → browser message event | 0.2 / 17.7 | 579.6 / 626.6 |
+| Message event → estimated paint callback | 8.7 / 17.5 | 5.7 / 536.2 |
+| Paint callback → next frame | 18.8 / 25.2 | 548.2 / 1135.3 |
+
+On blackview the median time to send the key was 0.2–0.3 ms. Under 16 floods the browser saw
+the first matching frame 218–249 ms after sending and took another 125–133 ms to show the change.
+With staggered redraws these were 47–51 ms and 29 ms. The browser timestamps its own message event,
+so the first interval includes any delay in delivering events to the page.
+
+The hub serves one frame per waiting stream in turn. All streams in a window share 256 KiB of credit
+(ADR-0139). A pane that just received a key has no reserved credit. The page returns credit after
+parsing or after the 500 ms fallback. Each xterm instance schedules its own work. Neither a shared
+page deadline nor focused-pane priority is in place. The measurements alone do not justify changing
+queue limits, discarding output or delaying hidden panes.
+
 **First key after clicking another pane (t-680, Blackview Linux, Chromium, `8ca5586d`).** The test clicked the receiving pane and
 sent a real browser key immediately, without a focus wait. A shell in that pane read each line with terminal echo disabled and printed
 the exact bytes it received. The other pane printed the same 8 MB burst of repeated lines as `scripts/perf-panes.mjs`. Its terminal
