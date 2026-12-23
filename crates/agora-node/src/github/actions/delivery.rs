@@ -193,7 +193,12 @@ impl Preparer {
         let input = action.input.as_ref().ok_or_else(|| invalid("input"))?;
         let journal = self.data.join("github-action-attempts.json");
         let mut attempts = read_attempts(&journal)?;
-        prune(&mut attempts, now);
+        let aged = self
+            .clock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .look_at(now, Instant::now());
+        prune(&mut attempts, now, aged);
         if let Some(already) = attempts
             .iter()
             .find(|attempt| attempt.action == decision.action_id)
@@ -502,8 +507,13 @@ fn observe_transition(
 ///
 /// F2580 (t-5261): full also by bytes. The file holds at most `MAX_FILE`, which ids of a realistic length reach before `MAX_ATTEMPTS`, so
 /// the oldest delivered ones go while the journal would not take one more attempt with every provider id still to come ([`has_room`]).
-fn prune(attempts: &mut Vec<Attempt>, now: u64) {
-    attempts.retain(|a| a.provider_id.is_none() || now.saturating_sub(a.at_ms) < DELIVERED_KEPT_MS);
+///
+/// `aged`: the clock may be trusted for an attempt's age ([`agora_core::steady_clock`]); without it only the room counts, so a clock that
+/// reads weeks ahead for a moment forgets nothing that was sent.
+fn prune(attempts: &mut Vec<Attempt>, now: u64, aged: bool) {
+    attempts.retain(|a| {
+        !aged || a.provider_id.is_none() || now.saturating_sub(a.at_ms) < DELIVERED_KEPT_MS
+    });
     let mut cost: usize = attempts.iter().map(attempt_cost).sum();
     while attempts.len() >= MAX_ATTEMPTS || !has_room(cost) {
         let Some(oldest) = attempts
@@ -731,7 +741,10 @@ mod tests {
             attempt(2, false, 0),
             attempt(3, true, now - 1),
         ];
-        prune(&mut a, now);
+        // A clock not trusted yet: none goes for its age (F518959).
+        prune(&mut a, now, false);
+        assert_eq!(a.len(), 4);
+        prune(&mut a, now, true);
         let left: Vec<u32> = a.iter().map(|x| x.number).collect();
         assert_eq!(left, vec![2, 3]);
         // Full of recent deliveries and a few unknowns: the oldest deliveries make room, every unknown stays.
@@ -739,7 +752,7 @@ mod tests {
             .map(|n| attempt(n, n % 100 != 0, now - 1000 + n as u64))
             .collect();
         let unknown = full.iter().filter(|x| x.provider_id.is_none()).count();
-        prune(&mut full, now);
+        prune(&mut full, now, true);
         assert_eq!(full.len(), MAX_ATTEMPTS - 1);
         assert_eq!(
             full.iter().filter(|x| x.provider_id.is_none()).count(),
@@ -751,7 +764,7 @@ mod tests {
         );
         // Only unknowns: nothing is dropped (the node then refuses new actions, as before).
         let mut stuck: Vec<Attempt> = (0..MAX_ATTEMPTS).map(|n| attempt(n, false, 0)).collect();
-        prune(&mut stuck, now);
+        prune(&mut stuck, now, true);
         assert_eq!(stuck.len(), MAX_ATTEMPTS);
     }
 
@@ -1661,7 +1674,7 @@ mod tests {
         called: &Cell<bool>,
     ) -> GitHubActionDelivery {
         let mut attempts = read_attempts(path).unwrap();
-        prune(&mut attempts, now);
+        prune(&mut attempts, now, true);
         send_once(
             attempts,
             next,
@@ -1846,7 +1859,7 @@ mod tests {
         }
         let held = stuck.len();
         assert!(held < MAX_ATTEMPTS);
-        prune(&mut stuck, now);
+        prune(&mut stuck, now, true);
         assert_eq!(stuck.len(), held, "no unknown outcome is dropped");
         // The refusal names the number held, not `MAX_ATTEMPTS`, which a journal full by bytes never reaches.
         assert_eq!(full(&stuck), Some(held as i64));

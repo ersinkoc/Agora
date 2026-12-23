@@ -17,6 +17,7 @@ pub mod lease;
 pub mod project;
 pub mod restart;
 pub mod secrets;
+pub mod steady_clock;
 pub mod task;
 pub mod task_transfer;
 pub mod team;

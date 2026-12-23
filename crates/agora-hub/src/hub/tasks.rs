@@ -783,8 +783,9 @@ impl Hub {
             self.boards.restore(&project, before);
             return Err(internal());
         }
+        let aged_ms = self.notices_aged_ms(now_ms);
         if channel.is_some() {
-            if let Err(e) = crate::project_notice::prune(self.store(), &project, now_ms) {
+            if let Err(e) = crate::project_notice::prune(self.store(), &project, aged_ms) {
                 crate::log_line!("project notices not pruned: {e:?}");
             }
         }
@@ -793,7 +794,7 @@ impl Hub {
             crate::log_line!("dispatch provenance not forgotten: {e:?}");
         }
         if let Some((user, _)) = personal {
-            if let Err(e) = crate::project_notice::personal_prune(self.store(), &user, now_ms) {
+            if let Err(e) = crate::project_notice::personal_prune(self.store(), &user, aged_ms) {
                 crate::log_line!("personal notices not pruned: {e:?}");
             }
             self.raise_personal_hint(&user);

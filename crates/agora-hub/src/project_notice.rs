@@ -168,7 +168,8 @@ fn of_project(store: &SqliteStore, project: &str) -> Result<Vec<v1::ProjectNotic
 
 /// Removes what the limits and the expiry no longer keep: notices older than 30 days, then the oldest beyond 50 of `project`'s channel,
 /// then the oldest beyond 10,000 on the hub. Never touches the board. Read and removed in one write transaction (audit F238).
-pub fn prune(store: &SqliteStore, project: &str, now_ms: u64) -> Result<(), StoreError> {
+/// `aged_ms`: the time now when the clock may be trusted for an age (`Hub::notices_aged_ms`); `None` and nothing goes for its age alone.
+pub fn prune(store: &SqliteStore, project: &str, aged_ms: Option<u64>) -> Result<(), StoreError> {
     let glob = notices_glob(project);
     store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX, FLOW_PREFIX], |rows| {
         let kept = Kept::of(rows);
@@ -176,7 +177,7 @@ pub fn prune(store: &SqliteStore, project: &str, now_ms: u64) -> Result<(), Stor
             .iter()
             .filter(|n| n.key.starts_with(&glob) && n.project.as_deref() == Some(project))
             .collect();
-        gone(&kept, mine, PER_CHANNEL, now_ms)
+        gone(&kept, mine, PER_CHANNEL, aged_ms)
     })?;
     Ok(())
 }
@@ -226,13 +227,15 @@ impl Kept {
 }
 
 /// The keys to remove: of `own` (one channel's or one person's notices among `all`), those older than 30 days and the oldest beyond
-/// `most`; then, of everything left, the oldest beyond the hub-wide 10,000 (decision 4).
-fn gone(all: &[Kept], mut own: Vec<&Kept>, most: usize, now_ms: u64) -> Vec<String> {
+/// `most` (`aged_ms` as for [`prune`]); then, of everything left, the oldest beyond the hub-wide 10,000 (decision 4).
+fn gone(all: &[Kept], mut own: Vec<&Kept>, most: usize, aged_ms: Option<u64>) -> Vec<String> {
     own.sort_by(|a, b| (b.created_ms, &b.notice_id).cmp(&(a.created_ms, &a.notice_id)));
     let mut gone: std::collections::BTreeSet<&str> = own
         .iter()
         .enumerate()
-        .filter(|(i, n)| *i >= most || now_ms.saturating_sub(n.created_ms) > KEEP_MS)
+        .filter(|(i, n)| {
+            *i >= most || aged_ms.is_some_and(|now| now.saturating_sub(n.created_ms) > KEEP_MS)
+        })
         .map(|(_, n)| n.key.as_str())
         .collect();
     let mut left: Vec<(u64, &str, &str)> = all
@@ -374,7 +377,11 @@ fn personal_of(
 
 /// Removes `user`'s notices older than 30 days and the oldest beyond 50, then applies the hub-wide limit. Never touches the board. Read
 /// and removed in one write transaction (audit F238).
-pub fn personal_prune(store: &SqliteStore, user: &str, now_ms: u64) -> Result<(), StoreError> {
+pub fn personal_prune(
+    store: &SqliteStore,
+    user: &str,
+    aged_ms: Option<u64>,
+) -> Result<(), StoreError> {
     let glob = personal_glob(user);
     store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX, FLOW_PREFIX], |rows| {
         let kept = Kept::of(rows);
@@ -382,19 +389,23 @@ pub fn personal_prune(store: &SqliteStore, user: &str, now_ms: u64) -> Result<()
             .iter()
             .filter(|n| n.project.is_none() && n.key.starts_with(&glob))
             .collect();
-        gone(&kept, mine, PER_RECIPIENT, now_ms)
+        gone(&kept, mine, PER_RECIPIENT, aged_ms)
     })?;
     Ok(())
 }
 
 /// ADR-0169 Amendment B decision 3: removes `user`'s flow messages older than 30 days and the oldest beyond 50 (their accepted-task
 /// notices are counted apart), then applies the hub-wide limit. Read and removed in one write transaction.
-pub fn flow_messages_prune(store: &SqliteStore, user: &str, now_ms: u64) -> Result<(), StoreError> {
+pub fn flow_messages_prune(
+    store: &SqliteStore,
+    user: &str,
+    aged_ms: Option<u64>,
+) -> Result<(), StoreError> {
     let glob = flow_glob(user);
     store.prune_settings(&[NOTICE_PREFIX, PERSONAL_PREFIX, FLOW_PREFIX], |rows| {
         let kept = Kept::of(rows);
         let mine: Vec<&Kept> = kept.iter().filter(|n| n.key.starts_with(&glob)).collect();
-        gone(&kept, mine, FLOW_PER_RECIPIENT, now_ms)
+        gone(&kept, mine, FLOW_PER_RECIPIENT, aged_ms)
     })?;
     Ok(())
 }
@@ -533,7 +544,7 @@ mod tests {
             ));
         }
         let own: Vec<&Kept> = all.iter().filter(|n| n.project.is_some()).collect();
-        let mut out = gone(&all, own, PER_CHANNEL, now);
+        let mut out = gone(&all, own, PER_CHANNEL, Some(now));
         out.sort();
         // The channel: the expired one and its two oldest beyond 50. Then the hub: 10,000 + 50 left, so its 50 oldest (personal) go.
         assert!(out.contains(&"channel.old".to_string()));
@@ -592,7 +603,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["a"]
         );
-        prune(&s, "a", 10 + KEEP_MS + 1).unwrap();
+        prune(&s, "a", Some(10 + KEEP_MS + 1)).unwrap();
         assert!(read("a").is_empty());
         assert_eq!(read("a/b").len(), 1, "pruning a never touches a/b");
         drop(s);
@@ -720,7 +731,7 @@ mod tests {
         .unwrap();
         let (k, v) = pending(&s, "q", "x", 1, 1000).unwrap().unwrap();
         s.set_setting(&k, &v).unwrap();
-        prune(&s, "p", 2000).unwrap();
+        prune(&s, "p", Some(2000)).unwrap();
         let first = page(
             &s,
             "p",
@@ -768,7 +779,7 @@ mod tests {
             .len(),
             1
         );
-        prune(&s, "p", 2000 + KEEP_MS + 2000).unwrap();
+        prune(&s, "p", Some(2000 + KEEP_MS + 2000)).unwrap();
         assert!(page(
             &s,
             "p",
@@ -879,8 +890,8 @@ mod tests {
             let (k, v) = flow_message_row("u", &msg(task, "look", 100 + i), 100 + i);
             s.set_setting(&k, &v).unwrap();
         }
-        flow_messages_prune(&s, "u", 200).unwrap();
-        personal_prune(&s, "u", 200).unwrap();
+        flow_messages_prune(&s, "u", Some(200)).unwrap();
+        personal_prune(&s, "u", Some(200)).unwrap();
         let kept = flow_messages_of(&s, "u").unwrap();
         assert_eq!(kept.len(), FLOW_PER_RECIPIENT);
         assert!(
@@ -889,7 +900,7 @@ mod tests {
         );
         assert_eq!(personal_of(&s, "u").unwrap().len(), 1, "counted apart");
         // Older than 30 days: gone.
-        flow_messages_prune(&s, "u", 160 + KEEP_MS).unwrap();
+        flow_messages_prune(&s, "u", Some(160 + KEEP_MS)).unwrap();
         assert_eq!(flow_messages_of(&s, "u").unwrap().len(), 0);
         drop(s);
         let _ = std::fs::remove_file(&path);

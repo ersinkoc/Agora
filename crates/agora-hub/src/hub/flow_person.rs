@@ -175,9 +175,11 @@ impl Hub {
             });
         match kept {
             Ok(person) => {
-                if let Err(e) =
-                    crate::project_notice::flow_messages_prune(self.store(), &person, now_ms)
-                {
+                if let Err(e) = crate::project_notice::flow_messages_prune(
+                    self.store(),
+                    &person,
+                    self.notices_aged_ms(now_ms),
+                ) {
                     crate::log_line!("flow messages not pruned: {e:?}");
                 }
                 self.raise_personal_hint(&person);
@@ -517,6 +519,50 @@ mod tests {
             page(&hub, "owner").flow_messages.len(),
             crate::project_notice::FLOW_PER_RECIPIENT
         );
+    }
+
+    /// F518959: a hub whose clock reads 40 days ahead for one message keeps the person's older ones; once the clock has run evenly for a
+    /// while, what is older than 30 days goes.
+    #[test]
+    fn one_look_at_a_clock_that_reads_ahead_removes_no_message() {
+        const DAY: u64 = 24 * 3_600_000;
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let sup = agora_protocol::handshake::Support {
+            generations: vec![1],
+            capabilities: vec![],
+            required: vec![],
+        };
+        let key = crate::devices::tests::Key::new();
+        let real = crate::server::now_ms();
+        crate::devices::Devices::new(hub.store())
+            .register("owner", &key.register("d1", "phone", real), real)
+            .unwrap();
+        let s = statement(&key);
+        let mut n1 = open(&hub, &sup, "n1");
+        hub.ingest(&mut n1, &event("n1", 1, enabled(&s))).unwrap();
+        let view = hub.view().0;
+        let say = |now: u64| {
+            let Body::FlowPersonMessage(m) = told(&s.flow_sha256, "t-1", "tell", now) else {
+                unreachable!()
+            };
+            hub.node_flow_person_message(&view, "n1", &m, now)
+        };
+        assert_eq!(say(real - 1_000), Ok(()));
+        assert_eq!(say(real + 40 * DAY), Ok(()));
+        assert_eq!(say(real), Ok(()));
+        let kept = page(&hub, "owner").flow_messages;
+        assert_eq!(kept.len(), 3, "{kept:?}");
+        // The clock alone: trusted once it ran evenly for a quarter of an hour, not after a jump.
+        let start = std::time::Instant::now() + std::time::Duration::from_secs(3_600);
+        let minutes = |m: u64| std::time::Duration::from_secs(m * 60);
+        let _ = hub.notices_aged_ms_at(real, start);
+        let later = real + 20 * 60_000;
+        assert_eq!(
+            hub.notices_aged_ms_at(later, start + minutes(20)),
+            Some(later)
+        );
+        let ahead = later + 40 * DAY;
+        assert_eq!(hub.notices_aged_ms_at(ahead, start + minutes(21)), None);
     }
 
     /// ADR-0169 Amendment B decision 4 (t-6526): the hub's own runner of a shared project keeps a `message` step to the person for the

@@ -308,7 +308,9 @@ machines: Review stays on, so the hub checks sharing at each acceptance and writ
 accepted on a project whose channel is set and Review is on, the hub keeps a `ProjectNotice` (stable `notice_id` from project, task,
 revision and channel; no dispatcher or reviewer) in the acceptance's own transaction and records the content-free `ProjectNoticesChanged
 { project_id }` (event arm 98, hub only); `ProjectNoticesPage` (136) reads them oldest first after a cursor, at most 50 a page, `more`
-when others follow. The hub keeps the rows for 30 days, up to 50 per project channel and 10,000 overall. Settings belong to the
+when others follow. The hub keeps the rows for 30 days, up to 50 per project channel and 10,000 overall. None is removed
+for its age before the hub's clock has run evenly for 15 minutes, so a machine that sleeps between two posts may keep a row on disk for
+longer; a page never shows one older than 30 days. Settings belong to the
 unscoped owner. The owner and scoped members with a current grant for the project can read the page. A member must opt in to scoped
 shared boards to receive hints for those projects. The web and terminal clients read visible Review-enabled projects when they connect
 and re-read after a hint (at most four pages). The rows appear in Team chat. On the board card the owner can select a channel from the

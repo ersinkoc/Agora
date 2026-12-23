@@ -1190,9 +1190,11 @@ impl Hub {
             return false;
         }
         if !person_rows.is_empty() {
-            if let Err(e) =
-                crate::project_notice::flow_messages_prune(self.store(), &before.by, now_ms)
-            {
+            if let Err(e) = crate::project_notice::flow_messages_prune(
+                self.store(),
+                &before.by,
+                self.notices_aged_ms(now_ms),
+            ) {
                 crate::log_line!("flow messages not pruned: {e:?}");
             }
             self.raise_personal_hint(&before.by);

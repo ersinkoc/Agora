@@ -667,6 +667,8 @@ pub struct Hub {
     rollup: Mutex<crate::audit::Rollup>,
     /// Sign-ins refused while locked out, counted between their rows ([`crate::refused_signins`]).
     refused_signins: Mutex<crate::refused_signins::RefusedSignIns>,
+    /// Whether the clock may be trusted to remove notices by age ([`Hub::notices_aged_ms`]).
+    notices_clock: Mutex<agora_core::steady_clock::SteadyClock>,
     /// K14: each agent's last state change (its log position) as input first found it, and when (the hub's clock), for
     /// [`Hub::audit_rollup_key`].
     state_seen: Mutex<std::collections::HashMap<String, (u64, u64)>>,
@@ -1095,6 +1097,7 @@ impl Hub {
             record_gate: crate::hub_record::RecordGate::default(),
             rollup: Mutex::new(crate::audit::Rollup::default()),
             refused_signins: Mutex::default(),
+            notices_clock: Mutex::default(),
             state_seen: Mutex::new(std::collections::HashMap::new()),
             local_mark: Mutex::new(None),
             legacy_refresh: Mutex::new(None),
@@ -1290,6 +1293,20 @@ impl Hub {
             .get(user)
             .copied()
             .unwrap_or(0)
+    }
+
+    /// F518959: `now_ms` when what is old by it may be removed for good, `None` while this hub's clock has not run evenly for a while
+    /// ([`agora_core::steady_clock`]): a clock that reads weeks ahead for a moment must not empty a project's notices.
+    fn notices_aged_ms(&self, now_ms: u64) -> Option<u64> {
+        self.notices_aged_ms_at(now_ms, std::time::Instant::now())
+    }
+
+    fn notices_aged_ms_at(&self, now_ms: u64, at: std::time::Instant) -> Option<u64> {
+        self.notices_clock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .look_at(now_ms, at)
+            .then_some(now_ms)
     }
 
     fn raise_personal_hint(&self, user: &str) {

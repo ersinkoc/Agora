@@ -33,6 +33,9 @@ pub(crate) struct Preparer {
     stop: Arc<AtomicBool>,
     api: OnceLock<Http>,
     state: Mutex<PreparationState>,
+    /// Whether the clock may be trusted to forget a delivered attempt by its age (`delivery::prune`); apart from `state`, which a
+    /// preparation holds while it asks GitHub.
+    clock: Mutex<agora_core::steady_clock::SteadyClock>,
     /// ADR-0146: whether the connected hub agreed on `github.action-receipts.v1`; a comment or a review prepared meanwhile carries
     /// the receipt marker of its action id.
     receipts: Arc<crate::quota_routes::HubAgreement>,
@@ -53,6 +56,7 @@ impl Preparer {
             stop,
             api: OnceLock::new(),
             state: Mutex::default(),
+            clock: Mutex::default(),
             receipts: Arc::default(),
         }
     }
