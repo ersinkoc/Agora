@@ -1,1 +1,0 @@
-- Under an agent's request, "Also in the request" says well-known fields in words ("the old text, the new text") instead of `old_string` and `new_string`. (t-13509)

@@ -1,1 +1,0 @@
-- Removing another device in Settings › Devices no longer says "Could not remove it." when only the answer was lost (sleep, Wi-Fi, a restart): it says the device may have been removed, and the device list decides. Under a device the list shows as removed, no line says otherwise (t-13635).

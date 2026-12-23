@@ -1,1 +1,0 @@
-- Repeated refused sign-ins are one entry in the activity log, with how many there were. Pairing and passkeys are the same (t-13614).

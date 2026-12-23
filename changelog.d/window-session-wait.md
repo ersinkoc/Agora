@@ -1,1 +1,0 @@
-- A window waiting for its session check no longer pauses other windows while your Agora is busy saving.

@@ -1,1 +1,0 @@
-- When an image cannot be sent, the window tells you whether a message is full, uploads are still in progress or the agent has reached its image limit (t-13526).

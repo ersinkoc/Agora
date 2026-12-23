@@ -6,6 +6,121 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.96
+
+### Before you update
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Once per machine, after the update and at a moment when every agent and open terminal on it may end, run `agora down --agents`, then `agora`, unless you already did so with 0.3.93 or newer. It replaces the program that holds the machine's agents. Agents with a saved session and chats can be resumed; unread messages between agents are not handed to the new run.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- If you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- Known, and in earlier versions too: when a machine is so busy that the program holding its agents gives no answer for more than ten seconds while Agora runs, Agora ends the agents there and starts them again. We are working on it.
+- Known, and in earlier versions too: in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards when Agora restarts, also after an update, while the window still shows them. Note open cards before you update. Projects shared by two or more machines are not affected.
+
+### What you approve
+- **Two windows open at once tell the same story about a request.** When the computer and the phone answered the same request together, the
+  second one said "The request was not valid (field: approval_id)" and kept saying it on every page. It now says that the request was
+  already answered and whether it was allowed or denied. Removing a device says that it stays signed in until you sign it out.
+  An Allow refused because the device was just removed always says why.
+- When an agent asks you to accept its plan, the request shows the plan as readable text, on the phone too, instead of raw data.
+- Under an agent's request, "Also in the request" says well-known fields in words ("the old text, the new text") instead of `old_string` and `new_string`.
+
+### Agents
+- An agent's state is now a ring round its logo, in the Agents list, on tabs and tiles, on Home, on the board and on the phone. The ring
+  turns only while the agent gives signs of working. After two minutes without one it stands still, and where Agora knows which tool the
+  agent waits for, it says so and for how long. The small state mark at the end of a row is gone; the ring says the same.
+- After `/new`, `/clear` or `/resume` in a WrongStack agent, Agora goes on hearing it: its state, the word that messages wait, and the
+  right conversation after a restart. Before, Agora held on to the first conversation and took nothing more from that agent until it was
+  started again.
+- A terminal with a very large, colourful screen shows that screen again after an update or a restart instead of a blank one.
+- An agent no longer comes back with its earlier account or conversation when Agora stopped right after you had restarted that agent.
+- After Agora restarts on a machine, the agents that kept running are no longer told again that the others joined the workspace. They
+  are told once about an agent that ended while Agora was not running there.
+- When Agora starts on a machine and cannot reach the agents that kept running there, it no longer deletes their unread messages.
+- On macOS, `agora open-url`, an agent's own state report or a permission question could now and then count as unanswered although the
+  machine's Agora had answered, because it had closed the connection already. The answer is read now.
+
+### The window
+- When starting an agent, answering a request or sending a message is refused, the window now says what happened and what follows,
+  instead of a bare "Try again": that the machine is not connected (and that the message or answer may have arrived, so look before
+  sending it again), that your role or that machine's policy does not allow it, that Agora there is too old, that it is at its limit.
+  "Try again" is offered only where trying again can help. A machine's own explanation is shown with its name in front.
+- A message refused because its machine was not connected is sent again as the same message when you send the same words, so if
+  it had arrived after all, the agent gets it once.
+- Stopping a turn, closing an agent, posting in Team chat, updating a machine and signing an agent in say the same way what happened
+  when they are refused, and when the machine may have done it after all (its link ended, it did not answer in time) they say so
+  instead of "It was not closed" or "Try again when it is back".
+- Restarting a machine, opening a preview, removing a closed agent, changing a board task or the team, and installing or updating an
+  agent say the same way what happened when they are refused, and never say it was not done when the machine may have done it.
+- Handing a task on to an agent whose machine is not connected says so, instead of "did not answer in time", and a hand-on whose
+  connection was lost says to hand it on again: the same request goes again, so the task moves at most once.
+- Home and the status bar no longer count an agent as working while its machine is away: they say "2 working · 1 away", and the agent's card stays, after the others.
+- In the Agents list, the counts beside a project's name fold into one when they grow, so the name is not squeezed.
+- Changes: a file that became a link is one entry with its old and new lines (it was listed twice, and one half could not be opened);
+  "Read only this file" says when the file alone is too large, instead of doing nothing; a new empty file says it is empty.
+- Files: an open file, its change marks and the open folders now follow what an agent writes (the old text stayed, with the new marks beside
+  the wrong lines); a file that cannot be shown says why; the name filter says when it lists only the first 500.
+- Changes: a line says when the files changed after the changes were read, and the page reads again by itself once a machine that was away
+  is back.
+- Changes: one changed file that its machine cannot open no longer hides all the others; names and renames are right whatever git is set to
+  (`diff.mnemonicPrefix`, `diff.noprefix`, `diff.renames`); the number of changed files is the number in the list; a new file up to 512 KiB
+  can be read on its own.
+- Team chat: an open message shows every character that was sent (the stars of `src/**/a.ts`, the end of a long commit and of a UUID were
+  lost, and a message beginning with a code block lost its frame); "DONE, 3 tests are red" is no longer hidden as activity; the search finds
+  a commit or a task between backticks; an agent's name in a message opens the right agent on any machine; the end of the list says that
+  older messages are not kept there.
+- An emoji in an agent's answer, a Team chat message or a task's title shows as one emoji again: "⚠️" read `⚠\u{fe0f}`, and a family showed its joiners. Every other hidden character still shows as its code, and commands, paths and names are as strict as before.
+- Every search and filter in the window finds a name whatever language the computer is set to: on a Turkish one "install" did not find
+  "INSTALL", and "istanbul" did not find "İstanbul".
+- A lost link no longer empties an open Add task or Edit task: what was typed stays, Save waits with the window's offline words until
+  the link is back. A task that leaves the board while open stays in view with the words, and a save whose answer was lost says it may
+  be done and is not sent again.
+- An edit in progress is no longer lost when the task is taken, finished or sent to review in another window: the editor stays with
+  what was typed, says who took it, and saves nothing over the change.
+- A lost link no longer closes Start an agent with a role and the brief typed in it: the Team tab stays as it was with its changes off,
+  until the link is back. A start or a team change whose answer was lost says it may have been done, so nobody starts a second agent.
+- A lost link (sleep, Wi-Fi, a restart of your Agora) no longer closes an open Set up a flow and what was typed in it: it waits, Start off,
+  until the link is back. An enable or a Stop whose answer was lost is said as maybe done and is never sent again by itself.
+- Set up a flow says when the flow in force was changed elsewhere (another window, device or the command line) while it was open,
+  and offers to start again from the current flow. What was typed stays until the person chooses that, and the signing step says it
+  too.
+- Change… on a flow in force, and Set up again… on one that ended, open with that flow's own steps instead of the Develop, test,
+  review template, so signing it unchanged enables the same flow again.
+- When an image cannot be sent, the window tells you whether a message is full, uploads are still in progress or the agent has reached its image limit.
+- English and Turkish error messages now suggest a next step, including how to reopen an unavailable preview.
+- Paste from a menu says which keys to press when the clipboard cannot be read, as in the desktop app on Linux.
+- **The phone's Projects page keeps to your project list.** A project you removed from your list was still the one the phone opened on. It
+  now opens on a project you kept, lists the removed ones under Removed, and has Put back on a removed one that is open.
+- The idle lock of an open window now follows a change made in another window of the same browser, or by a settings file applied in Advanced, at once instead of after a reload.
+- Removing another device in Settings › Devices no longer says "Could not remove it." when only the answer was lost (sleep, Wi-Fi, a restart): it says the device may have been removed, and the device list decides. Under a device the list shows as removed, no line says otherwise.
+- Settings › Shared with agents no longer says "It did not go through" when only the answer was lost: it says the change may have been made, keeps the form, and reads the list again once the connection is back.
+- Settings › Agents no longer calls an online machine "Offline" while only this window's connection is away, or when it did not answer just now; it reads the machines again once the connection is back.
+- In the desktop app, the settings file (Settings › Advanced) saves and applies the app's own notifications and "Tell me when", as Settings › Notifications shows them; a file from a browser means the same there.
+- In Agents, updating one agent uses less processor time when the other rows stay the same.
+
+### The hub and machines
+- When saving is slow on the machine that runs your Agora, for example while its disk is very busy, the other machines no longer go
+  offline so easily. The log now says when the disk is that slow and why a machine's connection ended.
+- A machine whose disk is very busy is no longer shown as offline for a minute or more.
+- A window waiting for its session check no longer pauses other windows while your Agora is busy saving.
+- A machine that can open no more files says so: a refused start no longer claims that the folder's project changed (with the advice to
+  accept that), a folder is never recorded as another project because Git could not be started, and `agora doctor` and `agora status`
+  name the service that is short of open files (`agora doctor` from a quarter left on). Linux only for the last two.
+- When a machine cannot read its list of trusted devices for a moment (it can open no more files, say), your grants and the shared items
+  in use there no longer end for good. They cover nothing until the list can be read again, then hold as before.
+- A backup file made with `agora hub backup` can now be read only by you. For older backup files on Linux or macOS, check with `ls -l FILE` and run `chmod 600 FILE` if anyone else can read them.
+- The activity log retries failed entries for commands and account changes. `agora status` shows entries still missing,
+  including machine and team events. Local commands warn when a completed access, theme or password change was not
+  logged.
+- Repeated refused sign-ins are one entry in the activity log, with how many there were. Pairing and passkeys are the same.
+- On Linux and macOS an idle machine uses less processor time: on Linux 1.76% of one core instead of 2.87%, with 40 idle agents in our
+  tests.
+- On Linux with glibc, stopping agents can now return unused memory to the system even while other agents keep running.
+- If the disk fills while the installer copies the program on Linux or macOS, or the Linux AppImage, it removes the incomplete file and keeps the previous copy.
+- On Linux and macOS, reinstalling from a script without a terminal now finishes without asking about starting at login.
+
 ## 0.3.95
 
 ### Before you update

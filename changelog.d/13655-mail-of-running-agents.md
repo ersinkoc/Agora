@@ -1,1 +1,0 @@
-- When Agora starts on a machine and cannot reach the agents that kept running there, it no longer deletes their unread messages (t-13655).

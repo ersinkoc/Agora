@@ -1,1 +1,0 @@
-- A terminal with a very large, colourful screen shows that screen again after an update or a restart instead of a blank one (t-13437).

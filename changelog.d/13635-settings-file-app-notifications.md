@@ -1,1 +1,0 @@
-- In the desktop app, the settings file (Settings › Advanced) saves and applies the app's own notifications and "Tell me when", as Settings › Notifications shows them; a file from a browser means the same there (t-13635).

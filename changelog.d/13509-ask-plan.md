@@ -1,1 +1,0 @@
-- When an agent asks you to accept its plan, the request shows the plan as readable text, on the phone too, instead of raw data. (t-13509)

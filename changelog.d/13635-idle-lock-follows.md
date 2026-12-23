@@ -1,1 +1,0 @@
-- The idle lock of an open window now follows a change made in another window of the same browser, or by a settings file applied in Advanced, at once instead of after a reload (t-13635).

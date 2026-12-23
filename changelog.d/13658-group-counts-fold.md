@@ -1,1 +1,0 @@
-- In the Agents list, the counts beside a project's name fold into one when they grow, so the name is not squeezed (t-13658).

@@ -1,1 +1,0 @@
-- Settings › Agents no longer calls an online machine "Offline" while only this window's connection is away, or when it did not answer just now; it reads the machines again once the connection is back (t-13635).

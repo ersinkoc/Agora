@@ -1,1 +1,0 @@
-- On Linux and macOS, reinstalling from a script without a terminal now finishes without asking about starting at login. (t-13678)

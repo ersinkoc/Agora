@@ -1,1 +1,0 @@
-- If the disk fills while the installer copies the program on Linux or macOS, or the Linux AppImage, it removes the incomplete file and keeps the previous copy. (t-13678)

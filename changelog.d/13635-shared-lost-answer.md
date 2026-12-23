@@ -1,1 +1,0 @@
-- Settings › Shared with agents no longer says "It did not go through" when only the answer was lost: it says the change may have been made, keeps the form, and reads the list again once the connection is back (t-13635).

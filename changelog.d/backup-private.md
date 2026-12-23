@@ -1,1 +1,0 @@
-- A backup file made with `agora hub backup` can now be read only by you. For older backup files on Linux or macOS, check with `ls -l FILE` and run `chmod 600 FILE` if anyone else can read them (t-13672).
