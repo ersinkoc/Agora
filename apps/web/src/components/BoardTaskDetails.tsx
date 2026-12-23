@@ -314,7 +314,8 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask }: 
     return () => { live = false; };
   }, [read, projectId, taskId, task.historyPos, task.status, task.ownerId, retry]);
 
-  const run = async (action: () => Promise<void>, dismiss = false) => {
+  // `keep`: a failure leaves the question open (a finish's reason stays typed, its error shown in it).
+  const run = async (action: () => Promise<void>, dismiss = false, keep = false) => {
     if (busy.current) return;
     busy.current = true;
     const gen = genRef.current;
@@ -329,7 +330,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask }: 
     } catch (error) {
       if (genRef.current !== gen) return;
       setProblem(boardEditError(error));
-      setConfirm(undefined);
+      if (!keep) setConfirm(undefined);
       setRetry(value => value + 1);
     } finally {
       if (genRef.current === gen) {
@@ -409,7 +410,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask }: 
         </ul>
       </section>}
     </>}
-    {problem && <p role="alert" className="m-0 text-sm text-danger">{t(problem)}</p>}
+    {problem && confirm?.kind !== 'finish' && <p role="alert" className="m-0 text-sm text-danger">{t(problem)}</p>}
     {confirm ? <div className="grid gap-2 rounded-m border border-line bg-surface-1 p-3">
       <p className="m-0 text-sm">{claimChanged ? t('board-task-claim-changed') : confirmLine(confirm)}</p>
       {confirm.kind === 'finish' && !claimChanged && <label className="grid min-w-0 gap-1 text-sm font-medium">
@@ -419,6 +420,8 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask }: 
           onChange={event => setReason(event.target.value)} />
         {reasonTooLong && <span role="alert" className="text-caption text-danger">{t('board-task-finish-reason-limit')}</span>}
       </label>}
+      {/* F518904: a finish that failed keeps its question open with the reason as typed; why it failed is said in it. */}
+      {problem && confirm.kind === 'finish' && <p role="alert" className="m-0 text-sm text-danger">{t(problem)}</p>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={pending} onClick={() => setConfirm(undefined)}>{t('give-cancel')}</Button>
         {confirm.kind === 'archive' && canArchive && edit && <Button size="sm" variant="danger" disabled={pending}
@@ -431,7 +434,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask }: 
           })}>{t('board-task-take-back')}</Button>}
         {/* ADR-0163 Amendment A: the person presses it; a held Enter never decides (t-3918). */}
         {confirm.kind === 'finish' && canFinish && finish && !claimChanged && <Button size="sm" variant="primary" disabled={pending || reasonTooLong}
-          onClick={() => void run(() => finish(projectId, taskId, confirm.target, confirm.revision, reason.trim()), true)}>
+          onClick={() => void run(() => finish(projectId, taskId, confirm.target, confirm.revision, reason.trim()), true, true)}>
           {t(confirm.target === 'done' ? 'board-task-mark-done' : 'board-task-send-to-review')}</Button>}
       </div>
     </div> : <div className="flex flex-wrap gap-2 empty:hidden">

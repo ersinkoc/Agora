@@ -126,6 +126,29 @@ describe("a board card's Move to", () => {
     expect(finish).toHaveBeenCalledWith('p', 't-7', 'done', 3, 'fixed by hand');
   });
 
+  // F518904: a finish that fails keeps its question open, with the reason as the person typed it and the error in it.
+  it('keeps Mark done asked, with the reason typed and the error in it, when the finish fails', async () => {
+    const read = vi.fn(async () => ({ claimRevision: 3 }));
+    const finish = vi.fn(async () => { throw { code: 'rate.limited' }; });
+    drawEdit(boardOf(claimed, { shared: true, reviewEnabled: true }), { read, takeBack: vi.fn(), finish } as unknown as BoardEditApi);
+    rightClick(card());
+    choose('Move to');
+    choose('Done');
+    await flush();
+    const reason = () => document.body.querySelector('[data-board-task-dialog] textarea') as HTMLTextAreaElement | null;
+    typeIn(reason() as HTMLTextAreaElement, 'fixed by hand');
+    press('Mark done');
+    await flush();
+    expect(finish).toHaveBeenCalledTimes(1);
+    expect(reason()?.value).toBe('fixed by hand');
+    const asked = reason()?.closest('div.grid');
+    expect(asked?.querySelector('[role=alert]')?.textContent).toBeTruthy();
+    finish.mockResolvedValueOnce(undefined as never);
+    press('Mark done');
+    await flush();
+    expect(finish).toHaveBeenLastCalledWith('p', 't-7', 'done', 3, 'fixed by hand');
+  });
+
   it('sends an open task to review with no claim, only on a board with Review and a hub that takes it', async () => {
     const open = { ...claimed, status: 'open', owner: '', ownerId: undefined } as unknown as BoardTaskModel;
     const read = vi.fn(async () => ({ claimRevision: 0 }));
