@@ -16,22 +16,21 @@ export interface SectionDef {
 
 export interface SectionGroup {
   readonly labelKey: string;
-  readonly scopeKey: string;
   readonly sections: readonly SectionDef[];
 }
 
 export const SETTINGS_GROUPS: readonly SectionGroup[] = [
-  { labelKey: 'shell-settings-group-window', scopeKey: 'shell-settings-scope-window', sections: [
+  { labelKey: 'shell-settings-group-window', sections: [
     { id: 'appearance', labelKey: 'shell-settings-appearance', icon: 'palette' },
     { id: 'notifications', labelKey: 'shell-settings-notifications', icon: 'bell' },
     { id: 'terminal', labelKey: 'shell-settings-terminal', icon: 'terminal' },
     { id: 'keyboard', labelKey: 'shell-settings-keyboard', icon: 'keyboard' },
   ] },
-  { labelKey: 'shell-settings-group-you', scopeKey: 'shell-settings-scope-you', sections: [
+  { labelKey: 'shell-settings-group-you', sections: [
     { id: 'sign-in', labelKey: 'shell-settings-sign-in', icon: 'lock' },
     { id: 'devices', labelKey: 'shell-settings-devices', icon: 'globe' },
   ] },
-  { labelKey: 'shell-settings-group-agora', scopeKey: 'shell-settings-scope-agora', sections: [
+  { labelKey: 'shell-settings-group-agora', sections: [
     { id: 'agents', labelKey: 'shell-settings-agents', icon: 'agents' },
     { id: 'helpers', labelKey: 'shell-settings-helpers', icon: 'plus' },
     { id: 'shared', labelKey: 'shell-settings-shared', icon: 'puzzle' },
@@ -49,6 +48,26 @@ export function sectionGroup(id: SettingsSection): SectionGroup {
 }
 
 export const SETTINGS_SECTIONS: readonly SectionDef[] = SETTINGS_GROUPS.flatMap((g) => g.sections);
+
+/** What a section's "Applies to" line says (t-13635): its own scope, true for every control in it, and where one of them keeps its choice
+ *  elsewhere, that too. "This window" is this browser or this app (t-3977). */
+export interface SectionScope { readonly scopeKey: string; readonly widerKey?: string }
+const SCOPES: Readonly<Record<SettingsSection, SectionScope>> = {
+  appearance: { scopeKey: 'shell-settings-scope-window', widerKey: 'shell-settings-scope-wider-themes' },
+  notifications: { scopeKey: 'shell-settings-scope-window' },
+  terminal: { scopeKey: 'shell-settings-scope-window' },
+  keyboard: { scopeKey: 'shell-settings-scope-window' },
+  'sign-in': { scopeKey: 'shell-settings-scope-you', widerKey: 'shell-settings-scope-wider-idle' },
+  devices: { scopeKey: 'shell-settings-scope-you' },
+  helpers: { scopeKey: 'shell-settings-scope-you' },
+  agents: { scopeKey: 'shell-settings-scope-agora' },
+  shared: { scopeKey: 'shell-settings-scope-agora' },
+  plugins: { scopeKey: 'shell-settings-scope-agora', widerKey: 'shell-settings-scope-wider-plugins' },
+  audit: { scopeKey: 'shell-settings-scope-agora' },
+  about: { scopeKey: 'shell-settings-scope-agora' },
+  advanced: { scopeKey: 'shell-settings-scope-window' },
+};
+export const sectionScope = (id: SettingsSection): SectionScope => SCOPES[id];
 
 /** What this window can offer; a section that does not apply stays out, as today's `show` flags do. */
 export interface SettingsReach {

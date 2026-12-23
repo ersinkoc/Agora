@@ -5,13 +5,14 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
-import { AppliesTo, ListRow } from '../components/kit';
+import { ListRow } from '../components/kit';
 import { PHONE_DETAILS, PHONE_QUERY } from '../phone/nav';
 import type { SettingsHost } from '../shell/place';
 import { FindSettings, useSettingsReveal } from '../settings/FindSettings';
 import { settingsEntryPath, settingsSearchEntries, settingsSelection } from '../settings/search';
 import { SELF_SECTIONS, SettingsBody } from '../shell/places/settings/SelfSections';
-import { SETTINGS_SECTIONS, sectionGroup, shownGroups, shownSection } from '../shell/places/settings/sections';
+import { SETTINGS_SECTIONS, shownGroups, shownSection } from '../shell/places/settings/sections';
+import { SectionAppliesTo } from '../shell/places/settings/SectionAppliesTo';
 import '../shell/places/settings/settings.css';
 import { PageFrame } from './PageFrame';
 
@@ -81,7 +82,7 @@ function SettingsSectionScreen({ section, row, host, onBack, choose }: { choose:
   return (
     <PageFrame title={def ? t(def.labelKey) : t('settings-title')} onBack={onBack} backLabel={t('settings-title')}>
       <div ref={region} tabIndex={-1} className="set-screens__section shell-settings__main" data-settings-section={section}>
-        {def && <AppliesTo scope={t(sectionGroup(def.id).scopeKey)} />}
+        {def && <SectionAppliesTo section={def.id} />}
         {def && <SettingsBody section={def.id} row={row} host={host} choose={choose} />}
       </div>
     </PageFrame>
@@ -108,7 +109,7 @@ export function SettingsSheet({ path, host, onBack }: { path: string; host: Sett
             <h2 className="set-group__title">{t(g.labelKey)}</h2>
             {g.sections.map((s) => {
               const self = SELF_SECTIONS[s.id];
-              return <div key={s.id} className="set-sheet__section" data-settings-section={s.id}><AppliesTo scope={t(g.scopeKey)} />{self ? self(s.id === section ? row : undefined) : host.draw(s.id)}</div>;
+              return <div key={s.id} className="set-sheet__section" data-settings-section={s.id}><SectionAppliesTo section={s.id} />{self ? self(s.id === section ? row : undefined) : host.draw(s.id)}</div>;
             })}
           </section>
         ))}

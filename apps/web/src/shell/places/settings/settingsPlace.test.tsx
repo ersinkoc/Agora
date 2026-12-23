@@ -30,6 +30,27 @@ describe('the Settings place', () => {
     }
   });
 
+  // t-13635 row 4: the line above a section is true for every control in it: each section says its own, and a section that keeps one
+  // thing elsewhere says that too.
+  it('says each section\'s own scope, true for every control in it', () => {
+    const owner = host({ reach: { hub: true, agents: true, shared: true, audit: true } });
+    const line = (section: string) => {
+      const html = renderToStaticMarkup(<Main {...props(section, owner)} />);
+      return (/data-applies-to[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '').replace(/<[^>]+>/g, '');
+    };
+    expect(line('advanced')).toContain('this window on this device');
+    expect(line('helpers')).toContain('your account');
+    expect(line('sign-in')).toContain('your account');
+    expect(line('sign-in')).toContain(t('shell-settings-scope-wider-idle'));
+    expect(line('appearance')).toContain(t('shell-settings-scope-wider-themes'));
+    expect(line('plugins')).toContain('your Agora');
+    expect(line('plugins')).toContain(t('shell-settings-scope-wider-plugins'));
+    for (const lang of ['en', 'tr'] as const) {
+      setLanguage(lang);
+      for (const key of ['shell-settings-scope-wider-idle', 'shell-settings-scope-wider-themes', 'shell-settings-scope-wider-plugins']) expect(t(key), `${lang} ${key}`).not.toBe(key);
+    }
+  });
+
   it('names the scope before the section and limits activity to the owner', () => {
     const owner = host({ reach: { hub: true, agents: true, shared: true, audit: true } });
     for (const [section, scope] of [['appearance', 'this window on this device'], ['devices', 'your account'], ['audit', 'your Agora']] as const) {

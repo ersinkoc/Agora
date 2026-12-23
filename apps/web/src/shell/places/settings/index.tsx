@@ -6,13 +6,14 @@ import { MainHead } from '../../mainHead';
 import { SideHead } from '../../sideHead';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
-import { AppliesTo, EmptyState, ListGroup, ListRow } from '../../../components/kit';
+import { EmptyState, ListGroup, ListRow } from '../../../components/kit';
 import type { Place, PlaceProps } from '../../place';
 import './settings.css';
 import { FindSettings, revealSetting, useSettingsReveal } from '../../../settings/FindSettings';
 import { settingsEntryPath, settingsSearchEntries, settingsSelection } from '../../../settings/search';
 import { SELF_SECTIONS, SettingsBody } from './SelfSections';
 import { SETTINGS_SECTIONS, firstSection, sectionGroup, shownGroups, shownSection, type SettingsReach, type SettingsSection } from './sections';
+import { SectionAppliesTo } from './SectionAppliesTo';
 
 // Without the window's seam, every section that needs nothing from a hub is offered.
 const ALONE: SettingsReach = { hub: false, agents: false, shared: false };
@@ -79,7 +80,7 @@ function SettingsMain({ nav, host }: PlaceProps) {
   if (self || host.settings) return (
     <div ref={region} tabIndex={-1} className="shell-scroll shell-settings__main" data-settings-section={section}>
       {def && <MainHead title={t(def.labelKey)} />}
-      <AppliesTo scope={t(sectionGroup(section).scopeKey)} />
+      <SectionAppliesTo section={section} />
       <SettingsBody section={section} row={row} host={host.settings} choose={(path) => nav.go('settings', path)} />
     </div>
   );
