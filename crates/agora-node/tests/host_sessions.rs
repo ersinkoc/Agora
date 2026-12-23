@@ -7,7 +7,9 @@
 mod fake_agent_bin;
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+#[path = "private_home/session.rs"]
+mod session;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -108,8 +110,9 @@ fn a_host_s_new_conversation_is_followed_and_nothing_else_is() {
         eprintln!("skipped: no local sockets or terminals on this system");
         return;
     }
-    let dir: PathBuf = std::env::temp_dir().join(format!("hostses-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let host_program = fake_agent_bin::path();
+    let scratch = session::Session::new();
+    let dir = scratch.0.clone();
     let repo = dir.join("proj");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -168,7 +171,7 @@ fn a_host_s_new_conversation_is_followed_and_nothing_else_is() {
              [sessions]\nglob = \"{{home}}/store/*/*/sess_*.jsonl\"\n\
              select = {{ path = \"type\", equals = \"session_start\" }}\n\
              id = \"id\"\nid_after = \"/\"\ncwd = \"checkout\"\n",
-            text(&fake_agent_bin::path()),
+            text(&host_program),
             text(&script.display().to_string()),
         ),
     )
@@ -252,7 +255,6 @@ fn a_host_s_new_conversation_is_followed_and_nothing_else_is() {
         .lines()
         .map(|l| serde_json::from_str::<Value>(l).unwrap()["previous_session_id"].to_string())
         .collect();
-    let _ = std::fs::remove_dir_all(&dir);
     let taken = |i: usize| got[i].1["result"]["accepted"] == true;
     let refused = |i: usize| got[i].1["error"]["data"]["reason"] == "session";
     assert!(taken(0) && taken(1), "the new conversation: {got:?}");

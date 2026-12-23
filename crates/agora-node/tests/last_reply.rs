@@ -2,7 +2,9 @@
 //! agent is a shell that writes a session file in WrongStack's shape (a usage line that names its folder, then messages) and stays.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::{Path, PathBuf};
+#[path = "private_home/session.rs"]
+mod session;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -34,9 +36,8 @@ fn a_running_agents_last_reply_is_read_from_its_own_session_file() {
     if std::path::MAIN_SEPARATOR == '\\' {
         return;
     }
-    let dir: PathBuf =
-        std::env::temp_dir().join(format!("agora-last-reply-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let scratch = session::Session::new();
+    let dir = scratch.0.clone();
     let repo = dir.join("myproject");
     let home = dir.join("home");
     std::fs::create_dir_all(&repo).unwrap();
@@ -168,5 +169,4 @@ mode = "delta"
         "agent.not_found"
     );
     drop(n);
-    let _ = std::fs::remove_dir_all(dir);
 }

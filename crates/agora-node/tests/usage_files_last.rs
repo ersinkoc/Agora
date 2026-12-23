@@ -2,7 +2,9 @@
 //! one last time after the agent ended. The agent is a plain shell that writes one line and quits at once.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::{Path, PathBuf};
+#[path = "private_home/session.rs"]
+mod session;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -37,8 +39,8 @@ fn what_an_agent_wrote_just_before_it_exited_is_still_reported() {
     if std::path::MAIN_SEPARATOR == '\\' {
         return;
     }
-    let dir: PathBuf = std::env::temp_dir().join(format!("agora-usage-end-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let scratch = session::Session::new();
+    let dir = scratch.0.clone();
     let repo = dir.join("myproject");
     let home = dir.join("home");
     std::fs::create_dir_all(&repo).unwrap();
@@ -117,5 +119,4 @@ mode = "delta"
     };
     assert_eq!(total, 7, "the line written right before exit is reported");
     drop(n);
-    let _ = std::fs::remove_dir_all(dir);
 }
