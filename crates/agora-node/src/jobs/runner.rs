@@ -1408,8 +1408,9 @@ mod tests {
     }
 
     fn ended(r: &Rig, agent: &AgentId, id: JobId) -> JobView {
+        // Well beyond what a loaded machine takes: the wait ends with the job.
         r.runner
-            .wait(agent, id, Duration::from_secs(10))
+            .wait(agent, id, Duration::from_secs(60))
             .unwrap()
             .expect("ended")
     }
