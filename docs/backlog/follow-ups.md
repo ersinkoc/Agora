@@ -1148,9 +1148,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   heavier one marks finished. By eye in Chromium's colour-blindness simulation, both themes, not measured. Working, needs you, failed and
   not known keep their own shape. The state's word is in the ring's tooltip everywhere (`StateAvatar`), and beside it or read aloud in most
   places. Neither state asks anything of the person.
-- **The old console view's numbers strip counts agents of an away machine as working** (F518767, t-13513). `FleetConsole`'s strip counts by its
-  own filter (`fleetCounts`), which lists those agents too, so the number and the filter have to change together. The window's Home and status
-  bar use `workingCounts` already.
 - **With the local service's table of open files full, `agora agent prompt` (and any command that needs the service) says "No local service is
   listening … Start it with `agora node run`"** (t-13471, seen on a scratch node under a hard limit of 120): the connection is refused, not
   absent, and a person who follows the advice starts a second one. `agora status` and `agora doctor` name the cause.

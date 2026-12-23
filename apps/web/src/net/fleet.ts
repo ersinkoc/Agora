@@ -147,6 +147,12 @@ export function collapseAttention(items: readonly AttentionItem[], min = SAME_AS
   return out;
 }
 
+// Home still shows away agents last in Working. The console strip and its filter list only those known to be working.
+function stripBucket(a: AgentTileModel): FleetFilter | undefined {
+  const b = bucketOf(a);
+  return b === 'working' && a.away ? undefined : b;
+}
+
 export interface FleetCounts {
   needs: number; // things that need the user (requests, plus agents waiting without one)
   working: number;
@@ -164,7 +170,7 @@ export function fleetCounts(fleet: readonly AgentTileModel[], approvals: readonl
   for (const x of approvals) asking.add(x.agentId);
   c.needs = approvals.length + pairs;
   for (const a of fleet) {
-    const b = bucketOf(a);
+    const b = stripBucket(a);
     if (b === 'needs-you') { if (!asking.has(a.id)) c.needs++; }
     else if (b === 'working') c.working++;
     else if (b === 'finished') c.finished++;
@@ -174,7 +180,7 @@ export function fleetCounts(fleet: readonly AgentTileModel[], approvals: readonl
   return c;
 }
 
-export const matchesFilter = (a: AgentTileModel, f: FleetFilter | undefined): boolean => !f || bucketOf(a) === f;
+export const matchesFilter = (a: AgentTileModel, f: FleetFilter | undefined): boolean => !f || stripBucket(a) === f;
 
 // How the fleet is grouped, in the console and in the agent list (one choice for both, remembered per device): by machine, by project (the
 // machine-independent project identity, so the same project on several machines is one group), by the kind of agent, or by state.

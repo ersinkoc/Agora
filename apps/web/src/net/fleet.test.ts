@@ -295,3 +295,13 @@ describe('a large fleet', () => {
     });
   });
 });
+
+it('counts and filters only agents known to be working, keeping away agents in the full list and Home', () => {
+  const list = [agent('live'), agent('last', { away: true }), agent('waiting', { away: true, state: 'needs-you' })];
+  const rows = (filter?: 'working' | 'needs-you') => groupFleet(list, [machine('n1')], 'machine', filter).flatMap(g => g.agents.map(a => a.id));
+  expect(fleetCounts(list, [], [])).toMatchObject({ agents: 3, working: 1, needs: 1 });
+  expect(rows('working')).toEqual(['live']);
+  expect(rows('needs-you')).toEqual(['waiting']);
+  expect(rows()).toEqual(['live', 'last', 'waiting']);
+  expect(homeGroups(list).find(g => g.key === 'working')?.agents.map(a => a.id)).toEqual(['live', 'last']);
+});

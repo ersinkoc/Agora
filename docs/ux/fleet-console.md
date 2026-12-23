@@ -54,7 +54,8 @@ The phone's Home also omits these counts (t-4269, [phone.md](phone.md)). Screens
    its name with the state's mark). They are live. Only Needs you is tinted (amber), and only above zero; a zero is muted. The first four
    are filters of the tiles below (a press shows only those agents, a second press shows everything; a count of zero cannot be pressed);
    the machines count ("2 · of 3 machines online") opens the machines page. *Failed* ("Ended with an error") has the red cross in a ring
-   (ADR-0102).
+   (ADR-0102). The Working count and filter exclude agents whose machine is away. They remain in the full list and Home shows
+   how many were working when their machine went away.
 2. **What needs you**, most urgent first: requests that expire soonest, then requests of unknown expiry, then agents waiting in their
    terminals, the longest-waiting first. Each is a **request card** (the row size of the one request component, [approvals.md](approvals.md#one-request-three-sizes):
    amber tint and hairline, never a bar on one side): an icon chip for the kind of ask, the agent's avatar, the ask as its title
