@@ -197,7 +197,10 @@ async function wrongstackShaped() {
     await page.keyboard.type('what changed?');
     await page.keyboard.press('Enter');
     await terminal.getByText('SENT').waitFor();
-    const line = (await screen(page)).match(/SUBMITTED: (.*)/)?.[1] ?? '';
+    // Two quoted paths under a long temporary directory can wrap across terminal rows. Read the fake's one
+    // submitted line up to its next frame, then join the rows as in I7. If the screen trims a space at a row boundary,
+    // joining cannot restore it and the checks below may still fail.
+    const line = (await screen(page)).match(/SUBMITTED: ([\s\S]*?)\nSENT/)?.[1].replace(/\n/g, '') ?? '';
     const taken = wrongstackAttaches(line);
     check(taken.length === 2 && taken.every((p) => p.endsWith('.png') && line.includes(`"${p}"`)) && line.endsWith('what changed?'),
       `I14 WrongStack's scan attaches both quoted paths of one paste, and the words stay (${line.slice(0, 160)})`);
