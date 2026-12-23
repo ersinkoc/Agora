@@ -1,0 +1,1 @@
+- The activity log keeps a command's entry when the first write of it fails.

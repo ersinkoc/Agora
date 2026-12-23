@@ -15,6 +15,7 @@ pub(super) struct Inflight {
     pub(super) deadline: tokio::time::Instant,
     /// The audit row that says this command is on its way (ADR-0049); finished when the answer comes.
     pub(super) audit: Option<i64>,
+    pub(super) audit_missing: Option<crate::audit::MissingRow>,
     /// A cached reply to a caller-supplied idempotency key cannot vouch for the current request's signer.
     pub(super) fresh_command: bool,
     pub(super) approval_decision: Option<crate::audit::ApprovalDecision>,
@@ -195,6 +196,7 @@ fn held_answer(
         github_prepare: None,
         rollup: None,
         grant_check: None,
+        audit_missing: None,
     }
 }
 
@@ -294,7 +296,27 @@ where
                 held.deadline = tokio::time::Instant::now()
                     + crate::releases::KEEP_WAIT
                     + Duration::from_secs(30);
-                held.audit = record("sent");
+                let at_ms = now_ms();
+                match crate::audit::Audit::new(hub.store()).record_target(
+                    &who.session,
+                    at_ms,
+                    &who.user,
+                    "ReleaseKeep",
+                    "sent",
+                    &crate::audit::Target::default(),
+                ) {
+                    Ok(id) => held.audit = Some(id),
+                    Err(_) => {
+                        hub.note_delayed_audit("ReleaseKeep");
+                        held.audit_missing = Some(crate::audit::MissingRow::basic(
+                            at_ms,
+                            &who.user,
+                            &who.session,
+                            "ReleaseKeep",
+                            "",
+                        ));
+                    }
+                }
                 inflight.push(held);
                 return Ok(());
             }
@@ -746,16 +768,28 @@ where
                     let mut held = held_answer(client_request_id.clone(), reply);
                     held.deadline = tokio::time::Instant::now() + super::task_transfer::ANSWER_WAIT;
                     held.fresh_command = true;
-                    held.audit = crate::audit::Audit::new(hub.store())
-                        .record_target(
-                            &who.session,
-                            now_ms(),
-                            &who.user,
-                            "TaskTransfer",
-                            "sent",
-                            &audit_target,
-                        )
-                        .ok();
+                    let at_ms = now_ms();
+                    match crate::audit::Audit::new(hub.store()).record_target(
+                        &who.session,
+                        at_ms,
+                        &who.user,
+                        "TaskTransfer",
+                        "sent",
+                        &audit_target,
+                    ) {
+                        Ok(id) => held.audit = Some(id),
+                        Err(_) => {
+                            hub.note_delayed_audit("TaskTransfer");
+                            held.audit_missing = Some(crate::audit::MissingRow::new(
+                                at_ms,
+                                &who.user,
+                                &who.session,
+                                "TaskTransfer",
+                                "TaskTransfer",
+                                &audit_target,
+                            ));
+                        }
+                    }
                     inflight.push(held);
                     return Ok(());
                 }
@@ -1298,6 +1332,7 @@ where
             answered: None,
             deadline: tokio::time::Instant::now() + COMMAND_DEADLINE,
             audit: None,
+            audit_missing: None,
             fresh_command: req.idempotency_key.is_empty(),
             approval_decision: audit_target.approval_decision,
             confined: scope
@@ -1329,16 +1364,30 @@ where
             // K14: terminal input that may roll up is counted when it is answered, not written now.
             i.rollup = hub.audit_rollup_key(&req, &audit_target, &who.user, &who.session, now_ms());
             if i.rollup.is_none() {
-                i.audit = crate::audit::Audit::new(hub.store())
-                    .record_target(
-                        &who.session,
-                        now_ms(),
-                        &who.user,
-                        &action,
-                        "sent",
-                        &audit_target,
-                    )
-                    .ok();
+                let at_ms = now_ms();
+                match crate::audit::Audit::new(hub.store()).record_target(
+                    &who.session,
+                    at_ms,
+                    &who.user,
+                    &action,
+                    "sent",
+                    &audit_target,
+                ) {
+                    Ok(id) => i.audit = Some(id),
+                    Err(_) => {
+                        let mut missing = crate::audit::MissingRow::new(
+                            at_ms,
+                            &who.user,
+                            &who.session,
+                            &action,
+                            &command_name(&req),
+                            &audit_target,
+                        );
+                        hub.note_delayed_audit(missing.log_action());
+                        missing.hold_report(hub.store(), hub.next_missing_audit_id());
+                        i.audit_missing = Some(missing);
+                    }
+                }
             }
             inflight.push(i);
         }
@@ -1403,6 +1452,16 @@ where
                 done.fresh_command,
                 done.approval_decision,
                 now_ms(),
+            );
+        } else if let Some(missing) = &done.audit_missing {
+            hub.record_missing_audit(
+                missing,
+                crate::audit::MissingAnswer::Response {
+                    response: &r,
+                    fresh: done.fresh_command,
+                    decision: done.approval_decision,
+                    at_ms: now_ms(),
+                },
             );
         } else if let Some(key) = done.rollup.clone() {
             hub.audit_rollup_answered(key, Ok(&r), now_ms());

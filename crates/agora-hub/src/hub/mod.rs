@@ -487,6 +487,12 @@ pub struct Hub {
     /// t-6184: each machine's kinds' providers, from its last `AgentKinds` answer (memory only).
     kind_providers: crate::usage::KindProviders,
     store: Arc<SqliteStore>,
+    /// Routed commands still without a row after the answer-time retry.
+    audit_rows_lost: std::sync::atomic::AtomicU64,
+    audit_rows_delayed: std::sync::atomic::AtomicU64,
+    audit_delayed_logged_ms: std::sync::atomic::AtomicU64,
+    /// Negative in-memory ids hold machine reports while a sent-row retry waits.
+    missing_audit_id: std::sync::atomic::AtomicI64,
     /// At most one node event job is scheduled on the blocking pool per hub.
     pub(crate) event_writer: Arc<tokio::sync::Semaphore>,
     /// #996: whether a task is retrying the presence facts the store refused (at most one per hub).
@@ -812,6 +818,10 @@ impl Hub {
             replication: crate::server::Replication::default(),
             helpers: std::sync::Mutex::new(crate::helpers::HelperBroker::default()),
             store,
+            audit_rows_lost: std::sync::atomic::AtomicU64::new(0),
+            audit_rows_delayed: std::sync::atomic::AtomicU64::new(0),
+            audit_delayed_logged_ms: std::sync::atomic::AtomicU64::new(0),
+            missing_audit_id: std::sync::atomic::AtomicI64::new(-1),
             event_writer: Arc::new(tokio::sync::Semaphore::new(1)),
             recording_later: std::sync::atomic::AtomicBool::new(false),
             previews,
@@ -1213,6 +1223,73 @@ impl Hub {
 
     pub fn store(&self) -> &SqliteStore {
         &self.store
+    }
+
+    /// Rows a routed command could not keep even after its answer-time retry.
+    pub fn audit_rows_lost(&self) -> u64 {
+        self.audit_rows_lost
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Routed commands whose first audit insert had to wait for their answer.
+    pub fn audit_rows_delayed(&self) -> u64 {
+        self.audit_rows_delayed
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn note_delayed_audit(&self, action: &str) {
+        let count = self
+            .audit_rows_delayed
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .saturating_add(1);
+        let now = crate::server::now_ms();
+        let last = self
+            .audit_delayed_logged_ms
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if (last == 0 || now.saturating_sub(last) >= 60_000)
+            && self
+                .audit_delayed_logged_ms
+                .compare_exchange(
+                    last,
+                    now,
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_ok()
+        {
+            crate::log_line!("audit.row_delayed[action={action},count={count}]");
+        }
+    }
+
+    pub(crate) fn next_missing_audit_id(&self) -> i64 {
+        self.missing_audit_id
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn record_missing_audit(
+        &self,
+        row: &crate::audit::MissingRow,
+        answer: crate::audit::MissingAnswer<'_>,
+    ) {
+        let ending = answer.ending();
+        match row.record(&self.store, answer) {
+            Ok(crate::audit::MissingRecorded::Complete) => {}
+            Ok(crate::audit::MissingRecorded::FinishFailed) => {
+                self.audit_rows_lost
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                crate::log_line!("audit.outcome_missing[action={}]", row.log_action());
+            }
+            Err(_) => {
+                self.audit_rows_lost
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                crate::log_line!("audit.row_missing[action={}]", row.log_action());
+                if row.abandon(&self.store, ending) {
+                    self.audit_rows_lost
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::log_line!("audit.report_missing[action={}]", row.log_action());
+                }
+            }
+        }
     }
 
     /// ADR-0108: the forgets owed to each node.

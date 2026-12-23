@@ -178,6 +178,20 @@ impl<T> Tracker<T> {
         self.evict();
     }
 
+    /// A failed sent-row insert held a report under a temporary negative id.
+    /// Replace it once the real audit row was appended at answer time.
+    pub fn replace_row(&mut self, temporary: i64, row: i64) {
+        let Some(key) = self.rows.remove(&temporary) else {
+            return;
+        };
+        if let Some(State::Pending { rows, .. }) = self.states.get_mut(&key) {
+            if rows.remove(&temporary) {
+                rows.insert(row);
+                self.rows.insert(row, key);
+            }
+        }
+    }
+
     /// The hub refused or could not send a signed decision for `key` before forwarding it (a row that never was `sent`).
     pub fn not_sent(&mut self, key: &str, ending: Ending) -> Option<(Mark, T)> {
         match ending {

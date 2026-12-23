@@ -111,6 +111,183 @@ pub(crate) struct Target<'a> {
     port: u16,
 }
 
+/// A routed command whose first audit insert failed. Keep the original target
+/// until its answer can append one complete row with the original send time.
+pub(crate) struct MissingRow {
+    at_ms: u64,
+    who: String,
+    session: String,
+    action: String,
+    log_action: String,
+    node: String,
+    project_id: String,
+    agent_id: String,
+    requested_device_id: String,
+    forward_id: String,
+    port: u16,
+    approval_key: Option<String>,
+    pending_decision: Option<i64>,
+}
+
+pub(crate) enum MissingRecorded {
+    Complete,
+    FinishFailed,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum MissingAnswer<'a> {
+    Response {
+        response: &'a CommandResponse,
+        fresh: bool,
+        decision: Option<ApprovalDecision>,
+        at_ms: u64,
+    },
+    Error(&'a str),
+}
+
+impl MissingAnswer<'_> {
+    pub(crate) fn ending(self) -> crate::late_decisions::Ending {
+        use crate::late_decisions::Ending;
+        match self {
+            Self::Response { response, .. } => match &response.result {
+                Some(command_response::Result::Err(info)) => Ending::of(&info.code),
+                _ => Ending::Ok,
+            },
+            Self::Error(code) => Ending::of(code),
+        }
+    }
+}
+
+impl MissingRow {
+    pub(crate) fn basic(at_ms: u64, who: &str, session: &str, action: &str, node: &str) -> Self {
+        Self::new(
+            at_ms,
+            who,
+            session,
+            action,
+            action,
+            &Target {
+                node,
+                ..Target::default()
+            },
+        )
+    }
+
+    pub(crate) fn new(
+        at_ms: u64,
+        who: &str,
+        session: &str,
+        action: &str,
+        log_action: &str,
+        target: &Target<'_>,
+    ) -> Self {
+        Self {
+            at_ms,
+            who: who.to_owned(),
+            session: session.to_owned(),
+            action: action.to_owned(),
+            log_action: log_action.to_owned(),
+            node: target.node.to_owned(),
+            project_id: target.project_id.clone(),
+            agent_id: target.agent_id.clone(),
+            requested_device_id: target.requested_device_id.clone(),
+            forward_id: target.forward_id.clone(),
+            port: target.port,
+            approval_key: target
+                .approval_decision
+                .filter(|_| !target.approval_key.is_empty())
+                .map(|_| target.approval_key.clone()),
+            pending_decision: None,
+        }
+    }
+
+    /// A failed insert still represents a forwarded decision to the in-memory
+    /// tracker. Reserve a negative id so a machine report waits for its answer.
+    pub(crate) fn hold_report(&mut self, store: &SqliteStore, id: i64) {
+        if let Some(key) = &self.approval_key {
+            store.late_decisions().sent(key, id);
+            self.pending_decision = Some(id);
+        }
+    }
+
+    pub(crate) fn log_action(&self) -> &str {
+        &self.log_action
+    }
+
+    pub(crate) fn record(
+        &self,
+        store: &SqliteStore,
+        answer: MissingAnswer<'_>,
+    ) -> Result<MissingRecorded, StoreError> {
+        let audit = Audit::new(store);
+        // Replay the normal sent and finish steps. The first one keeps the
+        // original send time; the second preserves signer_verified and the
+        // separate approval-decision row on a fresh accepted command.
+        let id = audit.record_target(
+            &self.session,
+            self.at_ms,
+            &self.who,
+            &self.action,
+            "sent",
+            &Target {
+                node: &self.node,
+                project_id: self.project_id.clone(),
+                agent_id: self.agent_id.clone(),
+                requested_device_id: self.requested_device_id.clone(),
+                forward_id: self.forward_id.clone(),
+                port: self.port,
+                ..Target::default()
+            },
+        )?;
+        if let Some(key) = &self.approval_key {
+            let mut decisions = store.late_decisions();
+            if let Some(pending) = self.pending_decision {
+                decisions.replace_row(pending, id);
+            } else {
+                decisions.sent(key, id);
+            }
+        }
+        let finished = match answer {
+            MissingAnswer::Response {
+                response,
+                fresh,
+                decision,
+                at_ms,
+            } => audit.finish_response(id, response, fresh, decision, at_ms),
+            MissingAnswer::Error(code) => audit.finish(id, code),
+        };
+        Ok(if finished.is_ok() {
+            MissingRecorded::Complete
+        } else {
+            MissingRecorded::FinishFailed
+        })
+    }
+
+    /// If even the final row cannot be kept, free the pending decision. A
+    /// machine's own report can still be written as such, if there is one.
+    pub(crate) fn abandon(
+        &self,
+        store: &SqliteStore,
+        ending: crate::late_decisions::Ending,
+    ) -> bool {
+        let Some(id) = self.pending_decision else {
+            return false;
+        };
+        // A lost node's later report is late even if both row writes failed.
+        // An answered command without a row leaves the report as the only evidence.
+        let report = store.late_decisions().answered(
+            id,
+            if ending == crate::late_decisions::Ending::Lost {
+                ending
+            } else {
+                crate::late_decisions::Ending::Refused
+            },
+        );
+        report
+            .is_some_and(|(mark, report)| Audit::new(store).write_reported(mark, &report).is_err())
+    }
+}
+
 enum Resource<'a> {
     Machine,
     Project(&'a str),
@@ -872,6 +1049,231 @@ pub fn json_line(e: &Entry) -> String {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_decision_row_replays_sent_then_answered_when_the_machine_already_reported() {
+        use agora_protocol::v1::ApprovalScope;
+        for outcome in ["ok", "auth.forbidden"] {
+            let store = SqliteStore::open_in_memory().unwrap();
+            let audit = Audit::new(&store);
+            let decision = ApprovalDecision::new(
+                "run_command",
+                &v1::ApprovalResolve {
+                    approved: true,
+                    scope: ApprovalScope::Once as i32,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let target = Target {
+                node: "machine",
+                approval_decision: Some(decision),
+                approval_key: "machine/approval".into(),
+                agent_id: "agent".into(),
+                requested_device_id: "phone".into(),
+                ..Default::default()
+            };
+            let mut missing = MissingRow::new(
+                10,
+                "eda",
+                "session",
+                "ApprovalResolve",
+                "ApprovalResolve",
+                &target,
+            );
+            missing.hold_report(&store, -1);
+            audit
+                .reported_at(
+                    "machine/approval",
+                    ReportedDecision {
+                        at_ms: 11,
+                        node: "machine".into(),
+                        decision,
+                        project_id: "project".into(),
+                        agent_id: "agent".into(),
+                        signer_device_id: "phone".into(),
+                    },
+                    12,
+                )
+                .unwrap();
+            assert_eq!(audit.flush_held(10_000, true).unwrap(), 0);
+            let finished = v1::CommandResponse {
+                result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+                ..Default::default()
+            };
+            let answer = if outcome == "ok" {
+                MissingAnswer::Response {
+                    response: &finished,
+                    fresh: true,
+                    decision: Some(decision),
+                    at_ms: 13,
+                }
+            } else {
+                MissingAnswer::Error(outcome)
+            };
+            assert!(matches!(
+                missing.record(&store, answer),
+                Ok(MissingRecorded::Complete)
+            ));
+            assert_eq!(audit.flush_held(10_000, true).unwrap(), 0);
+            let rows = audit.list(0, None, 10).unwrap();
+            let own = rows
+                .iter()
+                .find(|row| row.action == "ApprovalResolve")
+                .unwrap();
+            assert_eq!(own.outcome, outcome);
+            assert_eq!(own.at_ms, 10);
+            assert_eq!(own.requested_device_id, "phone");
+            assert_eq!(rows.len(), 2);
+            if outcome == "ok" {
+                assert!(rows
+                    .iter()
+                    .any(|row| row.action == "approval.decision.run"
+                        && row.outcome == "allowed_once"));
+                assert!(own.signer_verified);
+            } else {
+                assert!(rows.iter().any(|row| row.outcome == "allowed_once:machine"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_machine_report_survives_when_both_decision_audit_inserts_fail() {
+        use agora_protocol::v1::ApprovalScope;
+        let store = SqliteStore::open_in_memory().unwrap();
+        let audit = Audit::new(&store);
+        let decision = ApprovalDecision::new(
+            "run_command",
+            &v1::ApprovalResolve {
+                approved: true,
+                scope: ApprovalScope::Once as i32,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let target = Target {
+            node: "machine",
+            approval_decision: Some(decision),
+            approval_key: "machine/approval".into(),
+            agent_id: "agent".into(),
+            ..Default::default()
+        };
+        let mut missing = MissingRow::new(
+            10,
+            "eda",
+            "session",
+            "ApprovalResolve",
+            "ApprovalResolve",
+            &target,
+        );
+        missing.hold_report(&store, -1);
+        audit
+            .reported_at(
+                "machine/approval",
+                ReportedDecision {
+                    at_ms: 11,
+                    node: "machine".into(),
+                    decision,
+                    project_id: "project".into(),
+                    agent_id: "agent".into(),
+                    signer_device_id: "phone".into(),
+                },
+                12,
+            )
+            .unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_decision_audit BEFORE INSERT ON main.audit
+             WHEN NEW.action = 'ApprovalResolve'
+             BEGIN SELECT RAISE(FAIL, 'test audit insert failure'); END;",
+            )
+            .unwrap();
+        let answer = v1::CommandResponse {
+            result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+            ..Default::default()
+        };
+        assert!(missing
+            .record(
+                &store,
+                MissingAnswer::Response {
+                    response: &answer,
+                    fresh: true,
+                    decision: Some(decision),
+                    at_ms: 13
+                }
+            )
+            .is_err());
+        assert!(!missing.abandon(&store, crate::late_decisions::Ending::Refused));
+        let rows = audit.list(0, None, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].outcome, "allowed_once:machine");
+    }
+
+    #[test]
+    fn a_lost_decision_with_both_audit_writes_failed_marks_reports_late() {
+        use agora_protocol::v1::ApprovalScope;
+        for report_before_answer in [true, false] {
+            let store = SqliteStore::open_in_memory().unwrap();
+            let audit = Audit::new(&store);
+            let decision = ApprovalDecision::new(
+                "run_command",
+                &v1::ApprovalResolve {
+                    approved: true,
+                    scope: ApprovalScope::Once as i32,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let target = Target {
+                node: "machine",
+                approval_decision: Some(decision),
+                approval_key: "machine/approval".into(),
+                agent_id: "agent".into(),
+                ..Default::default()
+            };
+            let mut missing = MissingRow::new(
+                10,
+                "eda",
+                "session",
+                "ApprovalResolve",
+                "ApprovalResolve",
+                &target,
+            );
+            missing.hold_report(&store, -1);
+            let report = || ReportedDecision {
+                at_ms: 11,
+                node: "machine".into(),
+                decision,
+                project_id: "project".into(),
+                agent_id: "agent".into(),
+                signer_device_id: "phone".into(),
+            };
+            if report_before_answer {
+                audit.reported_at("machine/approval", report(), 12).unwrap();
+            }
+            store
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TEMP TRIGGER fail_decision_audit BEFORE INSERT ON main.audit
+                 WHEN NEW.action = 'ApprovalResolve'
+                 BEGIN SELECT RAISE(FAIL, 'test audit insert failure'); END;",
+                )
+                .unwrap();
+            assert!(missing
+                .record(&store, MissingAnswer::Error("node.timeout"))
+                .is_err());
+            assert!(!missing.abandon(&store, crate::late_decisions::Ending::Lost));
+            if !report_before_answer {
+                audit.reported_at("machine/approval", report(), 14).unwrap();
+            }
+            let rows = audit.list(0, None, 10).unwrap();
+            assert_eq!(rows.len(), 1, "report before={report_before_answer}");
+            assert_eq!(rows[0].outcome, "allowed_once:late");
+        }
+    }
 
     /// K18: a decision the machine reports gets one marked row: late after the routed command failed (whichever came first), from
     /// the machine when the hub routed none, and nothing when the routed command ended `ok` (its own row records it).

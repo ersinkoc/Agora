@@ -1747,6 +1747,7 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
         // F2783: the live path applies what an answer means beyond the window's reply (the dispatch settled, the agent's starter, the clone
         // followed, the owner's group word taken); a window that left must not lose them, so they are applied here from the answer.
         let needs_wait = item.audit.is_some()
+            || item.audit_missing.is_some()
             || item.rollup.is_some()
             || item.dispatch_ref.is_some()
             || item.starter.is_some()
@@ -1801,6 +1802,19 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
             {
                 hub.quota_word_taken(&item.node, word.clone(), now_ms());
             }
+        }
+        if let Some(missing) = &item.audit_missing {
+            let answer = match &outcome {
+                Ok(r) => crate::audit::MissingAnswer::Response {
+                    response: r,
+                    fresh: item.fresh_command,
+                    decision: item.approval_decision,
+                    at_ms: now_ms(),
+                },
+                Err(code) => crate::audit::MissingAnswer::Error(code.as_str()),
+            };
+            hub.record_missing_audit(missing, answer);
+            continue;
         }
         // K14: terminal input that may roll up has no row yet; how it ended counts it or writes it.
         if let (None, Some(key)) = (item.audit, item.rollup.clone()) {

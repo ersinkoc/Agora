@@ -1977,6 +1977,166 @@ mod event_writer_tests {
         samples
     }
 
+    async fn failed_sent_row(
+        disconnect: bool,
+        reject_retry: bool,
+        node_offline: bool,
+    ) -> (Vec<crate::audit::Entry>, u64, u64) {
+        use crate::router::ToNode;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let support = support();
+        let mut session = crate::session::NodeSession::new(hub.store(), "sender", &support);
+        session.hello(&hello(), 0).unwrap();
+        session.resume(&v1::Resume::default()).unwrap();
+        hub.ingest(&mut session, &online("sender", 1)).unwrap();
+        drop(session);
+        let (_registration, mut routed) = hub.router().register("sender");
+        let predicate = if reject_retry {
+            "NEW.action = 'TerminalInput'"
+        } else {
+            "NEW.action = 'TerminalInput' AND NEW.outcome = 'sent'"
+        };
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TEMP TRIGGER fail_sent_once BEFORE INSERT ON main.audit
+                 WHEN {predicate} BEGIN SELECT RAISE(FAIL, 'test audit insert failure'); END;"
+            ))
+            .unwrap();
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let serving = {
+            let hub = Arc::clone(&hub);
+            tokio::spawn(async move {
+                let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+                serve_client(
+                    conn,
+                    &hub,
+                    frame(
+                        STREAM_EVENTS,
+                        kinds::SUBSCRIBE,
+                        v1::Subscribe::default().encode_to_vec(),
+                    ),
+                )
+                .await
+            })
+        };
+        let mut window = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        window_ping(&mut window).await;
+        let ask = v1::CommandRequest {
+            request_id: "missing-audit".into(),
+            target_node: "sender".into(),
+            command: Some(command_request::Command::TerminalInput(v1::TerminalInput {
+                terminal_id: "terminal".into(),
+                data: vec![b'x'],
+            })),
+            ..Default::default()
+        };
+        window
+            .send(&frame(STREAM_COMMANDS, 0, ask.encode_to_vec()))
+            .await
+            .unwrap();
+        let Some(ToNode::Command { reply, .. }) =
+            tokio::time::timeout(Duration::from_secs(5), routed.recv())
+                .await
+                .unwrap()
+        else {
+            panic!("the command was not dispatched");
+        };
+        if !reject_retry {
+            hub.store()
+                .lock()
+                .unwrap()
+                .execute_batch("DROP TRIGGER fail_sent_once;")
+                .unwrap();
+        }
+        let mut window = Some(window);
+        if disconnect {
+            window.take();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(
+                !serving.is_finished(),
+                "unanswered settlement still waits for the node"
+            );
+        }
+        if node_offline {
+            drop(reply);
+        } else {
+            reply
+                .send(v1::CommandResponse {
+                    request_id: "missing-audit".into(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::Empty(v1::Empty {})),
+                    })),
+                })
+                .unwrap();
+        }
+        if let Some(mut window) = window {
+            let answer = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let f = window.recv().await.unwrap().unwrap();
+                    if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1) {
+                        return v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert!(matches!(
+                answer.result,
+                Some(command_response::Result::Ok(_))
+            ));
+            serving.abort();
+        } else {
+            let _ = tokio::time::timeout(Duration::from_secs(5), serving)
+                .await
+                .unwrap();
+        }
+        let rows: Vec<_> = crate::audit::Audit::new(hub.store())
+            .list(0, None, 100)
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.action == "TerminalInput")
+            .collect();
+        (rows, hub.audit_rows_lost(), hub.audit_rows_delayed())
+    }
+
+    #[tokio::test]
+    async fn a_routed_command_gets_its_audit_row_when_the_sent_insert_fails_once() {
+        let (rows, lost, delayed) = failed_sent_row(false, false, false).await;
+        assert_eq!(rows.len(), 1, "the routed command must have an audit row");
+        assert_eq!(rows[0].outcome, "ok");
+        assert_eq!(lost, 0);
+        assert_eq!(delayed, 1);
+    }
+
+    #[tokio::test]
+    async fn a_disconnected_window_still_finishes_the_missing_audit_row() {
+        let (rows, lost, delayed) = failed_sent_row(true, false, false).await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].outcome, "ok");
+        assert_eq!(lost, 0);
+        assert_eq!(delayed, 1);
+    }
+
+    #[tokio::test]
+    async fn a_second_audit_insert_failure_counts_the_missing_row() {
+        let (rows, lost, delayed) = failed_sent_row(false, true, false).await;
+        assert!(rows.is_empty());
+        assert_eq!(lost, 1);
+        assert_eq!(delayed, 1);
+    }
+
+    #[tokio::test]
+    async fn a_missing_sent_row_is_finished_when_its_window_and_node_leave() {
+        let (rows, lost, delayed) = failed_sent_row(true, false, true).await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].outcome, "node.offline");
+        assert_eq!((lost, delayed), (0, 1));
+    }
+
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "measurement"]
     async fn sixty_four_waiters_share_the_store_with_a_steady_writer() {
@@ -4899,6 +5059,7 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
+                audit_missing: None,
             }],
         )
         .await;
@@ -4968,6 +5129,7 @@ mod audit_cleanup_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
+            audit_missing: None,
         }];
         let (client, server) = tokio::io::duplex(64 * 1024);
         let accepting = tokio::spawn(async move {
@@ -5071,6 +5233,7 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
+                audit_missing: None,
             }];
             answer_ready(&mut conn, &mut inflight, &hub, Some(scope), &access)
                 .await
@@ -5124,6 +5287,7 @@ mod audit_cleanup_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
+            audit_missing: None,
         };
         // The newer request listed in front of an older pending one (as answer_ready's swap_remove once left them, and as a held answer
         // with a later deadline can still be).
@@ -5182,6 +5346,7 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
+                audit_missing: None,
             });
         }
         let (client, server) = tokio::io::duplex(64 * 1024);
@@ -5362,6 +5527,7 @@ mod opening_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
+            audit_missing: None,
         };
         finish_unanswered(&hub, vec![item]).await;
         // The answer taken off the channel already is the outcome; awaiting the spent channel again would record `node.offline`.
@@ -8056,6 +8222,7 @@ mod clone_progress_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
+            audit_missing: None,
         };
         finish_unanswered(
             &hub,
@@ -8097,6 +8264,7 @@ mod clone_progress_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
+            audit_missing: None,
         }];
         let (_window, mut conn) = pair().await;
         let access = || None;
