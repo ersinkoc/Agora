@@ -407,23 +407,23 @@ async fn handle_counted(
     // Revoking a node ends its connection, not only its next one (checked inside the conversation, so it ends as any other).
     // While the connection is open, only a record that says "revoked" ends it: a store that cannot be read right now is
     // logged and the connection kept (#558 review), where the check at connect time above refuses on any doubt.
-    let active = || {
+    let (hub, cert) = (Arc::clone(&state.hub), id.clone());
+    let active = move || {
         // F2799: a machine of the CA before a takeover is taken only inside the takeover window, as at connect time: an
         // open connection ends when the window does (a takeover time that cannot be read takes none).
-        if id.from_previous_ca
-            && !state
-                .hub
+        if cert.from_previous_ca
+            && !hub
                 .previous_ca_kept()
                 .is_some_and(|p| p.trusted_at(now_ms()))
         {
             return false;
         }
-        match Enrollment::new(state.hub.store()).is_active(&id.serial_hex) {
+        match Enrollment::new(hub.store()).is_active(&cert.serial_hex) {
             Ok(active) => active,
             Err(_) => {
                 crate::log_line!(
                     "node {}: enrollment record unreadable; connection kept",
-                    id.node_id
+                    cert.node_id
                 );
                 true
             }
@@ -436,7 +436,7 @@ async fn handle_counted(
         &state.hub,
         &state.support,
         NODE_SILENCE,
-        &active,
+        Arc::new(active),
     )
     .await
 }
@@ -461,6 +461,23 @@ pub(super) fn recheck() -> Duration {
         .ok()
         .and_then(|v| v.parse().ok())
         .map_or(Duration::from_secs(10), Duration::from_millis)
+}
+
+/// Whether a machine's connection may go on. It reads the store, so an open link asks it through [`still_valid`].
+pub type Valid = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Completes when `valid` first says no (`Ok`), or when the question itself fails (`Err`: it panicked), which ends the connection too: a
+/// machine nobody can ask about does not stay. Asked every [`recheck`], off the runtime's threads (t-13529: a store behind a slow disk
+/// kept every idle machine's connection from answering a ping, and all of them left). One question at a time: while one has no answer
+/// yet, no other is asked and the connection goes on.
+pub(super) async fn still_valid(valid: &Valid) -> Result<(), tokio::task::JoinError> {
+    loop {
+        tokio::time::sleep(recheck()).await;
+        let ask = Arc::clone(valid);
+        if !tokio::task::spawn_blocking(move || ask()).await? {
+            return Ok(());
+        }
+    }
 }
 
 /// Completes when `valid` first says no. Checked every [`RECHECK`].

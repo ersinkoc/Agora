@@ -28,7 +28,16 @@ pub async fn serve_node_within<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    serve_node_from(conn, None, node_id, hub, support, silence, &|| true).await
+    serve_node_from(
+        conn,
+        None,
+        node_id,
+        hub,
+        support,
+        silence,
+        Arc::new(|| true),
+    )
+    .await
 }
 
 /// [`serve_node_within`] for as long as `valid` holds: when it stops holding (a revoked certificate), the conversation ends with
@@ -40,7 +49,7 @@ pub async fn serve_node_while<S>(
     hub: &Arc<Hub>,
     support: &Support,
     silence: Duration,
-    valid: &(dyn Fn() -> bool + Sync),
+    valid: Valid,
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -57,7 +66,7 @@ pub(super) async fn serve_node_from<S>(
     hub: &Arc<Hub>,
     support: &Support,
     silence: Duration,
-    valid: &(dyn Fn() -> bool + Sync),
+    valid: Valid,
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -83,6 +92,13 @@ where
             crate::log_line!("node link ended: {node_id} divergent event at {seq}");
             let _ = tokio::time::timeout(Duration::from_secs(1), conn.close()).await;
         }
+        // t-13529: every other end is said too, so the log answers why a machine left.
+        Err(ServeError::Transport(e)) => {
+            crate::log_line!("node link ended: {node_id} connection: {e:?}")
+        }
+        Err(ServeError::EventWriter(e)) => {
+            crate::log_line!("node link ended: {node_id} store work: {e}")
+        }
         _ => {}
     }
     result
@@ -95,7 +111,7 @@ pub(super) async fn converse_node<S>(
     hub: &Arc<Hub>,
     support: &Support,
     silence: Duration,
-    valid: &(dyn Fn() -> bool + Sync),
+    valid: Valid,
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -204,10 +220,10 @@ where
         };
         tokio::select! {
             r = tokio::time::timeout(silence, handshake) => r.map_err(|_| ServeError::Silent)??,
-            () = still(valid) => return Err(revoked()),
+            end = still_valid(&valid) => return Err(end.map_or_else(ServeError::EventWriter, |()| revoked())),
         }
     };
-    // Checked once more right before the node is recorded online.
+    // Checked once more right before the node is recorded online, on this task: recording it waits for the store too.
     if !valid() {
         return Err(revoked());
     }
@@ -302,7 +318,7 @@ where
     // node offline (it used to be cancelled from outside, and a revoked machine stayed online in every view).
     let result = tokio::select! {
         r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews, activity, self_updates_agreed, clones_agreed), silence, &mut last_heard) => r,
-        () = still_free(hub, valid) => Err(revoked()),
+        end = still_valid(&valid) => Err(end.map_or_else(ServeError::EventWriter, |()| revoked())),
         // ADR-0086 step 3: a hub that stepped down ends every machine's connection once the record had time to reach it. Amendment
         // E (S4): so does one whose enforced lease lapsed (one recheck for both), unless it stepped down meanwhile: then the step
         // down's grace lets its record reach the machine first.
@@ -760,6 +776,210 @@ async fn while_sending<W: std::future::Future + Unpin, T>(
     }
 }
 
+/// What stays the same for one link's loop.
+#[derive(Clone, Copy)]
+struct At<'a> {
+    hub: &'a Arc<Hub>,
+    node_id: &'a str,
+    load: &'a crate::router::LinkLoad,
+    silence: Duration,
+}
+
+/// While the store has not answered, the hub pings the node this often (ADR-0026: either side may). Any frame is a sign of life to the
+/// node, and its own pings may lie unread behind the bounds below. An idle link is never pinged.
+pub(super) const STORING_PING: Duration = Duration::from_secs(10);
+/// A store call longer than this is said in the hub's log, once when it is noticed and once when it is over.
+const STORING_SAID: Duration = Duration::from_secs(5);
+/// At most one such pair begins in this time, over all links.
+const STORING_SAID_EVERY: Duration = Duration::from_secs(60);
+
+/// Whether a slow store may be said again at `now`; notes that it was.
+pub(super) fn say_storing(
+    last: &std::sync::Mutex<Option<std::time::Instant>>,
+    now: std::time::Instant,
+) -> bool {
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|at| now.saturating_duration_since(at) < STORING_SAID_EVERY) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+/// Writes a line to the log off the link's task: the log may lie on the same slow disk, and its writes then wait too (seen with 4 s for
+/// each: the link was silent for as long as the line took).
+fn log_aside(line: String) {
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => drop(runtime.spawn_blocking(move || crate::log_line!("{line}"))),
+        Err(_) => crate::log_line!("{line}"),
+    }
+}
+
+/// The second line of a slow store's pair, written when the wait is over in any way: also when the link ends first.
+struct SlowStore<'a> {
+    since: tokio::time::Instant,
+    node_id: &'a str,
+    answered: bool,
+}
+
+impl Drop for SlowStore<'_> {
+    fn drop(&mut self) {
+        let (secs, node_id) = (self.since.elapsed().as_secs(), self.node_id);
+        if self.answered {
+            log_aside(format!(
+                "hub store slow: answered after {secs} s ({node_id})"
+            ));
+        } else {
+            log_aside(format!(
+                "hub store slow: link ended first, after {secs} s ({node_id})"
+            ));
+        }
+    }
+}
+
+/// t-13529: waits for `work`, which waits for the store (off this task), and keeps the link alive meanwhile: it answers pings, sends the
+/// node its commands, passes terminal traffic on and pings the node itself. Other frames keep their order behind `work`: up to
+/// [`WRITE_BATCH`] events are read ahead, then nothing more. `None`: a newer connection of the node replaced this one.
+async fn while_storing<S, W>(
+    work: &mut W,
+    conn: &mut Conn<S>,
+    at: At<'_>,
+    frames: &mut NodeFrames,
+    commands: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
+    waiting: &mut Waiting,
+    last_heard: &mut tokio::time::Instant,
+) -> Result<Option<W::Output>, ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    W: std::future::Future + Unpin,
+{
+    static SAID: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let since = tokio::time::Instant::now();
+    let (mut say_at, mut ping_at) = (Some(since + STORING_SAID), since + STORING_PING);
+    let mut said = None;
+    let mut bytes: usize = frames.events.iter().map(Vec::len).sum();
+    let mut reading = true;
+    let done = loop {
+        reading = reading && frames.events.len() < WRITE_BATCH && bytes < WRITE_BATCH_BYTES;
+        let next = tokio::select! {
+            biased;
+            done = &mut *work => break done,
+            to_node = commands.recv() => {
+                let send = send_to_node(conn, at.node_id, to_node, at.load, waiting, at.silence);
+                let (open, finished) = while_sending(work, send).await?;
+                if !open {
+                    return Ok(None);
+                }
+                if let Some(done) = finished {
+                    break done;
+                }
+                continue;
+            }
+            next = async {
+                match frames.next.take() {
+                    Some(next) => next,
+                    None => conn.recv().await,
+                }
+            }, if reading => next,
+            () = tokio::time::sleep_until(say_at.map_or(ping_at, |s| s.min(ping_at))) => {
+                if say_at.take().is_some() {
+                    if say_storing(&SAID, std::time::Instant::now()) {
+                        log_aside(format!(
+                            "hub store slow: no answer for {} s ({})",
+                            since.elapsed().as_secs(),
+                            at.node_id
+                        ));
+                        said = Some(SlowStore {
+                            since,
+                            node_id: at.node_id,
+                            answered: false,
+                        });
+                    }
+                    continue;
+                }
+                ping_at = tokio::time::Instant::now() + STORING_PING;
+                let ping = frame(STREAM_CONTROL, kinds::PING, Vec::new());
+                let (_, finished) = while_sending(work, put(conn, &ping, at.silence)).await?;
+                if let Some(done) = finished {
+                    break done;
+                }
+                continue;
+            }
+        };
+        // A control frame, a close or an error must stay behind the work. NodeFrames already owns one lookahead for this case.
+        match next {
+            Ok(Some(f)) if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::PING) => {
+                *last_heard = tokio::time::Instant::now();
+                let pong = frame(STREAM_CONTROL, kinds::PONG, f.payload);
+                let (_, finished) = while_sending(work, put(conn, &pong, at.silence)).await?;
+                if let Some(done) = finished {
+                    break done;
+                }
+            }
+            // The answer to a ping above, from a node that gives one.
+            Ok(Some(f)) if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::PONG) => {
+                *last_heard = tokio::time::Instant::now();
+            }
+            Ok(Some(f))
+                if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1)
+                    && terminal_reply(&f.payload, waiting, at.load) =>
+            {
+                *last_heard = tokio::time::Instant::now();
+            }
+            // A terminal stream may overtake an event, including AgentExited. Its own terminal exit frame ends the relay, in stream
+            // order. Router::relay_frame does not consult the event projection.
+            Ok(Some(f)) if f.stream_id >= FIRST_DYNAMIC_STREAM => {
+                *last_heard = tokio::time::Instant::now();
+                at.hub
+                    .router()
+                    .relay_frame(at.node_id, f.stream_id, f.kind, f.payload);
+            }
+            Ok(Some(f))
+                if (f.stream_id, f.kind) == (STREAM_EVENTS, kinds::EVENT)
+                    && bytes + f.payload.len() <= WRITE_BATCH_BYTES =>
+            {
+                *last_heard = tokio::time::Instant::now();
+                bytes += f.payload.len();
+                frames.events.push_back(f.payload);
+            }
+            other => {
+                frames.next = Some(other);
+                // Do not consume more frames past this one. Commands to the node still flow while the store has the work.
+                reading = false;
+            }
+        }
+    };
+    // Time when we chose not to read is not evidence of peer silence.
+    if !reading {
+        *last_heard = tokio::time::Instant::now();
+    }
+    if let Some(said) = said.as_mut() {
+        said.answered = true;
+    }
+    Ok(Some(done))
+}
+
+/// Gives the hub an agent's activity lines ([`Hub::take_activity`]) without this task waiting for the hub's lock. `None` as in
+/// [`while_storing`].
+async fn keep_lines<S: AsyncRead + AsyncWrite + Unpin>(
+    lines: Vec<v1::AgentActivity>,
+    link: u64,
+    conn: &mut Conn<S>,
+    at: At<'_>,
+    frames: &mut NodeFrames,
+    commands: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
+    (waiting, last_heard): (&mut Waiting, &mut tokio::time::Instant),
+) -> Result<Option<Vec<v1::AgentActivity>>, ServeError> {
+    let lines = match at.hub.try_take_activity(at.node_id, link, lines) {
+        Ok(unkept) => return Ok(Some(unkept)),
+        Err(held) => held,
+    };
+    let (hub, node) = (Arc::clone(at.hub), at.node_id.to_string());
+    let mut work = tokio::task::spawn_blocking(move || hub.take_activity(&node, link, lines));
+    let kept = while_storing(&mut work, conn, at, frames, commands, waiting, last_heard).await?;
+    kept.transpose().map_err(ServeError::EventWriter)
+}
+
 pub(super) async fn stream_events<S>(
     conn: &mut Conn<S>,
     events: &mut NodeEvents,
@@ -785,6 +1005,12 @@ where
     let mut frames = NodeFrames::default();
     // Commands sent to this node and not yet answered, by the request id the hub chose.
     let mut waiting = Waiting::new();
+    let at = At {
+        hub,
+        node_id,
+        load,
+        silence,
+    };
     // t-6702: a machine that agreed `agent.self_update.v1` (ADR-0166: it reports its kinds' updaters, so it is a release that also names
     // their providers) is asked for its kinds as its link starts, so their providers are known for pricing usage (ADR-0033) with no
     // window having asked. The answer is read below like any other (`kind_providers().note`); nobody waits on it, so a machine that
@@ -820,7 +1046,20 @@ where
         if let Some(link) = activity {
             if lines.waits() {
                 let now = link_ms();
-                let unkept = hub.take_activity(node_id, link, lines.due(now));
+                let due = lines.due(now);
+                let Some(unkept) = keep_lines(
+                    due,
+                    link,
+                    conn,
+                    at,
+                    &mut frames,
+                    &mut commands,
+                    (&mut waiting, last_heard),
+                )
+                .await?
+                else {
+                    return Ok(());
+                };
                 lines.retry(unkept, now);
             }
         }
@@ -858,87 +1097,24 @@ where
                             WRITE_BATCH.min((ACK_BATCH - since_ack) as usize)
                         };
                         let batch = frames.batch(conn, f.payload, limit);
-                        // Only this link owns its session. Keep polling its one write while
-                        // forwarding terminal traffic and answering pings. A second batch
-                        // can wait in wire order, subject to the same bounds as the first.
+                        // Only this link owns its session. A second batch can wait in wire order, subject to the same bounds as
+                        // the first.
                         let write = events.write(hub, batch);
                         tokio::pin!(write);
-                        let mut bytes: usize = frames.events.iter().map(Vec::len).sum();
-                        let mut reading = true;
-                        let persisted = loop {
-                            reading = reading
-                                && frames.events.len() < WRITE_BATCH
-                                && bytes < WRITE_BATCH_BYTES;
-                            let next = tokio::select! {
-                                biased;
-                                done = &mut write => break done?,
-                                to_node = commands.recv() => {
-                                    let (open, finished) = while_sending(&mut write,
-                                        send_to_node(conn, node_id, to_node, load, &mut waiting, silence)).await?;
-                                    if !open { return Ok(()); }
-                                    if let Some(done) = finished { break done?; }
-                                    continue;
-                                }
-                                next = async {
-                                    match frames.next.take() {
-                                        Some(next) => next,
-                                        None => conn.recv().await,
-                                    }
-                                }, if reading => next,
-                            };
-                            // A control frame, a close or an error must stay behind the
-                            // write. NodeFrames already owns one lookahead for this case.
-                            match next {
-                                Ok(Some(f))
-                                    if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::PING) =>
-                                {
-                                    *last_heard = tokio::time::Instant::now();
-                                    let pong = frame(STREAM_CONTROL, kinds::PONG, f.payload);
-                                    let (_, finished) =
-                                        while_sending(&mut write, put(conn, &pong, silence))
-                                            .await?;
-                                    if let Some(done) = finished {
-                                        break done?;
-                                    }
-                                }
-                                Ok(Some(f))
-                                    if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1)
-                                        && terminal_reply(&f.payload, &mut waiting, load) =>
-                                {
-                                    *last_heard = tokio::time::Instant::now();
-                                }
-                                // A terminal stream may overtake an event, including AgentExited.
-                                // Its own terminal exit frame ends the relay, in stream order.
-                                // Router::relay_frame does not consult the event projection.
-                                Ok(Some(f)) if f.stream_id >= FIRST_DYNAMIC_STREAM => {
-                                    *last_heard = tokio::time::Instant::now();
-                                    hub.router().relay_frame(
-                                        node_id,
-                                        f.stream_id,
-                                        f.kind,
-                                        f.payload,
-                                    );
-                                }
-                                Ok(Some(f))
-                                    if (f.stream_id, f.kind) == (STREAM_EVENTS, kinds::EVENT)
-                                        && bytes + f.payload.len() <= WRITE_BATCH_BYTES =>
-                                {
-                                    *last_heard = tokio::time::Instant::now();
-                                    bytes += f.payload.len();
-                                    frames.events.push_back(f.payload);
-                                }
-                                other => {
-                                    frames.next = Some(other);
-                                    // Do not consume more frames past this one. Commands to
-                                    // the node still flow while the store has the write.
-                                    reading = false;
-                                }
-                            }
+                        let Some(persisted) = while_storing(
+                            &mut write,
+                            conn,
+                            at,
+                            &mut frames,
+                            &mut commands,
+                            &mut waiting,
+                            last_heard,
+                        )
+                        .await?
+                        else {
+                            return Ok(());
                         };
-                        // Time when we chose not to read is not evidence of peer silence.
-                        if !reading {
-                            *last_heard = tokio::time::Instant::now();
-                        }
+                        let persisted = persisted?;
                         if let Some(seq) = persisted.acked {
                             let full = pending.len() >= PENDING_ACKS;
                             match pending.back_mut() {
@@ -979,17 +1155,32 @@ where
                     // A node asks the hub to carry one mesh message to an agent on another node (ADR-0031). Nothing else
                     // is accepted from a node on this stream.
                     (STREAM_COMMANDS, 0) => {
-                        let posted_tx = posted_tx.clone();
-                        let answer = v1::CommandRequest::decode(f.payload.as_slice())
+                        let req = v1::CommandRequest::decode(f.payload.as_slice())
                             .map_err(|_| invalid("request"))?;
-                        post_for_node(
-                            hub,
-                            node_id,
-                            answer,
-                            &posts_open,
-                            posted_tx,
-                            subtasks_agreed,
+                        // t-13529: it reads and writes the store, so it runs off this task; what the node sends next stays behind it.
+                        let (hub, node, open, answers) = (
+                            Arc::clone(hub),
+                            node_id.to_string(),
+                            Arc::clone(&posts_open),
+                            posted_tx.clone(),
                         );
+                        let mut call = tokio::task::spawn_blocking(move || {
+                            post_for_node(&hub, &node, req, &open, answers, subtasks_agreed);
+                        });
+                        let Some(called) = while_storing(
+                            &mut call,
+                            conn,
+                            at,
+                            &mut frames,
+                            &mut commands,
+                            &mut waiting,
+                            last_heard,
+                        )
+                        .await?
+                        else {
+                            return Ok(());
+                        };
+                        called.map_err(ServeError::EventWriter)?;
                     }
                     // An answer to a routed command: hand it to whoever asked. A garbled answer is dropped, and
                     // the asker's deadline turns it into `node.timeout`.
@@ -1026,7 +1217,19 @@ where
                                 .and_then(|l| crate::activity::bounded(l, node_id, now_ms()));
                             let now = link_ms();
                             if let Some(line) = line.and_then(|l| lines.take(l, now)) {
-                                let unkept = hub.take_activity(node_id, link, vec![line]);
+                                let Some(unkept) = keep_lines(
+                                    vec![line],
+                                    link,
+                                    conn,
+                                    at,
+                                    &mut frames,
+                                    &mut commands,
+                                    (&mut waiting, last_heard),
+                                )
+                                .await?
+                                else {
+                                    return Ok(());
+                                };
                                 lines.retry(unkept, now);
                             }
                         }
@@ -1093,18 +1296,6 @@ const STEP_DOWN_GRACE: Duration = Duration::from_secs(5);
 /// holds (ADR-0086 Amendment E, S4) or it stepped down within the grace (the record goes out first).
 pub(super) fn lease_or_step_down_holds(hub: &Hub) -> bool {
     !stepped_down_for(hub, STEP_DOWN_GRACE) && (hub.superseded().is_some() || !hub.lease_lapsed())
-}
-
-async fn still_free(hub: &Hub, valid: impl Fn() -> bool) {
-    loop {
-        tokio::time::sleep(crate::server::accept::recheck()).await;
-        while !hub.store().is_free() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        if !valid() {
-            return;
-        }
-    }
 }
 
 /// Whether this hub stepped down at least `grace` ago.

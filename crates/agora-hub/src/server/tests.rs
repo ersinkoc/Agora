@@ -1579,7 +1579,7 @@ mod event_writer_tests {
                 capabilities: offered,
                 ..support()
             };
-            serve_node_while(conn, node_id, &hub, &support, NODE_SILENCE, &valid).await
+            serve_node_while(conn, node_id, &hub, &support, NODE_SILENCE, Arc::new(valid)).await
         });
         let mut node = agora_protocol::ws::connect(client, "ws://localhost/")
             .await
@@ -2000,8 +2000,22 @@ mod event_writer_tests {
                 tokio::time::pause();
                 valid.store(false, Ordering::SeqCst);
                 tokio::time::advance(recheck() + Duration::from_millis(1)).await;
-                tokio::task::yield_now().await;
                 tokio::time::resume();
+                // The check runs off the link's task: its answer comes a moment later.
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        let _ = sender
+                            .send(&frame(STREAM_CONTROL, kinds::PING, vec![]))
+                            .await;
+                        let answer =
+                            tokio::time::timeout(Duration::from_millis(100), sender.recv());
+                        if !matches!(answer.await, Ok(Ok(Some(_)))) {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .expect("the link stops at the no");
                 None
             } else {
                 Some(hub.router().register("sender"))
@@ -2019,6 +2033,350 @@ mod event_writer_tests {
             assert_eq!(result.is_err(), revoke);
             assert_eq!(hub.store().acked("sender").unwrap(), 1);
         }
+    }
+
+    /// t-13529: the certificate check reads the store. While the store does not answer, the link answers pings, one check is open and no
+    /// more; once it answers, a certificate removed meanwhile ends the link.
+    #[tokio::test]
+    async fn a_certificate_check_that_waits_for_the_store_does_not_silence_the_link() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (stands, asked) = (
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let (store, answer, count) = (Arc::clone(&hub), Arc::clone(&stands), Arc::clone(&asked));
+        let (mut node, link) = open_valid_link(&hub, "idle", &[], move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _store = store.store().lock().unwrap();
+            answer.load(Ordering::SeqCst)
+        })
+        .await;
+        ping(&mut node).await;
+        let before = asked.load(Ordering::SeqCst);
+        let (release, holder) = hold_store(&hub).await;
+        for _ in 0..3 {
+            tokio::time::pause();
+            tokio::time::advance(recheck() + Duration::from_millis(1)).await;
+            tokio::time::resume();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while asked.load(Ordering::SeqCst) == before {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap();
+            ping(&mut node).await;
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), before + 1);
+        stands.store(false, Ordering::SeqCst);
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(2), async {
+            while let Ok(Some(_)) = node.recv().await {}
+            // The hub's close waits for this end to go.
+            drop(node);
+            link.await.unwrap()
+        })
+        .await
+        .expect("the link ends at the first no");
+        assert!(
+            matches!(ended, Err(ServeError::Protocol(e)) if e.code == ErrorCode::AuthDeviceRevoked)
+        );
+    }
+
+    /// t-13529: a check that panics ends the link, but does not tell the machine that it was removed.
+    #[tokio::test]
+    async fn a_certificate_check_that_panics_ends_the_link() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let broken = Arc::new(AtomicBool::new(false));
+        let check = Arc::clone(&broken);
+        let (mut node, link) = open_valid_link(&hub, "n", &[], move || {
+            assert!(!check.load(Ordering::SeqCst), "the check is broken");
+            true
+        })
+        .await;
+        ping(&mut node).await;
+        broken.store(true, Ordering::SeqCst);
+        tokio::time::pause();
+        tokio::time::advance(recheck() + Duration::from_millis(1)).await;
+        tokio::time::resume();
+        let ended = tokio::time::timeout(Duration::from_secs(2), link)
+            .await
+            .expect("the link ends")
+            .unwrap();
+        assert!(matches!(ended, Err(ServeError::EventWriter(e)) if e.is_panic()));
+        assert!(!matches!(
+            node.recv().await,
+            Err(TransportError::Refused(_))
+        ));
+    }
+
+    /// t-13529: a busy node's own ping lies unread behind the events the hub does not read while it stores. The hub pings it instead,
+    /// every 10 s and only meanwhile.
+    #[tokio::test]
+    async fn a_node_whose_events_wait_for_the_store_is_pinged_until_they_are_stored() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut node, link) = connect(&hub, "busy").await;
+        let (release, holder) = hold_store(&hub).await;
+        node.send(&frame(STREAM_EVENTS, kinds::EVENT, online("busy", 1)))
+            .await
+            .unwrap();
+        ping(&mut node).await;
+        let last = WRITE_BATCH as u64 + 4;
+        for seq in 2..=last {
+            node.send(&frame(STREAM_EVENTS, kinds::EVENT, online("busy", seq)))
+                .await
+                .unwrap();
+        }
+        node.send(&frame(STREAM_CONTROL, kinds::PING, b"unread".to_vec()))
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), node.recv())
+                    .await
+                    .is_err(),
+                "nothing before its time"
+            );
+            tokio::time::pause();
+            tokio::time::advance(STORING_PING + Duration::from_millis(1)).await;
+            tokio::time::resume();
+            let f = recv(&mut node).await;
+            assert_eq!((f.stream_id, f.kind), (STREAM_CONTROL, kinds::PING));
+        }
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        let mut ponged = false;
+        loop {
+            let f = recv(&mut node).await;
+            match (f.stream_id, f.kind) {
+                (STREAM_CONTROL, kinds::PONG) => ponged = f.payload == b"unread",
+                (STREAM_EVENTS, kinds::EVENT_ACK) => {
+                    let ack = v1::EventAck::decode(f.payload.as_slice()).unwrap();
+                    if ack.up_to_seq == last && ponged {
+                        break;
+                    }
+                }
+                other => panic!("unexpected frame {other:?}"),
+            }
+            if ponged && hub.store().acked("busy").unwrap() == last {
+                break;
+            }
+        }
+        // An idle link is never pinged.
+        while let Ok(f) = tokio::time::timeout(Duration::from_millis(150), node.recv()).await {
+            assert_eq!(f.unwrap().unwrap().kind, kinds::EVENT_ACK);
+        }
+        tokio::time::pause();
+        tokio::time::advance(STORING_PING + Duration::from_millis(1)).await;
+        tokio::time::resume();
+        assert!(tokio::time::timeout(Duration::from_millis(50), node.recv())
+            .await
+            .is_err());
+        node.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    /// t-13529: one node's event holds the hub's lock while the store does not answer. Another node's board call and an agent's activity
+    /// line need that lock; the link that brought them answers pings, and the call is answered once the store does.
+    #[tokio::test]
+    async fn a_board_call_and_an_activity_line_behind_a_held_store_do_not_silence_the_link() {
+        for call in [true, false] {
+            let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+            let (mut writer, writing) = connect(&hub, "writer").await;
+            let caps = [agora_protocol::handshake::AGENT_ACTIVITY_V1];
+            let (mut peer, peering) = open_link(&hub, "peer", &caps).await;
+            ping(&mut peer).await;
+            let (release, holder) = hold_store(&hub).await;
+            writer
+                .send(&frame(STREAM_EVENTS, kinds::EVENT, online("writer", 1)))
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while hub.lock_free() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .expect("the write holds the hub's lock");
+            let sent = if call {
+                let call = v1::BoardCall {
+                    origin: "peer".into(),
+                    from_agent: "a".into(),
+                    project_id: "p".into(),
+                    tool: "task_list".into(),
+                    arguments_json: "{}".into(),
+                    ..Default::default()
+                };
+                let req = v1::CommandRequest {
+                    request_id: "board-1".into(),
+                    command: Some(command_request::Command::BoardCall(call)),
+                    ..Default::default()
+                };
+                frame(STREAM_COMMANDS, 0, req.encode_to_vec())
+            } else {
+                let line = v1::AgentActivity {
+                    agent_id: "a".into(),
+                    node_id: "peer".into(),
+                    ..Default::default()
+                };
+                frame(STREAM_EVENTS, kinds::AGENT_ACTIVITY, line.encode_to_vec())
+            };
+            peer.send(&sent).await.unwrap();
+            ping(&mut peer).await;
+            ping(&mut peer).await;
+            assert!(!hub.lock_free(), "the store was held all the while");
+            release.send(()).unwrap();
+            holder.join().unwrap();
+            if call {
+                let f = recv(&mut peer).await;
+                assert_eq!((f.stream_id, f.kind), (STREAM_COMMANDS, 1));
+                let answer = v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+                assert_eq!(answer.request_id, "board-1");
+            }
+            ping(&mut peer).await;
+            peer.close().await;
+            peering.await.unwrap().unwrap();
+            writer.close().await;
+            writing.await.unwrap().unwrap();
+        }
+    }
+
+    /// t-13529: a node's call waits for the store outside the link's task, and what the node sent after it still comes after it: two calls
+    /// and two events, sent alternately while the store does not answer, are in the hub's log in the order they were sent.
+    #[tokio::test]
+    async fn a_nodes_calls_and_events_keep_their_order_behind_a_held_store() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let workspace = |id: &str, seq: u64| {
+            let e = v1::Event {
+                producer_id: id.into(),
+                seq,
+                at_ms: seq,
+                body: Some(v1::event::Body::WorkspaceRegistered(
+                    v1::WorkspaceRegistered {
+                        workspace_id: "w".into(),
+                        node_id: id.into(),
+                        project_id: "p".into(),
+                        path: "/proj".into(),
+                        ..Default::default()
+                    },
+                )),
+            };
+            frame(STREAM_EVENTS, kinds::EVENT, e.encode_to_vec())
+        };
+        // The project is on two machines, so its board is the hub's.
+        let mut links = Vec::new();
+        for id in ["beta", "alpha"] {
+            let (mut node, link) = connect(&hub, id).await;
+            let event = |seq: u64, body| {
+                let e = v1::Event {
+                    producer_id: id.into(),
+                    seq,
+                    at_ms: seq,
+                    body: Some(body),
+                };
+                frame(STREAM_EVENTS, kinds::EVENT, e.encode_to_vec())
+            };
+            for f in [
+                frame(STREAM_EVENTS, kinds::EVENT, online(id, 1)),
+                workspace(id, 2),
+                event(
+                    3,
+                    v1::event::Body::AgentStarted(v1::AgentStarted {
+                        agent_id: "a".into(),
+                        node_id: id.into(),
+                        project_id: "p".into(),
+                        kind: "shell".into(),
+                        ..Default::default()
+                    }),
+                ),
+            ] {
+                node.send(&f).await.unwrap();
+            }
+            while ack_of(&mut node).await < 3 {}
+            links.push((node, link));
+        }
+        let (mut node, link) = links.pop().unwrap();
+
+        let call = |title: &str| {
+            let req = v1::CommandRequest {
+                request_id: title.into(),
+                command: Some(command_request::Command::BoardCall(v1::BoardCall {
+                    origin: "alpha".into(),
+                    from_agent: "a".into(),
+                    project_id: "p".into(),
+                    tool: "task_create".into(),
+                    arguments_json: serde_json::json!({"title": title, "depends_on": []})
+                        .to_string(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            frame(STREAM_COMMANDS, 0, req.encode_to_vec())
+        };
+        let (release, holder) = hold_store(&hub).await;
+        node.send(&call("first call")).await.unwrap();
+        node.send(&workspace("alpha", 4)).await.unwrap();
+        // Answered while the first call waits: the link lives, and the event behind the call was read.
+        ping(&mut node).await;
+        assert_eq!(
+            hub.event_writer.available_permits(),
+            1,
+            "the event is not being stored before the call is done"
+        );
+        node.send(&call("second call")).await.unwrap();
+        node.send(&workspace("alpha", 5)).await.unwrap();
+        release.send(()).unwrap();
+        holder.join().unwrap();
+
+        let mut answers = Vec::new();
+        let mut acked = 0;
+        while answers.len() < 2 || acked < 5 {
+            let f = recv(&mut node).await;
+            match (f.stream_id, f.kind) {
+                (STREAM_COMMANDS, 1) => {
+                    let answer = v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+                    answers.push(answer.request_id);
+                }
+                (STREAM_EVENTS, kinds::EVENT_ACK) => {
+                    acked = v1::EventAck::decode(f.payload.as_slice())
+                        .unwrap()
+                        .up_to_seq;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(answers, ["first call", "second call"]);
+        let log = hub.subscribe(Some(0)).unwrap().backlog.all().unwrap();
+        let order: Vec<&str> = log
+            .iter()
+            .filter_map(|d| {
+                let text = format!("{:?}", d.event.body);
+                match (d.event.producer_id.as_str(), d.event.seq) {
+                    ("alpha", 4) => Some("event 4"),
+                    ("alpha", 5) => Some("event 5"),
+                    ("alpha", _) => None,
+                    _ if text.contains("first call") => Some("first call"),
+                    _ if text.contains("second call") => Some("second call"),
+                    _ => None,
+                }
+            })
+            .collect();
+        assert_eq!(order, ["first call", "event 4", "second call", "event 5"]);
+        node.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_slow_store_is_said_at_most_once_a_minute() {
+        let last = std::sync::Mutex::new(None);
+        let t = std::time::Instant::now();
+        assert!(say_storing(&last, t));
+        assert!(!say_storing(&last, t + Duration::from_secs(59)));
+        assert!(say_storing(&last, t + Duration::from_secs(60)));
+        assert!(!say_storing(&last, t + Duration::from_secs(61)));
     }
 
     #[tokio::test]

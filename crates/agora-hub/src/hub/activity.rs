@@ -6,10 +6,78 @@ use agora_protocol::v1::AgentActivity;
 
 use super::{Hub, Inner};
 
+/// [`Hub::take_activity`] with the hub's lock held.
+fn keep(
+    mut g: std::sync::MutexGuard<'_, Inner>,
+    node: &str,
+    link: u64,
+    lines: Vec<AgentActivity>,
+) -> Vec<AgentActivity> {
+    let mut unkept = Vec::new();
+    let view = &mut g.view;
+    for mut line in lines {
+        let key = crate::projection::qualified(node, &line.agent_id);
+        let Some(a) = view
+            .agents
+            .get_mut(&key)
+            .filter(|a| a.running && a.node_id == node)
+        else {
+            if !crate::activity::is_clear(&line) {
+                unkept.push(line);
+            }
+            continue;
+        };
+        if crate::activity::is_clear(&line) {
+            a.drop_activity(&mut view.activity_version);
+            continue;
+        }
+        line.agent_id = key;
+        match a.activity.as_mut() {
+            Some((kept, by)) if *kept == line => *by = link,
+            _ => {
+                view.activity_version += 1;
+                a.activity = Some((line, link));
+                a.activity_version = view.activity_version;
+            }
+        }
+    }
+    ring(&g);
+    unkept
+}
+
 impl Hub {
     /// ADR-0161: the version of the agents' activity lines, read without the hub's lock (each window's loop looks at it).
     pub(crate) fn activity_bell(&self) -> u64 {
         self.activity_bell.load(Ordering::Acquire)
+    }
+
+    /// [`Self::take_activity`] if the hub's lock is free now; `Err` gives the lines back untouched if it is held. Behind a slow disk it is
+    /// held for as long as an event is being written, and a link must go on answering pings (t-13529).
+    pub(crate) fn try_take_activity(
+        &self,
+        node: &str,
+        link: u64,
+        lines: Vec<AgentActivity>,
+    ) -> Result<Vec<AgentActivity>, Vec<AgentActivity>> {
+        if lines.is_empty() {
+            return Ok(lines);
+        }
+        match self.inner.try_lock() {
+            Ok(g) => Ok(keep(g, node, link, lines)),
+            Err(std::sync::TryLockError::Poisoned(e)) => {
+                Ok(keep(e.into_inner(), node, link, lines))
+            }
+            Err(std::sync::TryLockError::WouldBlock) => Err(lines),
+        }
+    }
+
+    /// Whether the hub's lock is free now.
+    #[cfg(test)]
+    pub(crate) fn lock_free(&self) -> bool {
+        !matches!(
+            self.inner.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
     }
 
     /// ADR-0161: the lines one link of `node` let through ([`crate::activity::LinkLines`]), each [`crate::activity::bounded`] with
@@ -23,40 +91,10 @@ impl Hub {
         link: u64,
         lines: Vec<AgentActivity>,
     ) -> Vec<AgentActivity> {
-        let mut unkept = Vec::new();
         if lines.is_empty() {
-            return unkept;
+            return lines;
         }
-        let mut g = self.lock();
-        let view = &mut g.view;
-        for mut line in lines {
-            let key = crate::projection::qualified(node, &line.agent_id);
-            let Some(a) = view
-                .agents
-                .get_mut(&key)
-                .filter(|a| a.running && a.node_id == node)
-            else {
-                if !crate::activity::is_clear(&line) {
-                    unkept.push(line);
-                }
-                continue;
-            };
-            if crate::activity::is_clear(&line) {
-                a.drop_activity(&mut view.activity_version);
-                continue;
-            }
-            line.agent_id = key;
-            match a.activity.as_mut() {
-                Some((kept, by)) if *kept == line => *by = link,
-                _ => {
-                    view.activity_version += 1;
-                    a.activity = Some((line, link));
-                    a.activity_version = view.activity_version;
-                }
-            }
-        }
-        ring(&g);
-        unkept
+        keep(self.lock(), node, link, lines)
     }
 
     /// ADR-0161: the link `link` of `node` ended: the lines it set are dropped. A newer link of the node keeps the lines it set
@@ -292,6 +330,24 @@ mod tests {
         let (lines, version, deferred) = hub.activity_after(seen, |_| Sees::Yes);
         assert_eq!(deferred, None);
         (lines, version)
+    }
+
+    /// t-13529: held, it gives every line back as it was and does not wait; free, it is [`Hub::take_activity`].
+    #[test]
+    fn lines_tried_while_the_lock_is_held_come_back_at_once() {
+        let hub = Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        let sent = vec![line("ghost", "1"), clear("ghost")];
+        let held = hub.inner.lock().unwrap();
+        assert_eq!(
+            hub.try_take_activity("n1", 7, sent.clone()),
+            Err(sent.clone())
+        );
+        drop(held);
+        // An agent the hub does not know yet: its line is to be tried again, its clear is done.
+        assert_eq!(
+            hub.try_take_activity("n1", 7, sent),
+            Ok(vec![line("ghost", "1")])
+        );
     }
 
     #[test]

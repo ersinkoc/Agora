@@ -14,7 +14,10 @@ connect (WSS + mTLS for nodes, session token for clients)
   → SnapshotRequired                       (node only, when it no longer has from_seq; ADR-0054)
   ... streams ...
   → / ← Ping / Pong: a node pings every 10 s (15 s before ADR-0070), a window every 15 s; the hub answers each Ping at once
-           with a Pong carrying the same payload. Deadlines (ADR-0070, docs/design/observability.md): the hub closes a node
+           with a Pong carrying the same payload. While the store does not answer for a node's event or call, the hub pings
+           that node every 10 s, never an idle link; a node need not answer, any frame is a sign of life (t-13529). The certificate check of an
+           open link (every 10 s) waits for the store without holding the link up: no answer yet is no "yes", and the first "no" ends
+           the link; an answer that is an error keeps it, with a line in the log (#558). Deadlines (ADR-0070, docs/design/observability.md): the hub closes a node
            connection silent for 25 s; a node drops a hub link silent for 25 s; a window one with no answer within 10 s; the hub
            asks a quiet window with a WebSocket ping (not a frame) and closes one without a sign of life for 90 s (a terminal client: 10 min)
   → / ← Goodbye { reason_code }

@@ -5571,7 +5571,7 @@ async fn a_certificate_revoked_during_the_handshake_ends_the_connection() {
             &st2.hub,
             &st2.support,
             Duration::from_secs(30),
-            &check,
+            Arc::new(check),
         )
         .await
     });

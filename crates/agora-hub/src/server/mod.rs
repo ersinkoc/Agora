@@ -53,7 +53,7 @@ use crate::dispatch::command_name;
 use accept::*;
 pub use accept::{
     flush_audit_rollups_at_stop, handle_connection, run, run_slot, serve_enroll,
-    serve_unauthenticated, serve_unauthenticated_with, ServerState,
+    serve_unauthenticated, serve_unauthenticated_with, ServerState, Valid,
 };
 use client::*;
 pub use client::{serve_client, serve_client_as, serve_window_within, snapshot_of, ClientAuth};
