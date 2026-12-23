@@ -749,9 +749,9 @@ function GalleryStartGrants() {
 }
 
 // `pairing`: an owner's session (requests to join are shown here in full, not floating); `onStart` / `onNewTerminal`: a live link.
-export function MachinesPage({ machines, agents = [], onBack, backLabel, onForget, focus, part = 'overview', pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live, workspaces, updates, rename, restart, hubCanPlainRestart, owner, agentUpdates }: { agentUpdates?: AgentUpdates; rename?: (id: string, name: string) => Promise<string | undefined>;
+export function MachinesPage({ machines, agents = [], onBack, backLabel, onForget, focus, part = 'overview', pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live, workspaces, updates, rename, restart, hubCanPlainRestart, owner, confirmAddressFirst, agentUpdates }: { agentUpdates?: AgentUpdates; rename?: (id: string, name: string) => Promise<string | undefined>;
   /** t-6183: the owner's window (the demo's too), shown how to join a machine again. */
-  owner?: boolean; restart?: (node: string) => Promise<void>; hubCanPlainRestart?: boolean; focus?: string;
+  owner?: boolean; confirmAddressFirst?: boolean; restart?: (node: string) => Promise<void>; hubCanPlainRestart?: boolean; focus?: string;
   /** S7c (t-11055): with `focus`, the machine's part the address names (`#/machines/<id>/<part>`), Overview when none. */
   part?: MachinePart; machines: readonly MachineModel[]; agents?: readonly AgentTileModel[]; onBack: () => void; backLabel?: string; onForget?: (ids: string[], refuseReturn: boolean) => Promise<Map<string, string | undefined>>; pairing?: PairingUi; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; heldGrants?: (machine: string) => Promise<HelperGrant[]>; revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>; live?: boolean; workspaces?: WorkspaceActions; updates?: UpdateActions }) {
   const selected = machines.find((machine) => machine.id === focus);
@@ -776,7 +776,7 @@ export function MachinesPage({ machines, agents = [], onBack, backLabel, onForge
       {selected && <DetailTabs label={t('machine-tabs', { name: visible(selected.name) })} current={part}
         tabs={MACHINE_PARTS.map((p) => ({ id: p, label: t(MACHINE_PART_KEYS[p]), settings: p === 'settings', href: machinePartHash(selected.id, p) }))}
         attrs={(p) => ({ 'data-machine-part': p })} />}
-      <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} part={selected ? part : undefined} pairing={pairing} owner={owner} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} live={live} workspaces={workspaces} updates={updates} rename={rename} restart={restart} hubCanPlainRestart={hubCanPlainRestart} agentUpdates={agentUpdates} />
+      <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} part={selected ? part : undefined} pairing={pairing} owner={owner} confirmAddressFirst={confirmAddressFirst} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} live={live} workspaces={workspaces} updates={updates} rename={rename} restart={restart} hubCanPlainRestart={hubCanPlainRestart} agentUpdates={agentUpdates} />
     </PageFrame>
   );
 }

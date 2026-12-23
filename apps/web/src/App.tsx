@@ -2026,6 +2026,7 @@ export function App() {
   // set of machines and actions, so the two never differ.
   const machinesProps = {
     owner: !hub || ownsMachines(role),
+    confirmAddressFirst: !!live && !recordInForce,
     machines: live ? machines(live) : shownDemoMachines,
     agents: agents,
     onForget: hub && ownsMachines(role) ? forgetMachines : undefined,

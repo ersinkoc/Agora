@@ -611,7 +611,9 @@ demo's `?demo-agent-namespaces`, `scripts/screenshots-agent-namespaces.mjs`).
 How the machine's copy follows (ADR-0086 step 4, t-947 4d-4), in the owner's window only, on the same card under that line:
 "Standby machine: up to date" (muted), "Standby machine: behind since today, 12:35 PM" or "Standby machine: not connected" (in the ink, with
 a warning sign; never amber, which means "needs you"). A machine that keeps no copy shows nothing, and so does any window that is not
-the owner's. When there is a standby machine and none of them is up to date, the machines page says so under its summary, in the danger
+the owner's. Below that line, the owner sees which machine to run `agora status` on to check whether it can take over. When the
+window has no signed address, it asks the owner to confirm the address first. Only the standby can check its own saved address.
+When there is a standby machine and none of them is up to date, the machines page says so under its summary, in the danger
 tone: "No standby machine is up to date: if the machine this Agora runs on is lost, recent changes may be lost with it." The words are
 "standby machine", never hub, node or replica. Screens: `screens/standby-following-card-{dark,light}.png` and
 `standby-warning-{dark,light}.png` (the warning from the demo's `?demo-standby-behind`; the default demo stays without it).

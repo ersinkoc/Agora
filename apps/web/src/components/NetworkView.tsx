@@ -55,7 +55,7 @@ import { MachineTypingLine } from './MachineTyping';
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
 
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, part, fleetLines = false, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, hubCanPlainRestart = false, owner, agentUpdates }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, part, fleetLines = false, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, hubCanPlainRestart = false, owner, confirmAddressFirst, agentUpdates }: {
   /** ADR-0166 item 6 (t-5518 step 2): the owner's updates of the agents on a machine, run from here; absent, not offered. */
   agentUpdates?: AgentUpdates;
   /** With `focus`: only this part of the machine's details, under the Machines place's own head and tabs (no card head). */
@@ -72,6 +72,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
   hubCanPlainRestart?: boolean;
   /** t-6183: the owner's window, shown how to join a machine again; when not said, an owner's session is one with `pairing`. */
   owner?: boolean;
+  /** No signed address in the current snapshot. Only the standby can check its own saved copy. */
+  confirmAddressFirst?: boolean;
   /** ADR-0119: the standing grants a machine keeps for other machines' agents, and ending one there. */
   heldGrants?: (machine: string) => Promise<HelperGrant[]>;
   revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>;
@@ -235,7 +237,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
     </>}
     {!fleetLines && <ul className={selected ? 'm-0 grid list-none p-0' : 'machines__grid'}>
       {(selected ? [selected] : machines).map((m) => <li key={m.id}>
-        <MachineCard m={m} now={now} focused={focus === m.id} part={focus === m.id ? part : undefined} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined} owner={canAdd} linkLive={linkLive} hubMachineName={all.find((x) => x.id === hubHome)?.name}
+        <MachineCard m={m} now={now} focused={focus === m.id} part={focus === m.id ? part : undefined} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined} owner={canAdd} confirmAddressFirst={confirmAddressFirst} linkLive={linkLive} hubMachineName={all.find((x) => x.id === hubHome)?.name}
           onForget={onForget ? opener => setForgetting({ list: [m], cleanup: false, opener }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
           onRename={rename ? () => setRenaming(m) : undefined}
           onRestart={restart && restartable(m, hubCanPlainRestart) ? opener => setRestarting({ id: m.id, opener }) : undefined}
@@ -331,13 +333,13 @@ export function machineMenuItems(m: MachineModel, a: MachineActs): MenuItem[] {
 export const machineRowMenu = (m: MachineModel, start?: (machine?: string) => void) =>
   contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, { onStart: start ? (id) => start(id) : undefined }));
 
-function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant, onRename, onRestart, owner, linkLive, hubMachineName }: {
+function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant, onRename, onRestart, owner, confirmAddressFirst, linkLive, hubMachineName }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
   /** One part of a focused card alone (the Machines place's tab), without the card's head. */
   part?: MachinePart;
   /** t-6183: the owner's window (it has the switch for new machines), shown how to join a machine again, and the name of the machine
    * that runs your Agora, when known. */
-  owner: boolean; linkLive: boolean; hubMachineName?: string;
+  owner: boolean; confirmAddressFirst?: boolean; linkLive: boolean; hubMachineName?: string;
   /** ADR-0174: each project's name, as all the window's agents give it (closed ones too), for a team this machine keeps newer. */
   keptNames?: ReadonlyMap<string, string>;
   onForget?: (opener: HTMLElement) => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: (opener?: HTMLElement) => void;
@@ -373,7 +375,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
     <StartGrantLines m={m} grants={startGrants} now={now} />
   </>;
   const show = (p: MachinePart) => !part || part === p;
-  const maintenance = m.online && <><RootStepNotice m={m} /><AgentNamespacesNotice m={m} /><SelfUpdate m={m} /><StandbyFollowingLine m={m} now={now} /></>;
+  const maintenance = m.online && <><RootStepNotice m={m} /><AgentNamespacesNotice m={m} /><SelfUpdate m={m} /><StandbyFollowingLine m={m} now={now} owner={owner} confirmAddressFirst={confirmAddressFirst} /></>;
   // A part alone is named by the place's head (the machine) and its tab; the card's own head is left out.
   return <article id={`machine-${m.id}`} tabIndex={-1} {...(part ? { 'aria-label': visible(m.name) } : { 'aria-labelledby': nameId })} aria-current={focused ? 'true' : undefined} {...menu}
     className={`machine-card ${focused ? 'grid scroll-mt-16' : 'kit-card'}${!m.online && !focused ? ' machine-card--away' : ''}`} data-part={part}>

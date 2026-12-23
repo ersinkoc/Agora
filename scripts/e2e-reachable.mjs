@@ -35,6 +35,7 @@ try {
   page.setDefaultTimeout(8000);
   let projectId;
   let machineId;
+  let tabletPeer;
   const step = async (s) => {
     if (s.hash !== undefined) {
       if (s.hash.includes('{project}') && !projectId) {
@@ -58,6 +59,11 @@ try {
     else if (s.select) {
       const el = page.locator(s.select).locator('visible=true').first();
       if ((await el.getAttribute('aria-selected')) !== 'true' && (await el.getAttribute('aria-current')) !== 'page') await el.click();
+    }
+    else if (s.startStandby) {
+      // Only after the owner has allowed the scratch machine to take over. No login service is installed.
+      await page.locator('#machine-tablet-peer [data-take-over]').waitFor();
+      tabletPeer.startStandby();
     }
     else if (s.pluginLink) {
       const browser = page.context().browser();
@@ -192,7 +198,7 @@ try {
     await page.goto(`${origin}/#/agents`);
     await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });
     // Update all agents appears only with two eligible machines. Keep the earlier single-machine walks unchanged.
-    await stack.addNode({ id: 'tablet-peer', project: proj, hostname: 'tablet-peer' });
+    tabletPeer = await stack.addNode({ id: 'tablet-peer', project: proj, hostname: 'tablet-peer' });
     await walk(list.tablet, 'tablet');
   }
   // The trusted device above cannot see the first-use link. Open an independent window

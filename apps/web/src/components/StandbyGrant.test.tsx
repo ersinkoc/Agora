@@ -96,6 +96,19 @@ describe('how the standby machine follows (t-947 4d-4)', () => {
     expect(host.textContent).not.toMatch(/hub|node|replica/i);
   });
 
+  it('points only the owner to the local check, putting a missing signed address first', () => {
+    const m = machine({ following: { state: 'up-to-date', sinceMs: now } });
+    const check = () => host.querySelector('[data-standby-check]')?.textContent;
+    act(() => root.render(<StandbyFollowingLine m={machine()} now={now} owner />));
+    expect(check()).toBeUndefined();
+    act(() => root.render(<StandbyFollowingLine m={m} now={now} owner={false} confirmAddressFirst />));
+    expect(check()).toBeUndefined();
+    act(() => root.render(<StandbyFollowingLine m={m} now={now} owner confirmAddressFirst />));
+    expect(check()).toMatch(/^Confirm .*address first.*agora status.*Build server/);
+    act(() => root.render(<StandbyFollowingLine m={m} now={now} owner />));
+    expect(check()).toMatch(/^Run agora status.*Build server/);
+  });
+
   it('warns only when every standby machine is behind or not connected', () => {
     const up = machine({ id: 'a', following: { state: 'up-to-date', sinceMs: 1 } });
     const behind = machine({ id: 'b', following: { state: 'behind', sinceMs: 1 } });

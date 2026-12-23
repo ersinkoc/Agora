@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Show whether the standby can take over in the owner's window** (t-13685, **decision**). The window knows how recently
+  the copy followed and whether it has seen a signed address, but only the standby knows which address it accepted and
+  which signing devices it trusts. The owner checks with `agora status` there today. Showing that result in the window
+  needs an ADR and approval for an additive schema change so the standby can report a reason code and the time it checked.
 - **A forced stop during file-by-file publication may need a fresh destination** (t-13685). Preparation and the
   confirmation question leave the destination free for a retry. Where the destination already exists or the filesystem
   lacks exclusive rename, a kill during the final writes can leave files there. Keep those files and check for a completed

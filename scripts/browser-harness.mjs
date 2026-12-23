@@ -412,7 +412,10 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
         launch();
         await new Promise(resolve => setTimeout(resolve, 3000));
       };
-      return { run: nodeRun, env: nodeEnv, home: nodeHome, signal: (signal) => child.kill(signal), stop: () => child.kill(), restart };
+      const startStandby = () => {
+        children.push(spawn(bin, ['hub', 'standby', 'run'], { env: nodeEnv, stdio: output(`standby-${id}`) }));
+      };
+      return { run: nodeRun, startStandby, env: nodeEnv, home: nodeHome, signal: (signal) => child.kill(signal), stop: () => child.kill(), restart };
     };
     return { hubPid: hub?.pid, nodePid: node.pid, page, run, start, addNode, errors, close, env, bin, origin, port, work, proj, home, hubDir, userHome, stopHub, startHub };
   } catch (e) {

@@ -40,7 +40,7 @@ export function TakeOverLine({ m }: { m: MachineModel }) {
 
 /** ADR-0086 step 4 (t-947 4d-4): how the machine's standby copy follows, on its card (the owner's window only: nothing otherwise, and
  * nothing for a machine that keeps no copy). "Behind" says since when, when that is known. */
-export function StandbyFollowingLine({ m, now }: { m: MachineModel; now: number }) {
+export function StandbyFollowingLine({ m, now, owner, confirmAddressFirst }: { m: MachineModel; now: number; owner?: boolean; confirmAddressFirst?: boolean }) {
   const f = m.following;
   if (!f) return null;
   const text = f.state === 'up-to-date' ? t('standby-following-up-to-date')
@@ -48,9 +48,14 @@ export function StandbyFollowingLine({ m, now }: { m: MachineModel; now: number 
       : t('standby-following-not-connected');
   // A fact, never amber ("needs you" only, ADR-0102): up to date in the muted tone, behind or not connected in the ink with a sign.
   const tone = f.state === 'up-to-date' ? 'text-muted' : 'text-ink';
-  return <p className={`m-0 flex items-center gap-1.5 text-xs ${tone}`} data-standby-following={f.state}>
-    <Icon name={f.state === 'up-to-date' ? 'restore' : 'warn'} className="size-3.5 shrink-0" />{text}
-  </p>;
+  return <>
+    <p className={`m-0 flex items-center gap-1.5 text-xs ${tone}`} data-standby-following={f.state}>
+      <Icon name={f.state === 'up-to-date' ? 'restore' : 'warn'} className="size-3.5 shrink-0" />{text}
+    </p>
+    {owner && <p className="m-0 text-xs text-muted wrap-anywhere" data-standby-check>
+      {t(confirmAddressFirst ? 'standby-check-address' : 'standby-check', { name: visible(m.name) })}
+    </p>}
+  </>;
 }
 
 /** Whether to warn the owner: there is a standby machine, and none of them is up to date. */
