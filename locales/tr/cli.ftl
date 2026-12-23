@@ -353,16 +353,16 @@ doctor-agent-broken = { $detail } ({ $from ->
 doctor-policy-path-dropped = Node politikasındaki "{ $detail }" satırı yerel hizmetin kullanamayacağı bir yol içeriyor (göreli, ".." ya da ev klasörü olmayan "~"); ajanlar bu yol olmadan başlar. Tam bir yol ya da "~/" ile başlayan bir yol yazın.
 doctor-policy-path-missing = Node politikasındaki "{ $detail }" satırı henüz var olmayan bir yol içeriyor; yol oluşana kadar ajanlar onsuz başlar.
 doctor-policy-write-terminals = Node politikasındaki "{ $detail }" satırı sınırlanmış ajanların terminal açmasına izin veriyor ve böylece kullanıcının bütün terminallerini bu makinedeki her sınırlanmış ajana yeniden açıyor: bir ajan başka bir terminalde (başka bir ajanınkinde ya da kendi kabuğunuzda) yazdıklarınızı okuyabilir ve oraya yazabilir. Bunu yalnızca bir ajanın kendi terminallerini açması gerekiyorsa tutun (tmux, script, expect).
-doctor-policy-restart = Yerel hizmet, politika dosyası { $detail } dosyasını yalnızca başlarken okur: değiştirdikten sonra yerel hizmeti yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmetini yeniden başlatın). signed_commands satırı ("agora node typing") ile bir cihaza güvenmek ya da onu kaldırmak yeniden başlatma gerektirmez.
+doctor-policy-restart = Yerel hizmet, politika dosyası { $detail } dosyasını yalnızca başlarken okur: değiştirdikten sonra yerel hizmeti yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmetini yeniden başlatın). signed_commands satırı ("agora wing typing") ile bir cihaza güvenmek ya da onu kaldırmak yeniden başlatma gerektirmez.
 doctor-policy-changed = Politika dosyası { $detail } yerel hizmet başladıktan sonra değişti. signed_commands satırındaki bir değişiklik birkaç saniye içinde uygulanır; başka her değişiklik ancak yerel hizmet yeniden başlayınca uygulanır: yerel hizmeti yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmetini yeniden başlatın).
 doctor-signed-commands = Agora'nız üzerinden bu makineye gelen komutlar, güvendiğiniz cihazlardan birinin imzasını ister: { $detail }.
 doctor-signed-commands-team = Bazı cihazlar belirli projelerle sınırlı; bu yüzden Agora'nız üzerinden gelen ve bir şeyi değiştiren her komut, güvenilen bir cihazın imzasını ister: { $detail }.
 doctor-signed-commands-none = Agora'nız üzerinden bu makineye gelen komutlar (bir ajanı durdurmak, terminaline yazmak, dosya yazmak) cihazınızın imzası olmadan çalışır; yani Agora'yı ele geçiren biri de bunları gönderebilir. Pencereden bir klasörde ajan başlatmak her zaman imzalıdır. İmza istemek için { $detail } dosyasına şu satırı ekleyin: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
 doctor-signed-commands-unparseable = { $detail } dosyasındaki bir signed_commands satırı okunamıyor ("=" yok ya da ardından virgülle ayrılmış komut adları gelmiyor); bu yüzden bu makine Agora'nız üzerinden gelen ve bir şeyi değiştiren her komut için (ajan başlatmak ya da durdurmak, terminaline yazmak, dosya yazmak) izin istiyor. Satırı "signed_commands =" ve ardından virgülle ayrılmış, imzalanacak komutlar olarak yazın ya da silin.
 doctor-signed-commands-misspelled = Politikadaki "{ $detail }" anahtarı yanlış yazılmış bir signed_commands gibi görünüyor: bu makine onu anlamıyor, bu yüzden hiçbir komut için imza istemiyor. Anahtarı tam olarak signed_commands diye yazın, ardından "=" ve imzalanacak komutları virgülle ayırarak ekleyin.
-doctor-typing-asks = Agora'nız üzerinden bu makinenin terminal ajanlarına yazmak her seferinde güvenilen bir cihazın iznini ister ("agora node typing free" bunu kapatır).
+doctor-typing-asks = Agora'nız üzerinden bu makinenin terminal ajanlarına yazmak her seferinde güvenilen bir cihazın iznini ister ("agora wing typing free" bunu kapatır).
 doctor-typing-team-asks = Agora'nız üzerinden bu makinenin terminal ajanlarına yazmak her seferinde sorar ve buradaki bir cihaz belirli projelerle sınırlı oldukça öyle kalır.
-doctor-typing-never-asks = Agora'nız üzerinden bu makinenin terminal ajanlarına yazmak hiç sormaz; yani Agora'yı ele geçiren biri de onlara yazabilir, buradaki herhangi bir ajana görev verebilir ve mesaj gönderebilir. Yeniden sorması için: agora node typing ask
+doctor-typing-never-asks = Agora'nız üzerinden bu makinenin terminal ajanlarına yazmak hiç sormaz; yani Agora'yı ele geçiren biri de onlara yazabilir, buradaki herhangi bir ajana görev verebilir ve mesaj gönderebilir. Yeniden sorması için: agora wing typing ask
 # t-944: needs a native read.
 doctor-signed-detail = Bu makinede tek seferlik bir onay, okuduğunuz sözcükleri adlandırmak zorunda (approvals.signed_detail = required); böylece bir Agora cihazınıza ajanın istediğinden başka sözcükler gösteremez.
 # t-944: needs a native read.
@@ -371,9 +371,9 @@ doctor-devices = { $detail ->
     [one] Bu makinede bir cihaz güvenilir
    *[other] Bu makinede { $detail } cihaz güvenilir
 }; bunlardan { $unlimited } tanesi her projede işlem yapabilir.
-doctor-devices-none = Bu makinede henüz güvenilen bir cihaz yok, bu yüzden imzalı hiçbir isteği kabul etmez: pencereden gelen onaylar ve başlatmalar burada reddedilir. Tarayıcınıza ya da terminalinize "agora node trust --from-hub" ile güvenin.
+doctor-devices-none = Bu makinede henüz güvenilen bir cihaz yok, bu yüzden imzalı hiçbir isteği kabul etmez: pencereden gelen onaylar ve başlatmalar burada reddedilir. Tarayıcınıza ya da terminalinize "agora wing trust --from-hub" ile güvenin.
 doctor-hub-record-trust-file = Bu makine Agora kaydını reddetti, çünkü { $detail } dosyasını okuyamıyor ve kaydı imzalayan cihazın kaldırılıp kaldırılmadığını bilemiyor. Dosya düzelene kadar Agora başka bir makineye taşınırsa bu makine onu izlemez. Bu makinenin veri klasöründe o dosyadaki bozuk satırı düzeltin ya da çıkarın (diğerlerini koruyun) veya dosyayı bir yedekten geri yükleyin; dosyanın tamamını silmeyin, kaldırdığınız bir cihaz yeniden güvenilir olabilir.
-doctor-hub-record-untrusted = Bu makine Agora kaydını reddetti: kaydı { $detail } cihazı imzalamış ve bu makine o cihaza kendi cihazlarınızdan biri olarak güvenmiyor. Bu yüzden Agora başka bir makineye taşınırsa bu makine onu izlemez. Burada "agora node trust --from-hub" çalıştırın, gösterdiği parmak izini o tarayıcıdaki "Bu cihaz" ile karşılaştırın ve y ile onaylayın.
+doctor-hub-record-untrusted = Bu makine Agora kaydını reddetti: kaydı { $detail } cihazı imzalamış ve bu makine o cihaza kendi cihazlarınızdan biri olarak güvenmiyor. Bu yüzden Agora başka bir makineye taşınırsa bu makine onu izlemez. Burada "agora wing trust --from-hub" çalıştırın, gösterdiği parmak izini o tarayıcıdaki "Bu cihaz" ile karşılaştırın ve y ile onaylayın.
 doctor-skip-permissions = { $detail ->
     [allow] Ajanlar, onayınız ve imzanızla, izin sorularını atlayan bir kipte başlatılabilir (politika: skip_permissions = allow).
     [confined_only] Ajanlar izin sorularını yalnızca sınırlandırılmışken atlayabilir (politika: skip_permissions = confined_only).
@@ -408,7 +408,7 @@ doctor-hub-policy-problems = Agora'nın klasöründeki hub-policy.toml dosyasın
 doctor-policy-unreadable = Yerel hizmetin politika dosyası { $detail } var ama okunamıyor, bu yüzden bu makinede hiçbir ajan başlamaz: içindeki bir satır onları kısıtlıyor olabilir. Agora'nın çalıştığı kullanıcının onu okuyabilmesini sağlayın (ya da varsayılanları kullanmak için silin), sonra yerel hizmeti yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmetini yeniden başlatın).
 doctor-show-secret = Dosya tarayıcısı ve inceleme ekranı, bir projeye bakabilen herkese gizli dosyaları (.env dosyaları, özel anahtarlar, ...) olduğu gibi gösteriyor (politika: files.show_secret = true).
 doctor-store-alias = PATH üzerindeki `{ $program }`, Microsoft Store uygulaması ({ $detail }). Windows onu ajanın terminalinin dışında çalıştırır; bu yüzden terminalin bellek ve CPU sınırları ona ve onun başlattığı programlara ulaşmaz, terminali kapatmak da onları çalışır halde bırakabilir. MSI paketinden kurulan PowerShell sıradan bir programdır ve içeride kalır.
-doctor-hub-event-refused = Agora'nız bu makineden gelen { $detail } numaralı güncellemeyi saklayamadı: o numarayla farklı bir güncelleme zaten var, bu yüzden bağlantıyı kapattı. Bu makine ajanlarını çalıştırmaya, güncellemelerini bekletmeye devam eder ve daha sonra yeniden dener; her seferinde daha uzun, en çok bir saat bekler. Yerel hizmeti yeniden başlatmak hemen yeniden dener. Sorun sürerse yerel hizmeti durdurun ("agora down"), "agora node reset-buffer" komutunu çalıştırın ve yeniden başlatın ("agora"): burada bekleyen güncellemeler kenara alınıp saklanır ve bu makine Agora'nıza şu an ne çalıştırdığını bildirir. Bunu bu numarayla bir hata olarak da bildirin.
+doctor-hub-event-refused = Agora'nız bu makineden gelen { $detail } numaralı güncellemeyi saklayamadı: o numarayla farklı bir güncelleme zaten var, bu yüzden bağlantıyı kapattı. Bu makine ajanlarını çalıştırmaya, güncellemelerini bekletmeye devam eder ve daha sonra yeniden dener; her seferinde daha uzun, en çok bir saat bekler. Yerel hizmeti yeniden başlatmak hemen yeniden dener. Sorun sürerse yerel hizmeti durdurun ("agora down"), "agora wing reset-buffer" komutunu çalıştırın ve yeniden başlatın ("agora"): burada bekleyen güncellemeler kenara alınıp saklanır ve bu makine Agora'nıza şu an ne çalıştırdığını bildirir. Bunu bu numarayla bir hata olarak da bildirin.
 doctor-hub-record-unreadable = Bu makine hangi Agora'yı izlediğini söyleyen dosyayı okuyamıyor: { $detail } ({ $reason }). Okuyana kadar bağlanmaz; ajanları çalışmaya devam eder. Dosyayı kullanıcınız için okunabilir yapın.
 cli-reset-buffer-node-running = Yerel hizmet çalışıyor ve güncelleme tamponunu kullanıyor. Önce durdurun ("agora down"), bunu yeniden çalıştırın, sonra başlatın ("agora").
 cli-reset-buffer-not-refused = Sıfırlanacak bir şey yok: Agora'nız bu makineden bir güncellemeyi reddetmedi (agora doctor bunu söylerdi). Güncelleme tamponu olduğu gibi bırakıldı.
@@ -417,7 +417,7 @@ cli-reset-buffer-done = Agora'nızın reddettiği güncelleme tamponu ({ $seq } 
 cli-open-url-usage = Tek bir adres verin: agora open-url ADRES
 cli-open-url-no-agent = Bu program bağlantıyı pencereye iletemedi. Ajan bağlantıyı gösteriyorsa ajanın bölmesinden açın.
 cli-open-url-unreachable = Bu makinedeki Agora yanıt vermedi, bu yüzden adres önerilmedi.
-doctor-event-buffer-set-aside = "agora node reset-buffer" ile kenara alınan bir güncelleme tamponu destek incelemesi için { $detail } konumunda saklanıyor. Agora onu hiç silmez; artık gerekmediğinde elle silin.
+doctor-event-buffer-set-aside = "agora wing reset-buffer" ile kenara alınan bir güncelleme tamponu destek incelemesi için { $detail } konumunda saklanıyor. Agora onu hiç silmez; artık gerekmediğinde elle silin.
 doctor-agent-unsafe = { $detail }: `{ $program }` Agora tarafından kurulmuş, ancak klasörü ya da dosyası güvenli değil (başka bir kullanıcı değiştirebilir); bu yüzden kullanılmıyor: varsa PATH üzerindeki kullanılır. `agora agent install` ile yeniden kurun ya da kurulum klasörlerini yalnızca size ait yapın.
 doctor-registry-kinds = Herkese açık ajan listesinden { $detail ->
         [one] 1 ajan
@@ -452,10 +452,10 @@ doctor-cert-node = Bu makinenin Agora sertifikası { $detail ->
 doctor-cert-node-soon = Bu makinenin Agora sertifikası { $detail ->
     [one] bir gün sonra
    *[other] { $detail } gün sonra
-} bitiyor. Normalde kendiliğinden yenilenir: bunu, güncel bir Agora'ya bağlıyken yapar. Böyle kalırsa Agora'nızın çalıştığını ve buradan ulaşılabildiğini kontrol edin; yoksa süresi bitince bu makine Agora'nıza bağlanamaz ve yeniden katılmalıdır (Agora'nızı çalıştıran makinede "agora hub code" çalıştırın, sonra burada yeni kodla "agora node enroll" çalıştırın).
-doctor-cert-node-expired = Bu makinenin Agora sertifikasının süresi doldu, bu yüzden Agora'ya bağlanamıyor ({ $file }). Yeniden katılın: Agora'da "agora hub code" çalıştırın, sonra burada yeni kodla "agora node enroll" çalıştırın.
-doctor-cert-node-unusable = Bu makinenin Agora sertifikası sertifika olarak okunamıyor ({ $file }). Dosyanın tam olduğunu ve bu kullanıcının okuyabildiğini kontrol edin; dosya bozulduysa makineyi yeniden bağlayın: Agora'da "agora hub code" çalıştırın, sonra burada yeni kodla "agora node enroll" çalıştırın.
-doctor-cert-renew-join-again = Agora, bu makinenin Agora sertifikasını yenilemedi ({ $detail }); bu yüzden süresi bitince makine bağlanamaz. Makineyi sahibinin onayıyla yeniden bağlayın: Agora'da "agora hub code" çalıştırın (ya da eşleştirin), sonra burada yeni kodla "agora node enroll" çalıştırın. Ajanlarına ve bekleyen olaylarına dokunulmaz. { $asked ->
+} bitiyor. Normalde kendiliğinden yenilenir: bunu, güncel bir Agora'ya bağlıyken yapar. Böyle kalırsa Agora'nızın çalıştığını ve buradan ulaşılabildiğini kontrol edin; yoksa süresi bitince bu makine Agora'nıza bağlanamaz ve yeniden katılmalıdır (Agora'nızı çalıştıran makinede "agora hub code" çalıştırın, sonra burada yeni kodla "agora wing enroll" çalıştırın).
+doctor-cert-node-expired = Bu makinenin Agora sertifikasının süresi doldu, bu yüzden Agora'ya bağlanamıyor ({ $file }). Yeniden katılın: Agora'da "agora hub code" çalıştırın, sonra burada yeni kodla "agora wing enroll" çalıştırın.
+doctor-cert-node-unusable = Bu makinenin Agora sertifikası sertifika olarak okunamıyor ({ $file }). Dosyanın tam olduğunu ve bu kullanıcının okuyabildiğini kontrol edin; dosya bozulduysa makineyi yeniden bağlayın: Agora'da "agora hub code" çalıştırın, sonra burada yeni kodla "agora wing enroll" çalıştırın.
+doctor-cert-renew-join-again = Agora, bu makinenin Agora sertifikasını yenilemedi ({ $detail }); bu yüzden süresi bitince makine bağlanamaz. Makineyi sahibinin onayıyla yeniden bağlayın: Agora'da "agora hub code" çalıştırın (ya da eşleştirin), sonra burada yeni kodla "agora wing enroll" çalıştırın. Ajanlarına ve bekleyen olaylarına dokunulmaz. { $asked ->
     [yes] Agora'ya en son { $when } tarihinde soruldu; yaklaşık günde bir yine sorulur, yani Agora'nın hatası ise (yedekten geri yüklendi, saati yanlış) bu kendiliğinden geçer.
    *[no] Yaklaşık günde bir yine sorulur, yani Agora'nın hatası ise (yedekten geri yüklendi, saati yanlış) bu kendiliğinden geçer.
 }
@@ -538,14 +538,14 @@ cli-devices-replace-refused = Güvenilmedi: { $id } cihazına burada başka bir 
 cli-devices-question = Bu cihazlara bu makinede güvenilsin mi? [e/H]
 cli-devices-yes = e, evet, y, yes
 cli-devices-trusted = { $name } ({ $id }, { $fingerprint }) bu makinede güvenilir oldu.
-cli-devices-none = Agora'da henüz kayıtlı cihaz yok. Pencereden oturum açın, sonra burada "agora node trust --from-hub" çalıştırın.
+cli-devices-none = Agora'da henüz kayıtlı cihaz yok. Pencereden oturum açın, sonra burada "agora wing trust --from-hub" çalıştırın.
 cli-devices-none-new = Agora'da kayıtlı her cihaza bu makinede zaten güveniliyor.
 cli-devices-declined = Hiçbir cihaza güvenilmedi.
-cli-devices-not-asked = Hiçbir cihaza güvenilmedi: bu etkileşimli bir terminal değil. Bu makinede "agora node trust --from-hub" çalıştırın ya da her cihaz için --yes ile --fingerprint verin.
+cli-devices-not-asked = Hiçbir cihaza güvenilmedi: bu etkileşimli bir terminal değil. Bu makinede "agora wing trust --from-hub" çalıştırın ya da her cihaz için --yes ile --fingerprint verin.
 cli-devices-ready-command = Yukarıdaki parmak izlerini her cihazın gösterdiğiyle karşılaştırdıktan sonra şununla güvenin:
   { $command }
 cli-devices-unmatched = Agora'nın listelediği hiçbir cihazın parmak izi { $fingerprint } değil; güvenilmedi.
-cli-devices-not-enrolled = Bu makine bir Agora'ya kayıtlı değil. Önce "agora node enroll" çalıştırın.
+cli-devices-not-enrolled = Bu makine bir Agora'ya kayıtlı değil. Önce "agora wing enroll" çalıştırın.
 cli-node-in-use = { $dir } veri klasöründe (ya da onun denetim soketinde) zaten başka bir yerel hizmet çalışıyor. Hiçbir şey okunmadı ya da değiştirilmedi. Önce o yerel hizmeti durdurun ya da başka bir veri klasörü kullanın.
 cli-link-busy = { $dir } bağlantı klasörü, zamanında bitmeyen başka bir Agora komutunun elinde (durdurulmuş ya da yanıt vermiyor). Ondan hiçbir şey okunmadı. O komutu sonlandırıp yeniden deneyin.
 cli-link-unreadable = { $dir } bağlantı klasörü okunamadı ({ $reason }). Ondan hiçbir şey okunmadı.
@@ -557,7 +557,7 @@ cli-devices-failed = Cihazlar Agora'dan alınamadı ({ $reason }).
 cli-untrusted = { $id } cihazına artık bu makinede güvenilmiyor.
 cli-untrust-unknown = { $id } cihazına bu makinede zaten güvenilmiyordu. Agora onun daha önceki bir onayını getirse de reddedilir.
 cli-typing-asks = Agora'nız üzerinden bu makinenin terminal ajanlarına yazmak her seferinde sorar: güvendiğiniz cihazlardan birinin izni gerekir.
-cli-typing-never-asks = Agora'nız üzerinden bu makinenin terminal ajanlarına yazmak hiç sormaz: Agora'yı ele geçiren biri de onlara yazabilir, buradaki herhangi bir ajana görev verebilir ve mesaj gönderebilir. Yeniden sorması için bu makinede "agora node typing ask" komutunu çalıştırın.
+cli-typing-never-asks = Agora'nız üzerinden bu makinenin terminal ajanlarına yazmak hiç sormaz: Agora'yı ele geçiren biri de onlara yazabilir, buradaki herhangi bir ajana görev verebilir ve mesaj gönderebilir. Yeniden sorması için bu makinede "agora wing typing ask" komutunu çalıştırın.
 cli-typing-team-asks = Agora'nız üzerinden bu makinenin terminal ajanlarına yazmak her seferinde sorar ve öyle kalır: buradaki bir cihaz belirli projelerle sınırlı, kimsenin imzalamadığı bir yazma ise onlara bağlanacak bir cihaz adlandırmaz.
 cli-typing-applies = Node bunu birkaç saniye içinde, yeniden başlatmadan uygular.
 cli-typing-team-refused = Bu makinede yazmak sormaya devam eder: buradaki bir cihaz belirli projelerle sınırlı, kimsenin imzalamadığı bir yazma ise onlara bağlanacak bir cihaz adlandırmaz.
@@ -753,7 +753,7 @@ cli-takeover-standby-diverged = Bu makinenin yedek kopyası Agora'nın en son g�
 cli-takeover-standby-broken = Bu makinenin yedek kopyası okunamadı ya da yazılamadı, bu yüzden devralınmıyor. Hiçbir şey değiştirilmedi.
 cli-takeover-standby-schema = Bu makinenin yedek kopyası bu Agora'nın yazdığından farklı bir biçimde. Önce burada Agora'yı güncelleyin. Hiçbir şey değiştirilmedi.
 cli-takeover-standby-other-group = Bu makinenin yedek kopyası, bu makinenin katıldığından başka bir Agora'ya ait. Hiçbir şey değiştirilmedi.
-cli-takeover-standby-newer = Agora'nız için daha yeni bir adres zaten kayıtlı. Bu adresi `agora node follow` ile izleyin. Hiçbir şey değiştirilmedi.
+cli-takeover-standby-newer = Agora'nız için daha yeni bir adres zaten kayıtlı. Bu adresi `agora wing follow` ile izleyin. Hiçbir şey değiştirilmedi.
 cli-takeover-export-newer = Bu makine zaten daha yeni bir Agora'yı izliyor: "{ $name }" (dönem { $kept }). Bu dışa aktarma daha eski (dönem { $epoch }). Yeni olanın dışa aktarmasını kullanın. Yenisi tümüyle kaybolduysa bu komutu onaylayabileceğiniz bir terminalde çalıştırın. Hiçbir şey değiştirilmedi.
 cli-takeover-export-newer-warn = Dikkat: bu makine zaten daha yeni bir Agora'yı izliyor: "{ $name }" (dönem { $kept }). Bu dışa aktarma daha eski (dönem { $epoch }). Hâlâ varsa yeni olanın dışa aktarmasını kullanın. Devam ederseniz bu makine yeni Agora'yı, siz onu dışa aktarıp o dosyadan ikinci kez devralana kadar izlemez.
 cli-takeover-auto-refused = Otomatik devralma başlamadı ({ $reason }). Hiçbir şey değiştirilmedi; bu makine yedek kopyasını tutmaya devam ediyor.
@@ -1095,8 +1095,8 @@ cli-adapter-listed-revoked = { $name } { $version } (yayımcı { $publisher }, e
 cli-project-identity = Proje kimliği: { $id } (klasör: { $path }). .agent-project.json dosyasını projenin diğer kopyalarına taşıyın.
 
 cli-panel = Agora'nın paneli bu makinede şu adreste açık: { $url }. Bu adresi tarayıcıda açın; sertifika gerekmez. Giriş için, her tarayıcıda olduğu gibi, Agora makinesinde "agora hub login" ile alınan kodu kullanın. Kapatmak için Ctrl+C'ye basın.
-cli-panel-none = Bu makine bir Agora'ya kayıtlı değil, açılacak panel yok. Önce "agora node enroll" ile kaydedin.
-cli-panel-link = Bu makinenin Agora adresi veya sertifikası okunamıyor. "agora node enroll" ile yeniden kaydedin.
+cli-panel-none = Bu makine bir Agora'ya kayıtlı değil, açılacak panel yok. Önce "agora wing enroll" ile kaydedin.
+cli-panel-link = Bu makinenin Agora adresi veya sertifikası okunamıyor. "agora wing enroll" ile yeniden kaydedin.
 cli-panel-port-taken = Panelin { $port } numaralı portunu başka bir program kullanıyor. O programı kapatıp "agora panel" komutunu yeniden çalıştırın; girişiniz ve cihazınız korunsun diye port değişmez.
 cli-panel-no-port = Panel bu makinede bir port açamadı.
 cli-panel-port-unsaved = Panelin portu kaydedilemedi; bir sonraki "agora panel" başka bir port kullanabilir ve tarayıcınız bunu yeni bir cihaz sayıp yeniden giriş ister. Bu makinedeki node klasörünün yazılabilir olduğunu kontrol edin.
@@ -1212,7 +1212,7 @@ status-node-link-not-permitted-macos = { $hub } adresine bağlı değil: macOS b
 status-node-link-refused = { $hub } adresine bağlı değil: o adreste dinleyen yok ({ $reason })
 status-node-link-certificate = { $hub } adresine bağlı değil: Agora'nın sertifikasına bu makine güvenmiyor ({ $reason })
 status-node-link-hub-refused = { $hub } adresine bağlı değil: Agora bu makineyi reddetti (kod { $reason })
-status-node-link-machine-certificate = { $hub } adresine bağlı değil: Agora yanıt verdi ama bu makinenin sertifikasını kabul etmiyor ({ $reason }). Bu makineyi yeniden katın: Agora'nızın çalıştığı makinede "agora hub code" komutunu çalıştırın, sonra burada yeni kodla "agora node enroll" komutunu çalıştırın.
+status-node-link-machine-certificate = { $hub } adresine bağlı değil: Agora yanıt verdi ama bu makinenin sertifikasını kabul etmiyor ({ $reason }). Bu makineyi yeniden katın: Agora'nızın çalıştığı makinede "agora hub code" komutunu çalıştırın, sonra burada yeni kodla "agora wing enroll" komutunu çalıştırın.
 status-node-link-closed = { $hub } adresine bağlı değil: Agora bağlantıyı kapattı; yerel hizmet yeniden deniyor
 status-node-link-event-refused = { $hub } adresine bağlı değil: Agora'nız bu makineden gelen { $reason } numaralı güncellemeyi saklayamadı, çünkü o numarayla farklı bir güncelleme zaten var. Yerel hizmet yeniden denemeden önce en çok bir saat bekler; ajanları çalışmaya devam eder.
 status-node-link-record-unreadable = { $hub } adresine bağlı değil: bu makine hangi Agora'yı izlediğini söyleyen dosyayı, veri klasöründeki "hub-record" dosyasını okuyamıyor ({ $reason }). Ajanları çalışmaya devam ediyor. Dosyayı kullanıcınız için okunabilir yapın; bağlantı kendiliğinden geri gelir.
@@ -1232,7 +1232,7 @@ status-hub-record = Kayıtlı Agora adresi: dönem { $epoch }, kayıt { $serial 
 status-hub-record-conflict = Çelişen bir kayıtlı Agora adresi reddedildi: dönem { $epoch }, kayıt { $serial } için başka bir kayıt, cihaz { $device } ({ $when }); bu makine elindekini tuttu
 status-hub-record-other-group = başka bir Agora'nın kayıtlı Agora adresi reddedildi (dönem { $epoch }, kayıt { $serial }, cihaz { $device }, { $when })
 status-hub-record-trust-file = Kayıtlı Agora adresi reddedildi ({ $when }), çünkü bu makine { $file } dosyasını okuyamıyor; dosya düzelene kadar Agora başka bir makineye taşınırsa onu izlemez. Bu makinenin veri klasöründe bozuk satırı düzeltin ya da çıkarın (diğerlerini koruyun) veya dosyayı bir yedekten geri yükleyin; dosyanın tamamını asla silmeyin
-status-hub-record-untrusted = Kayıtlı Agora adresi reddedildi: kaydı { $device } cihazı imzalamış ({ $when }) ve bu makine o cihaza kendi cihazlarınızdan biri olarak güvenmiyor; bu yüzden Agora başka bir makineye taşınırsa onu izlemez. Burada `agora node trust --from-hub` çalıştırın, gösterdiği parmak izini o tarayıcıdaki "Bu cihaz" ile karşılaştırın ve y ile onaylayın
+status-hub-record-untrusted = Kayıtlı Agora adresi reddedildi: kaydı { $device } cihazı imzalamış ({ $when }) ve bu makine o cihaza kendi cihazlarınızdan biri olarak güvenmiyor; bu yüzden Agora başka bir makineye taşınırsa onu izlemez. Burada `agora wing trust --from-hub` çalıştırın, gösterdiği parmak izini o tarayıcıdaki "Bu cihaz" ile karşılaştırın ve y ile onaylayın
 status-notice-left-in-box = eski bir Agora sürümü { $agents } giriş kutusuna bir bekleyen mesaj bildirimi yazdı ve hiç göndermedi, bu yüzden onlara yeni bildirim ulaşmıyor: her birinin terminalinde Enter'a basın ya da kutuyu temizleyin
 status-hub-record-not-reached = { $epoch }. Dönemin Agora'ını ({ $name }) izliyor, henüz ulaşılamadı: bu makine önceki Agora'yı reddediyor ve bunu denemeyi sürdürüyor
 status-update-auto-last-done = kendi yaptığı son güncelleme: { $version }, { $hours ->
@@ -1379,8 +1379,8 @@ cli-metrics-token-state-expired = {" "}· süresi doldu
 cli-metrics-token-revoked = { $name } metrik anahtarı iptal edildi. Bir sonraki kullanımda reddedilir.
 cli-metrics-token-unknown = { $name } adında geçerli bir metrik anahtarı yok.
 doctor-credential = { $detail } başlarken bu yerel hizmetten { $names } alır (saklanan bir sır, yoksa bu denetimi çalıştıran komutun ortamı; yerel hizmetin kendi ortamı farklı olabilir). Yalnızca adlar; bu denetim girişin çalışıp çalışmadığını bilmez.
-doctor-credential-none-open = { $detail } için ayrı bir kimlik bilgisi saklanmıyor: bu makinede kendi tuttuğu girişi kullanır. "Giriş yapılmadı" derse onun için bir jeton üretin ve şunu çalıştırın: agora node secret set { $name }; sonra yerel hizmetin politikasına "credentials.{ $detail } = { $name }" satırını ekleyin.
-doctor-credential-none = { $detail } için kimlik bilgisi bulunamadı: yerel hizmetin ona verecek bir şeyi yok. "Giriş yapılmadı" derse (kapalı modda çalışan bir ajan Anahtar Zinciri'nde duran girişi göremez), onun için bir jeton üretin ve şunu çalıştırın: agora node secret set { $name }; sonra yerel hizmetin politikasına "credentials.{ $detail } = { $name }" satırını ekleyin.
+doctor-credential-none-open = { $detail } için ayrı bir kimlik bilgisi saklanmıyor: bu makinede kendi tuttuğu girişi kullanır. "Giriş yapılmadı" derse onun için bir jeton üretin ve şunu çalıştırın: agora wing secret set { $name }; sonra yerel hizmetin politikasına "credentials.{ $detail } = { $name }" satırını ekleyin.
+doctor-credential-none = { $detail } için kimlik bilgisi bulunamadı: yerel hizmetin ona verecek bir şeyi yok. "Giriş yapılmadı" derse (kapalı modda çalışan bir ajan Anahtar Zinciri'nde duran girişi göremez), onun için bir jeton üretin ve şunu çalıştırın: agora wing secret set { $name }; sonra yerel hizmetin politikasına "credentials.{ $detail } = { $name }" satırını ekleyin.
 doctor-credential-unlisted = Bu yerel hizmette { $names } için bir değer var, ama politikada { $detail } türünün onu almasına izin veren "credentials.{ $detail }" satırı yok; bu yüzden geçirilmez. Başka ajanlar da onu hiç almaz.
 doctor-credential-refused = Politika { $detail } için { $names } adlarını listeliyor, ama türün tanımı bunları bildirmiyor: geçirilmezler.
 doctor-holder-refused = Bu makinenin ajan koruyucusu ({ $pid } numaralı süreç) bağlantı protokolünün { $version }. sürümünü kullanıyor; bu Agora o sürümü artık kabul etmediği için onu kullanmıyor. Koruyucu ve { $detail ->
@@ -1417,14 +1417,14 @@ cli-account-line = { $id }  { $kind }  { $label }{ $chosen ->
         [yes] {"  "}({ $kind } için kullanılıyor)
        *[other] {""}
     }
-cli-account-added = { $kind } için { $id } hesabı, bu makinede kendi klasörüyle oluşturuldu. agora node account login { $id } ile giriş yapın, sonra agora node account use { $kind } { $id } ile seçin.
+cli-account-added = { $kind } için { $id } hesabı, bu makinede kendi klasörüyle oluşturuldu. agora wing account login { $id } ile giriş yapın, sonra agora wing account use { $kind } { $id } ile seçin.
 cli-account-chosen = Bu makinedeki { $kind } ajanları artık { $id } hesabıyla başlar. Çalışmakta olan ajanlar başladıkları gibi kalır.
 cli-account-default = Bu makinedeki { $kind } ajanları artık yine olağan ayarlarıyla başlar. Çalışmakta olan ajanlar başladıkları gibi kalır.
 cli-account-trusted = { $id } hesabı ({ $kind }) artık öncekinden gevşek kısıtlanmış ya da hiç kısıtlanmamış bir ajanla yeniden kullanılabilir. Kısıtlı bir ajan klasörüne, böyle bir ajanın uyacağı ayarlar, kancalar ya da eklentiler yazmış olabilir: bunu yalnızca onlara güveniyorsanız yapın.
 cli-account-removed = { $id } hesabı ve klasörü silindi. Sağlayıcıdaki oturumu geri alınmadı: bunu sağlayıcıda yapın.
 cli-account-status = { $id } hesabı: { $status ->
         [ready] giriş yapılmış.
-        [needs_login] giriş yapılmamış. agora node account login { $id } çalıştırın.
+        [needs_login] giriş yapılmamış. agora wing account login { $id } çalıştırın.
         [unknown] denetlenemedi (denetimi zamanında yanıt vermedi ya da başlamadı).
        *[unavailable] bu türün onu denetlemenin bir yolu yok.
     }
@@ -1432,9 +1432,9 @@ cli-account-remove-needs-node = Bu makinenin yerel hizmeti yanıt vermiyor, bu y
 cli-account-agent-uses = { $agent } ajanı ({ $kind }) o hesapla başladı ve bu makinede çalışıyor ya da devam ettirilmeyi bekliyor. Önce onu durdurun ya da kapatın.
 cli-account-kind-running = Bu makinede çalışan ya da devam ettirilmeyi bekleyen bir { $kind } ajanı var ve o hesabı kullanıyor olabilir. Önce { $kind } ajanlarını durdurun ya da kapatın.
 cli-account-invalid = Bu kullanılabilir bir ajan türü ya da etiket değil: tür tek bir sözcüktür (harf, rakam, - _ .), etiket en fazla 64 karakterlik tek bir satırdır.
-cli-account-not-found = Burada böyle bir hesap yok (ya da o tür için değil). agora node account list hesapları gösterir.
+cli-account-not-found = Burada böyle bir hesap yok (ya da o tür için değil). agora wing account list hesapları gösterir.
 cli-account-too-many = Bu makinede zaten 64 hesap var. Önce birini silin.
-cli-account-in-use = Bu hesap, türünün başladığı hesap. Önce başka birini ya da hiçbirini seçin (agora node account use TÜR default), sonra silin.
+cli-account-in-use = Bu hesap, türünün başladığı hesap. Önce başka birini ya da hiçbirini seçin (agora wing account use TÜR default), sonra silin.
 cli-account-failed = Hesaplar burada okunamadı ya da yazılamadı. Yerel hizmetin veri klasörünün size ait ve yazılabilir olduğunu denetleyin.
 cli-account-no-isolation = { $kind } bu makinede bir hesabın ayarlarını ayrı tutamıyor (tanımı bir klasör değişkeni belirtmiyor), bu yüzden onun için hesap oluşturulamaz ve kullanılamaz.
 cli-account-missing = { $id } hesabının klasörü yok. Hesabı silin ya da yeni bir tane oluşturun.
@@ -1929,7 +1929,7 @@ cli-team-reset-kept-failed = Bu makinenin { $dir } içinde tuttuğu ekip değiş
 cli-team-grant-skip-disclosure = Lider, sizin onayınızı sormadan çalışan ajanlara da görev verebilir.
 
 # Yerel akış izni
-cli-flow-usage = Bu makinede agora node flow status, agora node flow off, agora node flow give veya agora node flow give_and_check çalıştırın. Node özel bir veri klasörü kullanıyorsa --data DİZİN ekleyin.
+cli-flow-usage = Bu makinede agora wing flow status, agora wing flow off, agora wing flow give veya agora wing flow give_and_check çalıştırın. Node özel bir veri klasörü kullanıyorsa --data DİZİN ekleyin.
 cli-flow-status = { $file } dosyasındaki akış izni { $mode }.
 cli-flow-applies = Makine izni yeniden bildirdiğinde pencerede görünür.
 cli-flow-failed = { $file } politika dosyası okunamadı veya güncellenemedi: { $reason }

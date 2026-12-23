@@ -500,7 +500,7 @@ fn copy_synced(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// ADR-0019 Amendment A decision 5: the swap. The checked release is copied beside the program (`<program>.new`, on its disk, synced),
 /// the running program is copied (never linked) to `<program>.previous`, the hand-off is written, and the new file is renamed over the
-/// program ([`agora_platform::replace_executable`]: Windows moves the running one aside first). Then the node is asked to stop cleanly
+/// program ([`agora_platform::replace_program`]: Windows moves the running one aside first). Then the node is asked to stop cleanly
 /// and end with [`EXIT_UPDATE`]; its supervisor starts the program again at once. On a failure before the rename nothing changed.
 pub struct Swap {
     program: PathBuf,
@@ -552,7 +552,7 @@ impl Apply for Swap {
             undo();
             return Err(e);
         }
-        if agora_platform::replace_executable(&new, &self.program).is_err() {
+        if agora_platform::replace_program(&new, &self.program).is_err() {
             undo();
             return Err(fail());
         }
@@ -2401,6 +2401,9 @@ mod tests {
         let (program, run, data) = (dir.join("agora"), dir.join("run"), dir.join("data"));
         std::fs::create_dir_all(&run).unwrap();
         std::fs::write(&program, b"old program").unwrap();
+        // ADR-0188 (S3): Windows' second name, a hard link to the program: it is the new program too afterwards.
+        let wing = dir.join(format!("wing{}", std::env::consts::EXE_SUFFIX));
+        std::fs::hard_link(&program, &wing).unwrap();
         let staged = dir.join("staged");
         std::fs::write(&staged, b"new program").unwrap();
         let stopped = Arc::new(AtomicBool::new(false));
@@ -2414,6 +2417,7 @@ mod tests {
         swap.apply(&staged, &target_of(b"new program"), "0.3.50")
             .unwrap();
         assert_eq!(std::fs::read(&program).unwrap(), b"new program");
+        assert_eq!(std::fs::read(&wing).unwrap(), b"new program");
         assert_eq!(
             std::fs::read(beside(&program, ".previous")).unwrap(),
             b"old program"

@@ -6,6 +6,7 @@
 //! machine) against the pinned key. Running agents
 //! are not touched; the new program runs when the node is started again, and agents are resumed by their own session ids.
 
+use agora_platform::SecondName;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -1032,13 +1033,6 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             }
         }
     };
-    // ADR-0188 (S3): the second name beside it, when it is a file of this program (Windows' hard link, or a copy), is renewed with it
-    // (`--check` renews nothing, so it does not read the two files to compare them).
-    let second = if o.check {
-        SecondName::Absent
-    } else {
-        second_name_beside(&exe)
-    };
     // The new program lands beside the old one first, so the final step is one rename on the same disk.
     // The release comes from the first host that has it whole and that the key accepts. A host that does not (it cannot be reached, it
     // lacks the files, what it serves does not check out) hands over to the next that names the same release; when none does, and the
@@ -1151,25 +1145,22 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             room_for(say, &beside, meta.len())?;
         }
         std::fs::copy(&download.program, &beside)
-            .and_then(|_| agora_platform::replace_executable(&beside, &exe))
-            .map_err(|e| (key!("cli-update-failed"), e.to_string()))?;
-        Ok(download)
+            .and_then(|_| agora_platform::replace_program(&beside, &exe))
+            .map(|second| (download, second))
+            .map_err(|e| (key!("cli-update-failed"), e.to_string()))
     });
     match result {
-        Ok(download) => {
+        Ok((download, second)) => {
             say.out(
                 key!("cli-update-done"),
                 &[("version", wanted.clone().into())],
             );
             match &second {
-                SecondName::Ours(second) => {
-                    if renew_second_name(&exe, second).is_err() {
-                        say.out(
-                            key!("cli-update-second-name-not-renewed"),
-                            &[("file", second.display().to_string().into())],
-                        );
-                    }
-                }
+                SecondName::Ours(_) => {}
+                SecondName::NotRenewed(second) => say.out(
+                    key!("cli-update-second-name-not-renewed"),
+                    &[("file", second.display().to_string().into())],
+                ),
                 // One that was not this program before the update is not renewed by it: said once, with the fix. Only where the
                 // second name is a file of the program (Windows); where it is a symlink, a plain `wing` is another program.
                 SecondName::Other(second) if !agora_platform::SECOND_NAME_IS_LINK => say.out(
@@ -1177,7 +1168,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                     &[("file", second.display().to_string().into())],
                 ),
                 // A machine that is updated is an installed one: it gets the second name too, where that hides nothing of the person's.
-                SecondName::Absent if may_make_second_name(&exe, std::env::var_os("PATH")) => {
+                SecondName::Absent if may_make_second_name(&exe, person_path()) => {
                     match agora_platform::make_second_name(&exe) {
                         Ok(second) => say.out(
                             key!("cli-update-second-name-made"),
@@ -1406,36 +1397,6 @@ fn appimage_is_the_release(o: &Opts, base: &str, wanted: &str, app: &Path) -> bo
         .is_ok_and(|m| r::is_release_installer(&m, wanted, SYSTEM, FILE, app))
 }
 
-/// ADR-0188 (S3): what the second name beside a program is.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum SecondName {
-    /// None there, or a symlink (it follows the program's rename by itself; another program's link was named by the installer).
-    Absent,
-    /// A file with the program's bytes (a hard link, or a copy: Windows' forms): renewed with the program.
-    Ours(PathBuf),
-    /// A file with other bytes: an earlier version's copy that was not renewed, or another program. Never run to ask which.
-    Other(PathBuf),
-}
-
-/// ADR-0188 (S3): the second name beside `program`, compared by its bytes (never executed).
-pub(crate) fn second_name_beside(program: &Path) -> SecondName {
-    let second = program.with_file_name(format!(
-        "{}{}",
-        agora_platform::SECOND_NAME,
-        std::env::consts::EXE_SUFFIX
-    ));
-    match std::fs::symlink_metadata(&second) {
-        Ok(meta) if meta.is_file() => {
-            if agora_platform::same_bytes(&second, program) {
-                SecondName::Ours(second)
-            } else {
-                SecondName::Other(second)
-            }
-        }
-        _ => SecondName::Absent,
-    }
-}
-
 /// ADR-0188 (S3): `agora doctor`'s line for a second name beside this program that is not it: an earlier version's copy that an update
 /// could not renew stays behind for good, so it is said, with the file (the update says it too). Only where the second name is a file
 /// of the program (Windows): where it is a symlink, a plain `wing` is another program, which the installer named once.
@@ -1447,32 +1408,32 @@ pub(crate) fn second_name_doctor() -> Vec<agora_node::doctor::Check> {
     let Ok(program) = agora_platform::own_program() else {
         return Vec::new();
     };
-    match second_name_beside(&program) {
+    match agora_platform::second_name_beside(&program) {
         SecondName::Other(file) => vec![Check {
             id: "second-name-stale",
             status: Status::Warn,
             detail: file.display().to_string(),
             args: Vec::new(),
         }],
-        SecondName::Absent | SecondName::Ours(_) => Vec::new(),
+        SecondName::Absent | SecondName::Ours(_) | SecondName::NotRenewed(_) => Vec::new(),
     }
 }
 
-/// ADR-0188 (S3): `second` made the program at `program` again: a hard link of it (a copy where the folder has none) put in its place
-/// the way the program itself was (a running one is moved aside on Windows).
-fn renew_second_name(program: &Path, second: &Path) -> std::io::Result<()> {
-    let mut beside = second.as_os_str().to_owned();
-    beside.push(".new");
-    let beside = PathBuf::from(beside);
-    let _ = std::fs::remove_file(&beside);
-    std::fs::hard_link(program, &beside)
-        .or_else(|_| std::fs::copy(program, &beside).map(|_| ()))?;
-    agora_platform::replace_executable(&beside, second)
+/// ADR-0188 (S3): the `PATH` of the person at this terminal, or `None` when this run may have another one: started by a service, a script
+/// or an agent (no terminal, or an agent's variables), or by `sudo`, which gives its own `PATH`.
+fn person_path() -> Option<std::ffi::OsString> {
+    use std::io::IsTerminal;
+    let own = std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+        && ["SUDO_USER", "AGORA_AGENT_SOCKET"]
+            .iter()
+            .all(|v| std::env::var_os(v).is_none());
+    own.then(|| std::env::var_os("PATH")).flatten()
 }
 
 /// ADR-0188 (S3): whether an update may make the second name beside `program`: the program has its own name and is not the root step's
-/// copy, nothing of the second name is beside it (a link that leads nowhere counts), and no folder of `path` (`PATH`) has a program of
-/// that name, which ours could hide.
+/// copy, nothing of the second name is beside it (a link that leads nowhere counts), and no folder of `path` ([`person_path`]) has a
+/// program of that name, which ours could hide. A `PATH` that is not known (`None`) may hold one: nothing is made then.
 fn may_make_second_name(program: &Path, path: Option<std::ffi::OsString>) -> bool {
     let taken = |dir: &Path| {
         ["", ".exe", ".com", ".cmd", ".bat"]
@@ -1486,7 +1447,7 @@ fn may_make_second_name(program: &Path, path: Option<std::ffi::OsString>) -> boo
     agora_platform::file_named(program, agora_platform::PROGRAM_NAME)
         && program != Path::new(agora_protocol::ROOT_STEP_PROGRAM)
         && !program.parent().is_none_or(taken)
-        && !path.is_some_and(|p| std::env::split_paths(&p).any(|dir| taken(&dir)))
+        && path.is_some_and(|p| !std::env::split_paths(&p).any(|dir| taken(&dir)))
 }
 
 /// ADR-0188 (S3): whether `program` is a file `agora update` may write over: any name but the second one, `wing`.
@@ -1618,66 +1579,6 @@ mod tests {
         }
     }
 
-    /// ADR-0188 (S3): a `wing` that is a file of the program is found and renewed with it; another program's `wing`, a symlink, or
-    /// none is left alone.
-    #[test]
-    fn the_second_name_is_renewed_only_when_it_is_the_program() {
-        let dir = std::env::temp_dir().join(format!("agora-update-second-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let exe = std::env::consts::EXE_SUFFIX;
-        let program = dir.join(format!("agora{exe}"));
-        let second = dir.join(format!("wing{exe}"));
-        std::fs::write(&program, b"old program").unwrap();
-        assert_eq!(
-            second_name_beside(&program),
-            SecondName::Absent,
-            "no second name"
-        );
-        std::fs::hard_link(&program, &second).unwrap();
-        assert_eq!(
-            second_name_beside(&program),
-            SecondName::Ours(second.clone()),
-            "a hard link"
-        );
-        std::fs::remove_file(&second).unwrap();
-        std::fs::copy(&program, &second).unwrap();
-        assert_eq!(
-            second_name_beside(&program),
-            SecondName::Ours(second.clone()),
-            "a copy"
-        );
-        // The update put a new program in place: the second name is made it again.
-        std::fs::remove_file(&program).unwrap();
-        std::fs::write(&program, b"new program").unwrap();
-        renew_second_name(&program, &second).unwrap();
-        assert_eq!(std::fs::read(&second).unwrap(), b"new program");
-        // (A hard link now: a file of its own is written in its place, so the program stays as it is.)
-        std::fs::remove_file(&second).unwrap();
-        std::fs::write(&second, b"another program").unwrap();
-        assert_eq!(
-            second_name_beside(&program),
-            SecondName::Other(second.clone()),
-            "another program's"
-        );
-        assert_eq!(std::fs::read(&program).unwrap(), b"new program");
-        // An earlier version's copy the update could not renew: not this program any more, so it is named (and never renewed over).
-        std::fs::write(&second, b"old program").unwrap();
-        assert_eq!(
-            second_name_beside(&program),
-            SecondName::Other(second.clone()),
-            "a stale copy"
-        );
-        // A symlink is none: it follows the program by itself.
-        #[cfg(unix)]
-        {
-            std::fs::remove_file(&second).unwrap();
-            std::os::unix::fs::symlink("agora", &second).unwrap();
-            assert_eq!(second_name_beside(&program), SecondName::Absent, "a link");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// ADR-0188 (S3): an update makes the second name only where nothing of that name is beside the program or on `PATH`, and never
     /// beside the root step's copy or for a program of another name.
     #[test]
@@ -1692,7 +1593,8 @@ mod tests {
         std::fs::write(&program, b"program").unwrap();
         let path =
             |dirs: &[&str]| Some(std::env::join_paths(dirs.iter().map(|d| dir.join(d))).unwrap());
-        assert!(may_make_second_name(&program, None));
+        // Another `PATH` than the person's may lack the folder their own `wing` is in: not known, so none is made.
+        assert!(!may_make_second_name(&program, None));
         assert!(may_make_second_name(
             &program,
             path(&["bin", "empty", "missing"])
@@ -1704,19 +1606,28 @@ mod tests {
         // A folder named `wing` is no program.
         std::fs::create_dir_all(dir.join("empty/wing")).unwrap();
         assert!(may_make_second_name(&program, path(&["empty"])));
-        assert!(!may_make_second_name(&dir.join("bin/agora-0.3"), None));
+        assert!(!may_make_second_name(
+            &dir.join("bin/agora-0.3"),
+            path(&["empty"])
+        ));
         assert!(!may_make_second_name(
             Path::new(agora_protocol::ROOT_STEP_PROGRAM),
-            None
+            path(&["empty"])
         ));
         let made = agora_platform::make_second_name(&program).unwrap();
         assert!(made.is_file());
-        assert!(!may_make_second_name(&program, None), "made already");
+        assert!(
+            !may_make_second_name(&program, path(&["empty"])),
+            "made already"
+        );
         #[cfg(unix)]
         {
             std::fs::remove_file(&made).unwrap();
             std::os::unix::fs::symlink("gone", &made).unwrap();
-            assert!(!may_make_second_name(&program, None), "a link to nowhere");
+            assert!(
+                !may_make_second_name(&program, path(&["empty"])),
+                "a link to nowhere"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

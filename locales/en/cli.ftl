@@ -351,25 +351,25 @@ doctor-agent-install-dir-refused = { $detail }: its install folder { $dir } is n
 doctor-policy-path-dropped = This machine’s policy line "{ $detail }" names a path the local service cannot use (relative, "..", or "~" without a home folder); agents start without it. Write a full path or one starting with "~/".
 doctor-policy-path-missing = This machine’s policy line "{ $detail }" names a path that does not exist yet; agents start without it until it does.
 doctor-policy-write-terminals = This machine’s policy line "{ $detail }" lets confined agents open terminals, and so reopens every terminal of the user to every confined agent on this machine: an agent can read what you type in another terminal (another agent's, or your own shell) and write into it. Keep it only if an agent must make terminals of its own (tmux, script, expect).
-doctor-policy-restart = The local service reads its policy file { $detail } only when it starts: after you change it, restart the local service (agora down, then agora; or restart its login service). Its signed_commands line ("agora node typing") and trusting or removing a device need no restart.
+doctor-policy-restart = The local service reads its policy file { $detail } only when it starts: after you change it, restart the local service (agora down, then agora; or restart its login service). Its signed_commands line ("agora wing typing") and trusting or removing a device need no restart.
 doctor-policy-changed = The policy file { $detail } changed after the local service started. A change to its signed_commands line applies within seconds; any other change applies only after you restart the local service (agora down, then agora; or restart its login service).
 doctor-signed-commands = Commands sent to this machine through your Agora need a signature from one of your trusted devices: { $detail }.
 doctor-signed-commands-team = Some devices are limited to certain projects, so every command sent through your Agora that changes something needs a signature from a trusted device: { $detail }.
 doctor-signed-commands-none = Commands sent to this machine through your Agora (stop an agent, type into its terminal, write a file) run without a signature from your device, so whoever controls your Agora could send them. Starting an agent in a folder from the window is always signed. To require a signature, add this line to { $detail }: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
 doctor-signed-commands-unparseable = A signed_commands line in { $detail } cannot be read (it has no "=", or what follows is not command names separated by commas), so this machine asks for a grant for every command routed through your Agora that changes something (start or stop an agent, type into its terminal, write a file). Write it as "signed_commands =" followed by the commands to sign, separated by commas, or remove it.
 doctor-signed-commands-misspelled = The policy key "{ $detail }" looks like a misspelled signed_commands: this machine does not understand it, so it makes no command need a signature. Write the key exactly as signed_commands, then "=" and the commands to sign, separated by commas.
-doctor-typing-asks = Typing into this machine's terminal agents through your Agora asks each time for a grant from a trusted device ("agora node typing free" turns that off).
+doctor-typing-asks = Typing into this machine's terminal agents through your Agora asks each time for a grant from a trusted device ("agora wing typing free" turns that off).
 doctor-typing-team-asks = Typing into this machine's terminal agents through your Agora asks each time, and stays so while a device here is limited to some projects.
-doctor-typing-never-asks = Typing into this machine's terminal agents through your Agora never asks, so whoever controls your Agora can type into them, give any agent here a task and send any agent here a message. To ask again: agora node typing ask
+doctor-typing-never-asks = Typing into this machine's terminal agents through your Agora never asks, so whoever controls your Agora can type into them, give any agent here a task and send any agent here a message. To ask again: agora wing typing ask
 doctor-signed-detail = A single confirmation on this machine must name the words you read (approvals.signed_detail = required), so an Agora cannot show your device other words than the agent asked.
 doctor-signed-detail-optional = This machine also takes single requests for your OK signed the older way, which do not name the words you read: an Agora that hides that the machine checks them can have your answer taken for other words. Once your windows and terminal clients are updated, add the line "approvals.signed_detail = required" to { $detail } and restart the local service.
 doctor-devices = { $detail ->
     [one] One device is trusted on this machine
    *[other] { $detail } devices are trusted on this machine
 }; { $unlimited } of them may act in every project.
-doctor-devices-none = No device is trusted on this machine yet, so it accepts no signed request: requests for your OK and starts from the window are refused here. Trust your browser or terminal with "agora node trust --from-hub".
+doctor-devices-none = No device is trusted on this machine yet, so it accepts no signed request: requests for your OK and starts from the window are refused here. Trust your browser or terminal with "agora wing trust --from-hub".
 doctor-hub-record-trust-file = This machine refused your Agora’s record because it cannot read its { $detail } file, so it cannot tell whether the device that signed it was removed. Until the file is fixed, if your Agora moves to another machine, this one will not follow. In this machine’s data folder, fix or remove the damaged line in that file (keep the others) or restore it from a backup; do not delete the whole file, since a device you removed could be trusted again.
-doctor-hub-record-untrusted = This machine refused your Agora’s record: device { $detail } signed it, and this machine does not trust that device as one of your own. So if your Agora moves to another machine, this one will not follow. Run "agora node trust --from-hub" here, compare the fingerprint it shows with "This device" in that browser, and answer y.
+doctor-hub-record-untrusted = This machine refused your Agora’s record: device { $detail } signed it, and this machine does not trust that device as one of your own. So if your Agora moves to another machine, this one will not follow. Run "agora wing trust --from-hub" here, compare the fingerprint it shows with "This device" in that browser, and answer y.
 doctor-skip-permissions = { $detail ->
     [allow] Agents may be started in a mode that skips their permission questions, after your confirmation and signature (policy: skip_permissions = allow).
     [confined_only] Agents may skip their permission questions only while they are confined (policy: skip_permissions = confined_only).
@@ -412,7 +412,7 @@ doctor-hub-policy-problems = { $detail ->
 doctor-policy-unreadable = This machine’s policy file { $detail } exists but cannot be read, so no agent starts on this machine: a line in it may confine them. Let the user Agora runs as read it (or remove it to use the defaults), then restart the local service (agora down, then agora; or restart its login service).
 doctor-show-secret = The file browser and the review screen show secret files (.env files, private keys, ...) in full to everyone who may look at a project (policy: files.show_secret = true).
 doctor-store-alias = `{ $program }` on your PATH is the Microsoft Store app ({ $detail }). Windows runs it outside the agent's terminal, so the terminal's memory and CPU limits do not reach it or the programs it starts, and ending the terminal may leave them running. PowerShell installed from its MSI package is an ordinary program and stays inside.
-doctor-hub-event-refused = Your Agora could not keep update { $detail } from this machine: it already holds a different one with that number, so it ended the connection. This machine keeps its agents running and its updates waiting, and tries again later, waiting longer each time up to an hour. Restarting the local service tries again at once. If it keeps happening, stop the local service ("agora down"), run "agora node reset-buffer" and start it again ("agora"): the updates waiting here are set aside and kept, and this machine tells your Agora what it runs now. Report it as a bug with this number too.
+doctor-hub-event-refused = Your Agora could not keep update { $detail } from this machine: it already holds a different one with that number, so it ended the connection. This machine keeps its agents running and its updates waiting, and tries again later, waiting longer each time up to an hour. Restarting the local service tries again at once. If it keeps happening, stop the local service ("agora down"), run "agora wing reset-buffer" and start it again ("agora"): the updates waiting here are set aside and kept, and this machine tells your Agora what it runs now. Report it as a bug with this number too.
 doctor-hub-record-unreadable = This machine cannot read the file that says which Agora it follows: { $detail } ({ $reason }). It does not connect until it can; its agents keep running. Make the file readable for your user.
 cli-reset-buffer-node-running = The local service is running and uses its update buffer. Stop it first ("agora down"), run this again, then start it ("agora").
 cli-reset-buffer-not-refused = Nothing to reset: your Agora has not refused an update from this machine (agora doctor would say so). The update buffer is left as it is.
@@ -421,7 +421,7 @@ cli-reset-buffer-done = The update buffer your Agora refused (at update { $seq }
 cli-open-url-usage = Give one address: agora open-url ADDRESS
 cli-open-url-no-agent = This program could not send its link to the window. If the agent shows the link, open it in the agent’s pane.
 cli-open-url-unreachable = This machine's Agora did not answer, so the address was not offered.
-doctor-event-buffer-set-aside = An update buffer set aside with "agora node reset-buffer" is kept at { $detail } for a support look. Agora never deletes it; remove it by hand when it is no longer needed.
+doctor-event-buffer-set-aside = An update buffer set aside with "agora wing reset-buffer" is kept at { $detail } for a support look. Agora never deletes it; remove it by hand when it is no longer needed.
 doctor-agent-broken = { $detail } ({ $from ->
         [built-in] built in
         [registry] from the public agent list, untested
@@ -491,10 +491,10 @@ doctor-cert-node = This machine's connection certificate is valid for { $detail 
 doctor-cert-node-soon = This machine's connection certificate ends in { $detail ->
     [one] one day
    *[other] { $detail } days
-}. It normally renews when this machine connects to an up-to-date Agora. Check that your Agora is running and reachable. If the certificate expires, run "agora hub code" on the machine running your Agora, then run "agora node enroll" here with the new code.
-doctor-cert-node-expired = This machine's connection certificate has ended, so it cannot connect to your Agora ({ $file }). Join it again: on the machine running your Agora, run "agora hub code", then here run "agora node enroll" with the new code.
-doctor-cert-node-unusable = This machine's connection certificate cannot be read as a certificate ({ $file }). Check that the file is whole and readable by this user; if it is damaged, join this machine again: on the machine running your Agora, run "agora hub code", then here run "agora node enroll" with the new code.
-doctor-cert-renew-join-again = Your Agora would not renew this machine's connection certificate ({ $detail }), so when it ends this machine cannot connect. Join this machine again with the owner's confirmation: on the machine running your Agora, run "agora hub code" (or pair it), then here run "agora node enroll" with the new code. Its agents and its waiting events are not touched. { $asked ->
+}. It normally renews when this machine connects to an up-to-date Agora. Check that your Agora is running and reachable. If the certificate expires, run "agora hub code" on the machine running your Agora, then run "agora wing enroll" here with the new code.
+doctor-cert-node-expired = This machine's connection certificate has ended, so it cannot connect to your Agora ({ $file }). Join it again: on the machine running your Agora, run "agora hub code", then here run "agora wing enroll" with the new code.
+doctor-cert-node-unusable = This machine's connection certificate cannot be read as a certificate ({ $file }). Check that the file is whole and readable by this user; if it is damaged, join this machine again: on the machine running your Agora, run "agora hub code", then here run "agora wing enroll" with the new code.
+doctor-cert-renew-join-again = Your Agora would not renew this machine's connection certificate ({ $detail }), so when it ends this machine cannot connect. Join this machine again with the owner's confirmation: on the machine running your Agora, run "agora hub code" (or pair it), then here run "agora wing enroll" with the new code. Its agents and its waiting events are not touched. { $asked ->
     [yes] your Agora was last asked on { $when }; it is asked again about once a day, so if your Agora was at fault (restored from a backup, a wrong clock) this clears by itself.
    *[no] It is asked again about once a day, so if your Agora was at fault (restored from a backup, a wrong clock) this clears by itself.
 }
@@ -582,14 +582,14 @@ cli-devices-replace-refused = Not trusted: { $id } is already trusted here with 
 cli-devices-question = Trust these devices on this machine? [y/N]
 cli-devices-yes = y, yes
 cli-devices-trusted = Trusted { $name } ({ $id }, { $fingerprint }) on this machine.
-cli-devices-none = No device is registered on your Agora yet. Sign in from the window, then run "agora node trust --from-hub" here.
+cli-devices-none = No device is registered on your Agora yet. Sign in from the window, then run "agora wing trust --from-hub" here.
 cli-devices-none-new = Every device registered on your Agora is already trusted on this machine.
 cli-devices-declined = Nothing was trusted.
-cli-devices-not-asked = Nothing was trusted: this is not an interactive terminal. Run "agora node trust --from-hub" on this machine, or pass --yes with --fingerprint for each device.
+cli-devices-not-asked = Nothing was trusted: this is not an interactive terminal. Run "agora wing trust --from-hub" on this machine, or pass --yes with --fingerprint for each device.
 cli-devices-ready-command = After comparing the fingerprints above with the ones each device shows, trust them with:
   { $command }
 cli-devices-unmatched = No device your Agora lists has the fingerprint { $fingerprint }; it was not trusted.
-cli-devices-not-enrolled = This machine is not enrolled with an Agora. Run "agora node enroll" first.
+cli-devices-not-enrolled = This machine is not enrolled with an Agora. Run "agora wing enroll" first.
 cli-node-in-use = Another local service already runs on the data folder { $dir } (or on its control socket). Nothing was read or changed. Stop that local service first, or use another data folder.
 cli-link-busy = The link folder { $dir } is held by another Agora command that has not finished in time (stopped, or not answering). Nothing was read from it. End that command, then try again.
 cli-link-unreadable = The link folder { $dir } could not be read ({ $reason }). Nothing was read from it.
@@ -601,7 +601,7 @@ cli-devices-failed = Could not get the devices from your Agora ({ $reason }).
 cli-untrusted = Device { $id } is no longer trusted on this machine.
 cli-untrust-unknown = Device { $id } was not trusted on this machine. It stays refused if your Agora carries an earlier confirmation of it.
 cli-typing-asks = Typing into this machine's terminal agents through your Agora asks each time: it needs a grant from one of your trusted devices.
-cli-typing-never-asks = Typing into this machine's terminal agents through your Agora never asks: whoever controls your Agora can type into them, give any agent here a task and send any agent here a message. To ask again, run "agora node typing ask" on this machine.
+cli-typing-never-asks = Typing into this machine's terminal agents through your Agora never asks: whoever controls your Agora can type into them, give any agent here a task and send any agent here a message. To ask again, run "agora wing typing ask" on this machine.
 cli-typing-team-asks = Typing into this machine's terminal agents through your Agora asks each time, and stays so: a device here is limited to some projects, and typing that nobody signed names no device to hold to them.
 cli-typing-applies = The local service applies this within a few seconds, with no restart.
 cli-typing-team-refused = Typing stays asking on this machine: a device here is limited to some projects, and typing that nobody signed names no device to hold to them.
@@ -809,7 +809,7 @@ cli-takeover-standby-diverged = This machine's standby copy did not take what yo
 cli-takeover-standby-broken = This machine's standby copy could not be read or written, so it is not taken over. Nothing was changed.
 cli-takeover-standby-schema = This machine's standby copy is in another format than this Agora writes. Update Agora here first. Nothing was changed.
 cli-takeover-standby-other-group = This machine's standby copy is of another Agora than the one this machine joined. Nothing was changed.
-cli-takeover-standby-newer = A newer address for your Agora is already saved here. Follow that address with `agora node follow`. Nothing was changed.
+cli-takeover-standby-newer = A newer address for your Agora is already saved here. Follow that address with `agora wing follow`. Nothing was changed.
 cli-takeover-export-newer = This machine already follows a newer Agora, on "{ $name }" (epoch { $kept }). This export is older (epoch { $epoch }). Use an export of the newer one. If it is lost for good, run this in a terminal, where you can confirm it. Nothing was changed.
 cli-takeover-export-newer-warn = Careful: this machine already follows a newer Agora, on "{ $name }" (epoch { $kept }). This export is older (epoch { $epoch }). Use an export of the newer one if it still exists. If you go on, this machine will not follow the new Agora until you export it and take over from that export a second time.
 cli-takeover-auto-refused = The automatic take-over did not start ({ $reason }). Nothing was changed, and this machine goes on keeping its standby copy.
@@ -1154,8 +1154,8 @@ cli-adapter-listed-revoked = { $name } { $version } (publisher { $publisher }, r
 cli-project-identity = Project identity: { $id } (folder: { $path }). Share .agent-project.json with the other copies of this project.
 
 cli-panel = Your Agora’s panel is open at { $url } on this machine. Open that address in a browser; no certificate is needed. Sign in with a code from "agora hub login" on your Agora machine, as from any browser. Press Ctrl+C to close it.
-cli-panel-none = This machine is not enrolled with an Agora, so there is no panel to open. Enroll it first with "agora node enroll".
-cli-panel-link = This machine's Agora service address or certificate is unreadable. Enroll it again with "agora node enroll".
+cli-panel-none = This machine is not enrolled with an Agora, so there is no panel to open. Enroll it first with "agora wing enroll".
+cli-panel-link = This machine's Agora service address or certificate is unreadable. Enroll it again with "agora wing enroll".
 cli-panel-port-taken = The panel's port { $port } is taken by another program. Close that program and run "agora panel" again; the port stays the same so that your sign-in and device are kept.
 cli-panel-no-port = The panel could not open a port on this machine.
 cli-panel-port-unsaved = The panel's port could not be saved, so the next "agora panel" may use another port, and your browser would treat it as a new device and ask you to sign in again. Check that the local service folder is writable.
@@ -1274,7 +1274,7 @@ status-node-link-not-permitted-macos = not connected to { $hub }: macOS did not 
 status-node-link-refused = not connected to { $hub }: nothing is listening at that address ({ $reason })
 status-node-link-certificate = not connected to { $hub }: the certificate for your Agora is not trusted by this machine ({ $reason })
 status-node-link-hub-refused = not connected to { $hub }: your Agora refused this machine (code { $reason })
-status-node-link-machine-certificate = not connected to { $hub }: your Agora answered but does not accept this machine's certificate ({ $reason }). Join this machine again: on the machine running your Agora, run "agora hub code", then here run "agora node enroll" with the new code.
+status-node-link-machine-certificate = not connected to { $hub }: your Agora answered but does not accept this machine's certificate ({ $reason }). Join this machine again: on the machine running your Agora, run "agora hub code", then here run "agora wing enroll" with the new code.
 status-node-link-closed = not connected to { $hub }: your Agora ended the connection; the local service is trying again
 status-node-link-event-refused = not connected to { $hub }: your Agora could not keep update { $reason } from this machine, because it already holds a different one with that number. The local service waits up to an hour before it tries again; its agents keep running.
 status-node-link-record-unreadable = not connected to { $hub }: this machine cannot read the file that says which Agora it follows, "hub-record" in its data folder ({ $reason }). Its agents keep running. Make the file readable for your user; the connection then comes back by itself.
@@ -1294,7 +1294,7 @@ status-hub-record = Saved address: epoch { $epoch }, record { $serial }, confirm
 status-hub-record-conflict = refused a conflicting saved address: another record of epoch { $epoch }, record { $serial }, from device { $device } ({ $when }); this machine kept the one it had
 status-hub-record-other-group = refused a saved address of another Agora (epoch { $epoch }, record { $serial }, from device { $device }, { $when })
 status-hub-record-trust-file = refused your Agora’s record ({ $when }) because this machine cannot read its { $file } file, so it would not follow a move of your Agora to another machine until the file is fixed. In this machine’s data folder, fix or remove the damaged line (keep the others) or restore the file from a backup; never delete the whole file
-status-hub-record-untrusted = refused your Agora’s record: it is signed by device { $device } ({ $when }), which this machine does not trust as one of your own devices, so it would not follow a move of your Agora to another machine. Run `agora node trust --from-hub` here, compare the fingerprint it shows with "This device" in that browser, and answer y
+status-hub-record-untrusted = refused your Agora’s record: it is signed by device { $device } ({ $when }), which this machine does not trust as one of your own devices, so it would not follow a move of your Agora to another machine. Run `agora wing trust --from-hub` here, compare the fingerprint it shows with "This device" in that browser, and answer y
 status-notice-left-in-box = an older Agora typed a notice of waiting messages into the input box of { $agents } and never sent it, so no new notice reaches them: press Enter in each one's terminal, or clear the box
 status-hub-record-not-reached = following your Agora of epoch { $epoch } ({ $name }), not reached yet: this machine refuses your Agora before it and keeps trying this one
 status-update-auto-last-done = last update by itself: { $version }, { $hours ->
@@ -1450,8 +1450,8 @@ cli-metrics-token-state-expired = {" "}· expired
 cli-metrics-token-revoked = Metrics token { $name } is revoked. It fails at its next use.
 cli-metrics-token-unknown = There is no live metrics token called { $name }.
 doctor-credential = { $detail } receives { $names } from the local service when it starts (a stored secret, else the environment of the command that ran this check; the local service’s own environment may differ). Names only; this check does not know whether that login works.
-doctor-credential-none-open = No separate credential is stored for { $detail }: it uses the login it keeps itself on this machine. If it says it is not logged in, make a token for it and run: agora node secret set { $name }, then add the line "credentials.{ $detail } = { $name }" to this machine’s policy.
-doctor-credential-none = No credential found for { $detail }: the local service has nothing to give it. If it says it is not logged in (a confined agent cannot see a login kept in a Keychain), make a token for it and run: agora node secret set { $name }, then add the line "credentials.{ $detail } = { $name }" to this machine’s policy.
+doctor-credential-none-open = No separate credential is stored for { $detail }: it uses the login it keeps itself on this machine. If it says it is not logged in, make a token for it and run: agora wing secret set { $name }, then add the line "credentials.{ $detail } = { $name }" to this machine’s policy.
+doctor-credential-none = No credential found for { $detail }: the local service has nothing to give it. If it says it is not logged in (a confined agent cannot see a login kept in a Keychain), make a token for it and run: agora wing secret set { $name }, then add the line "credentials.{ $detail } = { $name }" to this machine’s policy.
 doctor-credential-unlisted = A value for { $names } exists on this machine, but no "credentials.{ $detail }" line in the policy lets { $detail } receive it, so it is not passed. Other agents never get it either.
 doctor-credential-refused = The policy lists { $names } for { $detail }, which its description does not declare: they are not passed.
 doctor-credential-environment = { $detail } gets { $names } in its environment, not on a private pipe, because a description of { $detail } in this machine's manifests folder replaces the shipped one and does not say it reads one. Other programs of this user can read an environment: remove that file, or add its credential_fd_env line, to pass it on a pipe again.
@@ -1462,14 +1462,14 @@ cli-account-line = { $id }  { $kind }  { $label }{ $chosen ->
         [yes] {"  "}(used for { $kind })
        *[other] {""}
     }
-cli-account-added = Made account { $id } for { $kind }, with a folder of its own on this machine. Sign it in with agora node account login { $id }, then choose it with agora node account use { $kind } { $id }.
+cli-account-added = Made account { $id } for { $kind }, with a folder of its own on this machine. Sign it in with agora wing account login { $id }, then choose it with agora wing account use { $kind } { $id }.
 cli-account-chosen = { $kind } agents on this machine now start with account { $id }. Agents already running keep what they started with.
 cli-account-default = { $kind } agents on this machine now start with their ordinary settings again. Agents already running keep what they started with.
 cli-account-trusted = Account { $id } ({ $kind }) may be used again by an agent confined less strictly than before, or not at all. A confined agent may have written settings, hooks or plugins into its folder that such an agent will obey: do this only if you trust them.
 cli-account-removed = Removed account { $id } and its folder. A sign-in it held with the provider is not revoked: do that with the provider.
 cli-account-status = Account { $id }: { $status ->
         [ready] signed in.
-        [needs_login] not signed in. Run agora node account login { $id }.
+        [needs_login] not signed in. Run agora wing account login { $id }.
         [unknown] could not be checked (its check did not answer in time or did not start).
        *[unavailable] this kind has no way to check it.
     }
@@ -1477,9 +1477,9 @@ cli-account-remove-needs-node = The local service is not answering, so it cannot
 cli-account-agent-uses = Agent { $agent } ({ $kind }) started with that account and is running or waiting to be resumed on this machine. Stop or close it first.
 cli-account-kind-running = A { $kind } agent is running or waiting to be resumed on this machine and may use that account. Stop or close the { $kind } agents first.
 cli-account-invalid = That is not a usable agent kind or label: a kind is one word (letters, digits, - _ .), a label is one line of at most 64 characters.
-cli-account-not-found = No such account here (or it is not for that kind). agora node account list shows them.
+cli-account-not-found = No such account here (or it is not for that kind). agora wing account list shows them.
 cli-account-too-many = This machine already has 64 accounts. Remove one first.
-cli-account-in-use = That account is the one its kind starts with. Choose another, or none (agora node account use KIND default), then remove it.
+cli-account-in-use = That account is the one its kind starts with. Choose another, or none (agora wing account use KIND default), then remove it.
 cli-account-failed = The accounts could not be read or written here. Check that the local service’s data folder is yours and can be written.
 cli-account-no-isolation = { $kind } cannot keep an account's settings apart on this machine (its description names no folder variable), so no account can be made or used for it.
 cli-account-missing = The folder of account { $id } is gone. Remove the account, or make a new one.
@@ -1988,7 +1988,7 @@ cli-team-reset-kept-failed = The team this machine keeps in { $dir } could not b
 cli-team-grant-skip-disclosure = The leader may also give tasks to agents that act without asking for your OK.
 
 # Local flow policy
-cli-flow-usage = On this machine, run agora node flow status, agora node flow off, agora node flow give or agora node flow give_and_check. Use --data DIR if this machine uses a custom data folder.
+cli-flow-usage = On this machine, run agora wing flow status, agora wing flow off, agora wing flow give or agora wing flow give_and_check. Use --data DIR if this machine uses a custom data folder.
 cli-flow-status = Flow permission in { $file } is { $mode }.
 cli-flow-applies = The window shows the permission when this machine reports it again.
 cli-flow-failed = Could not read or update the policy file { $file }: { $reason }

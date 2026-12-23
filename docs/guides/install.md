@@ -239,16 +239,21 @@ A local release folder named with `--release-url file:///…` reads files direct
 Run `agora update` on the hub machine first, then on each connected machine. Update the desktop app
 separately using the installer or the script above.
 
-The program has a second name, `wing`, installed beside it: on Linux and macOS a link to `agora`, on Windows `wing.exe`, which
-the installer and `agora update` renew with `agora.exe`. `wing run` is `agora wing run`, and every other command works the same
-under either name. The installer and `agora update` make it only where no other program named `wing` is in that folder or
-on your PATH, and never replace one; they say so, and `agora` works the same. After
-an update back to a release older than the second name, `wing` gives that release's usage error: type `agora` instead.
-On Windows `wing.exe` is a hard link or a copy of `agora.exe`, not a link that follows it: if an update could not renew it (an
-antivirus or a locked file), it stays the older program and later updates leave it as another program's: on Windows each
-update and `agora doctor` name it. Delete `wing.exe` and run the installer again to make it anew. Started as `wing`, the program acts on the
-`agora` beside it only when that file is this program (the same bytes); another program's `agora` there is never updated. For the browser trust option and terminal link panels,
-use 0.3.77 or later on both sides.
+For the browser trust option and terminal link panels, use 0.3.77 or later on both sides.
+
+The program has a second name, `wing`, installed beside it: on Linux and macOS a link to `agora`, on Windows the file `wing.exe`.
+`wing run` is `agora wing run`, and every other command works the same under either name.
+
+- The installer makes it only where no other program named `wing` is in that folder or on your PATH, and never replaces one; it says so,
+  and `agora` works the same. `agora update` makes it under the same rule when you run it in your own terminal.
+- On Windows `wing.exe` is a hard link or a copy of `agora.exe`, and every update renews it. If one could not (an antivirus or a locked
+  file), it stays the older program, and `agora update` and `agora doctor` name it: delete `wing.exe` and run the installer again.
+- On Windows the services that `wing` starts run as `agora.exe`, so the firewall sees one program. Only `wing hub run` and `wing node run`
+  typed by hand run as `wing.exe`, and Windows Firewall may ask about that separately: type `agora` there.
+- After an update back to a release older than the second name, `wing run` gives that release's usage error: type `agora` instead. On Windows a
+  file `wing.exe.old` can stay beside it; you can delete it.
+- Started as `wing`, the program acts on the `agora` beside it only when that file is this program (the same bytes); another program's
+  `agora` there is never updated.
 
 A command-line update downloads into a private folder under `~/.agora/update-work` (or `$AGORA_HOME/update-work`).
 If you stop it halfway through, run `agora update` again to clear unfinished downloads. If another update

@@ -5323,6 +5323,60 @@ pub const SECOND_NAME: &str = "wing";
 /// Where it is a symlink, a plain file named `wing` is another program by construction.
 pub const SECOND_NAME_IS_LINK: bool = cfg!(unix);
 
+/// ADR-0188 (S3): what the second name beside a program is.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SecondName {
+    /// None there, or a symlink (it follows the program's rename by itself; another program's link was named by the installer).
+    Absent,
+    /// A file with the program's bytes (a hard link, or a copy: Windows' forms): renewed with the program.
+    Ours(PathBuf),
+    /// [`SecondName::Ours`], but it could not be renewed with the program ([`replace_program`]): it is the older program now.
+    NotRenewed(PathBuf),
+    /// A file with other bytes: an earlier version's copy that was not renewed, or another program. Never run to ask which.
+    Other(PathBuf),
+}
+
+/// ADR-0188 (S3): the second name beside `program`, compared by its bytes (never executed).
+pub fn second_name_beside(program: &std::path::Path) -> SecondName {
+    let second = program.with_file_name(format!("{}{}", SECOND_NAME, std::env::consts::EXE_SUFFIX));
+    match std::fs::symlink_metadata(&second) {
+        Ok(meta) if meta.is_file() => {
+            if same_bytes(&second, program) {
+                SecondName::Ours(second)
+            } else {
+                SecondName::Other(second)
+            }
+        }
+        _ => SecondName::Absent,
+    }
+}
+
+/// ADR-0188 (S3): [`replace_executable`] for this program itself: `new` in the place of `program`, and with it the second name beside it
+/// when that is a file of the program (Windows' hard link, or a copy). Every update and every put-back of an update goes through here,
+/// or `wing.exe` would stay the program of before. Says what the second name is; it never fails the replacement.
+pub fn replace_program(new: &std::path::Path, program: &std::path::Path) -> io::Result<SecondName> {
+    let second = second_name_beside(program);
+    replace_executable(new, program)?;
+    Ok(match second {
+        SecondName::Ours(file) if renew_second_name(program, &file).is_err() => {
+            SecondName::NotRenewed(file)
+        }
+        second => second,
+    })
+}
+
+/// ADR-0188 (S3): `second` made the program at `program` again: a hard link of it (a copy where the folder has none) put in its place
+/// the way the program itself was (a running one is moved aside on Windows).
+fn renew_second_name(program: &std::path::Path, second: &std::path::Path) -> std::io::Result<()> {
+    let mut beside = second.as_os_str().to_owned();
+    beside.push(".new");
+    let beside = PathBuf::from(beside);
+    let _ = std::fs::remove_file(&beside);
+    std::fs::hard_link(program, &beside)
+        .or_else(|_| std::fs::copy(program, &beside).map(|_| ()))?;
+    replace_executable(&beside, second)
+}
+
 /// ADR-0188 (S3): makes the second name beside `program`, where nothing of that name is: a symlink on Unix, elsewhere a hard link, or a
 /// copy where the folder has none. Whatever is there already is never written over (an error says so).
 pub fn make_second_name(program: &std::path::Path) -> io::Result<PathBuf> {
@@ -6366,11 +6420,11 @@ pub const NETWORK_SEND_NEEDS_PERMISSION: bool = cfg!(target_os = "macos");
 pub fn firewall_reach(pid: Option<u32>, ports: &[(u8, u16)]) -> Option<(PathBuf, firewall::Reach)> {
     #[cfg(windows)]
     {
-        // ADR-0188 (S3): a hub started as `wing` is weighed as the program the rules name, its `agora.exe`.
+        // ADR-0188 (S3): a hub started as `wing.exe` is asked about as that file: Windows judges the program that runs, and a rule for
+        // `agora.exe` says nothing of it.
         let program = pid
             .and_then(|p| winproc::image_path(p).ok())
-            .or_else(|| std::env::current_exe().ok())
-            .map(by_program_name)?;
+            .or_else(|| std::env::current_exe().ok())?;
         let reach = windows::firewall_reach(&program, ports).ok()?;
         Some((program, reach))
     }
@@ -9268,7 +9322,9 @@ mod program_name_tests {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod own_program_tests {
-    use super::{by_program_name, file_named, undeleted};
+    use super::{
+        by_program_name, file_named, replace_program, second_name_beside, undeleted, SecondName,
+    };
     use std::path::PathBuf;
 
     /// ADR-0188 (S3): a program started as `wing` is given by its `agora` beside it, or the `agora` its link leads to; `agora`, and
@@ -9322,6 +9378,69 @@ mod own_program_tests {
         assert_eq!(by_program_name(alone.clone()), alone);
         assert!(file_named(&agora, "agora") && file_named(&wing, "WING"));
         assert!(!file_named(&dir.join("agora.sh"), "agora"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0188 (S3): a `wing` that is a file of the program is found and renewed with it; another program's `wing`, a symlink, or
+    /// none is left alone.
+    #[test]
+    fn the_second_name_is_renewed_only_when_it_is_the_program() {
+        let dir = std::env::temp_dir().join(format!("agora-update-second-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = std::env::consts::EXE_SUFFIX;
+        let program = dir.join(format!("agora{exe}"));
+        let second = dir.join(format!("wing{exe}"));
+        std::fs::write(&program, b"old program").unwrap();
+        assert_eq!(
+            second_name_beside(&program),
+            SecondName::Absent,
+            "no second name"
+        );
+        std::fs::hard_link(&program, &second).unwrap();
+        assert_eq!(
+            second_name_beside(&program),
+            SecondName::Ours(second.clone()),
+            "a hard link"
+        );
+        std::fs::remove_file(&second).unwrap();
+        std::fs::copy(&program, &second).unwrap();
+        assert_eq!(
+            second_name_beside(&program),
+            SecondName::Ours(second.clone()),
+            "a copy"
+        );
+        // The update put a new program in place: the second name is made it again.
+        let update = dir.join("agora.new");
+        std::fs::write(&update, b"new program").unwrap();
+        assert_eq!(
+            replace_program(&update, &program).unwrap(),
+            SecondName::Ours(second.clone())
+        );
+        assert_eq!(std::fs::read(&second).unwrap(), b"new program");
+        // (A hard link now: a file of its own is written in its place, so the program stays as it is.)
+        std::fs::remove_file(&second).unwrap();
+        std::fs::write(&second, b"another program").unwrap();
+        assert_eq!(
+            second_name_beside(&program),
+            SecondName::Other(second.clone()),
+            "another program's"
+        );
+        assert_eq!(std::fs::read(&program).unwrap(), b"new program");
+        // An earlier version's copy the update could not renew: not this program any more, so it is named (and never renewed over).
+        std::fs::write(&second, b"old program").unwrap();
+        assert_eq!(
+            second_name_beside(&program),
+            SecondName::Other(second.clone()),
+            "a stale copy"
+        );
+        // A symlink is none: it follows the program by itself.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&second).unwrap();
+            std::os::unix::fs::symlink("agora", &second).unwrap();
+            assert_eq!(second_name_beside(&program), SecondName::Absent, "a link");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

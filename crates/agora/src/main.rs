@@ -2848,9 +2848,7 @@ mod unreachable_tests {
                     t.contains("agora down") && !t.contains("agora node run"),
                     "{key}: {t}"
                 );
-                // A command named by its own words ("agora node typing") is not the internal term.
-                let words = t.replace("agora node typing", "");
-                assert!(!words.to_lowercase().contains("node"), "{key}: {t}");
+                assert!(!t.to_lowercase().contains("node"), "{key}: {t}");
             }
         }
     }
@@ -3531,7 +3529,7 @@ mod usage_for_tests {
         let say = say();
         let text = say.usage_text(&args(&["hub", "user", "add"]));
         assert!(text.contains("agora hub user add NAME"), "{text}");
-        assert!(!text.contains("agora node enroll"), "{text}");
+        assert!(!text.contains("agora wing enroll"), "{text}");
         assert!(text.lines().count() < 15, "{text}");
         let pair = say.usage_text(&args(&["pair", "open", "--minutes", "x"]));
         assert!(pair.contains("agora pair open"), "{pair}");

@@ -2795,7 +2795,7 @@ mod tests {
         .unwrap();
         let line = hub_record_untrusted_line(&say(), &data).unwrap();
         assert!(
-            line.contains("web-860d") && line.contains("agora node trust --from-hub"),
+            line.contains("web-860d") && line.contains("agora wing trust --from-hub"),
             "{line}"
         );
         // t-2555: the agents whose box holds an old notice, named, with what to do there; nothing without a note.

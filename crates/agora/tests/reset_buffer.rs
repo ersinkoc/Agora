@@ -110,7 +110,7 @@ fn a_refused_buffer_is_set_aside_kept_and_named_and_nothing_else_is_touched() {
     // `agora doctor` names the set-aside.
     let o = home.agora(&["doctor"]);
     assert!(
-        text(&o).contains("set aside with \"agora node reset-buffer\"")
+        text(&o).contains("set aside with \"agora wing reset-buffer\"")
             && text(&o).contains(&aside[0].display().to_string()),
         "{}",
         text(&o)

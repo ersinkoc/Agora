@@ -187,19 +187,61 @@ impl NodeUpdater {
     /// What earlier updates left: the program Windows moved aside (`.old`, `.old-<pid>-<n>`, removable once nothing runs it) and a
     /// copy that was never renamed (`.new`); a hand-off no update is waiting on.
     pub(crate) fn clean_leftovers(&self) {
-        use agora_node::updates::{beside, Handoff};
-        let _ = std::fs::remove_file(beside(&self.program, ".new"));
-        let _ = std::fs::remove_file(beside(&self.program, ".old"));
-        if let (Some(dir), Some(name)) = (self.program.parent(), self.program.file_name()) {
-            let prefix = format!("{}.old-", name.to_string_lossy());
-            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                if e.file_name().to_string_lossy().starts_with(&prefix) {
-                    let _ = std::fs::remove_file(e.path());
-                }
-            }
+        use agora_node::updates::Handoff;
+        let mut left = leftovers(&self.program);
+        // ADR-0188 (S3): the same for the second name where it is a file of the program (Windows).
+        if !agora_platform::SECOND_NAME_IS_LINK {
+            left.extend(second_name_leftovers(&self.program));
+        }
+        for file in left {
+            let _ = std::fs::remove_file(file);
         }
         Handoff::clear(&self.run);
     }
+}
+
+/// What updates left of `file` beside it: a copy never renamed (`.new`) and the files Windows moved aside.
+fn leftovers(file: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
+        return Vec::new();
+    };
+    let name = name.to_string_lossy();
+    let (new, old, aside) = (
+        format!("{name}.new"),
+        format!("{name}.old"),
+        format!("{name}.old-"),
+    );
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            n == new.as_str() || n == old.as_str() || n.starts_with(&aside)
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// ADR-0188 (S3): the [`leftovers`] of the second name, only when the file of that name is this program: another program's `wing` and
+/// what lies beside it are not ours. The two programs are compared only when there is something to remove.
+fn second_name_leftovers(program: &Path) -> Vec<PathBuf> {
+    let second = program.with_file_name(format!(
+        "{}{}",
+        agora_platform::SECOND_NAME,
+        std::env::consts::EXE_SUFFIX
+    ));
+    let left = leftovers(&second);
+    if left.is_empty()
+        || !matches!(
+            agora_platform::second_name_beside(program),
+            agora_platform::SecondName::Ours(_)
+        )
+    {
+        return Vec::new();
+    }
+    left
 }
 
 impl Updater for NodeUpdater {
@@ -226,7 +268,7 @@ impl Updater for NodeUpdater {
         let Some(h) = self.handoff.take() else {
             return Ok(());
         };
-        agora_platform::replace_executable(&h.previous, &self.program)?;
+        agora_platform::replace_program(&h.previous, &self.program)?;
         agora_node::updates::record_failed(&h.data_dir, &h.version, &h.sha256)
     }
 
@@ -366,7 +408,7 @@ impl Updater for HubUpdater {
         let Some(h) = self.handoff.take() else {
             return Ok(());
         };
-        agora_platform::replace_executable(&h.previous, &self.program)?;
+        agora_platform::replace_program(&h.previous, &self.program)?;
         self.node_goes_back(&h);
         Ok(())
     }
@@ -1447,6 +1489,36 @@ mod tests {
             ]
         );
         assert_eq!((u.done, u.put_back), (0, 1));
+    }
+
+    /// ADR-0188 (S3): what updates left of the second name is to be removed when `wing` is this program; another program's `wing` and the
+    /// files beside it stay.
+    #[test]
+    fn leftovers_of_the_second_name_are_found_only_when_it_is_ours() {
+        use agora_node::updates::beside;
+        let dir = std::env::temp_dir().join(format!("agora-second-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = std::env::consts::EXE_SUFFIX;
+        let (program, wing) = (
+            dir.join(format!("agora{exe}")),
+            dir.join(format!("wing{exe}")),
+        );
+        std::fs::write(&program, b"program").unwrap();
+        let files = [".old", ".old-12-0", ".new"].map(|l| beside(&wing, l));
+        for l in &files {
+            std::fs::write(l, b"x").unwrap();
+        }
+        std::fs::write(&wing, b"another").unwrap();
+        assert!(second_name_leftovers(&program).is_empty());
+        std::fs::remove_file(&wing).unwrap();
+        std::fs::hard_link(&program, &wing).unwrap();
+        let mut found = second_name_leftovers(&program);
+        found.sort();
+        let mut wanted = files.to_vec();
+        wanted.sort();
+        assert_eq!(found, wanted);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The node's updater on real files: the hand-off is taken only with the update's exit code, the start is the new release's

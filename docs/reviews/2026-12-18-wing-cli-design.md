@@ -111,7 +111,8 @@ Other facts:
   fails, the update still succeeds and says `wing.exe` could not be renewed.
 - **Making it (2026-12-23, t-13934):** `agora update` also makes `wing` on a machine that has none, because an updated machine is an
   installed one. It does so only where nothing named `wing` is in that folder or on PATH, never beside the root updater's copy, says
-  so in one line, and never fails for it. The installers look at PATH too. The update that brings the first version with `wing` runs
+  so in one line, and never fails for it. PATH must be the person's own: without a terminal, under `sudo` or in an agent it makes none.
+  An update from the window replaces the program by itself; it, and a put-back, renew a `wing.exe` that is ours, as `agora update` does. The installers look at PATH too. The update that brings the first version with `wing` runs
   the old program, so that machine gets `wing` with the update after it, or by running the installer again.
 - **The root updater:** unchanged (see 2.1).
 - **The desktop app:** unchanged. Its packages carry no CLI (`tauri.conf.json` has no `externalBin`), and `agora desktop` starts it.

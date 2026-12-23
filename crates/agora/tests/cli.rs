@@ -878,7 +878,7 @@ fn without_a_node_the_cli_says_so_and_bad_arguments_print_usage() {
         err.contains("Usage:") && err.contains("agora agent start KIND"),
         "{err}"
     );
-    assert!(!err.contains("agora node enroll"), "{err}");
+    assert!(!err.contains("agora wing enroll"), "{err}");
     let (code, _, err) = cli(&s, &["frobnicate"]);
     assert_eq!(code, 2);
     assert!(
@@ -888,7 +888,7 @@ fn without_a_node_the_cli_says_so_and_bad_arguments_print_usage() {
     let (code, out, _) = cli(&s, &["join", "--help"]);
     assert_eq!(code, 0);
     assert!(
-        out.contains("agora join [ADDRESS]") && !out.contains("agora node enroll"),
+        out.contains("agora join [ADDRESS]") && !out.contains("agora wing enroll"),
         "{out}"
     );
     let (code, _, err) = cli(&s, &["agent", "stop", "--bogus"]);
