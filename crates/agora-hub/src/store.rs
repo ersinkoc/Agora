@@ -206,6 +206,7 @@ impl SqliteStore {
     }
 
     pub fn open(path: &Path) -> Result<Self, StoreError> {
+        make_alone(path)?;
         let open = open_shared(path)?;
         let conn = Connection::open(path)?;
         // WAL: readers do not block the single writer, and a crash never leaves a half-written page.
@@ -1911,8 +1912,135 @@ fn there(path: &Path) -> Result<bool, StoreError> {
     path.try_exists().map_err(io_error)
 }
 
+/// Beside an older database while a process brings it up to date alone ([`make_alone`]), so that whoever waits for it knows it is that and
+/// not a restore. It says something only while the lock is held: one that a killed process left behind means nothing.
+const MAKING: &str = ".making";
+/// How long an open waits for another process that brings the database up to date: it adds steps to a history of any size.
+const MAKING_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+/// How long a process tries to have an older database alone to bring it up to date. An older hub that still runs on it never lets go.
+const ALONE_WAIT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 2 } else { 5 });
+/// The same for a new one, which nobody runs on yet: others hold it only for a look, so this is reached only when one of them hangs.
+const NEW_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// F518963: makes the database at `path`, or brings an older one up to date, with nobody else having it open: the schema's steps are not
+/// one transaction, and `agora hub code` beside a hub's very first start is two processes taking them. The one that comes second finds
+/// it done. Where an older database cannot be had alone (its hub still runs), or no lock can be made in the folder, the caller's own open
+/// takes the steps, as it always did.
+fn make_alone(path: &Path) -> Result<(), StoreError> {
+    if path.file_name() != Some(std::ffi::OsStr::new(HUB_DB)) {
+        return Ok(());
+    }
+    let start = std::time::Instant::now();
+    // Not the same for every process, or those that began together would go on meeting each other's looks.
+    let pause = std::time::Duration::from_millis(15 + u64::from(std::process::id() % 17));
+    let mut most = ALONE_WAIT;
+    while start.elapsed() < most {
+        // Looked at under the shared lock: a restore in progress is not touched, not even by a look.
+        match lock_now(path, false) {
+            Ok(Some(_shared)) => {
+                // A stopped restore or import comes first, which the caller's open ends.
+                if unsettled(path)? {
+                    return Ok(());
+                }
+                match behind(path) {
+                    Behind::No => {
+                        // Left by a killed process: with the shared lock held nobody is making, and it would pass a later restore off
+                        // as an update.
+                        let _ = std::fs::remove_file(beside(path, MAKING));
+                        return Ok(());
+                    }
+                    Behind::New => most = NEW_WAIT,
+                    Behind::Older => most = ALONE_WAIT,
+                }
+            }
+            Ok(None) => {
+                std::thread::sleep(pause);
+                continue;
+            }
+            Err(_) => return Ok(()),
+        }
+        match lock_now(path, true) {
+            Ok(Some(_alone)) => {
+                if unsettled(path)? {
+                    return Ok(());
+                }
+                // Looked at again: another process may have made it between the two locks.
+                let marker = match behind(path) {
+                    Behind::No => return Ok(()),
+                    Behind::New => None,
+                    Behind::Older => Some(beside(path, MAKING)),
+                };
+                if let Some(m) = &marker {
+                    let _ = std::fs::write(m, b"");
+                }
+                let made = Connection::open(path)
+                    .map_err(StoreError::from)
+                    .and_then(|conn| {
+                        conn.pragma_update(None, "journal_mode", "WAL")?;
+                        SqliteStore::init(conn).map(drop)
+                    });
+                if let Some(m) = &marker {
+                    let _ = std::fs::remove_file(m);
+                }
+                return made;
+            }
+            Ok(None) => std::thread::sleep(pause),
+            Err(_) => return Ok(()),
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Behind {
+    /// This program's schema or a newer one, or one that cannot be read: the caller's open says why.
+    No,
+    /// No file, or one without any table yet.
+    New,
+    Older,
+}
+
+/// Whether the database at `path` needs the schema's steps. Read through SQLite, never as a plain file, whose closing would drop this
+/// process's own locks on it.
+fn behind(path: &Path) -> Behind {
+    if matches!(path.try_exists(), Ok(false)) {
+        return Behind::New;
+    }
+    let version = || -> rusqlite::Result<i64> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        // A look is not the place to bring a long write-ahead log in.
+        conn.set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        )?;
+        conn.pragma_query_value(None, "user_version", |r| r.get(0))
+    };
+    match version() {
+        Ok(v) if v < 1 => Behind::New,
+        Ok(v) if v < SCHEMA_VERSION => Behind::Older,
+        _ => Behind::No,
+    }
+}
+
 /// The lock of the database at `dest`, taken within [`LOCK_WAIT`]; `None` when another process holds it the other way.
 fn lock_of(dest: &Path, alone: bool) -> std::io::Result<Option<std::fs::File>> {
+    lock_within(dest, alone, LOCK_WAIT)
+}
+
+/// [`lock_of`] without waiting.
+fn lock_now(dest: &Path, alone: bool) -> std::io::Result<Option<std::fs::File>> {
+    lock_within(dest, alone, std::time::Duration::ZERO)
+}
+
+fn lock_within(
+    dest: &Path,
+    alone: bool,
+    wait: std::time::Duration,
+) -> std::io::Result<Option<std::fs::File>> {
     use std::fs::TryLockError;
     let name = beside(Path::new(dest.file_name().unwrap_or_default()), LOCK);
     let dir = match dest.parent() {
@@ -1920,7 +2048,7 @@ fn lock_of(dest: &Path, alone: bool) -> std::io::Result<Option<std::fs::File>> {
         _ => Path::new("."),
     };
     let file = agora_platform::open_lock_private(&dir.canonicalize()?.join(name))?;
-    let end = std::time::Instant::now() + LOCK_WAIT;
+    let end = std::time::Instant::now() + wait;
     loop {
         let taken = if alone {
             file.try_lock()
@@ -1949,9 +2077,17 @@ fn open_shared(path: &Path) -> Result<Option<std::fs::File>, StoreError> {
     if path.file_name() != Some(std::ffi::OsStr::new(HUB_DB)) {
         return Ok(None);
     }
-    for _ in 0..3 {
+    let start = std::time::Instant::now();
+    let mut looks = 0;
+    while looks < 3 {
+        looks += 1;
         let held = match lock_of(path, false) {
             Ok(Some(held)) => Some(held),
+            // F518963: not a restore: another process brings the database up to date, and this one goes on when it has.
+            Ok(None) if there(&beside(path, MAKING))? && start.elapsed() < MAKING_WAIT => {
+                looks -= 1;
+                continue;
+            }
             Ok(None) => {
                 return Err(StoreError(format!(
                     "a restore or an import of {} is running; try again when it has ended",
@@ -2259,6 +2395,34 @@ mod tests {
 
     fn store() -> SqliteStore {
         SqliteStore::open_in_memory().expect("open")
+    }
+
+    /// F518963: `agora hub code` beside a hub's very first start is several processes making one database; each of them opens it.
+    #[test]
+    fn a_new_database_opened_by_several_at_once_is_made_once() {
+        let dir = std::env::temp_dir().join(format!("agora-store-first-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for round in 0..20 {
+            let folder = dir.join(round.to_string());
+            std::fs::create_dir(&folder).unwrap();
+            let start = std::sync::Barrier::new(6);
+            let failed: Vec<String> = std::thread::scope(|s| {
+                let all: Vec<_> = (0..6)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            SqliteStore::open(&folder.join(HUB_DB)).err()
+                        })
+                    })
+                    .collect();
+                all.into_iter()
+                    .filter_map(|t| t.join().unwrap())
+                    .map(|e| e.to_string())
+                    .collect()
+            });
+            assert_eq!(failed, Vec::<String>::new(), "round {round}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// ADR-0189: a project's setting is found under its own key first, else under a former id's (a repository that moved); a write
@@ -2576,15 +2740,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A hub made by the last release before team mode (schema 4) keeps working after an upgrade: its events and its owner's
-    /// session survive, and what the new schemas add starts empty (ADR-0049).
-    #[test]
-    fn a_database_from_before_team_mode_upgrades_in_place() {
-        let d = tmpdir("upgrade");
-        let path = d.join("hub.db");
-        {
-            let c = Connection::open(&path).unwrap();
-            c.execute_batch(
+    /// A database as the last release before team mode left it.
+    fn schema_4(path: &Path) {
+        let c = Connection::open(path).unwrap();
+        c.execute_batch(
                 "CREATE TABLE events (pos INTEGER PRIMARY KEY AUTOINCREMENT, producer TEXT NOT NULL, seq INTEGER NOT NULL, at_ms INTEGER NOT NULL, payload BLOB NOT NULL, UNIQUE (producer, seq));
                  CREATE TABLE producers (producer TEXT PRIMARY KEY, last_seq INTEGER NOT NULL);
                  CREATE TABLE settings (key TEXT PRIMARY KEY, value BLOB NOT NULL);
@@ -2599,7 +2758,70 @@ mod tests {
                  PRAGMA user_version = 4;",
             )
             .unwrap();
+    }
+
+    /// F518963: a command beside the start of a newer hub: the older database is brought up to date once.
+    #[test]
+    fn an_older_database_opened_by_several_at_once_is_brought_up_to_date_once() {
+        let d = tmpdir("upgrade-many");
+        for round in 0..10 {
+            let folder = d.join(round.to_string());
+            std::fs::create_dir(&folder).unwrap();
+            let path = folder.join(HUB_DB);
+            schema_4(&path);
+            let start = std::sync::Barrier::new(6);
+            let failed: Vec<String> = std::thread::scope(|s| {
+                let all: Vec<_> = (0..6)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            SqliteStore::open(&path).err()
+                        })
+                    })
+                    .collect();
+                all.into_iter()
+                    .filter_map(|t| t.join().unwrap())
+                    .map(|e| e.to_string())
+                    .collect()
+            });
+            assert_eq!(failed, Vec::<String>::new(), "round {round}");
+            assert!(!beside(&path, MAKING).exists());
         }
+    }
+
+    /// F518963: whoever meets a long update of the database waits for it, and does not call it a restore.
+    #[test]
+    fn an_open_waits_for_a_long_update_of_the_database() {
+        let d = tmpdir("upgrade-long");
+        let path = d.join(HUB_DB);
+        drop(SqliteStore::open(&path).unwrap());
+        let alone = lock_of(&path, true).unwrap().unwrap();
+        std::fs::write(beside(&path, MAKING), b"").unwrap();
+        // Longer than an open looks for the database alone and waits for its lock together.
+        let long = ALONE_WAIT + LOCK_WAIT * 10;
+        let updating = std::thread::spawn(move || {
+            std::thread::sleep(long);
+            drop(alone);
+        });
+        let opened = SqliteStore::open(&path);
+        updating.join().unwrap();
+        assert!(opened.is_ok(), "{:?}", opened.err().map(|e| e.to_string()));
+        drop(opened);
+        // The one a killed process left behind (here, the test's own) holds nobody up and goes with the next open.
+        std::fs::write(beside(&path, MAKING), b"").unwrap();
+        let start = std::time::Instant::now();
+        assert!(SqliteStore::open(&path).is_ok());
+        assert!(start.elapsed() < ALONE_WAIT);
+        assert!(!beside(&path, MAKING).exists());
+    }
+
+    /// A hub made by the last release before team mode (schema 4) keeps working after an upgrade: its events and its owner's
+    /// session survive, and what the new schemas add starts empty (ADR-0049).
+    #[test]
+    fn a_database_from_before_team_mode_upgrades_in_place() {
+        let d = tmpdir("upgrade");
+        let path = d.join("hub.db");
+        schema_4(&path);
         let s = SqliteStore::open(&path).unwrap();
         let conn = s.lock().unwrap();
         let version: i64 = conn

@@ -453,10 +453,31 @@ pub(crate) fn random_token() -> Option<String> {
 /// Loads the hub's CA from `dir`, creating it the first time.
 pub(crate) fn load_or_create_ca(dir: &Path) -> Result<Ca, String> {
     let (cert, key) = (dir.join("ca.pem"), dir.join("ca.key"));
+    // The certificate is written before the key, which appears whole: with a key there, both are.
+    if cert.exists() && key.exists() {
+        return read_or_make_ca(&cert, &key);
+    }
+    // F518963: made under a lock, or two first starts each write one of the two files. Its file goes when the CA is there; one that
+    // still waits for it then finds the CA made.
+    let making = dir.join("ca.making");
+    let lock = agora_platform::open_lock_private(&making).ok();
+    if let Some(lock) = &lock {
+        lock.lock()
+            .map_err(|e| format!("{}: {e}", making.display()))?;
+    }
+    let ca = read_or_make_ca(&cert, &key);
+    drop(lock);
+    if ca.is_ok() {
+        let _ = std::fs::remove_file(&making);
+    }
+    ca
+}
+
+fn read_or_make_ca(cert: &Path, key: &Path) -> Result<Ca, String> {
     match (cert.exists(), key.exists()) {
         (true, true) => {
-            let c = std::fs::read_to_string(&cert).map_err(|e| format!("{}: {e}", cert.display()))?;
-            let k = std::fs::read_to_string(&key).map_err(|e| format!("{}: {e}", key.display()))?;
+            let c = std::fs::read_to_string(cert).map_err(|e| format!("{}: {e}", cert.display()))?;
+            let k = std::fs::read_to_string(key).map_err(|e| format!("{}: {e}", key.display()))?;
             return Ca::from_pem(&c, &k).map_err(|e| e.to_string());
         }
         // One half alone is damage, not a fresh start: making a new CA would cut off every enrolled node.
@@ -470,8 +491,15 @@ pub(crate) fn load_or_create_ca(dir: &Path) -> Result<Ca, String> {
         (false, false) => {}
     }
     let ca = Ca::generate(agora_hub::ca::HUB_CA_NAME).map_err(|e| e.to_string())?;
-    std::fs::write(&cert, ca.cert_pem()).map_err(|e| e.to_string())?;
-    agora_platform::write_private(&key, ca.key_pem().as_bytes()).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::write(cert, ca.cert_pem())
+        .and_then(|()| agora_platform::write_private(key, ca.key_pem().as_bytes()))
+    {
+        // A full disk: one half would keep every later start out. Nobody has seen this certificate yet.
+        if !key.exists() {
+            let _ = std::fs::remove_file(cert);
+        }
+        return Err(e.to_string());
+    }
     Ok(ca)
 }
 
@@ -6496,6 +6524,35 @@ mod notify_tests {
             [0xff, 0xfe]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F518963: a hub's first start and a command beside it make one CA: both files of one pair, the same for everybody.
+    #[test]
+    fn a_ca_made_by_several_at_once_is_one_pair() {
+        let dir = std::env::temp_dir().join(format!("agora-ca-first-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for round in 0..20 {
+            let folder = dir.join(round.to_string());
+            std::fs::create_dir(&folder).unwrap();
+            let start = std::sync::Barrier::new(6);
+            let made: Vec<Result<String, String>> = std::thread::scope(|s| {
+                let all: Vec<_> = (0..6)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            load_or_create_ca(&folder).map(|ca| ca.cert_pem().to_string())
+                        })
+                    })
+                    .collect();
+                all.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let kept = std::fs::read_to_string(folder.join("ca.pem")).unwrap();
+            for one in made {
+                assert_eq!(one.as_ref(), Ok(&kept), "round {round}");
+            }
+            load_or_create_ca(&folder).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
