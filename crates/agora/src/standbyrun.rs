@@ -112,21 +112,69 @@ fn withdrawal_verifies(
         .is_ok()
 }
 
+/// `<path><suffix>`: a SQLite sidecar of the database at `path`.
+fn sqlite_beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
 /// Moves the copy aside after it diverged: one kept (an older one deleted first), in the same private folder. When it cannot be moved
 /// the copy stays as it is (nothing deleted) and `false` says so.
+///
+/// Its write-ahead log holds events the database file does not have yet (after a crash or a failed close), so it is folded in first
+/// ([`standby_copy::fold_log`]). A log that cannot be folded moves with the copy.
 fn move_aside(dir: &Path) -> bool {
     let aside = dir.join(standby_copy::DIVERGED_FILE);
     let moving = dir.join(format!("{}.new", standby_copy::DIVERGED_FILE));
+    let copy = dir.join(standby_copy::COPY_FILE);
     let _ = std::fs::remove_file(&moving);
+    remove_beside(&moving);
+    let _ = standby_copy::fold_log(dir);
     // Moved beside first; only then does it replace the older one, so a move that fails loses nothing.
-    if std::fs::rename(dir.join(standby_copy::COPY_FILE), &moving).is_err()
-        || std::fs::rename(&moving, &aside).is_err()
-    {
-        let _ = std::fs::rename(&moving, dir.join(standby_copy::COPY_FILE));
+    if std::fs::rename(&copy, &moving).is_err() {
         return false;
+    }
+    let mut moved: Vec<&str> = Vec::new();
+    let back = |moved: &[&str]| {
+        for ext in moved {
+            let _ = std::fs::rename(sqlite_beside(&moving, ext), sqlite_beside(&copy, ext));
+        }
+        let _ = std::fs::rename(&moving, &copy);
+        false
+    };
+    // The third file is only the log's index: SQLite makes it again.
+    for ext in ["-wal", "-journal"] {
+        let from = sqlite_beside(&copy, ext);
+        if !from.exists() {
+            continue;
+        }
+        if std::fs::rename(&from, sqlite_beside(&moving, ext)).is_err() {
+            return back(&moved);
+        }
+        moved.push(ext);
+    }
+    // Before the new copy takes the older one's name: SQLite would read a log it finds beside it into it, whoever wrote it. A crash
+    // here leaves the older copy without its log, and that one was about to go.
+    remove_beside(&aside);
+    if std::fs::rename(&moving, &aside).is_err() {
+        return back(&moved);
+    }
+    for ext in &moved {
+        if let Err(e) = std::fs::rename(sqlite_beside(&moving, ext), sqlite_beside(&aside, ext)) {
+            // Operational log, not UI text: the copy did move, and is kept without its newest events.
+            agora_node::log_line!("standby: the log of the copy set aside was not kept: {e}");
+        }
     }
     standby_copy::delete_copy_only(dir);
     true
+}
+
+/// Removes SQLite's files beside the database at `path`.
+fn remove_beside(path: &Path) {
+    for ext in standby_copy::SQLITE_BESIDE {
+        let _ = std::fs::remove_file(sqlite_beside(path, ext));
+    }
 }
 
 /// The limits on what a hub can make the copy hold, the disk's free space asked of the platform.
@@ -2313,7 +2361,16 @@ mod tests {
         for content in [b"first".as_slice(), b"second"] {
             std::fs::write(dir.join(standby_copy::COPY_FILE), content).unwrap();
             std::fs::write(dir.join(standby_copy::POSITION_FILE), b"1 1").unwrap();
+            // An older aside's sidecar never belongs beside the new copy.
+            std::fs::write(
+                dir.join(format!("{}-wal", standby_copy::DIVERGED_FILE)),
+                b"old log",
+            )
+            .unwrap();
             assert!(move_aside(&dir));
+            assert!(!dir
+                .join(format!("{}-wal", standby_copy::DIVERGED_FILE))
+                .exists());
         }
         assert_eq!(
             std::fs::read(dir.join(standby_copy::DIVERGED_FILE)).unwrap(),
@@ -2325,24 +2382,121 @@ mod tests {
             std::fs::read(dir.join(standby_copy::DIVERGED_FILE)).unwrap(),
             b"second"
         );
-        // Only the owner's withdrawal deletes everything, the copy set aside too.
+        // Only the owner's withdrawal deletes everything, the copy set aside too, with its sidecars.
         std::fs::write(dir.join(standby_copy::COPY_FILE), b"third").unwrap();
         std::fs::write(
             dir.join(format!("{}.new", standby_copy::POSITION_FILE)),
             b"x",
         )
         .unwrap();
+        for ext in ["-wal", "-shm", "-journal"] {
+            std::fs::write(
+                dir.join(format!("{}{ext}", standby_copy::DIVERGED_FILE)),
+                b"old",
+            )
+            .unwrap();
+        }
+        // What a move cut short by a crash leaves.
+        for ext in ["", "-wal", "-shm", "-journal"] {
+            std::fs::write(
+                dir.join(format!("{}.new{ext}", standby_copy::DIVERGED_FILE)),
+                b"cut short",
+            )
+            .unwrap();
+        }
         standby_copy::delete(&dir);
         for name in [
             standby_copy::COPY_FILE.to_string(),
             standby_copy::DIVERGED_FILE.to_string(),
             format!("{}.new", standby_copy::POSITION_FILE),
+            format!("{}-wal", standby_copy::DIVERGED_FILE),
+            format!("{}-shm", standby_copy::DIVERGED_FILE),
+            format!("{}-journal", standby_copy::DIVERGED_FILE),
+            format!("{}.new", standby_copy::DIVERGED_FILE),
+            format!("{}.new-wal", standby_copy::DIVERGED_FILE),
+            format!("{}.new-shm", standby_copy::DIVERGED_FILE),
+            format!("{}.new-journal", standby_copy::DIVERGED_FILE),
         ] {
             assert!(!dir.join(&name).exists(), "{name}");
         }
         assert!(!dir.join(standby_copy::COPY_FILE).exists());
         assert!(!dir.join(standby_copy::POSITION_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy set aside after it diverged keeps what its write-ahead log held: SQLite replays that log when the kept copy is opened, so
+    /// throwing it away loses the copy's last events.
+    #[test]
+    fn a_diverged_copy_keeps_the_rows_in_its_write_ahead_log() {
+        let rows = |db: &Path| -> i64 {
+            let conn = rusqlite::Connection::open(db).unwrap();
+            conn.query_row("SELECT COUNT(*) FROM keep WHERE x = 2", [], |r| r.get(0))
+                .unwrap()
+        };
+        let src = scratch("aside-wal-src");
+        let src_db = src.join(standby_copy::COPY_FILE);
+        let src_wal = src.join(format!("{}-wal", standby_copy::COPY_FILE));
+        let conn = rusqlite::Connection::open(&src_db).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        conn.execute_batch("CREATE TABLE keep(x INTEGER); INSERT INTO keep VALUES (1);")
+            .unwrap();
+        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .unwrap();
+        conn.execute("INSERT INTO keep VALUES (2)", []).unwrap();
+        assert!(
+            src_wal.is_file() && std::fs::metadata(&src_wal).unwrap().len() > 0,
+            "fixture must hold row 2 only in the WAL"
+        );
+
+        let copy_of = |name: &str| {
+            let dir = scratch(name);
+            std::fs::copy(&src_db, dir.join(standby_copy::COPY_FILE)).unwrap();
+            std::fs::copy(
+                &src_wal,
+                dir.join(format!("{}-wal", standby_copy::COPY_FILE)),
+            )
+            .unwrap();
+            dir
+        };
+        // The control reads the same files without move_aside: row 2 is there because SQLite replays the WAL.
+        let control = copy_of("aside-wal-control");
+        assert_eq!(
+            rows(&control.join(standby_copy::COPY_FILE)),
+            1,
+            "the fixture itself must hold row 2"
+        );
+        let dir = copy_of("aside-wal");
+        drop(conn);
+        assert!(move_aside(&dir));
+        let kept = dir.join(standby_copy::DIVERGED_FILE);
+        assert!(
+            !dir.join(format!("{}-wal", standby_copy::DIVERGED_FILE))
+                .exists(),
+            "the log is folded into the kept copy, one file"
+        );
+        assert_eq!(
+            rows(&kept),
+            1,
+            "the kept diverged copy lost the row that lived in its write-ahead log"
+        );
+        // A log that cannot be folded in (the copy is no database SQLite opens) still moves with it, and an older one's log goes.
+        std::fs::write(dir.join(standby_copy::COPY_FILE), b"no database").unwrap();
+        for (name, log) in [
+            (standby_copy::COPY_FILE, "its log"),
+            (standby_copy::DIVERGED_FILE, "an older log"),
+        ] {
+            std::fs::write(dir.join(format!("{name}-wal")), log).unwrap();
+        }
+        assert!(move_aside(&dir));
+        assert_eq!(std::fs::read(&kept).unwrap(), b"no database");
+        assert_eq!(
+            std::fs::read(dir.join(format!("{}-wal", standby_copy::DIVERGED_FILE))).unwrap(),
+            b"its log"
+        );
+        for d in [&src, &control, &dir] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 
     /// A withdrawal deletes the copy only when one of the owner's own devices this machine trusts signed it, for this machine and the

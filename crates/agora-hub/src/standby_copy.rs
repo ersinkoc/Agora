@@ -872,11 +872,55 @@ pub fn raise_grant_floor(
     replace(&tmp, &dir.join(SERIAL_FILE)).map_err(io)
 }
 
+/// SQLite's files beside a database: its write-ahead log, that log's index, and a rollback journal.
+pub const SQLITE_BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// Writes what the copy's write-ahead log holds into its database file. Whether it did: a file SQLite cannot open, or one still in use,
+/// keeps its log as it is.
+pub fn fold_log(dir: &Path) -> bool {
+    let copy = dir.join(COPY_FILE);
+    // Never made here: a missing copy is nothing to fold.
+    let Ok(conn) = rusqlite::Connection::open_with_flags(
+        &copy,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return false;
+    };
+    // Else the close itself folds what it can and deletes the log, also one it could not read.
+    if conn
+        .set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        )
+        .is_err()
+    {
+        return false;
+    }
+    let folded = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .is_ok_and(|busy| busy == 0);
+    let folded = conn.close().is_ok() && folded;
+    if folded {
+        // Empty now. A rollback journal stays: SQLite deletes one it has played back, so one still here is still needed.
+        for ext in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(dir.join(format!("{COPY_FILE}{ext}")));
+        }
+    }
+    folded
+}
+
 /// Removes the copy and everything beside it (the owner's verified withdrawal only): [`delete_copy_only`] and a copy set aside after
-/// it diverged.
+/// it diverged, also one whose move was cut short (`.new`), each with its SQLite files.
 pub fn delete(dir: &Path) {
     delete_copy_only(dir);
-    let _ = std::fs::remove_file(dir.join(DIVERGED_FILE));
+    for name in [DIVERGED_FILE.to_string(), format!("{DIVERGED_FILE}.new")] {
+        let _ = std::fs::remove_file(dir.join(&name));
+        for ext in SQLITE_BESIDE {
+            let _ = std::fs::remove_file(dir.join(format!("{name}{ext}")));
+        }
+    }
 }
 
 /// Removes the copy (its database, WAL, a snapshot being received, the position), leaving a copy set aside after it diverged.
