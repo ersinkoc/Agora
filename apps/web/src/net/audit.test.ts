@@ -11,13 +11,13 @@ describe('audit', () => {
       { id: 2, at_ms: 20, who: 'eda', session: 'a1b2c3', action: 'AgentStop', node: 'n1', outcome: 'auth.forbidden' },
     ])); }) as unknown as typeof fetch;
     const r = await loadAudit('tok', 'eda', f);
-    expect(seen).toBe('/api/audit?limit=500&who=eda');
+    expect(seen).toBe('/api/audit?limit=501&who=eda');
     expect(r.ok && r.rows.map((x) => x.id)).toEqual([2, 1]);
     // A row from a hub that predates sessions in the trail has none.
     expect(r.ok && r.rows.map((x) => x.session)).toEqual(['a1b2c3', '']);
     // F519062: text no id can come of is nobody's: no rows, and the hub is not asked for everyone's.
     seen = '';
-    expect(await loadAudit('tok', '&', f)).toEqual({ ok: true, rows: [] });
+    expect(await loadAudit('tok', '&', f)).toEqual({ ok: true, rows: [], older: false });
     expect(seen).toBe('');
   });
   // F519062: a person's id keeps the letters of their name ("Ayşe K." is `ayşe-k` on the hub), sent percent-encoded.
@@ -25,7 +25,7 @@ describe('audit', () => {
     let seen = '';
     const f = (async (url: string) => { seen = url; return new Response('[]'); }) as unknown as typeof fetch;
     await loadAudit('tok', 'ayşe-k', f);
-    expect(seen).toBe('/api/audit?limit=500&who=ay%C5%9Fe-k');
+    expect(seen).toBe('/api/audit?limit=501&who=ay%C5%9Fe-k');
   });
   // F519062: the Person field is free text; what is typed is made into an id as the hub makes one of a name (`Users::add`).
   it('asks for the id the hub made of the name typed', async () => {
@@ -41,7 +41,17 @@ describe('audit', () => {
     expect(await who('a b&c')).toBe('a-b-c');
     // Nothing an id can come of: nobody's, and the hub is not asked.
     expect(await who('..')).toBeUndefined();
-    expect(await loadAudit('tok', ' - ', f)).toEqual({ ok: true, rows: [] });
+    expect(await loadAudit('tok', ' - ', f)).toEqual({ ok: true, rows: [], older: false });
+  });
+  // F519063: the page shows the newest 500; one more is asked for so it can say that older ones are left out.
+  it('keeps the newest 500 and says when older ones are left out', async () => {
+    const many = (n: number) => reply(200, Array.from({ length: n }, (_, i) => ({ id: i + 1, at_ms: (i + 1) * 10, who: 'eda', action: 'AgentStop', node: 'n1', outcome: 'ok' })));
+    const cut = await loadAudit('tok', '', many(501));
+    if (!cut.ok) throw new Error('not ok');
+    expect([cut.rows.length, cut.rows[0]?.id, cut.rows.at(-1)?.id, cut.older]).toEqual([500, 501, 2, true]);
+    const whole = await loadAudit('tok', '', many(500));
+    if (!whole.ok) throw new Error('not ok');
+    expect([whole.rows.length, whole.older]).toEqual([500, false]);
   });
   // K14: a minute of terminal input is written when the minute closes and says when it began; by time, it sits where it happened.
   it('orders by time, not by order of writing, and keeps a rolled-up minute\'s count', async () => {
@@ -86,7 +96,7 @@ describe('audit', () => {
     }]));
     expect(r).toEqual({ ok: true, rows: [{
       id: 1, atMs: 10, who: 'Ow\\u{3164}ner', session: 'se\\u{202e}ssion', action: 'cu\\u{2066}stom', node: 'no\\u{2800}de', agentId: '', outcome: 'er\\u{34f}ror',
-    }] });
+    }], older: false });
   });
   it('verifies audit metadata across control and private-use characters', async () => {
     const r = await loadAudit('tok', '', reply(200, [{

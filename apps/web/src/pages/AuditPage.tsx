@@ -66,6 +66,7 @@ export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult
           })}
         </ul>
       )}
+      {result?.ok && result.older ? <p className="m-0 border-t border-line px-4 py-3 text-sm text-muted">{t('audit-older-left-out', { count: result.rows.length })}</p> : null}
     </SettingsCard>
   );
 }

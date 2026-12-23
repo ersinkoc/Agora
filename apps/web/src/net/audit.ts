@@ -8,7 +8,11 @@ export interface AuditRow { id: number; atMs: number; who: string; session: stri
   /** K18: the device a decision names (the signer as the machine reported it, never verified by the hub). */
   device?: string }
 
-export type AuditResult = { ok: true; rows: AuditRow[] } | { ok: false; reason: 'owner-only' | 'signed-out' | 'failed' };
+/** `older`: the trail holds rows older than these, left out (F519063). */
+export type AuditResult = { ok: true; rows: AuditRow[]; older: boolean } | { ok: false; reason: 'owner-only' | 'signed-out' | 'failed' };
+
+/** The most rows the page shows; one more is asked for, so it knows whether older ones are left out. */
+export const AUDIT_SHOWN = 500;
 
 // F519062: a person's id is made of the letters and digits of their name and dashes (the hub's `Users::add`: "Ayşe K." is `ayşe-k`).
 const LETTER_OR_DIGIT = /^[\p{Alphabetic}\p{N}]$/u;
@@ -26,8 +30,9 @@ export function personId(typed: string): string {
 export async function loadAudit(token: string, who: string, fetcher: typeof fetch = (...a) => fetch(...a)): Promise<AuditResult> {
   // What was typed, as the id the hub made of that name; text no id can come of is nobody's: no rows, never everyone's.
   const id = personId(who);
-  if (who.trim() && !id) return { ok: true, rows: [] };
-  const query = id ? `?limit=500&who=${encodeURIComponent(id)}` : '?limit=500';
+  if (who.trim() && !id) return { ok: true, rows: [], older: false };
+  const limit = `?limit=${AUDIT_SHOWN + 1}`;
+  const query = id ? `${limit}&who=${encodeURIComponent(id)}` : limit;
   let res: Response;
   try {
     res = await fetcher(`/api/audit${query}`, { headers: { authorization: `Bearer ${token}` } });
@@ -44,7 +49,11 @@ export async function loadAudit(token: string, who: string, fetcher: typeof fetc
     const rows = raw.map((r): AuditRow => ({ id: r.id, atMs: r.at_ms, who: visible(r.who), session: visible(r.session ?? ''), action: visible(r.action), node: visible(r.node), agentId: visible(r.agent_id ?? ''), outcome: visible(r.outcome),
       ...(typeof r.count === 'number' && Number.isSafeInteger(r.count) && r.count > 0 ? { count: r.count } : {}),
       ...(typeof r.requested_device_id === 'string' && r.requested_device_id ? { device: visible(r.requested_device_id) } : {}) }));
-    return { ok: true, rows: rows.sort((a, b) => b.atMs - a.atMs || b.id - a.id) };
+    // The hub sends the newest by order of writing: the one more asked for is the oldest written, left out.
+    const older = rows.length > AUDIT_SHOWN;
+    const oldest = Math.min(...rows.map((r) => r.id));
+    const shown = older ? rows.filter((r) => r.id !== oldest) : rows;
+    return { ok: true, rows: shown.sort((a, b) => b.atMs - a.atMs || b.id - a.id), older };
   } catch {
     return { ok: false, reason: 'failed' };
   }
