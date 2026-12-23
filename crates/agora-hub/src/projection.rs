@@ -20,7 +20,7 @@ use agora_protocol::v1::{AgentState, Event};
 use prost::Message;
 
 use crate::ca::RESERVED_HUB_ID;
-use crate::store::{EventStore, StoreError};
+use crate::store::{EventStore, ReplayPage, StoreError};
 
 pub(crate) mod jobs;
 mod local_boards;
@@ -3153,19 +3153,20 @@ impl View {
         let (mut view, mut pos) = start.unwrap_or_default();
         let mut forged = view.distrusted_until > 0;
         let mut read = 0u64;
+        let mut page = ReplayPage::default();
         loop {
-            let batch = store.events_after(pos, 1000)?;
-            if batch.is_empty() {
+            store.replay_page(pos, 1000, &mut page)?;
+            if page.is_empty() {
                 if forged {
                     view.distrusted_until = pos;
                 }
                 return Ok((view, pos, read));
             }
-            for e in batch {
-                pos = e.pos;
+            for (at, payload) in page.iter() {
+                pos = at;
                 read += 1;
                 // A payload that does not decode was stored by a newer build; skip it rather than fail.
-                if let Ok(ev) = Event::decode(e.payload.as_slice()) {
+                if let Ok(ev) = Event::decode(payload) {
                     forged |= is_forged(&ev);
                     if view.brings_back(&ev) {
                         view.remembered_at = pos;

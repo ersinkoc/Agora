@@ -720,6 +720,27 @@ maintainer's; it is card t-6820 ("Decide: ADR-0135 decision 2").
 
 **Update 2026-12-15 (t-6820, built):** the hub now makes a replay checkpoint (a byte copy of its projection and task history, in two private files `hub.db.replay.0` and `.1` beside the database, never in it) from a thread of its own: after 50 000 new events, hourly if anything is new, and at a clean stop. A start reads the newest one that is whole, from this build and still true of the log, and replays only the events after it; anything else replays the whole log. On the same real log copy (quiet window, three runs, view, task history and position equal to the whole-log start at every cut): whole log 700 / 708 / 741 ms; checkpoint 1 000 events back 8 / 7 / 7 ms; 50 000 back 75 / 79 / 80 ms; half the log back 434 / 429 / 405 ms. The first checkpoint of a hub that has none costs a background replay of about 660 ms; a stop's last one costs 12 to 75 ms (and none when the newest is over 100 000 events behind), with a 1 s wait (about 2 s at most if a write is still running).
 
+#### Where a whole replay spends its time (t-14091, 2026-12-24)
+
+`crates/agora-hub/tests/replay_split.rs` (ignored; release build) makes a log of 500 000 events with the shares of the real one of
+2026-12-13, 7 nodes and 490 agents, and prints the thread's processor time for each part. Blackview (Ryzen 5 7430U, Linux), one other
+cargo run beside it, median of five passes (lowest to highest):
+
+| Part | Processor time |
+| --- | --- |
+| Read, every row copied out of SQLite (before) | 211 ms (205–214) |
+| Read, a page of payloads in one buffer (now) | 104 ms (101–106) |
+| Read into one buffer, and decode | 211 ms (204–219) |
+| Whole replay before: copied read, decode, fold | 552 ms (532–585) |
+| Whole replay now, `View::rebuild` | 445 ms (433–458) |
+
+A replay needs an event's position and payload only, so `EventStore::replay_page` reads a page of them into one buffer that is used
+again, instead of making a list of rows with the producer's name in each: 19% less. The store is held for the read alone, for less
+time than before, so the hourly checkpoint of a hub at work keeps its writes waiting less. The rest is about a quarter for decoding
+and half for the fold: from 0.1 to 1.1 µs for each common kind (a message most, then a lease), no single part of it stands out. An
+earlier run beside more programs took 2.6 times as long for the same work and gave the same share, so compare the rows of one run,
+not runs with each other. Clock time was too uneven for a figure of a start.
+
 ### What a returning window costs the hub (t-13514, 2026-12-22)
 
 A window that comes back with a cursor gets the events it missed, up to 10 000 of them or 8 MiB. Up to 0.3.93 the hub decoded them all

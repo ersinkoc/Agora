@@ -127,8 +127,55 @@ pub trait EventStore {
     fn acked(&self, producer: &str) -> Result<u64, StoreError>;
     /// Events with a global position greater than `after`, oldest first, at most `limit`.
     fn events_after(&self, after: u64, limit: usize) -> Result<Vec<StoredEvent>, StoreError>;
+    /// The same page for a replay, which needs only each event's position and payload: into `page`, whose room is used again for every
+    /// page. The store is free again when this returns, so a hub at work waits for the read alone, not for what the replay does with it.
+    fn replay_page(
+        &self,
+        after: u64,
+        limit: usize,
+        page: &mut ReplayPage,
+    ) -> Result<(), StoreError> {
+        page.clear();
+        for e in self.events_after(after, limit)? {
+            page.push(e.pos, &e.payload);
+        }
+        Ok(())
+    }
     fn setting(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError>;
     fn set_setting(&self, key: &str, value: &[u8]) -> Result<(), StoreError>;
+}
+
+/// One page of the log for a replay ([`EventStore::replay_page`]): the payloads one after another in one buffer, so an event costs no
+/// allocation of its own.
+#[derive(Debug, Default)]
+pub struct ReplayPage {
+    bytes: Vec<u8>,
+    /// Each event's position and where its payload ends in `bytes`.
+    ends: Vec<(u64, usize)>,
+}
+
+impl ReplayPage {
+    fn clear(&mut self) {
+        self.bytes.clear();
+        self.ends.clear();
+    }
+
+    fn push(&mut self, pos: u64, payload: &[u8]) {
+        self.bytes.extend_from_slice(payload);
+        self.ends.push((pos, self.bytes.len()));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    /// Each event's position and payload, oldest first.
+    pub fn iter(&self) -> impl Iterator<Item = (u64, &[u8])> {
+        let mut from = 0;
+        self.ends
+            .iter()
+            .map(move |&(pos, to)| (pos, &self.bytes[std::mem::replace(&mut from, to)..to]))
+    }
 }
 
 /// Why a standby's copy did not take events ([`SqliteStore::append_replica`]).
@@ -2359,6 +2406,26 @@ impl EventStore for SqliteStore {
         rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 
+    fn replay_page(
+        &self,
+        after: u64,
+        limit: usize,
+        page: &mut ReplayPage,
+    ) -> Result<(), StoreError> {
+        page.clear();
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT pos, payload FROM events WHERE pos > ?1 ORDER BY pos LIMIT ?2",
+        )?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut rows = stmt.query(params![to_i64(after)?, limit])?;
+        while let Some(row) = rows.next()? {
+            let payload = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
+            page.push(to_u64(row.get(0)?), payload);
+        }
+        Ok(())
+    }
+
     fn setting(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let conn = self.lock()?;
         if crate::board_cards::is_board_key(key) {
@@ -2520,6 +2587,23 @@ mod tests {
         let next = s.events_after(first[1].pos, 10).unwrap();
         assert_eq!(next.iter().map(|e| e.pos).collect::<Vec<_>>(), [3, 4, 5]);
         assert!(s.events_after(5, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_replay_page_holds_the_same_events_as_events_after() {
+        let s = store();
+        // An empty payload and one longer than the others keep their own bounds.
+        for (i, payload) in [&b"a"[..], b"", b"longer", b"b"].into_iter().enumerate() {
+            s.append("n", i as u64 + 1, 0, payload).unwrap();
+        }
+        let mut page = ReplayPage::default();
+        for (after, limit) in [(0, 3), (3, 3), (1, 2), (4, 3)] {
+            s.replay_page(after, limit, &mut page).unwrap();
+            let want = s.events_after(after, limit).unwrap();
+            let want: Vec<(u64, &[u8])> = want.iter().map(|e| (e.pos, &e.payload[..])).collect();
+            assert_eq!(page.iter().collect::<Vec<_>>(), want, "after {after}");
+            assert_eq!(page.is_empty(), want.is_empty());
+        }
     }
 
     #[test]

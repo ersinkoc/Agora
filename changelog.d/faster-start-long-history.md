@@ -1,0 +1,1 @@
+- Agora starts faster after an update when it has a long history.
