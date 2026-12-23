@@ -1,6 +1,7 @@
 # 0100. The terminal repaint carries the program's modes and its history
 Status: Accepted; Amendment A Accepted 2026-12-08, option (b) (an in-band repaint for a client that watches again, t-4606); Amendment B
-Accepted 2026-12-19, option (c) (a window that missed output while away takes the node's history again, t-8862)
+Accepted 2026-12-19, option (c) (a window that missed output while away takes the node's history again, t-8862); Amendment C
+Proposed 2026-12-23 (an ended agent's last output stays readable for a while, F519130)
 Date: 2026-11-22
 Accepted: 2026-11-22 (the maintainer, in the merger chat: "Kabul, şema dahil" to the question that described decision 1, the modes in the
 repaint with no schema change, and decision 2, the history before the repaint with the new optional `TerminalSubscribe.history_lines`
@@ -447,6 +448,40 @@ action in en and tr; `docs/ux/terminal-fidelity.md` and decision 2's "What windo
 1. Which behaviour: (a), (b), (c) or (d)? Proposed: (c).
 2. In (c), should a pane whose history is longer than the node's rebuild by itself after a long outage (for example more than a
    minute away), rather than only offer it? Proposed: no; a person's older lines are only replaced on their click.
+
+## Amendment C (Proposed 2026-12-23, F519130): an ended agent's last output stays readable for a while
+
+**Context.** A person's terminal agent ends (`exit`, a crash, a stop). A window open at that moment still shows its output; after a
+reload, or on the phone, it is gone, although the machine runs on. The node drops it: the supervisor lets go of the terminal in the
+same step that says the agent ended, and the emulator (the screen, 2000 lines, the modes) goes with the process. That has been so
+since the first supervisor (2026-11-07); no decision chose it.
+
+**Proposed decision.** When a terminal agent's process ends and is not about to be restarted, the node keeps in its memory what a
+window that asks for history would be sent at that moment (decision 2): the history frames, the last screen, its size and how the
+process ended. Not the emulator.
+
+- **Limits.** The newest 16 ended agents of the node, 8 MiB together, the oldest out first; one agent takes at most the 512 KiB of
+  history decision 2 allows, and its screen.
+- **Dropped** when the agent runs again, when it is removed from the list (this replaces "the scrollback stays" of ADR-0053 and ADR-0108
+  for this copy: nobody could reach it afterwards), over the limits, 24 hours after the end, and when the node ends.
+- **Never on disk, never in the event store, never kept by the hub.** `docs/security/privacy.md` stays as it is.
+- **Who reads it:** who may watch the agent's terminal live (`TerminalSubscribe`'s scope and grants), checked at each request.
+- **No schema change.** A subscription is answered with the frames it has today for a process that has just ended: history, screen, size,
+  exit. Typing and resizing are refused as they are now.
+
+**What it costs.** Memory: 2000 lines of 100 characters are about 200 KB, against 3.9 MB for the emulator with 3000 lines printed
+(`docs/design/performance.md`). The copy is made once, at the end, off the supervisor's lock; the build measures it in `agora-bench`.
+Privacy: a secret printed in a terminal stays readable up to a day longer, for the same people. The threat model's "Terminal output"
+row then says so: "An ended agent's last screen and history stay in the node's memory for at most 24 hours (16 agents, 8 MiB)".
+
+**Not covered.** Output from before a restart of the node; the main screen under a full-screen program (decision 2: the last screen
+only); chat agents, whose conversation is kept already (ADR-0089).
+
+**Alternatives.** (a) As today, and the window says at once that nothing was kept (that part is a fix of its own and needs no
+decision). (b) Keep the emulator: simplest, but up to 10 MB an agent. (c) Keep it on disk: survives a restart, but puts terminal output,
+secrets included, into files, which `privacy.md` turns off by default.
+
+**Question for the maintainer.** Keep it as proposed (recommended), with other limits, or not at all? Nothing is built before the answer.
 
 ## Status of the build (2026-12-13, t-6792)
 
