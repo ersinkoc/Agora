@@ -19,11 +19,14 @@ Group by **Column**, **Agent** or, for a project on multiple machines, **Machine
 ## 2. Add tasks
 
 As the hub owner, choose **Add task** on a shared board. Enter a **Title**, for example “Document the --verbose option”.
-**Description**, **Priority**, **Labels** and **Depends on** are optional. Choose **Add task** to put it in **Backlog**.
+**Description**, **Priority** and **Labels** are optional. Once the board has a task, **Depends on** lets you choose
+a task that must finish first. Choose **Add task** to put your first task in **Backlog**.
 To put a new task straight into **To do**, use the plus button in that column when available.
 
 If **Add task** is missing, check that you are connected as the owner. On a board kept on one machine,
-ask an agent on that machine to add the task.
+ask an agent on that machine to add the task. To share the board across machines, [add a machine](add-a-machine.md)
+and start an agent there in a checkout with the same [project identity](../../README.md#get-started).
+Each project has its own board.
 
 You can also ask a running agent that has Agora's tools to add tasks for its project ([Start an agent](add-an-agent.md)).
 In the agent's terminal or chat, ask in your own words:

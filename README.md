@@ -11,6 +11,8 @@ for what's implemented and where it has been tested.
 
 [![Home in the window: its head says 4 agents on 2 machines and 1 needs you; Claude Code's request to run the checkout tests comes first with Review, Deny and Allow, then the agents as cards under Working and Stopped or idle, each with its machine and project](docs/screenshots/0.3.87/home-dark.png)](docs/screenshots/README.md#the-window-in-0387)
 
+The screenshots on this page show version 0.3.87. The phone navigation has changed since then.
+
 ## Get started
 
 New here? The [step-by-step guides](docs/guides/README.md) go from installing to agents on several machines and a team.

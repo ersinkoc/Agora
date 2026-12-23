@@ -38,7 +38,7 @@ A link-local IPv6 address (one that starts with `fe80:`) can't be opened in a br
 ## 2. Open your Agora for new machines
 
 **In the window**, choose **Back to Home** if you are in an agent's own view. Open **Machines** on the left and choose
-**Add a machine** at the top of the page, then **Allow a new machine to join**. It says "Open for new machines. It closes in 9 min."
+**Add a machine** at the top of the page, then **Allow a new machine to join**. It shows **Open for new machines** and the time left.
 To jump to the control, search for **Allow a new machine to join** in the search box. You can open search with ⌘K on a Mac or
 Ctrl+K elsewhere.
 
@@ -127,6 +127,16 @@ app has a line of its own in that list.
 
 If agents on the new machine will take tasks from a flow, open **Machines**, choose the machine, then open **Permissions** and
 **Flow permission**. See [Let a machine take part in a flow](flow-permission.md) to choose which permission it needs and set it locally.
+
+## Remove a machine from the list
+
+If the machine is still running, save your work there first. Stop its local service and agents as in
+[Remove Agora](install.md#remove-agora), step 1. Forgetting a machine from the window cannot stop its agents.
+
+In **Machines**, choose the offline machine, then **Updates** → **Forget…**. Check the machine ID in the question,
+especially if two machines have the same name. To require a new join code, select **Also refuse it if it connects again**.
+Otherwise the machine can come back when it reconnects. Confirm with **Forget** followed by the machine name.
+Its history and usage stay.
 
 ## Check the connection from a terminal
 
