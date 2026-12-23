@@ -2188,7 +2188,10 @@ where
         return Err(LinkError::Refused(ErrorCode::HubSuperseded.as_str().into()));
     }
     if let Some(p) = &record {
-        crate::hub_record::note_connected(&p.dir, welcome.hub_epoch);
+        let (dir, epoch) = (p.dir.clone(), welcome.hub_epoch);
+        // Written only when the epoch changed.
+        let note = move || crate::hub_record::note_connected(&dir, epoch);
+        let _ = tokio::task::spawn_blocking(note).await;
     }
     if let (Some(out), Some(spawner), true) = (
         mesh_out,
@@ -2340,7 +2343,13 @@ where
             .as_slice(),
     )
     .map_err(|_| LinkError::Transport("bad resume".into()))?;
-    let replay = up.on_resume_ok(&ok)?;
+    let mut heard = Heard::now();
+    let (mut up, replay) = beside(&mut conn, live, stop, &mut heard, move || {
+        let replay = up.on_resume_ok(&ok);
+        (up, replay)
+    })
+    .await?;
+    let replay = replay?;
     accepted.store(true, Ordering::Release);
     send_replay(&mut conn, replay, live.deadline).await?;
 
@@ -2358,25 +2367,41 @@ where
             crate::grants::now_ms(),
         );
     }
-    // When the hub was last heard from: any frame counts, a `PONG` is only what an idle hub sends.
-    let mut last_heard = tokio::time::Instant::now();
+    // Any frame counts, a `PONG` is only what an idle hub sends.
+    heard.at = tokio::time::Instant::now();
+    // t-13496: no step of this loop waits for the disk. A batch is read, and an acknowledgement kept, beside it.
+    let mut reading: Option<tokio::task::JoinHandle<crate::uplink::BatchRead>> = None;
+    let mut read = None;
+    let acks = crate::uplink_disk::Acks::default();
     let mut waited = Wake::now();
     while !stop.load(Ordering::Acquire) {
         // First: after a suspension the silence deadline has passed too, but this one redials at once.
         if waited.jumped(live.suspended_after) {
             return Err(LinkError::Suspended);
         }
-        if last_heard.elapsed() >= live.deadline {
+        if heard.at.elapsed() >= live.deadline {
             return Err(LinkError::Silent);
         }
         posts.expire(live.post_deadline);
-        for payload in up.next_batch(BATCH)? {
-            put(
-                &mut conn,
-                &frame(STREAM_EVENTS, kinds::EVENT, payload),
-                limit,
-            )
-            .await?;
+        // Taken here and not only where the loop waits: a hub that sends without a pause must not hold the node's events up.
+        if reading.as_ref().is_some_and(|r| r.is_finished()) {
+            if let Some(done) = reading.take() {
+                read = Some(done.await);
+            }
+        }
+        if let Some(batch) = read.take() {
+            let batch = batch.map_err(|e| LinkError::Transport(e.to_string()))?;
+            for payload in up.take_batch(batch)? {
+                put(
+                    &mut conn,
+                    &frame(STREAM_EVENTS, kinds::EVENT, payload),
+                    limit,
+                )
+                .await?;
+            }
+        }
+        if reading.is_none() {
+            reading = up.batch_due(BATCH)?.map(tokio::task::spawn_blocking);
         }
         // ADR-0171 (t-5890 step 2b): the clones' progress lines, memory only (kept by the sink only while this link agreed).
         for line in sink.take_clone_lines() {
@@ -2462,7 +2487,12 @@ where
         waited = Wake::now();
         let received = tokio::select! {
             biased;
-            r = tokio::time::timeout(TICK, conn.recv()) => r,
+            r = tokio::time::timeout(TICK, heard.next(&mut conn)) => r,
+            done = async { match reading.as_mut() { Some(r) => r.await, None => std::future::pending().await } } => {
+                reading = None;
+                read = Some(done);
+                continue;
+            }
             Some(answer) = answers.recv() => {
                 if waited.jumped(live.suspended_after) {
                     return Err(LinkError::Suspended);
@@ -2583,7 +2613,7 @@ where
             }
         };
         if let Ok(Ok(Some(_))) = &received {
-            last_heard = tokio::time::Instant::now();
+            heard.at = tokio::time::Instant::now();
         }
         match received {
             Err(_) => {}
@@ -2593,7 +2623,7 @@ where
                 (STREAM_CONTROL, kinds::PONG) => budget.pong(&f.payload),
                 (STREAM_EVENTS, kinds::EVENT_ACK) => {
                     if let Ok(a) = EventAck::decode(f.payload.as_slice()) {
-                        up.on_ack(a.up_to_seq);
+                        acks.take(sink, a.up_to_seq);
                     }
                 }
                 // t-6238: the hub holds another event at this number and ends the link after this frame; the node keeps the event in
@@ -3147,8 +3177,13 @@ where
                         if waited.jumped(live.suspended_after) {
                             return Err(LinkError::Suspended);
                         }
-                        let replay = up.on_gap(r.from_seq)?;
-                        send_replay(&mut conn, replay, limit).await?;
+                        let (back, replay) = beside(&mut conn, live, stop, &mut heard, move || {
+                            let replay = up.on_gap(r.from_seq);
+                            (up, replay)
+                        })
+                        .await?;
+                        up = back;
+                        send_replay(&mut conn, replay?, limit).await?;
                         // F1700 (review of #1221): a slow resync announcement is not a suspension either.
                         waited = Wake::now();
                     }
@@ -3159,6 +3194,114 @@ where
     }
     conn.close().await;
     Ok(())
+}
+
+/// When the hub was last heard from, and the frames it sent while the node was not ready for them.
+struct Heard {
+    at: tokio::time::Instant,
+    kept: std::collections::VecDeque<Frame>,
+    /// The payloads in `kept`, in bytes.
+    bytes: usize,
+    /// How the connection ended after those, when it did.
+    end: Option<Result<(), TransportError>>,
+}
+
+/// How much [`beside`] takes in, as frames and as bytes (one frame may go over); the rest waits in the connection.
+const HEARD_KEPT: usize = 1024;
+const HEARD_KEPT_BYTES: usize = 4 * 1024 * 1024;
+
+impl Heard {
+    fn now() -> Self {
+        Self {
+            at: tokio::time::Instant::now(),
+            kept: std::collections::VecDeque::new(),
+            bytes: 0,
+            end: None,
+        }
+    }
+
+    fn keep(&mut self, f: Frame) {
+        self.at = tokio::time::Instant::now();
+        self.bytes += f.payload.len();
+        self.kept.push_back(f);
+    }
+
+    fn full(&self) -> bool {
+        self.kept.len() >= HEARD_KEPT || self.bytes >= HEARD_KEPT_BYTES
+    }
+
+    /// The next frame: first those kept. One given up while waiting loses nothing.
+    async fn next<S>(&mut self, conn: &mut Conn<S>) -> Result<Option<Frame>, TransportError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        if let Some(f) = self.kept.pop_front() {
+            self.bytes -= f.payload.len();
+            return Ok(Some(f));
+        }
+        match self.end.take() {
+            Some(end) => end.map(|()| None),
+            None => conn.recv().await,
+        }
+    }
+}
+
+/// Runs `work`, which may wait for the disk, beside the connection (t-13496): the hub keeps hearing from this node, a silent hub and a stop
+/// are still seen, and what the hub sends is kept for afterwards. Work given up runs to its end by itself, as any other disk work.
+async fn beside<S, T: Send + 'static>(
+    conn: &mut Conn<S>,
+    live: Liveness,
+    stop: &AtomicBool,
+    heard: &mut Heard,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, LinkError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut work = tokio::task::spawn_blocking(work);
+    let mut last_ping = tokio::time::Instant::now();
+    let mut waited = Wake::now();
+    loop {
+        // A turn is at most [`TICK`] long whatever the disk does, so a longer one is a machine that slept.
+        if waited.jumped(live.suspended_after) {
+            return Err(LinkError::Suspended);
+        }
+        waited = Wake::now();
+        if stop.load(Ordering::Acquire) {
+            return Err(LinkError::Closed);
+        }
+        if heard.end.is_some() && heard.kept.is_empty() {
+            return match heard.end.take() {
+                Some(Err(e)) => Err(e.into()),
+                _ => Err(LinkError::Closed),
+            };
+        }
+        // Nothing is read then, so nothing says that the hub is silent.
+        if heard.full() {
+            heard.at = tokio::time::Instant::now();
+        }
+        if heard.end.is_none() && heard.at.elapsed() >= live.deadline {
+            return Err(LinkError::Silent);
+        }
+        if heard.end.is_none() && last_ping.elapsed() >= live.ping_every {
+            let ping = frame(STREAM_CONTROL, kinds::PING, Vec::new());
+            put(conn, &ping, live.deadline).await?;
+            last_ping = tokio::time::Instant::now();
+        }
+        tokio::select! {
+            biased;
+            done = &mut work => return done.map_err(|e| LinkError::Transport(e.to_string())),
+            got = conn.recv(), if heard.end.is_none() && !heard.full() => match got {
+                Ok(Some(f)) => {
+                    heard.keep(f);
+                }
+                // What it said before (why it refused an event) is still to be read; the conversation then ends as it would have.
+                Ok(None) => heard.end = Some(Ok(())),
+                Err(e) => heard.end = Some(Err(e)),
+            },
+            () = tokio::time::sleep(TICK) => {}
+        }
+    }
 }
 
 /// After the hub said where to start: when the node no longer has those events it tells the hub before sending any more
@@ -4703,10 +4846,11 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                     // otherwise starts it over, a dial that failed does not.
                     let mut refusals = 0u32;
                     let mut last = String::new();
+                    let notes = crate::uplink_disk::Notes::start();
                     let note = |s: crate::link_state::LinkState| {
-                        if let Some(d) = &link.state_dir {
+                        if let Some(d) = link.state_dir.clone() {
                             // One that is not kept is written again with the next dial.
-                            s.write(d);
+                            notes.write(None, move || s.write(&d));
                         }
                     };
                     note(crate::link_state::LinkState::Connecting);
@@ -4789,14 +4933,24 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                             }
                             None => link.clone(),
                         };
+                        // The offers this dial says, read once: the `Hello` carries this value and the watcher compares against it, so a
+                        // change at any moment after it is seen.
+                        let (dir, holder) =
+                            (dialled.state_dir.clone(), dialled.holder_confined.clone());
+                        let read = tokio::task::spawn_blocking(move || {
+                            offers_for(dir.as_deref(), holder.as_deref())
+                        });
+                        let dialled_offers = match read.await {
+                            Ok(offers) => offers,
+                            Err(e) => {
+                                crate::log_line!("hub link: this machine's offers: {e}");
+                                let wait = redial.next(false, std::time::Instant::now(), 0);
+                                hold_off(wait, &stop, Wake::now).await;
+                                continue;
+                            }
+                        };
                         // `up` is written as soon as the hub has taken the connection, not when it ends.
                         let r = {
-                            // The offers this dial says, read once: the `Hello` carries this value and the watcher compares against it,
-                            // so a change at any moment after it is seen.
-                            let dialled_offers = offers_for(
-                                dialled.state_dir.as_deref(),
-                                dialled.holder_confined.as_deref(),
-                            );
                             let connected_url = std::sync::Mutex::new(None);
                             let run = run_once_noting(
                                 &dialled,
@@ -4817,20 +4971,18 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                         source.accepted(&pem);
                                     }));
                                 }
-                                if let Some(dir) = &dialled.state_dir {
+                                if let Some(dir) = dialled.state_dir.clone() {
                                     let url = connected_url.lock().ok().and_then(|url| url.clone());
-                                    let write = || match &url {
+                                    let ca = dialled.ca_pem.clone();
+                                    let node = sink.node_id().to_string();
+                                    notes.write(Some(NOTE_AGAIN), move || match &url {
                                         Some(url) => {
                                             crate::link_state::LinkState::write_connected(
-                                                dir,
-                                                sink.node_id(),
-                                                url,
-                                                &dialled.ca_pem,
+                                                &dir, &node, url, &ca,
                                             )
                                         }
-                                        None => crate::link_state::LinkState::Up.write(dir),
-                                    };
-                                    crate::link_state::until_kept(NOTE_AGAIN, write).await;
+                                        None => crate::link_state::LinkState::Up.write(&dir),
+                                    });
                                 }
                                 std::future::pending::<()>().await;
                             };
@@ -4943,6 +5095,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                             redial = Redial::default();
                         }
                     }
+                    notes.end().await;
                 });
             })?
     };
@@ -7431,6 +7584,355 @@ mod tests {
         );
         assert_eq!(taken, Some(offered), "taken on the same link, no new offer");
         assert_eq!(untrusted, None);
+    }
+
+    /// t-13496: while the disk holds the event log for longer than a sleep, or a silent hub, would be allowed (a batch waits to be read, an
+    /// acknowledgement to be written), the hub keeps hearing from the node and the link stays; afterwards everything arrives, in order, once.
+    #[test]
+    fn a_busy_disk_does_not_drop_the_link() {
+        const EVENTS: u64 = 1000;
+        const BUSY: Duration = Duration::from_millis(1200);
+        let dir = std::env::temp_dir().join(format!("agora-link-{}-busy", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+        (0..EVENTS).for_each(|i| sink.node_resources("n1", 1, u32::try_from(i).unwrap(), 0));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (r, pings, seqs) = rt.block_on(async {
+            let (node_io, hub_io) = tokio::io::duplex(64 * 1024);
+            let (log, hub_stop) = (Arc::clone(&sink), Arc::clone(&stop));
+            let hub = tokio::spawn(async move {
+                let mut c = ws::accept(hub_io).await.unwrap();
+                assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::HELLO);
+                let welcome = Welcome {
+                    chosen_generation: 1,
+                    ..Default::default()
+                };
+                let w = frame(STREAM_CONTROL, kinds::WELCOME, welcome.encode_to_vec());
+                c.send(&w).await.unwrap();
+                assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::RESUME);
+                let ok = ResumeOk { from_seq: 1 }.encode_to_vec();
+                c.send(&frame(STREAM_CONTROL, kinds::RESUME_OK, ok))
+                    .await
+                    .unwrap();
+                let (mut seqs, mut busy, mut pings) = (Vec::new(), None, 0);
+                while let Ok(Some(f)) = c.recv().await {
+                    match (f.stream_id, f.kind) {
+                        (STREAM_CONTROL, kinds::PING) => {
+                            let waiting = |t: &std::time::Instant| t.elapsed() < BUSY;
+                            pings += u32::from(busy.as_ref().is_some_and(waiting));
+                            let _ = c.send(&frame(STREAM_CONTROL, kinds::PONG, f.payload)).await;
+                        }
+                        (STREAM_EVENTS, kinds::EVENT) => {
+                            let e = agora_protocol::v1::Event::decode(f.payload.as_slice());
+                            seqs.push(e.unwrap().seq);
+                            if busy.is_none() {
+                                let (tx, held) = tokio::sync::oneshot::channel();
+                                let log = Arc::clone(&log);
+                                std::thread::spawn(move || {
+                                    let _held = log.hold_log();
+                                    let _ = tx.send(());
+                                    std::thread::sleep(BUSY);
+                                });
+                                held.await.unwrap();
+                                busy = Some(std::time::Instant::now());
+                            }
+                            let up_to_seq = seqs.len() as u64;
+                            let ack = EventAck { up_to_seq }.encode_to_vec();
+                            let _ = c.send(&frame(STREAM_EVENTS, kinds::EVENT_ACK, ack)).await;
+                            if up_to_seq == EVENTS {
+                                tokio::time::sleep(Duration::from_millis(100)).await;
+                                hub_stop.store(true, Ordering::Release);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                (pings, seqs)
+            });
+            let conn = ws::connect(node_io, "ws://hub/").await.unwrap();
+            let none = AtomicBool::new(false);
+            let talk = converse(
+                conn, &sink, &stop, None, None, None, None, None, None, FAST, None, &none, None,
+                false, None, None,
+            );
+            let r = tokio::time::timeout(Duration::from_secs(30), talk).await;
+            let (pings, seqs) = hub.await.unwrap();
+            (r, pings, seqs)
+        });
+        // The last acknowledgement is written beside the link, which did not wait for it: the runtime does.
+        drop(rt);
+        let acked = sink.acked();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(r, Ok(Ok(()))), "{r:?}");
+        assert!(pings >= 5, "{pings} pings while the disk was busy");
+        assert!(seqs.iter().copied().eq(1..=EVENTS), "{} events", seqs.len());
+        assert_eq!(acked, EVENTS);
+    }
+
+    /// The node's end of a link on which, once `on`, a whole frame is always waiting to be received: a hub that never pauses.
+    struct Flood {
+        inner: tokio::io::DuplexStream,
+        on: Arc<AtomicBool>,
+        frame: Vec<u8>,
+        at: usize,
+    }
+
+    impl AsyncRead for Flood {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let this = &mut *self;
+            if !this.on.load(Ordering::Acquire) {
+                return std::pin::Pin::new(&mut this.inner).poll_read(cx, buf);
+            }
+            // The runtime's other tasks (the hub) still get their turn.
+            std::task::ready!(tokio::task::coop::poll_proceed(cx)).made_progress();
+            let n = buf.remaining().min(this.frame.len() - this.at);
+            buf.put_slice(&this.frame[this.at..this.at + n]);
+            this.at = (this.at + n) % this.frame.len();
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncWrite for Flood {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            b: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut self.inner).poll_write(cx, b)
+        }
+        fn poll_flush(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+        }
+        fn poll_shutdown(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    /// t-13496 (agent-305's review): a hub that sends without a pause does not hold the node's events up.
+    #[test]
+    fn events_go_out_beside_a_hub_that_never_pauses() {
+        let dir = std::env::temp_dir().join(format!("agora-link-{}-flood", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let got = rt.block_on(async {
+            let (node_io, hub_io) = tokio::io::duplex(64 * 1024);
+            let on = Arc::new(AtomicBool::new(false));
+            let (log, flood, stop) = (
+                Arc::clone(&sink),
+                Arc::clone(&on),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let hub = tokio::spawn(async move {
+                let mut c = ws::accept(hub_io).await.unwrap();
+                assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::HELLO);
+                let welcome = Welcome {
+                    chosen_generation: 1,
+                    ..Default::default()
+                };
+                let w = frame(STREAM_CONTROL, kinds::WELCOME, welcome.encode_to_vec());
+                c.send(&w).await.unwrap();
+                assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::RESUME);
+                let ok = ResumeOk { from_seq: 1 }.encode_to_vec();
+                c.send(&frame(STREAM_CONTROL, kinds::RESUME_OK, ok))
+                    .await
+                    .unwrap();
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                flood.store(true, Ordering::Release);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                (0..200).for_each(|i| log.node_resources("n1", 1, i, 0));
+                let mut events = 0;
+                while let Ok(Some(f)) = c.recv().await {
+                    events += u32::from((f.stream_id, f.kind) == (STREAM_EVENTS, kinds::EVENT));
+                    if events == 200 {
+                        break;
+                    }
+                }
+                events
+            });
+            let pong = frame(STREAM_CONTROL, kinds::PONG, Vec::new());
+            let body = pong.encode(1024).unwrap();
+            let mut raw = vec![0x82, u8::try_from(body.len()).unwrap()];
+            assert!(body.len() < 126, "a frame with a short length");
+            raw.extend(body);
+            let io = Flood {
+                inner: node_io,
+                on,
+                frame: raw,
+                at: 0,
+            };
+            let conn = ws::connect(io, "ws://hub/").await.unwrap();
+            let none = AtomicBool::new(false);
+            let live = Liveness {
+                suspended_after: Duration::from_secs(10),
+                ..SLOW_LIVE
+            };
+            let talk = converse(
+                conn, &sink, &stop, None, None, None, None, None, None, live, None, &none, None,
+                false, None, None,
+            );
+            tokio::select! {
+                r = talk => Err(format!("the link ended: {r:?}")),
+                got = tokio::time::timeout(Duration::from_secs(5), hub) => Ok(got.map(|n| n.unwrap()).ok()),
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, Ok(Some(200)));
+    }
+
+    /// t-13496 (agent-305's review): while the resume waits for the disk, a stop ends the link, a hub that fell silent is noticed, and one that
+    /// answers keeps the link; what that one sent meanwhile is not lost.
+    #[test]
+    fn a_resume_that_waits_for_the_disk_still_sees_a_stop_and_a_silent_hub() {
+        const BUSY: Duration = Duration::from_millis(1500);
+        let run = |name: &str, answers: bool, refuses: bool, stop_after: Option<Duration>| {
+            let dir = std::env::temp_dir()
+                .join(format!("agora-link-{}-resume-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let out = rt.block_on(async {
+                let (node_io, hub_io) = tokio::io::duplex(64 * 1024);
+                let log = Arc::clone(&sink);
+                let hub = tokio::spawn(async move {
+                    let mut c = ws::accept(hub_io).await.unwrap();
+                    assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::HELLO);
+                    let welcome = Welcome {
+                        chosen_generation: 1,
+                        ..Default::default()
+                    };
+                    let w = frame(STREAM_CONTROL, kinds::WELCOME, welcome.encode_to_vec());
+                    c.send(&w).await.unwrap();
+                    assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::RESUME);
+                    let (tx, held) = tokio::sync::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let _held = log.hold_log();
+                        let _ = tx.send(());
+                        std::thread::sleep(BUSY);
+                    });
+                    held.await.unwrap();
+                    let ok = ResumeOk { from_seq: 1 }.encode_to_vec();
+                    c.send(&frame(STREAM_CONTROL, kinds::RESUME_OK, ok))
+                        .await
+                        .unwrap();
+                    if refuses {
+                        let refused = EventRefused {
+                            seq: 7,
+                            ..Default::default()
+                        };
+                        let refused = refused.encode_to_vec();
+                        c.send(&frame(STREAM_EVENTS, kinds::EVENT_REFUSED, refused))
+                            .await
+                            .unwrap();
+                        c.close().await;
+                        std::future::pending::<()>().await;
+                    }
+                    let req = CommandRequest {
+                        request_id: "early".into(),
+                        command: Some(command_request::Command::DirectoryInspect(
+                            Default::default(),
+                        )),
+                        ..Default::default()
+                    };
+                    c.send(&frame(STREAM_COMMANDS, 0, req.encode_to_vec()))
+                        .await
+                        .unwrap();
+                    while let Ok(Some(f)) = c.recv().await {
+                        if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1) {
+                            return true;
+                        }
+                        if answers && (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::PING) {
+                            let _ = c.send(&frame(STREAM_CONTROL, kinds::PONG, f.payload)).await;
+                        }
+                    }
+                    false
+                });
+                let conn = ws::connect(node_io, "ws://hub/").await.unwrap();
+                let stop = Arc::new(AtomicBool::new(false));
+                if let Some(after) = stop_after {
+                    let stop = Arc::clone(&stop);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(after).await;
+                        stop.store(true, Ordering::Release);
+                    });
+                }
+                let none = AtomicBool::new(false);
+                let started = std::time::Instant::now();
+                let talk = converse(
+                    conn, &sink, &stop, None, None, None, None, None, None, FAST, None, &none,
+                    None, false, None, None,
+                );
+                tokio::select! {
+                    // First: the hub's end is what ends the link then.
+                    biased;
+                    answered = hub => { assert!(answered.unwrap()); (None, started.elapsed()) }
+                    r = talk => (Some(r), started.elapsed()),
+                }
+            });
+            drop(rt);
+            let _ = std::fs::remove_dir_all(&dir);
+            out
+        };
+        let (r, took) = run("stop", true, false, Some(Duration::from_millis(200)));
+        assert!(matches!(r, Some(Err(LinkError::Closed))), "{r:?}");
+        assert!(took < Duration::from_millis(1000), "{took:?}");
+        let (r, took) = run("silent", false, false, None);
+        assert!(matches!(r, Some(Err(LinkError::Silent))), "{r:?}");
+        assert!(took < Duration::from_millis(1200), "{took:?}");
+        // It refused an event and closed: that is what is said, however long the disk takes.
+        let (r, took) = run("refuses", true, true, None);
+        assert!(
+            matches!(r, Some(Err(LinkError::EventRefused { seq: 7 }))),
+            "{r:?}"
+        );
+        assert!(took >= Duration::from_millis(1200), "{took:?}");
+        let (r, took) = run("answers", true, false, None);
+        assert!(r.is_none(), "{r:?}");
+        assert!(took >= Duration::from_millis(1200), "{took:?}");
+    }
+
+    /// What a hub sends while the node waits for the disk is bounded in frames and in bytes, and given back in order.
+    #[test]
+    fn what_is_kept_beside_a_slow_disk_is_bounded() {
+        let mut heard = Heard::now();
+        let sized = |n| frame(STREAM_CONTROL, kinds::PONG, vec![0; n]);
+        heard.keep(sized(HEARD_KEPT_BYTES - 1));
+        assert!(!heard.full());
+        heard.keep(sized(1));
+        assert!(heard.full());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (io, peer) = tokio::io::duplex(1024);
+            let (conn, _hub) = tokio::join!(ws::connect(io, "ws://hub/"), ws::accept(peer));
+            let mut conn = conn.unwrap();
+            let first = heard.next(&mut conn).await.unwrap().unwrap();
+            assert_eq!(first.payload.len(), HEARD_KEPT_BYTES - 1);
+        });
+        assert_eq!((heard.bytes, heard.full()), (1, false));
+        (1..HEARD_KEPT).for_each(|_| heard.keep(sized(0)));
+        assert!(heard.full());
     }
 
     /// How long [`SlowOnce`] holds its slow write: longer than [`SLOW_LIVE`]'s `suspended_after`, well within its send deadline

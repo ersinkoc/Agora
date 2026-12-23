@@ -214,13 +214,6 @@ fn write_note(dir: &Path, text: &str) -> bool {
     kept
 }
 
-/// Writes a state that lasts (a link that is up) again until it is kept: nothing else would write it once there is room (t-13343).
-pub(crate) async fn until_kept(every: std::time::Duration, write: impl Fn() -> bool) {
-    while !write() {
-        tokio::time::sleep(every).await;
-    }
-}
-
 fn clip(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -257,9 +250,14 @@ mod tests {
                 assert_eq!(LinkState::read(&dir), None, "control: no room yet");
                 std::fs::remove_dir(dir.join(format!("{FILE}.tmp"))).unwrap();
             };
-            let kept = until_kept(every, || LinkState::Up.write(&dir));
+            let notes = crate::uplink_disk::Notes::start();
+            let at = dir.clone();
+            notes.write(Some(every), move || LinkState::Up.write(&at));
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                tokio::join!(kept, room)
+                room.await;
+                while LinkState::read(&dir).is_none() {
+                    tokio::time::sleep(every).await;
+                }
             })
             .await
             .unwrap();

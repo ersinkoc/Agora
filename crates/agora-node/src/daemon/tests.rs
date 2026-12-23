@@ -3814,6 +3814,59 @@ mod full_disk_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-13496: while the disk takes its time with an acknowledgement (here a pipe nobody reads stands where its temporary goes), events
+    /// are recorded and read, nothing counts as acknowledged, and a later, older one never replaces a newer. A node that ends before the
+    /// write still has every event and sends only what the hub asks for.
+    #[cfg(unix)]
+    #[test]
+    fn an_ack_the_disk_is_slow_with_holds_up_no_event() {
+        let dir = tempfile_dir("slow-ack");
+        let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+        let ended = || sink.record(Body::AgentExited(v1::AgentExited::default()));
+        (0..3).for_each(|_| ended());
+        let pipe = dir.join("ack.tmp");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success());
+        let writing = {
+            let sink = Arc::clone(&sink);
+            std::thread::spawn(move || sink.ack(3))
+        };
+        while sink.acking.try_lock().is_ok() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!writing.is_finished(), "control: the disk is slow");
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let sink = Arc::clone(&sink);
+            std::thread::spawn(move || {
+                sink.record(Body::AgentExited(v1::AgentExited::default()));
+                let _ = tx.send(sink.events_after(0).len());
+            });
+        }
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(4));
+        assert_eq!((sink.acked(), sink.oldest_retained()), (0, 1));
+        // The node ends here: the next one has all four, and a hub that has three asks from the fourth on.
+        {
+            let next = Arc::new(EventSink::open(&dir, "n1").unwrap());
+            assert_eq!((next.acked(), next.events_after(0).len()), (0, 4));
+            assert_eq!(next.payloads_after_max(3, 64).unwrap().len(), 1);
+        }
+        // A pipe cannot be synced, so this one is not kept; the hub's next is.
+        let _read = std::fs::File::open(&pipe).unwrap();
+        writing.join().unwrap();
+        assert_eq!(sink.acked(), 0);
+        std::fs::remove_file(&pipe).unwrap();
+        sink.ack(4);
+        sink.ack(2);
+        assert_eq!(sink.acked(), 4);
+        assert_eq!(std::fs::read(dir.join("ack")).unwrap(), 4u64.to_le_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn tempfile_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("agora-ev-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

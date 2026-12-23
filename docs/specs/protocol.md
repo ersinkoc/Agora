@@ -90,7 +90,10 @@ session). The log is size-capped (oldest events dropped first). An event the dis
 everything after it, at most 4 MiB, and is numbered and written, oldest first, once there is room; it is sent only then (t-13332). Past
 that bound the oldest go, and once the rest is written the node announces what is true now, led by `NodeOnline`; those that went, and
 what waits in a node that ends before there is room, are in no record, which the hub is not told. An acknowledgement that cannot be
-written does not end the link: the one before it stays. If the hub asks for events the node no longer
+written does not end the link: the one before it stays. The link's thread never waits for the disk (t-13496): events are read, and
+acknowledgements written, beside it, one at a time and only the newest of those that came meanwhile. The log is free while the ack file
+is written, and nothing is reclaimed for an acknowledgement before the file holds it; a node that ends in between keeps the older one,
+and the hub's `ResumeOk` still decides what is sent. If the hub asks for events the node no longer
 has (unacknowledged events dropped by the cap, or a hub restored from a backup older than what the node has trimmed), the
 node resynchronizes instead of stalling (ADR-0054): it appends a resync announcement to its buffer, sends
 `SnapshotRequired`, and replays from its oldest retained event. The announcement states facts (ADR-0055): the

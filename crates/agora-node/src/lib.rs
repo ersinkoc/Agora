@@ -117,6 +117,7 @@ pub mod unread_keys;
 pub mod updates;
 pub mod uplink;
 pub mod uplink_client;
+mod uplink_disk;
 pub mod usage_files;
 pub mod usage_merge;
 pub mod usage_quota;

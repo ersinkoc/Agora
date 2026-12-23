@@ -117,8 +117,10 @@ impl EventSink {
         agora_platform::write_private(&dir.join(PRODUCER_FILE), producer.as_bytes())?;
         Ok(Self {
             producer: producer.to_string(),
+            marks: log.marks(),
             log: Mutex::new(EventLog::new(log)),
             ack_unkept: AtomicBool::new(false),
+            acking: Mutex::new(()),
             announcer: Mutex::new(None),
             reported: Mutex::new(Reported::default()),
             last_online: AtomicU64::new(0),
@@ -539,10 +541,11 @@ impl EventSink {
     /// The hub has acknowledged numbers this buffer never produced (this machine came back under a known name with an empty data
     /// directory): skip our numbering forward to `next` and say again who we are, since what we recorded before the skip is gone.
     pub fn catch_up_with_hub(&self, next: u64) -> io::Result<()> {
-        self.log
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .advance_to(next)?;
+        {
+            let _one = self.acking.lock().unwrap_or_else(|e| e.into_inner());
+            let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+            log.advance_to(next)?;
+        }
         self.announce();
         Ok(())
     }
@@ -2080,14 +2083,35 @@ impl EventSink {
 
     /// Highest sequence number the hub has acknowledged (durable).
     pub fn acked(&self) -> u64 {
-        self.log.lock().unwrap_or_else(|e| e.into_inner()).acked()
+        self.marks.acked()
+    }
+
+    /// The log held as a slow disk holds it: nothing is recorded, read or acknowledged until the guard goes.
+    #[cfg(test)]
+    pub(crate) fn hold_log(&self) -> impl Drop + '_ {
+        self.log.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The last recorded event's number, without the log's lock.
+    pub fn last_seq(&self) -> u64 {
+        self.marks.last()
     }
 
     /// The hub acknowledged everything up to `seq`: the buffer may drop it. t-13332: an acknowledgement the disk refuses is no failure
     /// of the link. The one before stays, the events after it stay with it, and the hub's next one is tried again; a node that starts
     /// meanwhile sends those events again, which the hub knows by their numbers.
+    ///
+    /// Waits for the disk, so never called on the uplink's thread; the log is free meanwhile (t-13496).
     pub fn ack(&self, seq: u64) {
-        let kept = self.log.lock().unwrap_or_else(|e| e.into_inner()).ack(seq);
+        let _one = self.acking.lock().unwrap_or_else(|e| e.into_inner());
+        let log = || self.log.lock().unwrap_or_else(|e| e.into_inner());
+        let due = log().ack_due(seq);
+        let kept = match due {
+            Some((dir, seq)) => {
+                crate::event_buffer::write_ack(&dir, seq).and_then(|()| log().ack_written(seq))
+            }
+            None => Ok(()),
+        };
         let unkept = self.ack_unkept.swap(kept.is_err(), Ordering::Relaxed);
         // Operational log, not UI text: once when it begins and once when it ends.
         match kept {

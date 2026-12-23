@@ -20,6 +20,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 const MAGIC: &[u8; 8] = b"AGORAEV1";
 const HEADER_LEN: u64 = 16;
@@ -100,6 +102,39 @@ fn read_record(r: &mut impl Read) -> Option<Vec<u8>> {
     (fnv1a(&payload) == sum).then_some(payload)
 }
 
+/// How far the log and its acknowledgement are, readable without the log's lock, which may be held while the disk is slow (t-13496).
+#[derive(Debug, Default)]
+pub struct Marks {
+    last: AtomicU64,
+    acked: AtomicU64,
+}
+
+impl Marks {
+    /// The last event's number (0: none yet).
+    pub fn last(&self) -> u64 {
+        self.last.load(Ordering::Acquire)
+    }
+
+    /// The acknowledged number.
+    pub fn acked(&self) -> u64 {
+        self.acked.load(Ordering::Acquire)
+    }
+}
+
+/// Writes the ack file, durable before this returns. One caller at a time: they share the temporary file.
+pub fn write_ack(dir: &Path, seq: u64) -> io::Result<()> {
+    let tmp = dir.join("ack.tmp");
+    {
+        let mut f = File::create(&tmp)?;
+        f.write_all(&seq.to_le_bytes())?;
+        f.sync_data()?;
+    }
+    fs::rename(&tmp, dir.join("ack"))?;
+    // t-584 (C4): the rename itself lasts through a power loss too.
+    agora_platform::sync_parent_dir(&dir.join("ack"));
+    Ok(())
+}
+
 pub struct DiskEventLog {
     dir: PathBuf,
     file: File,
@@ -117,6 +152,7 @@ pub struct DiskEventLog {
     /// none of it until it is acknowledged, so an announcement larger than the cap is never pushed out by itself before it is sent.
     /// Given up when what came after it alone outgrows the cap, so the log stays within the announcement plus one cap.
     hold: Option<(u64, Option<u64>)>,
+    marks: Arc<Marks>,
     /// Test seam: the next record write stops after this many bytes and fails (a short write, then `ENOSPC`).
     #[cfg(test)]
     fail_after: Option<usize>,
@@ -169,6 +205,7 @@ impl DiskEventLog {
             max_bytes,
             torn: false,
             hold: None,
+            marks: Arc::default(),
             #[cfg(test)]
             fail_after: None,
             #[cfg(test)]
@@ -182,6 +219,7 @@ impl DiskEventLog {
                 log.advance_to(next)?;
             }
         }
+        log.mark();
         Ok(log)
     }
 
@@ -219,6 +257,17 @@ impl DiskEventLog {
 
     pub fn acked(&self) -> u64 {
         self.acked
+    }
+
+    /// See [`Marks`].
+    pub fn marks(&self) -> Arc<Marks> {
+        Arc::clone(&self.marks)
+    }
+
+    fn mark(&self) {
+        let last = self.next_seq().saturating_sub(1);
+        self.marks.last.store(last, Ordering::Release);
+        self.marks.acked.store(self.acked, Ordering::Release);
     }
 
     /// t-2866: an announcement starts at `seq`: the size cap keeps it from there until [`hold_through`](Self::hold_through) names its
@@ -269,6 +318,7 @@ impl DiskEventLog {
         }
         self.offsets.push(self.end);
         self.end += buf.len() as u64;
+        self.mark();
         // t-584 (C3): the event is written; an eviction that fails now (a full disk at the cap) leaves the log over its cap, and the
         // event is still answered as appended: an error would invite a duplicate retry.
         let evicted_unacked = if self.end > self.max_bytes {
@@ -320,20 +370,24 @@ impl DiskEventLog {
     /// The consumer acknowledged everything up to and including `seq`. Acks never move backwards and are
     /// clamped to what was produced. The ack is durable before this returns.
     pub fn ack(&mut self, seq: u64) -> io::Result<()> {
-        let seq = seq.min(self.next_seq() - 1);
-        if seq <= self.acked {
+        let Some((dir, seq)) = self.ack_due(seq) else {
             return Ok(());
-        }
-        let tmp = self.dir.join("ack.tmp");
-        {
-            let mut f = File::create(&tmp)?;
-            f.write_all(&seq.to_le_bytes())?;
-            f.sync_data()?;
-        }
-        fs::rename(&tmp, self.dir.join("ack"))?;
-        // t-584 (C4): the rename itself lasts through a power loss too, as this doc promises.
-        agora_platform::sync_parent_dir(&self.dir.join("ack"));
+        };
+        write_ack(&dir, seq)?;
+        self.ack_written(seq)
+    }
+
+    /// [`ack`](Self::ack) in two steps, so the log is free while the disk writes the ack file (t-13496): what is to be written with
+    /// [`write_ack`], if anything, and after that [`ack_written`](Self::ack_written). No other ack may run in between.
+    pub fn ack_due(&self, seq: u64) -> Option<(PathBuf, u64)> {
+        let seq = seq.min(self.next_seq() - 1);
+        (seq > self.acked).then(|| (self.dir.clone(), seq))
+    }
+
+    /// The ack file holds `seq`: only now may what it covers be reclaimed.
+    pub fn ack_written(&mut self, seq: u64) -> io::Result<()> {
         self.acked = seq;
+        self.mark();
         if self
             .hold
             .is_some_and(|(_, last)| last.is_some_and(|last| seq >= last))
@@ -358,6 +412,7 @@ impl DiskEventLog {
         self.offsets.clear();
         self.first_seq = next;
         self.end = HEADER_LEN;
+        self.mark();
         self.ack(next - 1)
     }
 

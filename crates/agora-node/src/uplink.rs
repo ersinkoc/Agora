@@ -53,6 +53,12 @@ enum Phase {
     Streaming,
 }
 
+/// What [`Uplink::batch_due`] read, from which place.
+pub struct BatchRead {
+    after: u64,
+    events: Result<Vec<Vec<u8>>, ReplayError>,
+}
+
 pub struct Uplink {
     sink: Arc<EventSink>,
     build: String,
@@ -238,12 +244,39 @@ impl Uplink {
         })
     }
 
-    /// Up to `max` encoded events not yet sent on this connection, oldest first. Empty when caught up.
+    /// Up to `max` encoded events not yet sent on this connection, oldest first. Empty when caught up. Waits for the disk; the
+    /// connection's loop uses [`batch_due`](Self::batch_due) and [`take_batch`](Self::take_batch) instead.
     pub fn next_batch(&mut self, max: usize) -> Result<Vec<Vec<u8>>, UplinkError> {
+        match self.batch_due(max)? {
+            Some(read) => self.take_batch(read()),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// The read of the next batch, to be run where waiting for the disk holds nothing up (t-13496); `None` when there is nothing new.
+    pub fn batch_due(
+        &self,
+        max: usize,
+    ) -> Result<Option<impl FnOnce() -> BatchRead + Send + 'static>, UplinkError> {
         if self.phase != Phase::Streaming {
             return Err(UplinkError::OutOfOrder);
         }
-        let batch = match self.sink.payloads_after_max(self.cursor, max) {
+        if self.sink.last_seq() <= self.cursor {
+            return Ok(None);
+        }
+        let (sink, after) = (Arc::clone(&self.sink), self.cursor);
+        Ok(Some(move || BatchRead {
+            after,
+            events: sink.payloads_after_max(after, max),
+        }))
+    }
+
+    /// The batch as it goes to this hub. Empty when the connection was told meanwhile to go on from somewhere else.
+    pub fn take_batch(&mut self, read: BatchRead) -> Result<Vec<Vec<u8>>, UplinkError> {
+        if read.after != self.cursor {
+            return Ok(Vec::new());
+        }
+        let batch = match read.events {
             Ok(b) => b,
             Err(ReplayError::Stale { oldest_retained }) => {
                 return Err(UplinkError::Stale { oldest_retained })
@@ -267,6 +300,7 @@ impl Uplink {
 
     /// The hub acknowledged everything up to `up_to_seq` (ADR-0026 `EventAck`): the buffer may drop it.
     /// Never ends the link: one that cannot be written stays the hub's to give again (t-13332).
+    /// Waits for the disk.
     pub fn on_ack(&self, up_to_seq: u64) {
         self.sink.ack(up_to_seq);
     }

@@ -221,6 +221,10 @@ pub struct EventSink {
     log: Mutex<EventLog>,
     /// The hub's last acknowledgement could not be written ([`EventSink::ack`]).
     ack_unkept: AtomicBool,
+    /// Held while an acknowledgement is written, before `log` and never while waiting for it: one writer at a time (t-13496).
+    acking: Mutex<()>,
+    /// How far `log` is, without its lock.
+    marks: Arc<crate::event_buffer::Marks>,
     /// Says again what the hub must know about this node, see [`EventSink::announce`].
     announcer: Mutex<Option<Announcer>>,
     /// See [`Reported`]. Never held together with `log`.
