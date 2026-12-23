@@ -261,9 +261,11 @@ prints, and logs `mesh standby: <ID> reach <word>` when an enrolled agent's reac
 ADR-0180. For a local direct message, `wake_feedback: true` asks for the last local estimate.
 A successful send still returns `message_id`. The optional `wake` is `pending` when a wake or read might follow,
 or `unread` when no wake is expected. Neither proves a turn began. The optional `wake_reason` can include
-`no_leader`, `different_leader`, `first_turn`, `local_policy`, `no_mesh_tool`, `host_restarted`, `busy` or `unknown`.
+`no_leader`, `different_leader`, `first_turn`, `local_policy`, `no_mesh_tool`, `host_restarted`, `screen_blank`, `busy` or `unknown`.
 `host_restarted` (t-12464): a `[host]` kind's run that was started before its node last restarted, which no wake reaches until its next
 launch; `agents_list` and `workspace_status` say it as `reach_reason` beside `unread`. The window is not told this reason.
+`screen_blank` (t-13437): its terminal's screen has shown nothing for a minute, so nothing is typed into it until it draws again; an
+`idle` is `unknown` meanwhile. A sender whose items wait ten minutes is told the same (`route=typed reason=screen_blank`).
 An absent estimate (including older peers or remote delivery) is unknown. The local rows of `agents_list`
 and `workspace_status` use the same sender and last observed leader. A waiting hook or inbox wait takes priority.
 Delivery rechecks the run's consent. The estimate grants no authority.

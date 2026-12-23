@@ -491,6 +491,8 @@ impl Supervisor {
         }];
         // A resumed agent starts from an unknown screen; clear the "done" left by the stop.
         let was_reported = std::mem::take(&mut entry.state_reported);
+        entry.blank_since = None;
+        entry.blank = false;
         if entry.agent.process_restarted() || was_reported {
             events.push(SupervisorEvent::StateChanged {
                 agent: id.clone(),

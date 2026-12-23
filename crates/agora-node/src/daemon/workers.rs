@@ -1361,6 +1361,14 @@ pub(super) fn look_for_notices(
             .map(|v| v.id.clone())
             .collect(),
     );
+    // t-13437: and those nothing can be typed into, their screen being blank.
+    mesh.note_blank_screens(
+        views
+            .iter()
+            .filter(|v| v.running && v.blank)
+            .map(|v| v.id.clone())
+            .collect(),
+    );
     let tell = notices.policy() != crate::mesh_notice::TellIdle::Off;
     // ADR-0167: when each run was first seen, from the views the loop already has (a standby request older than its run is stale).
     notices.standby_note_runs(

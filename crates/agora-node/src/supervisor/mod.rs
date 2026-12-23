@@ -1110,6 +1110,8 @@ pub struct AgentView {
     pub mesh_tools: bool,
     /// t-12464: a `[host]` kind's run started before this node did ([`Supervisor::notice_route`] gives it none).
     pub host_restarted: bool,
+    /// t-13437: its screen has been blank for [`BLANK_AFTER`]: nothing can be typed into it, and its state is unknown.
+    pub blank: bool,
 }
 
 /// ADR-0095: whether an agent started with `launch_skips` (a launch option that skips permissions) and with these options in use acts
@@ -1900,6 +1902,10 @@ const FOREGROUND_IDLE_EVERY: Duration = Duration::from_secs(10);
 const NUDGE_BACK: Duration = Duration::from_millis(250);
 const NUDGE_LAST: Duration = Duration::from_secs(1);
 
+/// t-13437: how long an agent's whole screen is blank before the node stops saying what it last knew of its state. Long enough for a
+/// program that clears its screen and draws it again, or is suspended for a moment.
+pub(super) const BLANK_AFTER: Duration = Duration::from_secs(60);
+
 /// The half of a take-up's nudge still to come: when it began, and the terminal's output count then.
 #[derive(Debug, Clone, Copy)]
 struct Nudge {
@@ -1978,6 +1984,10 @@ struct Entry {
     inside: Option<String>,
     /// When the foreground program is looked at next ([`FOREGROUND_EVERY`]).
     next_look: Instant,
+    /// t-13437: since when every check found the whole screen blank ([`BLANK_AFTER`]).
+    blank_since: Option<Instant>,
+    /// It has been so for [`BLANK_AFTER`], as the last check found it.
+    blank: bool,
     /// A terminal taken up from the holder is one row shorter until this is done ([`Nudge`]).
     nudge: Option<Nudge>,
     restarts: u32,

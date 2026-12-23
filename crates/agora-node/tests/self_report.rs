@@ -305,6 +305,47 @@ fn a_question_on_screen_replaces_a_hook_working_at_once() {
     sup.stop(&id).unwrap();
 }
 
+/// t-13437: a hook's `idle` does not outlive a blank screen for hours (after a minute the state is unknown), and the next hook speaks at
+/// once. A hook's `working` stays the agent's own word: a turn may clear the screen for as long as it takes.
+#[test]
+fn a_hooks_idle_gives_way_to_a_blank_screen_and_its_working_does_not() {
+    if !sh_on_path() {
+        return;
+    }
+    let e = env("blank");
+    let mut sup = supervisor(&e);
+    sup.register(manifest("hooky", "true", true));
+    let id = sup
+        .start(&request(&e, "hooky", "a"), Instant::now())
+        .unwrap();
+    let token = sup.report_token(&id).unwrap();
+    let t0 = Instant::now();
+    let s = |n: u64| t0 + Duration::from_secs(n);
+    for (n, state) in [(0, AgentState::Working), (500, AgentState::Idle)] {
+        let word = if n == 0 { "working" } else { "idle" };
+        let said_now = sup
+            .report_hook(&id, &report(&token, word, n + 1, None), t0)
+            .unwrap();
+        assert_eq!(said(&said_now), [(state, true)]);
+        assert!(said(&sup.tick(s(n + 1))).is_empty());
+        // While it stands by in its `Stop` hook, mail reaches it there: its idle stays.
+        sup.stand_changed(&id, true);
+        assert!(said(&sup.tick(s(n + 100))).is_empty());
+        sup.stand_changed(&id, false);
+        let later = said(&sup.tick(s(n + 110)));
+        if state == AgentState::Working {
+            assert!(later.is_empty(), "{later:?}");
+        } else {
+            assert_eq!(later, [(AgentState::Unknown, false)]);
+        }
+    }
+    let again = sup
+        .report_hook(&id, &report(&token, "working", 900, None), t0)
+        .unwrap();
+    assert_eq!(said(&again), [(AgentState::Working, true)]);
+    sup.stop(&id).unwrap();
+}
+
 /// ADR-0091 step 4: a kind with `[status_line]` (and no hooks) is given a token; its plan-limit reports need it, have their own rate
 /// (apart from state reports), wait for the node's tick with the agent's kind as the tool, and are refused when reports are off.
 #[test]

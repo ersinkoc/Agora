@@ -714,6 +714,7 @@ mod announce_tests {
             moved: None,
             mesh_tools: true,
             host_restarted: false,
+            blank: false,
         }
     }
 
@@ -2587,6 +2588,7 @@ mod process_record_tests {
             moved: None,
             mesh_tools: true,
             host_restarted: false,
+            blank: false,
         };
         let exited = |code| SupervisorEvent::Exited {
             agent: AgentId::new("agent-1"),
@@ -2709,6 +2711,7 @@ mod process_record_tests {
             fork: None,
             moved: None,
             mesh_tools: true,
+            blank: false,
             host_restarted: false,
         };
         let id = || AgentId::new("agent-1");

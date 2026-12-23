@@ -1231,6 +1231,34 @@ impl Supervisor {
             entry.gate.input(term.last_input().unwrap_or(now).min(now));
             entry.agent.input_written();
         }
+        // t-13437: a screen that is blank from top to bottom says nothing, and no rule can match it. The state last known is kept for a
+        // while (a program clears its screen and draws again); after that an `idle` is not known any more, rather than said for hours.
+        // Kept: a `done` (work finished stays finished until a person looks), a hook's `working` or `blocked` (the agent's own word), and
+        // an agent that stands by in its `Stop` hook (mail reaches it there). A run in host mode is woken without its screen: not looked
+        // at. The next hook or the next screen a rule knows speaks at once.
+        let all_blank =
+            detected.is_none() && read.blank() && term.host_protocol().is_none() && term.blank();
+        entry.blank_since = all_blank.then(|| entry.blank_since.unwrap_or(now));
+        entry.blank = entry
+            .blank_since
+            .is_some_and(|t| now.saturating_duration_since(t) >= super::BLANK_AFTER);
+        let gives_way = match entry.agent.state() {
+            AgentState::Idle => !entry.agent.standing() && (hooked || !entry.state_reported),
+            AgentState::Working | AgentState::Blocked => !hooked && !entry.state_reported,
+            AgentState::Done | AgentState::Unknown => false,
+        };
+        if entry.blank && gives_way {
+            entry.gate.clear();
+            entry.state_reported = false;
+            entry.agent.screen_starts_again();
+            events.push(SupervisorEvent::StateChanged {
+                agent: entry.agent.id.clone(),
+                state: AgentState::Unknown,
+                reported: false,
+            });
+            entry.next_check = now + entry.pacer.interval(entry.visible);
+            return;
+        }
         let current = entry.agent.state();
         // While the state is the agent's own report, a screen reading changes nothing (`Agent::observe`): the gate is not asked, so
         // nothing waits and the pacer backs off as before.
@@ -1400,6 +1428,8 @@ impl Supervisor {
                 entry.inside = None;
                 entry.next_look = now;
                 entry.agent.process_restarted();
+                entry.blank_since = None;
+                entry.blank = false;
                 entry.state_reported = false;
                 // An agent taken up from the holder knows its launch options but not their arguments (`set_kept_launch`): the
                 // restarted process runs without them, so it is not shown with them any more.
@@ -1836,6 +1866,8 @@ impl Supervisor {
                 next_check: Instant::now(),
                 inside: None,
                 next_look: Instant::now(),
+                blank_since: None,
+                blank: false,
                 nudge: None,
                 visible: true,
                 restarts: 0,

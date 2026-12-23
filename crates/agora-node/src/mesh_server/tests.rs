@@ -7385,13 +7385,22 @@ mod server_tests {
             ["notice=unread count=1 route=none reason=not_tried"]
         );
         assert_eq!(server.tell_overdue(now + 120_000), 0, "once");
+        // t-13437: its screen went blank: that is what the sender is told, not what an earlier try said.
+        server.note_blank_screens([a.clone()].into());
+        send("blank", now - 9 * 60_000);
+        assert_eq!(server.tell_overdue(now + 130_000), 1);
+        assert_eq!(
+            notices(&server)[1],
+            "notice=unread count=2 route=typed reason=screen_blank"
+        );
+        server.note_blank_screens(Default::default());
         // Its hook gave it the mail line for a later item: delivered, not read.
         let two = send("two", now);
         server.told(&a, two[2..].parse().unwrap());
         assert_eq!(server.tell_overdue(now + 11 * 60_000), 1);
         assert_eq!(
-            notices(&server)[1],
-            "notice=unread count=2 route=hook reason=not_read"
+            notices(&server)[2],
+            "notice=unread count=3 route=hook reason=not_read"
         );
         // The notices are not unread for b1.
         assert_eq!(unread_count(&server, &b), 0);

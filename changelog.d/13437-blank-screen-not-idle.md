@@ -1,0 +1,1 @@
+- An agent whose terminal has been blank for a minute is no longer shown as idle, and an agent that writes to it is told why its message waits (t-13437).

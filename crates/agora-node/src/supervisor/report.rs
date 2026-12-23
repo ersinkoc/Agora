@@ -547,6 +547,8 @@ impl Supervisor {
             entry.entered = true;
             entry.startup = None;
         }
+        // t-13437: the agent just spoke, so a screen that was blank before starts its minute anew.
+        entry.blank_since = None;
         set_state(entry, state, Origin::Hook, &mut events);
         Ok(events)
     }
@@ -1099,6 +1101,7 @@ impl Supervisor {
                     .get(&e.agent.kind)
                     .is_some_and(|k| k.manifest.mcp.is_some()),
                 host_restarted: self.host_restarted(e),
+                blank: e.blank,
             })
             .collect();
         out.extend(self.adapters.iter().map(|(id, e)| {
@@ -1141,6 +1144,7 @@ impl Supervisor {
                 moved: None,
                 mesh_tools: true,
                 host_restarted: false,
+                blank: false,
             }
         }));
         out.sort_by(|a, b| a.id.cmp(&b.id));

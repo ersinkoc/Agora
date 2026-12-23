@@ -395,3 +395,11 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 - The engine numbers in this text ("`min_engine = 7`", "the first of steps 2 to 5 raises `ENGINE_VERSION` to 7") are those of the day it was written. `ENGINE_VERSION` is 36 now; `docs/specs/agent-manifest.md` (the `min_engine` line) says which feature needs which engine.
 - The item "Build and enable signed rule updates only after a release pipeline can sign the list" is Amendment A (Accepted 2026-12-06), which is built.
 - Not built, as before: no shipped manifest uses `[detection]`, hold rules or anchors, and step 5 is not started (cards t-6708, t-6709, t-6711).
+
+## Note (2026-12-22, t-13437): a blank screen is not idle for hours
+
+"No match keeps the state" holds for a screen with text no rule knows (a pager, an editor), however long. A screen with no text at all
+in any row for 60 s says nothing of the agent, so what the screen alone said, and an `idle` a hook said, become `unknown`. Kept: a
+`done` (it is the person's sign that work is finished), a hook's `working` or `blocked`, an agent that stands by in its `Stop` hook, a
+run in host mode (woken without its screen) and a structured agent. The next screen a rule knows, or the next hook, speaks at once. Nothing is typed, resized or restarted.
+Mail for it waits unread with the reason `screen_blank` (`docs/specs/mesh-tools.md`).

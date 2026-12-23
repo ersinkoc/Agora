@@ -465,6 +465,8 @@ pub const REASON_NO_MESH_TOOL: &str = "no_mesh_tool";
 /// t-12464 (ADR-0190 Amendment D, first step): why a run's mail only waits unread: it was started before its node restarted and its kind
 /// is a host's, so the node knows no way to wake it until its next launch. It still reads its inbox when it looks.
 pub const REASON_HOST_RESTARTED: &str = "host_restarted";
+/// t-13437: why a run's mail only waits unread: its terminal's screen has been blank for a while, so nothing is typed into it.
+pub const REASON_SCREEN_BLANK: &str = "screen_blank";
 
 const UNREAD_KINDS: [&str; 5] = ["message", "ask", "reply", "handoff", "task_accepted"];
 
@@ -881,6 +883,8 @@ pub struct Mesh {
     no_route: BTreeMap<AgentId, &'static str>,
     /// t-12464: the agents of [`REASON_HOST_RESTARTED`], as the node last said ([`Mesh::set_host_restarted`]).
     host_restarted: BTreeSet<AgentId>,
+    /// t-13437: the agents of [`REASON_SCREEN_BLANK`], as the node last said ([`Mesh::set_blank_screens`]).
+    blank_screens: BTreeSet<AgentId>,
     /// ADR-0155: each project's team, written where its board is.
     teams: team::Teams,
 }
@@ -931,6 +935,7 @@ impl Mesh {
             connected: BTreeSet::new(),
             no_route: BTreeMap::new(),
             host_restarted: BTreeSet::new(),
+            blank_screens: BTreeSet::new(),
             teams: team::Teams::new(),
         }
     }
@@ -1835,6 +1840,7 @@ impl Mesh {
         self.connected.remove(agent);
         self.no_route.remove(agent);
         self.host_restarted.remove(agent);
+        self.blank_screens.remove(agent);
         self.wake_rules.remove(agent);
         self.sent.remove(agent);
         self.created.remove(agent);
@@ -3063,6 +3069,9 @@ impl Mesh {
         if self.host_restarted.contains(agent) {
             return (REACH_UNREAD, Some(REASON_HOST_RESTARTED));
         }
+        if self.blank_screens.contains(agent) {
+            return (REACH_UNREAD, Some(REASON_SCREEN_BLANK));
+        }
         let Some(rule) = self.wake_rules.get(agent) else {
             return (reach, None);
         };
@@ -3162,6 +3171,18 @@ impl Mesh {
     pub fn set_host_restarted(&mut self, mut agents: BTreeSet<AgentId>) {
         agents.retain(|a| self.agents.contains_key(a));
         self.host_restarted = agents;
+    }
+
+    /// t-13437: the running agents whose screen is blank ([`REASON_SCREEN_BLANK`]). As for [`Self::set_host_restarted`], the hub is
+    /// not told this word.
+    pub fn set_blank_screens(&mut self, mut agents: BTreeSet<AgentId>) {
+        agents.retain(|a| self.agents.contains_key(a));
+        self.blank_screens = agents;
+    }
+
+    /// The agents of [`Self::set_blank_screens`].
+    pub fn blank_screens(&self) -> &BTreeSet<AgentId> {
+        &self.blank_screens
     }
 
     /// The agents of [`Self::set_host_restarted`].
@@ -5506,6 +5527,20 @@ mod tests {
     fn a_run_its_restarted_node_cannot_wake_says_why() {
         let mut m = mesh();
         let (a, b) = (id("a"), id("b"));
+        m.set_blank_screens([a.clone(), id("nobody")].into());
+        assert_eq!(m.blank_screens().len(), 1, "only registered agents");
+        assert_eq!(
+            m.reach_for(&b, &a),
+            (REACH_UNREAD, Some(REASON_SCREEN_BLANK))
+        );
+        // One that waits in `inbox_wait` or stands by in its `Stop` hook gets it there, whatever its screen shows.
+        m.inbox_wait_changed(&a, true);
+        assert_eq!(m.reach_for(&b, &a), (REACH_WAITING, None));
+        m.inbox_wait_changed(&a, false);
+        m.stand_changed(&a, true);
+        assert_eq!(m.reach_for(&b, &a), (REACH_WAITING, None));
+        m.stand_changed(&a, false);
+        m.set_blank_screens(BTreeSet::new());
         m.set_host_restarted([a.clone(), id("nobody")].into());
         assert_eq!(m.host_restarted().len(), 1, "only registered agents");
         let why = Some(REASON_HOST_RESTARTED);

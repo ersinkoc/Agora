@@ -220,6 +220,92 @@ fn start_in_own_worktree_report_states_stop_and_resume() {
     sup.stop(&id).unwrap();
 }
 
+/// t-13437: an agent whose whole screen stays blank is not said to be idle for hours: after a minute its state is unknown, and the next
+/// screen a rule knows speaks at once. One that shows text no rule knows (a pager, an editor) keeps its state, however long.
+#[test]
+fn an_agent_behind_a_blank_screen_is_unknown_after_a_minute_not_idle() {
+    let e = env("blank");
+    let at = |n: &str| e.dir.join(n).to_string_lossy().into_owned();
+    let script = e.dir.join("blank.toml");
+    let frame = |wait: &str, text: &str| {
+        let wait = if wait.is_empty() {
+            String::new()
+        } else {
+            format!("wait_file = {:?}\n", at(wait))
+        };
+        format!("[[frame]]\n{wait}text = {text:?}\n")
+    };
+    std::fs::write(
+        &script,
+        [
+            frame("", "Done."),
+            frame("pager", "a page of text"),
+            frame("clear", ""),
+            frame("back", "Done."),
+            frame("end", "over"),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let mut sup = supervisor(RestartPolicy::default());
+    // "Done." is `idle` for this kind; a second kind reads the same screens as `done`.
+    let launch = format!("[{:?}, \"--script\", {:?}]", fake_agent(), script);
+    let done = manifest(&launch, None);
+    let mut idle = done.clone();
+    idle.kind = "idle".into();
+    idle.rules[1].state = agora_adapters::manifest::RuleState::Idle;
+    sup.register(idle);
+    sup.register(done);
+    let mut asked = request(&e, "i");
+    asked.kind = "idle".into();
+    let id = sup.start(&asked, Instant::now()).unwrap();
+    let finished = sup.start(&request(&e, "d"), Instant::now()).unwrap();
+    run_until(&mut sup, Duration::from_secs(20), |ev| {
+        states(ev).len() == 2
+    });
+    let view = |sup: &Supervisor, id: &AgentId| {
+        let v = sup.list().into_iter().find(|v| v.id == *id).unwrap();
+        (v.state, v.blank)
+    };
+    assert_eq!(view(&sup, &id), (AgentState::Idle, false));
+    assert_eq!(view(&sup, &finished), (AgentState::Done, false));
+    let shows = |sup: &Supervisor, text: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        for id in [&id, &finished] {
+            while sup.terminal(id).unwrap().snapshot().lines.join("").trim() != text {
+                assert!(Instant::now() < end, "never showed {text:?}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    let t0 = Instant::now();
+    let s = |n: u64| t0 + Duration::from_secs(n);
+    std::fs::write(at("pager"), "").unwrap();
+    shows(&sup, "a page of text");
+    for n in [100, 200] {
+        assert!(states(&sup.tick(s(n))).is_empty(), "text no rule knows");
+    }
+    std::fs::write(at("clear"), "").unwrap();
+    shows(&sup, "");
+    for n in [300, 330, 355] {
+        assert!(states(&sup.tick(s(n))).is_empty(), "not a minute yet");
+        assert!(!view(&sup, &id).1);
+    }
+    assert_eq!(states(&sup.tick(s(365))), [AgentState::Unknown]);
+    assert_eq!(view(&sup, &id), (AgentState::Unknown, true));
+    // Work that is finished stays so until a person looks; its sender is told of the blank screen all the same.
+    assert_eq!(view(&sup, &finished), (AgentState::Done, true));
+    assert!(states(&sup.tick(s(400))).is_empty(), "said once");
+    std::fs::write(at("back"), "").unwrap();
+    shows(&sup, "Done.");
+    assert_eq!(states(&sup.tick(s(410))), [AgentState::Idle]);
+    assert_eq!(view(&sup, &id), (AgentState::Idle, false));
+    assert_eq!(view(&sup, &finished), (AgentState::Done, false));
+    for id in [&id, &finished] {
+        sup.stop(id).unwrap();
+    }
+}
+
 #[test]
 fn resume_substitutes_the_session_id_into_the_manifest_command() {
     if !sh_on_path() {

@@ -1829,6 +1829,9 @@ impl MeshServer {
                         Some(("resume", "ended"))
                     } else if m.told_upto(&o.recipient) >= o.newest {
                         Some(("hook", "not_read"))
+                    } else if m.blank_screens().contains(&o.recipient) {
+                        // t-13437: whatever the last try said, this is what keeps it from being told now.
+                        Some(("typed", agora_mesh::broker::REASON_SCREEN_BLANK))
                     } else {
                         None
                     };
@@ -2214,6 +2217,15 @@ impl MeshServer {
             }
         }
         self.notices().note_host_restarted(agents);
+    }
+
+    /// t-13437: the running agents whose screen is blank ([`agora_mesh::broker::REASON_SCREEN_BLANK`]), told to the broker when they
+    /// change.
+    pub fn note_blank_screens(&self, agents: std::collections::BTreeSet<AgentId>) {
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        if *m.blank_screens() != agents {
+            m.set_blank_screens(agents);
+        }
     }
 
     /// ADR-0167 Amendment A: of `agent`'s unread items addressed to it, those its project's leader `(node, agent)` sent (an agent of

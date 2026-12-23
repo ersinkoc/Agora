@@ -686,6 +686,8 @@ impl Supervisor {
                 };
             }
             e.nudge = nudge;
+            e.blank_since = None;
+            e.blank = false;
             e.pacer = Pacer::default();
             // ADR-0117: a new process has a new terminal: its input count starts again, and nothing of the old screen waits.
             e.inputs_seen = 0;

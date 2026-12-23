@@ -682,6 +682,19 @@ pub struct ScreenRead {
     regions: Vec<(Region, RegionText)>,
 }
 
+impl ScreenRead {
+    /// t-13437: nothing but blanks in any row the rules read (the title says nothing of the screen). `false` for a detector that reads
+    /// no rows. The rows it did not read may hold text: the caller looks at those.
+    pub fn blank(&self) -> bool {
+        let mut rows = self
+            .regions
+            .iter()
+            .filter(|(r, _)| *r != Region::Title)
+            .peekable();
+        rows.peek().is_some() && rows.all(|(_, text)| text.raw.trim().is_empty())
+    }
+}
+
 impl Detector {
     /// Every rule checked against `term`, not only up to the first match, with the reason each one failed. For `agora agent explain`
     /// and manifest authors; detection calls [`Detector::detect`], which stops at the first match.
