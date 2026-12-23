@@ -860,8 +860,8 @@ listed, after an hour, or when dismissed; the leader gives again. Screens: `docs
   window was in front and is still waiting when it goes to the background is told about then. It
   never carries what is asked (a request's text, a command, a path, a prompt). A burst is one notification, plus one more with the final
   count when 15 s have passed; a new one replaces the old. Pressing it brings the window forward and opens the card (or, with Banner
-  only, the list). **Nothing extra** sends none. The tab title shows `(n)` and the app badge the count, whatever the choice; once the
-  oldest has waited a minute the title also says for how long, `(3 · 20 min) Agora` (the badge takes a number only, so it stays the count).
+  only, the list). It goes away by itself once nothing waits (answered here, on the phone or in another window); while the link is lost
+  it stays (t-13718). **Nothing extra** sends none.
 - **Reminders** (t-5810; Settings → Notifications → **Remind me about waiting requests**: Off, 5, 10, 15 or 30 min, default 10, kept in
   this browser). A request still unanswered after that long is told about again, and again after twice as long each time: with 10 min at
   10, 30, 70 and 150 minutes, then no more. Each request has its own clock from when it started (the machine's time, else when this window

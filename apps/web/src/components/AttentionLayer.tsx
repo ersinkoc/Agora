@@ -125,6 +125,15 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
   // notification while the window is in the background, and the card again (put off with Later or not, once it may interrupt).
   const remindLive = useRef({ items, mode, notifyMode, play });
   remindLive.current = { items, mode, notifyMode, play };
+  // t-13718: the notification on screen (one tag, so the last one shown). Once nothing waits, as when the request was answered on the
+  // phone or in another window, it is taken away: one left there would call the person to nothing. Not while the link is lost: what
+  // the window knows then is not the hub's word that nothing waits.
+  const shown = useRef<Notification | undefined>(undefined);
+  useEffect(() => {
+    if (items.length > 0 || stale || !shown.current) return;
+    try { shown.current.close(); } catch { /* already gone */ }
+    shown.current = undefined;
+  }, [items.length, stale]);
   const reminders = useReminders(items, remindEvery, (r: Reminder) => {
     const l = remindLive.current;
     const dueItems = r.due.map((k) => l.items.find((i) => i.key === k)).filter((i): i is AttentionItem => !!i);
@@ -141,7 +150,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
           if (named.length > 0) sendToApp(named);
         }
       } else if (l.mode !== 'off' && l.notifyMode !== 'off' && canNotify()) {
-        showReminder(remindText(l.items, r.book, l.notifyMode, r.now), () => { window.focus(); reveal(); });
+        shown.current = showReminder(remindText(l.items, r.book, l.notifyMode, r.now), () => { window.focus(); reveal(); }) ?? shown.current;
       }
     }
     // The card comes back for what was put off with Later; an answered one stays answered until it leaves the list.
@@ -228,7 +237,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
       if (now.items.length === 0 || now.notifyMode === 'off' || inFront() || !canNotify()) return;
       lastSent.current = Date.now();
       notified.current = new Set(now.items.map((i) => i.key));
-      show(now.items, now.notifyMode, () => { window.focus(); reveal(); });
+      shown.current = show(now.items, now.notifyMode, () => { window.focus(); reveal(); }) ?? shown.current;
     };
     // `send` goes out only while the window is in the background; when it is in front, the next change of focus looks again.
     const wait = notifyDelay(lastSent.current, Date.now());
@@ -313,19 +322,21 @@ const canNotify = () => !appNotify.supported() && typeof Notification !== 'undef
 
 // Generic by default; the names only when asked for. Never the request: see `notifyText`.
 // A reminder (t-5810): fixed words and the waiting time only, under the same tag, so it replaces the last notification.
-function showReminder(text: ReturnType<typeof remindText>, onClick: () => void) {
+function showReminder(text: ReturnType<typeof remindText>, onClick: () => void): Notification | undefined {
   try {
     const n = new Notification(t(text.title.id), { body: t(text.body.id, { ...text.body.params, time: t('remind-time', text.waited) }), tag: text.tag });
     n.onclick = () => { try { n.close(); } catch { /* already gone */ } onClick(); };
-  } catch { /* not allowed here */ }
+    return n;
+  } catch { return undefined; /* not allowed here */ }
 }
 
-function show(items: readonly AttentionItem[], how: NotifyMode, onClick: () => void) {
+function show(items: readonly AttentionItem[], how: NotifyMode, onClick: () => void): Notification | undefined {
   const text = notifyText(items, how);
   try {
     const n = new Notification(t(text.title.id), { body: t(text.body.id, text.body.params), tag: text.tag });
     n.onclick = () => { try { n.close(); } catch { /* already gone */ } onClick(); };
-  } catch { /* not allowed here */ }
+    return n;
+  } catch { return undefined; /* not allowed here */ }
 }
 
 function AttentionCard({ item, more, stale, onResolve, onReview, onLater }: {

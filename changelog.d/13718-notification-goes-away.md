@@ -1,0 +1,1 @@
+- A browser notification that an agent needs you goes away once nothing waits any more, as when the request was answered on the phone or in another window (t-13718).
