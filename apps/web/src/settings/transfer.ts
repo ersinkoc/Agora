@@ -5,7 +5,7 @@
 // a value this version does not know is left out and counted, never guessed.
 import { chooseLanguage, getLanguagePreference, type LanguagePreference } from '../i18n';
 import { attentionPrefs, NOTIFY_MODES, REMIND_CHOICES, type NotifyMode, type RemindEvery } from '../net/attention';
-import { desktopNotifyPrefs } from '../net/desktopNotify';
+import { appNotify, desktopNotifyPrefs } from '../net/desktopNotify';
 import { IDLE_CHOICES, idleMinutes, setIdleMinutes, type IdleMinutes } from '../net/idle';
 import { loadBarVariant, saveBarVariant } from '../shell/nav';
 import { soundPrefs } from '../net/sounds';
@@ -41,13 +41,27 @@ export const TRANSFERS: Readonly<Record<string, Transfer<unknown>>> = {
   language: row<LanguagePreference>({ read: getLanguagePreference, valid: oneOf<LanguagePreference>(['system', 'en', 'tr']), apply: (v) => { chooseLanguage(v); return true; } }),
   'place-names': row<boolean>({ read: () => loadBarVariant() === 'labels', valid: bool, apply: (v) => { saveBarVariant(v ? 'labels' : 'icons'); return true; } }),
   // The browser's notifications need its permission, which only a press in Settings asks for: a file turns them on only where it was given.
-  'background-notifications': row<NotifyMode>({
-    read: () => attentionPrefs.notify(), valid: oneOf(NOTIFY_MODES),
-    apply: (v) => { if (v !== 'off' && !notificationsAllowed()) return false; attentionPrefs.setNotify(v); return true; },
+  // t-13635: inside the desktop app the row is the app's own notifications (Settings › Notifications), on or off; a browser's choice means
+  // the same wish there, and the app's "on" is a browser's notifications without names.
+  'background-notifications': row<NotifyMode | 'on'>({
+    read: () => (appNotify.supported() ? (desktopNotifyPrefs.get().on ? 'on' : 'off') : attentionPrefs.notify()),
+    valid: oneOf<NotifyMode | 'on'>([...NOTIFY_MODES, 'on']),
+    apply: (v) => {
+      if (appNotify.supported()) { desktopNotifyPrefs.set({ on: v !== 'off' }); return true; }
+      const mode: NotifyMode = v === 'on' ? 'generic' : v;
+      if (mode !== 'off' && !notificationsAllowed()) return false;
+      attentionPrefs.setNotify(mode);
+      return true;
+    },
   }),
   sounds: row<boolean>({ read: () => soundPrefs.get().on, valid: bool, apply: (v) => { soundPrefs.set({ on: v }); return true; } }),
   'tell-when': row<Triggers>({
-    read: () => ({ needsYou: soundPrefs.get().needsYou, finished: soundPrefs.get().finished }),
+    // As the row shows it: in the app, on when the sounds or the app's notifications tell.
+    read: () => {
+      const sound = soundPrefs.get();
+      const app = appNotify.supported() ? desktopNotifyPrefs.get() : undefined;
+      return { needsYou: sound.needsYou || !!app?.needsYou, finished: sound.finished || !!app?.finished };
+    },
     valid: (raw): raw is Triggers => !!raw && typeof raw === 'object' && bool((raw as Triggers).needsYou) && bool((raw as Triggers).finished),
     apply: (v) => { const c = { needsYou: v.needsYou, finished: v.finished }; soundPrefs.set(c); desktopNotifyPrefs.set(c); return true; },
   }),

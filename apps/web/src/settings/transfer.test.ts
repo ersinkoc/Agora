@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { chooseLanguage, getLanguagePreference } from '../i18n';
 import { attentionPrefs } from '../net/attention';
-import { desktopNotifyPrefs } from '../net/desktopNotify';
+import { appNotify, desktopNotifyPrefs } from '../net/desktopNotify';
 import { idleMinutes, setIdleMinutes } from '../net/idle';
 import { soundPrefs } from '../net/sounds';
 import { setShowCommandNames } from '../keys/commandNames';
@@ -19,6 +19,7 @@ const fresh = () => {
   attentionPrefs.reset();
   soundPrefs.reset();
   desktopNotifyPrefs.reset();
+  appNotify.reset();
   setTerminalPrefs(DEFAULT_PREFS);
   setIdleMinutes(0);
   saveBarVariant('icons');
@@ -70,6 +71,42 @@ describe('the settings file', () => {
     const text = JSON.stringify({ kind: 'agora-settings', version: 1, settings: { 'background-notifications': 'named' } });
     expect(importSettings(text)).toEqual({ bad: false, applied: 0, skipped: 0, notNow: ['background-notifications'] });
     expect(attentionPrefs.notify()).toBe('off');
+  });
+
+  // t-13635 row 3: inside the desktop app, Notifications in the background and Tell me when are the app's own (its toggle, Settings ›
+  // Notifications); the file carries and applies those, and a browser's file means the same wish there.
+  const inApp = async () => {
+    appNotify.probe({ isTauri: true, __TAURI_INTERNALS__: { invoke: async () => undefined } });
+    await Promise.resolve(); await Promise.resolve();
+    expect(appNotify.supported()).toBe(true);
+  };
+  it('in the desktop app, saves and applies the app\'s own notifications, not the browser\'s', async () => {
+    await inApp();
+    desktopNotifyPrefs.set({ on: true, finished: true, needsYou: false });
+    soundPrefs.set({ finished: true, needsYou: false });
+    const file = JSON.parse(exportSettings()) as { settings: Record<string, unknown> };
+    expect(file.settings['background-notifications']).toBe('on');
+    expect(file.settings['tell-when']).toEqual({ needsYou: false, finished: true });
+    desktopNotifyPrefs.reset();
+    expect(importSettings(JSON.stringify(file))).toMatchObject({ bad: false, notNow: [] });
+    expect(desktopNotifyPrefs.get()).toMatchObject({ on: true, finished: true, needsYou: false });
+  });
+  it('in the desktop app, takes a browser\'s notifications as the same wish', async () => {
+    await inApp();
+    const from = (v: string) => JSON.stringify({ kind: 'agora-settings', version: 1, settings: { 'background-notifications': v } });
+    expect(importSettings(from('named'))).toEqual({ bad: false, applied: 1, skipped: 0, notNow: [] });
+    expect(desktopNotifyPrefs.get().on).toBe(true);
+    expect(importSettings(from('off'))).toEqual({ bad: false, applied: 1, skipped: 0, notNow: [] });
+    expect(desktopNotifyPrefs.get().on).toBe(false);
+  });
+  it('in a browser, takes the app\'s "on" as notifications without names, once the browser allows them', () => {
+    const from = JSON.stringify({ kind: 'agora-settings', version: 1, settings: { 'background-notifications': 'on' } });
+    expect(importSettings(from)).toEqual({ bad: false, applied: 0, skipped: 0, notNow: ['background-notifications'] });
+    (globalThis as { Notification?: unknown }).Notification = { permission: 'granted' };
+    try {
+      expect(importSettings(from)).toEqual({ bad: false, applied: 1, skipped: 0, notNow: [] });
+      expect(attentionPrefs.notify()).toBe('generic');
+    } finally { delete (globalThis as { Notification?: unknown }).Notification; }
   });
 
   it('leaves out an unknown row or a value this version does not know, and applies the rest', () => {
