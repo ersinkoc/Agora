@@ -3457,6 +3457,7 @@ mod hook_ask_taker_tests {
             events: Arc::clone(&events),
             mesh: std::sync::Weak::new(),
             host_words: Mutex::default(),
+            refusals: Mutex::default(),
             open_urls: Arc::default(),
             approvals: Arc::clone(&approvals),
             asks: Arc::clone(&asks),
@@ -3638,6 +3639,7 @@ mod hook_ask_taker_tests {
             events: Arc::clone(&events),
             mesh: std::sync::Weak::new(),
             host_words: Mutex::default(),
+            refusals: Mutex::default(),
             open_urls: Arc::default(),
             approvals: Arc::clone(&approvals),
             asks: Arc::new(HookAsks::new(
@@ -3699,6 +3701,24 @@ mod hook_ask_taker_tests {
         assert_eq!(approvals.pending_count(), 0);
         assert_eq!(host_asks.open_count(), 0);
         assert_eq!(switch("sess_c", 3), Ok(false), "an older report");
+        // t-13516: a refused report is logged once for its run and reason.
+        for seq in 4..8 {
+            let refused = taker.report(&a, pid, &token, "idle", seq, Some("sess_c"));
+            assert_eq!(refused, Err("session"));
+        }
+        assert_eq!(
+            taker.report(&a, pid, "wrong", "idle", 8, None),
+            Err("token")
+        );
+        assert_eq!(taker.report(&a, pid, &token, "idle", 1, None), Err("stale"));
+        let logged: std::collections::BTreeSet<String> = taker
+            .refusals
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, _, reason)| reason.clone())
+            .collect();
+        assert_eq!(logged, ["session", "token"].map(String::from).into());
         assert_eq!(
             supervisor.lock().unwrap().session_of(&a).as_deref(),
             Some("sess_b")

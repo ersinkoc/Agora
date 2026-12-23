@@ -729,6 +729,8 @@ struct HookReports {
     mesh: std::sync::Weak<crate::mesh_server::MeshServer>,
     /// ADR-0190 slice 6: the unknown host event words already audited, per agent and run (at most [`HOST_WORDS_MAX`]).
     host_words: Mutex<std::collections::HashSet<HostWord>>,
+    /// t-13516: the reasons a run's reports were refused for, each logged once.
+    refusals: Mutex<std::collections::HashSet<HostWord>>,
     /// ADR-0196 (B): the agents' open offers, shared with the hub's `OpenUrlTake`.
     open_urls: Arc<Mutex<crate::open_url::Offers>>,
     /// ADR-0200 layer 1: the node's approvals (whether any device is trusted) and the agents' open permission questions.
@@ -818,6 +820,30 @@ fn mail_seen(
 }
 
 impl HookReports {
+    /// t-13516: logs the first refused report of a run for each reason: an agent goes on without its reports, and nothing else would say
+    /// so. The reason word only. The supervisor logs `stale` itself.
+    fn note_refused(&self, agent: &AgentId, reason: &'static str) {
+        if reason == "stale" {
+            return;
+        }
+        let run = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .live_run_id(agent);
+        let first = admit_host_word(
+            &mut self.refusals.lock().unwrap_or_else(|e| e.into_inner()),
+            (agent.clone(), run, reason.to_string()),
+        );
+        if first {
+            // Operational log, not UI text: no token, no session.
+            crate::log_line!(
+                "report: {} refused: {reason} (the first of this run)",
+                agent.as_str()
+            );
+        }
+    }
+
     /// ADR-0190 slice 6: audits an event word a host reported and this node does not know, once per run and word, for `agora doctor`.
     /// Called only for a report the node took (its process and token).
     fn note_unknown_host_event(&self, agent: &AgentId, event: &str) {
@@ -937,6 +963,123 @@ impl HookReports {
         drop(sup);
         self.events.supervisor_events(&events, &views);
         Ok(())
+    }
+
+    /// ADR-0175 decision 1 (t-6330): the report, with what the run's hook says of its mail. The rule is asked first (nothing kept), so
+    /// a stop it blocks is reported `working` (the turn goes on: no false idle for a parent's `agent_wait` or the typed wake); its
+    /// answer is kept, and given, only once the supervisor took the report. Any refusal says nothing of the mail.
+    fn take_report(
+        &self,
+        agent: &AgentId,
+        peer: Option<u32>,
+        report: &crate::supervisor::HookReport<'_>,
+        ask: &crate::mesh_server::MailAsk<'_>,
+    ) -> Result<Option<crate::hook_mail::Verdict>, &'static str> {
+        // t-6388: the hook waits only so long; a verdict is judged, kept and given only while it still does.
+        // t-6331: as long as its client waits: 1 s for a plain report, the stand's limit for one that stands by.
+        let in_time = || ask.arrived.elapsed() < ask.within;
+        let host = self.check_reporter(agent, peer, Some(ask.event))?;
+        // ADR-0190 decision 2: a host's known event says the run's state; an unknown one is a plain report of the state it sends. A
+        // host has no stop hook that loops: its stops are judged as one already blocked, so the same items never block twice; and its
+        // `session_start` is a plain report.
+        let host_report;
+        let host_ask;
+        let (report, ask) = match host {
+            Some(meaning) => {
+                host_report = crate::supervisor::HookReport {
+                    state: meaning.and_then(|m| m.state).unwrap_or(report.state),
+                    ..*report
+                };
+                host_ask = crate::mesh_server::MailAsk {
+                    session_start: None,
+                    stop_hook_active: true,
+                    ..*ask
+                };
+                (&host_report, &host_ask)
+            }
+            None => (report, ask),
+        };
+        if let Some(start) = ask.session_start {
+            self.accept_session_start(agent, peer, report, start, ask.arrived + ask.within)?;
+            return Ok(None);
+        }
+        if host.is_some()
+            && ask.event == "session_start"
+            && self.host_switched(agent, peer, report)?
+        {
+            return Ok(None);
+        }
+        let facts = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hook_mail_facts(agent, ask.event);
+        let mesh = self.mesh.upgrade();
+        let now = Instant::now();
+        let judged = facts
+            .zip(mesh.as_deref())
+            .map(|(facts, mesh)| (facts.run, mail_seen(mesh, agent, &facts, ask, now)));
+        let ask_rule = |commit: bool| {
+            judged
+                .as_ref()
+                .zip(mesh.as_deref())
+                .and_then(|((run, seen), mesh)| {
+                    mesh.notices()
+                        .hook_mail(agent, *run, seen, now, now_ms(), commit)
+                })
+        };
+        // Mail wins. A task reminder belongs only to a synchronous Stop on a selected run.
+        let progress = |commit: bool, eligible: bool| {
+            let Some(((Some(run), seen), mesh)) = judged.as_ref().zip(mesh.as_deref()) else {
+                return false;
+            };
+            ask.event == "Stop"
+                && seen.role == crate::hook_mail::Role::Stop
+                && mesh.dispatches().progress.block(
+                    agent,
+                    *run,
+                    eligible && seen.quiet && !seen.stop_hook_active && seen.direct == 0,
+                    now,
+                    commit,
+                )
+        };
+        let mail_blocks =
+            in_time() && ask_rule(false).is_some_and(|v| v.say == crate::hook_mail::Say::Block);
+        let remind = !mail_blocks && in_time() && progress(false, true);
+        let blocks = mail_blocks || remind;
+        let report = crate::supervisor::HookReport {
+            state: if blocks { "working" } else { report.state },
+            ..*report
+        };
+        self.accept_report(agent, &report, now)?;
+        if host == Some(None) {
+            self.note_unknown_host_event(agent, ask.event);
+        }
+        // ADR-0200 layer 1: a report of an event the kind marks `ask = "end"` (Claude Code's `PostToolUse`, `Stop`) ends the run's open
+        // question: it was answered at the terminal, or it is over.
+        if self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ask_ends_on(agent, ask.event)
+        {
+            self.asks
+                .close_agent(agent, crate::hook_ask::AskEnd::Elsewhere);
+        }
+        if !mail_blocks && in_time() && progress(true, remind) {
+            return Ok(Some(crate::hook_mail::Verdict {
+                say: crate::hook_mail::Say::Progress,
+                count: 0,
+                newest: 0,
+            }));
+        }
+        let verdict = if in_time() { ask_rule(true) } else { None };
+        // ADR-0175 decision 6 (t-6332): a verdict gives the model the fixed mail line, as context or a blocked Stop, for the items up
+        // to its newest: they are `delivered` until read.
+        if let (Some(v), Some(mesh)) = (&verdict, mesh.as_deref()) {
+            mesh.told(agent, v.newest);
+        }
+        Ok(verdict)
     }
 
     /// ADR-0190 Amendment F: whether `report`, a host's `session_start`, changed the run's conversation and was taken so. A session whose
@@ -1311,20 +1454,17 @@ impl crate::mesh_server::StateReports for HookReports {
         seq: u64,
         session: Option<&str>,
     ) -> Result<(), &'static str> {
-        self.check_inside(agent, peer)?;
         let report = crate::supervisor::HookReport {
             token,
             state,
             seq,
             session,
         };
-        self.accept_report(agent, &report, Instant::now())?;
-        Ok(())
+        self.check_inside(agent, peer)
+            .and_then(|()| self.accept_report(agent, &report, Instant::now()))
+            .inspect_err(|reason| self.note_refused(agent, reason))
     }
 
-    /// ADR-0175 decision 1 (t-6330): the report, with what the run's hook says of its mail. The rule is asked first (nothing kept), so
-    /// a stop it blocks is reported `working` (the turn goes on: no false idle for a parent's `agent_wait` or the typed wake); its
-    /// answer is kept, and given, only once the supervisor took the report. Any refusal says nothing of the mail.
     fn report_mail(
         &self,
         agent: &AgentId,
@@ -1332,111 +1472,8 @@ impl crate::mesh_server::StateReports for HookReports {
         report: &crate::supervisor::HookReport<'_>,
         ask: &crate::mesh_server::MailAsk<'_>,
     ) -> Result<Option<crate::hook_mail::Verdict>, &'static str> {
-        // t-6388: the hook waits only so long; a verdict is judged, kept and given only while it still does.
-        // t-6331: as long as its client waits: 1 s for a plain report, the stand's limit for one that stands by.
-        let in_time = || ask.arrived.elapsed() < ask.within;
-        let host = self.check_reporter(agent, peer, Some(ask.event))?;
-        // ADR-0190 decision 2: a host's known event says the run's state; an unknown one is a plain report of the state it sends. A
-        // host has no stop hook that loops: its stops are judged as one already blocked, so the same items never block twice; and its
-        // `session_start` is a plain report.
-        let host_report;
-        let host_ask;
-        let (report, ask) = match host {
-            Some(meaning) => {
-                host_report = crate::supervisor::HookReport {
-                    state: meaning.and_then(|m| m.state).unwrap_or(report.state),
-                    ..*report
-                };
-                host_ask = crate::mesh_server::MailAsk {
-                    session_start: None,
-                    stop_hook_active: true,
-                    ..*ask
-                };
-                (&host_report, &host_ask)
-            }
-            None => (report, ask),
-        };
-        if let Some(start) = ask.session_start {
-            self.accept_session_start(agent, peer, report, start, ask.arrived + ask.within)?;
-            return Ok(None);
-        }
-        if host.is_some()
-            && ask.event == "session_start"
-            && self.host_switched(agent, peer, report)?
-        {
-            return Ok(None);
-        }
-        let facts = self
-            .supervisor
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .hook_mail_facts(agent, ask.event);
-        let mesh = self.mesh.upgrade();
-        let now = Instant::now();
-        let judged = facts
-            .zip(mesh.as_deref())
-            .map(|(facts, mesh)| (facts.run, mail_seen(mesh, agent, &facts, ask, now)));
-        let ask_rule = |commit: bool| {
-            judged
-                .as_ref()
-                .zip(mesh.as_deref())
-                .and_then(|((run, seen), mesh)| {
-                    mesh.notices()
-                        .hook_mail(agent, *run, seen, now, now_ms(), commit)
-                })
-        };
-        // Mail wins. A task reminder belongs only to a synchronous Stop on a selected run.
-        let progress = |commit: bool, eligible: bool| {
-            let Some(((Some(run), seen), mesh)) = judged.as_ref().zip(mesh.as_deref()) else {
-                return false;
-            };
-            ask.event == "Stop"
-                && seen.role == crate::hook_mail::Role::Stop
-                && mesh.dispatches().progress.block(
-                    agent,
-                    *run,
-                    eligible && seen.quiet && !seen.stop_hook_active && seen.direct == 0,
-                    now,
-                    commit,
-                )
-        };
-        let mail_blocks =
-            in_time() && ask_rule(false).is_some_and(|v| v.say == crate::hook_mail::Say::Block);
-        let remind = !mail_blocks && in_time() && progress(false, true);
-        let blocks = mail_blocks || remind;
-        let report = crate::supervisor::HookReport {
-            state: if blocks { "working" } else { report.state },
-            ..*report
-        };
-        self.accept_report(agent, &report, now)?;
-        if host == Some(None) {
-            self.note_unknown_host_event(agent, ask.event);
-        }
-        // ADR-0200 layer 1: a report of an event the kind marks `ask = "end"` (Claude Code's `PostToolUse`, `Stop`) ends the run's open
-        // question: it was answered at the terminal, or it is over.
-        if self
-            .supervisor
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .ask_ends_on(agent, ask.event)
-        {
-            self.asks
-                .close_agent(agent, crate::hook_ask::AskEnd::Elsewhere);
-        }
-        if !mail_blocks && in_time() && progress(true, remind) {
-            return Ok(Some(crate::hook_mail::Verdict {
-                say: crate::hook_mail::Say::Progress,
-                count: 0,
-                newest: 0,
-            }));
-        }
-        let verdict = if in_time() { ask_rule(true) } else { None };
-        // ADR-0175 decision 6 (t-6332): a verdict gives the model the fixed mail line, as context or a blocked Stop, for the items up
-        // to its newest: they are `delivered` until read.
-        if let (Some(v), Some(mesh)) = (&verdict, mesh.as_deref()) {
-            mesh.told(agent, v.newest);
-        }
-        Ok(verdict)
+        self.take_report(agent, peer, report, ask)
+            .inspect_err(|reason| self.note_refused(agent, reason))
     }
 
     /// t-6331: the first look checks the process (T80) and the run's token and session, and parks; later looks follow the run and judge

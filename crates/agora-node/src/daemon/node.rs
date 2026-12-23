@@ -1183,6 +1183,7 @@ impl Node {
             // ADR-0175 decision 1: the run's mail, asked by its hooks (weak: the server holds this taker).
             mesh: Arc::downgrade(&mesh),
             host_words: Mutex::default(),
+            refusals: Mutex::default(),
             open_urls: Arc::clone(&open_urls),
             approvals: Arc::clone(&approvals),
             asks: Arc::clone(&hook_asks),
