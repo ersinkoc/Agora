@@ -317,6 +317,22 @@ pub(crate) struct Holder {
     key: [u8; PROOF_KEY_LEN],
 }
 
+/// F518965: how long a new holder waits for its socket. A process forked from a holder that just ended keeps that holder's lock on it
+/// until it runs its own program (a moment); a holder that serves keeps it for good.
+const LISTEN_WAIT: Duration = Duration::from_secs(1);
+
+fn listen(socket: &Path) -> std::io::Result<LocalListener> {
+    let until = Instant::now() + LISTEN_WAIT;
+    loop {
+        match agora_platform::local_listen(socket) {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => return other,
+        }
+    }
+}
+
 impl Holder {
     /// Makes the home's `run` folder (owner-only) and listens on its socket.
     pub(crate) fn open(home: &Path, admit: Admit) -> std::io::Result<Self> {
@@ -324,7 +340,7 @@ impl Holder {
         if let Some(dir) = socket.parent() {
             agora_platform::ensure_private_dir(dir)?;
         }
-        let listener = agora_platform::local_listen(&socket)?;
+        let listener = listen(&socket)?;
         listener.set_nonblocking(true)?;
         // ADR-0137: the key only once the endpoint is this holder's, so a second holder of the home, which fails to listen, never
         // replaces the key of the one that serves. A node that connects meanwhile waits for its answer, which comes after this. Made
@@ -1760,6 +1776,45 @@ mod tests {
             ending: None,
             token: None,
         }
+    }
+
+    /// F518965: a socket whose holder is gone but whose lock a starting child still has is waited for; one that is served is refused
+    /// after [`LISTEN_WAIT`], and any other error ends the start at once.
+    #[test]
+    fn a_new_holder_waits_a_moment_for_its_socket_and_no_longer() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("agora-hl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let socket = socket_path(&home);
+        agora_platform::ensure_private_dir(socket.parent().unwrap()).unwrap();
+        let open = || Holder::open(&home, Box::new(|_| None));
+
+        let last = agora_platform::local_listen(&socket).unwrap();
+        let gone = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(last);
+        });
+        let holder = open().map_err(|e| e.to_string()).unwrap();
+        gone.join().unwrap();
+
+        let from = Instant::now();
+        let second = open().err().map(|e| e.kind());
+        assert_eq!(second, Some(std::io::ErrorKind::AddrInUse));
+        assert!(from.elapsed() >= LISTEN_WAIT, "{:?}", from.elapsed());
+        drop(holder);
+
+        #[cfg(unix)]
+        {
+            let _ = std::fs::remove_file(&socket);
+            std::fs::write(&socket, b"mine").unwrap();
+            let from = Instant::now();
+            let kind = open().err().map(|e| e.kind());
+            assert_eq!(kind, Some(std::io::ErrorKind::AlreadyExists));
+            assert!(from.elapsed() < LISTEN_WAIT, "{:?}", from.elapsed());
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// An agent being ended whose terminal nobody reads is read by the holder (so macOS lets it exit); one a node may read, one that is

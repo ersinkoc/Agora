@@ -1,0 +1,1 @@
+- After the program that keeps the agents ended unexpectedly, its successor no longer gives up when the old one's socket is still held for a moment. (F518965)
