@@ -4,11 +4,21 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from './i18n';
 
 const PER_WINDOW = ['idle-lock-hint', 'idle-lock-hint-no-password', 'keys-desc', 'keys-unreadable', 'keys-reset-body', 'theme-import-hint',
-  'theme-sync-off', 'theme-sync-local', 'theme-sync-older', 'theme-sync-too-large', 'theme-sync-newer', 'layout-panel-plugin-missing'];
+  'theme-sync-off', 'theme-sync-local', 'theme-sync-older', 'theme-sync-too-large', 'theme-sync-newer', 'layout-panel-plugin-missing',
+  // t-13635: the sections' own lines say it the same way.
+  'attention-settings-desc', 'sounds-desc', 'shell-settings-terminal-line', 'shell-settings-advanced-line', 'shell-settings-notifications-line'];
 
 afterEach(() => setLanguage('en'));
 
 describe('Settings\' words for what a window keeps (t-3977)', () => {
+  // t-13635 row 1: the idle lock is kept for every window of this browser or app, so its words say "this window", not "only" this one.
+  it('never say "only" for the idle lock', () => {
+    for (const lang of ['en', 'tr'] as const) {
+      setLanguage(lang);
+      for (const key of ['idle-lock-hint', 'idle-lock-hint-no-password']) expect(t(key), `${lang} ${key}`).not.toMatch(/\bonly\b|yalnızca/i);
+    }
+  });
+
   it('say "this window" in English and Turkish, never "this browser"', () => {
     for (const lang of ['en', 'tr'] as const) {
       setLanguage(lang);
