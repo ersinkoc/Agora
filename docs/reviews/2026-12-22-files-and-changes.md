@@ -37,5 +37,5 @@ something in a pattern, the match scrolled into view); copying a whole file, byt
 - Files sorts `File10` before `File2`; the File manager does the opposite.
 - Going from Files to Changes and back in one pane closes the open files.
 - A changed file that already counted as changed is read again when the agent's state moves, not while it is still at work.
-- Not tried: Windows and Linux machines, a person with view rights only, a file changed during the read itself, links from a chat or a
+- Not tried by hand: Windows and Linux machines (the tests of the changes ran there too), a person with view rights only, a file changed during the read itself, links from a chat or a
   terminal into a file.
