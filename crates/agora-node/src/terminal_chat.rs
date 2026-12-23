@@ -31,7 +31,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agora_adapters::host::ChatItem;
 use agora_adapters::manifest::ReplySpec;
@@ -46,6 +46,8 @@ use crate::last_reply::ReplyFiles;
 
 /// How often the files of watched agents are looked at (ADR-0168 decision 6).
 pub const TICK: Duration = Duration::from_millis(250);
+/// How long the ticker rests while nobody watches a chat (t-13917); one that is opened ends the rest at once.
+const REST: Duration = Duration::from_secs(5);
 /// The most bytes of one agent's file read in a tick: 4 MiB a second.
 pub const TICK_BYTES: u64 = 1024 * 1024;
 /// One step of the first look back, and the gap after which a returning follower gets a first look instead of the bytes between.
@@ -75,6 +77,8 @@ pub struct TerminalChats {
     board: Arc<ChatBoard>,
     files: Arc<ReplyFiles>,
     agents: Mutex<HashMap<AgentId, Arc<Mutex<Follow>>>>,
+    /// Given when a chat is opened: ends the ticker's rest.
+    opened: Arc<crate::nudge::Nudge>,
 }
 
 /// Where one agent's reading stands.
@@ -116,20 +120,30 @@ impl TerminalChats {
             board,
             files,
             agents: Mutex::new(HashMap::new()),
+            opened: Default::default(),
         })
     }
 
-    /// Ticks every [`TICK`] on a thread of its own while the node holds these chats.
+    /// Ticks on a thread of its own while the node holds these chats: every [`TICK`] while one is watched, else every [`REST`].
     pub fn spawn_ticker(this: &Arc<Self>) {
         let weak: Weak<Self> = Arc::downgrade(this);
+        let opened = Arc::clone(&this.opened);
         let _ = std::thread::Builder::new()
             .name("agora-terminal-chat".into())
-            .spawn(move || loop {
-                std::thread::sleep(TICK);
-                let Some(chats) = weak.upgrade() else {
-                    return;
-                };
-                chats.tick(crate::grants::now_ms());
+            .spawn(move || {
+                let mut watched = false;
+                opened.sleeps_here();
+                loop {
+                    let rest = Instant::now() + REST;
+                    while !watched && !opened.take() && Instant::now() < rest {
+                        std::thread::park_timeout(rest.saturating_duration_since(Instant::now()));
+                    }
+                    std::thread::sleep(TICK);
+                    let Some(chats) = weak.upgrade() else {
+                        return;
+                    };
+                    watched = chats.tick(crate::grants::now_ms());
+                }
             });
     }
 
@@ -164,6 +178,7 @@ impl TerminalChats {
         );
         let mut f = follow.lock().unwrap_or_else(|e| e.into_inner());
         f.opened_ms = now_ms;
+        self.opened.give();
         let watched = self.board.followed(agent);
         self.learn_files(agent, &mut f);
         let Some(i) = f.newest() else {
@@ -177,17 +192,20 @@ impl TerminalChats {
         }
     }
 
-    /// Reads what was appended to each watched agent's file since the last tick, and forgets the agents that ended.
-    pub fn tick(&self, now_ms: u64) {
+    /// Reads what was appended to each watched agent's file since the last tick, and forgets the agents that ended. Whether the next
+    /// tick is due in [`TICK`]: a chat is followed, or was opened a moment ago and its follower is about to begin.
+    pub fn tick(&self, now_ms: u64) -> bool {
+        let mut watched = false;
         let agents: Vec<(AgentId, Arc<Mutex<Follow>>)> = {
             let mut g = self.agents.lock().unwrap_or_else(|e| e.into_inner());
             // An agent whose run binds no file any more ended (the supervision thread keeps the files of live agents only), and
             // nobody follows it: its reading goes, unless a subscription opened it a moment ago.
             g.retain(|a, f| {
                 let opened = f.lock().unwrap_or_else(|e| e.into_inner()).opened_ms;
-                !self.files.of(a).is_empty()
-                    || self.board.followed(a)
-                    || now_ms.saturating_sub(opened) < FORGET_AFTER_MS
+                let near =
+                    self.board.followed(a) || now_ms.saturating_sub(opened) < FORGET_AFTER_MS;
+                watched |= near;
+                near || !self.files.of(a).is_empty()
             });
             g.iter().map(|(a, f)| (a.clone(), Arc::clone(f))).collect()
         };
@@ -205,6 +223,7 @@ impl TerminalChats {
                 (None, _) => {}
             }
         }
+        watched
     }
 
     /// Adds the run's files not seen yet to `known`: those bound when the reading began in the order of their last change, then each
@@ -1116,6 +1135,29 @@ mod tests {
 
     fn open(r: &Rig) {
         r.chats.open(&r.agent, source(r), 1);
+    }
+
+    /// t-13917: the ticker rests while nobody watches a chat. One that is opened is read within a second, not at the rest's end, and
+    /// for as long as it is followed; after that the ticker rests again.
+    #[test]
+    fn the_ticker_rests_until_a_chat_is_opened() {
+        let r = rig("rest");
+        assert!(!r.chats.tick(1), "no chat was opened");
+        TerminalChats::spawn_ticker(&r.chats);
+        // It is in its rest by then.
+        std::thread::sleep(Duration::from_millis(600));
+        r.chats.open(&r.agent, source(&r), crate::grants::now_ms());
+        let (_, follower) = r.board.follow(&r.agent);
+        let from = Instant::now();
+        append(&r, &(agent_text("hello there") + "\n"));
+        while r.board.snapshot(&r.agent).is_empty() {
+            assert!(from.elapsed() < Duration::from_secs(3), "not read");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let late = crate::grants::now_ms() + FORGET_AFTER_MS;
+        assert!(r.chats.tick(late), "followed");
+        drop(follower);
+        assert!(!r.chats.tick(late), "nobody follows it any more");
     }
 
     fn reasons(r: &Rig) -> Vec<String> {

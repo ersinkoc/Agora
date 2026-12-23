@@ -332,7 +332,7 @@ are left out: together 2 in the hub and 2 in the node.
 | hub `main` | 11 → 1 | the same | **Done** | |
 | node `agora-workspaces` | 9 → under 0.1 | 100 ms: a flag that a start had no room | **Done**: whoever sets it wakes the thread | |
 | hub `agora-checkpoint` | 4 | 250 ms: whether the write-ahead log grew | Yes: a signal after a commit | Medium: write path |
-| node `agora-terminal-chat` | 4 | 250 ms, also when nobody follows a chat | Yes: sleep while there is no follower | Low |
+| node `agora-terminal-chat` | 4 → 0.3 | 250 ms, also when nobody follows a chat | **Done** (t-13917): a look every 5 s while nobody does; opening a chat wakes it | |
 | node `tokio-rt-worker` | 3 | 500 ms: the agents' activity lines | Not looked into | |
 
 The whole process, wake-ups a second by the system's count, before → after:
@@ -344,7 +344,28 @@ The whole process, wake-ups a second by the system's count, before → after:
 Without an agent the node had 157, the hub 69, before the change. Supervisors: 0.0. On Windows the stop watches still look every 100 ms.
 
 With the Git watch and the control socket asleep too (t-13912, the same way, one run each, side by side with a build that has the change above):
-the node 157 → 131 with 8 quiet agents and 133 → 108 with none; hub and keeper as before.
+the node 157 → 131 with 8 quiet agents and 133 → 108 with none; hub and keeper as before. With the terminal chats asleep as well (t-13917), a later pair:
+160 → 135 for the three together, of which the chats' thread is 4 → 0.3.
+
+**Before the inbox writer and the two links may sleep on an event**, a benchmark of the event path has to say what their 50 ms are worth, before
+and after, on Linux, macOS and Windows, with 0, 8 and 40 agents:
+
+- *The delay of one event*: from its record on the node to its commit on the hub, to a window, and until the node has the acknowledgement (p50,
+  p99, longest), for a single event after a minute of silence and at 1, 100 and 1,000 a second. The single one shows a lost wake: with a timer
+  that remains as a net it arrives, but late.
+- *Events per commit*: the 50 ms also gather events. A wake for each could make each a batch and a commit of its own, so count the hub's commits,
+  bytes written and processor time per 1,000 events. A wake that waits a few milliseconds for more is one of the variants to measure.
+- *The keystroke*: key to echo through the hub while events flood the same link, as in
+  [key-to-echo under flooding panes](#key-to-echo-under-flooding-panes-t-5963-2026-12-11). Input outranks output.
+- *What a crash loses*: kill the node at random moments after a message was accepted and count the ones missing from `inboxes/` at the next start.
+  Today that window is the writer's 50 ms and its write; no variant may make it longer. Kill the hub in the same way between commit and
+  acknowledgement: nothing lost, nothing stored twice.
+- *The clocks that hang on the short wait*: the ping, the link's silence, the paced activity and clone lines, the updater's lines, the standby's
+  position an acknowledgement waits for, and the check for a computer that slept, which today takes a turn longer than expected as the sign. Each
+  source needs a test that is red when only its own wake is missing.
+- *The gain*: wake-ups a second, in the way of the table above, and for the hub with 1 and with 10 machines, as its part grows with them.
+
+The delay of input and what a crash loses are limits, not something to trade for the gain: a variant that makes either worse is out.
 
 **On Linux** (agent-69 on gmktec, the voluntary context switches of every task, 30 s, a debug build of `488ff6992` without this change and
 without t-13731's): the node 200 a second with no agent, 226 with 8 quiet ones, 227 when each holds a Mesh connection; the hub 71 to 92; the

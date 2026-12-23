@@ -55,7 +55,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `crates/agora-node/src/mesh_server/server.rs` `edit_own_board`, which serves only a board on the board store today.
 - **An idle Agora still wakes a laptop more than 200 times a second, all its processes together** (t-13731, t-13895, t-13912). The table
   [which threads wake it](../design/performance.md#which-threads-wake-an-idle-agora-t-13895-2026-12-23) names each one, what it looks at and the
-  risk. Least risk next: the terminal chats (4). The two links are the largest (80 to 90) and need a benchmark of the event path.
+  risk. Left are the two links, the largest (80 to 90), the keeper and the inbox writer; the links and the writer need the benchmark that is
+  described under that table first.
 - **State, Git and file events still cost a commit each** (t-13731). `crates/agora-hub/src/event_run.rs` `quiet` lets six kinds share one. An
   agent's state, a folder's Git status and its changed files could follow, each with its own proof that the hub does nothing after them but
   store and show; so could the changes of a board, which are the busiest stream measured.
