@@ -2,7 +2,7 @@ import { searchFold } from '../searchFold';
 import { QuietNote, StateAvatar } from './StateAvatar';
 import { RestartClosed } from './RestartClosed';
 import { foldProjectId } from '../terminal/typingGrant';
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAgentMenu, useAgentPanel } from './agentMenu';
 import { AgentBack, giveMenu } from './AgentBack';
 import { AgentSheet } from './AgentSheet';
@@ -10,7 +10,7 @@ import { GiveContext } from './GiveTask';
 import { giveAsk, useGiveSupport } from '../net/give';
 import type { MenuItem } from '../layout/Menu';
 import { mergeHandlers } from '../layout/ContextMenu';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import { LimitChip } from './Quota';
 import { forgetReasonKey } from '../net/forget';
 import { resumeReasonKey } from '../net/directory';
@@ -22,7 +22,7 @@ import { CloseAgentMenu, CloseConfirm } from './CloseAgent';
 import { FinishedMark } from './FinishedMark';
 import { AgentAvatar, Button, FilterField, RoleBadge, StatusMark } from './kit';
 import { useAgentRoles } from './useAgentRole';
-import { leaderFirst } from '../net/team';
+import { leaderFirst, type AgentRoleV } from '../net/team';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
 import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
@@ -39,7 +39,7 @@ import { sidebarProjects, type SidebarProject } from '../net/sidebarProjects';
 import { AddProjectDialog, ProjectMenu, projectRowActions, useProjectAdding, useProjectRemoval } from './SidebarProjects';
 import { useCommands } from '../keys/registry';
 import { ProjectPlus, ProjectStartNotes, startMenuItems, useProjectStarterOfWindow } from './ProjectStart';
-import { agentNumberLabels, matchesAgentNumber } from '../net/agentNumber';
+import { agentNumberLabels, matchesAgentNumber, type AgentNumberLabel } from '../net/agentNumber';
 import { AgentNumber } from './AgentNumber';
 import { saveFixedOrder, useFixedOrder } from '../net/fleetPrefs';
 import { CardThemes } from './CardThemes';
@@ -53,6 +53,81 @@ import { onFontsLoaded } from '../design/fontsLoaded';
 import { figureShortWords, figureTitle, staleResources } from '../net/agentResources';
 
 const LARGE_FLEET = 120;
+
+// Keep actions, custom layouts and the card back outside this boundary.
+// The default face reads only these fields of a freshly built agent model.
+// Compare time by the displayed words, so a clock tick still updates age and stale figures.
+interface FaceProps {
+  agent: AgentTileModel;
+  number?: AgentNumberLabel;
+  role?: AgentRoleV;
+  doing?: string;
+  age?: string;
+  figure?: string;
+  title?: string;
+  old?: boolean;
+  language: string;
+}
+
+const DefaultFace = memo(function DefaultFace({ agent: a, number, role, doing, age, figure, title, old }: FaceProps) {
+  return <>
+      <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
+        <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
+          {/* The name gives way before its number does (t-2346). */}
+          <span className="min-w-0 shrink truncate" data-agent-name>{visible(a.name)}</span>
+          <AgentNumber label={number} className="ms-1.5" />
+          {/* t-5806: its team role in a word, one letter where the row is narrow (the word stays its accessible name and tooltip). */}
+          <RoleBadge {...role} fit="row" className="ms-1.5 self-center" />
+          {a.parentName && <span className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
+            {/* Use the space after the name. If the note cannot keep 3rem plus its leading gap, the tooltip still names the parent. */}
+            <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block"><Icon name="helper" className="me-0.5 inline size-3 align-[-0.125em] rtl:-scale-x-100" />{t('helper-started-by', { name: visible(a.parentName) })}</span>
+          </span>}
+        </span>
+        {/* Line two (t-5849): model · effort (or kind when unknown) and compact context bar; Needs-you keeps its request words so it is never hidden. */}
+        <span className="flex h-4 min-w-0 items-center gap-2 overflow-hidden text-xs leading-4 font-normal text-muted" data-agent-facts>
+          <span className="sr-only" data-agent-state-words>{shownState(a).word ?? t(`state-${a.state}`)}{age ? ` · ${age}` : ''}</span>
+          {doing && a.state === 'needs-you' ? (
+            <span className="min-w-0 shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>
+          ) : (
+            <>
+              <span className="@container flex min-w-0 flex-1 items-center gap-1 overflow-hidden" data-agent-model-line>
+                <span className="min-w-0 truncate">{visible(plain(a.model ?? '', 48)) || kindWords(agentKind(a))}</span>
+                {visible(plain(a.model ?? '', 48)) && visible(plain(a.effort ?? '', 24)) && (
+                  <span className="hidden flex-none whitespace-nowrap text-muted @[7.5rem]:inline" data-agent-effort>· {visible(plain(a.effort ?? '', 24))}</span>
+                )}
+              </span>
+              {/* t-6626: only with a context to show; an empty box would still be a second item on the line. */}
+              {hasContextBar(a.session) && <span className="hidden flex-none items-center @[13rem]:inline-flex" data-agent-context>
+                <ContextBar session={a.session} compact />
+              </span>}
+              {/* t-11669 step 4 (the maintainer asked to see it): what the agent uses, "12% · 1.2 GB", while its machine reads it; it gives way
+                  first where the line is narrow (the pane head and the machine's table still say it). Absent is absent. */}
+              {figure && <span className={`hidden flex-none tabular-nums @[15rem]:inline ${old ? 'italic' : ''}`} data-agent-use-line=""
+                title={title}>{figure}</span>}
+            </>
+          )}
+        </span>
+        <LimitChip agent={a} compact fit />
+      </span>
+      <CardNoAsk agent={a} />
+      <FinishedMark agentId={a.id} compact />
+      <QuietNote agent={a} className="flex-none text-xs font-normal text-muted" />
+  </>;
+}, (prev, next) => {
+  const a = prev.agent, b = next.agent;
+  return prev.language === next.language && prev.age === next.age && prev.doing === next.doing
+    && prev.figure === next.figure && prev.title === next.title && prev.old === next.old
+    && prev.number?.text === next.number?.text && prev.number?.full === next.number?.full
+    && prev.role?.role === next.role?.role && prev.role?.away === next.role?.away
+    && a.id === b.id && a.name === b.name && a.kind === b.kind && a.accent === b.accent
+    && a.parentName === b.parentName && a.model === b.model && a.effort === b.effort
+    && a.state === b.state && a.away === b.away && a.closed === b.closed && a.exitCode === b.exitCode
+    && a.interrupted === b.interrupted && a.machineId === b.machineId && a.workspaceRef?.node === b.workspaceRef?.node
+    && a.life === b.life && a.jobs?.running === b.jobs?.running && a.terminal === b.terminal
+    && a.activity?.tool === b.activity?.tool && a.activity?.kind === b.activity?.kind
+    && a.session === b.session && a.skipsPermissions === b.skipsPermissions && a.resumePermissionReason === b.resumePermissionReason;
+});
 
 // A group's head counts what needs you and what works, so a folded group still says it (with the project's spread, `×N`, when it is open
 // on several machines). t-4238: where all the counts and the name's floor (data-group-name's min-width) do not both fit in the head, the
@@ -349,50 +424,11 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         onBlur={(e) => endNaming(a, place, e.currentTarget.value)} />
     </div>
     : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${showsNoAsk(a) ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
-      {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number: numbers.get(a.id), role: roles.get(a.id), doing, now, stale, title: session?.title }} /> : <>
-      <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
-        <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
-          {/* The name gives way before its number does (t-2346). */}
-          <span className="min-w-0 shrink truncate" data-agent-name>{visible(a.name)}</span>
-          <AgentNumber label={numbers.get(a.id)} className="ms-1.5" />
-          {/* t-5806: its team role in a word, one letter where the row is narrow (the word stays its accessible name and tooltip). */}
-          <RoleBadge {...roles.get(a.id)} fit="row" className="ms-1.5 self-center" />
-          {a.parentName && <span className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
-            {/* Use the space after the name. If the note cannot keep 3rem plus its leading gap, the tooltip still names the parent. */}
-            <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block"><Icon name="helper" className="me-0.5 inline size-3 align-[-0.125em] rtl:-scale-x-100" />{t('helper-started-by', { name: visible(a.parentName) })}</span>
-          </span>}
-        </span>
-        {/* Line two (t-5849): model · effort (or kind when unknown) and compact context bar; Needs-you keeps its request words so it is never hidden. */}
-        <span className="flex h-4 min-w-0 items-center gap-2 overflow-hidden text-xs leading-4 font-normal text-muted" data-agent-facts>
-          <span className="sr-only" data-agent-state-words>{shownState(a).word ?? t(`state-${a.state}`)}{a.since && !stale && !a.away ? ` · ${agoShort(a.since, now)}` : ''}</span>
-          {doing && a.state === 'needs-you' ? (
-            <span className="min-w-0 shrink truncate text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>
-          ) : (
-            <>
-              <span className="@container flex min-w-0 flex-1 items-center gap-1 overflow-hidden" data-agent-model-line>
-                <span className="min-w-0 truncate">{visible(plain(a.model ?? '', 48)) || kindWords(agentKind(a))}</span>
-                {visible(plain(a.model ?? '', 48)) && visible(plain(a.effort ?? '', 24)) && (
-                  <span className="hidden flex-none whitespace-nowrap text-muted @[7.5rem]:inline" data-agent-effort>· {visible(plain(a.effort ?? '', 24))}</span>
-                )}
-              </span>
-              {/* t-6626: only with a context to show; an empty box would still be a second item on the line. */}
-              {hasContextBar(a.session) && <span className="hidden flex-none items-center @[13rem]:inline-flex" data-agent-context>
-                <ContextBar session={a.session} compact />
-              </span>}
-              {/* t-11669 step 4 (the maintainer asked to see it): what the agent uses, "12% · 1.2 GB", while its machine reads it; it gives way
-                  first where the line is narrow (the pane head and the machine's table still say it). Absent is absent. */}
-              {use && <span className={`hidden flex-none tabular-nums @[15rem]:inline ${staleResources(use, now) ? 'italic' : ''}`} data-agent-use-line=""
-                title={figureTitle(use, machine?.machine?.cpuCount ?? 0, now)}>{figureShortWords(use)}</span>}
-            </>
-          )}
-        </span>
-        <LimitChip agent={a} compact fit />
-      </span>
-      <CardNoAsk agent={a} />
-      <FinishedMark agentId={a.id} compact />
-      <QuietNote agent={a} className="flex-none text-xs font-normal text-muted" />
-      </>}
+      {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number: numbers.get(a.id), role: roles.get(a.id), doing, now, stale, title: session?.title }} /> :
+        <DefaultFace agent={a} number={numbers.get(a.id)} role={roles.get(a.id)} doing={doing} language={getLanguage()}
+          age={a.since && !stale && !a.away ? agoShort(a.since, now) : undefined}
+          figure={use && figureShortWords(use)} old={use && staleResources(use, now)}
+          title={use && figureTitle(use, machine?.machine?.cpuCount ?? 0, now)} />}
     </button>}
     {/* Rename and Close agent: the target is this card's agent. Shown on hover, while the card or they have keyboard focus (t-4157: Tab goes
         card, Rename, ⋯) and while the ⋯ menu is open; always on a touch screen. Where they show only

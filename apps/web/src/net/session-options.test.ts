@@ -13,8 +13,11 @@ describe('session options, context and own cost', () => {
     applyEvent(v, 1, ev('n1', 1, { agentStarted: { agentId: 'a1', nodeId: 'n1', kind: 'acp' } }));
     applyEvent(v, 2, ev('n1', 2, { agentSessionOptions: { agentId: 'a1', modes: [opt('build'), opt('yolo', true)], models: [{ id: 'm1', skipsPermissions: true }], currentMode: 'build', currentModel: 'm1' } }));
     applyEvent(v, 3, ev('n1', 3, { agentUsageReported: { agentId: 'a1', costMicros: 10_000, currency: 'USD', contextTokens: 250, contextWindow: 1000 } }));
+    const previous = tiles(v)[0]?.session;
     applyEvent(v, 4, ev('n1', 4, { agentUsageReported: { agentId: 'a1', costMicros: 5_000, currency: 'USD' } }));
     const s = tiles(v)[0]?.session;
+    expect(s).not.toBe(previous);
+    expect(previous?.costMicros).toBe(10_000);
     expect(s?.modes.map((m) => [m.id, m.skipsPermissions])).toEqual([['build', false], ['yolo', true]]);
     expect(s?.models[0]?.skipsPermissions).toBe(false); // only a mode can skip permissions
     expect([s?.currentMode, s?.currentModel, s?.contextTokens, s?.costMicros]).toEqual(['build', 'm1', 250, 15_000]);

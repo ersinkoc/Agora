@@ -7,10 +7,14 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { setLanguage } from '../i18n';
+import * as avatars from './kit/AgentAvatar';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WindowCutOff } from '../net/agentLife';
+import * as agentRoles from './useAgentRole';
+import { languageReady, setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import type { MachineModel } from '../net/view';
+import { agora } from '../gen/agora.js';
+import { applyEvent, emptyView, tiles, type MachineModel } from '../net/view';
 import { Workspace } from '../layout/Workspace';
 import { barePanels } from '../layout/testPanels';
 import { reduce, workspaceOf, type Action, type Workspace as WorkspaceState } from '../layout/engine';
@@ -52,6 +56,135 @@ function useStateRef(ws: WorkspaceState): [WorkspaceState, (a: Action) => void] 
 describe('an Agents-list row', () => {
   const render = () => act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={fleet} machines={machines} open={['laptop/a1']} current="laptop/a1"
     projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />));
+
+  it('refreshes the context bar and tooltip when only a usage report changes', () => {
+    const view = emptyView();
+    applyEvent(view, 1, agora.v1.Event.create({ producerId: 'laptop', seq: 1, agentStarted: { agentId: 'a1', nodeId: 'laptop', kind: 'acp' } }));
+    const report = (seq: number, contextTokens: number) => {
+      applyEvent(view, seq, agora.v1.Event.create({ producerId: 'laptop', seq,
+        agentUsageReported: { agentId: 'a1', contextTokens, contextWindow: 200_000 } }));
+      act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={tiles(view)} machines={machines} open={[]}
+        projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />));
+      return host.querySelector('[data-agent-context] [role="meter"]');
+    };
+    expect(report(2, 50_000)?.getAttribute('aria-valuenow')).toBe('25');
+    const previous = tiles(view)[0]?.session;
+    const meter = report(3, 84_000);
+    expect(previous?.contextTokens).toBe(50_000);
+    expect(meter?.getAttribute('aria-valuenow')).toBe('42');
+    expect(meter?.getAttribute('title')).toBe('Context 84K of 200K (42%)');
+  });
+
+  it('only redraws the changed default face when one agent changes', () => {
+    const avatar = vi.spyOn(avatars, 'AgentAvatar');
+    try {
+      const draw = (second: string, freely = true) => act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()}
+        fleet={[{ ...fleet[0]!, state: 'working' }, { ...fleet[1]!, name: second, skipsPermissions: freely }]} machines={machines} open={[]}
+        projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />));
+      draw('original');
+      expect(host.querySelectorAll('[data-agent-row]')).toHaveLength(2);
+      avatar.mockClear();
+      draw('updated');
+      expect(host.querySelector('[data-agent-row="laptop/a2"] [data-no-ask]')).not.toBeNull();
+      expect(host.querySelector('[data-agent-row="laptop/a2"]')?.textContent).toContain('updated');
+      expect(avatar.mock.calls.map(([p]) => p.accent)).toEqual([fleet[1]!.accent]);
+      avatar.mockClear();
+      draw('updated', false);
+      expect(avatar.mock.calls.map(([p]) => p.accent)).toEqual([fleet[1]!.accent]);
+      expect(host.querySelector('[data-agent-row="laptop/a2"] [data-no-ask]')).toBeNull();
+    } finally { avatar.mockRestore(); }
+  });
+
+  it('updates state, age, lost link, machine, role, language and ask details on the default face', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(600_000);
+    const roles = vi.spyOn(agentRoles, 'useAgentRoles').mockReturnValue(new Map());
+    const draw = (change: Partial<AgentTileModel> = {}, stale = false, doing?: string) =>
+      act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} machines={machines} open={[]} stale={stale}
+        fleet={[{ ...fleet[1]!, since: 480_000, ...change }]} doingOf={() => doing}
+        projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />));
+    const words = () => host.querySelector('[data-agent-state-words]')?.textContent;
+    try {
+      draw();
+      expect(words()).toContain('2 min');
+      clock.mockReturnValue(660_000);
+      draw();
+      expect(words()).toContain('3 min');
+      draw({}, true);
+      expect(words()).toBe('Working');
+      draw({ away: true });
+      expect(words()).toBe('Machine away');
+      draw({ state: 'idle' });
+      expect(words()).toContain('Idle');
+      draw({ state: 'needs-you' }, false, 'first');
+      expect(host.querySelector('[data-agent-doing]')?.textContent).toBe('first');
+      draw({ state: 'needs-you' }, false, 'next');
+      expect(host.querySelector('[data-agent-doing]')?.textContent).toBe('next');
+      draw();
+      roles.mockReturnValue(new Map([['laptop/a2', { role: 'leader' as const }]]));
+      draw();
+      expect(host.querySelector('[data-agent-row]')?.textContent).toContain('Leader');
+      const english = words();
+      await act(async () => { setLanguage('tr'); await languageReady(); });
+      draw();
+      expect(words()).not.toBe(english);
+      expect(words()).toContain(t('state-working'));
+    } finally {
+      roles.mockRestore();
+      clock.mockRestore();
+      await act(async () => { setLanguage('en'); await languageReady(); });
+    }
+  });
+
+  it('keeps unread counts current on a selected inbox layout', async () => {
+    const classic = { selected: 'classic', custom: [] };
+    const inbox = { selected: 'inbox', custom: [] };
+    const draw = (unreadMessages: number) => act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()}
+      fleet={[{ ...fleet[1]!, unreadMessages }]} machines={machines} open={[]}
+      projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />));
+    draw(1);
+    try {
+      await act(async () => { await saveCards(classic, inbox, new Set()); });
+      expect(host.querySelector('[data-fact=mail]')?.textContent).toContain('1');
+      draw(7);
+      expect(host.querySelector('[data-fact=mail]')?.textContent).toContain('7');
+    } finally {
+      await act(async () => { await saveCards(inbox, classic, new Set()); });
+    }
+  });
+
+  it('updates the ring on its own tick, activity, a running job, loss of our link and a new sign of work', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(600_000);
+    const life = { signMs: 485_000, cpuMs: 600_000, tells: true };
+    const draw = (change: Partial<AgentTileModel> = {}, lost = false) => act(() => root.render(
+      <WindowCutOff.Provider value={lost}>
+        <Explorer by="machine" onBy={noop} spread={new Map()} machines={machines} open={[]}
+          fleet={[{ ...fleet[1]!, life, terminal: false, ...change }]}
+          projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />
+      </WindowCutOff.Provider>));
+    const ring = () => host.querySelector('[data-agent-row] [data-ring]')?.getAttribute('data-ring');
+    const words = () => host.querySelector('[data-agent-row] [data-quiet]')?.textContent;
+    try {
+      draw();
+      expect(ring()).toBe('working');
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(ring()).toBe('quiet');
+      expect(words()).toContain('2 min');
+      draw({ terminal: true });
+      expect(words()).toBeUndefined();
+      draw({ terminal: true, activity: { tool: 'lint', path: '', step: '', sinceMs: 480_000, cut: false } });
+      expect(words()).toContain('lint');
+      draw({ jobs: { running: 1, waiting: 0 } });
+      expect(ring()).toBe('working');
+      draw();
+      expect(ring()).toBe('quiet');
+      draw({}, true);
+      expect(ring()).toBe('away');
+      draw({ life: { ...life, signMs: 610_000 } });
+      expect(ring()).toBe('working');
+      expect(words()).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
 
   it('uses the result layout in Closed only when requested, preserving the failure mark and dismiss action', async () => {
     const classic = { selected: 'classic', custom: [] };

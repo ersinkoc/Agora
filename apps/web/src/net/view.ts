@@ -373,7 +373,7 @@ function addUsage(a: AgentV, u: Record<string, any>): void {
   const ctx = num(u.contextTokens), size = num(u.contextWindow);
   const hasCost = u.costMicros !== undefined && u.costMicros !== null && !!u.currency;
   if (!ctx && !size && !hasCost) return;
-  const s = a.session ?? emptySession();
+  const s = a.session ? { ...a.session } : emptySession(); // Keep earlier tiles intact for rows comparing sessions.
   if (ctx || size) { s.contextTokens = ctx; s.contextWindow = size; }
   if (hasCost) {
     if (s.currency !== u.currency) { s.currency = u.currency; s.costMicros = 0; }

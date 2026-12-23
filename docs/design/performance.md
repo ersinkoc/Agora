@@ -414,6 +414,27 @@ collection went from 17.307 to 17.342 MiB for Agents (409 events) and from
 16.374 to 16.691 MiB for Home (410 events). These two readings per page
 cannot establish a long-term growth rate. Other jobs overlapped these samples.
 
+#### Agent list updates on Linux
+
+On blackview, a Chromium window showed 40 fake agents (10 working, 30 idle)
+with the state ring. The hidden state was simulated as above. The same
+production profiling build could draw the default row contents directly or
+skip drawing it again when its displayed values were unchanged. In three
+pairs (direct first, then second, then first), each run measured 30 idle
+seconds followed by 30 seconds replaying the same 40 reachability and
+40 resource events. Ten batches of eight arrived three seconds apart.
+Each replay produced 18 React commits.
+
+| Main thread time | Direct | With unchanged rows skipped |
+| --- | ---: | ---: |
+| Idle, ms/s | 5.75 | 5.49 |
+| During replay, ms/s | 19.90 | 17.19 |
+| Per event after subtracting idle time, ms | 5.31 | 4.39 |
+
+The per-event cost fell in all three pairs (5.52 to 5.07, 5.08 to 4.19,
+5.32 to 3.90 ms). The idle difference of 0.026 percentage points of one
+core was within noise. These results cover one machine and this workload.
+
 #### Returning unused memory on Linux (t-13492, 2026-12-23)
 
 After the running agent count falls and stays unchanged for 30 seconds, the node asks
