@@ -301,6 +301,13 @@ enum Resource<'a> {
 }
 
 impl<'a> Target<'a> {
+    pub(crate) fn of_node(node: &'a str) -> Self {
+        Self {
+            node,
+            ..Self::default()
+        }
+    }
+
     /// ADR-0088: one forward of `node` and its port (`0` when the entry was refused before the hub knew it).
     pub(crate) fn of_preview(node: &'a str, forward_id: &str, port: u16) -> Self {
         Self {
@@ -635,6 +642,39 @@ pub struct Audit<'a> {
     store: &'a SqliteStore,
 }
 
+struct AuditWriteError {
+    store: StoreError,
+    busy: bool,
+}
+
+impl AuditWriteError {
+    fn sqlite(error: rusqlite::Error) -> Self {
+        let busy = matches!(
+            &error,
+            rusqlite::Error::SqliteFailure(code, _)
+                if matches!(
+                    code.code,
+                    rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                )
+        );
+        Self {
+            store: db(error),
+            busy,
+        }
+    }
+
+    fn store(store: StoreError) -> Self {
+        Self { store, busy: false }
+    }
+}
+
+pub(crate) struct ImmediateAuditWrite {
+    pub id: Option<i64>,
+    pub delayed: bool,
+    /// Only a row or report that stayed missing after its permitted retry.
+    pub missing: Option<&'static str>,
+}
+
 fn db(e: rusqlite::Error) -> StoreError {
     StoreError(e.to_string())
 }
@@ -693,9 +733,97 @@ impl<'a> Audit<'a> {
         outcome: &str,
         target: &Target<'_>,
     ) -> Result<i64, StoreError> {
+        let (id, report) = self
+            .record_target_phased(session, at_ms, who, action, outcome, target)
+            .map_err(|error| error.store)?;
+        if let Some((mark, report)) = report {
+            self.write_reported(mark, &report)?;
+        }
+        Ok(id)
+    }
+
+    /// An immediate answer may retry a failed row without repeating one already committed. Busy/locked never retries.
+    pub(crate) fn record_target_immediate(
+        &self,
+        session: &str,
+        at_ms: u64,
+        who: &str,
+        action: &str,
+        outcome: &str,
+        target: &Target<'_>,
+    ) -> ImmediateAuditWrite {
+        let mut delayed = false;
+        let began = std::time::Instant::now();
+        let (id, report) = match self
+            .record_target_phased(session, at_ms, who, action, outcome, target)
+        {
+            Ok(saved) => saved,
+            Err(error) if !error.busy && began.elapsed() < std::time::Duration::from_secs(1) => {
+                delayed = true;
+                match self.record_target_phased(session, at_ms, who, action, outcome, target) {
+                    Ok(saved) => saved,
+                    Err(_) => {
+                        return ImmediateAuditWrite {
+                            id: None,
+                            delayed,
+                            missing: Some("row_missing"),
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                return ImmediateAuditWrite {
+                    id: None,
+                    delayed,
+                    missing: Some("row_missing"),
+                }
+            }
+        };
+        if let Some((mark, report)) = report {
+            let began = std::time::Instant::now();
+            match self.write_reported_typed(mark, &report) {
+                Ok(()) => {}
+                Err(error)
+                    if !error.busy && began.elapsed() < std::time::Duration::from_secs(1) =>
+                {
+                    delayed = true;
+                    if self.write_reported_typed(mark, &report).is_err() {
+                        return ImmediateAuditWrite {
+                            id: Some(id),
+                            delayed,
+                            missing: Some("report_missing"),
+                        };
+                    }
+                }
+                Err(_) => {
+                    return ImmediateAuditWrite {
+                        id: Some(id),
+                        delayed,
+                        missing: Some("report_missing"),
+                    }
+                }
+            }
+        }
+        ImmediateAuditWrite {
+            id: Some(id),
+            delayed,
+            missing: None,
+        }
+    }
+
+    fn record_target_phased(
+        &self,
+        session: &str,
+        at_ms: u64,
+        who: &str,
+        action: &str,
+        outcome: &str,
+        target: &Target<'_>,
+    ) -> Result<(i64, Option<(crate::late_decisions::Mark, ReportedDecision)>), AuditWriteError>
+    {
         // The row and its link in one write transaction (ADR-0086 Amendment B): the lock first, as the chain's head is read.
-        let mut conn = self.store.lock()?;
-        let tx = crate::store::write_tx(&mut conn).map_err(db)?;
+        let mut conn = self.store.lock().map_err(AuditWriteError::store)?;
+        let tx = crate::store::write_tx(&mut conn).map_err(AuditWriteError::sqlite)?;
         tx.execute(
             "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id, requested_device_id,
                                 forward_id, port)
@@ -704,14 +832,14 @@ impl<'a> Audit<'a> {
                     target.project_id, target.agent_id, target.requested_device_id,
                     target.forward_id, target.port],
         )
-        .map_err(db)?;
+        .map_err(AuditWriteError::sqlite)?;
         let id = tx.last_insert_rowid();
-        crate::audit_chain::link_new_row(&tx, id).map_err(db)?;
-        tx.commit().map_err(db)?;
+        crate::audit_chain::link_new_row(&tx, id).map_err(AuditWriteError::sqlite)?;
+        tx.commit().map_err(AuditWriteError::sqlite)?;
         drop(conn);
         // K18: a decision on its way is remembered with its row until its answer says how it ended; one the hub refused or could not
         // send is said so at once (review: only a real forward is `sent`).
-        if target.approval_decision.is_some() && !target.approval_key.is_empty() {
+        let report = if target.approval_decision.is_some() && !target.approval_key.is_empty() {
             let late = {
                 let mut decisions = self.store.late_decisions();
                 if outcome == "sent" {
@@ -724,11 +852,11 @@ impl<'a> Audit<'a> {
                     )
                 }
             };
-            if let Some((mark, report)) = late {
-                self.write_reported(mark, &report)?;
-            }
-        }
-        Ok(id)
+            late
+        } else {
+            None
+        };
+        Ok((id, report))
     }
 
     /// K14: writes a closed minute's roll-up as one row (at the minute's start, `ok`), linked like any other.
@@ -827,17 +955,26 @@ impl<'a> Audit<'a> {
         mark: crate::late_decisions::Mark,
         report: &ReportedDecision,
     ) -> Result<(), StoreError> {
-        let mut conn = self.store.lock()?;
+        self.write_reported_typed(mark, report)
+            .map_err(|error| error.store)
+    }
+
+    fn write_reported_typed(
+        &self,
+        mark: crate::late_decisions::Mark,
+        report: &ReportedDecision,
+    ) -> Result<(), AuditWriteError> {
+        let mut conn = self.store.lock().map_err(AuditWriteError::store)?;
         let who: String = conn
             .prepare_cached("SELECT user_id FROM user_devices WHERE device_id = ?1")
             .and_then(|mut st| {
                 st.query_row([&report.signer_device_id], |r| r.get(0))
                     .optional()
             })
-            .map_err(db)?
+            .map_err(AuditWriteError::sqlite)?
             .unwrap_or_default();
         let outcome = format!("{}{}", report.decision.outcome, mark.suffix());
-        let tx = crate::store::write_tx(&mut conn).map_err(db)?;
+        let tx = crate::store::write_tx(&mut conn).map_err(AuditWriteError::sqlite)?;
         tx.execute(
             "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id,
                                 requested_device_id, signer_verified)
@@ -853,9 +990,10 @@ impl<'a> Audit<'a> {
                 bounded_id(&report.signer_device_id)
             ],
         )
-        .map_err(db)?;
-        crate::audit_chain::link_new_row(&tx, tx.last_insert_rowid()).map_err(db)?;
-        tx.commit().map_err(db)
+        .map_err(AuditWriteError::sqlite)?;
+        crate::audit_chain::link_new_row(&tx, tx.last_insert_rowid())
+            .map_err(AuditWriteError::sqlite)?;
+        tx.commit().map_err(AuditWriteError::sqlite)
     }
 
     pub(crate) fn finish_response(
@@ -2490,5 +2628,98 @@ mod rollup_tests {
         audit.finish(id, "ok").unwrap();
         let conn = store.lock().unwrap();
         assert!(crate::audit_chain::verify(&conn).is_ok());
+    }
+
+    #[test]
+    fn a_report_write_failure_after_commit_does_not_repeat_the_command_row() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let audit = Audit::new(&store);
+        let decision = ApprovalDecision::from_resolved("bash", false, 0).unwrap();
+        let target = Target {
+            node: "machine",
+            approval_decision: Some(decision),
+            approval_key: "machine/ask".into(),
+            ..Target::default()
+        };
+        audit
+            .reported_at(
+                "machine/ask",
+                ReportedDecision {
+                    at_ms: 20,
+                    node: "machine".into(),
+                    decision,
+                    project_id: "project".into(),
+                    agent_id: "agent".into(),
+                    signer_device_id: "phone".into(),
+                },
+                100,
+            )
+            .unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_report BEFORE INSERT ON audit
+                 WHEN NEW.session = '' AND NEW.signer_verified = 0
+                 BEGIN SELECT RAISE(FAIL, 'report blocked'); END;",
+            )
+            .unwrap();
+        let result = audit.record_target_immediate(
+            "s1",
+            10,
+            "owner",
+            "ApprovalResolve",
+            "node.offline",
+            &target,
+        );
+        assert!(result.id.is_some());
+        assert_eq!(result.missing, Some("report_missing"));
+        assert_eq!(
+            audit
+                .list(0, None, 100)
+                .unwrap()
+                .into_iter()
+                .filter(|row| row.action == "ApprovalResolve")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_busy_immediate_insert_is_not_tried_again() {
+        let dir = std::env::temp_dir().join(format!(
+            "agora-audit-busy-{}-{}",
+            std::process::id(),
+            crate::server::now_ms()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let store = SqliteStore::open(&path).unwrap();
+        let other = SqliteStore::open(&path).unwrap();
+        store
+            .lock()
+            .unwrap()
+            .busy_timeout(std::time::Duration::from_millis(20))
+            .unwrap();
+        other
+            .lock()
+            .unwrap()
+            .execute_batch("BEGIN IMMEDIATE")
+            .unwrap();
+        let result = Audit::new(&store).record_target_immediate(
+            "s1",
+            10,
+            "owner",
+            "node.forget",
+            "ok",
+            &Target::default(),
+        );
+        assert!(result.id.is_none());
+        assert!(!result.delayed);
+        assert_eq!(result.missing, Some("row_missing"));
+        other.lock().unwrap().execute_batch("ROLLBACK").unwrap();
+        drop(other);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

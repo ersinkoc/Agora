@@ -999,9 +999,13 @@ pub(super) fn audit(
     node: &str,
     outcome: &str,
 ) -> Option<i64> {
-    crate::audit::Audit::new(hub.store())
-        .record_in(&who.session, now_ms(), &who.user, action, node, outcome)
-        .ok()
+    write_immediate_audit(
+        hub,
+        who,
+        action,
+        outcome,
+        &crate::audit::Target::of_node(node),
+    )
 }
 
 pub(super) fn audit_command(
@@ -1012,14 +1016,42 @@ pub(super) fn audit_command(
     outcome: &str,
 ) {
     let (target, _) = hub.audit_target(req);
-    let _ = crate::audit::Audit::new(hub.store()).record_target(
+    audit_target_immediate(hub, who, action, outcome, &target);
+}
+
+pub(super) fn audit_target_immediate(
+    hub: &Hub,
+    who: &crate::users::Access,
+    action: &str,
+    outcome: &str,
+    target: &crate::audit::Target<'_>,
+) {
+    write_immediate_audit(hub, who, action, outcome, target);
+}
+
+/// Immediate commands already know their outcome. Retry a failed insert before their reply goes out.
+fn write_immediate_audit(
+    hub: &Hub,
+    who: &crate::users::Access,
+    action: &str,
+    outcome: &str,
+    target: &crate::audit::Target<'_>,
+) -> Option<i64> {
+    let result = crate::audit::Audit::new(hub.store()).record_target_immediate(
         &who.session,
         now_ms(),
         &who.user,
         action,
         outcome,
-        &target,
+        target,
     );
+    if result.delayed {
+        hub.note_delayed_audit(action);
+    }
+    if let Some(part) = result.missing {
+        hub.note_lost_audit(action, part);
+    }
+    result.id
 }
 
 /// The audit row's action: the command's schema name, with the launch options a start chose (ADR-0059: `AgentLaunch[skip-permissions]`).

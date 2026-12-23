@@ -396,6 +396,116 @@ pub type ReachSource = std::sync::Arc<dyn Fn() -> serde_json::Value + Send + Syn
 /// How long a computed `GET /api/reach` answer is reused: one page open or a burst of them runs the probes once.
 pub const REACH_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Local evidence of audit writes retried or still missing. The hub's folder is owner-only.
+pub const AUDIT_STATUS_FILE: &str = "audit-status";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuditCounts {
+    pub started_ms: u64,
+    pub observed_ms: u64,
+    pub pid: u64,
+    pub process_start: u64,
+    pub delayed: u64,
+    pub lost: u64,
+}
+
+impl AuditCounts {
+    fn encode(self) -> String {
+        format!(
+            "{} {} {} {} {} {}\n",
+            self.started_ms,
+            self.observed_ms,
+            self.pid,
+            self.process_start,
+            self.delayed,
+            self.lost
+        )
+    }
+
+    pub fn read(dir: &std::path::Path) -> std::io::Result<Self> {
+        let bytes = agora_platform::read_private_file(&dir.join(AUDIT_STATUS_FILE), 128)?;
+        let text = std::str::from_utf8(&bytes).map_err(std::io::Error::other)?;
+        let mut words = text.split_whitespace();
+        let mut next = || {
+            words
+                .next()
+                .and_then(|word| word.parse::<u64>().ok())
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))
+        };
+        let counts = Self {
+            started_ms: next()?,
+            observed_ms: next()?,
+            pid: next()?,
+            process_start: next()?,
+            delayed: next()?,
+            lost: next()?,
+        };
+        if words.next().is_some() || counts.observed_ms < counts.started_ms {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        Ok(counts)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod audit_status_tests {
+    use super::*;
+
+    #[test]
+    fn a_private_status_file_is_whole_or_unknown() {
+        let dir = std::env::temp_dir().join(format!(
+            "agora-audit-status-{}-{}",
+            std::process::id(),
+            crate::server::now_ms()
+        ));
+        agora_platform::ensure_private_dir(&dir).unwrap();
+        assert!(AuditCounts::read(&dir).is_err());
+        let counts = AuditCounts {
+            started_ms: 10,
+            observed_ms: 20,
+            pid: 123,
+            process_start: 456,
+            delayed: 2,
+            lost: 1,
+        };
+        agora_platform::write_private_durable(
+            &dir.join(AUDIT_STATUS_FILE),
+            counts.encode().as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(AuditCounts::read(&dir).unwrap(), counts);
+        agora_platform::write_private_durable(&dir.join(AUDIT_STATUS_FILE), b"garbled").unwrap();
+        assert!(AuditCounts::read(&dir).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn audit_status_writer_retries_a_failed_write_and_skips_unchanged_counts() {
+        let dir = std::env::temp_dir().join(format!(
+            "agora-audit-writer-{}-{}",
+            std::process::id(),
+            crate::server::now_ms()
+        ));
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        hub.set_hub_dir(dir.clone());
+        let mut last = None;
+        hub.publish_audit_status(&mut last).await;
+        assert_eq!(last, None);
+        agora_platform::ensure_private_dir(&dir).unwrap();
+        hub.publish_audit_status(&mut last).await;
+        assert_eq!(last, Some((0, 0)));
+        let before = AuditCounts::read(&dir).unwrap();
+        hub.publish_audit_status(&mut last).await;
+        assert_eq!(AuditCounts::read(&dir).unwrap(), before);
+        hub.note_delayed_audit("test");
+        hub.publish_audit_status(&mut last).await;
+        assert_eq!(last, Some((1, 0)));
+        assert_eq!(AuditCounts::read(&dir).unwrap().delayed, 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 pub struct Hub {
     /// ADR-0019 Amendment A decision 9: reads the node id and certificate the node of the hub's own home enrolled with (set once at start).
     local_node: std::sync::OnceLock<LocalNodeSource>,
@@ -487,10 +597,13 @@ pub struct Hub {
     /// t-6184: each machine's kinds' providers, from its last `AgentKinds` answer (memory only).
     kind_providers: crate::usage::KindProviders,
     store: Arc<SqliteStore>,
-    /// Routed commands still without a row after the answer-time retry.
+    /// Commands still without an audit row or outcome after their retry.
     audit_rows_lost: std::sync::atomic::AtomicU64,
+    audit_started_ms: u64,
+    audit_process_start: u64,
     audit_rows_delayed: std::sync::atomic::AtomicU64,
     audit_delayed_logged_ms: std::sync::atomic::AtomicU64,
+    audit_lost_logged_ms: std::sync::atomic::AtomicU64,
     /// Negative in-memory ids hold machine reports while a sent-row retry waits.
     missing_audit_id: std::sync::atomic::AtomicI64,
     /// At most one node event job is scheduled on the blocking pool per hub.
@@ -819,8 +932,12 @@ impl Hub {
             helpers: std::sync::Mutex::new(crate::helpers::HelperBroker::default()),
             store,
             audit_rows_lost: std::sync::atomic::AtomicU64::new(0),
+            audit_started_ms: crate::server::now_ms(),
+            audit_process_start: agora_platform::process_start_time(std::process::id())
+                .unwrap_or(0),
             audit_rows_delayed: std::sync::atomic::AtomicU64::new(0),
             audit_delayed_logged_ms: std::sync::atomic::AtomicU64::new(0),
+            audit_lost_logged_ms: std::sync::atomic::AtomicU64::new(0),
             missing_audit_id: std::sync::atomic::AtomicI64::new(-1),
             event_writer: Arc::new(tokio::sync::Semaphore::new(1)),
             recording_later: std::sync::atomic::AtomicBool::new(false),
@@ -1225,13 +1342,13 @@ impl Hub {
         &self.store
     }
 
-    /// Rows a routed command could not keep even after its answer-time retry.
+    /// Audit rows or outcomes the hub could not keep even after a retry.
     pub fn audit_rows_lost(&self) -> u64 {
         self.audit_rows_lost
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Routed commands whose first audit insert had to wait for their answer.
+    /// Command audit writes that needed a retry.
     pub fn audit_rows_delayed(&self) -> u64 {
         self.audit_rows_delayed
             .load(std::sync::atomic::Ordering::Relaxed)
@@ -1261,6 +1378,76 @@ impl Hub {
         }
     }
 
+    pub(crate) fn note_lost_audit(&self, action: &str, part: &str) {
+        let count = self
+            .audit_rows_lost
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .saturating_add(1);
+        let now = crate::server::now_ms();
+        let last = self
+            .audit_lost_logged_ms
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if (last == 0 || now.saturating_sub(last) >= 60_000)
+            && self
+                .audit_lost_logged_ms
+                .compare_exchange(
+                    last,
+                    now,
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_ok()
+        {
+            crate::log_line!("audit.{part}[action={action},count={count}]");
+        }
+    }
+
+    /// Publish only changed counts, at most once per minute, off the runtime workers. A failed write is retried next minute.
+    pub fn start_audit_status_writer(self: &Arc<Self>) {
+        self.start_audit_status_writer_every(std::time::Duration::from_secs(60));
+    }
+
+    fn start_audit_status_writer_every(self: &Arc<Self>, interval: std::time::Duration) {
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut last_written = None;
+            loop {
+                let Some(hub) = weak.upgrade() else { break };
+                hub.publish_audit_status(&mut last_written).await;
+                drop(hub);
+                tokio::time::sleep(interval).await;
+            }
+        });
+    }
+
+    async fn publish_audit_status(&self, last_written: &mut Option<(u64, u64)>) {
+        let Some(dir) = self.hub_dir.get().cloned() else {
+            return;
+        };
+        let counts = AuditCounts {
+            started_ms: self.audit_started_ms,
+            observed_ms: crate::server::now_ms(),
+            pid: u64::from(std::process::id()),
+            process_start: self.audit_process_start,
+            delayed: self.audit_rows_delayed(),
+            lost: self.audit_rows_lost(),
+        };
+        let numbers = (counts.delayed, counts.lost);
+        if *last_written == Some(numbers) {
+            return;
+        }
+        let written = tokio::task::spawn_blocking(move || {
+            agora_platform::write_private_durable(
+                &dir.join(AUDIT_STATUS_FILE),
+                counts.encode().as_bytes(),
+            )
+        })
+        .await;
+        if matches!(written, Ok(Ok(()))) {
+            *last_written = Some(numbers);
+        }
+    }
+
     pub(crate) fn next_missing_audit_id(&self) -> i64 {
         self.missing_audit_id
             .fetch_sub(1, std::sync::atomic::Ordering::Relaxed)
@@ -1275,18 +1462,12 @@ impl Hub {
         match row.record(&self.store, answer) {
             Ok(crate::audit::MissingRecorded::Complete) => {}
             Ok(crate::audit::MissingRecorded::FinishFailed) => {
-                self.audit_rows_lost
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                crate::log_line!("audit.outcome_missing[action={}]", row.log_action());
+                self.note_lost_audit(row.log_action(), "outcome_missing");
             }
             Err(_) => {
-                self.audit_rows_lost
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                crate::log_line!("audit.row_missing[action={}]", row.log_action());
+                self.note_lost_audit(row.log_action(), "row_missing");
                 if row.abandon(&self.store, ending) {
-                    self.audit_rows_lost
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    crate::log_line!("audit.report_missing[action={}]", row.log_action());
+                    self.note_lost_audit(row.log_action(), "report_missing");
                 }
             }
         }

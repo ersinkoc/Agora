@@ -1191,6 +1191,8 @@ status-stopped = The { $role } is not running
 status-hub = listens on { $addr }; data folder { $dir }
 status-hub-next = listens on { $addr } now. From the next start: { $next }. Data folder: { $dir }
 status-hub-configured = configured to listen on { $next } at the next start. Data folder: { $dir }
+status-hub-audit-counts = Command activity log since your Agora started { $since } min ago: retries { $delayed }; writes still missing { $lost }.
+status-hub-audit-unknown = Activity log write counts: unknown (your Agora has not reported them yet, or its status file cannot be read).
 # ADR-0086 Amendment E (t-3558 S1): automatic takeover is only watched, never acted on. "Would have" throughout: nothing paused.
 status-hub-takeover-watch-none = Automatic takeover is off. Had it been on with these { $machines } machines, your Agora would not have paused in the last { $minutes } min; it hears { $heard } of { $machines } now.
 status-hub-takeover-watch = Automatic takeover is off. Had it been on with these { $machines } machines, your Agora would have paused { $lapses ->

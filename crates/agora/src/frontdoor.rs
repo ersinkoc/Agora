@@ -1938,6 +1938,18 @@ fn hub_listener_line(say: &Say, home: &Path, m: &Machine) -> String {
     )
 }
 
+/// A report belongs to this hub run when either the direct holder or its supervised child wrote it.
+fn audit_status_matches_run(
+    counts: &agora_hub::hub::AuditCounts,
+    holder: Option<(u32, u64)>,
+    child: Option<(u32, u64)>,
+) -> bool {
+    [holder, child]
+        .into_iter()
+        .flatten()
+        .any(|(pid, start)| counts.pid == u64::from(pid) && counts.process_start == start)
+}
+
 /// `agora status`: one screen about what this machine runs.
 pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
     let h = home();
@@ -2031,6 +2043,48 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
         match role {
             Role::Hub => {
                 detail_text(&hub_listener_line(say, &h, &m));
+                if answers {
+                    let holder_run = held.as_ref().map(|lock| (lock.pid, lock.start));
+                    let child_run = held
+                        .as_ref()
+                        .and_then(|lock| supervised_child(lock.pid))
+                        .and_then(|pid| {
+                            agora_platform::process_start_time(pid).map(|start| (pid, start))
+                        });
+                    match agora_hub::hub::AuditCounts::read(&m.hub_dir) {
+                        Ok(counts)
+                            if audit_status_matches_run(&counts, holder_run, child_run)
+                                && (counts.delayed > 0 || counts.lost > 0) =>
+                        {
+                            let now = agora_node::grants::now_ms();
+                            detail(
+                                say,
+                                key!("status-hub-audit-counts"),
+                                &[
+                                    (
+                                        "delayed",
+                                        i64::try_from(counts.delayed).unwrap_or(i64::MAX).into(),
+                                    ),
+                                    (
+                                        "lost",
+                                        i64::try_from(counts.lost).unwrap_or(i64::MAX).into(),
+                                    ),
+                                    (
+                                        "since",
+                                        i64::try_from(
+                                            now.saturating_sub(counts.started_ms) / 60_000,
+                                        )
+                                        .unwrap_or(i64::MAX)
+                                        .into(),
+                                    ),
+                                ],
+                            );
+                        }
+                        Ok(counts) if audit_status_matches_run(&counts, holder_run, child_run) => {}
+                        Err(_) => detail(say, key!("status-hub-audit-unknown"), &[]),
+                        Ok(_) => detail(say, key!("status-hub-audit-unknown"), &[]),
+                    }
+                }
                 // ADR-0086 Amendment E (t-3558 S1): what automatic takeover would have done, while it is off; only with three
                 // machines or more, and only from a running hub's file.
                 if let Some(line) = held.as_ref().and_then(|_| {
@@ -2345,6 +2399,27 @@ fn offered_project(cwd: &Path) -> Vec<PathBuf> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audit_status_needs_this_run_or_its_supervised_child() {
+        let counts = agora_hub::hub::AuditCounts {
+            started_ms: 10,
+            observed_ms: 20,
+            pid: 42,
+            process_start: 7,
+            delayed: 1,
+            lost: 0,
+        };
+        assert!(audit_status_matches_run(&counts, Some((42, 7)), None));
+        assert!(audit_status_matches_run(
+            &counts,
+            Some((10, 4)),
+            Some((42, 7))
+        ));
+        assert!(!audit_status_matches_run(&counts, Some((43, 7)), None));
+        assert!(!audit_status_matches_run(&counts, Some((42, 8)), None));
+        assert!(!audit_status_matches_run(&counts, None, None));
+    }
 
     #[test]
     fn a_certificate_time_error_does_not_identify_a_different_hub() {

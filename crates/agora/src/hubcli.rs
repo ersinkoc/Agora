@@ -722,6 +722,7 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             .build()
             .map_err(|e| e.to_string())?;
         let ran = rt.block_on(async {
+            state.hub.start_audit_status_writer();
             let listener =
                 tokio::net::TcpListener::bind(o.listen.as_deref().unwrap_or(DEFAULT_LISTEN))
                     .await

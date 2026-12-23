@@ -276,18 +276,6 @@ where
     // is kept. Audited as sent now, finished with its answer.
     if let Some(answer) = release_keep(hub, who, &req, inflight.len() < super::client::MAX_INFLIGHT)
     {
-        let record = |outcome: &str| {
-            crate::audit::Audit::new(hub.store())
-                .record_target(
-                    &who.session,
-                    now_ms(),
-                    &who.user,
-                    "ReleaseKeep",
-                    outcome,
-                    &crate::audit::Target::default(),
-                )
-                .ok()
-        };
         let resp = match answer {
             super::replica::Answer::Now(resp) => *resp,
             super::replica::Answer::Later(reply) => {
@@ -325,7 +313,13 @@ where
             Some(command_response::Result::Err(e)) => e.code.clone(),
             _ => "ok".to_string(),
         };
-        let _ = record(&outcome);
+        audit_target_immediate(
+            hub,
+            who,
+            "ReleaseKeep",
+            &outcome,
+            &crate::audit::Target::default(),
+        );
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
             .await?;
         return Ok(());
@@ -343,14 +337,7 @@ where
             Some(command_response::Result::Err(e)) => e.code.clone(),
             _ => "ok".to_string(),
         };
-        let _ = crate::audit::Audit::new(hub.store()).record_target(
-            &who.session,
-            now_ms(),
-            &who.user,
-            action,
-            &outcome,
-            &crate::audit::Target::default(),
-        );
+        audit_target_immediate(hub, who, action, &outcome, &crate::audit::Target::default());
         // t-6439 F2660: a ready restart goes ahead whether or not its answer could be sent (`go` is let go either way).
         let sent = conn
             .send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
@@ -496,10 +483,9 @@ where
                 req.command,
                 Some(v1::command_request::Command::BroadcastPost(_))
             ) {
-                let _ = crate::audit::Audit::new(hub.store()).record_target(
-                    &who.session,
-                    now_ms(),
-                    &who.user,
+                audit_target_immediate(
+                    hub,
+                    who,
                     "BroadcastPost",
                     "protocol.invalid_message",
                     &crate::audit::Target::of_broadcast(),
@@ -507,10 +493,9 @@ where
             }
             // t-3741: every refused Team chat post is a row (agora-ac's n1).
             if let Some(v1::command_request::Command::TeamChatPost(post)) = &req.command {
-                let _ = crate::audit::Audit::new(hub.store()).record_target(
-                    &who.session,
-                    now_ms(),
-                    &who.user,
+                audit_target_immediate(
+                    hub,
+                    who,
                     "TeamChatPost",
                     "protocol.invalid_message",
                     &crate::audit::Target::of_team_chat(
@@ -528,14 +513,7 @@ where
             let (target, _) = hub.audit_target(&req);
             let result = hub.forget_agent(&agent_id, now_ms());
             let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
-            let _ = crate::audit::Audit::new(hub.store()).record_target(
-                &who.session,
-                now_ms(),
-                &who.user,
-                "agent.forget",
-                outcome,
-                &target,
-            );
+            audit_target_immediate(hub, who, "agent.forget", outcome, &target);
             Some(match result {
                 Ok((node, local)) => {
                     // ADR-0108: passed on to its node now when it is connected and able; otherwise when it next connects. A key with
@@ -678,10 +656,9 @@ where
                 Err(_) => None,
             };
             if let Some(outcome) = outcome {
-                let _ = crate::audit::Audit::new(hub.store()).record_target(
-                    &who.session,
-                    now_ms(),
-                    &who.user,
+                audit_target_immediate(
+                    hub,
+                    who,
                     "TeamChatPost",
                     outcome,
                     &crate::audit::Target::of_team_chat(
@@ -717,10 +694,9 @@ where
                 Err(_) => None,
             };
             if let Some(outcome) = outcome {
-                let _ = crate::audit::Audit::new(hub.store()).record_target(
-                    &who.session,
-                    now_ms(),
-                    &who.user,
+                audit_target_immediate(
+                    hub,
+                    who,
                     "BroadcastPost",
                     outcome,
                     &crate::audit::Target::of_broadcast(),
@@ -1395,14 +1371,7 @@ where
             if let Some(reference) = &dispatch_ref {
                 hub.dispatch_answered(reference, false);
             }
-            let _ = crate::audit::Audit::new(hub.store()).record_target(
-                &who.session,
-                now_ms(),
-                &who.user,
-                &action,
-                e.code.as_str(),
-                &audit_target,
-            );
+            audit_target_immediate(hub, who, &action, e.code.as_str(), &audit_target);
             conn.send(&frame(STREAM_COMMANDS, 1, refuse(e).encode_to_vec()))
                 .await?;
         }
@@ -1446,13 +1415,12 @@ where
         };
         let decided = done.approval_decision.is_some();
         if let Some(id) = done.audit {
-            let _ = crate::audit::Audit::new(hub.store()).finish_response(
-                id,
-                &r,
-                done.fresh_command,
-                done.approval_decision,
-                now_ms(),
-            );
+            if crate::audit::Audit::new(hub.store())
+                .finish_response(id, &r, done.fresh_command, done.approval_decision, now_ms())
+                .is_err()
+            {
+                hub.note_lost_audit("routed", "finish_or_report_missing");
+            }
         } else if let Some(missing) = &done.audit_missing {
             hub.record_missing_audit(
                 missing,

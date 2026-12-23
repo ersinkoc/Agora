@@ -1,0 +1,1 @@
+- The activity log retries entries for commands answered by the hub, and `agora status` shows how many entries or outcomes stayed missing after a retry.

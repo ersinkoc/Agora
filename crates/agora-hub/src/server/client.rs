@@ -1826,12 +1826,15 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
         }
         let Some(id) = item.audit else { continue };
         let audit = crate::audit::Audit::new(hub.store());
-        let _ = match &outcome {
+        let finished = match &outcome {
             Ok(r) => {
                 audit.finish_response(id, r, item.fresh_command, item.approval_decision, now_ms())
             }
             Err(code) => audit.finish(id, code.as_str()),
         };
+        if finished.is_err() {
+            hub.note_lost_audit("routed", "finish_or_report_missing");
+        }
     }
 }
 

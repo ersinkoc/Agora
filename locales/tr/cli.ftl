@@ -1132,6 +1132,8 @@ status-stopped = { $role } çalışmıyor
 status-hub = dinlediği adres { $addr }; veri klasörü { $dir }
 status-hub-next = şu anda { $addr } adresini dinliyor. Sonraki başlangıçta: { $next }. Veri klasörü: { $dir }
 status-hub-configured = sonraki başlangıçta { $next } adresini dinleyecek şekilde ayarlandı. Veri klasörü: { $dir }
+status-hub-audit-counts = Agora'nız { $since } dakika önce başladığından beri komut etkinlik günlüğü: yeniden deneme { $delayed }; hâlâ eksik yazı { $lost }.
+status-hub-audit-unknown = Etkinlik günlüğü yazma sayıları bilinmiyor (Agora'nız henüz bildirmedi veya durum dosyası okunamıyor).
 # ADR-0086 Amendment E (t-3558 S1): otomatik devir yalnızca izleniyor, hiçbir şey yapılmıyor. Hep "olurdu": hiçbir şey duraklamadı.
 status-hub-takeover-watch-none = Otomatik devir kapalı. Bu { $machines } makineyle açık olsaydı Agora'nız son { $minutes } dakikada hiç duraklamazdı; şu an { $machines } makineden { $heard } tanesini duyuyor.
 status-hub-takeover-watch = Otomatik devir kapalı. Bu { $machines } makineyle açık olsaydı Agora'nız son { $minutes } dakikada { $lapses ->
