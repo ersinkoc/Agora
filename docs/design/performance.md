@@ -1725,6 +1725,29 @@ regex Fluent's own reader splits it by, and each entry is parsed alone (a test h
 file gives). At ×4 the cached load went from 258 and 265 ms to 247 and 243 ms (two alternating pairs of 7 on blackview). What is left
 of it is the index pass over English's 5,304 entries, about 13 ms at ×4; parsing the messages a start shows is about 5 ms.
 
+### The window's start path: two splits (t-10969, 2026-12-19)
+
+**The window's start path: two splits priced, neither taken** (t-10969, 2026-12-19; the leader: record, not now). The cached first load
+at CPU ×4 is 243 to 248 ms against 500 ([numbers](#which-load-is-the-cached-first-load-t-10969-2026-12-19)),
+and the first reload after a release, on which V8 writes its code cache (~40 ms per MB of start-path script at ×4: index 26 ms,
+`windowMain` 44, `teamActions` 50), is about 400 to 430 ms. Two splits would make both smaller:
+- **P1, the protocol after the first paint.** `teamActions` (1,116 KiB) is 1,055 KiB of generated protocol (`src/gen/agora.js`,
+  already without verify or convert, `encode` pruned to what is sent). Loading it behind the shell's first paint, through one loader
+  for the 11 files that import it, would save about 50 ms of the first reload and 20 to 30 ms of every cached load (its own set-up is
+  17 to 20 ms). The connection then starts after the paint, so live data comes no sooner. About 2 to 3 days; estimated, not measured.
+- **P2, the screens a start never draws, behind `React.lazy`.** About 300 KiB of `windowMain` (1,077 KiB): Phone 31 KiB, CardThemes
+  29, FleetConsole 19, ThemeEditor 18, NetworkView 18, SharedSettings 16, FileManager 16, FleetMap 14, PluginsDialog 13,
+  CatalogGallery 13, PackDialogs 12, the settings pages and the install and update dialogs. Estimated at about 12 ms of the first
+  reload and 5 to 10 ms of a cached load; about a day, with a visual check of each one's loading moment. Polish, one screen at a time.
+
+### Web timing through the browser harness (2026-12-23)
+
+**Web timing through the browser harness is not the product's** (2026-12-23). `scripts/browser-harness.mjs` gives the hub `--web DIR`,
+served raw: a first load at 200 ms and 1 Mbit took 35 s there and 9.3 s through the embedded window (1,075,584 bytes over the wire,
+everything gzip, assets kept for a year). Its hub's certificate is self-signed, and Chromium keeps no HTTP cache for an origin with a
+certificate error, so a second load cannot be measured there either. A timing script that needs the product's numbers starts the
+hub without `--web`, on a binary whose window is embedded, and a second load needs a certificate the browser trusts.
+
 ### Binary size with web assets
 
 [ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization)
@@ -1844,6 +1867,23 @@ t-6524 a browser that accepts gzip gets the stored stream in a gzip frame instea
 estimated sizes after this change were 38.5 MB on Linux, 32.7 MB on macOS, and 44 MB on Windows.
 In the earlier 48.13 MB Windows x64 build, WHITE measured 4.6 MB in `.xdata` and 1.2 MB in `.pdata`. These PE tables carry the
 unwind metadata that ELF stores more compactly in `.eh_frame`.
+
+### Code cuts for the Linux binary (t-10866, t-10993, 2026-12-19)
+
+**Code cuts for the Linux binary (ADR-0022 Amendment C, option D)** (t-10866, t-10993, 2026-12-19). The maintainer took option B:
+the Linux limit is 42,000,000 bytes. The published 0.3.87 executable (41,380,600) is 619,400 under it; main at 474c794e4 is about
+41,544,000 (about 456,000 under, some 1.5 releases of the recent growth). t-10993 measured the cuts on that tree (`release-lto`
+unstripped, then `strip`; each figure is the stripped file's change, and the figures do not add up):
+- `Manifest`'s derived TOML reader: with no reader at all the binary is 721,280 smaller; of the removed code 547,399 bytes are the
+  reader (`visit_map` alone 226,132), 49,240 toml code only it uses, and 62,725 `validate` and other manifest code a replacement still
+  needs. So at most about 650,000, less what a hand-written reader over toml's `Table` costs (not measured). Each type is read once:
+  nothing is duplicated.
+- `prost`: 3,043,184 bytes, of which 1,601,828 are copies under one name at different addresses, but most are not byte-identical.
+  Sharing generics across crates (`-Zshare-generics`, nightly only, measured not proposed) saves 651,776 for the whole program; no
+  stable code lever for `prost` alone was measured (non-generic per-message wrappers would be a large refactor).
+- The largest closure of `Node::start_inner` (`{closure#76}`, the `agora-supervise` loop, 131,129 bytes) is needed code inlined once:
+  moving it out moves the bytes. Estimated, not built.
+- The stable sort in `LocalBoards::handover_rows` (22,898 bytes; preserve the order of tied rows) is not measured.
 
 ### The web bundle's size (t-6516, 2026-12-12)
 
@@ -2283,6 +2323,36 @@ read later, never all at once. Nothing of this touches the PTY read, the VT pars
   per-hop latency, frame time, and stream backlog.
 - **Profiles at phase exits:** CPU and memory profiles of node and hub under the capacity scenario are attached
   to the phase exit report.
+
+### Starts that fork (t-2936, t-4600, 2026-12-08)
+
+**Which starts still fork and briefly inherit descriptors** (agent-86, 2026-12-04; t-2936, 2026-12-06,
+measured on blackview). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd locks
+and files open for writing included, until it execs: 3.0 ms median, 6.6 ms p99 at the live node's size today (49 MB resident, 51
+threads), 6 to 7 ms and 12 ms at 120 MB, against 0.15 to 0.25 ms for std's `posix_spawn`, which copies no memory. t-2936 moved off
+the fork what forked for no step of its own: the Codex probe at each Codex start (a bare name with a `PATH` of its own;
+`agora_platform::command`), and `detach`'s descriptor loop (one `close_range`). On Linux a node now starts the terminal agents it
+starts itself (when it has no holder) through `agora start-step` from its own image
+([ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) option (c), steps 1 to 3, t-3343), which copies no
+memory, and its adapters, confined or not, the same way (step 4), and its flow checks (step 4c, t-10811: measured on gmktec at
+the node's shape, 8.9 ms median through a fork, with another thread's mapping stalled 2.9 ms at p99, against 2.6 ms and 0.05 ms
+through the step; 25 ms against 2.6 at 120 MiB). What still forks: the holder's own starts and its own start (a 3 MiB process,
+1.4 ms), a terminal, adapter or flow-check start on macOS, and update/doctor's tests.
+On macOS (t-4600, measured on the Mac 2026-12-08, the live node's
+shape: 40 MB touched, 47 threads; p50 / p99 ms) the fork itself is cheap and does not grow with memory: 0.73 / 0.93 at 40 MB and at
+120 MB. The window was the close-on-exec step: with no `close_range` it called `fcntl` on every number up to the soft
+`RLIMIT_NOFILE` (65,533 calls on a node started from a shell), so an adapter start took 6.0 / 6.5 and a terminal start 6.6 / 7.0.
+Since t-4600 the child marks only the descriptors the kernel lists as open (`proc_pidinfo(PROC_PIDLISTFDS)`, the loop kept as the
+fallback): 0.70 / 0.87 and 1.17 / 1.42, at any limit. ADR-0160's start step is not ported to macOS: it would save at most the
+fork's 0.7 ms. The step cannot simply go either: a descriptor left without close-on-exec reaches a program std starts with no
+step, and macOS has no `pipe2` or `SOCK_CLOEXEC`. A raw `posix_spawn` with `POSIX_SPAWN_SETSID`, `POSIX_SPAWN_CLOEXEC_DEFAULT`,
+`addfchdir_np` and the terminal opened by path does every terminal step but `RLIMIT_CPU` in 0.22 ms, checked by a probe, but std
+cannot pass those flags: a child type of its own, only if a sub-millisecond window ever matters
+(comms `log/2026-12-08-2350-macos-t4600-start-window.md`). A narrower `SPAWN_LOCK` would not
+shorten a start's window, and the node starts agents one at a time under its supervisor's lock anyway; on Linux the lock is no
+longer taken for a terminal start, whose pair is now close-on-exec from its creation (t-3337: a program started meanwhile with
+`posix_spawn` no longer inherits it). `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of
+it.
 
 ### Measured through the hub and a real browser (Phase 3)
 
