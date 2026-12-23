@@ -1085,13 +1085,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **`the_socket_diagnostics_and_proc_name_the_same_listeners` fails when another program listens on its port** (t-13368 round,
   2026-12-23, once in a whole run, then 30 of 30 alone; by reading). It asks for a free port on 127.0.0.2 and then says that no listener
   on this machine's loopback has that number, but another program may have it on 127.0.0.1. A way: compare the socket's inode.
-- **A few machines that come back while the hub's disk stalls could take all the runtime's threads** (t-13529, read, not run): the last
-  certificate check before a node is recorded online, and that record itself, wait for the store on the runtime's own threads
-  (`converse_node` in `server/node.rs`). An open link no longer does.
-- **A log line written in a link's task waits for the log's disk** (t-13529, measured with 4 s for every disk call: a machine's link was
-  silent for more than 20 s and ended). `log_line!` writes each part of a formatted line by itself to stderr, which is not buffered,
-  and holds stderr's lock meanwhile, so another task's line waits too. The lines about a slow store go through a blocking thread
-  (`log_aside` in `server/node.rs`); the others do not. A way: the macro formats first, writes once and off the task.
+- **A log line written in a link's task still waits for the log's disk once** (t-13529). It was one wait for each part of the line, all
+  under stderr's lock (a machine's link was silent for more than 20 s with 4 s for every disk call); now it is one write for the line. Lines
+  of many links at the same moment still wait one after the other. A way: a bounded queue and a thread that writes, emptied before the
+  process ends.
 - **An enrolled machine that states a new, higher hub epoch at each connection gets an audit row each time** (t-13614, read, not run).
   The row is written once for each machine and epoch, so the same claim again adds nothing, but a new number does. Only a machine the
   owner let in can do it, and its name is in each row. A way: count the claims of one machine and write one row a minute.

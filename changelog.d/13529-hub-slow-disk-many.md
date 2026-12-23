@@ -1,0 +1,1 @@
+- When the hub's disk is slow, machines that come back or leave at that moment no longer hold up the windows and the other machines.

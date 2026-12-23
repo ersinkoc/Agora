@@ -104,6 +104,20 @@ where
     result
 }
 
+/// Runs what waits for the store in a link's opening and at its end. The runtime's other tasks move off this thread meanwhile, so
+/// machines that come back or leave while the hub's disk stalls do not stop the windows and the links that are open (t-13529). The task
+/// itself waits, so the order stays. The threads that take over come out of the runtime's blocking pool (512 by default): with more
+/// machines waiting than that it is as before. A runtime of one thread (a test's) cannot move its tasks and runs the work as it is.
+fn aside<T>(work: impl FnOnce() -> T) -> T {
+    let many = tokio::runtime::Handle::try_current()
+        .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+    if many {
+        tokio::task::block_in_place(work)
+    } else {
+        work()
+    }
+}
+
 pub(super) async fn converse_node<S>(
     conn: &mut Conn<S>,
     first: Option<Frame>,
@@ -162,7 +176,7 @@ where
                 }
                 // One behind it (it was away): the handshake, without taking its events (nothing is acknowledged, so the machine
                 // keeps them for the hub it follows next), then the record offered, then the end.
-                let mut welcome = session.hello(&hello, now_ms())?;
+                let mut welcome = aside(|| session.hello(&hello, now_ms()))?;
                 welcome.hub_epoch = own_epoch;
                 conn.send(&frame(
                     STREAM_CONTROL,
@@ -177,7 +191,7 @@ where
                         .as_slice(),
                 )
                 .map_err(|_| invalid("resume"))?;
-                let ok = session.resume(&resume)?;
+                let ok = aside(|| session.resume(&resume))?;
                 conn.send(&frame(STREAM_CONTROL, kinds::RESUME_OK, ok.encode_to_vec()))
                     .await?;
                 offer_and_end(conn, &record).await;
@@ -198,7 +212,7 @@ where
             if hub.lease_lapsed() {
                 return Err(ServeError::Protocol(Error::new(ErrorCode::HubLeaseLapsed)));
             }
-            let mut welcome = session.hello(&hello, now_ms())?;
+            let mut welcome = aside(|| session.hello(&hello, now_ms()))?;
             welcome.hub_epoch = own_epoch;
             conn.send(&frame(
                 STREAM_CONTROL,
@@ -213,7 +227,7 @@ where
                     .as_slice(),
             )
             .map_err(|_| invalid("resume"))?;
-            let ok = session.resume(&resume)?;
+            let ok = aside(|| session.resume(&resume))?;
             conn.send(&frame(STREAM_CONTROL, kinds::RESUME_OK, ok.encode_to_vec()))
                 .await?;
             Ok::<_, ServeError>(welcome)
@@ -224,7 +238,7 @@ where
         }
     };
     // Checked once more right before the node is recorded online, on this task: recording it waits for the store too.
-    if !valid() {
+    if !aside(|| valid()) {
         return Err(revoked());
     }
 
@@ -263,7 +277,7 @@ where
     // #957: a connection whose opening the hub cannot record is ended (the node dials again and is recorded then), never kept live
     // while every view shows the machine offline.
     let (registration, commands, generation) =
-        hub.node_link_opened(node_id, welcome.capabilities, now_ms())?;
+        aside(|| hub.node_link_opened(node_id, welcome.capabilities, now_ms()))?;
     let load = registration.load();
     // ADR-0161: however this link ends (an error, a replacement, a panic), the lines it set go with it; a newer link of the node keeps
     // its own.
@@ -275,40 +289,42 @@ where
     });
     // ADR-0088 Amendment A: the frames of the hub's own preview connections to this node, written only while no command waits.
     let previews = registration.preview_queue();
-    // ADR-0061: a node that verifies endorsements gets every one it may have missed while it was away, and every revocation.
-    if verifies_devices {
-        give_device_changes(hub, node_id);
-    }
-    if takes_record {
-        offer_hub_record(hub, Some(node_id));
-    }
-    // ADR-0108: the forgets owed to it, oldest first (a node without `agent.forget.local` is never sent one; they wait).
-    give_forgets(hub, node_id, hub.forgets().pending(node_id));
-    // ADR-0192 section 3 (t-10594): each message to every agent that waited for this machine, before its deadline, once; paced, so
-    // the node's rate for one person's posts to one agent never drops one: a pass a minute while more wait and this link is the latest.
-    if hub.give_waiting_broadcasts(node_id, Some(generation), now_ms()) {
-        let (hub, node) = (Arc::clone(hub), node_id.to_string());
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(crate::hub::broadcast::PASS_GAP).await;
-                if !hub.give_waiting_broadcasts(&node, Some(generation), now_ms()) {
-                    return;
+    aside(|| {
+        // ADR-0061: a node that verifies endorsements gets every one it may have missed while it was away, and every revocation.
+        if verifies_devices {
+            give_device_changes(hub, node_id);
+        }
+        if takes_record {
+            offer_hub_record(hub, Some(node_id));
+        }
+        // ADR-0108: the forgets owed to it, oldest first (a node without `agent.forget.local` is never sent one; they wait).
+        give_forgets(hub, node_id, hub.forgets().pending(node_id));
+        // ADR-0192 section 3 (t-10594): each message to every agent that waited for this machine, before its deadline, once; paced, so
+        // the node's rate for one person's posts to one agent never drops one: a pass a minute while more wait and this link is the latest.
+        if hub.give_waiting_broadcasts(node_id, Some(generation), now_ms()) {
+            let (hub, node) = (Arc::clone(hub), node_id.to_string());
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(crate::hub::broadcast::PASS_GAP).await;
+                    if !hub.give_waiting_broadcasts(&node, Some(generation), now_ms()) {
+                        return;
+                    }
                 }
-            }
-        });
-    }
-    // t-2128 S7b: each loaded shared board's team statement it keeps (only on a connection that agreed `team.leader_give.v1`).
-    hub.give_team_statements(node_id);
-    // #1150: board notices made while it was away (a merge of an older hub's boards that renamed its agent's task or dropped its lease).
-    for n in hub.take_owed_notices(node_id) {
-        board_notice(hub, &n);
-    }
-    // ADR-0039 amendment B, #1036: board membership looks now, not only at the node's next event. A redial that wrote the node's
-    // late end together with its `up` makes it due to hand over its local work, and an idle node that is caught up may send no
-    // event for a long time (ADR-0054). The asks go out after the device changes, before anything the connection carries.
-    for (node, project) in hub.board_membership(now_ms()) {
-        ask_board_join(hub, node, project);
-    }
+            });
+        }
+        // t-2128 S7b: each loaded shared board's team statement it keeps (only on a connection that agreed `team.leader_give.v1`).
+        hub.give_team_statements(node_id);
+        // #1150: board notices made while it was away (a merge of an older hub's boards that renamed its agent's task or dropped its lease).
+        for n in hub.take_owed_notices(node_id) {
+            board_notice(hub, &n);
+        }
+        // ADR-0039 amendment B, #1036: board membership looks now, not only at the node's next event. A redial that wrote the node's
+        // late end together with its `up` makes it due to hand over its local work, and an idle node that is caught up may send no
+        // event for a long time (ADR-0054). The asks go out after the device changes, before anything the connection carries.
+        for (node, project) in hub.board_membership(now_ms()) {
+            ask_board_join(hub, node, project);
+        }
+    });
     let mut last_heard = tokio::time::Instant::now();
     let mut events = NodeEvents {
         session: Some(session),
@@ -354,13 +370,15 @@ where
     let now = now_ms();
     let heard_ms = now.saturating_sub(last_heard.elapsed().as_millis() as u64);
     let silent = matches!(result, Err(ServeError::Silent));
-    if hub.node_link_closed(registration, generation, silent, heard_ms, now) {
-        // Forget it as a member of its projects, so it is asked to hand over its local work when it is back (ADR-0039 amendment
-        // B); anyone the change makes due is asked now.
-        for (node, project) in hub.board_membership(now) {
-            ask_board_join(hub, node, project);
+    aside(|| {
+        if hub.node_link_closed(registration, generation, silent, heard_ms, now) {
+            // Forget it as a member of its projects, so it is asked to hand over its local work when it is back (ADR-0039 amendment
+            // B); anyone the change makes due is asked now.
+            for (node, project) in hub.board_membership(now) {
+                ask_board_join(hub, node, project);
+            }
         }
-    }
+    });
     // #996: the store refused the end: it is written as soon as the store works, even if nothing else happens on the hub.
     if hub.has_unrecorded() {
         record_later(hub);

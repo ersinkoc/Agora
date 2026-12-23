@@ -5981,6 +5981,19 @@ pub fn shutdown_notice_available() -> Option<bool> {
     }
 }
 
+/// Writes one line to this process's log (stderr); a log that takes none is no error. The line is put together first and goes in one
+/// write: stderr is not buffered, so each part of a formatted line was a write of its own, each waited for a slow disk, and the lock
+/// on stderr was held over all of them, with every other thread that had a line to say behind it (t-13529).
+pub fn log_line(line: std::fmt::Arguments<'_>) {
+    write_line(&mut io::stderr(), line);
+}
+
+fn write_line(to: &mut impl io::Write, line: std::fmt::Arguments<'_>) {
+    let mut text = line.to_string();
+    text.push('\n');
+    let _ = to.write_all(text.as_bytes());
+}
+
 /// Whether [`watch_os_shutdown`] heard an OS shutdown announced and not called off since; `false` where there is no such notice.
 pub fn os_shutdown_coming() -> bool {
     #[cfg(target_os = "linux")]
@@ -9375,5 +9388,30 @@ mod kill_if_same_tests {
             // Ended and collected: nothing is left to end.
             assert!(!kill_process_if_same(&real).unwrap(), "group {own_group}");
         }
+    }
+}
+
+#[cfg(test)]
+mod log_line_tests {
+    /// t-13529: a line with several values in it is one write, so a slow disk is waited for once.
+    #[test]
+    fn a_log_line_is_one_write() {
+        #[derive(Default)]
+        struct Writes(Vec<Vec<u8>>);
+        impl std::io::Write for Writes {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.push(b.to_vec());
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut to = Writes::default();
+        super::write_line(
+            &mut to,
+            format_args!("node refused: {} {} {:?}", "n1", 7, ["x", "y"]),
+        );
+        assert_eq!(to.0, [b"node refused: n1 7 [\"x\", \"y\"]\n".to_vec()]);
     }
 }

@@ -2265,9 +2265,20 @@ fn a_node_that_goes_while_crashed_agents_wait(tag: &str, how: fn(&Path)) {
     let up = || {
         let (code, out, err) = run(&home, &[]);
         assert_eq!(code, 0, "{out}{err}{}", logs(&home));
-        wait_for("the node", Duration::from_secs(30), || {
-            run(&home, &["agent", "list"]).0 == 0
-        });
+        // What it answered and logged goes into the failure: the home is gone afterwards.
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let (code, out, err) = run(&home, &["agent", "list"]);
+            if code == 0 {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "the node did not answer in 30 s: {out}{err}{}",
+                logs(&home)
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
     };
     let pid = |id: &str| {
         ledger_entry(&home, id)

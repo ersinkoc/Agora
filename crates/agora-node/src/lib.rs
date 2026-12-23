@@ -11,10 +11,9 @@ pub(crate) fn stop_or_shutdown() -> bool {
 /// good). A line that cannot be written is dropped.
 #[macro_export]
 macro_rules! log_line {
-    ($($arg:tt)*) => {{
-        use ::std::io::Write as _;
-        let _ = ::std::writeln!(::std::io::stderr(), $($arg)*);
-    }};
+    ($($arg:tt)*) => {
+        ::agora_platform::log_line(::std::format_args!($($arg)*))
+    };
 }
 
 pub mod accounts;

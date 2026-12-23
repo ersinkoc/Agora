@@ -2856,6 +2856,85 @@ mod event_writer_tests {
         peering.await.unwrap().unwrap();
     }
 
+    /// t-13529: machines that come back while the hub's disk stalls wait for it in their opening. The open links and the windows go on,
+    /// however many they are; once the disk answers, each machine is online.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn machines_that_come_back_while_the_store_waits_do_not_stop_the_open_links() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut open, serving) = connect(&hub, "open").await;
+        ping(&mut open).await;
+        let (release, holder) = hold_store(&hub).await;
+        let back: Vec<_> = ["a", "b", "c", "d", "e", "f"]
+            .into_iter()
+            .map(|n| {
+                let hub = Arc::clone(&hub);
+                tokio::spawn(async move { connect(&hub, n).await })
+            })
+            .collect();
+        // By the wall clock: with every thread waiting for the store the runtime's own timers stop too.
+        let asked = std::time::Instant::now();
+        std::thread::sleep(Duration::from_millis(300));
+        ping(&mut open).await;
+        let silent = asked.elapsed();
+        let _ = release.send(());
+        holder.join().unwrap();
+        assert!(
+            silent < Duration::from_secs(2),
+            "the open link was silent for {silent:?}"
+        );
+        let mut links = Vec::new();
+        for b in back {
+            links.push(b.await.unwrap());
+        }
+        for (node, _) in &mut links {
+            ping(node).await;
+        }
+        for n in ["a", "b", "c", "d", "e", "f"] {
+            assert!(hub.router().is_connected(n), "{n}");
+        }
+        for (mut node, link) in links {
+            node.close().await;
+            link.await.unwrap().unwrap();
+        }
+        open.close().await;
+        serving.await.unwrap().unwrap();
+    }
+
+    /// t-13529: the same for machines that leave: recording each one offline waits for the store.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn machines_that_leave_while_the_store_waits_do_not_stop_the_open_links() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut open, serving) = connect(&hub, "open").await;
+        let mut leaving = Vec::new();
+        for n in ["a", "b", "c", "d", "e", "f"] {
+            leaving.push(connect(&hub, n).await);
+        }
+        let (release, holder) = hold_store(&hub).await;
+        let mut ended = Vec::new();
+        for (node, link) in leaving {
+            drop(node);
+            ended.push(link);
+        }
+        let asked = std::time::Instant::now();
+        std::thread::sleep(Duration::from_millis(300));
+        ping(&mut open).await;
+        let silent = asked.elapsed();
+        let _ = release.send(());
+        holder.join().unwrap();
+        assert!(
+            silent < Duration::from_secs(2),
+            "the open link was silent for {silent:?}"
+        );
+        for link in ended {
+            let _ = link.await.unwrap();
+        }
+        for n in ["a", "b", "c", "d", "e", "f"] {
+            assert!(!hub.router().is_connected(n), "{n}");
+        }
+        open.close().await;
+        serving.await.unwrap().unwrap();
+    }
+
     #[tokio::test]
     async fn a_link_closed_during_a_write_replays_without_a_duplicate() {
         let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
