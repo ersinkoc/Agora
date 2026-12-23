@@ -70,9 +70,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   count of steps instead of time, would not depend on the machine's load.
 - **The window's size is at 98.3 % of its budget** (measured by agent-313 for 0.3.96). The next larger change will meet the size check. Do
   not raise the budget for it: first look at what loads at the start and could load later (t-13718 measures that).
-- **A wait that is open while Agora restarts ends in a bare error** (seen by four agents at the 0.3.96 update). `inbox_wait` returns
-  "error" when the node or the hub goes away. The next `inbox` from the same cursor has every message, so nothing is lost. The bridge could
-  answer an empty list, as at a timeout, or a code that says to call again.
 - **`mesh_notice` `a_dialog_on_screen_gets_nothing_typed` failed once** (gmktec, 2026-12-23, in the whole agora-node suite): no skipped try
   within 30 s. Green 24 of 24 alone, eight at a time, and in three whole runs of its file side by side. Cause unknown.
 - **The tests of agents' own scopes fail now and then when the file runs whole** (seen on gmktec, 3 of 8 runs of `split_start_tests`).

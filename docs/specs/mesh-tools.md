@@ -87,6 +87,17 @@ submitted: at most one early answer, harmless. A prompt another agent gives it (
 after the input waits as before.
 It reads exactly what `inbox` reads and the content is the same untrusted data.
 
+**Over a restart of the node** the agent sees one wait. Its `agora mesh stdio` bridge keeps an open `inbox_wait` that names `since`, and
+one that comes while there is no connection, and sends it again once the node took the new connection's `initialize`: the same id and
+arguments, with `timeout_s` set to the time left (which the node raises to 5 s as always). The call only reads, and message numbers never
+go back over a restart, so nothing is lost and nothing comes twice. It ends once: with the node's answer; with nothing when the client
+cancels it; with `[]` when its own time runs out while there is no connection; with `mesh.unavailable` after 60 s without one, or at
+once when what answers at the path refuses the handshake. The bridge keeps at most 8 waits, each of at most 1000 bytes. A wait without
+`since`, one inside a batch and every other tool get `mesh.unavailable` at once, as below: a call that changes something is never sent
+twice, since its first sending may have been carried out. A line sent into the agent's terminal before the bridge is connected again
+does not end the wait (a wait begun after the input waits as before). An agent keeps the bridge it was started with, so one started
+before this gets the error until it is started again.
+
 ## Telling an idle agent (ADR-0147)
 
 The node keeps a **read mark** for each agent: the highest message number `inbox` or `inbox_wait` handed it (a page hands every
@@ -518,7 +529,7 @@ process is not there just now (a terminal between runs, an adapter that ended an
 node takes it up) waits unserved and is judged once the agent runs again, or ends with its endpoint. One agent's socket holds at most 32 connections at
 once (served, idle or waiting); one more is closed at once with nothing sent, and a bridge retries it as after any drop. `agora mesh stdio --socket PATH` is what an agent's MCP client runs as its server: it carries stdin/stdout to
 that socket. The bridge survives its connection ending (ADR-0075 decision 6; the node re-executing or restarting leaves the
-socket path the same): it answers each request in flight (except one the client cancelled with `notifications/cancelled`, which gets no answer), and each request that arrives while it has no connection, at once with a
+socket path the same): it answers each request in flight (except one the client cancelled with `notifications/cancelled`, which gets no answer, and an `inbox_wait` with a `since`, which it asks again: "Waiting for messages" above), and each request that arrives while it has no connection, at once with a
 JSON-RPC error `-32000` whose `data` is `{ "code": "mesh.unavailable", "params": {} }` (the agent may repeat the call; a JSON-RPC batch gets one such error per request in it, as a batch when the node's answer to the client's `initialize` settled on 2025-03-26 and one line each otherwise, and notifications get no answer; the requests of a batch in flight when the connection ends are answered one line each; while it has no connection it answers a line that is not JSON or not a valid request with the same `-32700` / `-32600` the node would, and reads a batch's values as the node does: in a 2025-03-26 conversation a value that is not a valid request gets its `-32600` inside the array and a `notifications/cancelled` in the batch drops the answer to the request it names, and without batches a batch holding no request is one `-32600` with `id: null`; a batch's requests sent on a live connection are in flight, and in a 2025-03-26 conversation a cancellation inside the same batch takes its request out, as one on its own line does), keeps its
 stdout open so the client's session stays, and reconnects to the same path with a wait that doubles from 50 ms to 2 s. A new
 connection starts uninitialized on the node, so the bridge replays the client's own `initialize` request (and its

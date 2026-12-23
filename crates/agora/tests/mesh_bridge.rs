@@ -23,6 +23,8 @@ struct Seen {
     initializes: AtomicUsize,
     initialized_notes: AtomicUsize,
     hung: AtomicUsize,
+    /// The `inbox_wait` calls, and whether the client had said it is initialized on that connection.
+    waits: Mutex<Vec<(bool, Value)>>,
 }
 
 /// How a server instance answers `initialize`.
@@ -40,6 +42,8 @@ enum Mode {
     Outside,
     /// ADR-0190 decision 3: a node that sends a host's wake ([`WAKE_LINE`]) once the client said it is initialized.
     Wake,
+    /// A node on which nothing arrives: it takes an `inbox_wait` and does not answer it.
+    Quiet,
 }
 
 /// ADR-0190 decision 3: a host's wake as the node writes it, with an unusual key order and spacing, so only a line passed on
@@ -121,6 +125,7 @@ impl Drop for FakeNode {
 fn serve(stream: LocalStream, serial: usize, mode: Mode, seen: &Seen) {
     let mut out = stream.try_clone().unwrap();
     let mut initialized = false;
+    let mut noted = false;
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { return };
         if mode == Mode::Outside {
@@ -158,6 +163,7 @@ fn serve(stream: LocalStream, serial: usize, mode: Mode, seen: &Seen) {
             }
             ("notifications/initialized", None) => {
                 seen.initialized_notes.fetch_add(1, Ordering::SeqCst);
+                noted = true;
                 if mode == Mode::Wake && writeln!(out, "{WAKE_LINE}").is_err() {
                     return;
                 }
@@ -167,6 +173,12 @@ fn serve(stream: LocalStream, serial: usize, mode: Mode, seen: &Seen) {
                 if msg["params"]["name"] == "hang" {
                     seen.hung.fetch_add(1, Ordering::SeqCst);
                     continue;
+                }
+                if msg["params"]["name"] == "inbox_wait" {
+                    seen.waits.lock().unwrap().push((noted, msg.clone()));
+                    if mode == Mode::Quiet {
+                        continue;
+                    }
                 }
                 json!({"jsonrpc":"2.0","id":id,"result":{"connection":serial}})
             }
@@ -414,6 +426,82 @@ fn without_a_drop_the_bridge_adds_nothing() {
     }
     assert_eq!(node.seen.connections.load(Ordering::SeqCst), 1);
     assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
+}
+
+/// An agent that waits for mail while the node restarts sees one wait: the call is asked again on the new connection, as it was, with
+/// the time it has left. One that arrives while there is no node is kept the same way. Every other call keeps its error.
+#[test]
+fn an_open_wait_goes_on_over_a_restart_of_the_node() {
+    let path = socket("wait");
+    let mut node = FakeNode::start(&path, Mode::Quiet);
+    let mut client = Client::start(&path);
+    client.initialize();
+    let wait = |since: &str| json!({"name": "inbox_wait", "arguments": {"since": since, "limit": 7, "timeout_s": 300}, "_meta": {"k": 1}});
+    let open = client.request("tools/call", wait("m-41"));
+    // From "now on": a message that comes in between would be missed, so it is not asked again.
+    let from_now = client.request(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"timeout_s": 300}}),
+    );
+    wait_for("the node holds both waits", || {
+        node.seen.waits.lock().unwrap().len() == 2
+    });
+    std::thread::sleep(Duration::from_millis(1100));
+    node.stop();
+    let a = client.answer(Duration::from_secs(5)).expect("an answer");
+    assert_eq!(a["id"], from_now, "{a}");
+    assert!(unavailable(&a), "{a}");
+    let late = client.request("tools/call", wait("m-42"));
+    let a = client.call("echo", Duration::from_secs(5));
+    assert!(unavailable(&a), "{a}");
+
+    let node = FakeNode::start(&path, Mode::Accept);
+    let mut answered = Vec::new();
+    for _ in 0..2 {
+        let a = client.answer(Duration::from_secs(8)).expect("an answer");
+        assert_eq!(a["result"]["connection"], 1, "{a}");
+        answered.push(a["id"].as_u64().unwrap());
+    }
+    answered.sort_unstable();
+    assert_eq!(answered, [open, late]);
+    let waits = node.seen.waits.lock().unwrap().clone();
+    assert_eq!(waits.len(), 2, "{waits:?}");
+    for (id, since, most) in [(open, "m-41", 299), (late, "m-42", 300)] {
+        let (noted, asked) = waits.iter().find(|(_, w)| w["id"] == id).unwrap();
+        assert!(noted, "asked before the handshake was over");
+        let args = &asked["params"]["arguments"];
+        assert_eq!(args["since"], since);
+        assert_eq!(args["limit"], 7);
+        assert_eq!(asked["params"]["_meta"], json!({"k": 1}));
+        let left = args["timeout_s"].as_u64().unwrap();
+        assert!((200..=most).contains(&left), "{left}");
+    }
+    // Nothing is left over: the next line answers the next call.
+    let a = client.call("echo", Duration::from_secs(5));
+    assert!(a["result"].is_object(), "{a}");
+    assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
+}
+
+/// What answers at the path and does not take the session gets no wait, and the wait gets the error at once.
+#[test]
+fn a_peer_that_refuses_the_handshake_ends_the_open_waits() {
+    let path = socket("wait-no");
+    let mut node = FakeNode::start(&path, Mode::Quiet);
+    let mut client = Client::start(&path);
+    client.initialize();
+    let open = client.request(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"since": "m-1"}}),
+    );
+    wait_for("the node holds the wait", || {
+        node.seen.waits.lock().unwrap().len() == 1
+    });
+    node.stop();
+    let impostor = FakeNode::start(&path, Mode::Refuse);
+    let a = client.answer(Duration::from_secs(10)).expect("an answer");
+    assert_eq!(a["id"], open, "{a}");
+    assert!(unavailable(&a), "{a}");
+    assert!(impostor.seen.waits.lock().unwrap().is_empty());
 }
 
 /// ADR-0158: refused as not the agent's own process, the bridge answers the client's request with `mesh.outside_agent` and ends at
@@ -756,4 +844,89 @@ fn through_the_bridge_a_batch_without_batching_is_refused_per_request() {
         assert_eq!(e["error"]["code"], -32600, "{e}");
     }
     assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
+}
+
+/// The same with the node's own endpoint, which ends as a node that stops ends it: the wait is answered once, by the node that comes
+/// back, with the message that came after it.
+#[test]
+fn an_open_wait_gets_its_message_from_the_real_node_that_comes_back() {
+    let dir = std::env::temp_dir().join(format!("agora-mbr-{}-wait", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sessions")).unwrap(); // the node's, which keeps the message numbers
+    let start = || {
+        let server =
+            agora_node::mesh_server::MeshServer::new(&dir, agora_mesh::broker::Limits::default())
+                .unwrap();
+        assert!(server.reserve_ids(&dir));
+        let join = |id: &str| {
+            server
+                .register(agora_mesh::broker::AgentInfo {
+                    id: agora_core::AgentId::new(id),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: "p".into(),
+                    label: id.into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap()
+        };
+        let socket = join("a1");
+        join("b1");
+        (server, socket)
+    };
+    let say = |server: &agora_node::mesh_server::MeshServer, body: &str| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        server
+            .mesh()
+            .lock()
+            .unwrap()
+            .send_message(&agora_core::AgentId::new("b1"), "a1", body, &[], None, now)
+            .unwrap()
+    };
+    let inbox = |a: &Value| -> Vec<Value> {
+        assert_eq!(a["result"]["isError"], false, "{a}");
+        serde_json::from_str(a["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let (server, socket) = start();
+    let first = say(&server, "before");
+    let mut client = Client::start(&socket);
+    client.initialize();
+    // What the bridge answers by itself when the time is over is what the node answers.
+    let id = client.request(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"since": first, "timeout_s": 5}}),
+    );
+    let a = client.answer(Duration::from_secs(15)).expect("a timeout");
+    let own = agora_protocol::jsonrpc::to_line(&agora_mesh::mcp::waited_out(&json!(id)));
+    assert_eq!(a, serde_json::from_str::<Value>(&own).unwrap());
+
+    let open = client.request(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"since": first, "timeout_s": 120}}),
+    );
+    std::thread::sleep(Duration::from_millis(700));
+    drop(server);
+    assert!(
+        client.answer(Duration::from_millis(1500)).is_none(),
+        "answered while the node was away"
+    );
+    let (server, again) = start();
+    assert_eq!(socket, again);
+    let second = say(&server, "after");
+    let a = client.answer(Duration::from_secs(10)).expect("the message");
+    assert_eq!(a["id"], open, "{a}");
+    let got = inbox(&a);
+    assert!(
+        got.iter()
+            .any(|m| m["message_id"] == second.as_str() && m["body"] == "after"),
+        "{got:?}"
+    );
+    assert!(got.iter().all(|m| m["message_id"] != first.as_str()));
+    assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
 }

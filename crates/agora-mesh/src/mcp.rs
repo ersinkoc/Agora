@@ -655,6 +655,44 @@ pub const INBOX_WAIT_DEFAULT_MS: u64 = 600_000;
 pub const INBOX_WAIT_MIN_MS: u64 = 5_000;
 pub const INBOX_WAIT_MAX_MS: u64 = 3_600_000;
 
+/// How long an `inbox_wait` call may wait in all, in ms, when an agent's bridge can ask it again on a new connection with nothing lost
+/// or told twice: it names the message it waits after, and only reads. `None` for any other message, for a wait from "now on" (its
+/// start would move), and for arguments the node would refuse.
+pub fn repeatable_wait_ms(msg: &Message) -> Option<u64> {
+    let Message::Request { method, params, .. } = msg else {
+        return None;
+    };
+    if method != "tools/call" || str_arg(params, "name") != Some("inbox_wait") {
+        return None;
+    }
+    let args = params.get("arguments")?;
+    inbox_message_number(str_arg(args, "since")?)?;
+    let wait = secs_ms(args, "timeout_s").ok()?;
+    Some(
+        wait.unwrap_or(INBOX_WAIT_DEFAULT_MS)
+            .clamp(INBOX_WAIT_MIN_MS, INBOX_WAIT_MAX_MS),
+    )
+}
+
+/// The same `inbox_wait` call ([`repeatable_wait_ms`]) with only `left_ms` of its time left, in whole seconds.
+pub fn wait_again(msg: &Message, left_ms: u64) -> Message {
+    let mut again = msg.clone();
+    if let Message::Request { params, .. } = &mut again {
+        if let Some(args) = params.get_mut("arguments").and_then(Value::as_object_mut) {
+            args.insert("timeout_s".into(), json!(left_ms.div_ceil(1000)));
+        }
+    }
+    again
+}
+
+/// The answer to an `inbox_wait` whose time ran out: an empty list.
+pub fn waited_out(id: &Value) -> Message {
+    Message::Response {
+        id: id.clone(),
+        result: ok_result(&json!([])),
+    }
+}
+
 /// Inbox messages as `inbox` and `inbox_wait` answer them.
 /// ADR-0147: a page of `inbox` or `inbox_wait` handed `agent` every item up to its last one.
 fn mark_handed(mesh: &mut Mesh, agent: &AgentId, page: &[crate::broker::Message]) {

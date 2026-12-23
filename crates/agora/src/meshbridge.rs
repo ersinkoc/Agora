@@ -6,7 +6,10 @@
 //! - answers every request in flight with `mesh.unavailable` (a JSON-RPC error whose `data` is `{code, params}`), so the agent's
 //!   client never waits for an answer that will not come; a request the client cancelled (`notifications/cancelled`) is forgotten
 //!   when the cancellation goes out, and gets no answer;
-//! - answers requests that arrive while disconnected the same way, at once (a batch's as a batch only where the conversation has
+//! - but keeps an open `inbox_wait` that names the message it waits after (`since`), and one that arrives while disconnected, and
+//!   sends it again on the new connection with the time it has left, so an agent that waits for mail sees one wait and no error. An
+//!   empty list, as at any timeout, when its time runs out first; `mesh.unavailable` after [`HELD_FOR`] without a connection;
+//! - answers other requests that arrive while disconnected with `mesh.unavailable`, at once (a batch's as a batch only where the conversation has
 //!   batches, #981), and a line that is not JSON or not a valid request with the JSON-RPC error the node would send (#984);
 //! - reconnects to the SAME socket path with bounded exponential backoff, without closing its stdout or exiting, so the client's
 //!   session stays open;
@@ -26,8 +29,10 @@
 //! credentials cannot be read) ends it at once, and after the bound it ends as it did before: so a client is never left with a
 //! server that failed only because it started a moment too early.
 //!
-//! What crosses is untouched: lines from the node go to the client byte for byte. The bridge never interprets, caches or
-//! answers tool content, only request ids.
+//! What crosses is untouched: lines from the node go to the client byte for byte. The bridge reads request ids and, of the client's
+//! calls, whether one is an `inbox_wait` with a `since` and a `timeout_s` (`agora_mesh::mcp::repeatable_wait_ms`). That call only
+//! reads, and `since` says from where, so sending it twice loses and repeats nothing. No tool that changes anything may ever be sent
+//! again this way: its first sending may have been carried out.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Cursor, Read, Write};
@@ -38,8 +43,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use agora_mesh::mcp::{
-    batch_item, cancelled_id, read_line, BatchItem, Line, BATCH_VERSION, INVALID_REQUEST,
-    PARSE_ERROR,
+    batch_item, cancelled_id, read_line, repeatable_wait_ms, wait_again, waited_out, BatchItem,
+    Line, BATCH_VERSION, INVALID_REQUEST, PARSE_ERROR,
 };
 use agora_platform::LocalStream;
 use agora_protocol::jsonrpc::{app_error, parse_line, to_line, Message};
@@ -60,6 +65,14 @@ const HANDSHAKE_WAIT: Duration = Duration::from_secs(5);
 const SLICE: Duration = Duration::from_millis(25);
 /// The most a peer may send as the answer to the replayed `initialize` before it is refused.
 const HANDSHAKE_MAX: usize = 1 << 20;
+
+/// How long an `inbox_wait` is kept for the next connection before it is answered `mesh.unavailable`.
+pub const HELD_FOR: Duration = Duration::from_secs(60);
+/// How many `inbox_wait` calls the bridge keeps: as many as a connection may have open.
+const MAX_HELD: usize = 8;
+/// The longest line it keeps of one (a real call is about 200 bytes). They are sent again under the link's lock, so all of them must
+/// fit in a local socket's buffer even when the node does not read: about 8 KB on macOS.
+const HELD_LINE_MAX: usize = 1000;
 
 /// The waits between connection attempts: doubling, capped.
 pub struct Backoff {
@@ -93,6 +106,18 @@ struct Link {
     /// Requests sent on the current connection and not yet answered, by their id as JSON text. Each value is the request itself,
     /// which carries the id to answer it with.
     pending: BTreeMap<String, Message>,
+    /// The client's open `inbox_wait` calls that a new connection is asked again, by id: in flight (then in `pending` too) or kept
+    /// while there is no connection. An entry goes with the call's one answer or its cancellation, whichever is first.
+    waits: BTreeMap<String, Wait>,
+}
+
+/// An open `inbox_wait` (see the module doc).
+struct Wait {
+    request: Message,
+    /// When its own time is over.
+    ends: Instant,
+    /// When it is given up without a connection; `None` while it is in flight.
+    given_up: Option<Instant>,
 }
 
 /// What the client said that a new connection must hear again.
@@ -152,7 +177,13 @@ impl Shared {
             if let Some(s) = link.stream.take() {
                 let _ = s.shutdown();
             }
-            std::mem::take(&mut link.pending)
+            let mut failed = std::mem::take(&mut link.pending);
+            failed.extend(
+                std::mem::take(&mut link.waits)
+                    .into_iter()
+                    .map(|(id, w)| (id, w.request)),
+            );
+            failed
         };
         for request in failed.values() {
             if let Message::Request { id, .. } = request {
@@ -270,11 +301,13 @@ impl Shared {
         if link.generation == generation {
             for id in ids {
                 link.pending.remove(&id.to_string());
+                link.waits.remove(&id.to_string());
             }
         }
     }
 
-    /// The connection `generation` ended: everything in flight on it is answered with an error and the endpoint is shut.
+    /// The connection `generation` ended: everything in flight on it is answered with an error, except the waits kept for the next
+    /// connection, and the endpoint is shut.
     fn lost(&self, generation: u64) {
         let failed = {
             let mut link = lock(&self.link);
@@ -284,10 +317,50 @@ impl Shared {
             if let Some(s) = link.stream.take() {
                 let _ = s.shutdown();
             }
-            std::mem::take(&mut link.pending)
+            let mut failed = std::mem::take(&mut link.pending);
+            failed.retain(|id, _| !link.waits.contains_key(id));
+            let given_up = Instant::now() + HELD_FOR;
+            for wait in link.waits.values_mut() {
+                wait.given_up = Some(given_up);
+            }
+            failed
         };
         for request in failed.values() {
             self.refuse(request);
+        }
+    }
+
+    /// While there is no connection: answers the kept waits whose own time is over at `now` (an empty list) and those kept long enough
+    /// (`mesh.unavailable`).
+    fn end_waits(&self, now: Instant) {
+        let due: Vec<Wait> = {
+            let mut link = lock(&self.link);
+            if link.stream.is_some() {
+                return;
+            }
+            let due: Vec<String> = link
+                .waits
+                .iter()
+                .filter(|(_, w)| w.ends <= now || w.given_up.is_some_and(|t| t <= now))
+                .map(|(id, _)| id.clone())
+                .collect();
+            due.iter().filter_map(|id| link.waits.remove(id)).collect()
+        };
+        for wait in due {
+            match &wait.request {
+                Message::Request { id, .. } if wait.ends <= now => {
+                    self.to_client(to_line(&waited_out(id)).as_bytes());
+                }
+                request => self.refuse(request),
+            }
+        }
+    }
+
+    /// No node will take the kept waits: each is answered `mesh.unavailable`.
+    fn refuse_waits(&self) {
+        let waits = std::mem::take(&mut lock(&self.link).waits);
+        for wait in waits.values() {
+            self.refuse(&wait.request);
         }
     }
 }
@@ -429,6 +502,7 @@ fn reconnect(shared: &Arc<Shared>, path: &Path) -> Option<(LocalStream, u64, Vec
             let slice = left.min(SLICE);
             std::thread::sleep(slice);
             left -= slice;
+            shared.end_waits(Instant::now());
         }
         if shared.closed.load(Ordering::Acquire) {
             return None;
@@ -442,8 +516,12 @@ fn reconnect(shared: &Arc<Shared>, path: &Path) -> Option<(LocalStream, u64, Vec
         {
             shared.refused_outside();
         }
+        // Something answers there and does not take this session: the waits are not kept for it.
+        if matches!(&connected, Err(e) if e.kind() == std::io::ErrorKind::InvalidData) {
+            shared.refuse_waits();
+        }
         if let Ok((stream, rest)) = connected {
-            let Ok(writer) = stream.try_clone() else {
+            let Ok(mut writer) = stream.try_clone() else {
                 continue;
             };
             let mut link = lock(&shared.link);
@@ -455,11 +533,31 @@ fn reconnect(shared: &Arc<Shared>, path: &Path) -> Option<(LocalStream, u64, Vec
             }
             link.generation += 1;
             link.pending.clear();
+            // Before anything else is sent on it, and under the lock, so a cancellation cannot overtake the call it names. One that
+            // cannot be written stays kept: the connection is over, and its reader says so.
+            let now = Instant::now();
+            let mut again = Vec::new();
+            for (id, wait) in &mut link.waits {
+                wait.given_up = None;
+                let left = wait.ends.saturating_duration_since(now).as_millis();
+                let left = u64::try_from(left).unwrap_or(u64::MAX).max(1);
+                again.push((id.clone(), wait_again(&wait.request, left)));
+            }
+            for (id, request) in again {
+                let mut line = to_line(&request);
+                if !line.ends_with('\n') {
+                    line.push('\n');
+                }
+                let _ = writer.write_all(line.as_bytes());
+                link.pending.insert(id, request);
+            }
+            let _ = writer.flush();
             link.stream = Some(writer);
             return Some((stream, link.generation, rest));
         }
         if outage_over(began.elapsed(), MAX_OUTAGE) {
             // The client sees its server end; nothing here can serve it any more.
+            shared.refuse_waits();
             shared.closed.store(true, Ordering::Release);
             std::process::exit(1);
         }
@@ -525,13 +623,31 @@ fn to_node(shared: &Shared, line: &[u8]) {
         _ => {}
     }
     let batches = lock(&shared.hello).batches;
-    let (writer, generation, tracked) = {
+    let wait_ms = msg
+        .as_ref()
+        .filter(|_| line.len() <= HELD_LINE_MAX)
+        .and_then(repeatable_wait_ms);
+    let (writer, generation, tracked, kept) = {
         let mut link = lock(&shared.link);
         let writer = link.stream.as_ref().and_then(|s| s.try_clone().ok());
         let mut tracked = false;
         if let (Some(_), Some(m @ Message::Request { id, .. })) = (&writer, &msg) {
             link.pending.insert(id.to_string(), m.clone());
             tracked = true;
+        }
+        let mut kept = false;
+        if let (Some(ms), Some(m @ Message::Request { id, .. })) = (wait_ms, &msg) {
+            let id = id.to_string();
+            if link.waits.len() < MAX_HELD || link.waits.contains_key(&id) {
+                let now = Instant::now();
+                let wait = Wait {
+                    request: m.clone(),
+                    ends: now + Duration::from_millis(ms),
+                    given_up: writer.is_none().then(|| now + HELD_FOR),
+                };
+                link.waits.insert(id, wait);
+                kept = true;
+            }
         }
         // The requests of a batch are in flight too: the node answers each (in an array, or one by one where the conversation
         // has no batches), and the connection's ending answers those it did not. They are not counted in `tracked`, which is only
@@ -545,6 +661,7 @@ fn to_node(shared: &Shared, line: &[u8]) {
                         link.pending.insert(id.to_string(), msg.clone());
                     } else if let Some(id) = cancelled_id(&msg).filter(|_| batches) {
                         link.pending.remove(&id.to_string());
+                        link.waits.remove(&id.to_string());
                     }
                 }
             }
@@ -553,8 +670,9 @@ fn to_node(shared: &Shared, line: &[u8]) {
         // connection's ending. Forgotten before the line goes out, so an ending in between cannot answer it.
         if let Some(id) = msg.as_ref().and_then(cancelled_id) {
             link.pending.remove(&id.to_string());
+            link.waits.remove(&id.to_string());
         }
-        (writer, link.generation, tracked)
+        (writer, link.generation, tracked, kept)
     };
     let was_connected = writer.is_some();
     let sent = match writer {
@@ -573,10 +691,12 @@ fn to_node(shared: &Shared, line: &[u8]) {
     // Not delivered. A request is answered here, unless the connection's ending already answered it: that answers every request
     // it still held, and a request this call tracked is one of them while the connection is the same.
     if let Some(m @ Message::Request { id, .. }) = &msg {
-        let mine = !tracked || {
-            let mut link = lock(&shared.link);
-            link.generation == generation && link.pending.remove(&id.to_string()).is_some()
-        };
+        // A kept wait is asked again on the next connection.
+        let mine = !kept
+            && (!tracked || {
+                let mut link = lock(&shared.link);
+                link.generation == generation && link.pending.remove(&id.to_string()).is_some()
+            });
         if mine {
             shared.refuse(m);
         }
@@ -621,6 +741,7 @@ fn run(
             stream: Some(writer),
             generation: 0,
             pending: BTreeMap::new(),
+            waits: BTreeMap::new(),
         }),
         hello: Mutex::new(Hello::default()),
         out: Mutex::new(output),
@@ -888,6 +1009,7 @@ mod tests {
                 stream: None,
                 generation: 0,
                 pending: BTreeMap::new(),
+                waits: BTreeMap::new(),
             }),
             hello: Mutex::new(Hello::default()),
             out: Mutex::new(Box::new(Capture(Arc::clone(&seen)))),
@@ -963,6 +1085,68 @@ mod tests {
         assert!(out.contains("mesh.unavailable"), "{out}");
         drop(listener);
         let _ = std::fs::remove_file(&path);
+    }
+
+    fn wait_call(id: u64, args: &str) -> Vec<u8> {
+        format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"inbox_wait","arguments":{args}}}}}"#)
+            .into_bytes()
+    }
+
+    /// A wait that names the message it waits after is kept while there is no node: its own time gives an empty list, a longer outage
+    /// `mesh.unavailable`, a cancellation nothing. What cannot be asked again is answered at once.
+    #[test]
+    fn a_wait_kept_while_disconnected_ends_once() {
+        let (shared, seen) = disconnected();
+        let began = Instant::now();
+        to_node(&shared, &wait_call(1, r#"{"since":"m-7","timeout_s":30}"#));
+        to_node(&shared, &wait_call(2, r#"{"since":"m-7"}"#));
+        to_node(&shared, &wait_call(3, r#"{"since":"m-7"}"#));
+        to_node(
+            &shared,
+            br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}"#,
+        );
+        shared.end_waits(began + Duration::from_secs(29));
+        assert_eq!(written(&seen), "", "still waiting");
+        shared.end_waits(Instant::now() + Duration::from_secs(31));
+        let out = written(&seen);
+        let empty: serde_json::Value = serde_json::from_str(out.trim_end()).unwrap();
+        assert_eq!(empty["id"], 1, "{out}");
+        assert_eq!(empty["result"]["content"][0]["text"], "[]", "{out}");
+        assert_eq!(empty["result"]["isError"], false, "{out}");
+        shared.end_waits(Instant::now() + HELD_FOR);
+        shared.end_waits(Instant::now() + HELD_FOR * 100);
+        let out = written(&seen);
+        let lines: Vec<serde_json::Value> = out
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2, "{out}");
+        assert_eq!(lines[1]["id"], 2, "{out}");
+        assert!(unavailable_reply(&lines[1]), "{out}");
+
+        for args in [
+            "{}",
+            r#"{"since":null}"#,
+            r#"{"since":"nope"}"#,
+            r#"{"since":"m-7","timeout_s":"x"}"#,
+            &format!(
+                r#"{{"since":"m-7","note":"{}"}}"#,
+                "x".repeat(HELD_LINE_MAX)
+            ),
+        ] {
+            let before = written(&seen).lines().count();
+            to_node(&shared, &wait_call(9, args));
+            let out = written(&seen);
+            assert_eq!(out.lines().count(), before + 1, "{args}: {out}");
+        }
+        // The ninth is not kept.
+        for id in 20..=28 {
+            to_node(&shared, &wait_call(id, r#"{"since":"m-7"}"#));
+        }
+        let out = written(&seen);
+        let last: serde_json::Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+        assert_eq!(last["id"], 28, "{out}");
+        assert_eq!(lock(&shared.link).waits.len(), MAX_HELD);
     }
 
     /// A batch: nothing for one made only of notifications, and one error per request (none for its notifications) otherwise.
