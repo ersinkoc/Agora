@@ -337,7 +337,7 @@ fn the_hub_database_can_be_backed_up_pruned_and_restored_from_the_command_line()
         .unwrap();
         assert!(!out.status.success());
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("no complete hub certificate authority"),
+            String::from_utf8_lossy(&out.stderr).contains("(ca.pem and ca.key)"),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
