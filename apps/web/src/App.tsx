@@ -1998,7 +1998,7 @@ export function App() {
     installsFinished: live?.installsFinished,
     selfUpdates: hub && changes && ownsMachines(role) && selfUpdateActions
       ? { actions: selfUpdateActions, log: live?.selfUpdateLog, finished: live?.selfUpdatesFinished } : undefined,
-    shared: sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true } : undefined,
+    shared: sharedSource ? { source: sharedSource, projects: sharedProjects, canSign: true, linkLive: link === 'live' } : undefined,
     asked: asked,
     onAsk: hub && api ? askApproval : undefined,
     removed: removedHere,

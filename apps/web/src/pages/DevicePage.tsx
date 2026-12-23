@@ -75,7 +75,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   /** ADR-0166: running agents' own updaters on a machine (the owner's window). */
   selfUpdates?: SelfUpdates;
   // Settings → Shared (ADR-0122), for the owner of a live hub; without it the section is not offered.
-  shared?: { source: SharedSource; projects: readonly SharedProject[]; canSign: boolean };
+  shared?: { source: SharedSource; projects: readonly SharedProject[]; canSign: boolean; linkLive?: boolean };
   // The moment dates are written against (the demo page fixes it, so its screenshots do not move); now by default.
   now?: number;
   /** Agora's version in this window, for About and updates; the build's own when left out (the gallery fixes one). */
@@ -300,7 +300,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
             {loadKinds && on('agents') && <div {...anchor('agents')}><AgentsSettings machines={machines ?? []} loadKinds={loadKinds} installs={installs} installsFinished={installsFinished} selfUpdates={selfUpdates} /></div>}
             {on('helpers') && <ReadyAgentSettings machines={machines ?? []} loadKinds={loadKinds} />}
             {on('about') && <AboutSettings machines={machines ?? []} version={version} owner={hubOwner} />}
-            {shared && on('shared') && <SharedSettings source={shared.source} projects={shared.projects} canSign={shared.canSign} machineName={(id) => name(id)} />}
+            {shared && on('shared') && <SharedSettings source={shared.source} projects={shared.projects} canSign={shared.canSign} linkLive={shared.linkLive} machineName={(id) => name(id)} />}
           </div>
         </div>
       </div>

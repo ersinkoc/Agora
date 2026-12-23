@@ -4,8 +4,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage } from '../i18n';
-import type { ShareItemDef, ShareScopeDef, SharedItem, SharedSource } from '../net/share';
+import { setLanguage, t } from '../i18n';
+import { sharedSourceFor, type ShareItemDef, type ShareScopeDef, type SharedItem, type SharedResult, type SharedSource } from '../net/share';
+import { CommandError } from '../net/live';
 import { draftItem, knownKindChoices, SharedSettings, skillFile, skillInstructions, type SharedKind } from './SharedSettings';
 import { readKnown } from '../net/agentKinds';
 
@@ -34,9 +35,10 @@ beforeEach(() => { setLanguage('en'); host = document.createElement('div'); docu
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const KINDS: SharedKind[] = [{ kind: 'claude-code', label: 'Claude Code' }, { kind: 'codex', label: 'Codex' }, { kind: 'opencode-acp', label: 'opencode' }];
-async function render(source: SharedSource, canSign = true, kinds: readonly SharedKind[] = KINDS) {
+async function render(source: SharedSource, canSign = true, kinds: readonly SharedKind[] = KINDS, linkLive?: boolean) {
   await act(async () => {
-    root.render(<SharedSettings source={source} canSign={canSign} machineName={(id) => id.replace('n-', '')} projects={[{ projectId: 'p1', label: 'login-fix' }]} kinds={kinds} />);
+    root.render(<SharedSettings source={source} canSign={canSign} machineName={(id) => id.replace('n-', '')} projects={[{ projectId: 'p1', label: 'login-fix' }]} kinds={kinds}
+      {...(linkLive === undefined ? {} : { linkLive })} />);
   });
 }
 const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === text || b.getAttribute('aria-label') === text);
@@ -115,6 +117,74 @@ describe('Settings → Shared', () => {
     expect(f.removed).toEqual([]);
     await click(button('Stop sharing'));
     expect(f.removed).toEqual(['docs-search']);
+  });
+
+  // t-13635 row 5: a publish or a removal whose answer was lost may have been done. It says so, keeps the form, and the list is read again
+  // once the link is back (at once when the link never went).
+  it('keeps the unanswered mark of a lost answer, and only of one', async () => {
+    const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']) as CryptoKeyPair;
+    const device = { id: 'web-1', keys, publicKeyHex: '' };
+    const item: ShareItemDef = { name: 'x', kind: 'system_prompt', systemPrompt: { description: 'd', text: 't' } };
+    const via = (e: unknown) => sharedSourceFor(async () => { throw e; }, device).publish(item, { projectId: '', kinds: [] });
+    expect(await via(new CommandError('node.offline', {}, true))).toMatchObject({ ok: false, unanswered: true });
+    expect(await via(new CommandError('node.timeout'))).toMatchObject({ ok: false, unanswered: true });
+    expect(await via(new CommandError('node.offline'))).not.toHaveProperty('unanswered', true);
+    expect(await via(new CommandError('share.refused', { reason: 'older' }))).not.toHaveProperty('unanswered', true);
+  });
+
+  it('says a change whose answer was lost may have been made, keeps the form, and reads the list again when the link is back', async () => {
+    const f = fake([docs]);
+    f.source.publish = vi.fn(async () => ({ ok: false as const, code: 'node.offline', unanswered: true }));
+    await render(f.source, true, KINDS, true);
+    await click(button('Change'));
+    await act(async () => { await render(f.source, true, KINDS, false); });
+    await click(button('Sign and share the change'));
+    const said = host.querySelector('[role="alert"], [role="status"]')?.textContent;
+    expect(said).toBe(t('shared-error-lost'));
+    expect(t('shared-error-lost')).not.toBe('shared-error-lost');
+    expect(host.querySelector('form')).not.toBeNull();
+    const reads = vi.mocked(f.source.list).mock.calls.length;
+    await render(f.source, true, KINDS, false);
+    expect(f.source.list).toHaveBeenCalledTimes(reads);
+    await render(f.source, true, KINDS, true);
+    expect(f.source.list).toHaveBeenCalledTimes(reads + 1);
+    // The form the person was changing stays open over the read.
+    expect(host.querySelector('form')).not.toBeNull();
+  });
+
+  it('reads nothing over a link that went while the change was out, keeps the list, and reads once when it is back', async () => {
+    const f = fake([docs]);
+    let answer: (r: { ok: false; code: string; unanswered: true }) => void = () => {};
+    f.source.publish = vi.fn(() => new Promise<SharedResult>((resolve) => { answer = resolve; }));
+    await render(f.source, true, KINDS, true);
+    await click(button('Change'));
+    await click(button('Sign and share the change'));
+    const reads = vi.mocked(f.source.list).mock.calls.length;
+    await render(f.source, true, KINDS, false);
+    await act(async () => { answer({ ok: false, code: 'node.offline', unanswered: true }); });
+    expect(f.source.list).toHaveBeenCalledTimes(reads);
+    expect(host.textContent).toContain('docs-search');
+    await render(f.source, true, KINDS, true);
+    expect(f.source.list).toHaveBeenCalledTimes(reads + 1);
+  });
+
+  it('keeps a list already shown when a read again fails', async () => {
+    const f = fake([docs]);
+    await render(f.source, true, KINDS, false);
+    vi.mocked(f.source.list).mockRejectedValueOnce(new Error('offline'));
+    await render(f.source, true, KINDS, true);
+    expect(host.textContent).toContain('docs-search');
+  });
+
+  it('reads the list again at once after a lost answer while the link stayed', async () => {
+    const f = fake([docs]);
+    f.source.remove = vi.fn(async () => ({ ok: false as const, code: 'node.timeout', unanswered: true }));
+    await render(f.source, true, KINDS, true);
+    const reads = vi.mocked(f.source.list).mock.calls.length;
+    await click(button('Remove docs-search'));
+    await click(button('Stop sharing'));
+    expect(host.querySelector('[role="alert"], [role="status"]')?.textContent).toBe(t('shared-error-lost'));
+    expect(f.source.list).toHaveBeenCalledTimes(reads + 1);
   });
 
   it('focuses Add while a Stop sharing request disables the row actions', async () => {

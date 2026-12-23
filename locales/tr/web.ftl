@@ -3879,6 +3879,7 @@ shared-error-limit = En fazla 64 öge paylaşılabilir. Önce birini kaldırın.
 shared-error-invalid = Agora'nız bunu yazıldığı haliyle reddetti. Adı, programı ve değerleri kontrol edin.
 shared-error-owner = Sunucuları ajanlarla yalnızca sahip paylaşır.
 shared-error-other = Gerçekleşmedi. Biraz sonra yeniden deneyin.
+shared-error-lost = Yanıt gelmedi, yapılmış olabilir. Bağlantı gelince liste yeniden okunur; yeniden denemeden önce ona bakın.
 agents-desc = Her makinenin başlatabildikleri. Seçimler bir ajanı başlatırken yapılır; neler aldığını görmek için bir kartı açın.
 agents-machine = Makine
 agents-runs-short-terminal = Terminal

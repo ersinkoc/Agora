@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { kindLabels, plainText, readKnown } from '../net/agentKinds';
 import { hasHidden } from '../net/hidden';
@@ -100,8 +100,10 @@ const usesSecret = (d: Draft) => (d.runs === 'program' ? namesSecret(d.env) : d.
 // its own policy, and what a machine refused is shown on the item in words. A server whose environment names a secret gets it through
 // the machine's launcher, where that machine's policy lets it go (Amendment A); one at an address whose headers name a secret goes through
 // the node's bridge (ADR-0133), which fills the secret in when it starts the server, where `share.secret_urls` lets that address have it. A skill reaches the kinds that say how they load one (Claude Code).
-export function SharedSettings({ source, machineName, projects, canSign, kinds }: {
+export function SharedSettings({ source, machineName, projects, canSign, kinds, linkLive = true }: {
   source: SharedSource; machineName: (id: string) => string; projects: readonly SharedProject[];
+  // t-13635: whether the window's link is live; when it comes back the list is read again (a change whose answer was lost may be in it).
+  linkLive?: boolean;
   // The kinds an item can be limited to; by default every kind the machines listed (this browser's memory of them).
   kinds?: readonly SharedKind[];
   // Whether this browser has a device key to sign with; without one the list is shown and nothing can be published.
@@ -117,14 +119,17 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
   const [fileNote, setFileNote] = useState<{ key: string; name: string } | undefined>();
   const choices = useMemo(() => kinds ?? knownKindChoices(readKnown(storage())), [kinds]);
   const id = useId();
+  // `loadGen`: this source's changes (a new source ends every answer of the old one); `listGen`: the list's reads, the last one counts.
   const loadGen = useRef(0);
+  const listGen = useRef(0);
   const filesGen = useRef(0);
   const busyRef = useRef(false);
   const load = useCallback(() => {
-    const gen = ++loadGen.current;
+    const gen = ++listGen.current;
     return source.list().then(
-      (next) => { if (loadGen.current === gen) setItems(next); },
-      () => { if (loadGen.current === gen) setItems('failed'); },
+      (next) => { if (listGen.current === gen) setItems(next); },
+      // A read that fails keeps a list already shown (t-13635): it is read again when the connection is back.
+      () => { if (listGen.current === gen) setItems((shown) => (Array.isArray(shown) ? shown : 'failed')); },
     );
   }, [source]);
   useEffect(() => {
@@ -132,8 +137,18 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
     filesGen.current++;
     setItems(undefined); setDraft(undefined); setError(undefined); setRemoving(undefined); setFileNote(undefined); setBusy(false);
     void load();
-    return () => { loadGen.current++; filesGen.current++; busyRef.current = false; };
+    return () => { loadGen.current++; listGen.current++; filesGen.current++; busyRef.current = false; };
   }, [load]);
+  // t-13635: the list is read again when the link comes back; the form and what it holds stay. `liveNow` is the link as it is now, read
+  // after an answer (the link of the render that sent it may have gone since).
+  const liveNow = useRef(linkLive);
+  useLayoutEffect(() => {
+    const back = linkLive && !liveNow.current;
+    liveNow.current = linkLive;
+    if (back) void load();
+  }, [linkLive, load]);
+  // A change whose answer was lost may have been made: the list says, read at once while the link is live, else when it is back.
+  const lostAnswer = (r: { ok: boolean; unanswered?: boolean }) => { if (!r.ok && r.unanswered && liveNow.current) void load(); };
   const list = Array.isArray(items) ? items : [];
   const projectLabel = (p: string) => (p ? projects.find((x) => sameProject(x.projectId, p))?.label ?? p : t('shared-scope-all'));
   const kindLabel = (k: string) => choices.find((c) => c.kind === k)?.label ?? plainText(k, 48);
@@ -160,7 +175,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
       settled = true;
       busyRef.current = false;
       setBusy(false);
-      if (!r.ok) { setError(publishErrorKey(r)); return; }
+      if (!r.ok) { setError(publishErrorKey(r)); lostAnswer(r); return; }
       filesGen.current++;
       setDraft(undefined);
       setFileNote(undefined);
@@ -188,7 +203,8 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
       busyRef.current = false;
       setBusy(false);
       setError(r.ok ? undefined : publishErrorKey(r));
-      void load();
+      // While the link is away the list cannot be read; it is read when the link is back.
+      if (liveNow.current) void load();
     } catch {
       if (loadGen.current === gen) setError(publishErrorKey({ code: 'hub.unreachable' }));
     } finally {
@@ -397,7 +413,9 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
           </div>
         </form>
       )}
-      {error && <SettingsBlock><p role="alert" className="m-0 text-danger">{t(error)}</p></SettingsBlock>}
+      {error && <SettingsBlock>{error === 'shared-error-lost'
+        ? <p role="status" className="m-0 text-muted">{t(error)}</p>
+        : <p role="alert" className="m-0 text-danger">{t(error)}</p>}</SettingsBlock>}
       <ConfirmDialog open={!!removing} title={t('shared-remove-title', { name: removing?.name ?? '' })} body={t('shared-remove-body')}
         returnFocus={() => removeOpener.current} fallbackFocus={() => addButton.current}
         cancel={t('shared-remove-keep')} confirm={t('shared-remove-confirm')} onCancel={() => setRemoving(undefined)} onConfirm={() => void remove()} />

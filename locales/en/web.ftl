@@ -4068,6 +4068,7 @@ shared-error-limit = Up to 64 items can be shared. Remove one first.
 shared-error-invalid = Your Agora refused it as written. Check the name, the program and the values.
 shared-error-owner = Only the owner shares servers with agents.
 shared-error-other = It did not go through. Try again in a moment.
+shared-error-lost = No answer came, so it may have been done. The list is read again once the connection is back; look there before you try again.
 agents-desc = What each machine can start. Choices are made when you start an agent; open a card to see what it takes.
 agents-machine = Machine
 agents-runs-short-terminal = Terminal

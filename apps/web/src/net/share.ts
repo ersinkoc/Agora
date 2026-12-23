@@ -4,6 +4,7 @@
 import { signedList, signedPairs, toHex, type Device } from './approval';
 import { hasHidden, visible } from './hidden';
 import { sameProject } from '../terminal/typingGrant';
+import { answerLost } from './requestKey';
 
 export type ShareKind = 'mcp_server' | 'skill' | 'system_prompt';
 export interface ShareValue { name: string; value: string }
@@ -99,7 +100,8 @@ export interface SharedSource {
   publish(item: ShareItemDef, scope: ShareScopeDef, after?: number): Promise<SharedResult>;
   remove(item: SharedItem): Promise<SharedResult>;
 }
-export type SharedResult = { ok: true } | { ok: false; code: string; reason?: string };
+/** `unanswered` (t-13635): the link ended or the machine did not answer in time after it was sent, so it may have been done. */
+export type SharedResult = { ok: true } | { ok: false; code: string; reason?: string; unanswered?: boolean };
 
 type Ask = (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0) || 0);
@@ -145,8 +147,10 @@ export function sharedItemsOf(result: unknown): SharedItem[] {
 }
 
 const failed = (e: unknown): SharedResult => {
-  const err = e as { code?: unknown; params?: Record<string, unknown> };
-  return { ok: false, code: typeof err?.code === 'string' ? err.code : 'unavailable', reason: typeof err?.params?.reason === 'string' ? err.params.reason : undefined };
+  const err = e as { code?: unknown; params?: Record<string, unknown>; unanswered?: boolean };
+  const code = typeof err?.code === 'string' ? err.code : 'unavailable';
+  return { ok: false, code, reason: typeof err?.params?.reason === 'string' ? err.params.reason : undefined,
+    ...(answerLost({ code, unanswered: err?.unanswered === true }) ? { unanswered: true } : {}) };
 };
 
 /** The hub's Settings → Shared, through `ask` (the connection's hub-only commands), signing with `device`. A word's time is now, and
@@ -175,7 +179,8 @@ export function refusalWords(r: SharedRefusal): { key: string; args?: Record<str
 }
 
 /** The words of a publish or a removal the hub refused. */
-export function publishErrorKey(r: { code: string; reason?: string }): string {
+export function publishErrorKey(r: { code: string; reason?: string; unanswered?: boolean }): string {
+  if (r.unanswered) return 'shared-error-lost';
   if (r.code === 'approval.signature_invalid') return 'shared-error-device';
   if (r.code === 'share.refused' && (r.reason === 'older' || r.reason === 'limit')) return `shared-error-${r.reason}`;
   if (r.code === 'protocol.invalid_message' || r.code === 'share.refused') return 'shared-error-invalid';
