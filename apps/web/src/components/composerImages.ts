@@ -8,7 +8,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { AttachRefusal, AttachTarget, ImageType } from '../net/attachImage';
 import type { PromptResult } from './chatActions';
-import { rememberSent } from '../net/sentImages';
+import { rememberSent, sentEra } from '../net/sentImages';
 
 /** At most this many images go with one message (ADR-0199; the node's `PER_MESSAGE`). */
 export const COMPOSER_MAX_IMAGES = 6;
@@ -137,6 +137,7 @@ export function useComposerImages(agentKey: string) {
     const { uploadImage, attachmentId } = await load();
     const to = targetKey(target);
     const mine = gen.current;
+    const era = sentEra();
     setNote(undefined);
     const upload = async (fresh: boolean): Promise<Uint8Array[] | ComposerImagesNote> => {
       const ids: Uint8Array[] = [];
@@ -148,7 +149,7 @@ export function useComposerImages(agentKey: string) {
         if ('refused' in r) return r.refused;
         image.sent = { to, id };
         // ADR-0199 Amendment A: the bubble of the message that carries it shows this thumbnail (net/sentImages.ts).
-        rememberSent(id, { name: image.name, ...(image.thumb ? { thumb: image.thumb } : {}) });
+        rememberSent(id, { name: image.name, ...(image.thumb ? { thumb: image.thumb } : {}) }, era);
         ids.push(id);
       }
       return ids;

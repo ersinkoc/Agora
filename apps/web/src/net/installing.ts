@@ -35,9 +35,12 @@ export function settleInstalls(finished: readonly { node: string; installId: str
 /** The installs still going at `now`, oldest first. */
 export const installsAt = (all: readonly Install[], now: number): Install[] => all.filter((i) => now - i.startedMs < INSTALL_MAX_MS);
 
+/** What is held now (F518909's test reads it without React). */
+export const installsNow = (): readonly Install[] => items;
+
 export function useInstalls(): readonly Install[] {
   return useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => items, () => items);
 }
 
-/** Tests only. */
+/** Forgets them all: a new connection (another person or hub, F518906), and tests. */
 export function resetInstalls(): void { items = []; emit(); }

@@ -53,6 +53,7 @@ import { demoFolderActions, withFolderActions } from './demoClone';
 import { canCleanSelected, outcomesOf, selectedFolders, workspacesOf } from './net/workspaces';
 import { packagesOf, planOf, signInstall } from './net/agentInstall';
 import { settleInstalls, startInstall } from './net/installing';
+import { forgetSession } from './net/sessionMemory';
 import type { InstallActions } from './components/AgentInstall';
 import type { SelfUpdateActions } from './components/AgentSelfUpdate';
 import { planOf as selfUpdatePlanOf, planHolds as selfUpdatePlanHolds, signSelfUpdate } from './net/agentSelfUpdate';
@@ -1160,9 +1161,9 @@ export function App() {
   }, [link, viewed]);
   useEffect(() => {
     if (!hub) return;
-    // What was heard of machines and answered here belongs to one connection: another hub, or this one again, starts from nothing.
-    forgetSkipCapable();
-    forgetGiveSupport();
+    // What can still have arrived of the session before (a late answer, an upload): another hub, or this one again, starts from nothing
+    // (net/sessionMemory.ts; the rest went when that session ended, below).
+    forgetSession('start');
     const bundle = watchBundle(bundleEntry(document));
     const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)),
       onState: (state) => { setLink(state); bundle.link(state === 'live'); }, onPair: pairing.dispatch, onRole: setRole, onPerson: setMyPersonId, onCapabilities: setHubCapabilities,
@@ -1178,7 +1179,9 @@ export function App() {
       onGrantRequired: grants.request,
       onBehind: setBehind, measureLag: () => !phoneNow.current && document.visibilityState !== 'hidden' });
     setApi(c);
-    return () => { bundle.close(); c.close(); setApi(undefined); setRole('unspecified'); setHubCapabilities([]); };
+    // F518909: and when this session ends (Lock, a refused session, another hub), so nothing of it waits in memory behind the sign-in page;
+    // F518910, F518911: nor what this window's state holds of it (a start window with its folder, kind, account and session, …).
+    return () => { bundle.close(); c.close(); setApi(undefined); setRole('unspecified'); setHubCapabilities([]); forgetSession('end'); forgetSessionState(); };
   }, [hub, pairing.dispatch, grants.request]);
   // "Lock" in the title bar: this window's session ends at the hub and the sign-in screen comes back. Agents keep running.
   const lockNow = useCallback(() => {
@@ -1559,6 +1562,17 @@ export function App() {
   // ADR-0090: an agent whose node answered a prompt in the rich form (`AgentPromptResult`, capability `chat.rich`) is remembered, so the
   // window offers Stop turn for it. A node without the capability answers with nothing and adds none.
   const [rich, setRich] = useState<ReadonlySet<string>>(() => new Set());
+  // F518911: this window's state that belongs to one session (a person's data, or a window or question they opened), forgotten when the
+  // session ends, beside forgetSession('end') (Lock, a refused session, another hub; never over a dropped link of the same session).
+  // appSessionState.test.ts lists every useState of App: a new one goes here, or among the kept ones there with why.
+  const forgetSessionState = () => {
+    setCardDesigns(false); setPalette(false); setClipboardOpening(undefined); setClipboardEnrollment(undefined); setClipboardDenied(false);
+    setPluginsOpen(false); setBehind(false); setPairListener(undefined);
+    setDirectory({ devices: [] }); setPrints(new Map()); setLater(new Set()); setSignInLater(new Set());
+    setRecordDraft(undefined); setRecordLater(new Set()); setSigning(undefined); setProven(new Set()); setNotice(undefined);
+    setUntrustedApprovals(new Map()); setStarting(false); setPublicNames([]); setAnchorWorkspaces(new Map());
+    setFlowsHidden(new Map()); setRich(new Set());
+  };
   // ADR-0199 step 2b: `attachmentIds` names images the composer uploaded to this agent's machine; set only when there are some (a composer
   // offers images only for a machine with `agent.attach.v1`, which reads the field).
   const sendPrompt = useCallback(async (a: AgentTileModel, text: string, attachmentIds?: readonly Uint8Array[], key?: string): Promise<PromptResult> => {

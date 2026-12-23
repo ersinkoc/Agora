@@ -41,5 +41,5 @@ export function useHandOns(): readonly HandOnWork[] {
 
 /** Tests only. */
 export const handOnsNow = (): readonly HandOnWork[] => items;
-/** Tests only. */
+/** Forgets them all: a new connection (another person or hub, F518906), and tests. */
 export function resetHandOns(): void { items = []; emit(); }

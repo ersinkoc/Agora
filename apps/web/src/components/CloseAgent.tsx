@@ -112,6 +112,8 @@ function useFirstToShow(wants: boolean): boolean {
 // the confirm both in its head card (t-4359) and in the agent view, and the head card is gone once the agent is closed, which is just when
 // the plan is wanted. Whichever confirm for that ask sees the agent closed opens the start window, once. A later ask never matches it.
 let restartSent: { ask: CloseAsk; plan: RestartPlan } | undefined;
+/** F518909: a new session keeps no plan of the session before. */
+export function forgetRestartSent(): void { restartSent = undefined; }
 
 export function CloseConfirm({ agent, where }: { agent: AgentTileModel; where: CloseAsk['where'] }) {
   const asked = useCloseAsk();

@@ -88,6 +88,13 @@ export function useAccountLabel(node: string, kind: string, id: string | undefin
   return known;
 }
 
+/** F518909: the labels seen in this session; a new session asks the machines again (the resolver is App's, set per connection). */
+export function forgetSeenAccounts(): void {
+  if (labels.size === 0 && asked.size === 0) return;
+  labels.clear(); asked.clear(); version += 1;
+  for (const l of listeners) l();
+}
+
 /** Tests only. */
 export function forgetAccountLabels(): void {
   labels.clear(); asked.clear(); resolver = undefined; version += 1;

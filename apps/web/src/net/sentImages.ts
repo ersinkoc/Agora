@@ -18,12 +18,16 @@ export interface SentImage {
 }
 
 const held = new Map<string, SentImage>();
+/** F518909: which session the window is in; an upload that ends after a new session began remembers nothing of the one before. */
+let era = 0;
+export const sentEra = (): number => era;
 
 /** An upload id as the window keys it: lowercase hex. */
 export const idHex = (id: Uint8Array): string => Array.from(id, (b) => b.toString(16).padStart(2, '0')).join('');
 
 /** Remembers an uploaded image; the oldest go once there are more than `SENT_IMAGES_MAX`. */
-export function rememberSent(id: Uint8Array, image: SentImage): void {
+export function rememberSent(id: Uint8Array, image: SentImage, since = era): void {
+  if (since !== era) return;
   const key = idHex(id);
   held.delete(key);
   held.set(key, image);
@@ -36,7 +40,8 @@ export function rememberSent(id: Uint8Array, image: SentImage): void {
 /** The image this window uploaded under `hex`, if it still remembers it. */
 export const sentImage = (hex: string): SentImage | undefined => held.get(hex);
 
-/** For tests: forgets everything. */
+/** Forgets every thumbnail: a new session (F518909; a bubble then shows its tile with type and size), and tests. */
 export function forgetSent(): void {
   held.clear();
+  era += 1;
 }

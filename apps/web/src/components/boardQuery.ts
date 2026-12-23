@@ -52,3 +52,11 @@ export function usePendingOpenTask(): { key: string; task: string } | undefined 
 export function useOpenTaskAsk(key: string | undefined): { task: string } | undefined {
   return useSyncExternalStore(subscribe, () => (key !== undefined && openAsked?.key === key ? openAsked : undefined), () => undefined);
 }
+
+/** F518909: a new session keeps no query (a search text), ask or task of the session before. */
+export function forgetBoardAsks(): void {
+  held = undefined;
+  asked = undefined;
+  openAsked = undefined;
+  for (const l of listeners) l();
+}
