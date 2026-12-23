@@ -229,6 +229,36 @@ describe('safe mode', () => {
 });
 
 describe('the bridge', () => {
+  // F518900: grants saved unchanged (Plugins → Change → Save) rebuild the plugin's entry with the same words in a new array. Its frame is
+  // kept (registry.tsx keys it by the words) and says `boot` only once, so the bridge goes on answering it: a watch that runs gets its
+  // changes, and a request its answer.
+  it('goes on answering its frame when the grants are saved unchanged', async () => {
+    const files = { 'panel.js': ENTRY };
+    const r = await checkPackage(bundle(files, { manifest: baseManifest(files, { capabilities: ['agents.read', 'status.show'] }) }), '0.3.39');
+    if (!r.ok) throw new Error(r.code);
+    const entry = (): LoadedPlugin => ({ plugin: r.plugin, text: '', dev: true, state: 'ready', granted: ['agents.read', 'status.show'] });
+    const draw = (p: LoadedPlugin, agents: AgentTileModel[]) => {
+      const def = pluginPanels([p])[0]!;
+      act(() => root.render(<div>{def.render!({ pane: 'p1', state: { ...state, fleet: agents }, sources: {}, actions, agent: undefined, bind: undefined } as never)}</div>));
+    };
+    draw(entry(), fleet);
+    const frame = host.querySelector('iframe') as HTMLIFrameElement;
+    const win = frame.contentWindow as Window;
+    const got: { type: string; id?: number }[] = [];
+    (win as unknown as { postMessage: (m: unknown) => void }).postMessage = (m) => { got.push(m as never); };
+    const send = (data: unknown) => act(() => { window.dispatchEvent(new MessageEvent('message', { source: win, data })); });
+    send({ agora: 1, type: 'boot' });
+    send({ agora: 1, type: 'watch', id: 1, cap: 'agents.read' });
+    draw(entry(), fleet);
+    expect(host.querySelector('iframe')).toBe(frame);
+    draw(entry(), [...fleet, agent('n/b', 'codex · teal')]);
+    await act(async () => { await new Promise((res) => setTimeout(res, 400)); });
+    send({ agora: 1, type: 'status', id: 2, text: 'ready' });
+    expect(got.filter((m) => m.type === 'update' && m.id === 1)).toHaveLength(1);
+    expect(got.find((m) => m.id === 2)).toMatchObject({ type: 'result' });
+    expect(got.filter((m) => m.type === 'load')).toHaveLength(1);
+  });
+
   // F1822: a watch the window refuses at once (`unavailable`) is not running: the frame's loader forgets it and never sends `unwatch`, so
   // it takes none of the frame's MAX_WATCHES slots.
   it('keeps no slot for a watch it refused', async () => {

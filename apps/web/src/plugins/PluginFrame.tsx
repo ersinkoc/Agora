@@ -2,7 +2,7 @@
 // pane bar above it (Workspace.tsx) carries the plugin's name and the "plugin" marker; the frame draws only inside the pane body, and
 // nothing it does can reach outside that box. The bridge answers only this frame, only the capabilities the person granted, and only
 // from the plugin view (projection.ts): never the built-in panels' context, state or actions.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { directionOf, getLanguage, t } from '../i18n';
 import { Button } from '../components/kit';
 import { mergeLines, type ChatLine } from '../net/chat';
@@ -74,7 +74,10 @@ const windowActivated = (): boolean => (navigator as Navigator & { userActivatio
 
 interface Watch { cap: ReadCapability; last?: string; close?: () => void; lines?: ChatLine[]; key?: string; reads?: number; newest?: number }
 
-export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugin: CheckedPlugin; panel: PluginPanelDecl; granted: readonly Capability[]; view: PluginView; dev: boolean; host?: PluginHost }) {
+export function PluginFrame({ plugin, panel, granted: grantedNow, view, dev, host }: { plugin: CheckedPlugin; panel: PluginPanelDecl; granted: readonly Capability[]; view: PluginView; dev: boolean; host?: PluginHost }) {
+  // F518900: the same grants in a new array (the store rebuilt its entry: a grant saved unchanged) are the same frame (registry.tsx keys it
+  // by their words), whose loader says `boot` only once: its bridge is not set up again, or it would never answer the frame again.
+  const granted = useMemo(() => grantedNow, [grantedNow.join(',')]);
   const frame = useRef<HTMLIFrameElement>(null);
   const latest = useRef(view);
   latest.current = view;
