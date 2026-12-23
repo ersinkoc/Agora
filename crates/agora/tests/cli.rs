@@ -230,6 +230,26 @@ fn start_attach_stop_from_the_command_line() {
         .unwrap()
         .starts_with(std::fs::canonicalize(s.home.join("worktrees")).unwrap()));
 
+    // F518972: an id that is not there is named as it was typed, not as the node names its terminal.
+    let mut cfg = PtyConfig::new(vec![
+        AGORA.into(),
+        "terminal".into(),
+        "attach".into(),
+        "agent-9".into(),
+    ]);
+    cfg.env
+        .push(("AGORA_HOME".into(), s.home.display().to_string()));
+    cfg.env.push(("AGORA_LANG".into(), "en".into()));
+    let missing = spawn(&cfg).expect("spawn attach");
+    let (mut said, end) = (String::new(), Instant::now() + Duration::from_secs(15));
+    while !said.contains("was not found") && Instant::now() < end {
+        if let Ok(chunk) = missing.output().recv_timeout(Duration::from_millis(100)) {
+            said.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    }
+    assert!(said.contains("Agent agent-9 was not found"), "{said}");
+    drop(missing);
+
     // Attach in a real terminal: type a command, see its output, detach with Ctrl-].
     let mut cfg = PtyConfig::new(vec![
         AGORA.into(),

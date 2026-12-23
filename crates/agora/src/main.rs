@@ -2565,8 +2565,14 @@ fn terminal_attach(say: &Say, o: &Opts) -> ExitCode {
     );
     match subscribed {
         Ok(Ok(_)) => {}
-        Ok(Err(e)) => {
+        Ok(Err(mut e)) => {
             drop(raw);
+            // F518972: the node names the terminal it was asked for; the person typed the agent's id.
+            for v in e.params.values_mut() {
+                if matches!(&v.value, Some(Value::Str(s)) if *s == terminal_id) {
+                    v.value = Some(Value::Str(agent.clone()));
+                }
+            }
             say.remote_error(&e);
             return ExitCode::from(1);
         }

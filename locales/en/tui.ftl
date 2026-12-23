@@ -16,7 +16,7 @@ tui-signin-too-many = Too many wrong tries from this machine. Try again in { $mi
        *[other] { $minutes } minutes
     }, with a new code from "agora hub login".
 tui-signin-too-many-unsaid = Too many wrong tries from this machine. Wait at least a minute (each further wrong try makes the wait longer, up to an hour), then try again with a new code.
-tui-need-hub = Tell me where your Agora is: run this on the machine it runs on, or pass --hub HOST:PORT --ca FILE --code CODE.
+tui-need-hub = Tell me where your Agora is: run this on the machine it runs on, or pass --hub HOST:PORT --ca FILE --code CODE. If you have none yet, run `agora` to set it up here.
 tui-quit-hint = Ctrl-C to quit
 tui-header = Agora · { $online } of { $total } machines online · { $agents } agents running
 tui-attention = Needs you

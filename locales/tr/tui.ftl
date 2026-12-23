@@ -20,7 +20,7 @@ tui-signin-too-many = Bu makineden çok fazla yanlış deneme oldu. { $minutes }
 # t-6158: needs a native read.
 tui-signin-too-many-unsaid = Bu makineden çok fazla yanlış deneme oldu. En az bir dakika bekleyin (her yeni yanlış deneme bekleme süresini bir saate kadar uzatır), sonra yeni bir kodla yeniden deneyin.
 # t-935: changed with the English text; needs a native read.
-tui-need-hub = Agora'nızın nerede olduğunu belirtin: bu komutu onun çalıştığı makinede çalıştırın ya da --hub ADRES:PORT --ca DOSYA --code KOD verin.
+tui-need-hub = Agora'nızın nerede olduğunu belirtin: bu komutu onun çalıştığı makinede çalıştırın ya da --hub ADRES:PORT --ca DOSYA --code KOD verin. Henüz Agora'nız yoksa burada kurmak için `agora` çalıştırın.
 tui-quit-hint = Çıkmak için Ctrl-C
 tui-header = Agora · { $total } makineden { $online } tanesi çevrimiçi · { $agents } ajan çalışıyor
 tui-attention = Sizi bekliyor
