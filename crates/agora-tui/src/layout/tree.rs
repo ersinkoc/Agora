@@ -68,7 +68,8 @@ pub struct Layout {
 /// Why a layout from outside was refused (the Fluent keys `tui-layout-error-*` say it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutError {
-    Json,
+    /// Not JSON, and the line (from 1) the reader stopped at.
+    Json(usize),
     Invalid,
     Newer,
     TooDeep,
@@ -79,7 +80,7 @@ impl LayoutError {
     /// The word the web uses for it too (`layout-error-<word>`).
     pub fn word(self) -> &'static str {
         match self {
-            LayoutError::Json => "json",
+            LayoutError::Json(_) => "json",
             LayoutError::Invalid => "invalid",
             LayoutError::Newer => "newer",
             LayoutError::TooDeep => "too-deep",
@@ -423,7 +424,7 @@ pub fn parse_layout(value: &Value) -> Result<Layout, LayoutError> {
 
 /// Reads a layout file's text.
 pub fn deserialise_layout(text: &str) -> Result<Layout, LayoutError> {
-    let value: Value = serde_json::from_str(text).map_err(|_| LayoutError::Json)?;
+    let value: Value = serde_json::from_str(text).map_err(|e| LayoutError::Json(e.line()))?;
     parse_layout(&value)
 }
 
@@ -579,7 +580,7 @@ mod tests {
 
     #[test]
     fn refuses_what_is_not_json_or_not_a_layout() {
-        assert_eq!(deserialise_layout("{"), Err(LayoutError::Json));
+        assert_eq!(deserialise_layout("{"), Err(LayoutError::Json(1)));
         for v in [
             json!(null),
             json!([]),

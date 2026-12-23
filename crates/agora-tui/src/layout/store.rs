@@ -102,7 +102,11 @@ fn read_capped(path: &Path) -> Result<String, LoadError> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(LoadError::TooLarge);
     }
-    String::from_utf8(bytes).map_err(|_| LoadError::Layout(LayoutError::Json))
+    String::from_utf8(bytes).map_err(|e| {
+        let good = &e.as_bytes()[..e.utf8_error().valid_up_to()];
+        let line = good.iter().filter(|b| **b == b'\n').count() + 1;
+        LoadError::Layout(LayoutError::Json(line))
+    })
 }
 
 /// Reads one layout file (a saved one, or one the web exported).
@@ -262,7 +266,7 @@ mod tests {
         let _ = std::fs::write(dir.join("broken.json"), "{");
         assert_eq!(
             load(&dir, "broken"),
-            Err(LoadError::Layout(LayoutError::Json))
+            Err(LoadError::Layout(LayoutError::Json(1)))
         );
         let _ = std::fs::write(
             dir.join("newer.json"),

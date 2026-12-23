@@ -686,7 +686,7 @@ tui-theme-floor-approval-card = Bir ajandan gelen istek hep aynı görünür; hi
 tui-theme-floor-focus-ring = Odak halkası klavyenin nerede olduğunu hep gösterir.
 tui-theme-floor-needs-you = "Sizi bekliyor" şeklini, sözcüğünü ve yerini hep korur.
 tui-theme-floor-plugin-marker = Bir eklentinin eklediği her şey hep işaretlidir.
-tui-theme-error-json = Bu dosya JSON değil.
+tui-theme-error-json = Bu dosya JSON değil: okuma { $line }. satırda durdu (eksik virgül ya da tırnak bir üst satırda olabilir).
 tui-theme-error-invalid = Bu bir Agora tema dosyası değil.
 tui-theme-error-newer = Bu tema Agora'nın daha yeni bir sürümüyle yapılmış.
 tui-theme-error-name = Temanın 1 ile { $max } karakter arasında bir adı olmalı.
@@ -788,7 +788,7 @@ tui-layout-cannot-use = “{ $name }” yerleşimi kullanılamadı: { $why }
 tui-layout-error-missing = dosya orada değil.
 tui-layout-error-too-large = dosya bir yerleşim olamayacak kadar büyük.
 tui-layout-error-unreadable = dosya okunamıyor.
-tui-layout-error-json = bu geçerli bir JSON değil.
+tui-layout-error-json = bu geçerli bir JSON değil, okuma { $line }. satırda durdu (eksik virgül ya da tırnak bir üst satırda olabilir).
 tui-layout-error-invalid = bu, bu istemcinin okuyabileceği bir yerleşim değil.
 tui-layout-error-newer = daha yeni bir sürümle yapılmış. Kullanmak için güncelleyin.
 tui-layout-error-too-deep = çok derin iç içe (en çok 6 düzey).
@@ -855,7 +855,7 @@ tui-start-settings-back = Backspace bir önceki ayara döner.
 
 ## ADR-0068 karar 6: tuş dosyası (docs/ux/keybindings.md).
 tui-keys-refused = Tuş dosyanız (Agora klasöründeki keybindings.json) kullanılmıyor; varsayılan tuşlar geçerli:
-tui-keys-error-json = keybindings.json geçerli bir JSON değil.
+tui-keys-error-json = keybindings.json geçerli bir JSON değil: okuma { $line }. satırda durdu (eksik virgül ya da tırnak bir üst satırda olabilir).
 tui-keys-error-too-big = keybindings.json çok büyük (en çok 64 KB).
 tui-keys-error-shape = keybindings.json bu istemcinin okuyabildiği bir tuş dosyası değil.
 tui-keys-error-newer = keybindings.json daha yeni bir sürümle yapılmış. Kullanmak için güncelleyin.

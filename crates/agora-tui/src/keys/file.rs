@@ -39,7 +39,8 @@ pub struct KeyFile {
 /// One problem, by the web's codes (`keys-error-<code>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Issue {
-    Json,
+    /// Not JSON, and the line (from 1) the reader stopped at.
+    Json(usize),
     TooBig,
     Shape,
     Newer,
@@ -102,9 +103,7 @@ pub fn read(text: &str) -> Result<KeyFile, Vec<Issue>> {
     if text.len() as u64 > MAX_FILE_BYTES {
         return Err(vec![Issue::TooBig]);
     }
-    let Ok(raw) = serde_json::from_str::<Value>(text) else {
-        return Err(vec![Issue::Json]);
-    };
+    let raw = serde_json::from_str::<Value>(text).map_err(|e| vec![Issue::Json(e.line())])?;
     read_value(&raw)
 }
 
@@ -249,7 +248,10 @@ pub fn load(path: &Path) -> Result<Option<KeyFile>, Vec<Issue>> {
 pub fn issue_text(issue: &Issue, t: Text<'_>) -> String {
     let s = |v: &String| Arg::Str(v.clone());
     match issue {
-        Issue::Json => t(key!("tui-keys-error-json"), &[]),
+        Issue::Json(line) => t(
+            key!("tui-keys-error-json"),
+            &[("line", Arg::Str(line.to_string()))],
+        ),
         Issue::TooBig => t(key!("tui-keys-error-too-big"), &[]),
         Issue::Shape => t(key!("tui-keys-error-shape"), &[]),
         Issue::Newer => t(key!("tui-keys-error-newer"), &[]),
@@ -327,7 +329,12 @@ mod tests {
 
     #[test]
     fn a_bad_file_is_refused_whole_with_every_problem() {
-        assert_eq!(read("{"), Err(vec![Issue::Json]));
+        assert_eq!(read("{"), Err(vec![Issue::Json(1)]));
+        // A comma left out is met at the start of the next line, so the words name that line and the one above.
+        assert_eq!(
+            read("{\n  \"version\": 1\n  \"bindings\": []\n}"),
+            Err(vec![Issue::Json(3)])
+        );
         assert_eq!(
             read(r#"{"version": 2, "bindings": []}"#),
             Err(vec![Issue::Newer])

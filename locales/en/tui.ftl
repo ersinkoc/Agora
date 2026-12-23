@@ -721,7 +721,7 @@ tui-theme-floor-approval-card = A request from an agent always looks the same, s
 tui-theme-floor-focus-ring = The focus ring always shows where the keyboard is.
 tui-theme-floor-needs-you = "Needs you" always keeps its shape, its word and its place.
 tui-theme-floor-plugin-marker = What a plugin adds is always marked.
-tui-theme-error-json = This file is not JSON.
+tui-theme-error-json = This file is not JSON: it stops at line { $line } (a missing comma or quote may be on the line above).
 tui-theme-error-invalid = This is not an Agora theme file.
 tui-theme-error-newer = This theme was made by a newer version of Agora.
 tui-theme-error-name = A theme needs a name of 1 to { $max } characters.
@@ -827,7 +827,7 @@ tui-layout-cannot-use = Could not use the layout “{ $name }”: { $why }
 tui-layout-error-missing = the file is not there.
 tui-layout-error-too-large = the file is too large to be a layout.
 tui-layout-error-unreadable = the file cannot be read.
-tui-layout-error-json = this is not valid JSON.
+tui-layout-error-json = this is not valid JSON, it stops at line { $line } (a missing comma or quote may be on the line above).
 tui-layout-error-invalid = this is not a layout this client can read.
 tui-layout-error-newer = it was made by a newer version. Update to use it.
 tui-layout-error-too-deep = it is nested too deeply (at most 6 levels).
@@ -900,7 +900,7 @@ tui-start-settings-back = Backspace goes back to the setting before.
 
 ## ADR-0068 decision 6: the keybindings file (docs/ux/keybindings.md).
 tui-keys-refused = Your keybindings file (keybindings.json in the Agora folder) is not used; the default keys are in force:
-tui-keys-error-json = keybindings.json is not valid JSON.
+tui-keys-error-json = keybindings.json is not valid JSON: it stops at line { $line } (a missing comma or quote may be on the line above).
 tui-keys-error-too-big = keybindings.json is too large (at most 64 KB).
 tui-keys-error-shape = keybindings.json is not a keybindings file this client can read.
 tui-keys-error-newer = keybindings.json was made by a newer version. Update to use it.

@@ -1,0 +1,1 @@
+- The terminal client says at its start why your keybindings or theme file is not used; "Connecting" was written over it. For a file that is not JSON it names the line.

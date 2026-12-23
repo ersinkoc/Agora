@@ -179,7 +179,7 @@ pub fn load(path: &Path) -> Loaded {
             match serde_json::from_str::<Value>(&text) {
                 Ok(v) if is_pack(&v) => Loaded::Pack(read_pack(&v)),
                 Ok(v) => Loaded::Theme(read_value(&v)),
-                Err(_) => theme(Issue::Json),
+                Err(e) => theme(Issue::Json(e.line())),
             }
         }
         Err(_) => theme(Issue::Unreadable),
@@ -729,7 +729,10 @@ mod tests {
             [&b" "[..], &[0xEF, 0xBB, 0xBF][..], theme].concat(),
         )
         .unwrap();
-        assert_eq!(load_file(&inside), Read::Refused(vec![Issue::Json.into()]));
+        assert_eq!(
+            load_file(&inside),
+            Read::Refused(vec![Issue::Json(1).into()])
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

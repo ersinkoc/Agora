@@ -269,18 +269,22 @@ pub(super) fn layout_error_text(
 ) -> String {
     use agora_tui::layout::store::LoadError;
     use agora_tui::layout::tree::LayoutError;
+    let line = match e {
+        LoadError::Layout(LayoutError::Json(n)) => vec![("line", Arg::Str(n.to_string()))],
+        _ => Vec::new(),
+    };
     let why = say.text(
         match e {
             LoadError::Missing => key!("tui-layout-error-missing"),
             LoadError::TooLarge => key!("tui-layout-error-too-large"),
             LoadError::Unreadable => key!("tui-layout-error-unreadable"),
-            LoadError::Layout(LayoutError::Json) => key!("tui-layout-error-json"),
+            LoadError::Layout(LayoutError::Json(_)) => key!("tui-layout-error-json"),
             LoadError::Layout(LayoutError::Invalid) => key!("tui-layout-error-invalid"),
             LoadError::Layout(LayoutError::Newer) => key!("tui-layout-error-newer"),
             LoadError::Layout(LayoutError::TooDeep) => key!("tui-layout-error-too-deep"),
             LoadError::Layout(LayoutError::TooMany) => key!("tui-layout-error-too-many"),
         },
-        &[],
+        &line,
     );
     say.text(
         key!("tui-layout-cannot-use"),

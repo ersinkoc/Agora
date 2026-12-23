@@ -1167,3 +1167,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Before `[host] answers` is switched on, four things around it are owed** (ADR-0190 Amendment C): the card's wording "Allow for this
   session" for an answer the host keeps; the words for `agent.ask_refused` with `host` and `host_unconfirmed` in the window and the locales;
   the host's ask counts in `agora doctor`; and a Deny card for an approval that came cut short.
+- **A layout file with a wrong field does not say which** (F518974, t-13879): the terminal client says "this is not a layout this client
+  can read" for `"pannel"` or `"direction": "down"`; keybindings and theme files name the field.
+- **The terminal client's hints show the default keys when a keybindings file changed them** (F518975, t-13879): with `layout.maximize` on
+  `ctrl+g z`, the footer still says "z maximize" and the commands "(z)", and `z` does nothing. The keys stand in the sentences of
+  `locales/*/tui.ftl`; they would have to come from the keys in force, as in the web window.

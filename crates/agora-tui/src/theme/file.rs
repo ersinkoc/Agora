@@ -53,7 +53,8 @@ pub enum RegionFg {
 /// One problem with a theme file (the web's `ThemeIssue`, by the same codes).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Issue {
-    Json,
+    /// Not JSON, and the line (from 1) the reader stopped at.
+    Json(usize),
     Invalid,
     Newer,
     Name,
@@ -195,7 +196,7 @@ pub fn read_text(text: &str) -> Read {
     }
     match serde_json::from_str::<Value>(text) {
         Ok(v) => read_value(&v),
-        Err(_) => refused(vec![Issue::Json]),
+        Err(e) => refused(vec![Issue::Json(e.line())]),
     }
 }
 

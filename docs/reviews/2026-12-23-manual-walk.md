@@ -57,9 +57,23 @@ the real task and lease ids.
 - **F518971, fixed here:** a plain terminal read "Idle" as a new one and "Unknown" once Agora restarted on its machine, in the window and the
   terminal client. It has no state to know, so it stays "Idle". An agent run by hand inside one still reads "Unknown" when its state is not known.
 
+## Files of one's own in the terminal client
+
+The pages' example keybindings, theme and layout files work as written. Then each got one mistake; the client started every time.
+
+| Mistake | Said |
+|---|---|
+| keybindings: a comma left out, a key that is none, a request bound to a key | nothing at all; **F518973, fixed here:** a box at the start names it |
+| keybindings: a command that is none | "Kept for the web window, not used here: ..." (a typing mistake reads the same) |
+| theme: a colour by name, a token that is refused, a comma left out | **Theme** marks the file "can't be used" and lists each reason |
+| layout: a comma left out | "this is not valid JSON" |
+| layout: a wrong field name or direction | "this is not a layout this client can read", not where (**F518974**, open) |
+
+A file that is not JSON now names the line in all three (fixed here). Own keys work, but the footer and the commands keep showing the
+default ones (**F518975**, open).
+
 ## Not tried
 
 - A real phone, Tailscale and a public address (one Mac, no second device); a passkey; the desktop app; the login entry itself, and an
   update to a newer release, in this walk. The update was tried separately on the same day, on another build.
-- A real coding agent: its sign-in and its questions. A keybindings, theme or layout file of one's own in the terminal client (their examples
-  are read by tests); GitHub and team commands on a real project.
+- A real coding agent: its sign-in and its questions. GitHub and team commands on a real project.

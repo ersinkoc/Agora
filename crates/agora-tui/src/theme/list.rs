@@ -210,7 +210,10 @@ fn issue_sentence(i: &Issue, t: Text<'_>) -> String {
     let s = |v: &str| Arg::Str(v.to_string());
     let terminal_bg = || t(key!("tui-theme-terminal-background"), &[]);
     match i {
-        Issue::Json => t(key!("tui-theme-error-json"), &[]),
+        Issue::Json(line) => t(
+            key!("tui-theme-error-json"),
+            &[("line", Arg::Str(line.to_string()))],
+        ),
         Issue::Invalid => t(key!("tui-theme-error-invalid"), &[]),
         Issue::Newer => t(key!("tui-theme-error-newer"), &[]),
         Issue::Name => t(key!("tui-theme-error-name"), &[("max", n(MAX_NAME))]),
@@ -635,7 +638,7 @@ mod tests {
 
     fn every_issue() -> Vec<Problem> {
         let mut out: Vec<Problem> = vec![
-            Issue::Json,
+            Issue::Json(3),
             Issue::Invalid,
             Issue::Newer,
             Issue::Name,
