@@ -219,3 +219,4 @@ Date: YYYY-MM-DD
 | 0200 | Needs you answers a terminal agent's question in place | Accepted |
 | 0201 | Save changed terminal modes on the next tick | Proposed |
 | 0202 | A keeper that answers late does not cost a machine its agents | Proposed |
+| 0208 | A new board task is made once, however often its request is sent | Proposed |
