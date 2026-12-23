@@ -222,4 +222,5 @@ Date: YYYY-MM-DD
 | 0203 | Removing a device signs it out | Proposed |
 | 0204 | Pasting from the menu and pasting images in the Linux desktop app | Proposed |
 | 0205 | A machine's restart says why an agent did not come back | Proposed |
+| 0206 | Tell the window which board can read a task | Proposed |
 | 0208 | A new board task is made once, however often its request is sent | Proposed |
