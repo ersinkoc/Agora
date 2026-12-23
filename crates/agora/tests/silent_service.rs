@@ -90,22 +90,27 @@ fn status_and_doctor_tell_a_silent_service_from_none() {
 #[test]
 fn a_command_gives_a_silent_service_up_and_changes_nothing() {
     let home = home("give");
-    let home = &home.0;
+    let home: &Path = &home.0;
     let attempts = home.join("data/github-action-attempts.json");
     let _lock = held(home);
     #[cfg(unix)]
     let _socket = std::os::unix::net::UnixListener::bind(home.join("node.sock")).unwrap();
-    for words in [
-        &["agent", "list"][..],
-        &["agent", "prompt", "agent-1", "hello"][..],
-    ] {
-        let (ok, said) = run(home, words);
-        assert!(!ok, "{words:?}: {said}");
-        assert!(
-            said.contains("The local service is running, but it does not answer"),
-            "{words:?}: {said}"
-        );
-    }
+    // At the same time: each waits its whole limit.
+    std::thread::scope(|s| {
+        for words in [
+            &["agent", "list"][..],
+            &["agent", "prompt", "agent-1", "hello"][..],
+        ] {
+            s.spawn(move || {
+                let (ok, said) = run(home, words);
+                assert!(!ok, "{words:?}: {said}");
+                assert!(
+                    said.contains("The local service is running, but it does not answer"),
+                    "{words:?}: {said}"
+                );
+            });
+        }
+    });
     // The service's own file is not touched beside it.
     std::fs::write(&attempts, "[]").unwrap();
     let (ok, said) = run(
