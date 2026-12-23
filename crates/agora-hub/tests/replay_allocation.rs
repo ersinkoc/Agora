@@ -15,11 +15,12 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-// Count live Rust allocations. The sole test resets the high-water mark immediately before subscribe;
+// Count live Rust allocations. Each test resets the high-water mark immediately before subscribe, and they take turns (`TURN`);
 // fixture construction, SQLite storage and ingestion are outside that measured interval.
 struct Meter;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn added(n: usize) {
     let live = LIVE.fetch_add(n, Relaxed) + n;
     PEAK.fetch_max(live, Relaxed);
@@ -60,6 +61,7 @@ static ALLOCATOR: Meter = Meter;
 
 #[test]
 fn the_byte_budget_is_enforced_before_a_large_page_is_read() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
     let support = Support {
         generations: vec![1],
@@ -112,4 +114,58 @@ fn the_byte_budget_is_enforced_before_a_large_page_is_read() {
         extra <= 2 * MAX_REPLAY_BYTES,
         "8 MiB replay fallback allocated {extra} additional bytes before returning the snapshot"
     );
+}
+
+/// t-13514: ten windows that come back at once, each thousands of events behind, never hold the whole of what they missed: a page each.
+#[test]
+fn returning_windows_hold_a_page_of_what_they_missed_not_all_of_it() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+    let support = Support {
+        generations: vec![1],
+        capabilities: vec![],
+        required: vec![],
+    };
+    let mut session = NodeSession::new(hub.store(), "n", &support);
+    session
+        .hello(
+            &v1::Hello {
+                role: v1::Role::Node as i32,
+                protocol_generations: vec![1],
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+    session.resume(&v1::Resume::default()).unwrap();
+    for seq in 1..=9_000 {
+        let payload = v1::Event {
+            producer_id: "n".into(),
+            seq,
+            at_ms: seq,
+            body: Some(Body::AgentStateChanged(v1::AgentStateChanged {
+                agent_id: "a".into(),
+                state: 1 + (seq % 2) as i32,
+                reported: true,
+            })),
+        }
+        .encode_to_vec();
+        hub.ingest(&mut session, &payload).unwrap();
+    }
+    let baseline = LIVE.load(Relaxed);
+    PEAK.store(baseline, Relaxed);
+    let mut windows: Vec<_> = (0..10).map(|_| hub.subscribe(Some(0)).unwrap()).collect();
+    for w in &windows {
+        assert!(w.snapshot.is_none());
+    }
+    // One event at a time from each, as ten windows on lines of the same speed take them.
+    for _ in 0..9_000 {
+        for w in &mut windows {
+            w.backlog.next().unwrap().unwrap();
+        }
+    }
+    let peak = PEAK.load(Relaxed).saturating_sub(baseline);
+    let held = LIVE.load(Relaxed).saturating_sub(baseline);
+    eprintln!("ten_windows_peak_bytes={peak}; held_after_bytes={held}");
+    assert!(peak < 4 << 20, "ten returning windows held {peak} bytes");
 }

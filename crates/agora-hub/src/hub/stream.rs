@@ -557,32 +557,6 @@ impl Hub {
             .saturating_add(u64::try_from(before - g.subs.len()).unwrap_or(u64::MAX));
     }
 
-    /// The stored events after `after`, or `None` when they come to more than `max_bytes`: then a snapshot is cheaper and bounded.
-    /// The size is asked of the store first, so a replay over budget copies no payload at all (#519 review: a page of 1 000 large
-    /// events was read into memory before the check).
-    pub(super) fn replay(
-        &self,
-        after: u64,
-        max_bytes: usize,
-    ) -> Result<Option<Vec<Delivered>>, StoreError> {
-        if self.store.payload_bytes_after(after)? > u64::try_from(max_bytes).unwrap_or(u64::MAX) {
-            return Ok(None);
-        }
-        let mut backlog = Vec::new();
-        let (mut at, mut bytes) = (after, 0usize);
-        loop {
-            let page = self.store.events_after(at, PAGE)?;
-            let Some(last) = page.last() else { break };
-            at = last.pos;
-            bytes += page.iter().map(|e| e.payload.len()).sum::<usize>();
-            if bytes > max_bytes {
-                return Ok(None);
-            }
-            backlog.extend(page.iter().filter_map(decode));
-        }
-        Ok(Some(backlog))
-    }
-
     /// Subscribes from `after` (the last position the subscriber saw), or from the start with `None`. If `after`
     /// is ahead of the log (the hub was restored from an older backup), or further behind than [`MAX_REPLAY_EVENTS`] or
     /// [`MAX_REPLAY_BYTES`] of replay, the subscriber gets a snapshot instead.
@@ -643,9 +617,12 @@ impl Hub {
                     && g.pos - n <= max_events
                     && n >= g.view.remembered_at
                     && n >= g.view.local_board_adopted_at
-                    && (g.view.distrusted_until == 0 || n > g.view.distrusted_until) =>
+                    && (g.view.distrusted_until == 0 || n > g.view.distrusted_until)
+                    // The size is asked of the store, so a replay over budget reads no payload at all (#519 review).
+                    && self.store.payload_bytes_after(n)?
+                        <= u64::try_from(max_bytes).unwrap_or(u64::MAX) =>
             {
-                self.replay(n, max_bytes)?
+                Some(Backlog::new(&self.store, n, g.pos))
             }
             _ => None,
         };
@@ -657,7 +634,7 @@ impl Hub {
             },
             None => Subscription {
                 snapshot: Some((g.view.clone(), g.pos)),
-                backlog: Vec::new(),
+                backlog: Backlog::new(&self.store, g.pos, g.pos),
                 live: rx,
             },
         };

@@ -388,6 +388,30 @@ maintainer's; it is card t-6820 ("Decide: ADR-0135 decision 2").
 
 **Update 2026-12-15 (t-6820, built):** the hub now makes a replay checkpoint (a byte copy of its projection and task history, in two private files `hub.db.replay.0` and `.1` beside the database, never in it) from a thread of its own: after 50 000 new events, hourly if anything is new, and at a clean stop. A start reads the newest one that is whole, from this build and still true of the log, and replays only the events after it; anything else replays the whole log. On the same real log copy (quiet window, three runs, view, task history and position equal to the whole-log start at every cut): whole log 700 / 708 / 741 ms; checkpoint 1 000 events back 8 / 7 / 7 ms; 50 000 back 75 / 79 / 80 ms; half the log back 434 / 429 / 405 ms. The first checkpoint of a hub that has none costs a background replay of about 660 ms; a stop's last one costs 12 to 75 ms (and none when the newest is over 100 000 events behind), with a 1 s wait (about 2 s at most if a write is still running).
 
+### What a returning window costs the hub (t-13514, 2026-12-22)
+
+A window that comes back with a cursor gets the events it missed, up to 10 000 of them or 8 MiB. Up to 0.3.93 the hub decoded them all
+at once (about 13 MB for 9 900 small ones) and kept them until that window's connection ended; what it freed then stayed with the
+allocator, once per thread that had served such a window. Now it reads them 250 at a time as they are sent, and drops each once sent.
+
+Linux, release builds, an own hub per column, a synthetic log of 1 100 000 events (273 bytes each on average), windows 9 900 events
+behind; anonymous memory / peak resident set since the row before, in MB. "Dropped once sent" is the smaller fix that was tried first.
+One run each on a quiet machine (load under 4); a run beside other work gave the same picture.
+
+| | 0.3.93 | dropped once sent | read in pages (now) |
+|---|---|---|---|
+| whole log replayed, no window | 20 / 35 | 20 / 36 | 20 / 36 |
+| 5 fresh windows | 19 / 35 | 20 / 38 | 19 / 38 |
+| 10 returned windows, one after another | 151 / 167 | 54 / 78 | 22 / 41 |
+| all closed | 129 / 166 | 48 / 72 | 22 / 41 |
+| 10 returned at the same moment | 260 / 277 | 112 / 147 | 24 / 43 |
+| 5 returned on a slow line (100 KiB/s) | 247 / 263 | 103 / 137 | 25 / 43 |
+
+With one malloc arena (`MALLOC_ARENA_MAX=1`) 0.3.93 still held 138 MB with ten returned windows open: that part was held, not only
+kept by the allocator. The replay of the log at a start is not a holder: 20 MB with no window. Opening the port took 0.95 to 0.98 s with
+the whole log to replay (the first start after an update, by design) and 55 to 64 ms from a replay checkpoint. The memory of the hub
+in daily use (544 MB in nine arenas, which led here) has the same shape, but was not traced to this cause.
+
 ### Hub delivery during local-board churn (t-803, 2026-12-04)
 
 Blackview, Ryzen 5 7430U, release build of `489fcefeb`. The hub used two distinct pinned CPU cores and SQLite on disk.

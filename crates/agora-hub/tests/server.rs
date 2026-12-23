@@ -270,6 +270,8 @@ async fn a_node_streams_events_gets_acks_and_goes_offline_when_it_leaves() {
 fn links(st: &Arc<ServerState>, node: &str) -> Vec<(bool, v1::NodeLinkReason, u64)> {
     let sub = st.hub.subscribe(Some(0)).unwrap();
     sub.backlog
+        .all()
+        .unwrap()
         .iter()
         .filter_map(|d| match &d.event.body {
             Some(Body::NodeLink(l)) if l.node_id == node => {

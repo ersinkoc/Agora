@@ -52,10 +52,11 @@ mod teams;
 
 /// Events a subscriber may have queued before it is considered too slow and dropped.
 pub const SUBSCRIBER_BUFFER: usize = 1024;
-const PAGE: usize = 1000;
+/// How many missed events are held in memory at once while they are sent to a returning subscriber ([`Backlog`]).
+const PAGE: usize = 250;
 /// A subscriber that resumes from a position replays at most this many events, or this many bytes of them; further behind, it gets
-/// a fresh snapshot instead (architecture review R3). Replay runs under the hub lock, so its cost must not grow with how long a
-/// client was away: every node's ingest and every other client waits while it runs.
+/// a fresh snapshot instead (architecture review R3): what a returning client costs must not grow with how long it was away. The
+/// budget is checked under the hub lock; the events are read after it, a page at a time ([`Backlog`]).
 pub const MAX_REPLAY_EVENTS: u64 = 10_000;
 pub const MAX_REPLAY_BYTES: usize = 8 << 20;
 
@@ -175,9 +176,75 @@ pub struct Subscription {
     /// Present when the subscriber asked from the start, or asked from a position the hub cannot serve.
     pub snapshot: Option<(View, u64)>,
     /// Events after the requested position, oldest first (empty with a snapshot).
-    pub backlog: Vec<Delivered>,
+    pub backlog: Backlog,
     /// Everything after the snapshot/backlog, live. Closed when the subscriber falls behind.
     pub live: Receiver<Delivered>,
+}
+
+/// The stored events a returning subscriber missed: a fixed range of the log, read a page at a time as they are taken, so a subscriber
+/// that takes them slowly, and many that return at once, never hold more than a page each (t-13514). The log only grows, so what is
+/// read later is what was there at the subscription.
+pub struct Backlog {
+    store: Arc<SqliteStore>,
+    /// The position read so far, and the last one that belongs to the backlog.
+    at: u64,
+    to: u64,
+    page: std::vec::IntoIter<crate::store::StoredEvent>,
+}
+
+impl Backlog {
+    /// The events after `after`, up to and with `to`.
+    fn new(store: &Arc<SqliteStore>, after: u64, to: u64) -> Self {
+        Self {
+            store: Arc::clone(store),
+            at: after,
+            to,
+            page: Vec::new().into_iter(),
+        }
+    }
+
+    /// Whether nothing is left to take.
+    pub fn is_empty(&self) -> bool {
+        self.page.len() == 0 && self.at >= self.to
+    }
+
+    /// Everything that is left, at once: for a caller that knows it is little.
+    pub fn all(self) -> Result<Vec<Delivered>, StoreError> {
+        self.collect()
+    }
+}
+
+impl Iterator for Backlog {
+    type Item = Result<Delivered, StoreError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            for stored in self.page.by_ref() {
+                if stored.pos > self.to {
+                    break;
+                }
+                // A payload that does not decode was stored by a newer build: skipped, as in a replay of the log.
+                if let Some(event) = decode(&stored) {
+                    return Some(Ok(event));
+                }
+            }
+            if self.at >= self.to {
+                self.page = Vec::new().into_iter();
+                return None;
+            }
+            let left = usize::try_from(self.to - self.at).unwrap_or(PAGE);
+            match self.store.events_after(self.at, PAGE.min(left)) {
+                Ok(page) => {
+                    self.at = page.last().map_or(self.to, |e| e.pos);
+                    self.page = page.into_iter();
+                }
+                Err(e) => {
+                    self.at = self.to;
+                    return Some(Err(e));
+                }
+            }
+        }
+    }
 }
 
 /// The record a hub stepped down for, and when this process saw it.

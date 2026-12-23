@@ -1629,6 +1629,8 @@ mod event_writer_tests {
                 hub.subscribe(Some(0))
                     .unwrap()
                     .backlog
+                    .all()
+                    .unwrap()
                     .iter()
                     .any(|d| d.event.producer_id == node && d.event.seq == 3)
             };
@@ -1689,6 +1691,8 @@ mod event_writer_tests {
             .subscribe(Some(0))
             .unwrap()
             .backlog
+            .all()
+            .unwrap()
             .into_iter()
             .filter(|d| typed(d))
             .collect();

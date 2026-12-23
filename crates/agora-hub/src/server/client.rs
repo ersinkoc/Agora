@@ -1816,11 +1816,15 @@ where
         || (after_pos.is_some()
             && (hub.has_open_legacy_tasks()
                 || (!sub.local_review_boards && hub.has_local_review_projection())));
-    let mut subscription = hub.subscribe(if fresh { None } else { after_pos })?;
-    // Taken out of the subscription, which lives as long as the connection, and dropped once it is sent: the view it holds shares the
-    // hub's message rings (ADR-0103), and a window that kept it would keep messages the hub has since let go, and make the hub copy the
-    // rings at its next message.
-    let snapshot = subscription.snapshot.take();
+    // Taken apart, so that only the live end lives as long as the connection. The snapshot is dropped once it is sent: the view it holds
+    // shares the hub's message rings (ADR-0103), and a window that kept it would keep messages the hub has since let go, and make the
+    // hub copy the rings at its next message. The backlog is read a page at a time and each event dropped once it is sent: a returning
+    // window may have missed thousands (t-13514).
+    let crate::hub::Subscription {
+        snapshot,
+        backlog,
+        live,
+    } = hub.subscribe(if fresh { None } else { after_pos })?;
     let mut legacy_tasks = LegacyTasks::default();
     let mut scope = None;
     let mut last_pos = sub.after_pos.unwrap_or(0);
@@ -1855,14 +1859,15 @@ where
             && matches!(&event.body, Some(v1::event::Body::TaskFieldsChanged(change))
                 if change.fields.as_ref().is_some_and(|fields| fields.archived))
     };
-    for d in &subscription.backlog {
+    for d in backlog {
+        let d = d?;
         if archived(&d.event) || (!sub.local_review_boards && legacy_tasks.observe(&d.event)) {
             refresh_at.get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(1));
         }
         send_window_event(
             &mut conn,
             hub,
-            d,
+            &d,
             &current,
             sub.local_review_boards,
             sub.team_restatements,
@@ -1931,7 +1936,7 @@ where
         // slower than the hub writes, the same as before the pass was corked.
         conn.cork();
         while !pending_adoption && refresh_at.is_none_or(|at| tokio::time::Instant::now() < at) {
-            match subscription.live.try_recv() {
+            match live.try_recv() {
                 Ok(d) => {
                     if d.pos <= last_pos {
                         continue;

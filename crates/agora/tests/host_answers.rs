@@ -502,6 +502,8 @@ impl Rig {
             .subscribe(Some(0))
             .unwrap()
             .backlog
+            .all()
+            .unwrap()
             .into_iter()
             .filter_map(|d| d.event.body.clone())
             .collect()

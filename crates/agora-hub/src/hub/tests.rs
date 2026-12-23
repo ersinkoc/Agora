@@ -6859,7 +6859,7 @@ mod hub_tests {
         let before_valid_board = View::rebuild(hub.store()).unwrap().0;
         assert!(before_valid_board.local_boards.is_empty());
         let replay = hub.subscribe(Some(1)).unwrap();
-        assert!(replay.backlog[0].event.body.is_none());
+        assert!(replay.backlog.all().unwrap()[0].event.body.is_none());
         hub.ingest(&mut session, &change(4)).unwrap();
         let (view, pos) = hub.view();
         let (replayed, replayed_pos) = View::rebuild(hub.store()).unwrap();
@@ -8017,7 +8017,7 @@ mod hub_tests {
         // Within the budget: the backlog, as before.
         let near = hub.subscribe_within(Some(head - 2), 2, usize::MAX).unwrap();
         assert!(near.snapshot.is_none());
-        assert_eq!(near.backlog.len(), 2);
+        assert_eq!(near.backlog.all().unwrap().len(), 2);
         // More events behind than the budget: a snapshot at the head, nothing replayed.
         let far = hub.subscribe_within(Some(head - 3), 2, usize::MAX).unwrap();
         assert!(far.backlog.is_empty());
@@ -8046,8 +8046,7 @@ mod hub_tests {
         let sub = hub.subscribe(Some(first)).unwrap();
         assert!(
             sub.backlog.is_empty(),
-            "replayed {} events",
-            sub.backlog.len()
+            "events are replayed over the budget"
         );
         assert_eq!(sub.snapshot.map(|(_, pos)| pos), Some(hub.view().1));
     }
@@ -8063,13 +8062,43 @@ mod hub_tests {
         let sub = hub.subscribe(Some(3)).unwrap();
         assert!(sub.snapshot.is_none());
         assert_eq!(
-            sub.backlog.iter().map(|d| d.pos).collect::<Vec<_>>(),
+            sub.backlog.map(|d| d.unwrap().pos).collect::<Vec<_>>(),
             [4, 5]
         );
         // At the head: nothing to replay.
         assert!(hub.subscribe(Some(5)).unwrap().backlog.is_empty());
         // Ahead of the log (a restored hub): a snapshot instead of a lie.
         assert!(hub.subscribe(Some(99)).unwrap().snapshot.is_some());
+    }
+
+    /// t-13514: the backlog is read a page at a time while it is sent, with new events coming in meanwhile. Every event reaches the
+    /// subscriber once and in order: what was there at the subscription from the backlog, the rest live.
+    #[test]
+    fn events_that_arrive_while_a_backlog_is_read_come_after_it_once_and_in_order() {
+        let (hub, sup) = (hub(), support());
+        let mut s = open_session(&hub, &sup, "n1");
+        let missed = 3 * PAGE as u64 + 7;
+        for i in 1..=missed {
+            hub.ingest(&mut s, &agent("n1", i, "a")).unwrap();
+        }
+        let mut sub = hub.subscribe(Some(2)).unwrap();
+        assert!(sub.snapshot.is_none() && !sub.backlog.is_empty());
+        let mut got = Vec::new();
+        let mut next = missed;
+        for d in sub.backlog.by_ref() {
+            got.push(d.unwrap().pos);
+            // One before the first page's end, at it, after it, and so on: the pages never line up with what arrives.
+            if got.len() % 83 == 0 {
+                next += 1;
+                hub.ingest(&mut s, &agent("n1", next, "a")).unwrap();
+            }
+        }
+        assert!(next > missed && sub.backlog.is_empty());
+        assert_eq!(got, (3..=missed).collect::<Vec<_>>(), "the backlog");
+        while let Ok(d) = sub.live.try_recv() {
+            got.push(d.pos);
+        }
+        assert_eq!(got, (3..=next).collect::<Vec<_>>(), "with the live end");
     }
 
     /// Reviewer notes on #629: a second open over the same store keeps the replay barrier (it is recomputed from the stored history,
@@ -10029,8 +10058,8 @@ mod hub_tests {
 
         let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
         let replay = hub.subscribe(Some(before_finish)).unwrap();
-        let task_events: Vec<_> = replay
-            .backlog
+        let missed = replay.backlog.all().unwrap();
+        let task_events: Vec<_> = missed
             .iter()
             .filter_map(|d| d.event.body.as_ref())
             .filter(|body| {
