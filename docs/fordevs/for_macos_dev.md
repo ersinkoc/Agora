@@ -6,6 +6,7 @@ checks only a Mac can, answers platform questions, reviews on request and finish
 machines talk.
 
 ## Set up
+If `ulimit -Sn` shows 256, run `ulimit -Sn 8192` in the test shell before parallel hub tests to avoid running out of open files.
 ```sh
 xcode-select --install                    # compiler and git
 curl https://sh.rustup.rs -sSf | sh
