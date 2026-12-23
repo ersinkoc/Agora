@@ -107,6 +107,12 @@ impl HistoryCapture {
     /// a character), at most [`HISTORY_MAX_FRAMES`] of them and [`HISTORY_MAX_BYTES`] in all. Past the cap the oldest lines are left
     /// out. Empty when nothing was captured.
     pub fn into_frames(self) -> Vec<Vec<u8>> {
+        self.into_frames_within(BUDGET)
+    }
+
+    /// [`Self::into_frames`], with at most `max` bytes in all when that is less.
+    pub fn into_frames_within(self, max: usize) -> Vec<Vec<u8>> {
+        let budget = max.min(BUDGET);
         if self.rows.is_empty() {
             return Vec::new();
         }
@@ -132,7 +138,7 @@ impl HistoryCapture {
             } else {
                 0
             };
-            if total + own + next > BUDGET {
+            if total + own + next > budget {
                 break;
             }
             total += own + next;

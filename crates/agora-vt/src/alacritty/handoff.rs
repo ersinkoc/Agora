@@ -6,6 +6,9 @@ use super::{AlacrittyTerminal, Size, Terminal};
 
 const MAGIC: &[u8] = b"VT01";
 const MAX_BYTES: usize = 1 << 20;
+/// What a recording takes beside the bytes fed: its mark and size once, and this for each feed.
+const HEAD_BYTES: usize = 8;
+const FEED_BYTES: usize = 5;
 const MAX_RESIZES: usize = 64;
 const FEED: u8 = 1;
 const RESIZE: u8 = 2;
@@ -46,6 +49,11 @@ fn size_of(input: &[u8]) -> Option<Size> {
 }
 
 impl AlacrittyTerminal {
+    /// The bytes that fit in the recording of a new terminal, fed in `feeds` pieces.
+    pub fn handoff_room(feeds: usize) -> usize {
+        MAX_BYTES.saturating_sub(HEAD_BYTES + FEED_BYTES * feeds)
+    }
+
     /// Enable only at creation, before the first byte arrives.
     pub fn new_held(size: Size, scrollback: usize) -> Self {
         let mut term = Self::with_scrollback(size, scrollback);
@@ -62,13 +70,13 @@ impl AlacrittyTerminal {
         let Some(r) = self.recording.as_mut() else {
             return;
         };
-        if data.len() > MAX_BYTES.saturating_sub(r.bytes.len() + 5) || data.is_empty() {
+        if data.len() > MAX_BYTES.saturating_sub(r.bytes.len() + FEED_BYTES) || data.is_empty() {
             if !data.is_empty() {
                 self.recording = None;
             }
             return;
         }
-        r.reserve(5 + data.len());
+        r.reserve(FEED_BYTES + data.len());
         r.bytes.push(FEED);
         r.bytes
             .extend_from_slice(&(data.len() as u32).to_le_bytes());

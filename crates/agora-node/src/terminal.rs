@@ -384,8 +384,12 @@ fn standing_screen(term: &mut dyn Terminal) -> Option<Vec<u8>> {
     if usize::from(size.cols) * usize::from(size.rows) > 65_536 {
         return None;
     }
-    let history = crate::history::HistoryCapture::capture(term, term.history_len()).into_frames();
     let screen = Repaint::capture(term, 0, None).into_snapshot().repaint?;
+    // The screen comes first: a recording past its cap is dropped whole, so the oldest scrollback goes until both fit.
+    let room = AlacrittyTerminal::handoff_room(crate::history::HISTORY_MAX_FRAMES + 1)
+        .saturating_sub(screen.len());
+    let history =
+        crate::history::HistoryCapture::capture(term, term.history_len()).into_frames_within(room);
     let mut fresh = AlacrittyTerminal::new_held(size, 0);
     for bytes in history.iter().chain([&screen]) {
         fresh.feed(bytes);
@@ -2273,6 +2277,48 @@ mod tests {
                 }
                 again = next.take_handoff().unwrap();
             }
+        }
+    }
+
+    /// t-13437: a wide screen whose every cell has a style of its own takes most of a recording. It is still handed over whole, with as
+    /// much of the newest scrollback as fits beside it; before, both together passed the cap and nothing was.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_large_screen_is_handed_over_with_the_newest_history_that_fits() {
+        let size = Size {
+            cols: 400,
+            rows: 60,
+        };
+        let mut term = AlacrittyTerminal::new_held(size, 5_000);
+        for n in 0..3_000 {
+            term.feed(format!("{n:>6} {}\r\n", "history ".repeat(40)).as_bytes());
+        }
+        term.feed(b"\x1b[H");
+        for row in 1..=size.rows {
+            let mut line = format!("\x1b[{row};1H");
+            for col in 0..size.cols - 1 {
+                let (a, b) = (col % 256, row * 4);
+                line.push_str(&format!("\x1b[38;2;{a};{b};201;48;2;{b};{a};102mx"));
+            }
+            term.feed(line.as_bytes());
+        }
+        assert!(term.take_handoff().is_none(), "past its recording");
+        let given = standing_screen(&mut term).unwrap();
+        let next = AlacrittyTerminal::from_handoff(given, 5_000).unwrap();
+        for row in 0..size.rows {
+            for col in (0..size.cols).step_by(7) {
+                assert_eq!(next.cell(row, col), term.cell(row, col), "{row},{col}");
+            }
+        }
+        let kept = next.history_len();
+        assert!(kept > 100 && kept < term.history_len(), "{kept} lines");
+        for back in [1, kept] {
+            assert_eq!(next.history_line(back), term.history_line(back), "{back}");
+        }
+        // Next to no room: no scrollback at all, never a frame with only its beginning.
+        for room in [0, 20] {
+            let all = crate::history::HistoryCapture::capture(&term, term.history_len());
+            assert!(all.into_frames_within(room).is_empty(), "{room}");
         }
     }
 
