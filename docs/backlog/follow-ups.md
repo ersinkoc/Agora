@@ -1086,3 +1086,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   absent, and a person who follows the advice starts a second one. `agora status` and `agora doctor` name the cause.
 - **The first look at the devices' limits after a start does not tell an unreadable file from an empty one** (t-13471, read, not
   seen): `DeviceLimits` compares later looks only. The standing grants and shared items do tell (F518622).
+- **A conversation that moved in place is written without the run it was seen in** (t-13637, read, not seen): `moved_tick` in
+  `moved_sessions.rs` calls `set_moved`, so one found just before a person restarts the agent can go over the new run's entry until the
+  loop's next turn, 100 ms later, writes what that run has. A way: name the run, as `record_running` does.
+- `crates/agora/tests/front_door.rs` `an_agent_that_waits_for_its_restart_when_the_node_is_killed_is_offered_to_resume` failed once on
+  gmktec (2026-12-23) with "The local service did not start within 20 s", while its log says the service runs: five test streams at once at
+  low priority. Alone the file passed 29 of 29 and the test 6 of 6. Taken for load, not shown.
