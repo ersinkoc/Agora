@@ -7237,6 +7237,7 @@ mod host_launch_tests {
         assert_eq!(sup.host_unknown_events(), 1);
         assert_eq!(sup.host_report_of(&AgentId::new("nobody"), Some("x")), None);
         assert_eq!(sup.host_unknown_events(), 1);
+        sup.stop(&a).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 

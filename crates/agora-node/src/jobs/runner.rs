@@ -1226,12 +1226,16 @@ mod tests {
     impl Dir {
         fn new(tag: &str) -> Self {
             static N: AtomicU64 = AtomicU64::new(0);
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
             let p = std::env::temp_dir().join(format!(
-                "agora-runner-{tag}-{}-{}",
+                "agora-runner-{tag}-{}-{}-{nonce}",
                 std::process::id(),
                 N.fetch_add(1, Ordering::SeqCst)
             ));
-            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir(&p).unwrap();
             std::fs::create_dir_all(p.join("checkout/sub")).unwrap();
             std::fs::create_dir_all(p.join("data")).unwrap();
             Self(p.canonicalize().unwrap())
@@ -1239,7 +1243,15 @@ mod tests {
     }
     impl Drop for Dir {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            // The change dispatcher can finish a write just as a test ends.
+            // Retry if it added a file while remove_dir_all was walking.
+            for _ in 0..20 {
+                match std::fs::remove_dir_all(&self.0) {
+                    Ok(()) => return,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
         }
     }
 
@@ -1288,7 +1300,6 @@ mod tests {
     }
 
     struct Rig {
-        _dir: Dir,
         runner: Arc<Inner>,
         runs: Runs,
         told: Arc<Mutex<Vec<JobView>>>,
@@ -1296,6 +1307,21 @@ mod tests {
         refuse_spawn: Arc<AtomicBool>,
         /// Agents launched confined from now on.
         confined: Arc<AtomicBool>,
+        // Drop the runner before removing the folder its workers may still use.
+        _dir: Dir,
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            // A job may still be writing its log when the test ends. Let its thread
+            // finish before Dir removes the checkout and data folders.
+            self.runner.stop_all();
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            let _ = self.runner.wait_stopped(until);
+            while Arc::strong_count(&self.runner) > 1 && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 
     fn rig(slots: Slots, real: bool) -> Rig {
@@ -1372,13 +1398,13 @@ mod tests {
         let sink = Arc::clone(&told);
         runner.on_change(Box::new(move |v| sink.lock().unwrap().push(v.clone())));
         Rig {
-            _dir: dir,
             runner,
             runs,
             told,
             release,
             refuse_spawn,
             confined,
+            _dir: dir,
         }
     }
 
@@ -2288,6 +2314,8 @@ mod tests {
         }
         use agora_protocol::v1::JobState as S;
         assert_eq!(*seen.lock().unwrap(), [S::Running, S::Done]);
+        outer.stop_all();
+        assert!(outer.wait_stopped(std::time::Instant::now() + Duration::from_secs(10)));
     }
 
     /// End to end with the real run: the agent's environment and the job's own variables, its folder, its log and its redacted tail.

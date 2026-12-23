@@ -3696,6 +3696,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     /// A temporary repository with one commit on `main`, removed on drop.
     struct Repo {
         dir: PathBuf,
+        extra_dirs: std::sync::Mutex<Vec<PathBuf>>,
     }
 
     impl Repo {
@@ -3713,15 +3714,22 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         fn unborn() -> Self {
             super::test_slots::enter();
             static N: AtomicU32 = AtomicU32::new(0);
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos();
             let dir = std::env::temp_dir().join(format!(
-                "agora-git-{}-{}",
+                "agora-git-{}-{}-{nonce}",
                 std::process::id(),
                 N.fetch_add(1, Ordering::Relaxed)
             ));
-            fs::create_dir_all(&dir).expect("mkdir");
+            fs::create_dir(&dir).expect("mkdir");
             // Canonicalize: macOS temp dirs are symlinks and git reports real paths.
             let dir = plain(dir.canonicalize().expect("canonicalize"));
-            let r = Self { dir };
+            let r = Self {
+                dir,
+                extra_dirs: std::sync::Mutex::new(Vec::new()),
+            };
             assert!(raw_git()
                 .arg("-C")
                 .arg(&r.dir)
@@ -3757,18 +3765,36 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         }
 
         fn wt(&self, name: &str) -> PathBuf {
-            self.dir.with_file_name(format!(
+            let path = self.dir.with_file_name(format!(
                 "{}-{name}",
                 self.dir.file_name().expect("name").to_string_lossy()
-            ))
+            ));
+            self.extra_dirs
+                .lock()
+                .expect("extra dirs")
+                .push(path.clone());
+            path
+        }
+
+        fn extra_dir(&self, name: &str) -> PathBuf {
+            let path = self.dir.with_file_name(format!(
+                "{}-{name}",
+                self.dir.file_name().expect("name").to_string_lossy()
+            ));
+            fs::create_dir(&path).expect("mkdir extra");
+            self.extra_dirs
+                .lock()
+                .expect("extra dirs")
+                .push(path.clone());
+            path
         }
     }
 
     impl Drop for Repo {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.dir);
-            for suffix in ["w1", "w2"] {
-                let _ = fs::remove_dir_all(self.wt(suffix));
+            for path in self.extra_dirs.get_mut().expect("extra dirs").drain(..) {
+                let _ = fs::remove_dir_all(path);
             }
         }
     }
@@ -6798,8 +6824,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         r.git(&["add", "a.txt"]);
         r.git(&["commit", "-q", "-m", "init"]);
 
-        let outside = r.dir.parent().expect("test setup").join("outside-f2767");
-        fs::create_dir_all(&outside).expect("test setup");
+        let outside = r.extra_dir("outside-f2767");
         fs::write(outside.join("commondir"), "KEEP_ME\n").expect("test setup");
 
         let wt = r.wt("wt-f2767");
@@ -6821,8 +6846,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         fs::write(r2.dir.join("a.txt"), "hello\n").expect("test setup");
         r2.git(&["add", "a.txt"]);
         r2.git(&["commit", "-q", "-m", "init"]);
-        let outside2 = r2.dir.parent().expect("test setup").join("outside2-f2767");
-        fs::create_dir_all(&outside2).expect("test setup");
+        let outside2 = r2.extra_dir("outside2-f2767");
         agora_platform::link_dir(&outside2, &r2.dir.join(".git/worktrees")).expect("test setup");
         assert!(create_worktree(&r2.dir, &r2.wt("wt2"), "b2-f2767", None).is_err());
     }

@@ -800,16 +800,53 @@ fn of_step(c: &agora_core::flow::Check) -> Check {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
+    use std::ops::Deref;
 
     fn plain(s: &str) -> String {
         s.to_string()
     }
 
-    fn temp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("agora-flow-check-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join("sub")).unwrap();
-        d
+    struct TempDir(PathBuf);
+
+    impl Deref for TempDir {
+        type Target = PathBuf;
+
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for TempDir {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<OsStr> for TempDir {
+        fn as_ref(&self) -> &OsStr {
+            self.0.as_os_str()
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp(tag: &str) -> TempDir {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let d = std::env::temp_dir().join(format!(
+            "agora-flow-check-{tag}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&d).unwrap();
+        std::fs::create_dir(d.join("sub")).unwrap();
+        TempDir(d)
     }
 
     #[test]
@@ -1218,7 +1255,7 @@ mod tests {
         let d = temp("confined");
         let outside = temp("confined-outside");
         let no = AtomicBool::new(false);
-        let sb = agora_platform::Sandbox::new(vec!["/".into()], vec![d.clone()]);
+        let sb = agora_platform::Sandbox::new(vec!["/".into()], vec![d.0.clone()]);
         let mut place = here(&d);
         place.sandbox = Some(&sb);
         let line = format!(
@@ -1303,7 +1340,7 @@ mod tests {
         looks: Arc<Mutex<Option<mpsc::Sender<()>>>>,
         /// F2640: when set, the next holder lookup says it came, then waits until it is let go.
         gate: Gate,
-        dir: PathBuf,
+        dir: TempDir,
     }
 
     /// The team version the rig keeps every flow at (`statement`'s), as a node's `in_force` returns it beside the statement.
@@ -1334,7 +1371,7 @@ mod tests {
             vouch.clone(),
             holder.clone(),
             holder.clone(),
-            dir.clone(),
+            dir.0.clone(),
             gate.clone(),
         );
         let checks = FlowChecks::new(
@@ -1761,7 +1798,7 @@ mod tests {
         let mut c = check(argv);
         c.timeout = Duration::from_secs(300);
         let no = AtomicBool::new(false);
-        let sb = agora_platform::Sandbox::new(vec!["/".into()], vec![d.clone()]);
+        let sb = agora_platform::Sandbox::new(vec!["/".into()], vec![d.0.clone()]);
         let mut place = here(&d);
         if std::env::var_os("AGORA_TEST_CONFINED").is_some_and(|v| v == "1") {
             place.sandbox = Some(&sb);

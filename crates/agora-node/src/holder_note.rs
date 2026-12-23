@@ -161,13 +161,36 @@ pub(crate) fn running_holder(home: &Path) -> Option<RunningHolder> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::ops::Deref;
 
-    fn home(name: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("agora-holder-note-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join("run")).unwrap();
-        d
+    struct Home(PathBuf);
+
+    impl Deref for Home {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn home(name: &str) -> Home {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let d = std::env::temp_dir().join(format!(
+            "agora-holder-note-{name}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&d).unwrap();
+        std::fs::create_dir(d.join("run")).unwrap();
+        Home(d)
     }
 
     /// t-6783: a running holder of link version 1 or 2 is the refused one; 3 and later, an ended one, a recycled pid or garbage are not.
@@ -212,7 +235,6 @@ mod tests {
         assert_eq!(refused_holder(&h), None);
         std::fs::write(path(&h), "x\n").unwrap();
         assert_eq!(refused_holder(&h), None);
-        let _ = std::fs::remove_dir_all(&h);
     }
 
     /// t-6783: the node notes a refused holder under the identity the holder wrote (`run/hold.pid`, checked against its start time),
@@ -245,7 +267,6 @@ mod tests {
         );
         // The same holder seen at another version (a test, or a misreport) is said again.
         assert!(note_refused(&h, 1));
-        let _ = std::fs::remove_dir_all(&h);
     }
 
     /// ADR-0160 Amendment B: the note names the running keeper it was written for, and nothing else.
