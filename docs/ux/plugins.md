@@ -828,11 +828,21 @@ runs.
   frame's origin is opaque, so WebKit asks for `plugin-frame.js` as `cross-site`, and since 0.3.88 the tunnel answered 403 (ADR-0194's
   rule); before the fix the panel opened empty at the same step in every run. The driver was local and not committed: a release
   build under its own identifier that hands `NSEvent`s to its own window (mouse moves through the web view's tracking areas) and gives
-  WebKit a fixed WebCrypto key, as its scratch home has no keychain. Windows WebView2 is pending, so t-6678 stays open.
+  WebKit a fixed WebCrypto key, as its scratch home has no keychain.
 - The same fault on Linux (2026-12-22, t-6678, gmktec): a stand-in, not the app. The system's WebKitGTK 2.52.6, the library the app draws
   with, on an Xvfb display loaded `apps/web/public/plugin-frame.html` in a sandboxed frame from a local server with the hub's policies. It
   asked for `plugin-frame.js` as `cross-site`, `no-cors`, `script`, which the tunnel of 0.3.88 to 0.3.93 refuses. With that refusal the
   loader did not run, without it it did. So the panels were empty in the Linux app too, and the request is the one the mended tunnel takes.
+- Terminal links in the Windows desktop app (2026-12-24, t-6678): three of three passed on WHITE (Windows build 26300,
+  WebView2 159.0.4402.78, two dark and one light). Each run used a fresh profile, a private Tauri build from `52d34eba8`
+  and its pinned TLS tunnel to a scratch hub built from `477c82051` with the version set to 0.3.98.
+  The local driver sent Windows character and mouse messages to the app's own renderer on a hidden desktop. WebView2
+  reported both presses as trusted. The driver filtered spurious `mouseleave` events whose coordinates still hit the
+  terminal. A physical pointer in a visible window was not tested.
+  Hover showed the Tickets hint and dotted underline on `AB-1`. HTTPS won over the overlapping `AB-2`. An open decision
+  blocked the first click. After dismissal one click opened only the declared side panel, delivered `AB-1` / `ticket` once
+  and left the frame inert. Its attempt to open another panel returned `no-gesture`. The driver observed the test frame's
+  status requests for both results. Without the link grant, the plugin hint and panel stayed absent and the HTTPS hint remained.
 - Reload on save in a real browser (`scripts/screenshots-plugin-reload.mjs`, headless Chromium under the hub's headers per path, the
   file picker stood in for): a plugin loaded through the picker is listed as watched, a changed package that passes starts a new frame
   that draws the new version and is inert, and one that fails keeps the running frame with the reason above it; screenshots
