@@ -5399,13 +5399,15 @@ mail = "stop"
     }
 
     /// t-13901: two terminal agents of a kind that notes where it ran, both due to restart, in the folders `a` and `b`, with the node's
-    /// loop left to start their restarts.
+    /// loop left to start their restarts. A folder that has not answered yet costs an attempt, and a busy machine may take many: none is
+    /// given up here.
     #[cfg(unix)]
     fn two_due_in_folders(name: &str) -> (PathBuf, Supervisor, [(AgentId, PathBuf); 2]) {
         let (root, _repo, mut sup) = rig(name);
         sup.cfg.limits.max_agents = None;
         sup.cfg.restart = RestartPolicy {
-            max_restarts: 3,
+            max_restarts: 1000,
+            max_delay: Duration::from_secs(1),
             ..RestartPolicy::default()
         };
         let launch = serde_json::to_string(&[
@@ -5490,6 +5492,8 @@ mail = "stop"
                 while HANGS.load(SeqCst) {
                     std::thread::sleep(Duration::from_millis(10));
                 }
+                // And its answer comes late, as on a busy machine: after the next attempt has asked for it.
+                std::thread::sleep(Duration::from_millis(200));
             }
             held_again(None, p)
         };
@@ -5521,7 +5525,6 @@ mail = "stop"
         sup.tick(Instant::now());
         assert_eq!(LOOKS.load(SeqCst), 1);
         HANGS.store(false, SeqCst);
-        std::thread::sleep(Duration::from_millis(50));
         sup.agents.get_mut(&a).unwrap().restart_at = Some(Instant::now());
         let _ = loop_until(&mut sup, |s, _| s.agents[&a].terminal.is_some());
         assert!(sup.agents[&a].terminal.is_some(), "it answers: started");
@@ -5549,7 +5552,7 @@ mail = "stop"
         };
         swap(&at_a);
         let mut events = Vec::new();
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(20);
         let mut planned = Vec::new();
         // The two folders are looked at each on a thread of its own: either answer may come first.
         let refused = |events: &[SupervisorEvent]| {
@@ -5618,7 +5621,7 @@ mail = "stop"
         }));
         sup.kinds.get_mut("k").unwrap().manifest.process.launch = argv.to_vec();
         sup.agents.get_mut(&b).unwrap().restart_at = Some(Instant::now());
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(20);
         let mut planned = Vec::new();
         while planned.is_empty() && Instant::now() < until {
             sup.tick(Instant::now());
