@@ -220,6 +220,13 @@ pub(crate) struct StandbyFacts {
 }
 
 pub fn hub_takeover(say: &Say, o: &Opts) -> ExitCode {
+    if crate::standbyrun::scratch(&crate::hubcli::hub_dir(o))
+        || o.from
+            .as_deref()
+            .is_some_and(|p| crate::standbyrun::scratch(Path::new(p)))
+    {
+        return bad(say);
+    }
     if o.from_standby {
         // A standby machine has no hub of its own to replace (agent-113's review: `--replace` there could lose the only backup); a hub
         // folder in use takes `--from EXPORT` instead.
@@ -231,7 +238,7 @@ pub fn hub_takeover(say: &Say, o: &Opts) -> ExitCode {
     let Some(src) = o.from.as_deref().map(Path::new) else {
         return bad(say);
     };
-    match take_over_from(say, o, src, &Source::Export) {
+    match take_over_from(say, o, src, &Source::Export, None) {
         Ok(()) => ExitCode::SUCCESS,
         Err(code) => code,
     }
@@ -327,6 +334,7 @@ pub(crate) fn take_over_from(
     o: &Opts,
     src: &Path,
     source: &Source,
+    stage: Option<&mut crate::standbyrun::Made>,
 ) -> Result<(), ExitCode> {
     let interactive = std::io::stdin().is_terminal();
     // `--yes` stands for the typed name only where nobody can type it, and names what it takes over (`--old-hub`), as the person types
@@ -351,6 +359,10 @@ pub(crate) fn take_over_from(
         );
         return Err(ExitCode::from(1));
     }
+    let target = dir;
+    let dir = stage
+        .as_ref()
+        .map_or_else(|| target.clone(), |m| m.path().to_owned());
     let db = dir.join("hub.db");
     // An import or a restore that was stopped midway: what was there goes back first, or this folder would look empty.
     if let Err(e) = agora_hub::store::settle(&db) {
@@ -415,6 +427,7 @@ pub(crate) fn take_over_from(
         .keyless_nodes()
         .unwrap_or_default();
     drop(old);
+    drop(look);
     // F517603: an export older than the record this machine's node keeps makes another record of an epoch that is taken, which every
     // machine that kept the newer one refuses. It is only a first step past a newer hub that is lost for good (docs/design/hub-takeover.md),
     // so a person decides, told so before the question; without one it is refused. A kept record that cannot be read is refused for both.
@@ -530,6 +543,13 @@ pub(crate) fn take_over_from(
             return Err(ExitCode::from(1));
         }
     };
+    if let Some(made) = stage.as_ref() {
+        if let Err(e) = made.check(&["ca.pem", "ca.key", "hub.db.from-standby"]) {
+            say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
+            return Err(ExitCode::from(1));
+        }
+        crate::standbyrun::checkpoint("keys");
+    }
     let ca_pem = ca.cert_pem().to_string();
     if agora_hub::hub_record::ca_fingerprint(&ca_pem).as_deref()
         == Some(before.ca_fingerprint.as_str())
@@ -706,6 +726,9 @@ pub(crate) fn take_over_from(
             return Err(ExitCode::from(1));
         }
     };
+    if stage.is_some() {
+        crate::standbyrun::checkpoint("database");
+    }
     let hub = match SqliteStore::open(&db)
         .map_err(|e| e.to_string())
         .and_then(|s| Hub::open(s).map_err(|e| e.to_string()))
@@ -753,7 +776,8 @@ pub(crate) fn take_over_from(
             "accepted",
         );
     }
-    let file = dir.join(format!("hub-record-epoch{}.bin", record.epoch));
+    let record_name = format!("hub-record-epoch{}.bin", record.epoch);
+    let file = dir.join(&record_name);
     if agora_hub::hub_record::encode(&record)
         .map(|bytes| agora_platform::write_private(&file, &bytes))
         .is_none_or(|r| r.is_err())
@@ -761,6 +785,17 @@ pub(crate) fn take_over_from(
         say.err(key!("cli-follow-failed"), &[]);
         return Err(ExitCode::from(1));
     }
+    if let Some(made) = stage {
+        drop(hub);
+        crate::standbyrun::checkpoint("record");
+        if let Err(e) = std::fs::remove_file(src).and_then(|_| made.publish(&target, &record_name))
+        {
+            say.err(key!("cli-hub-failed"), &[("reason", e.to_string().into())]);
+            return Err(ExitCode::from(1));
+        }
+    }
+    let dir = target;
+    let file = dir.join(record_name);
     if let Some(name) = kept {
         say.out(key!("cli-hub-import-kept"), &[("name", name.into())]);
     }
@@ -831,16 +866,8 @@ pub(crate) struct CopyLooked {
 
 /// The copy's side of [`auto_refusal`], which does not change while the hub is silent: what it found, or the first refusal as a word.
 pub(crate) fn auto_refusal_copy(a: &AutoLook<'_>) -> Result<CopyLooked, &'static str> {
-    // `standbyrun::take_over`'s folder rule (`Made::prepare`): there, the hub folder is taken only when absent, or empty but for a lock file.
-    match std::fs::metadata(a.hub_dir) {
-        Ok(m) if m.is_dir() => {
-            if agora_hub::store::holds_anything(a.hub_dir).unwrap_or(true) {
-                return Err("hub_dir");
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        _ => return Err("hub_dir"),
-    }
+    // A won round and a hand takeover must accept the same destination.
+    crate::standbyrun::destination(a.hub_dir).map_err(|_| "hub_dir")?;
     let owner = owner_here(
         a.device_key,
         a.link_dir,

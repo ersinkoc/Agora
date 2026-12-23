@@ -8,13 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **An interrupted standby takeover can leave the destination occupied** (t-13685). In the
-  [Linux drill](../reviews/2026-12-23-standby-takeover.md) on 0.3.95 the terminal closed during preparation.
-  A retry refused the nonempty hub folder. A fresh `--hub-dir` worked. Check cleanup on interruption without
-  deleting existing files. Also check the exit after successful preparation on a machine without systemd.
-  The command reported the replacement ready, then failed removing the standby from startup (`systemctl`).
-  Running `agora hub standby disable` separately succeeded.
-
+- **A forced stop during file-by-file publication may need a fresh destination** (t-13685). Preparation and the
+  confirmation question leave the destination free for a retry. Where the destination already exists or the filesystem
+  lacks exclusive rename, a kill during the final writes can leave files there. Keep those files and check for a completed
+  replacement before retrying with a fresh `--hub-dir`. See [the publication order](../design/hub-takeover.md).
 - **A person cannot change the board of a project on one machine in the window** (t-13725, **decision**). Without Review and without a
   team, `apps/web/src/components/BoardView.tsx` (`editable`) offers no new card, move, edit or finish, so a card that the machine lost at a
   restart (F518958) stays "Doing" there with no way to remove it. It belongs after [ADR-0125 Amendment

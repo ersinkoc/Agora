@@ -240,11 +240,11 @@ record, step-down by proof and partition behaviour). **Built** (t-947 slice 4e, 
    runs again, since a revocation, a withdrawal or a newer epoch can land during the stop.
 3. **The hub folder** is taken only when it does not exist or is empty. `--replace` is refused with `--from-standby` (a standby machine
    has no hub of its own, and a late failure could otherwise remove the only backup of what was there); a folder in use takes
-   `--from EXPORT --replace` instead. A hub's backup before an import (`hub.db.before-import-*`) is never removed. A missing folder is
-   created with each missing parent, one at a time, so that a decline or a failure removes exactly what this run made. That covers the
-   export, the CA, the certificate, an import and a record, and for a folder that was there it is every name it did not hold before.
-4. The copy is exported through a read-only connection with the export's own allow-list into the hub folder (`hub.db.from-standby`),
-   and step 3 checks that export from end to end before anything opens it.
+   `--from EXPORT --replace` instead. A hub's backup before an import (`hub.db.before-import-*`) is never removed.
+   The lock file and reserved scratch directories alone do not count as data. Earlier attempts are never deleted.
+4. The copy is exported through a read-only connection with the export's own allow-list into a new private folder
+   (`hub.db.from-standby`), inside an existing destination or beside a missing one. Step 3 checks the export from end
+   to end before opening it. See [publishing the replacement](hub-takeover.md) for the install order and interruption cases.
 5. **A newer record kept here** refuses too: a hub record kept by this machine's node with a newer epoch than the copy's means someone
    took over already. It fails closed. A kept record that is there but cannot be read (damaged, a link, too large), or a node folder
    that cannot be looked in, refuses as well. The node's folder is found as the node finds it: `--data`, else `<Agora folder>/data`. A

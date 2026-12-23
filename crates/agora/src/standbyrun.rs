@@ -355,10 +355,8 @@ pub fn readiness_line(say: &Say, home: &Path, data: &Path, dir: &Path, now: u64)
             _ => key!("status-takeover-terminal"),
         });
     }
-    match agora_hub::store::holds_anything(&home.join("hub")) {
-        Ok(false) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        _ => return text(key!("status-takeover-folder")),
+    if destination(&home.join("hub")).is_err() {
+        return text(key!("status-takeover-folder"));
     }
     match behind(
         read_head(dir),
@@ -802,105 +800,270 @@ fn unpromotable(f: &Files, dir: &Path) -> Option<&'static str> {
     }
 }
 
-/// What a takeover made in the hub folder, removed again when it is declined or fails: the folders it created (outermost first), or,
-/// for a folder that was there, the names it already held (everything else in it is this run's).
-struct Made {
+const STAGE: &str = ".takeover-";
+
+fn reserved(path: &Path) -> bool {
+    path.file_name().and_then(|s| s.to_str()).is_some_and(|s| {
+        s.len() == STAGE.len() + 32
+            && s.get(..STAGE.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(STAGE))
+            && s.as_bytes()[STAGE.len()..]
+                .iter()
+                .all(u8::is_ascii_hexdigit)
+    })
+}
+
+/// A stopped attempt can contain a signed but unpublished record. Never start, import or take over from it.
+pub(crate) fn scratch(path: &Path) -> bool {
+    let staged = |p: &Path| p.ancestors().any(reserved);
+    staged(path) || path.canonicalize().is_ok_and(|p| staged(&p))
+}
+
+/// Shared by the automatic preflight and manual preparation. Resolve an existing link to its
+/// directory, but never treat a dangling link as a free name.
+pub(crate) fn destination(dest: &Path) -> Result<Option<PathBuf>, Option<String>> {
+    match std::fs::symlink_metadata(dest) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(_) => {
+            let target = dest.canonicalize().map_err(|_| None)?;
+            if scratch(&target) || occupied(&target).unwrap_or(true) {
+                return Err(None);
+            }
+            Ok(Some(target))
+        }
+        Err(e) => Err(Some(format!("{}: {e}", dest.display()))),
+    }
+}
+
+/// The lock stays in place. Ignore only plain scratch directories. Never reuse any of them.
+fn occupied(dir: &Path) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir(dir)? {
+        let e = entry?;
+        if e.file_name() != "hub.db.lock" && !(reserved(&e.path()) && e.file_type()?.is_dir()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[inline]
+pub(crate) fn checkpoint(_step: &str) {
+    #[cfg(debug_assertions)]
+    if std::env::var("AGORA_TEST_TAKEOVER_STOP").as_deref() == Ok(_step) {
+        std::process::exit(91);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Install {
+    Rename,
+    Link,
+    Copy,
+}
+
+impl Install {
+    fn probe(dir: &Path) -> std::io::Result<Self> {
+        let a = dir.join("probe");
+        let b = dir.join("other");
+        agora_platform::create_private_new(&a)?;
+        let method = match agora_platform::rename_no_replace(&a, &b) {
+            Ok(()) => Self::Rename,
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                let method = if std::fs::hard_link(&a, &b).is_ok() {
+                    Self::Link
+                } else {
+                    agora_platform::create_private_new(&b)?;
+                    Self::Copy
+                };
+                std::fs::remove_file(a)?;
+                method
+            }
+            Err(e) => return Err(e),
+        };
+        std::fs::remove_file(b)?;
+        Ok(method)
+    }
+    fn put(self, src: &Path, dest: &Path) -> std::io::Result<()> {
+        match self {
+            Self::Rename => agora_platform::rename_no_replace(src, dest),
+            Self::Link => std::fs::hard_link(src, dest),
+            // With neither rename nor links a hard stop can leave a short hub.db at its final name.
+            Self::Copy => {
+                let mut from = std::fs::File::open(src)?;
+                let mut to = agora_platform::create_private_new(dest)?;
+                let result = std::io::copy(&mut from, &mut to).and_then(|_| to.sync_all());
+                drop(to);
+                if result.is_err() {
+                    let _ = std::fs::remove_file(dest);
+                }
+                result
+            }
+        }
+    }
+}
+
+/// A new private folder inside an existing destination (which may be a mount), beside an absent one.
+pub(crate) struct Made {
     dir: PathBuf,
+    id: Option<agora_platform::DirectoryIdentity>,
     created: Vec<PathBuf>,
-    before: Option<std::collections::HashSet<std::ffi::OsString>>,
+    existing: Option<agora_platform::DirectoryIdentity>,
+    install: Install,
 }
 
 impl Made {
-    fn names(dir: &Path) -> std::io::Result<std::collections::HashSet<std::ffi::OsString>> {
-        std::fs::read_dir(dir)?
-            .map(|e| e.map(|e| e.file_name()))
-            .collect()
-    }
-
-    /// The hub folder, made ready: a folder that is there is taken only when empty but for the database's lock file (a standby machine has no hub of its own, so
-    /// `--replace` is refused with `--from-standby`); one that is not is created with each missing parent, one `create_dir` each, so
-    /// only what this run made is ever removed. `Err(None)`: the folder is in use.
-    fn prepare(dir: &Path) -> Result<Made, Option<String>> {
-        let failed = |e: std::io::Error| Some(format!("{}: {e}", dir.display()));
+    fn prepare(dest: &Path, say: &Say) -> Result<Made, Option<String>> {
+        let failed = |e: std::io::Error| Some(format!("{}: {e}", dest.display()));
+        let target = destination(dest)?;
+        // The parent must be private before it holds an attempt's keys. Check it again at publication.
+        if let Some(target) = target.as_deref() {
+            agora_platform::restrict_to_owner(target).map_err(failed)?;
+        }
+        let existing = target
+            .as_deref()
+            .map(agora_platform::directory_identity)
+            .transpose()
+            .map_err(failed)?;
+        let parent = target.as_deref().unwrap_or_else(|| {
+            dest.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+        });
         let mut made = Made {
-            dir: dir.to_path_buf(),
+            dir: PathBuf::new(),
+            id: None,
             created: Vec::new(),
-            before: None,
+            existing,
+            install: Install::Rename,
         };
-        match std::fs::metadata(dir) {
-            Ok(m) if m.is_dir() => {
-                let names = Self::names(dir).map_err(failed)?;
-                if agora_hub::store::holds_anything(dir).map_err(failed)? {
-                    return Err(None);
-                }
-                made.before = Some(names);
+        let mut missing = Vec::new();
+        for p in parent.ancestors().take_while(|p| !p.as_os_str().is_empty()) {
+            if std::fs::symlink_metadata(p).is_ok() {
+                break;
             }
-            Ok(_) => return Err(None),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let mut missing = vec![dir.to_path_buf()];
-                let mut at = dir;
-                while let Some(parent) = at.parent().filter(|p| !p.as_os_str().is_empty()) {
-                    if std::fs::symlink_metadata(parent).is_ok() {
-                        break;
-                    }
-                    missing.push(parent.to_path_buf());
-                    at = parent;
-                }
-                for d in missing.into_iter().rev() {
-                    if let Err(e) = std::fs::create_dir(&d) {
-                        made.undo();
-                        return Err(Some(format!("{}: {e}", d.display())));
-                    }
-                    made.created.push(d);
-                }
+            missing.push(p);
+        }
+        for p in missing.into_iter().rev() {
+            agora_platform::create_private_dir_new(p).map_err(failed)?;
+            made.created.push(p.to_owned());
+        }
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for entry in entries
+                .flatten()
+                .filter(|e| reserved(&e.path()) && e.file_type().is_ok_and(|t| t.is_dir()))
+                .take(3)
+            {
+                say.err(
+                    key!("cli-takeover-scratch"),
+                    &[("dir", entry.path().display().to_string().into())],
+                );
             }
-            Err(e) => return Err(failed(e)),
         }
-        if let Err(e) = agora_platform::restrict_to_owner(dir) {
-            made.undo();
-            return Err(failed(e));
-        }
+        let name = crate::hubcli::random_token().ok_or_else(|| Some(dest.display().to_string()))?;
+        let dir = parent.join(format!("{STAGE}{name}"));
+        agora_platform::create_private_dir_new(&dir).map_err(failed)?;
+        made.id = Some(agora_platform::directory_identity(&dir).map_err(failed)?);
+        made.dir = dir;
+        checkpoint("created");
+        made.install = Install::probe(&made.dir).map_err(failed)?;
         Ok(made)
     }
 
-    /// Removes what this run made, and nothing else. A hub's backup before an import (`hub.db.before-import-*`) and a log set aside
-    /// (`hub.db.log-without-database*`) are never removed, as a second belt: they may be the only copy of what was there. The lock file
-    /// stays too, as another command may hold it; [`Self::prepare`] takes a folder that has only that.
-    fn undo(&self) {
-        if let Some(before) = &self.before {
-            for name in Self::names(&self.dir).unwrap_or_default() {
-                let kept = ["hub.db.before-import-", "hub.db.log-without-database"]
-                    .iter()
-                    .any(|p| name.to_string_lossy().starts_with(p));
-                if before.contains(&name) || kept || name == "hub.db.lock" {
-                    continue;
-                }
-                let p = self.dir.join(&name);
-                match std::fs::symlink_metadata(&p) {
-                    Ok(m) if m.is_dir() => {
-                        let _ = std::fs::remove_dir_all(&p);
-                    }
-                    Ok(_) => {
-                        let _ = std::fs::remove_file(&p);
-                    }
-                    Err(_) => {}
-                }
+    pub(crate) fn path(&self) -> &Path {
+        &self.dir
+    }
+
+    pub(crate) fn check(&self, files: &[&str]) -> std::io::Result<()> {
+        use std::{fs, io};
+        if Some(agora_platform::directory_identity(&self.dir)?) != self.id {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        for e in fs::read_dir(&self.dir)? {
+            let e = e?;
+            if !e.file_type()?.is_file()
+                || !(e.file_name() == "hub.db.lock" || files.iter().any(|f| e.file_name() == *f))
+            {
+                return Err(io::ErrorKind::InvalidData.into());
             }
         }
-        for d in self.created.iter().rev() {
-            if d == &self.dir {
-                if std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()) {
-                    let _ = std::fs::remove_dir_all(d);
+        for f in files {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(self.dir.join(f))?
+                .sync_all()?;
+        }
+        agora_platform::sync_parent_dir(&self.dir.join("ca.key"));
+        Ok(())
+    }
+
+    fn install_files(&self, dest: &Path, files: &[&str]) -> std::io::Result<()> {
+        for (i, name) in files.iter().enumerate() {
+            if let Err(e) = self.install.put(&self.dir.join(name), &dest.join(name)) {
+                for prior in files[..i].iter().rev() {
+                    let p = dest.join(prior);
+                    if self.install == Install::Rename {
+                        let _ = agora_platform::rename_no_replace(&p, &self.dir.join(prior));
+                    } else {
+                        let _ = std::fs::remove_file(p);
+                    }
                 }
-            } else {
-                let _ = std::fs::remove_dir(d);
+                return Err(e);
             }
+            checkpoint(name);
+        }
+        Ok(())
+    }
+
+    /// The closed database is last when an existing lock cannot move. Never overwrite another writer.
+    pub(crate) fn publish(&mut self, dest: &Path, record: &str) -> std::io::Result<()> {
+        use std::io;
+        let files = ["ca.key", "ca.pem", record, "hub.db"];
+        self.check(&files)?;
+        checkpoint("publish");
+        if self.existing.is_none() && self.install == Install::Rename {
+            agora_platform::rename_no_replace(&self.dir, dest)?;
+            self.id = None;
+        } else {
+            let dest = if let Some(id) = self.existing {
+                let target = self.dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
+                if agora_platform::directory_identity(target)? != id
+                    || dest.canonicalize()? != target
+                {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                agora_platform::restrict_to_owner(target)?;
+                target
+            } else {
+                agora_platform::create_private_dir_new(dest)?;
+                dest
+            };
+            let lock = agora_platform::open_lock_private(&dest.join("hub.db.lock"))?;
+            lock.try_lock().map_err(io::Error::from)?;
+            if occupied(dest)? {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            self.install_files(dest, &files)?;
+            agora_platform::sync_parent_dir(&dest.join("hub.db"));
+        }
+        agora_platform::sync_parent_dir(dest);
+        checkpoint("published");
+        Ok(())
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        if self.id.is_some() && agora_platform::directory_identity(&self.dir).ok() == self.id {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+        for d in self.created.iter().rev() {
+            let _ = std::fs::remove_dir(d);
         }
     }
 }
 
 /// `agora hub takeover --from-standby`: step 3's takeover from this machine's standby copy. The standby is stopped first (and must
-/// stay stopped), its files read again, its copy exported (only what it committed, by the export's own allow-list) into the hub folder
+/// stay stopped), its files read again, its copy exported (only what it committed, by the export's own allow-list) into a private folder
 /// and checked from end to end before anything opens it; then step 3's takeover from that export. Done: the standby role ends here (this
 /// machine is the hub now) and the copy is kept. Declined or failed: what this run made in the hub folder goes, and the standby starts
 /// again when it was running: the machine is as it was.
@@ -974,7 +1137,7 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
         return code;
     }
     let hub_dir = crate::hubcli::hub_dir(o);
-    let made = match Made::prepare(&hub_dir) {
+    let mut made = match Made::prepare(&hub_dir, say) {
         Ok(m) => m,
         Err(reason) => {
             match reason {
@@ -990,19 +1153,7 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let export = hub_dir.join("hub.db.from-standby");
-    let remove_export = || {
-        for ext in ["", "-wal", "-shm", "-journal"] {
-            let _ = std::fs::remove_file(format!("{}{ext}", export.display()));
-        }
-    };
-    // Back as it was: what this run made in the hub folder goes (the export, the CA, the certificate, an import, a record), and the
-    // standby runs again.
-    let restore = |say: &Say| {
-        remove_export();
-        made.undo();
-        restart(say);
-    };
+    let export = made.dir.join("hub.db.from-standby");
     let exported = agora_hub::store::open_reader(&dir.join(standby_copy::COPY_FILE))
         .map_err(|e| e.to_string())
         .and_then(|reader| {
@@ -1010,9 +1161,10 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
         });
     if let Err(reason) = exported {
         say.err(key!("cli-standby-run-failed"), &[("reason", reason.into())]);
-        restore(say);
+        restart(say);
         return ExitCode::from(1);
     }
+    checkpoint("export");
     let last_contact = files.acked.map(|(_, at)| at).max(head.map(|(_, at)| at));
     // The epoch an automatic takeover makes: the one after the record its round was won for.
     let auto_epoch = won.as_ref().map(|w| w.epoch.saturating_add(1));
@@ -1027,9 +1179,10 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
         o,
         &export,
         &crate::takeovercmd::Source::Standby(facts),
+        Some(&mut made),
     ) {
         Ok(()) => {
-            remove_export();
+            drop(made);
             // This machine is the hub now: it keeps no standby copy any more (the last one stays, named). A role left registered or
             // listed would start the standby again against the old hub: said, with what is left to do.
             let mut left = false;
@@ -1056,7 +1209,7 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(code) => {
-            restore(say);
+            restart(say);
             code
         }
     }
@@ -1337,7 +1490,7 @@ fn look_key(look: &crate::takeovercmd::AutoLook<'_>) -> String {
     ];
     // t-6190: a folder emptied within one tick of the file system's clock keeps its size and time, so whether the hub folder holds
     // anything is read each time, never inferred from its stamp.
-    let hub_holds = agora_hub::store::holds_anything(look.hub_dir);
+    let hub_holds = occupied(look.hub_dir);
     format!(
         "{:?} {:?} {:?} {:?}",
         read_line(dir, ACKED_FILE),
@@ -3574,74 +3727,161 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The hub folder: a missing one is made with its missing parents and all of them go again; one that was there and empty keeps
-    /// only what it held; one in use is refused unless `--replace`.
+    #[test]
+    fn auto_and_manual_takeover_require_the_same_free_folder() {
+        let s = Standby::new("same-folder");
+        s.trust(true);
+        let check = |free| {
+            assert_eq!(
+                crate::takeovercmd::auto_refusal_copy(&s.look()).is_ok(),
+                free
+            );
+            assert_eq!(Made::prepare(&s.hub_dir, &say("en")).is_ok(), free);
+        };
+        check(true);
+        std::fs::create_dir(&s.hub_dir).unwrap();
+        check(true);
+        let lock = s.hub_dir.join("hub.db.lock");
+        std::fs::write(&lock, b"").unwrap();
+        check(true);
+        std::fs::remove_file(lock).unwrap();
+        std::fs::create_dir(s.hub_dir.join(format!("{STAGE}{}", "a".repeat(32)))).unwrap();
+        check(true);
+        std::fs::write(s.hub_dir.join("mine"), b"keep").unwrap();
+        check(false);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_empty_destination_is_made_private_before_publication() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = scratch("linked-hub");
+        let target = root.join("volume");
+        let link = root.join("hub");
+        symlink(&target, &link).unwrap();
+        assert!(Made::prepare(&link, &say("en")).is_err());
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o775)).unwrap();
+        let mut m = Made::prepare(&link, &say("en")).unwrap();
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            m.dir.parent(),
+            Some(target.canonicalize().unwrap().as_path())
+        );
+        for name in ["ca.key", "ca.pem", "record", "hub.db"] {
+            std::fs::write(m.dir.join(name), name).unwrap();
+        }
+        m.publish(&link, "record").unwrap();
+        drop(m);
+        assert!(link.is_symlink() && link.join("hub.db").exists());
+        assert_eq!(
+            std::fs::metadata(target).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fallback_publication_keeps_the_lock_and_never_takes_an_occupied_name() {
+        let root = scratch("fallback");
+        for (i, method) in [Install::Link, Install::Copy, Install::Rename]
+            .into_iter()
+            .enumerate()
+        {
+            let dest = root.join(i.to_string());
+            let mut m = Made::prepare(&dest, &say("en")).unwrap();
+            m.install = method;
+            for name in ["ca.key", "ca.pem", "record", "hub.db"] {
+                std::fs::write(m.dir.join(name), name).unwrap();
+            }
+            std::fs::write(m.dir.join("hub.db-wal"), b"uncheckpointed").unwrap();
+            assert!(m.publish(&dest, "record").is_err());
+            assert!(!dest.exists());
+            std::fs::remove_file(m.dir.join("hub.db-wal")).unwrap();
+            // A late conflict after two names were installed. Roll back only our own names.
+            let conflict = root.join(format!("conflict-{i}"));
+            std::fs::create_dir(&conflict).unwrap();
+            std::fs::write(conflict.join("record"), b"other").unwrap();
+            assert!(m
+                .install_files(&conflict, &["ca.key", "ca.pem", "record", "hub.db"])
+                .is_err());
+            assert_eq!(std::fs::read(conflict.join("record")).unwrap(), b"other");
+            assert_eq!(std::fs::read_dir(conflict).unwrap().count(), 1);
+            m.publish(&dest, "record").unwrap();
+            drop(m);
+            for name in ["ca.key", "ca.pem", "record", "hub.db"] {
+                let target = dest.join(name);
+                let src = root.join("other");
+                std::fs::write(&src, "other").unwrap();
+                assert!(method.put(&src, &target).is_err());
+                assert_eq!(std::fs::read_to_string(target).unwrap(), name);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn the_hub_folder_loses_only_what_the_takeover_made() {
         let root = scratch("made");
-        let names = |d: &Path| {
-            let mut v: Vec<String> = std::fs::read_dir(d)
-                .unwrap()
-                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            v.sort();
-            v
-        };
-        // Missing, two parents missing too: all three made, all three gone again; the folder above untouched.
-        let deep = root.join("a").join("b").join("hub");
-        let made = Made::prepare(&deep).unwrap();
-        std::fs::write(deep.join("ca.pem"), b"x").unwrap();
-        std::fs::write(deep.join("hub.db.importing"), b"x").unwrap();
-        made.undo();
+        let s = say("en");
+        let deep = root.join("a/b/hub");
+        let made = Made::prepare(&deep, &s).unwrap();
+        assert!(!deep.exists());
+        assert_eq!(made.dir.parent(), deep.parent());
+        assert!(super::scratch(&made.dir.join("hub.db")));
+        assert!(agora_platform::create_private_dir_new(&made.dir).is_err());
+        std::fs::write(made.dir.join("ca.key"), b"x").unwrap();
+        drop(made);
         assert!(!root.join("a").exists());
         assert!(root.exists());
-        // There and empty: what the takeover wrote goes, the folder stays.
-        let empty = root.join("empty");
-        std::fs::create_dir(&empty).unwrap();
-        let made = Made::prepare(&empty).unwrap();
-        std::fs::write(empty.join("hub-record-epoch2.bin"), b"x").unwrap();
-        std::fs::create_dir(empty.join("sub")).unwrap();
-        made.undo();
-        assert!(empty.is_dir() && names(&empty).is_empty());
-        // A hub's backup before an import is never removed (agent-113's review: it may be the only copy of what was there).
-        let made = Made::prepare(&empty).unwrap();
-        std::fs::write(empty.join("hub.db.before-import-20261204"), b"x").unwrap();
-        std::fs::write(empty.join("hub.db.before-import-20261204-wal"), b"x").unwrap();
-        std::fs::write(empty.join("hub.db"), b"x").unwrap();
-        made.undo();
-        assert_eq!(
-            names(&empty),
-            vec![
-                "hub.db.before-import-20261204".to_string(),
-                "hub.db.before-import-20261204-wal".to_string()
-            ]
-        );
-        // Nor is a log that was set aside; the lock file stays, and alone it leaves the folder an empty one for the next try.
-        let locked = root.join("locked");
-        std::fs::create_dir(&locked).unwrap();
-        for with_log in [false, true] {
-            let made = Made::prepare(&locked).unwrap();
-            std::fs::write(locked.join("hub.db.lock"), b"").unwrap();
-            std::fs::write(locked.join("hub.db"), b"x").unwrap();
-            if with_log {
-                std::fs::write(locked.join("hub.db.log-without-database"), b"x").unwrap();
+
+        let dest = root.join("hub");
+        let fill = |m: &Made| {
+            for n in ["ca.key", "ca.pem", "record", "hub.db"] {
+                std::fs::write(m.dir.join(n), n).unwrap();
             }
-            made.undo();
+        };
+        // A new destination appeared while the person considered the question. Never replace it.
+        let mut made = Made::prepare(&dest, &s).unwrap();
+        fill(&made);
+        std::fs::create_dir(&dest).unwrap();
+        assert!(made.publish(&dest, "record").is_err());
+        drop(made);
+        assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+        // A file added to an initially empty destination survives both refusal and cleanup.
+        for n in [
+            "mine",
+            "hub.db.before-import-20261204",
+            "hub.db.log-without-database",
+        ] {
+            let mut made = Made::prepare(&dest, &s).unwrap();
+            assert_eq!(
+                made.dir.parent(),
+                Some(dest.canonicalize().unwrap().as_path())
+            );
+            fill(&made);
+            std::fs::write(dest.join(n), b"safe").unwrap();
+            assert!(made.publish(&dest, "record").is_err());
+            drop(made);
+            assert_eq!(std::fs::read(dest.join(n)).unwrap(), b"safe");
+            assert!(matches!(Made::prepare(&dest, &s), Err(None)));
+            std::fs::remove_file(dest.join(n)).unwrap();
         }
-        assert_eq!(
-            names(&locked),
-            ["hub.db.lock", "hub.db.log-without-database"]
-        );
-        assert!(matches!(Made::prepare(&locked), Err(None)));
-        // In use: refused, untouched.
-        let used = root.join("used");
-        std::fs::create_dir(&used).unwrap();
-        std::fs::write(used.join("mine"), b"x").unwrap();
-        assert!(matches!(Made::prepare(&used), Err(None)));
-        assert_eq!(names(&used), vec!["mine".to_string()]);
-        // A file where the folder should be: in use.
-        std::fs::write(root.join("file"), b"x").unwrap();
-        assert!(matches!(Made::prepare(&root.join("file")), Err(None)));
+        let lock = agora_platform::open_lock_private(&dest.join("hub.db.lock")).unwrap();
+        lock.try_lock().unwrap();
+        let mut made = Made::prepare(&dest, &s).unwrap();
+        fill(&made);
+        assert!(made.publish(&dest, "record").is_err());
+        assert!(!dest.join("ca.key").exists());
+        drop(lock);
+        made.publish(&dest, "record").unwrap();
+        drop(made);
+        assert!(dest.join("hub.db.lock").exists());
+        assert_eq!(std::fs::read(dest.join("hub.db")).unwrap(), b"hub.db");
+        assert!(matches!(Made::prepare(&dest.join("hub.db"), &s), Err(None)));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

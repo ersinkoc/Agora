@@ -444,7 +444,7 @@ pub(crate) fn private_hub_dir(dir: &Path) -> Result<(), String> {
     agora_platform::restrict_to_owner(dir).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-fn random_token() -> Option<String> {
+pub(crate) fn random_token() -> Option<String> {
     let mut b = [0u8; 16];
     getrandom::getrandom(&mut b).ok()?;
     Some(b.iter().map(|x| format!("{x:02x}")).collect())
@@ -576,6 +576,10 @@ fn web_assets(o: &Opts) -> Option<Arc<dyn agora_hub::web::Assets>> {
 }
 
 pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
+    if crate::standbyrun::scratch(&hub_dir(o)) {
+        say.bad_arguments();
+        return ExitCode::from(2);
+    }
     crate::raise_open_files("hub");
     let dir = hub_dir(o);
     // ADR-0067: a hub is never opened to the internet without the screen password.
@@ -590,6 +594,25 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             crate::private_home(&home());
         }
         private_hub_dir(&dir)?;
+        // A stopped import may still have the real database set aside. Settle that move first.
+        let db = dir.join("hub.db");
+        if !db.is_file() {
+            agora_hub::store::settle(&db).map_err(|e| e.to_string())?;
+        }
+        // The record is installed before the database on an existing volume. SQLite would create
+        // a fresh database under the replacement's CA for a missing or zero-length file.
+        if !db.metadata().is_ok_and(|m| m.len() > 0) {
+            for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
+                let name = entry.map_err(|e| e.to_string())?.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("hub-record-epoch") && name.ends_with(".bin") {
+                    return Err(say.text(
+                        key!("cli-takeover-missing-database"),
+                        &[("dir", dir.display().to_string().into())],
+                    ));
+                }
+            }
+        }
         let ca = load_or_create_ca(&dir)?;
         // The scripts' token is created here when missing; the client auth reads the file at each check.
         load_or_create_token(&dir.join("token"))?;
@@ -4043,6 +4066,14 @@ fn refuse_running(say: &Say, dir: &Path) -> Option<ExitCode> {
 /// state unless `--replace` (the current database then moves aside, dated, never deleted). Only `hub.db` is written: `ca.key`, `ca.pem`,
 /// `token` and the other files are never touched, and what that means for the machines is said.
 pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
+    if crate::standbyrun::scratch(&hub_dir(o))
+        || o.positional
+            .first()
+            .is_some_and(|p| crate::standbyrun::scratch(Path::new(p)))
+    {
+        say.bad_arguments();
+        return ExitCode::from(2);
+    }
     use agora_hub::store::{check_import, ImportRefusal};
     let Some(file) = o.positional.first() else {
         say.bad_arguments();

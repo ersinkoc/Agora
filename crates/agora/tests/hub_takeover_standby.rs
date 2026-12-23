@@ -720,6 +720,97 @@ fn a_standby_copy_takes_over_only_when_it_should() {
         );
         drop(old_hub.take());
     };
+    // Kill this command alone without unwinding. Each next try must get its own folder, and the final
+    // normal takeover below must still work. Reconnect before each stop so the copy has a known lag.
+    #[cfg(debug_assertions)]
+    {
+        let attempts = || {
+            std::fs::read_dir(&laptop)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(".takeover-")
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut stop = |step: &str, dest: &Path| {
+            back(&mut old_hub);
+            let out = agora(
+                &laptop,
+                &[
+                    "hub",
+                    "takeover",
+                    "--from-standby",
+                    "--hub-dir",
+                    dest.to_str().unwrap(),
+                    "--listen",
+                    &format!("127.0.0.1:{}", free_port()),
+                    "--yes",
+                    "--old-hub",
+                    "blackview",
+                    "--accept-unknown-lag",
+                ],
+            )
+            .env("HOME", root.join("fake-home"))
+            .env("XDG_CONFIG_HOME", root.join("fake-config"))
+            .env("AGORA_TEST_TAKEOVER_STOP", step)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+            assert_eq!(out.status.code(), Some(91), "{step}: {out:?}");
+        };
+        let dest = laptop.join("hub");
+        let mut earlier = vec![];
+        for step in ["created", "export", "keys", "database", "record", "publish"] {
+            stop(step, &dest);
+            assert!(!dest.exists());
+            let dirs = attempts();
+            assert_eq!(dirs.len(), earlier.len() + 1);
+            assert!(earlier.iter().all(|d| dirs.contains(d)));
+            earlier = dirs;
+        }
+        let orphan = earlier
+            .iter()
+            .find(|p| p.join("hub-record-epoch2.bin").is_file())
+            .unwrap();
+        for action in ["run", "takeover", "import"] {
+            let (ok, out) = m.agora(&["hub", action, "--hub-dir", orphan.to_str().unwrap()]);
+            assert!(!ok && !out.contains("ready to start"), "{out}");
+        }
+        let complete = laptop.join("published");
+        stop("published", &complete);
+        for n in ["hub.db", "ca.pem", "ca.key", "hub-record-epoch2.bin"] {
+            assert!(complete.join(n).is_file(), "{n}");
+        }
+        for step in ["ca.key", "ca.pem", "hub-record-epoch2.bin", "hub.db"] {
+            let d = laptop.join(format!("stop-{step}"));
+            std::fs::create_dir(&d).unwrap();
+            std::fs::write(d.join("hub.db.lock"), b"").unwrap();
+            stop(step, &d);
+            assert!(d.join("hub.db.lock").exists());
+            assert_eq!(d.join("hub.db").exists(), step == "hub.db");
+            let (ok, out) = takeover(&[
+                "--yes",
+                "--old-hub",
+                "blackview",
+                "--accept-unknown-lag",
+                "--hub-dir",
+                d.to_str().unwrap(),
+            ]);
+            assert!(!ok && out.contains("--hub-dir DIR"), "{out}");
+        }
+        let (ok, out) = takeover(&["--yes", "--old-hub", "other", "--accept-unknown-lag"]);
+        assert!(
+            !ok && out.contains("private keys") && out.contains(".takeover-"),
+            "{out}"
+        );
+        assert!(earlier.iter().all(|d| d.is_dir()));
+        assert!(!dest.exists());
+    }
     back(&mut old_hub);
     // The old hub's name typed wrong: nothing changes (and the standby, started again, no longer knows its lag: the hub is gone).
     let (ok, out) = takeover(&["--yes", "--old-hub", "mac", "--accept-unknown-lag"]);
@@ -1378,6 +1469,39 @@ impl Drop for AutoRig {
 /// Without the round's file, with one too old, or on another listen than the old record's port, nothing is taken over and the standby
 /// never stopped. With it: epoch 2 from the copy, a record with none of the takeover part's four fields, the voters audited, the hub
 /// started on the old record's port from this machine's roles, and this machine's node following it.
+#[cfg(debug_assertions)]
+#[test]
+fn a_won_round_stopped_at_publication_does_not_start_or_announce_a_hub() {
+    let rig = AutoRig::new("won-interrupted");
+    rig.won(0);
+    let out = agora(
+        &rig.laptop,
+        &[
+            "hub",
+            "takeover",
+            "--from-standby",
+            "--yes",
+            "--old-hub",
+            "blackview",
+            "--auto",
+            "--listen",
+            &rig.listen(),
+        ],
+    )
+    .env("HOME", rig.m.root.join("fake-home"))
+    .env("XDG_CONFIG_HOME", rig.m.root.join("fake-config"))
+    .env("AGORA_TEST_TAKEOVER_STOP", "publish")
+    .stdin(Stdio::null())
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(91), "{out:?}");
+    assert!(!rig.won_file().exists());
+    assert!(!rig.laptop.join("hub").exists());
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("hub-record-epoch"));
+    let (ok, _) = rig.auto(&rig.listen());
+    assert!(!ok && !rig.laptop.join("hub").exists());
+}
+
 #[test]
 fn a_won_round_takes_over_starts_the_hub_and_follows_it() {
     let rig = AutoRig::new("auto");
@@ -1544,4 +1668,66 @@ fn a_takeover_made_elsewhere_while_the_question_stands_stops_this_one() {
     assert!(!hub_db.exists(), "a second hub of epoch 2 was made: {seen}");
     assert!(!status.success(), "{seen}");
     rig.m.as_it_was(&seen);
+}
+#[test]
+fn a_record_without_a_database_must_not_start_an_empty_replacement() {
+    let root = std::env::temp_dir().join(format!("agora-partial-record-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let mut failures = Vec::new();
+    for case in ["missing", "empty"] {
+        let home = root.join(case);
+        let dir = home.join("hub");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("hub.db");
+        let record = dir.join("hub-record-epoch2.bin");
+        std::fs::write(&record, b"preserve").unwrap();
+        if case == "empty" {
+            std::fs::write(&db, b"").unwrap();
+        }
+        let mut child = Proc(
+            agora(
+                &home,
+                &[
+                    "hub",
+                    "run",
+                    "--hub-dir",
+                    dir.to_str().unwrap(),
+                    "--listen",
+                    &format!("127.0.0.1:{}", free_port()),
+                ],
+            )
+            .env("HOME", &home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+        );
+        wait(
+            "refusal or database creation",
+            Duration::from_secs(10),
+            || child.0.try_wait().unwrap().is_some() || db.metadata().is_ok_and(|m| m.len() > 0),
+        );
+        if db.metadata().is_ok_and(|m| m.len() > 0) {
+            failures.push(case);
+            continue;
+        }
+        let mut error = String::new();
+        std::io::Read::read_to_string(&mut child.0.stderr.take().unwrap(), &mut error).unwrap();
+        assert!(!child.0.wait().unwrap().success());
+        assert!(
+            error.contains("takeover")
+                && error.contains("--hub-dir")
+                && error.contains(dir.to_str().unwrap()),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&record).unwrap(), b"preserve");
+        assert_eq!(db.exists(), case == "empty");
+        assert!(!dir.join("ca.key").exists());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        failures.is_empty(),
+        "started an empty database: {failures:?}"
+    );
 }

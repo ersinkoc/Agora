@@ -6060,6 +6060,23 @@ pub fn copy_link(from: &std::path::Path, to: &std::path::Path) -> io::Result<()>
 /// the Administrators group) only while running elevated, so a folder the person still uses gives the same answer when they are not.
 pub const PRIVATE_DIR_OWNER_IS_EXACT: bool = cfg!(unix);
 
+/// Creates a new private directory. Fails if the name is already taken, including by a link.
+pub fn create_private_dir_new(dir: &std::path::Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+    #[cfg(windows)]
+    {
+        windows::create_dir_owner_only(dir)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err(unsupported_io("creating a private directory"))
+    }
+}
+
 /// Makes `dir` exist as a folder only its user can enter (Unix 0700; Windows an owner-only ACL inherited by what it holds), creating it
 /// when missing, private from its creation (never open to what its parent passes on, not even for a moment). `InvalidInput` when it is a link or not a folder; `PermissionDenied` when it belongs to another user (see [`PRIVATE_DIR_OWNER_IS_EXACT`]): a private folder is never reached
 /// through a link, and is checked and changed through one handle of the folder itself.

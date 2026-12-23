@@ -96,7 +96,7 @@ first step made), and the machine connects again once it is enrolled again with 
 connects without that.
 
 **From a standby copy (step 4).** On a machine that keeps a standby copy of the hub, `agora hub takeover --from-standby` takes the
-place of `--from EXPORT`: the copy is exported into the hub folder and this same takeover runs on it, with the standby's own refusals
+place of `--from EXPORT`: the copy is exported into a private staging folder and this same takeover runs on it, with the standby's own refusals
 and its lag check (`docs/design/hub-replication.md` section 7). The RPO is then the copy's lag, seconds, not an export's age. Beside
 this section's refusals it refuses:
 - a copy whose standby last said anything but that it follows, dials, has no link, or was refused for a reason neutral to group and
@@ -110,6 +110,20 @@ this section's refusals it refuses:
 - `--replace` (a standby machine has no hub of its own: a folder in use takes `--from EXPORT --replace`);
 - unattended (`--yes`): a lag that cannot be told, any position behind beyond `--max-behind-positions`, and an old hub that answers or
   cannot be asked.
+
+**Publishing the replacement (t-13685).** Before asking for confirmation, prepare a new private folder on the destination
+filesystem and probe for exclusive rename support. The database, keys and signed record stay private until publication.
+A closed database with a remaining sidecar stops publication. A new destination normally takes one exclusive directory
+rename. An existing empty destination may be a mount or contain a live database lock. Keep that folder and its lock,
+check again under the lock, then install the keys and record before the database. Each new name must be free. Where
+exclusive rename is unavailable, create links or, if needed, copy to exclusively created files and sync them. A failed
+step rolls back the names this command installed in reverse order, as far as the filesystem allows.
+
+A forced stop before publication can leave a private `.takeover-<32 hex digits>` folder. Never use its keys or distribute
+its signed record. A retry leaves it alone and prepares a fresh copy. A stop during individual file moves or a copy can
+leave an incomplete destination. Check for an already active replacement before choosing a fresh `--hub-dir` for a retry.
+If a takeover record is present but the database is missing or empty, startup refuses to create a fresh database.
+An interruption after publication may leave only the startup settings to finish. Check the record before repeating anything.
 
 **Known limit:** a standby that kept running but was cut off from a hub that lived on shows 0 behind from its last contact. Only "last
 heard … ago; writes after that are not in this copy" says how old it is.
