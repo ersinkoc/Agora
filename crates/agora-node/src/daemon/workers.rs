@@ -455,7 +455,7 @@ pub(super) fn watch_git(
     ev: &EventSink,
     mesh: &crate::mesh_server::MeshServer,
     stop: &AtomicBool,
-    wake: &AtomicBool,
+    wake: &crate::nudge::Nudge,
     paused: Arc<AtomicBool>,
     mut post_commit: Option<crate::github::post_commit::Wake>,
 ) {
@@ -465,6 +465,7 @@ pub(super) fn watch_git(
         paused,
         ..Default::default()
     };
+    wake.sleeps_here();
     while !stop.load(Ordering::Acquire) {
         let views = sup.lock().unwrap_or_else(|e| e.into_inner()).list();
         last.retain(|(path, _), _| views.iter().any(|v| &v.worktree == path));
@@ -518,7 +519,7 @@ pub(super) fn watch_git(
         }
         let until = Instant::now() + GIT_POLL;
         while Instant::now() < until && !stop.load(Ordering::Acquire) {
-            if wake.swap(false, Ordering::AcqRel) {
+            if wake.take() {
                 refresh.retry_now();
                 // A start registers its folder again with no count (#1017), also a folder another agent shares, whose changes are
                 // the same: every folder's count is said again, so it follows that registration for the hub and every window.
@@ -531,7 +532,11 @@ pub(super) fn watch_git(
             {
                 break;
             }
-            std::thread::sleep(TICK);
+            // A start, or the stop (`Node::wake_resting`), that came since the looks above ends this at once.
+            let look = post_commit
+                .as_ref()
+                .map_or(until, |mark| mark.next_look().min(until));
+            std::thread::park_timeout(look.saturating_duration_since(Instant::now()));
         }
     }
 }
@@ -875,6 +880,7 @@ impl Node {
     /// Wakes the threads that rest until their next look ([`rest`]), after the stop is set, so none is waited for longer than its work.
     fn wake_resting(&self) {
         for worker in [
+            &self.git_watch,
             &self.github_watch,
             &self.mail_resume,
             &self.held_watch,

@@ -163,7 +163,7 @@ pub struct ControlContext {
     /// ADR-0057: agents that start agents; decisions on their requests come through `ApprovalResolve`.
     spawn: Option<Arc<crate::spawn::Spawner>>,
     /// Set after an agent starts: the node's Git watcher then checks its folder at once instead of on its next round.
-    git_wake: Option<Arc<AtomicBool>>,
+    git_wake: Option<Arc<crate::nudge::Nudge>>,
     /// An explicit status request can notice that Git works again before the watcher's next retry.
     pub(crate) git_paused: Arc<AtomicBool>,
     /// ADR-0060: the session ledger, which holds the agents `agent.resume` can bring back. `None`: nothing can be resumed.
@@ -426,7 +426,7 @@ impl ControlContext {
     /// Wakes the node's Git watcher (`daemon::watch_git`) after an agent starts, so the new folder's changes are counted at once and
     /// not up to a poll later.
     #[must_use]
-    pub fn with_git_wake(mut self, wake: Arc<AtomicBool>) -> Self {
+    pub fn with_git_wake(mut self, wake: Arc<crate::nudge::Nudge>) -> Self {
         self.git_wake = Some(wake);
         self
     }
@@ -586,7 +586,7 @@ impl ControlContext {
 
     fn wake_git(&self) {
         if let Some(wake) = &self.git_wake {
-            wake.store(true, Ordering::Release);
+            wake.give();
         }
     }
 

@@ -664,7 +664,7 @@ pub struct Spawner {
     events: Option<Arc<EventSink>>,
     chat: Arc<crate::chat::ChatBoard>,
     local_anchor_git: Mutex<()>,
-    git_wake: Option<Arc<AtomicBool>>,
+    git_wake: Option<Arc<crate::nudge::Nudge>>,
     /// #1119 item 3: the node's stop flag; once it is set no helper is started (`node.offline`).
     stopping: Option<Arc<AtomicBool>>,
     names: AtomicU64,
@@ -970,7 +970,7 @@ impl Spawner {
 
     /// Wakes the node's Git watcher after a helper starts (as `ControlContext::with_git_wake`).
     #[must_use]
-    pub fn with_git_wake(mut self, wake: Arc<AtomicBool>) -> Self {
+    pub fn with_git_wake(mut self, wake: Arc<crate::nudge::Nudge>) -> Self {
         self.git_wake = Some(wake);
         self
     }
@@ -1760,7 +1760,7 @@ impl Spawner {
             }
         }
         if let Some(w) = &self.git_wake {
-            w.store(true, Ordering::Release);
+            w.give();
         }
         if !r.prompt.is_empty() {
             self.st().prompts.push(Prompt {

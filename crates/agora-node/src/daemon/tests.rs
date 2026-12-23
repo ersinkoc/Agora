@@ -4142,6 +4142,47 @@ mod rest_tests {
         a_dropped_node_is_gone_soon("rest0", Duration::ZERO);
     }
 
+    /// t-13912: the Git watch sleeps the whole time between two rounds. An agent's start ends that sleep at once, and so does the stop.
+    #[test]
+    fn a_start_and_the_stop_wake_the_git_watch() {
+        let root = std::env::temp_dir().join(format!("agora-gitwake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let sup = Mutex::new(Supervisor::new(SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: Default::default(),
+            terminal: Default::default(),
+            limits: Default::default(),
+        }));
+        let events = EventSink::open(&root.join("events"), "n").unwrap();
+        let mesh =
+            crate::mesh_server::MeshServer::new(&root.join("mesh"), Default::default()).unwrap();
+        let (stop, wake) = (AtomicBool::new(false), crate::nudge::Nudge::default());
+        std::thread::scope(|s| {
+            let watch =
+                s.spawn(|| watch_git(&sup, &events, &mesh, &stop, &wake, Default::default(), None));
+            let asleep = || std::thread::sleep(Duration::from_millis(300));
+            asleep();
+            let from = Instant::now();
+            wake.give();
+            while wake.is_set() && from.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let start = from.elapsed();
+            asleep();
+            let from = Instant::now();
+            stop.store(true, Ordering::Release);
+            watch.thread().unpark();
+            watch.join().unwrap();
+            let ended = from.elapsed();
+            // Without a wake each takes what is left of the five seconds between two rounds.
+            let soon = Duration::from_secs(2);
+            assert!(start < soon && ended < soon, "{start:?} {ended:?}");
+        });
+        drop(mesh);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn a_dropped_node_is_gone_soon(tag: &str, after: Duration) {
         let root = std::env::temp_dir().join(format!("agora-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

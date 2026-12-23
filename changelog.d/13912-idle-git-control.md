@@ -1,0 +1,1 @@
+- An idle Agora wakes the computer less often: its look at the agents' Git folders and its local socket now sleep until there is something to do. (t-13912)

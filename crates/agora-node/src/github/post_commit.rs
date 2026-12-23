@@ -28,6 +28,11 @@ impl Wake {
         }
     }
 
+    /// When [`Self::changed`] looks at the file again.
+    pub(crate) fn next_look(&self) -> Instant {
+        self.next_check
+    }
+
     /// Coalesces rapid hooks and bounds the extra reads and Git watcher rounds.
     pub(crate) fn changed(&mut self, now: Instant) -> bool {
         if now < self.next_check {

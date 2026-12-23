@@ -851,7 +851,7 @@ impl Node {
         for e in ledger.interrupted() {
             chat.close_waiting(&agora_core::AgentId::new(e.agent_id), now_ms());
         }
-        let git_wake = Arc::new(AtomicBool::new(false));
+        let git_wake = Arc::new(crate::nudge::Nudge::default());
         // The node's stop flag: its threads end on it, and its control commands and helper starts are refused once it is set (ADR-0104
         // O2).
         let stop = Arc::new(AtomicBool::new(false));

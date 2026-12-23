@@ -325,8 +325,8 @@ are left out: together 2 in the hub and 2 in the node.
 | keeper `main` | 21 | 50 ms: a stop, an ended agent, a new node | Partly: ended agents and connections can end one wait | Medium: it holds everybody's agents |
 | node `agora-mesh-inboxes` | 18 | 50 ms: new inbox items to keep on disk | Yes: a signal from the broker when an ordinary item or a read mark changes | Medium: a missed signal loses mail at a crash |
 | node `agora-supervise` | 11 | 100 ms: ended processes, deadlines, detection | Partly, see [what wakes supervision](#what-wakes-supervision-on-linux-t-13360) | High: detection |
-| node `agora-git` | 10 | 100 ms: a flag that an agent started, a commit hook's mark; Git itself every 5 s | Yes: the flag can unpark it; the mark is already read only once a second | Low |
-| node `agora-control` | 10 | 100 ms: the stop, beside the connection it waits for | Yes: the listener's stop pipe, as the Mesh listeners have | Low |
+| node `agora-git` | 10 → 0.7, 0.2 without an agent | 100 ms: a flag that an agent started, a commit hook's mark; Git itself every 5 s | **Done** (t-13912): the start wakes it; the mark, where it is turned on, is still read once a second | |
+| node `agora-control` | 10 → 0 | 100 ms: the stop, beside the connection it waits for | **Done** (t-13912): the listener's stop signal, as the Mesh listeners have | |
 | node `agora-terminal`, 8 of them | 9 | 1 s each: whether the screen has gone quiet | Not looked into | High: terminal path |
 | node `agora-stop-watch` | 9 → 0.2 | 100 ms: the flag the signal handler sets | **Done**: the handler writes to a pipe | |
 | hub `main` | 11 → 1 | the same | **Done** | |
@@ -342,6 +342,9 @@ The whole process, wake-ups a second by the system's count, before → after:
 | 8 quiet agents | 185 → 162 | 69 → 56 | 53 → 53 |
 
 Without an agent the node had 157, the hub 69, before the change. Supervisors: 0.0. On Windows the stop watches still look every 100 ms.
+
+With the Git watch and the control socket asleep too (t-13912, the same way, one run each, side by side with a build that has the change above):
+the node 157 → 131 with 8 quiet agents and 133 → 108 with none; hub and keeper as before.
 
 **On Linux** (agent-69 on gmktec, the voluntary context switches of every task, 30 s, a debug build of `488ff6992` without this change and
 without t-13731's): the node 200 a second with no agent, 226 with 8 quiet ones, 227 when each holds a Mesh connection; the hub 71 to 92; the

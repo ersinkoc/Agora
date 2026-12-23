@@ -82,6 +82,7 @@ pub mod mesh_server;
 pub mod mesh_standby;
 pub mod moved_sessions;
 pub mod notice_box;
+mod nudge;
 pub mod open_url;
 pub mod pairing_client;
 pub mod preview;

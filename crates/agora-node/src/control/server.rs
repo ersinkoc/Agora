@@ -2,10 +2,15 @@
 
 use super::*;
 
+/// How long one wait for a client lasts; nothing needs a look in between.
+const ACCEPT_LOOK: Duration = Duration::from_secs(60);
+
 /// A running control server. Dropping it stops accepting and removes the socket file.
 pub struct ControlServer {
     pub(super) stop: Arc<AtomicBool>,
     pub(super) thread: Option<JoinHandle<()>>,
+    /// Ends the accept wait at once; `None` where it could not be had (no descriptors left).
+    pub(super) accept_stop: Option<agora_platform::LocalAcceptStop>,
     pub(super) path: PathBuf,
     /// ADR-0082: the control token file this server wrote, removed when it stops.
     pub(super) token_file: Option<PathBuf>,
@@ -27,15 +32,21 @@ impl ControlServer {
         };
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = Arc::clone(&stop);
+        let accept_stop = listener.accept_stop()?;
+        let signal = accept_stop.clone();
         let thread = std::thread::Builder::new()
             .name("agora-control".into())
             .spawn(move || {
                 while !stop2.load(Ordering::Acquire) {
                     // A readiness wait, not a sleep between tries (#958): the hub's routed subscriptions each open a connection, and
-                    // a fixed poll made every one of them wait up to `POLL` before it was read. The stop is still seen within `POLL`,
-                    // and at once when `Drop` wakes the wait.
-                    match listener.accept_timeout(POLL) {
-                        // The wake-up connection from `Drop`, or a client that came as the server stops: not served.
+                    // a fixed poll made every one of them wait up to `POLL` before it was read. `Drop` ends the wait at once, so it is
+                    // long (t-13912); without the signal the stop is seen within `POLL`.
+                    let next = match &signal {
+                        Some(signal) => listener.accept_until_stop(ACCEPT_LOOK, signal),
+                        None => listener.accept_timeout(POLL),
+                    };
+                    match next {
+                        // A client that came as the server stops: not served.
                         Ok(Some(_)) if stop2.load(Ordering::Acquire) => break,
                         Ok(Some(stream)) => {
                             let (ctx, stop) = (Arc::clone(&ctx), Arc::clone(&stop2));
@@ -52,6 +63,7 @@ impl ControlServer {
         Ok(Self {
             stop,
             thread: Some(thread),
+            accept_stop,
             path: path.to_path_buf(),
             token_file,
         })
@@ -66,13 +78,8 @@ impl Drop for ControlServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(t) = self.thread.take() {
-            // Best effort: wake the accept wait with a connection of our own, so stopping usually does not wait out `POLL`. Only while
-            // the accept thread runs, so something drains the socket's queue (a Unix connect does not wait on a full one). The
-            // connect can still take its time: on Windows a busy pipe makes it wait for a free instance up to 5 s (agora-platform's
-            // `CONNECT_BUSY_LIMIT`, #974) before it fails; a busy pipe means a client is already there, which wakes the accept anyway.
-            // The stop does not depend on it: the accept loop sees the flag within `POLL` either way.
-            if !t.is_finished() {
-                let _ = local_connect(&self.path);
+            if let Some(signal) = &self.accept_stop {
+                signal.signal();
             }
             let _ = t.join();
         }

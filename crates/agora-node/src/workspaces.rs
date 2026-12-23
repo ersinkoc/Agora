@@ -587,9 +587,7 @@ pub struct Workspaces {
     root: PathBuf,
     settings: Mutex<Settings>,
     /// Set when a start was refused for the cap: the node's pass runs at once.
-    wake: AtomicBool,
-    /// The thread of that pass, which sleeps until its next one or a wake.
-    sleeper: Mutex<Option<std::thread::Thread>>,
+    wake: crate::nudge::Nudge,
     /// Claims this process found with no stamp on its last pass ([`Self::release_stale_claims`]).
     unstamped: Mutex<std::collections::HashSet<PathBuf>>,
     /// t-6763: how many passes of the node's clean-up have finished, and a signal for each: a start refused for the cap waits for the
@@ -618,8 +616,7 @@ impl Workspaces {
             dir: data_dir.join(DIR),
             root: std::path::absolute(worktree_root).unwrap_or_else(|_| worktree_root.into()),
             settings: Mutex::new(Settings::default()),
-            wake: AtomicBool::new(false),
-            sleeper: Mutex::new(None),
+            wake: Default::default(),
             unstamped: Mutex::new(std::collections::HashSet::new()),
             passes: (Mutex::new(0), std::sync::Condvar::new()),
         }
@@ -638,20 +635,16 @@ impl Workspaces {
 
     /// Asks the node's pass to run now; whether it was asked since the last call.
     pub fn wake(&self) {
-        self.wake.store(true, Ordering::Release);
-        let sleeper = self.sleeper.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(thread) = sleeper.as_ref() {
-            thread.unpark();
-        }
+        self.wake.give();
     }
 
     /// The calling thread runs the node's passes and parks in between: [`Self::wake`] unparks it from now on.
     pub fn sleeps_here(&self) {
-        *self.sleeper.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current());
+        self.wake.sleeps_here();
     }
 
     pub fn take_wake(&self) -> bool {
-        self.wake.swap(false, Ordering::AcqRel)
+        self.wake.take()
     }
 
     /// The node's clean-up pass finished one (called by it after every pass): a start waiting in [`Self::room_after_clean`] looks again.
