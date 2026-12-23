@@ -40,6 +40,7 @@ import { type AgentTileModel, type CommandModel, type ConfigCategory, type Confi
 import { visible } from './hidden';
 import { resourcesOf, withHistory, type AgentResourcesV } from './agentResources';
 import { JOB_CAPABILITY, jobOf, withJob, type JobV } from './jobs';
+import { projectNames } from './projectNames';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { heardCpu, signed, type LifeV } from './agentLife';
 import { activityOf, saysWhat, shownActivity, type ActivityV } from './activity';
@@ -2065,6 +2066,7 @@ const CHANNEL_COPY_MS = 5_000;
 // post are one row "to #name", its text without the prefix; a lone copy stays as it came (to its one agent, prefix and all).
 export function recentMessages(v: View, limit = 5): MessageModel[] {
   const byId = new Map(tiles(v).map((t) => [t.id, t]));
+  let names: Map<string, string> | undefined;
   const label = (id: string) => byId.get(id)?.name ?? id;
   const machine = (id: string) => id.split('/')[0];
   const out: MessageModel[] = [];
@@ -2078,9 +2080,12 @@ export function recentMessages(v: View, limit = 5): MessageModel[] {
     if (m.person) {
       const p = m.person;
       if (m.to === TEAM_CHANNEL) {
+        names ??= projectNames(byId.values());
         const of = [...byId.values()].filter((a) => !!a.projectId && sameProject(a.projectId, p.projectId));
+        // The hub may still name the project by its address before a repository move.
+        const project = names.get(foldProjectId(p.projectId)) ?? (of[0]?.projectId && names.get(foldProjectId(of[0].projectId)));
         out.push({ from: p.name, to: TEAM_CHANNEL, toIds: of.map((a) => a.id), body: m.body, atMs: m.atMs, crossMachine: false,
-          person: { ...p, project: of.find((a) => a.project)?.project ?? p.projectId } });
+          person: { ...p, project: project ?? p.projectId } });
       } else {
         out.push({ from: p.name, to: label(m.to), toId: m.to, body: m.body, atMs: m.atMs, crossMachine: false, person: p });
       }

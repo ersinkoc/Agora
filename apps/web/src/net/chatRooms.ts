@@ -6,6 +6,7 @@
 import type { AgentTileModel } from '../model';
 import { foldProjectId } from '../terminal/typingGrant';
 import type { NoticeRowModel } from './notices';
+import { projectNames as namesByProject } from './projectNames';
 import { messageFor, type MessageModel } from './view';
 
 /** A room or conversation as the place's item. Agent and project ids may hold '/', ':' and '#', never a line break. */
@@ -42,25 +43,8 @@ export function messageTalk(m: MessageModel): [string, string] | undefined {
   return [m.fromId, m.toId].sort() as [string, string];
 }
 
-/** t-4476: the name each project is shown by in Team chat (its rooms, the composer's Everyone), keyed by `roomKey`. The hub keeps no name
- *  for a project, and each machine names it after its own folder ("rev", "desk-rev"), so the name is the one most of the agents this window
- *  lists give it (closed ones too), ties to the first in code-unit order: the same in every window whatever order its agents came in. */
 export function projectNames(fleet: readonly Pick<AgentTileModel, 'projectId' | 'project'>[]): Map<string, string> {
-  const counts = new Map<string, Map<string, number>>();
-  for (const a of fleet) {
-    if (!a.projectId || !a.project) continue;
-    const key = roomKey(a.projectId);
-    const c = counts.get(key) ?? new Map<string, number>();
-    c.set(a.project, (c.get(a.project) ?? 0) + 1);
-    counts.set(key, c);
-  }
-  const names = new Map<string, string>();
-  for (const [key, c] of counts) {
-    let best: [string, number] | undefined;
-    for (const [name, n] of c) if (!best || n > best[1] || (n === best[1] && name < best[0])) best = [name, n];
-    if (best) names.set(key, best[0]);
-  }
-  return names;
+  return namesByProject(fleet, roomKey);
 }
 
 /** The rooms (every project an open agent of the window is in, and any project a held message belongs to), the most recent first, then

@@ -11,6 +11,7 @@ import { BoardColumns } from '../components/BoardView';
 import { takeOpenTask, useOpenTaskAsk, usePendingOpenTask } from '../components/boardQuery';
 import { Icon } from '../components/Icon';
 import { AgentAvatar, DetailTabs, ListGroup, ListRow, SegmentedControl } from '../components/kit';
+import { projectNames } from '../net/projectNames';
 import { agentKindOf } from '../net/fleet';
 import { needsAttention } from '../model';
 import { askKind, askTitle } from '../components/ApprovalRequest';
@@ -75,18 +76,8 @@ function ProjectRow({ id, name, colourOf, onRemove, children }: { id: string; na
 /** How many agents run in a project, for Remove from list's question. */
 const runningIn = runningInProject;
 
-/** A project's name as Home shows it (t-3963): the name its first open agent gives it. A project's folder can be named differently on each
- *  machine ("webshop", "desk-webshop"), so the Board takes this name too, and a project without an open agent keeps its board's. */
-export function projectNames(fleet: PanelState['fleet']): Map<string, string> {
-  const names = new Map<string, string>();
-  for (const a of fleet) {
-    if (a.closed || !a.projectId || !a.project) continue;
-    const key = foldProjectId(a.projectId);
-    if (!names.has(key)) names.set(key, a.project);
-  }
-  return names;
-}
-// The boards with the names Home gives their projects.
+export { projectNames };
+// A board with no known agent keeps its own name.
 function namedBoards(s: Pick<PanelState, 'fleet' | 'boards'>): PanelState['boards'] {
   const names = projectNames(s.fleet);
   return s.boards.map((b) => { const name = names.get(foldProjectId(b.projectId)); return name && name !== b.project ? { ...b, project: name } : b; });
