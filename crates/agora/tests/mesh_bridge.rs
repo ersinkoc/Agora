@@ -510,6 +510,9 @@ fn a_bridge_that_cannot_connect_at_the_start_still_fails_as_before() {
     let out = Command::new(AGORA)
         .args(["mesh", "stdio", "--socket"])
         .arg(&path)
+        // The default is checked by the_first_wait_is_twenty_seconds. Exercise retries
+        // and the actual failure exit here with a shorter debug-only first wait.
+        .env("AGORA_TEST_BRIDGE_FIRST_WAIT_MS", "400")
         .stdin(Stdio::null())
         .output()
         .unwrap();
