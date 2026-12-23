@@ -78,3 +78,25 @@ describe('ADR-0155 Team tab', () => {
     expect(renderToStaticMarkup(<TeamContext.Provider value={local}><Probe b={{ teamWriter: null }} /></TeamContext.Provider>)).toBe('false');
   });
 });
+
+// t-13635 (follow-ups: "a second machine's team cannot join a board that writes a team"): a machine's own Review list that has roles
+// while the project's shared list has a team stays on its own; its Team tab says so, what to do, and that its tasks then join. Only there.
+describe('a machine\'s own list that waits for its roles', () => {
+  const mine: BoardModel = { ...board, writer: { id: 'm1', name: 'alpha' }, reviewEnabled: true };
+  const own: TeamV = { projectId: 'p', writer: 'm1', version: '3', members: [{ identity: { node: 'm1', agent: 'agent-1', firstRun: hex(1) }, role: 'leader' }] };
+  const shared: TeamV = { projectId: 'p', writer: '', version: '2', members: [] };
+  const draw = (b: BoardModel, teams: [string, TeamV][]) => renderToStaticMarkup(<TeamContext.Provider value={{ teams: new Map(teams), agents: [], online: new Set(['m1']), speaks: () => true }}>
+    <ProjectTeam board={b} machines={[{ id: 'm1', name: 'alpha' }]} /></TeamContext.Provider>);
+  it('says on its own Team tab that its tasks stay on its own list, and what joins them', () => {
+    const html = draw(mine, [[teamKey('p', 'm1'), own], [teamKey('p', ''), shared]]);
+    expect(html).toContain('data-team-own-list-waits=""');
+    expect(html).toContain('These tasks are still on alpha');
+  });
+  it('says nothing once its roles are cleared, with no shared team, on the shared list, or on a list for the team alone', () => {
+    expect(draw(mine, [[teamKey('p', 'm1'), { ...own, version: '4', members: [] }], [teamKey('p', ''), shared]])).not.toContain('data-team-own-list-waits');
+    expect(draw(mine, [[teamKey('p', 'm1'), own]])).not.toContain('data-team-own-list-waits');
+    expect(draw(mine, [[teamKey('p', 'm1'), own], [teamKey('p', ''), { ...shared, version: '0' }]])).not.toContain('data-team-own-list-waits');
+    expect(draw(board, [[teamKey('p', 'm1'), own], [teamKey('p', ''), shared]])).not.toContain('data-team-own-list-waits');
+    expect(draw({ ...mine, reviewEnabled: false, teamOnly: true }, [[teamKey('p', 'm1'), own], [teamKey('p', ''), shared]])).not.toContain('data-team-own-list-waits');
+  });
+});

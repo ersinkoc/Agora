@@ -483,6 +483,7 @@ project-overview-tokens-count = { $tokens } tokens
 projects-tab-settings = Project settings
 projects-tab-team = Team
 team-intro = A role says what an agent is for in this project. It gives the agent nothing it could not do before.
+team-own-list-waits = These tasks are still on { $machine }'s own board, because the shared board has roles too. Clear the roles here, and within about a minute the tasks join the shared board; then set the roles again there.
 team-leader-heading = Leader
 team-roles-heading = Roles
 team-no-leader-title = No leader yet

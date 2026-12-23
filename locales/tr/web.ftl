@@ -460,6 +460,7 @@ project-overview-tokens-count = { $tokens } token
 projects-tab-settings = Proje ayarları
 projects-tab-team = Ekip
 team-intro = Rol, bir ajanın bu projede ne için olduğunu söyler. Ajana daha önce yapamadığı hiçbir şeyi yapma izni vermez.
+team-own-list-waits = Bu görevler hâlâ { $machine } makinesinin kendi görev listesinde, çünkü ortak görev listesinde de roller var. Rolleri burada kaldırın; görevler yaklaşık bir dakika içinde ortak görev listesine katılır. Sonra rolleri orada yeniden verin.
 team-leader-heading = Lider
 team-roles-heading = Roller
 team-no-leader-title = Henüz lider yok

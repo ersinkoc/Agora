@@ -16,7 +16,7 @@ import { agentsWithoutGuide, guideItem, guideState } from '../net/guide';
 import type { CommandBody } from '../net/live';
 import { publishErrorKey, type SharedItem, type SharedSource } from '../net/share';
 import type { BoardModel } from '../net/view';
-import { TEAM_ROLES, runsAgain, teamBoard, teamKey, teamRows, type TeamGrantV, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
+import { TEAM_ROLES, ownListWaitsForRoles, runsAgain, teamBoard, teamKey, teamRows, type TeamGrantV, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
 import { candidateOf, teamCandidates, teamIneligible, teamRefused, teamRequest, teamTitle, teamWords, type IneligibleCandidate, type TeamCandidate, type TeamChange, type TeamError } from '../net/teamActions';
 import { TeamRefusalNote } from './TeamRefusalNote';
 import { forgetRoleStart, roleStartRows, useRoleStarts, type RoleStartRow } from '../net/teamStart';
@@ -558,6 +558,9 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
     </Suspense></PartBoundary>}
     {team?.stale && <Callout icon="warn" title={t('team-stale-title')}>{t('team-stale-line')}</Callout>}
     {!target.writer && <TeamKeptNotices refusals={refusedByMachines(source?.refusals, target.projectId)} names={names} />}
+    {/* t-13635: a machine's own list that stays apart for its roles; clearing them here lets the hub take it in. */}
+    {board.writer && ownListWaitsForRoles(board, source?.teams) && <p className="m-0 text-sm text-muted" data-team-own-list-waits="">
+      {t('team-own-list-waits', { machine: visible(board.writer.name) })}</p>}
     {error && !ask && !allowing && <Callout tone="danger" icon="warn" title={teamTitle(error)} alert>{teamWords(error)}</Callout>}
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-leader-${board.projectId}`}>
       <h3 id={`team-leader-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-leader-heading')}</h3>

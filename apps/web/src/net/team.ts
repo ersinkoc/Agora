@@ -71,6 +71,17 @@ export interface TeamV {
 export const teamKey = (projectId: string, writer: string | undefined): string => JSON.stringify([foldProjectId(projectId), writer ?? '']);
 
 /**
+ * t-13635: whether `board` is a machine's own Review list that stays apart from the project's shared list for its roles: it has roles,
+ * and the shared list writes a team (past version 0). The hub takes such a list in once its roles are cleared (ADR-0155, t-13635).
+ */
+export function ownListWaitsForRoles(board: { projectId: string; writer?: { id: string }; reviewEnabled?: boolean; teamOnly?: boolean }, teams: ReadonlyMap<string, TeamV> | undefined): boolean {
+  if (!board.writer || !board.reviewEnabled || board.teamOnly) return false;
+  const own = teams?.get(teamKey(board.projectId, board.writer.id));
+  const shared = teams?.get(teamKey(board.projectId, undefined));
+  return !!own && own.members.length > 0 && !!shared && shared.version !== '0';
+}
+
+/**
  * The board a Team tab and its changes address (t-2981): the writer `boards()` resolved for the hub's copy of a project (`teamWriter`),
  * else the board's own writer (none: the hub). Undefined when this copy shows no team (the window shows the writer's own board).
  */
