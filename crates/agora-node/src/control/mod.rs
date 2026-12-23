@@ -168,6 +168,8 @@ pub struct ControlContext {
     pub(crate) git_paused: Arc<AtomicBool>,
     /// ADR-0060: the session ledger, which holds the agents `agent.resume` can bring back. `None`: nothing can be resumed.
     ledger: Option<Arc<crate::ledger::Ledger>>,
+    /// t-13898: the helpers a start's own resume refused because their parent did not run; a parent put back readies its own.
+    pub(crate) parked_helpers: Option<Arc<crate::parked_helpers::ParkedHelpers>>,
     /// ADR-0080: the owner's policy `files.show_secret`; off unless the policy file says `true`.
     show_secret: bool,
     /// ADR-0082: when set, a connection must present it (`ControlAuth`) before any other command is answered.
@@ -284,6 +286,7 @@ impl ControlContext {
             git_wake: None,
             git_paused: Arc::default(),
             ledger: None,
+            parked_helpers: None,
             show_secret: false,
             control_token: None,
             stopping: None,
@@ -447,6 +450,16 @@ impl ControlContext {
     #[must_use]
     pub fn with_ledger(mut self, ledger: Arc<crate::ledger::Ledger>) -> Self {
         self.ledger = Some(ledger);
+        self
+    }
+
+    /// t-13898: the helpers that wait for their parent after the start ([`crate::parked_helpers`]).
+    #[must_use]
+    pub(crate) fn with_parked_helpers(
+        mut self,
+        parked: Arc<crate::parked_helpers::ParkedHelpers>,
+    ) -> Self {
+        self.parked_helpers = Some(parked);
         self
     }
 

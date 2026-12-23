@@ -1416,6 +1416,11 @@ impl Node {
         // GitHub preparation.
         let receipts_hub = Arc::new(crate::quota_routes::HubAgreement::default());
         events.set_github_receipts(Arc::clone(&receipts_hub));
+        // t-13898: the helpers the start refused for their parent wait for it, for an hour from the start.
+        let parked_helpers = Arc::new(crate::parked_helpers::ParkedHelpers::new(
+            began,
+            crate::parked_helpers::WAIT,
+        ));
         let mut ctx = ControlContext::new(
             Arc::clone(&supervisor),
             projects,
@@ -1441,6 +1446,7 @@ impl Node {
         .with_git_wake(Arc::clone(&git_wake))
         .with_spawner(Arc::clone(&spawner))
         .with_ledger(Arc::clone(&ledger))
+        .with_parked_helpers(Arc::clone(&parked_helpers))
         .with_show_secret(read_policy(&cfg.data_dir.join(POLICY_FILE)).show_secret)
         // ADR-0156 slice 3 (t-3205 S4b): a task handed on here fetches its checkpoint only under the machine's own policy.
         .with_checkpoint_fetch(policy.checkpoint_fetch, cfg.data_dir.clone())
@@ -1525,7 +1531,7 @@ impl Node {
         let sign_ins_tick = ctx.sign_ins.clone();
         // ADR-0060: `resume = auto` brings back, without anyone asking, the interrupted agents of the kinds and folders the owner listed
         // that can continue their own session. In id order, so a helper comes after its parent (a helper whose parent did not come
-        // back stays offered). A refusal leaves the agent offered as before.
+        // back waits for it, t-13898: [`crate::parked_helpers`]). A refusal leaves the agent offered as before.
         // ADR-0062 item 4: `agora node run --resume auto` brings back every such agent, whatever its kind and folder, unless the
         // policy file has a `resume` line, which always wins (the stricter one). At most AUTO_RESUME_TOTAL at a start, none brought
         // back by itself in the last AUTO_RESUME_COOLDOWN_MS, and AUTO_RESUME_MAX at a time so a machine coming back does not start
@@ -1541,12 +1547,7 @@ impl Node {
             (0usize, 0usize, 0usize, 0usize);
         let mut waiting: std::collections::VecDeque<String> = std::collections::VecDeque::new();
         for e in &interrupted {
-            let wanted = if resume.set {
-                resume.covers_or_default(&e.kind, Path::new(&e.folder), &structured_kinds)
-            } else {
-                cfg.resume_all
-            };
-            if !wanted {
+            if !super::workers::auto_wanted(&resume, cfg.resume_all, e, &structured_kinds) {
                 not_covered += 1;
             } else if e.session_id.is_empty() {
                 no_session += 1;
@@ -2761,23 +2762,48 @@ impl Node {
             )
         };
         // Started last, after every step that can fail: a node that did not start leaves nothing resuming behind it.
-        let resume_wait = if waiting.is_empty() {
+        // t-13898: it also stays while a helper refused for its parent waits for it (at most `parked_helpers::WAIT` after the start).
+        let resume_wait = if waiting.is_empty() && !parked_helpers.any() {
             None
         } else {
-            let (ledger, stop) = (Arc::clone(&ledger), Arc::clone(&stop));
+            let (ledger, stop, parked) = (
+                Arc::clone(&ledger),
+                Arc::clone(&stop),
+                Arc::clone(&parked_helpers),
+            );
+            let (policy_file, resume_all) = (cfg.data_dir.join(POLICY_FILE), cfg.resume_all);
+            let structured = structured_kinds.clone();
             Some(
                 std::thread::Builder::new()
                     .name("agora-resume".into())
                     .spawn(move || {
-                        while !waiting.is_empty() {
-                            let until = Instant::now() + AUTO_RESUME_GAP;
-                            while Instant::now() < until {
-                                if stop.load(Ordering::Acquire) {
-                                    return;
+                        let mut carry_on = carry_on;
+                        loop {
+                            while !waiting.is_empty() {
+                                let until = Instant::now() + AUTO_RESUME_GAP;
+                                while Instant::now() < until {
+                                    if stop.load(Ordering::Acquire) {
+                                        return;
+                                    }
+                                    std::thread::sleep(TICK);
                                 }
-                                std::thread::sleep(TICK);
+                                resume_round(&resume_ctx, &ledger, &mut waiting, carry_on);
                             }
-                            resume_round(&resume_ctx, &ledger, &mut waiting, carry_on);
+                            // t-13898: then the helpers whose parent was put back, at the next round, under the owner's resume
+                            // setting as it reads now. Nothing is looked at meanwhile: a put-back wakes this.
+                            let Some(ready) = parked.wait_ready() else {
+                                return;
+                            };
+                            let resume = read_policy(&policy_file).resume;
+                            carry_on = !resume.no_carry_on;
+                            waiting.extend(super::workers::still_wanted(
+                                &ledger,
+                                ready,
+                                &resume,
+                                resume_all,
+                                &structured,
+                                now_ms(),
+                            ));
                         }
                     })?,
             )
@@ -2807,6 +2833,7 @@ impl Node {
             spawn_record,
             ticker: Some(ticker),
             resume_wait,
+            parked_helpers,
             mail_resume,
             git_watch: Some(git_watch),
             held_watch,

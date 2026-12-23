@@ -1862,3 +1862,204 @@ fn an_interrupted_agents_open_question_is_cancelled_in_its_conversation() {
         "a second start reads nothing in"
     );
 }
+
+/// Records that `helper` was started by `parent` (as an `agent_start` would have it in the ledger), keeping its session.
+fn make_helper(e: &Env, helper: &str, parent: &str, kind: &str) {
+    let entry = e.node().ledger.get(helper).unwrap();
+    e.node()
+        .events
+        .record_bodies(vec![v1::event::Body::AgentStarted(v1::AgentStarted {
+            agent_id: helper.into(),
+            project_id: entry.project_id,
+            node_id: "node-resume".into(),
+            worktree_id: String::new(),
+            kind: kind.into(),
+            level: 2,
+            parent_agent_id: parent.into(),
+            ..Default::default()
+        })]);
+}
+
+/// t-13898: on `--resume auto` a helper comes back after its parent, by the agents' numbers (agent-9 before agent-10, not as text,
+/// which would put agent-10 first), so its parent runs when its turn comes and it comes back with its parent.
+#[test]
+fn on_auto_a_helper_numbered_past_ten_comes_back_after_its_parent() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("helper-auto");
+    for _ in 0..8 {
+        e.launch("plain");
+    }
+    let parent = e.launch("probe");
+    let helper = e.launch("probe");
+    assert_eq!((parent.as_str(), helper.as_str()), ("agent-9", "agent-10"));
+    e.wait("both sessions", |e| {
+        !e.session(&parent).is_empty() && !e.session(&helper).is_empty()
+    });
+    make_helper(&e, &helper, &parent, "probe");
+    e.wait("the helper's session kept", |e| {
+        !e.session(&helper).is_empty()
+    });
+    e.resume_all = true;
+    e.start();
+    e.wait("both back by themselves", |e| {
+        e.running(&parent) && e.running(&helper)
+    });
+    let views = e.node().supervisor.lock().unwrap().list();
+    let v = views.iter().find(|v| v.id.as_str() == helper).unwrap();
+    assert_eq!(v.parent.as_ref().map(|p| p.as_str()), Some(parent.as_str()));
+}
+
+/// t-13898 (a), F519171: on `--resume auto` a helper whose parent has no session of its own (it comes back only by a person's Start
+/// again) is not brought back at the start: its parent does not run. It waits for that parent: once the person starts the parent again,
+/// the node brings the helper back by itself, by the same policy, with its parent.
+#[test]
+fn on_auto_a_helper_comes_back_once_its_parent_is_started_again() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("helper-orphan");
+    let parent = e.launch("plain");
+    let helper = e.launch("probe");
+    e.wait("the helper's session", |e| !e.session(&helper).is_empty());
+    make_helper(&e, &helper, &parent, "probe");
+    e.wait("the helper's session kept", |e| {
+        !e.session(&helper).is_empty()
+    });
+    e.resume_all = true;
+    e.start();
+    // The first round ran before the node answers: give a later round its time too.
+    std::thread::sleep(Duration::from_secs(6));
+    assert!(
+        !e.running(&parent),
+        "no session: offered to Start again only"
+    );
+    assert!(
+        !e.running(&helper),
+        "not brought back: its parent does not run"
+    );
+    let offered = e
+        .interrupted()
+        .into_iter()
+        .rev()
+        .find(|i| i.agent_id == helper)
+        .unwrap();
+    assert!(offered.resumable, "{offered:?}");
+    // The person starts the parent again: the helper that waited for it comes back by itself, with its parent.
+    e.resume(&parent, true).unwrap();
+    e.wait("the helper back with its parent", |e| e.running(&helper));
+    let views = e.node().supervisor.lock().unwrap().list();
+    let v = views.iter().find(|v| v.id.as_str() == helper).unwrap();
+    assert_eq!(v.parent.as_ref().map(|p| p.as_str()), Some(parent.as_str()));
+}
+
+/// t-13898 (b), F519171: on `--resume auto` a parent brought back by itself in the last cooldown is not brought back again, so its helper
+/// is refused at the start (its parent does not run). When the person resumes the parent, the helper that waited for it comes back too.
+#[test]
+fn on_auto_a_helper_of_a_parent_in_cooldown_comes_back_once_the_parent_is_resumed() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("helper-cooling");
+    let parent = e.launch("probe");
+    let helper = e.launch("probe");
+    e.wait("both sessions", |e| {
+        !e.session(&parent).is_empty() && !e.session(&helper).is_empty()
+    });
+    make_helper(&e, &helper, &parent, "probe");
+    e.wait("the helper's session kept", |e| {
+        !e.session(&helper).is_empty()
+    });
+    // The parent came back by itself a moment ago: in its cooldown at the next start.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    e.node().ledger.mark_auto_resumed(&parent, now);
+    e.resume_all = true;
+    e.start();
+    std::thread::sleep(Duration::from_secs(6));
+    assert!(!e.running(&parent), "in its cooldown: offered only");
+    assert!(
+        !e.running(&helper),
+        "not brought back: its parent does not run"
+    );
+    e.resume(&parent, false).unwrap();
+    e.wait("the helper back with its parent", |e| e.running(&helper));
+    let views = e.node().supervisor.lock().unwrap().list();
+    let v = views.iter().find(|v| v.id.as_str() == helper).unwrap();
+    assert_eq!(v.parent.as_ref().map(|p| p.as_str()), Some(parent.as_str()));
+}
+
+/// t-13898 (c), F519171: a chain waits link by link. On `--resume auto` a helper of a helper is refused with the helper (neither parent
+/// runs); once the person starts the first agent again, its helper comes back, and that helper's own helper after it.
+#[test]
+fn on_auto_a_chain_of_helpers_comes_back_link_by_link_after_its_first_agent() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("helper-chain");
+    let first = e.launch("plain");
+    let helper = e.launch("probe");
+    let inner = e.launch("probe");
+    e.wait("both sessions", |e| {
+        !e.session(&helper).is_empty() && !e.session(&inner).is_empty()
+    });
+    make_helper(&e, &helper, &first, "probe");
+    make_helper(&e, &inner, &helper, "probe");
+    e.wait("the sessions kept", |e| {
+        !e.session(&helper).is_empty() && !e.session(&inner).is_empty()
+    });
+    e.resume_all = true;
+    e.start();
+    std::thread::sleep(Duration::from_secs(6));
+    assert!(!e.running(&helper) && !e.running(&inner));
+    e.resume(&first, true).unwrap();
+    e.wait("the chain back", |e| {
+        e.running(&helper) && e.running(&inner)
+    });
+    let views = e.node().supervisor.lock().unwrap().list();
+    let parent_of = |id: &str| {
+        views
+            .iter()
+            .find(|v| v.id.as_str() == id)
+            .and_then(|v| v.parent.as_ref().map(|p| p.as_str().to_string()))
+    };
+    assert_eq!(parent_of(&helper).as_deref(), Some(first.as_str()));
+    assert_eq!(parent_of(&inner).as_deref(), Some(helper.as_str()));
+}
+
+/// t-13898 (d), F519171: a helper that waits for its parent is tried again under the owner's resume setting as it reads at its turn:
+/// one turned to `ask` meanwhile keeps it offered, even once the parent is started again.
+#[test]
+fn a_waiting_helper_is_not_brought_back_once_the_owner_turned_resume_to_ask() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("helper-asked");
+    let parent = e.launch("plain");
+    let helper = e.launch("probe");
+    e.wait("the helper's session", |e| !e.session(&helper).is_empty());
+    make_helper(&e, &helper, &parent, "probe");
+    e.wait("the helper's session kept", |e| {
+        !e.session(&helper).is_empty()
+    });
+    e.resume_all = true;
+    e.start();
+    std::thread::sleep(Duration::from_secs(6));
+    assert!(!e.running(&helper));
+    std::fs::write(e.root.join("data/policy"), "resume = ask\n").unwrap();
+    e.resume(&parent, true).unwrap();
+    e.wait("the parent back", |e| e.running(&parent));
+    // Past the round it would have come back in (one gap after the parent's start).
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(!e.running(&helper), "resume = ask: offered only");
+    let offered = e
+        .interrupted()
+        .into_iter()
+        .rev()
+        .find(|i| i.agent_id == helper)
+        .unwrap();
+    assert!(offered.resumable, "{offered:?}");
+}

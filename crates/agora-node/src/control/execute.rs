@@ -2275,6 +2275,10 @@ fn resume_agent_who(
         ev.say_session_after_start(&ctx.supervisor, &id, None);
     }
     ctx.wake_git();
+    // t-13898: a helper the start refused because this agent did not run is tried once more now that it does.
+    if let Some(parked) = &ctx.parked_helpers {
+        parked.parent_back(agent_id);
+    }
     Ok((
         v1::AgentLaunchResult {
             agent_id: agent_id.to_string(),

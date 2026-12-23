@@ -37,6 +37,12 @@ maintainer on three machines took a whole evening and still left two machines un
 
 **Decision 4 update (Accepted, 2026-12-16).** [ADR-0060 Amendment B](0060-agent-session-ledger-and-resume.md#amendment-b-accepted-2026-12-16-restore-the-last-explicit-permission-mode) replaces the original rule that “Don't ask” options came back asking. A cold resume can restore the recorded explicit launch choice when the current local node policy allows it. The owner can disable restoration with `resume.restore_permissions = false`.
 
+**Decision 4 note (2026-12-23, F519171, t-13898).** A helper that the start's own resume refused because its parent did not run
+(`agent.parent_not_running`) no longer stays offered for good. It waits for that parent for an hour from the node's start. Once the same
+parent is put back (a person's Start again or Resume, or the node's own resume), the helper is tried once more at the start's next round:
+same order, gap and limits, under the resume setting as the policy file reads at that turn, still interrupted with a session and out of
+its cooldown. A chain follows link by link. Nothing looks at the parents meanwhile (`crates/agora-node/src/parked_helpers.rs`).
+
 ## Open questions (proposed answers stand)
 - Default of the "Bring agents back automatically?" question: **yes** (proposed; you said everything should come back) or no?
 - First-run order: show the three choices (proposed) or start "Start here" without asking when nothing is configured? (Proposed: show the choices; one keypress.)

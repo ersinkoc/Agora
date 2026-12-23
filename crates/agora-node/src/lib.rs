@@ -85,6 +85,7 @@ pub mod notice_box;
 mod nudge;
 pub mod open_url;
 pub mod pairing_client;
+mod parked_helpers;
 pub mod preview;
 pub mod preview_notice;
 pub mod preview_relay;

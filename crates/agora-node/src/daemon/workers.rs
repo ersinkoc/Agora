@@ -567,18 +567,82 @@ pub(super) fn resume_round(
                 brought += 1;
                 crate::log_line!("resume: {id}: brought back");
             }
-            // Operational log: the code and the names of its parameters, never their values (a folder or a session id stays out).
-            Err(e) => crate::log_line!(
-                "resume: {id}: refused {} ({})",
-                e.code.as_str(),
-                e.params
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
+            Err(e) => {
+                // t-13898: a helper refused because its parent does not run waits for that parent to be put back.
+                if e.code == agora_protocol::ErrorCode::AgentParentNotRunning {
+                    park_helper(ctx, ledger, &id);
+                }
+                // Operational log: the code and the names of its parameters, never their values (a folder or a session id stays out).
+                crate::log_line!(
+                    "resume: {id}: refused {} ({})",
+                    e.code.as_str(),
+                    e.params
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            }
         }
     }
+}
+
+/// t-13898: `helper`, refused because its parent does not run, waits for that parent ([`crate::parked_helpers`]).
+fn park_helper(ctx: &ControlContext, ledger: &crate::ledger::Ledger, helper: &str) {
+    let (Some(parked), Some(entry)) = (&ctx.parked_helpers, ledger.get(helper)) else {
+        return;
+    };
+    if entry.parent_agent_id.is_empty() {
+        return;
+    }
+    let parent = AgentId::new(&entry.parent_agent_id);
+    parked.park(helper, &entry.parent_agent_id, || {
+        ctx.supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .list()
+            .iter()
+            .any(|v| v.id == parent && v.running)
+    });
+}
+
+/// ADR-0062 item 4: whether the node brings `e` back by itself: by the owner's `resume` line when there is one (it always wins),
+/// otherwise by `agora node run --resume auto`.
+pub(super) fn auto_wanted(
+    resume: &super::policy::ResumePolicy,
+    resume_all: bool,
+    e: &crate::ledger::Entry,
+    structured: &[String],
+) -> bool {
+    if resume.set {
+        resume.covers_or_default(&e.kind, Path::new(&e.folder), structured)
+    } else {
+        resume_all
+    }
+}
+
+/// t-13898: the helpers a parent's put-back readied, kept for the start's next round only if the node would still bring each back by
+/// itself now: still interrupted with a session, covered by the owner's resume setting as it reads at this turn, and not in its
+/// cooldown.
+pub(super) fn still_wanted(
+    ledger: &crate::ledger::Ledger,
+    ready: Vec<String>,
+    resume: &super::policy::ResumePolicy,
+    resume_all: bool,
+    structured: &[String],
+    now_ms: u64,
+) -> Vec<String> {
+    ready
+        .into_iter()
+        .filter(|id| {
+            ledger.get(id).is_some_and(|e| {
+                e.interrupted()
+                    && !e.session_id.is_empty()
+                    && auto_wanted(resume, resume_all, &e, structured)
+                    && now_ms.saturating_sub(e.auto_resumed_at_ms) >= AUTO_RESUME_COOLDOWN_MS
+            })
+        })
+        .collect()
 }
 
 /// t-6322 (ADR-0167 Amendment B): one round of the resume for mail. What the broker filed for dormant agents is noted; each agent
@@ -740,6 +804,7 @@ impl Drop for Node {
     fn drop(&mut self) {
         // Before the control server ends (it can take up to its poll time): a command that comes meanwhile is refused, not run.
         self.stop.store(true, Ordering::Release);
+        self.parked_helpers.stop();
         self.wake_resting();
         // Shutdown safety: an agent's end seen from here on is the stop's doing, never an end in the ledger.
         self.ledger.stopping();

@@ -1711,6 +1711,8 @@ pub struct Node {
     ticker: Option<JoinHandle<()>>,
     /// ADR-0062 item 4: brings back, a round at a time, the agents still waiting after the first round.
     resume_wait: Option<JoinHandle<()>>,
+    /// t-13898: the helpers that wait for their parent; told at the stop, so the resume thread ends.
+    parked_helpers: Arc<crate::parked_helpers::ParkedHelpers>,
     /// t-6322 (ADR-0167 Amendment B): resumes dormant agents their mail came for.
     mail_resume: Option<JoinHandle<()>>,
     git_watch: Option<JoinHandle<()>>,
