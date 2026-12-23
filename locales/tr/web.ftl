@@ -5092,6 +5092,7 @@ board-task-finish-signature = Bu makine bu cihazın imzasını kabul etmedi. Mak
 board-task-finish-hub-old = Bu makine Bitti olarak işaretle ve İncelemeye gönder işlemlerini yalnızca cihazınızın imzasıyla kabul ediyor, Agora'nız ise imzayı iletemeyecek kadar eski. Agora'nızı güncelleyin ve yeniden deneyin.
 board-task-claim-changed = Atama değişti. Yeniden denemeden önce güncel görevi kontrol edin.
 board-task-retry = Yeniden dene
+board-task-read-rate = { refused-rate } { refused-try-again }
 board-task-read-failed = Görev ayrıntıları yüklenemedi.
 board-task-loading = Görev okunuyor…
 board-task-move-up = Yukarı taşı

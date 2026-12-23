@@ -359,7 +359,7 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
     let live = true;
     setState(undefined);
     void read(projectId, taskId).then(detail => { if (live) setState({ detail }); },
-      error => { if (live) setState({ error: boardEditError(error) }); });
+      error => { if (live) setState({ error: error?.code === 'rate.limited' ? 'board-task-read-rate' : boardEditError(error) }); });
     return () => { live = false; };
   }, [read, projectId, taskId, task.historyPos, task.status, task.ownerId, retry]);
 

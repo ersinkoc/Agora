@@ -99,10 +99,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **What a phone still loses when it drops the page** (t-13424). The words of the chat on screen come back; a draft of a chat already
   left and images waiting to be sent do not. A message held by a silent link also says nothing for about 10 seconds. None of it was
   tried on a real phone. See the [phone report](../reviews/2026-12-22-phone-daily-use.md).
-- **A board edit refused with `rate.limited` says only "The board could not complete this request."** (audit t-13522, agent-305).
-  `boardEditError` (apps/web/src/net/boardEdit.ts) has no words for it, so the person is not told to wait. errors.ftl has `rate-limited`
-  ("…wait a moment and try again"), but it needs `$limit`. Give the board its own key, or pass the hub's limit, so the person knows to try
-  again in a moment.
 - **A flow step's note that holds a blank line shows its second part as the check's output** (audit t-13522, F518991, Low). A card's
   `TaskFlowRun.last_note` joins the edge's note and the check's output with a blank line (`card_note` in `agora-mesh` flow_drive.rs), and
   the window splits at the first one, so a note with a blank line of its own (the format allows it) shows its second part in the

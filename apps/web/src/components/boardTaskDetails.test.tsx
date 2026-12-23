@@ -614,3 +614,14 @@ it('keeps the listed assignment visible when the detail reader cannot find the t
   expect(dialog.textContent).toContain('Recovered');
   expect(dialog.querySelector('[role=alert]')).toBeNull();
 });
+
+it.each(['en', 'tr'] as const)('says to wait before reading a rate-limited task again in %s', async language => {
+  const read = vi.fn(async () => { throw { code: 'rate.limited', params: { limit: '60' } }; });
+  render(board([task('t-1')]), { read });
+  const open = button('Details for Task t-1')!;
+  setLanguage(language);
+  await act(async () => { open.click(); });
+  const alert = document.querySelector('[data-board-task-dialog] [role="alert"]');
+  expect(alert?.textContent).toContain(t('refused-rate'));
+  expect(alert?.textContent).toContain(t('refused-try-again'));
+});
