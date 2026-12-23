@@ -1,0 +1,1 @@
+- The settings file's line in Advanced says what it holds: the choices this window keeps in Settings; keyboard shortcuts have their own file in Keyboard (t-13635).

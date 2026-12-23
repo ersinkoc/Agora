@@ -5880,7 +5880,7 @@ shell-settings-command-names = Show command names
 shell-settings-command-names-hint = Show the names used in the keybindings file.
 # t-5516 step 8: Settings → Advanced → Settings file.
 settings-file = Settings file
-settings-file-hint = Save this browser's choices in Settings to a file, or apply a file saved in another browser. Nothing kept in your Agora is in it.
+settings-file-hint = Saves the choices this window keeps in Settings to a file, or applies one saved in another window. Your keyboard shortcuts are not in it (Keyboard has its own file), nor anything kept in your Agora.
 settings-file-export = Export settings
 settings-file-import = Import settings
 settings-file-applied = { $count ->
