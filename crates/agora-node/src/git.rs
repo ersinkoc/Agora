@@ -4585,9 +4585,12 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let merged = raw_git()
             .arg("-C")
             .arg(&r.dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(["merge", "other"])
             .output();
         assert!(!merged.expect("git").status.success(), "a conflict");
+        let text = fs::read_to_string(r.dir.join("a.txt")).expect("read");
+        assert!(text.contains("<<<<<<< "), "a conflict: {text}");
         assert_eq!(status(&r.dir).expect("status").files_changed, 1);
         assert_eq!(changed_paths(&r.dir, None).expect("paths").0.len(), 1);
     }
