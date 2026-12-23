@@ -13,10 +13,11 @@ cell is not known. Windows was not run in this round.
 | Says where a file went, or that it was not saved | 12-22: right in five cases (c2cbacb50); before, nothing was said | 12-22: right in the same five cases | |
 | Asks before an action (`confirm`: Specialists, role brief) | 12-22: **no question, the answer was "no"**; fixed in c458cf358 by the window's own dialog | | Linux and Windows drew the system's dialog |
 | Runs a plugin's panel | 12-22: **empty since 0.3.88**; fixed in 42cbbaa9b, three runs and a control | 12-15: drawn with 0.3.76; empty in the releases since 0.3.88 (eb5c31efe) | the same fix, in the shared tunnel |
-| Loads the window again after a hub update | 12-22, once: notice after 0.7 s, Reload draws the new build, still signed in | asked for | |
+| Loads the window again after a hub update | 12-22, once: notice after 0.7 s, Reload draws the new build, still signed in | 12-22: the same, still signed in | |
 | Full screen, `navigator.locks`, notifications, reading the clipboard, share | 12-22: the page reports each as present; none was used, see below | | |
 | Signs in with a passkey | 12-22: reported as present, but at an address (127.0.0.1) both browser engines answer SecurityError (F518130, a change waits for the maintainer) | | |
-| Picks a file to send | not tried, see below | asked for | wry opens the system's panel on macOS |
+| Picks a file to send | not tried, see below | 12-22: the system's dialog opens, a second time too, and a file reaches the page; choosing it by its full name was not driven | wry opens the system's panel on macOS |
+| Pastes into a terminal | not tried, see below | 12-22: Ctrl+Shift+V right; **Paste in the menu did nothing** (it names the keys now), **Alt+V sends no image**: the webview refuses the page the clipboard ([ADR-0204](../adr/0204-pasting-from-the-menu-in-the-linux-app.md), Proposed) | |
 | A preview in the window | 12-19 | 12-19; 12-22: a blob click inside one keeps the window and saves nothing | |
 | Links and new windows go to the browser | 12-05, 12-06 | 12-05, 12-06 | Windows: seen the same days |
 | Saving from inside a preview's or a plugin's frame | | 12-22: nothing saved, the window stays | the frames have no `allow-downloads`, in a browser too |
@@ -40,7 +41,7 @@ None of 1 to 4 is in 0.3.93.
 
 - macOS, because the screen was locked and a click does not reach a window behind the lock: full screen in the Office, the file picker.
   Reading the clipboard was left out because it would read the person's own.
-- Linux: the window after a hub update, the file picker and pasting are asked of agent-69.
+- Linux: choosing a file by its full name in the system's dialog.
 - Windows: the whole table, not run. A run with the window never shown, driven over CDP only, was stopped by its own guard on
   2026-12-22 at 19:45 before its first step: the debug build is a console program, and its console window became visible (see
   below). The rows go to the maintainer's half hour on WHITE with a release build: saving and where it went, the reload after a hub
