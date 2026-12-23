@@ -441,4 +441,93 @@ describe('plugins installed on the hub', () => {
     after = () => new Error('auth.forbidden');
     expect(await s.regrant('agents', ['theme.read'])).toBe(false);
   });
+
+  // F519014: after a lost answer the window reads the person's grants again once the link is back, and only then; only the plugin whose
+  // grant changed is replaced, a failed read changes nothing and is tried at the next return, and two returns at once ask once.
+  it('reads the grants again when the link is back after a lost answer, and changes only what differs', async () => {
+    const hub = fakeHub();
+    hub.install('agents', '1.0.0', ['agents.read', 'theme.read']);
+    hub.install('other', '1.0.0', ['theme.read']);
+    let lose = false;
+    let listFails = false;
+    const link: HubLink = {
+      async command(body) {
+        if (listFails && body.pluginGrantList) throw new CommandError('node.offline', {}, true);
+        const ok = await hub.link.command(body);
+        if (lose && (body.pluginGrantSet || body.pluginGrantRemove)) throw new CommandError('node.offline', {}, true);
+        return ok;
+      },
+    };
+    const s = createPluginStore({ version: V });
+    await s.attachHub(link);
+    expect(await s.regrant('other', ['theme.read'])).toBe(true);
+    const lists = () => hub.sent.filter((k) => k === 'pluginGrantList').length;
+    const other = () => s.state().plugins.find((p) => p.plugin.manifest.id === 'other');
+    const before = lists();
+    await s.linkBack();
+    expect(lists()).toBe(before);
+    lose = true;
+    expect(await s.regrant('agents', ['agents.read'])).toBe('unanswered');
+    lose = false;
+    expect(ids(s)).toEqual(['agents@1.0.0:hub:new', 'other@1.0.0:hub:ready']);
+    const otherEntry = other();
+    // The link comes back but the read fails: the list stays, and the next return asks again.
+    listFails = true;
+    await s.linkBack();
+    expect(ids(s)).toEqual(['agents@1.0.0:hub:new', 'other@1.0.0:hub:ready']);
+    expect(other()).toBe(otherEntry);
+    listFails = false;
+    // Two returns at once: one read.
+    const asked = lists();
+    await Promise.all([s.linkBack(), s.linkBack()]);
+    expect(lists()).toBe(asked + 1);
+    expect(ids(s)).toEqual(['agents@1.0.0:hub:ready', 'other@1.0.0:hub:ready']);
+    expect(s.state().plugins[0]?.granted).toEqual(['agents.read']);
+    expect(other()).toBe(otherEntry);
+    // Once: the next return asks nothing.
+    const again = lists();
+    await s.linkBack();
+    expect(lists()).toBe(again);
+    // Stop showing whose answer was lost: the window stops showing it once the link is back; the other stays the same object.
+    lose = true;
+    expect(await s.hide('agents')).toBe('unanswered');
+    lose = false;
+    await s.linkBack();
+    expect(ids(s)).toEqual(['agents@1.0.0:hub:new', 'other@1.0.0:hub:ready']);
+    expect(pluginPanels(s.state().plugins).map((p) => p.id)).toEqual(['plugin.other.main']);
+    expect(other()).toBe(otherEntry);
+  });
+
+  // F519014: a read of the grants that answers after the window attached another hub changes nothing there.
+  it('drops a grants read again that answers after another hub was attached', async () => {
+    const first = fakeHub();
+    first.install('agents', '1.0.0', ['agents.read', 'theme.read']);
+    let lose = false;
+    let hold: ((v: void) => void) | undefined;
+    const held = new Promise<void>((r) => { hold = r; });
+    let gate = false;
+    const link: HubLink = {
+      async command(body) {
+        if (gate && body.pluginGrantList) await held;
+        const ok = await first.link.command(body);
+        if (lose && body.pluginGrantSet) throw new CommandError('node.offline', {}, true);
+        return ok;
+      },
+    };
+    const s = createPluginStore({ version: V });
+    await s.attachHub(link);
+    lose = true;
+    expect(await s.regrant('agents', ['agents.read'])).toBe('unanswered');
+    lose = false;
+    gate = true;
+    const back = s.linkBack();
+    // Meanwhile the window follows another hub, where the same plugin is installed and not shown.
+    const second = fakeHub();
+    second.install('agents', '1.0.0', ['agents.read', 'theme.read']);
+    await s.attachHub(second.link);
+    expect(ids(s)).toEqual(['agents@1.0.0:hub:new']);
+    hold?.();
+    await back;
+    expect(ids(s)).toEqual(['agents@1.0.0:hub:new']);
+  });
 });

@@ -13,7 +13,7 @@
 // on. Nothing is installed from a window.
 import type { Capability } from './capabilities';
 import { type GrantRecord, type GrantState, grant, grantState, granted, readGrants } from './grants';
-import { type Catalog, type HubLink, loadCatalogScreenshot, loadHubCatalog, loadHubGrants, loadHubPlugins } from './hub';
+import { type Catalog, type HubLink, loadCatalogScreenshot, loadHubCatalog, loadHubGrants, loadHubPlugins, readHubGrants } from './hub';
 import { pluginLinkDelivery } from './linkDelivery';
 import { type CheckedPlugin, type PackageResult, MANIFEST, MAX_PACKAGE_BYTES, checkPackage, readManifest } from './package';
 import { SAFE } from './safe';
@@ -57,6 +57,13 @@ function write(kv: KV | undefined, key: string, value: unknown): boolean {
   try { if (value === undefined) kv?.removeItem(key); else kv?.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
 }
 
+/** Whether two grants allow the same (the hub's form and the one this window made for a review differ only in what is not compared). */
+const sameGrant = (a: GrantRecord | undefined, b: GrantRecord | undefined): boolean => {
+  if (!a || !b) return a === b;
+  const set = (xs: readonly string[]) => [...xs].sort().join('\n');
+  return a.version === b.version && (a.packageSha256 ?? '') === (b.packageSha256 ?? '') && set(a.seen) === set(b.seen) && set(a.granted) === set(b.granted);
+};
+
 /** A grant command that failed: refused (`false`), or sent with no answer back, so the hub may have kept it (F519014). */
 const lost = (e: unknown): false | 'unanswered' => (answerLost((e ?? {}) as { code?: string; unanswered?: boolean }) ? 'unanswered' : false);
 
@@ -71,6 +78,9 @@ export function createPluginStore(env: PluginStoreEnv) {
   let hubs: readonly LoadedPlugin[] = [];
   let hub: HubLink | undefined;
   let hubTurn = 0;
+  // F519014: a grant change whose answer was lost; the hub's grants are read again once the link is back (`linkBack`), one read at a time.
+  let unsure = false;
+  let rereading = false;
   let started = safe;
   let activeTouched: Set<string> | undefined;
   const cache = new Map<string, CheckedPlugin>();
@@ -171,7 +181,7 @@ export function createPluginStore(env: PluginStoreEnv) {
       if (!h || !link || !sha256 || (reviewed && reviewed !== h.plugin)) return false;
       const m = h.plugin.manifest;
       const g = grant(m, allow);
-      try { await link.command({ pluginGrantSet: { pluginId: m.id, version: m.version, granted: [...g.granted], sha256 } }); } catch (e) { return lost(e); }
+      try { await link.command({ pluginGrantSet: { pluginId: m.id, version: m.version, granted: [...g.granted], sha256 } }); } catch (e) { const r = lost(e); unsure ||= !!r; return r; }
       if (turn !== hubTurn) return false;
       pluginLinkDelivery.discard(h.plugin);
       const saved = entry(h.plugin, '', g, sha256);
@@ -196,7 +206,7 @@ export function createPluginStore(env: PluginStoreEnv) {
       const h = hubOf(id);
       const turn = hubTurn;
       if (!h || !hub) return false;
-      try { await hub.command({ pluginGrantRemove: { pluginId: id } }); } catch (e) { return lost(e); }
+      try { await hub.command({ pluginGrantRemove: { pluginId: id } }); } catch (e) { const r = lost(e); unsure ||= !!r; return r; }
       if (turn !== hubTurn) return false;
       pluginLinkDelivery.discard(h.plugin);
       hubs = hubs.map((x) => (x.plugin === h.plugin ? entry(h.plugin, '', undefined, h.packageSha256) : x));
@@ -259,6 +269,34 @@ export function createPluginStore(env: PluginStoreEnv) {
       persist(plugins);
       set(plugins);
       return true;
+    },
+    /** The link to the hub is live again: after a grant change whose answer was lost, this window reads the person's grants again, so it
+     *  shows what the hub kept without the person opening it again (F519014). Only a plugin whose grant is not the one shown takes the
+     *  hub's (its panes start again, as after `regrant`); every other entry stays as it is. A read that fails changes nothing and is
+     *  tried again at the next return. Nothing without a lost answer. */
+    async linkBack(): Promise<void> {
+      const link = hub;
+      if (!unsure || !link || rereading) return;
+      rereading = true;
+      const turn = hubTurn;
+      try {
+        const given = await readHubGrants(link);
+        if (turn !== hubTurn) return;
+        unsure = false;
+        let changed = false;
+        hubs = hubs.map((x) => {
+          const g = given[x.plugin.manifest.id];
+          if (sameGrant(x.grant, g)) return x;
+          changed = true;
+          pluginLinkDelivery.discard(x.plugin);
+          return entry(x.plugin, '', g, x.packageSha256);
+        });
+        if (changed) show();
+      } catch {
+        // Not read: still unsure, so the next return of the link asks again.
+      } finally {
+        rereading = false;
+      }
     },
   };
 }

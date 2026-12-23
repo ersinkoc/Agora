@@ -1117,6 +1117,8 @@ export function App() {
     if (!api) { void pluginStore.attachHub(undefined); return; }
     if (live !== undefined) void pluginStore.attachHub({ command: (body) => api.command('', body) });
   }, [api, live !== undefined]); // eslint-disable-line react-hooks/exhaustive-deps
+  // F519014: a plugin grant change whose answer was lost is read again from the hub once the link is back.
+  useEffect(() => { if (link === 'live') void pluginStore.linkBack(); }, [link]);
   // What the agents cost so far, asked for by the owner's window only (#1044).
   const usage = useUsageReport(api, live !== undefined, pairing.owner);
   // ADR-0113 decision 6: the theme editor asks this hub for its community theme catalog once the window has the hub's first view (a

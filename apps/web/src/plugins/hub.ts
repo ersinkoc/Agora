@@ -61,11 +61,16 @@ export async function loadHubPlugins(hub: HubLink, version: string, cache: Map<s
   return out;
 }
 
-/** This person's grants as the hub keeps them, by plugin id; anything unreadable is left out (that plugin asks again). */
+/** This person's grants as the hub keeps them, by plugin id; anything unreadable is left out (that plugin asks again). None when the hub
+ *  could not be asked. */
 export async function loadHubGrants(hub: HubLink): Promise<Record<string, GrantRecord>> {
+  try { return await readHubGrants(hub); } catch { return Object.create(null) as Record<string, GrantRecord>; }
+}
+
+/** As `loadHubGrants`, but a read that failed throws, so it is never taken for "no grants" (F519014). */
+export async function readHubGrants(hub: HubLink): Promise<Record<string, GrantRecord>> {
   const out: Record<string, GrantRecord> = Object.create(null);
-  let grants: agora.v1.IPluginGrant[];
-  try { grants = (await hub.command({ pluginGrantList: {} })).pluginGrantList?.grants ?? []; } catch { return out; }
+  const grants: agora.v1.IPluginGrant[] = (await hub.command({ pluginGrantList: {} })).pluginGrantList?.grants ?? [];
   for (const g of grants) {
     if (!g.pluginId || !g.version) continue;
     const seen = (g.seen ?? []).filter(isCapability);
