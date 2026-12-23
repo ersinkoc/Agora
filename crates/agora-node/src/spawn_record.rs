@@ -411,6 +411,27 @@ pub fn spawned_as(
     }
 }
 
+/// Whether the process `recorded` names runs now ([`same_process`]): as it is now, `None` once it is surely gone (its number has no
+/// process, or another one), an error when the system does not say, as [`crate::ledger::Entry::process_gone`] judges it.
+fn runs_as(
+    recorded: &ProcessIdentity,
+    identity: &impl Fn(u32) -> io::Result<ProcessIdentity>,
+) -> io::Result<Option<ProcessIdentity>> {
+    match identity(recorded.pid) {
+        Ok(now) => Ok(Some(now).filter(|now| same_process(recorded, now))),
+        Err(e)
+            if e.kind() == io::ErrorKind::NotFound
+                || !agora_platform::process_exists(recorded.pid) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// How often [`reconcile`] tries to end one process whose name changes under it.
+const END_TRIES: usize = 3;
+
 /// What [`reconcile`] did with one row whose process still ran.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reconciled {
@@ -429,15 +450,18 @@ pub enum Reconciled {
 /// t-6465: at a node's start, after the holder's agents were taken up: each recorded process that still runs (matched by
 /// [`same_process`]) and whose agent the node does not run again (`taken_up`) is the interrupted agent's (written to the ledger as its
 /// process, with the time before its spawn) or is ended (`end`, only that very process): its agent was ended or forgotten, or runs as
-/// another process. A process that is gone is let go. Returns what was done with each that ran, and (t-6472, F2694) the rows whose
-/// process still runs but could not be handled now (the ledger not written, the end refused), for the next start.
+/// another process. A process that is surely gone is let go. Returns what was done with each that ran, and (t-6472, F2694) the rows
+/// whose process still runs, or may, but could not be handled now (the ledger not written, the end refused, its identity not to be
+/// read), for the next start.
+///
+/// `end` ends only the very process it is given, its name too. A launcher that hands over to the agent's program between the look and
+/// the end has another name by then: the end is refused, so the process is looked at again and ended as what it is now.
 pub fn reconcile(
     rows: Vec<Spawned>,
     ledger: &crate::ledger::Ledger,
     taken_up: &[&str],
     identity: impl Fn(u32) -> io::Result<ProcessIdentity>,
     end: impl Fn(&ProcessIdentity) -> io::Result<bool>,
-    alive: impl Fn(&ProcessIdentity) -> bool,
     now_ms: u64,
 ) -> (Vec<(String, Reconciled)>, Vec<Spawned>) {
     let mut done = Vec::new();
@@ -446,11 +470,13 @@ pub fn reconcile(
         if taken_up.contains(&row.agent.as_str()) {
             continue;
         }
-        let Some(now) = identity(row.process.pid)
-            .ok()
-            .filter(|now| same_process(&row.process, now))
-        else {
-            continue;
+        let mut now = match runs_as(&row.process, &identity) {
+            Ok(Some(now)) => now,
+            Ok(None) => continue,
+            Err(_) => {
+                left.push(row);
+                continue;
+            }
         };
         let outcome = match ledger.get(&row.agent) {
             _ if crate::supervisor::is_sign_in_terminal_id(&row.agent) => Reconciled::EndedSignIn,
@@ -458,23 +484,47 @@ pub fn reconcile(
             Some(e) if !e.interrupted() => Reconciled::EndedStopped,
             Some(e) => match e.process() {
                 Some(p) if p.pid == now.pid && p.started == now.started => continue,
-                Some(p) if alive(&p) => Reconciled::EndedDuplicate,
-                _ => Reconciled::Adopted,
+                // Never by its name: the process the ledger holds may have handed over since, too.
+                Some(p) => match runs_as(&p, &identity) {
+                    Ok(Some(_)) => Reconciled::EndedDuplicate,
+                    Ok(None) => Reconciled::Adopted,
+                    Err(_) => {
+                        left.push(row);
+                        continue;
+                    }
+                },
+                None => Reconciled::Adopted,
             },
         };
-        let handled = if outcome == Reconciled::Adopted {
-            ledger.set_process(&row.agent, Some(now.clone()), row.before_ms, now_ms)
-        } else {
-            end(&now).unwrap_or(false)
-        };
-        if handled {
-            done.push((row.agent, outcome));
-        } else if alive(&now) {
-            // Kept as it runs now, so the tick's look ([`SpawnRecord::settle`]) still finds it.
+        let mut tries = END_TRIES;
+        loop {
+            tries -= 1;
+            let handled = if outcome == Reconciled::Adopted {
+                ledger.set_process(&row.agent, Some(now.clone()), row.before_ms, now_ms)
+            } else {
+                end(&now).unwrap_or(false)
+            };
+            if handled {
+                done.push((row.agent, outcome));
+                break;
+            }
+            match runs_as(&now, &identity) {
+                Ok(None) => break,
+                Ok(Some(again)) => {
+                    let renamed = again.name != now.name;
+                    now = again;
+                    if renamed && tries > 0 {
+                        continue;
+                    }
+                }
+                Err(_) => {}
+            }
+            // Kept as it was last seen, so the tick's look ([`SpawnRecord::settle`]) still finds it.
             left.push(Spawned {
                 process: now,
                 ..row
             });
+            break;
         }
     }
     (done, left)
@@ -572,7 +622,6 @@ mod tests {
             &[],
             agora_platform::process_identity,
             agora_platform::kill_process_if_same,
-            agora_platform::process_still_running,
             2,
         );
         let status = child.wait().unwrap();
@@ -603,11 +652,136 @@ mod tests {
             &[],
             |_| Ok(later.clone()),
             |_| panic!("a process that is not the recorded one is never ended"),
-            |_| true,
             2,
         );
         let _ = std::fs::remove_dir_all(&d);
         assert!(done.is_empty() && left.is_empty());
+    }
+
+    /// A scratch ledger that holds `agents` interrupted.
+    fn interrupted(tag: &str, agents: &[&str]) -> (PathBuf, crate::ledger::Ledger) {
+        let d = std::env::temp_dir().join(format!("agora-spawned-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let ledger = crate::ledger::Ledger::open(&d, 1).unwrap();
+        for a in agents {
+            started(&ledger, a);
+        }
+        drop(ledger);
+        let ledger = crate::ledger::Ledger::open(&d, 3).unwrap();
+        (d, ledger)
+    }
+
+    fn row(agent: &str, process: ProcessIdentity) -> Spawned {
+        Spawned {
+            agent: agent.into(),
+            process,
+            before_ms: 5,
+        }
+    }
+
+    /// The process with pid 11 has the next of `names` at each look (the last one from then on), and is ended, as
+    /// [`agora_platform::kill_process_if_same`] does it, only under the name it has at that moment.
+    fn end_of_a_process_named(names: &[&str]) -> (Vec<(String, Reconciled)>, Vec<Spawned>, usize) {
+        let (d, ledger) = interrupted(&format!("handover-{}", names.join("-")), &[]);
+        let at = std::cell::Cell::new(0);
+        let name = || names[at.get().min(names.len() - 1)];
+        let asked = std::cell::Cell::new(0);
+        let (done, left) = reconcile(
+            vec![row("agent-1", proc(11, names[0]))],
+            &ledger,
+            &[],
+            |pid| {
+                let now = proc(pid, name());
+                at.set(at.get() + 1);
+                Ok(now)
+            },
+            |p| {
+                asked.set(asked.get() + 1);
+                Ok(p.name == name())
+            },
+            9,
+        );
+        let _ = std::fs::remove_dir_all(&d);
+        (done, left, asked.get())
+    }
+
+    /// Seen once under load: a launcher handed over between the look and the end, the end was refused under the old name, and the row
+    /// went although the process ran on.
+    #[test]
+    fn a_process_that_hands_over_between_the_look_and_the_end_is_ended_as_what_it_is_now() {
+        let ended = [("agent-1".to_string(), Reconciled::EndedForgotten)];
+        for (names, asked) in [
+            (&["sh"][..], 1),
+            (&["systemd-run", "agent"], 2),
+            (&["systemd-run", "env", "agent"], 3),
+        ] {
+            let (done, left, times) = end_of_a_process_named(names);
+            assert_eq!(done, ended, "{names:?}");
+            assert!(left.is_empty());
+            assert_eq!(times, asked, "{names:?}");
+        }
+        // One that never keeps a name is not chased for ever: it waits for the next start, never let go.
+        let (done, left, times) = end_of_a_process_named(&["a", "b", "c", "d", "e"]);
+        assert!(done.is_empty());
+        assert_eq!(left, [row("agent-1", proc(11, "d"))]);
+        assert_eq!(times, END_TRIES);
+    }
+
+    /// The process the ledger holds may have handed over since it was written: it still runs, so another one of the agent is a duplicate
+    /// and never takes its place in the ledger.
+    #[test]
+    fn a_ledger_process_under_another_name_now_still_makes_the_other_one_a_duplicate() {
+        let (d, ledger) = interrupted("ledger-handover", &["agent-1"]);
+        ledger.set_process("agent-1", Some(proc(33, "systemd-run")), 1, 2);
+        let ended = RefCell::new(Vec::new());
+        let (done, left) = reconcile(
+            vec![row("agent-1", proc(34, "agent"))],
+            &ledger,
+            &[],
+            |pid| Ok(proc(pid, "agent")),
+            |p| {
+                ended.borrow_mut().push(p.pid);
+                Ok(true)
+            },
+            9,
+        );
+        let held = ledger.get("agent-1").unwrap().process().unwrap().pid;
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(done, [("agent-1".to_string(), Reconciled::EndedDuplicate)]);
+        assert!(left.is_empty());
+        assert_eq!(*ended.borrow(), [34]);
+        assert_eq!(held, 33);
+    }
+
+    /// Only a process that is surely gone lets its row go: one the system will not name now is neither ended nor forgotten, and no
+    /// process is adopted while it is unknown whether the ledger's still runs.
+    #[test]
+    fn a_row_whose_process_cannot_be_looked_at_waits_for_the_next_start() {
+        let (d, ledger) = interrupted("unreadable", &["agent-2"]);
+        // A number that is taken: this process's own.
+        let own = std::process::id();
+        ledger.set_process("agent-2", Some(proc(own, "agent")), 1, 2);
+        let rows = vec![
+            row("agent-1", proc(own, "agent")),
+            row("agent-2", proc(own + 1, "agent")),
+            row("agent-3", proc(own + 2, "agent")),
+        ];
+        let (done, left) = reconcile(
+            rows.clone(),
+            &ledger,
+            &[],
+            |pid| match pid {
+                p if p == own => Err(io::Error::other("too many open files")),
+                p if p == own + 2 => Err(io::Error::from(io::ErrorKind::NotFound)),
+                _ => Ok(proc(pid, "agent")),
+            },
+            |_| panic!("nothing is ended"),
+            9,
+        );
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(done.is_empty());
+        assert_eq!(left, rows[..2]);
     }
 
     /// t-6472 (F2694): a row whose process still runs but could not be handled (the end refused) is kept for the next start, as the
@@ -631,7 +805,6 @@ mod tests {
             &[],
             agora_platform::process_identity,
             |_| Err(io::Error::other("refused")),
-            agora_platform::process_still_running,
             2,
         );
         assert!(done.is_empty());
@@ -651,7 +824,6 @@ mod tests {
             &[],
             agora_platform::process_identity,
             agora_platform::kill_process_if_same,
-            agora_platform::process_still_running,
             3,
         );
         let _ = child.kill();
@@ -971,7 +1143,6 @@ mod tests {
                 ended.borrow_mut().push(p.pid);
                 Ok(true)
             },
-            |p| p.pid == 33,
             9,
         );
         assert_eq!(
@@ -1021,7 +1192,6 @@ mod tests {
                 ended.borrow_mut().push(p.pid);
                 Ok(true)
             },
-            |_| false,
             9,
         );
         assert_eq!(

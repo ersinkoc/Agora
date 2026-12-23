@@ -456,7 +456,6 @@ impl Node {
                 &keep,
                 agora_platform::process_identity,
                 agora_platform::kill_process_if_same,
-                agora_platform::process_still_running,
                 now_ms(),
             );
             for (agent, what) in done {

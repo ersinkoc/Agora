@@ -6373,7 +6373,6 @@ mail = "stop"
             &[],
             agora_platform::process_identity,
             agora_platform::kill_process_if_same,
-            agora_platform::process_still_running,
             4,
         );
         assert_eq!(
