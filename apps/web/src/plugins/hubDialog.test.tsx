@@ -85,10 +85,10 @@ describe('a plugin installed on the hub in the plugins dialog', () => {
     expect(rows.length).toBe(2);
     const shadowed = document.querySelector('[data-plugin-replaced]');
     expect(shadowed?.textContent).toContain('Agent list');
-    expect(shadowed?.textContent).toContain('Replaced in this browser');
+    expect(shadowed?.textContent).toContain('Replaced in this window');
     expect(shadowed?.querySelector('button')).toBeNull();
     act(() => button('What it can see and do')?.click());
-    expect(document.querySelector('[data-plugin-replaces]')?.textContent).toContain("Replaces your Agora's Agent list in this browser");
+    expect(document.querySelector('[data-plugin-replaces]')?.textContent).toContain("Replaces your Agora's Agent list in this window");
     act(() => button('Cancel')?.click());
     pluginStore.remove('agents');
   });

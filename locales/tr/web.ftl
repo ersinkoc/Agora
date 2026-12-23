@@ -3989,7 +3989,7 @@ plugin-development = geliştirme
 plugin-frame-title = { $name } (eklenti)
 plugins-title = Eklentiler
 # t-935: changed with the English text; needs a native read.
-plugins-intro = Agora'nızın sahibinin kurduğu eklentiler ve bir dosyadan yüklediğiniz eklentiler (yalnızca bu tarayıcıda) her biri kendi korumalı bölmesinde çalışır. Yalnızca izin verdiklerinizi görürler; anahtarlarınızı, ağı ve sizi bekleyenleri asla göremezler. Birini bir bölmede göstermek için bölmenin Göster… menüsünü kullanın.
+plugins-intro = Agora'nızın sahibinin kurduğu eklentiler ve bir dosyadan yüklediğiniz eklentiler (bu pencerede tutulur) her biri kendi korumalı bölmesinde çalışır. Yalnızca izin verdiklerinizi görürler; anahtarlarınızı, ağı ve sizi bekleyenleri asla göremezler. Birini bir bölmede göstermek için bölmenin Göster… menüsünü kullanın.
 plugins-safe = Güvenli kip: hiçbir eklenti çalışmıyor ve yerleşik tema açık. Eklentilerinizi yeniden kullanmak için güvenli kipten çıkın.
 plugins-done = Tamam
 plugin-load = Dosyadan yükle…
@@ -4025,8 +4025,8 @@ plugin-show = Göster
 # t-935: changed with the English text; needs a native read.
 plugin-grant-failed = Agora'nız seçiminizi saklamadı. Pencereyi yeniden açıp bir kez daha deneyin.
 # t-935: changed with the English text; needs a native read.
-plugin-replaces-hub = Bu tarayıcıda Agora'nızın { $name } eklentisinin yerini, burada izin verdiklerinizle alır. Agora'nızınkini yeniden kullanmak için bunu kaldırın.
-plugin-replaced = Bu tarayıcıda aynı kimlikli bir geliştirme eklentisi bunun yerini aldı. Bunu yeniden kullanmak için o eklentiyi kaldırın.
+plugin-replaces-hub = Bu pencerede Agora'nızın { $name } eklentisinin yerini, burada izin verdiklerinizle alır. Agora'nızınkini yeniden kullanmak için bunu kaldırın.
+plugin-replaced = Bu pencerede aynı kimlikli bir geliştirme eklentisi bunun yerini aldı. Bunu yeniden kullanmak için o eklentiyi kaldırın.
 # t-935: changed with the English text; needs a native read.
 plugin-catalog-title = Agora'nızın kataloğundan
 # t-935: changed with the English text; needs a native read.
@@ -5552,7 +5552,7 @@ settings-file-bad = Bu, Agora'nın bu sürümünün okuyabileceği bir ayarlar d
 shell-settings-gpu = Daha keskin blok ve çizgi çizimi
 shell-settings-gpu-hint = Deneyin; yazı bozuk görünürse kapatın
 shell-settings-plugins-manage = Eklentileri yönet…
-shell-settings-plugins-none = Bu tarayıcıda eklenmiş eklenti yok.
+shell-settings-plugins-none = Bu pencerede eklenmiş eklenti yok.
 shell-settings-notifications-line = Bir ajan size ihtiyaç duyduğunda ya da işini bitirdiğinde bu pencerenin size nasıl haber verdiği. Bu pencerede saklanır.
 shell-settings-notifications-line-app = Bir ajan size ihtiyaç duyduğunda ya da işini bitirdiğinde bu uygulamanın size nasıl haber verdiği. Bu uygulamada saklanır.
 shell-settings-notify-off = Kapalı

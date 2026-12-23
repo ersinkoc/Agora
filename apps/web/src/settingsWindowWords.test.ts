@@ -7,7 +7,7 @@ const PER_WINDOW = ['idle-lock-hint', 'idle-lock-hint-no-password', 'keys-desc',
   'theme-sync-off', 'theme-sync-local', 'theme-sync-older', 'theme-sync-too-large', 'theme-sync-newer', 'layout-panel-plugin-missing',
   // t-13635: the sections' own lines say it the same way.
   'attention-settings-desc', 'sounds-desc', 'shell-settings-terminal-line', 'shell-settings-advanced-line', 'shell-settings-notifications-line',
-  'settings-file-hint'];
+  'settings-file-hint', 'plugins-intro', 'plugin-replaces-hub', 'plugin-replaced', 'shell-settings-plugins-none'];
 
 afterEach(() => setLanguage('en'));
 
