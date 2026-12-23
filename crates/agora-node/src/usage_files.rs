@@ -2110,7 +2110,7 @@ mod tests {
     /// own (its newest line names its session) and is read on from where it is: the lines counted before are not counted again.
     #[test]
     fn a_moved_file_taken_while_alone_stays_its_own_when_a_peer_comes_and_counts_nothing_twice() {
-        let d = tmp("moved-alone");
+        let d = tmp("moved-alone-peer");
         let work = d.join("work");
         std::fs::create_dir_all(&work).unwrap();
         let mut w = UsageWatcher::new(Some(d.clone()));
