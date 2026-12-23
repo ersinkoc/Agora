@@ -1,0 +1,1 @@
+- Clients that show only a tool call’s JSON-RPC error message now show the error code or the standard diagnostic. An unavailable team tool names the missing capability (t-13549).

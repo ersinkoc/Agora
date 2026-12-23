@@ -172,6 +172,26 @@ pub fn parse_line(line: &str) -> Result<Message, Error> {
     Ok(Message::Response { id, result })
 }
 
+/// Some clients expose only the diagnostic. Keep these protocol terms fixed across locales.
+/// Never promote arbitrary text from a peer into the diagnostic.
+fn diagnostic(code: i64, data: Option<&Value>) -> &str {
+    if let Some(name) = data.and_then(|d| d.get("code")).and_then(Value::as_str) {
+        if ErrorCode::ALL.iter().any(|known| known.as_str() == name) {
+            return name;
+        }
+    }
+    // JSON-RPC 2.0 section 5.1. Preserve the old fallback for unassigned numbers.
+    match code {
+        -32700 => "Parse error",
+        -32600 => "Invalid Request",
+        METHOD_NOT_FOUND => "Method not found",
+        -32602 => "Invalid params",
+        -32603 => "Internal error",
+        -32099..=-32000 => "Server error",
+        _ => "error",
+    }
+}
+
 /// Serialize to one line (no trailing newline).
 pub fn to_line(msg: &Message) -> String {
     let v = match msg {
@@ -183,8 +203,7 @@ pub fn to_line(msg: &Message) -> String {
         }
         Message::Response { id, result } => json!({"jsonrpc": "2.0", "id": id, "result": result}),
         Message::ErrorResponse { id, code, data } => {
-            // JSON-RPC requires a `message`; it is a fixed diagnostic string, never user-facing text.
-            let mut e = json!({"code": code, "message": "error"});
+            let mut e = json!({"code": code, "message": diagnostic(*code, data.as_ref())});
             if let Some(d) = data {
                 e["data"] = d.clone();
             }
@@ -348,6 +367,47 @@ mod tests {
         };
         assert_eq!(wire["id"], json!(4_294_967_303_u64));
         assert_eq!(wire["error"]["code"], json!(-4_294_967_301_i64));
+        assert_eq!(wire["error"]["message"], "error");
+    }
+
+    #[test]
+    fn error_messages_use_registered_codes_or_the_rpc_diagnostic() {
+        for (code, message) in [
+            (-32700, "Parse error"),
+            (-32600, "Invalid Request"),
+            (-32601, "Method not found"),
+            (-32602, "Invalid params"),
+            (-32603, "Internal error"),
+            (-32099, "Server error"),
+            (-32000, "Server error"),
+        ] {
+            for data in [
+                None,
+                Some(json!({"code": "an arbitrary note"})),
+                Some(json!({"code": 42})),
+            ] {
+                let error = Message::ErrorResponse {
+                    id: json!(7),
+                    code,
+                    data,
+                };
+                let Ok(wire) = serde_json::from_str::<Value>(&to_line(&error)) else {
+                    panic!("invalid JSON");
+                };
+                assert_eq!(wire["error"]["message"], message);
+                assert_eq!(parse_line(&to_line(&error)), Ok(error));
+            }
+        }
+        let error = Message::ErrorResponse {
+            id: json!(7),
+            code: -32602,
+            data: Some(json!({"code": "board.unavailable", "params": {}})),
+        };
+        let Ok(wire) = serde_json::from_str::<Value>(&to_line(&error)) else {
+            panic!("invalid JSON");
+        };
+        assert_eq!(wire["error"]["message"], "board.unavailable");
+        assert_eq!(parse_line(&to_line(&error)), Ok(error));
     }
 
     #[test]
@@ -362,7 +422,7 @@ mod tests {
         let Ok(wire) = serde_json::from_str::<Value>(&to_line(&m)) else {
             panic!("invalid JSON");
         };
-        assert!(wire["error"]["message"].is_string());
+        assert_eq!(wire["error"]["message"], "files.too_large");
         assert_eq!(wire["error"]["code"], json!(-32000));
         let Message::ErrorResponse { code, data, .. } = m else {
             panic!("expected an error response");

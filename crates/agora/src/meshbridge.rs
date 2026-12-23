@@ -1030,12 +1030,17 @@ mod tests {
             br#"[{"jsonrpc":"2.0","id":3,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/progress"},{"jsonrpc":"2.0","id":4,"method":"tools/list"}]"#,
         );
         let out = written(&seen);
-        let ids: Vec<serde_json::Value> = out
+        let replies: Vec<serde_json::Value> = out
             .lines()
-            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["id"].clone())
+            .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert_eq!(ids, [serde_json::json!(3), serde_json::json!(4)], "{out}");
-        assert_eq!(out.matches("mesh.unavailable").count(), 2, "{out}");
+        assert_eq!(replies.len(), 2, "{out}");
+        for (reply, id) in replies.iter().zip([3, 4]) {
+            assert_eq!(reply["id"], id, "{out}");
+            assert_eq!(reply["error"]["code"], -32000, "{out}");
+            assert_eq!(reply["error"]["data"]["code"], "mesh.unavailable", "{out}");
+            assert_eq!(reply["error"]["message"], "mesh.unavailable", "{out}");
+        }
         // Only notifications: one -32600 with id null, as the node answers such a batch, so the line is not met with silence.
         lock(&seen).clear();
         to_node(

@@ -325,7 +325,14 @@ fn a_shared_projects_agents_get_the_team_tools_and_the_hubs_board_answers_them()
     assert!(!c.has_team_tools());
     assert!(!c.has_team_tools());
     assert_eq!(hub.asked("team_status").len(), before + 1);
-    assert_eq!(c.call("team_status")["error"]["code"], -32602);
+    for name in ["team_status", "team_role"] {
+        let response = c.call(name);
+        let error = &response["error"];
+        assert_eq!(error["code"], -32602);
+        assert_eq!(error["message"], "protocol.capability_missing");
+        assert_eq!(error["data"]["code"], "protocol.capability_missing");
+        assert_eq!(error["data"]["params"]["capability"], "team.v1");
+    }
 
     // The link to the hub ended: the hub's team is not offered.
     server.mark_shared_for_test("p");

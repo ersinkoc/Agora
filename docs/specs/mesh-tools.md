@@ -412,6 +412,10 @@ refused. Protocol versions 2025-06-18, 2025-03-26 and 2024-11-05 are accepted; a
 and to call `workspace_status` when it starts and before it edits files others may touch.
 The caller is the agent the node bound to the connection; no argument can name another sender.
 
+For clients that show only the JSON-RPC error's `message`, it names the registered error code from `data.code` when present.
+Otherwise it uses the standard diagnostic for the number ([JSON-RPC 2.0 section 5.1](https://www.jsonrpc.org/specification#error_object)),
+or `error` for an unassigned number. Clients still use the numeric `code` and structured `data` for decisions.
+
 **Lines that are not one valid message** (#981, #984; JSON-RPC 2.0 sections 5.1 and 6). No line is met with silence unless JSON-RPC
 says so (a notification, or a response from the client). These are JSON-RPC's own error codes, with no `data`, not Agora error
 codes:
@@ -731,7 +735,7 @@ the node answers them itself (`agora-node::spawn`), not the broker. The caller i
 - **Malformed arguments**: an `agent_start`, `agent_wait` or `agent_output` argument that is missing or has the wrong type is a tool
   error `mesh.bad_argument` whose `name` is the argument (`kind`, `prompt`, `folder`, `node`, `worktree`, `options`, `settings`,
   `agent_id`, `state`, `timeout_s`, `lines`; `arguments` when they are not an object), not the JSON-RPC `-32602` other tools answer:
-  a client shows a JSON-RPC error's fixed `message` only, so the agent would not learn which argument to fix. Nothing is asked.
+  a client that shows only the diagnostic would miss the argument name. Nothing is asked.
 - **Prompt rules** (`protocol.invalid_message`, `field = prompt`): no control characters other than line breaks and tabs; no
   invisible characters (the list in `crates/agora-core/src/hidden-characters.txt`: Default_Ignorable_Code_Point and every format
   character, the line and paragraph separators and the private use areas; also refused in the requested `folder` and in the folder
@@ -1240,6 +1244,9 @@ change puts it on that board, keeping its cards and owners and leaving its Revie
 Roles (`leader`, `developer`, `reviewer`, `communications`, `board_keeper`) say what an agent is for and grant nothing. Until the
 node offers `team.v1` none of this is offered: no team tool is listed, `reviews` is refused, and the board's file stays as before.
 
+- A call to an unlisted `team_status` or `team_role` when the board does not offer team tools still returns JSON-RPC
+  `-32602`. Its `data` identifies `protocol.capability_missing` with `params.capability` set to `team.v1`. A tool that was offered
+  and whose board becomes unavailable can still return the tool error `board.unavailable`.
 - A node lists `team_status` and `team_role`, and `task_create`'s `reviews`, from the next line on while it offers `team.v1` and the
   caller's project is on its own board and not shared (t-2979).
 - A shared project's team is the hub's (ADR-0155 slice 3). Its agents are offered the same three while the hub answers them on the

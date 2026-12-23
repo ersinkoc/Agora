@@ -1672,7 +1672,18 @@ impl McpConnection {
                     agora_protocol::ErrorCode::MeshUnavailable,
                 )),
             ),
-            TEAM_STATUS_TOOL | TEAM_ROLE_TOOL if self.team => {
+            TEAM_STATUS_TOOL | TEAM_ROLE_TOOL if !self.team => {
+                // A stale tool list can outlive team support. Keep the existing RPC number.
+                Outcome::Reply(Message::ErrorResponse {
+                    id: id.clone(),
+                    code: INVALID_PARAMS,
+                    data: Some(json!({
+                        "code": agora_protocol::ErrorCode::ProtocolCapabilityMissing.as_str(),
+                        "params": {"capability": agora_protocol::handshake::TEAM_V1}
+                    })),
+                })
+            }
+            TEAM_STATUS_TOOL | TEAM_ROLE_TOOL => {
                 let Some(project) = mesh.agent_info(me).map(|a| a.project.clone()) else {
                     return done(Err(MeshError::UnknownAgent(me.as_str().to_string())));
                 };
@@ -2276,10 +2287,20 @@ mod tests {
                 .collect()
         };
         assert!(!listed(&mut a, &mut m).iter().any(|n| n == TEAM_STATUS_TOOL));
-        assert!(matches!(
-            call(&mut a, &mut m, 0, TEAM_ROLE_TOOL, json!({})),
-            Outcome::Reply(Message::ErrorResponse { .. })
-        ));
+        for tool in [TEAM_STATUS_TOOL, TEAM_ROLE_TOOL] {
+            let Outcome::Reply(Message::ErrorResponse { code, data, .. }) =
+                call(&mut a, &mut m, 0, tool, json!({}))
+            else {
+                panic!("expected an unavailable team tool");
+            };
+            assert_eq!(code, -32602);
+            assert_eq!(
+                data,
+                Some(json!({
+                    "code": "protocol.capability_missing", "params": {"capability": "team.v1"}
+                }))
+            );
+        }
         m.team_set_role(
             "p",
             0,
