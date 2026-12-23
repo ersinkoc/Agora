@@ -227,6 +227,60 @@ owner's Review decision (ADR-0169) runs only on a board with Review, and Set up 
   the window and checks the switch and its off confirm.
 
 
+## Amendment D (Proposed 2026-12-23, t-13725). Cards of a project on one machine stay after a restart
+
+Status: Proposed. It changes one sentence of Amendment A, "Projects that have never enabled local Review keep the existing behavior", and
+adds to [ADR-0039 Amendment B](0039-shared-project-board.md). No `schema/` change; one new capability name.
+
+**Why.** In a project with a checkout on one machine only, without Review and without a team, the node keeps the board in memory. After
+`agora down` and `agora`, also after an update, `task_list` is empty for the agents, while the window goes on showing the cards from the hub's
+record, "Doing" with their agent (F518958, seen in the update rehearsal of 2026-12-23). A new person with one machine meets this at the
+first update.
+
+**Decision.**
+
+1. **The node keeps these cards itself**, for every project that is neither on the board store of Amendment A nor shared. Keeping is not
+   Review: such a project gets no Review column, no team and no other route for its calls.
+2. **A second file**, `kept-tasks.json` in the data folder, owner-only, with its own version and the bounds of the board store (16 MiB, 4096
+   cards, 500 done cards per project; the oldest done cards go first). The board store stays as it is: a project there without Review is never
+   handed over and its calls never ask the hub, so using it would end sharing for these projects.
+3. **Written after the call, not in it**, by one writer that takes the changes of a moment together, and once more at a normal stop. A
+   machine that loses power can lose the last moment; the manual says how long that is, as measured. When a file cannot be written, or the
+   cards do not fit, the last good file stays, the board goes on in memory, and `agora doctor` says so.
+4. **At the start** the cards are read before agents are taken up. An agent that kept running, or waits to be woken, keeps its card. A card
+   of an agent that is gone is open again. Leases keep their own file and are not touched.
+5. **When the project becomes shared, no card is lost and none appears twice.** The node's answer to `BoardJoin` gives the cards away and
+   gets no receipt, and only the hub knows which card became which. So:
+   - The node marks the cards "being handed over" in the file before it answers, and does not work on them any more.
+   - It says the marked cards again, under the same ids, each time the hub asks for the join, which it does whenever the machine comes back to
+     a shared project. A hub that offers `board.join.repeat.v1` skips a card it took before.
+   - For that the hub writes down each card it takes (machine, project, old id, new id) in the same transaction as the card itself, and keeps
+     the line for 60 days, twice as long as a node says a card again. The record it has today is not enough: `LegacyTaskRetired` names the
+     card, but the hub forgets a machine's list when that machine's node starts anew (ADR-0039 Amendment D), which is the very moment a card
+     is said again. That rule stays; it is about old cards in the window. Card ids start from the clock, so a new card never has an old id.
+   - A marked card leaves the file 30 days after the last answer that carried it, not earlier: the node cannot see that an answer arrived, and
+     saying a card again costs nothing.
+   - A hub without that capability gets the cards once, as today. If the connection ended before the hub used the shared board with this
+     node again, the cards stay set aside in the file and `agora doctor` names them. They are never sent twice to it.
+   - The capability is an addition only. New hub and new node: as above. Old hub and new node: once, else set aside and named. New hub and
+     old node: as today, the node keeps nothing and says nothing twice.
+   - A project that stops being shared before the hub asked again keeps its marked cards set aside too, for the same reason.
+6. **When a team or Review is turned on**, the board store takes the cards and the project leaves this file.
+7. **A damaged file** is set aside whole, said in the log and by `agora doctor`, and the board starts empty.
+8. **An older release** does not know the file and behaves as today. After going forward again the file is as old as the way back: cards
+   finished in between are open again. The manual says this, and `agora doctor` names the file's age at the first start that reads it.
+9. **Cards already lost** before this are not guessed at: the node does not know them. They stay in the window, which has no action to remove
+   a card of a board that is neither shared nor on the board store. A way to clear them is a separate step and not part of this amendment.
+
+**Alternatives.** Always use the board store (ends sharing, see 2). Let the hub give the cards back (a node would depend on the hub for its own
+agents' work). Drop the cards before the join is answered (a crash in between loses them). A receipt for `BoardJoin` (clean, but a schema
+change; the repeat above needs none). Write inside the call (every task call would wait for the disk).
+
+**Tests.** A card made and claimed, then a restart: the same card with the same holder when the agent was kept, open when it is gone. A hard
+stop. A join after a restart; a join whose answer is lost, before and after the hub took it, with a hub that has the capability and one that
+has not: each card once, or set aside and named. A team turned on after a restart. A damaged file, a full one, one from before a downgrade.
+Forty agents changing cards: the time of a call and the writes per second before and after.
+
 ## Status of the build (2026-12-13, t-6792)
 
 Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-12-12-adr-sweep-0100-0176.md`); no decision is changed.

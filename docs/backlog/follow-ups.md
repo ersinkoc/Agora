@@ -15,6 +15,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The command reported the replacement ready, then failed removing the standby from startup (`systemctl`).
   Running `agora hub standby disable` separately succeeded.
 
+- **A person cannot change the board of a project on one machine in the window** (t-13725, **decision**). Without Review and without a
+  team, `apps/web/src/components/BoardView.tsx` (`editable`) offers no new card, move, edit or finish, so a card that the machine lost at a
+  restart (F518958) stays "Doing" there with no way to remove it. It belongs after [ADR-0125 Amendment
+  D](../adr/0125-review-a-task-before-accepting-it.md): editing cards that the machine forgets would be worse. The edits would go to
+  `crates/agora-node/src/mesh_server/server.rs` `edit_own_board`, which serves only a board on the board store today.
 - **Two web timing tests fail under load** (t-13602). In a whole vitest run with three workers on WHITE, `src/net/fleetMap.test.ts`
   "lays out 100 agents quickly" took 5.1 ms against its 4 ms limit, and `src/net/markdown.test.ts` "reads a long line of spaces in
   linear time" took 235 ms against 200. Both are green run alone. A limit measured against a baseline taken in the same run, or a
