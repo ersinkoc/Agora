@@ -875,6 +875,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **`pair_cli` on macOS, 2026-12-23.** Once in the full suite beside two Vitest workers,
+  `a_terminal_that_falls_behind_never_closes_a_round_opened_again_in_a_window` saw no terminal output in 60 s waiting for
+  "Waiting for a machine" from `pair open`, before either machine joined. With diagnostics on timeout the test passed 20 times alone
+  and all 16 tests passed in 20 runs alone and 10 beside two Vitest workers. Cause unknown. On recurrence check the terminal process
+  status and capture a sample if it is still running.
 - On Linux, `cards-theme-desktop-dark` differed by 28,552 pixels once (t-13301, 2026-12-22). The saved HTML
   had no folded count for `demo-login` where the matching draw had `data-folded` and `data-group-counts-one`.
   All changed pixels were in the project list. Compare load and font timing with the plugin case below before

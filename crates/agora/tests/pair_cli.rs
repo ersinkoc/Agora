@@ -191,11 +191,14 @@ impl Screen {
                 self.from = upto;
                 return got;
             }
-            assert!(
-                Instant::now() < end,
-                "never saw {needle:?} in {:?}",
-                &self.seen[self.from..]
-            );
+            if Instant::now() >= end {
+                let pid = self.pty.pid();
+                let status = self.pty.try_wait();
+                panic!(
+                    "never saw {needle:?} in {:?}; terminal pid {pid}, status {status:?}",
+                    &self.seen[self.from..]
+                );
+            }
             self.pump();
         }
     }
