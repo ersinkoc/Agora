@@ -72,8 +72,10 @@ describe('an Agents-list row', () => {
   it('leads with the avatar and trails the bare red bolt and the state; the changed files are words in its tooltip (t-4238)', () => {
     render();
     const row = host.querySelector<HTMLElement>('[data-agent-row="laptop/a1"]') as HTMLElement;
-    const avatar = row.firstElementChild as HTMLElement;
-    expect(avatar.classList.contains('kit-avatar')).toBe(true);
+    // t-13513: the logo in its state's ring, which took the place of the mark at the row's end.
+    const ring = row.firstElementChild as HTMLElement;
+    expect(ring.dataset.ring).toBe('needs-you');
+    const avatar = ring.querySelector('.kit-avatar') as HTMLElement;
     expect(avatar.querySelector('.kit-avatar__icon')).not.toBeNull(); // claude's mark
     expect(avatar.style.getPropertyValue('--avatar')).toBe('var(--agent-amber)');
     expect(avatar.querySelector('.kit-avatar__dot')).not.toBeNull(); // needs you
@@ -81,7 +83,8 @@ describe('an Agents-list row', () => {
     expect(row.querySelector('[data-files-changed]')).toBeNull();
     expect(row.title).toContain('6 files changed');
     expect(row.innerHTML).not.toContain('text-needs-you'); // nothing on the card is amber text
-    expect(row.lastElementChild?.classList.contains('kit-mark')).toBe(true); // the state's shape is last
+    expect(row.querySelector('.kit-mark')).toBeNull();
+    expect(row.querySelector('[data-agent-state-words]')?.textContent).toMatch(/^Needs you/); // the word stays for screen readers
     expect(row.getAttribute('aria-current')).toBe('true');
     expect(row.getAttribute('aria-pressed')).toBe('true');
     // A kind the node did not report comes from the name; the bolt is a bare icon (no chip), still one sign with its meaning as its name.
@@ -218,13 +221,17 @@ describe('pane tabs and bars', () => {
   it('names each agent tab with its avatar and its whole name, in its tooltip too', () => {
     act(() => root.render(<Harness ws={split} />));
     const tab = host.querySelector<HTMLElement>('#tab-p-a1') as HTMLElement;
-    expect(tab.firstElementChild?.classList.contains('kit-avatar')).toBe(true);
+    const ring = tab.firstElementChild as HTMLElement;
+    expect(ring.dataset.ring).toBe('needs-you');
+    expect(ring.title).toBe('Needs you');
+    expect(ring.querySelector('[data-state-words]')?.textContent).toBe('Needs you');
+    expect(ring.querySelector('.kit-avatar')).not.toBeNull();
     expect(tab.querySelector('[data-pane-name]')?.textContent).toBe('claude · amber');
     // t-3963: the kind leaves with its " · " (app.css `.pane-name`), never as "c.. · amber"; the colour word is a part of its own.
     expect(tab.querySelector('[data-pane-name] .pane-name__front')?.textContent).toBe('claude · ');
     expect(tab.querySelector('[data-pane-name] .pane-name__last')?.textContent).toBe('amber');
     expect(tab.title).toBe('claude · amber');
-    expect(tab.querySelector('.kit-mark')).not.toBeNull();
+    expect(tab.querySelector('.kit-mark')).toBeNull();
     // The bar is measured on its own (app.css `.pane-bar`). t-3977: split and maximize are in ⋯, not the bar; the bar's tools are the
     // agent's views (one segmented control, the one shown pressed) and ⋯.
     const bar = tab.closest('.pane-bar') as HTMLElement;

@@ -178,6 +178,8 @@ const STORES: Record<string, string> = {
   'net/teamStart.ts:version': 'kept: counter',
   'net/time.ts:formatters': 'constant',
   'net/files.ts:FAILURES': 'constant',
+  'net/agentLife.ts:timer': 'kept: clock',
+  'net/agentLife.ts:now': 'kept: clock',
   'net/tool.ts:BARE': 'constant',
   'net/view.ts:AUTO_OFF_WORDS': 'constant',
   'net/view.ts:AUTO_WORDS': 'constant',

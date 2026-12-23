@@ -1,3 +1,4 @@
+import { StateAvatar } from './StateAvatar';
 import { useMemo, useState } from 'react';
 import { t } from '../i18n';
 import { cpusWords, cpuWords, machineTable, memoryWords, staleResources, type TableSort } from '../net/agentResources';
@@ -6,7 +7,7 @@ import type { MachineFigures } from '../net/view';
 import { visible } from '../net/hidden';
 import { endedWithError, type AgentTileModel } from '../model';
 import { shownState } from './StateBadge';
-import { AgentAvatar, StatusPill } from './kit';
+import { StatusPill } from './kit';
 import { NoAskBadge } from './NoAskBadge';
 
 /** Whether the machine's use table has a row for this agent: it has a reading and runs. The machine page lists the other agents beside it, so each is listed once. */
@@ -55,7 +56,7 @@ export function MachineAgentUse({ agents, figures, now, open, href }: { agents: 
             return (
             <tr key={r.id} data-stale={stale ? '' : undefined}>
               <td><span className="agent-use__who">
-                <AgentAvatar accent={r.tile.accent} kind={r.tile.kind ?? r.tile.name} size="s" />
+                <StateAvatar agent={r.tile} say />
                 {href
                   ? <a className="agent-use__agent" href={href(r.id)}>{visible(r.name)}</a>
                   : <button type="button" className="agent-use__agent" onClick={() => open?.(r.id)}>{visible(r.name)}</button>}

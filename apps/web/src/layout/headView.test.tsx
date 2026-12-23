@@ -51,7 +51,7 @@ describe("a pane's head card, project first", () => {
     draw([agent('a')]);
     expect(who('a').dataset.headView).toBe('agent');
     expect(turn('a').getAttribute('aria-pressed')).toBe('false');
-    expect(who('a').querySelector('.state-ring')).toBeNull();
+    expect(who('a').querySelector<HTMLElement>('.state-ring--s')?.dataset.ring).toBe('working');
     expect(who('a').querySelector('.kit-pill')).not.toBeNull();
   });
 

@@ -1,7 +1,7 @@
 // Real-DOM check that nothing in a tab crosses the tab's frame (t-5159, the maintainer 2026-12-09: in a pane's tab strip the close ×
 // and the marks sometimes lay outside the tab). Part 1 draws the window's own Workspace (no hub) with tabs that carry every mark at
 // once: an agent number that names its machine ("Laptop #12", two agents share 12), the acts-without-asking bolt, the finished-unseen
-// check, the state's shape and the ×, beside a plugin's panel (its "plugin" marker). Cases: one tab group across the window at 1440,
+// check and the ×, beside a plugin's panel (its "plugin" marker). Cases: one tab group across the window at 1440,
 // 1024 and 390 px; a window split narrow (a 22 % group of two tabs at 1024 px); a lone tab in a 15 % group. Each with the tab of most
 // marks in front; a hidden × is measured where it lies (it keeps its room). Part 2 opens the development page (#/demo) and checks every other
 // tab-like row the window has: the left list's group tabs, Team chat's rooms, the Board's lanes, Settings' sections, at 1440 and 390 px.
@@ -145,7 +145,7 @@ async function paneCase(scheme, width, layout) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(400);
   const marks = await page.$$eval('.pane-tab', (tabs) => Math.max(...tabs.map((t) => t.querySelectorAll(':scope > :not([data-pane-name])').length)));
-  if (marks < 6) fail(`${label}: the richest tab holds ${marks} parts besides its name, not 6 (avatar, number, bolt, finished, state, ×)`);
+  if (marks < 5) fail(`${label}: the richest tab holds ${marks} parts besides its name, not 5 (avatar in its state's ring, number, bolt, finished, ×)`);
   const front = await page.evaluate(MEASURE, { sel: '.pane-tab', pane: true, debug: !!process.env.TAB_FRAME_DEBUG });
   if (front.tabs < 1) fail(`${label}: no pane tab in view`);
   for (const p of front.problems) if (p.startsWith('~')) console.log(`   ${label}: ${p.slice(2)}`); else fail(`${label}: ${p}`);

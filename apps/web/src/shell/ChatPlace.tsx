@@ -1,18 +1,18 @@
 // Team chat mailbox (t-5993; R4-4 t-4360): the second area lists what can be read (ADR-0024 Amendment C rule 2, t-11057): All messages
 // first, then the rooms and the direct talks; Main renders the 2-pane message list + reading pane & composer (never a modal), with the
 // filters (All · To me · From me · Needs a reply) as chips above the messages and Activity as one switch.
+import { StateAvatar } from '../components/StateAvatar';
 import { useContext, useEffect, useMemo } from 'react';
 import { Everyone, EveryoneRoom } from '../components/EveryoneRoom';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
-import { AgentAvatar, ListGroup, ListRow } from '../components/kit';
+import { ListGroup, ListRow } from '../components/kit';
 import { ChannelNotices, When } from '../components/TeamChat';
 import { TeamChatMailbox, type ChatFilter } from '../components/TeamChatMailbox';
 import { setChatFocus } from '../components/chatFocus';
 import { teamUnread } from '../components/UnreadChip';
 import { parseMailboxMessage } from '../components/chatMailboxParse';
 import { chatRooms, chatUnread, inChat, roomKey, talkPair, type ChatRoom, type ChatTalk } from '../net/chatRooms';
-import { agentKindOf } from '../net/fleet';
 import { visible } from '../net/hidden';
 import { isOwnPost, useMineVersion } from '../net/teamChatPost';
 import { HELD_MESSAGES, TEAM_CHANNEL, type MessageModel } from '../net/view';
@@ -123,7 +123,7 @@ export function ChatFolders({ fleet, messages, now, item, pick, marked = true }:
       {everyone && <ListRow current={marked && item === 'everyone'} onClick={() => pick('everyone')}
         leading={<Icon name="globe" className="size-4 text-accent" />} label={t('everyone-room')} />}
 
-      {c.agent && <ListRow current leading={<AgentAvatar accent={c.agent.accent} kind={agentKindOf(c.agent)} size="s" />}
+      {c.agent && <ListRow current leading={<StateAvatar agent={c.agent} say />}
         label={t('team-chat-for', { name: visible(c.agent.name) })} sub={visible(c.agent.machine)} />}
 
       {(rooms.length > 0 || channels.length > 0) && <ListGroup label={t('team-chat-folder-rooms')} count={rooms.length + channels.length} />}

@@ -10,6 +10,7 @@ import type { NoticeRowModel } from '../net/notices';
 import { TEAM_CHANNEL, type MessageModel } from '../net/view';
 import { kindOf } from './AgentTile';
 import { AgentAvatar, FilterField, RoleBadge, SegmentedControl, Tag, Toggle } from './kit';
+import { StateAvatar } from './StateAvatar';
 import { Icon } from './Icon';
 import { EmptyState } from './EmptyState';
 import { TaskRefContext } from './TaskRef';
@@ -519,7 +520,7 @@ export function TeamChatMailbox({
                 <Icon name="chevron" className="size-3.5 rotate-180" />{t('team-chat-back-list')}
               </button>
               <div className="chat-mailbox__reader-who">
-                {agent && <AgentAvatar accent={agent.accent} kind={kindOf(agent)} size="s" />}
+                {agent && <StateAvatar agent={agent} say />}
                 <div className="chat-mailbox__reader-meta">
                   <div className="chat-mailbox__reader-line">
                     <strong>{fromText}</strong>

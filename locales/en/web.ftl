@@ -27,6 +27,11 @@ state-finished = Finished
 state-idle = Idle
 state-unknown = Unknown
 state-failed = Ended with an error
+state-quiet = Working, quiet for { $minutes } min
+state-quiet-short = Quiet { $minutes } min
+state-waiting-tool = Waiting for { $tool }, { $minutes } min
+state-doing-long = { $doing }, { $minutes } min
+state-quiet-tool = Working. No sign from it for { $minutes } min; it may be waiting for a tool.
 
 agent-on-machine = on { $machine }
 agent-workspace = Workspace { $name }

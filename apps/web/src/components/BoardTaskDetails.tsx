@@ -19,6 +19,7 @@ import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { AgentAvatar, Button, Callout, RoleBadge, StatusPill, Tag } from './kit';
 import { draftsCleared } from '../net/reloadDrafts';
+import { StateAvatar } from './StateAvatar';
 import { restoreDialogFocus } from './kit/dialogFocus';
 import { useAgentRoles } from './useAgentRole';
 import { useFormerLeader } from './useFormerLeader';
@@ -53,7 +54,7 @@ function Holder({ task, onOpened }: { task: BoardTaskModel; onOpened: () => void
     <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-holder')}</h3>
     {/* The name is never cut: on a narrow window the state moves to the next line instead. */}
     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
-      {task.ownerAvatar ? <AgentAvatar {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0 text-muted" />}
+      {task.ownerTile ? <StateAvatar agent={task.ownerTile} /> : task.ownerAvatar ? <AgentAvatar {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0 text-muted" />}
       <bdi className="min-w-0 wrap-anywhere">{name}</bdi>
       {task.owner && <RoleBadge {...role} />}
       {task.ownerState && <StatusPill state={task.ownerState} />}

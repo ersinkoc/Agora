@@ -9,7 +9,8 @@ import type { BoardModel, MachineModel } from '../net/view';
 import { projectBoard } from '../net/view';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { Icon } from './Icon';
-import { AgentAvatar, StatusPill, Pill, Toggle } from './kit';
+import { StatusPill, Pill, Toggle } from './kit';
+import { StateAvatar } from './StateAvatar';
 import { TeamContext } from './ProjectTeam';
 import { shownState } from './StateBadge';
 
@@ -181,7 +182,7 @@ function TeamCard({ node, role, first, machineName, onOpen, onTask, onKey, badge
   return <article className={`team-card${node.running ? '' : ' team-card--stopped'}`} data-team-node={node.id} data-team-role={role}>
     <button type="button" className="team-card__open" data-team-focus tabIndex={first ? 0 : -1} disabled={!agent} onKeyDown={onKey}
       onClick={() => agent && onOpen(agent.id)} aria-label={t('team-map-open', { name })}>
-      {agent && <AgentAvatar accent={agent.accent} kind={agent.kind ?? ''} size="s" />}
+      {agent && <StateAvatar agent={agent} />}
       <span className="team-card__name" dir="auto">{name}</span>
     </button>
     <div className="team-card__line">

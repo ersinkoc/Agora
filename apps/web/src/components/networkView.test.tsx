@@ -52,8 +52,8 @@ describe('My machines as cards (redesign PR 9)', () => {
   beforeEach(() => setLanguage('en'));
 
   it('has no animated or decorative links: no diagram, no dashes, nothing that loops', () => {
-    // The state marks are the one motion allowed (the working pulse, the needs-you mark); everything else is still.
-    const html = page({ pairing: galleryPairing }).replace(/<svg class="state__mark".*?<\/svg>/g, '');
+    // The state marks and the rings round the agents' logos are the one motion allowed; everything else is still.
+    const html = page({ pairing: galleryPairing }).replace(/<svg class="(state__mark|state-ring__line)".*?<\/svg>/g, '');
     expect(html).not.toContain('net-link');
     expect(html).not.toContain('stroke-dasharray');
     expect(html).not.toMatch(/<animate|<path d="M0 /);

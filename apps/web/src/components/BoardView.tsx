@@ -14,6 +14,7 @@ import { GiveButton, useCanGive } from './GiveTask';
 import { giveAsk, giveTaskOf, offersLocalGive } from '../net/give';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, Button, EmptyState, FilterField, RoleBadge, SegmentedControl, StatusMark, StatusPill, Tag, type Tone } from './kit';
+import { StateAvatar } from './StateAvatar';
 import { useAgentRoles } from './useAgentRole';
 import { TaskAnchor, TaskContextButton } from './TaskAnchor';
 import { assignMachineColours, defaultMachineColour, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
@@ -108,11 +109,11 @@ function TaskChips({ task, colours }: { task: BoardCard; colours: ReadonlyMap<st
   // (the word in its tooltip and for a screen reader), so the agent's name keeps the room; a wide card shows the pill.
   return <div className="board-chips flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
     {task.owner && <span className="board-holder inline-flex max-w-full items-center gap-1.5 rounded-s bg-surface-0 px-1.5 py-0.5 text-caption text-muted" data-board-holder="">
-      {task.ownerAvatar ? <AgentAvatar {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0" />}
+      {task.ownerTile && task.status === 'claimed' ? <StateAvatar agent={task.ownerTile} /> : task.ownerAvatar ? <AgentAvatar {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0" />}
       <span className="min-w-0 truncate" dir="auto" title={visible(task.owner)}>{plain(task.owner, OWNER_MAX)}</span>
       {task.status === 'claimed' && task.ownerState && <>
         <span className="board-holder__pill"><StatusPill state={task.ownerState} /></span>
-        <span className="board-holder__mark"><StatusMark state={task.ownerState} /></span>
+        <span className="board-holder__mark">{task.ownerTile ? <span className="sr-only">{t(`state-${task.ownerState}`)}</span> : <StatusMark state={task.ownerState} />}</span>
       </>}
     </span>}
     {/* ADR-0155 point 10: the holder's role in the project's team. */}

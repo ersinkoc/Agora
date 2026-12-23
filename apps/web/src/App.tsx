@@ -35,6 +35,7 @@ import { JobActionsContext, type JobActions } from './components/jobActions';
 import { preloadMachineJobs } from './components/DeferredMachineJobs';
 import { JOB_CAPABILITY, jobIdBytes } from './net/jobs';
 import { PairRequest } from './components/PairRequest';
+import { WindowCutOff } from './net/agentLife';
 import { CommandError, connectLive, type CommandBody, type Live, type LinkState } from './net/live';
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant, type GrantAsk } from './net/grant';
@@ -2121,6 +2122,7 @@ export function App() {
     <GiveNotices.Provider value={giveNoticesUi}>
     <GiveContext.Provider value={giveApi}>
     <OpenCardDesigns.Provider value={openCardDesigns}>
+    <WindowCutOff.Provider value={!!hub && link !== 'live'}>
     <CardBoards.Provider value={boardList}><CardSessionSource.Provider value={loadAgentSessions}>
     <TeamContext.Provider value={teamOverLink}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
@@ -2221,6 +2223,7 @@ export function App() {
     </ProjectStartContext.Provider></ProjectAddContext.Provider>
     </FlowContext.Provider></LeaderMenu></TeamContext.Provider>
     </CardSessionSource.Provider></CardBoards.Provider>
+    </WindowCutOff.Provider>
     </OpenCardDesigns.Provider>
     </GiveContext.Provider>
     </GiveNotices.Provider>

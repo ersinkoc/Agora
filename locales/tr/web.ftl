@@ -27,6 +27,11 @@ state-finished = Bitti
 state-idle = Boşta
 state-unknown = Bilinmiyor
 state-failed = Hatayla bitti
+state-quiet = Çalışıyor, { $minutes } dk'dır sessiz
+state-quiet-short = { $minutes } dk sessiz
+state-waiting-tool = { $tool } bekleniyor, { $minutes } dk
+state-doing-long = { $doing }, { $minutes } dk
+state-quiet-tool = Çalışıyor. { $minutes } dakikadır ondan bir işaret yok; bir aracı bekliyor olabilir.
 
 agent-on-machine = { $machine } üzerinde
 agent-workspace = Çalışma alanı: { $name }

@@ -1,3 +1,4 @@
+import { StateAvatar } from './StateAvatar';
 import { copyOrSay } from '../net/copyRefused';
 import { MachineAgentUpdates, UpdateAllAgentsButton, type AgentUpdates } from './MachineAgentUpdates';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -29,7 +30,7 @@ import { restartable } from '../net/nodeRestart';
 import { ForgetMachines } from './ForgetMachines';
 import { HelperGrants, type HelperGrant } from './HelperGrants';
 import { Icon } from './Icon';
-import { AgentAvatar, BrandMark, Button, Callout, ListRow, Pill, StatusPill } from './kit';
+import { BrandMark, Button, Callout, ListRow, Pill, StatusPill } from './kit';
 import { NoAskBadge } from './NoAskBadge';
 import { PairWindowControl, type PairingUi } from './Pairing';
 import type { MachinePart } from '../shell/machineItem';
@@ -475,8 +476,8 @@ function MachineSection({ title, children }: { title: string; children: ReactNod
 function MachineAgents({ agents }: { agents: readonly AgentTileModel[] }) {
   return <ul className="m-0 grid list-none grid-cols-1 gap-0.5 p-0">
     {agents.map((a) => <li key={a.id}><ListRow href={`#/agent/${encodeURIComponent(a.id)}`} label={visible(a.name)}
-      leading={<AgentAvatar accent={a.accent} kind={a.kind ?? a.name} size="s" />}
-      meta={<>{!a.closed && <NoAskBadge agent={a} nested />}<StatusPill state={shownState(a).state} label={shownState(a).short} failed={endedWithError(a)} /></>} /></li>)}
+      leading={<StateAvatar agent={a} />}
+      meta={<>{!a.closed && <NoAskBadge agent={a} nested />}<StatusPill state={shownState(a).state} label={shownState(a).short} failed={endedWithError(a)} ringed /></>} /></li>)}
   </ul>;
 }
 

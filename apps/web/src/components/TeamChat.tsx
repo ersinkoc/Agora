@@ -16,6 +16,7 @@ import { OWNER_MAX, plain, TITLE_MAX, plainProse } from './boardColumns';
 import { Icon } from './Icon';
 import { kindOf } from './AgentTile';
 import { AgentAvatar, RoleBadge, Tag } from './kit';
+import { StateAvatar } from './StateAvatar';
 import { useAgentRoles } from './useAgentRole';
 import { isOwnPost, useMineVersion } from '../net/teamChatPost';
 
@@ -201,7 +202,8 @@ function MessageReader({ m, agent, now, onClose, returnTo }: { m: MessageModel; 
         <Dialog.Content aria-describedby={undefined} className="team-reader"
           onCloseAutoFocus={(e) => { e.preventDefault(); const row = returnTo.current; (row?.isConnected ? row : document.querySelector<HTMLElement>('button.team-msg'))?.focus(); }} onKeyDown={(e) => { if (e.key === 'Escape') e.stopPropagation(); }}>
           <header className="team-reader__head">
-            <Avatar m={m} agent={agent} size="l" />
+            {/* Its sender as it is now; the rows of the list show who wrote, not what each one does. */}
+            {agent ? <StateAvatar agent={agent} size="l" say /> : <Avatar m={m} size="l" />}
             <div className="min-w-0 flex-1">
               <Dialog.Title className="team-reader__title">{fromLabel(m)}</Dialog.Title>
               <p className="team-msg__line m-0"><span className="team-msg__to">{toLabel(m)}</span><Meta m={m} /><When atMs={m.atMs} now={now} /></p>

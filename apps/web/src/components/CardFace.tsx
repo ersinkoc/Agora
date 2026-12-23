@@ -1,3 +1,4 @@
+import { QuietNote, StateAvatar } from './StateAvatar';
 import { createContext, useContext, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import { agentKind, endedWithError, shownExitCode, type AgentTileModel } from '../model';
@@ -16,7 +17,7 @@ export const cardEdge = (accent: string | undefined): CSSProperties =>
   ({ '--agent-edge': !accent || /--agent-(amber|rose)\b/.test(accent) ? 'var(--border)' : accent }) as CSSProperties;
 import { ActivityStrip } from './cardActivity';
 import { Icon, type IconName } from './Icon';
-import { AgentAvatar, StatusMark } from './kit';
+import { StatusMark } from './kit';
 import { roleIcons, roleWords } from './kit/RoleBadge';
 import { wakeDetails } from './UnreadChip';
 import { reachWords } from './NoMailChip';
@@ -197,7 +198,7 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
   };
   return <>
     {side && <span className="card-spine" title={visible(side)}>{visible(side)}</span>}
-    {logo !== 'none' && <AgentAvatar role={role} kind={agentKind(a)} accent={a.accent} needsYou={needs} size={logo === 'large' ? 'l' : 's'} />}
+    {logo !== 'none' && <StateAvatar agent={a} role={role} needsYou={needs} size={logo === 'large' ? 'l' : 's'} say />}
     <span className="card-copy" data-spacing={layout.spacing} data-density={layout.density}>
       {lines.map((line, i) => <span key={i} className="card-line">{line.map(render)}</span>)}
       {layout.density === 'rich' && <span className="card-line card-strips">
@@ -210,6 +211,7 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
     </span>
     <CardNoAsk agent={a} />
     {!preview && !a.closed && <FinishedMark agentId={a.id} compact />}
-    <StatusMark state={shownState(a).state} label={shownState(a).word} failed={endedWithError(a)} />
+    <QuietNote agent={a} className="text-xs text-muted" />
+    {logo === 'none' && <StatusMark state={shownState(a).state} label={shownState(a).word} failed={endedWithError(a)} />}
   </>;
 }

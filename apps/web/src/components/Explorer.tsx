@@ -1,4 +1,5 @@
 import { searchFold } from '../searchFold';
+import { QuietNote, StateAvatar } from './StateAvatar';
 import { RestartClosed } from './RestartClosed';
 import { foldProjectId } from '../terminal/typingGrant';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
@@ -335,7 +336,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     <div className="group relative flex items-center">
     {back && !sheet ? back
     : isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
-      <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
+      <StateAvatar agent={a} needsYou={a.state === 'needs-you'} say />
       <input type="text" autoFocus defaultValue={a.name} maxLength={MAX_AGENT_NAME * 2} placeholder={visible(a.autoName ?? a.name)}
         aria-label={t('agent-rename-field', { name: visible(a.autoName ?? a.name) })} title={t('agent-rename-hint')}
         className="min-w-0 flex-1 rounded-xs px-1 py-0 text-[0.8125rem]"
@@ -348,7 +349,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     </div>
     : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${showsNoAsk(a) ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
       {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number: numbers.get(a.id), role: roles.get(a.id), doing, now, stale, title: session?.title }} /> : <>
-      <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
+      <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
         <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
           {/* The name gives way before its number does (t-2346). */}
@@ -389,7 +390,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       </span>
       <CardNoAsk agent={a} />
       <FinishedMark agentId={a.id} compact />
-      <StatusMark state={shownState(a).state} label={shownState(a).word} />
+      <QuietNote agent={a} className="flex-none text-xs font-normal text-muted" />
       </>}
     </button>}
     {/* Rename and Close agent: the target is this card's agent. Shown on hover, while the card or they have keyboard focus (t-4157: Tab goes
@@ -593,11 +594,10 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
             <button type="button" data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={endedWithError(a) ? 'failed' : a.state} style={cardEdge(a.accent)}
               className={layout ? 'ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap' : 'ide-row min-w-0 flex-1'} aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} title={`${visible(a.machine)} · ${visible(a.workspace)}`}>
               {layout ? <CardFace layout={layout} facts={{ agent: a, machine: machineOf.get(machineKey(a)), number: numbers.get(a.id), role: roles.get(a.id), now, stale }} /> : <>
-              <span className="opacity-60"><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span>
+              <span className="opacity-60"><StateAvatar agent={a} say /></span>
               <span className="min-w-0 flex-1 truncate text-muted">{visible(a.name)}</span>
               <AgentNumber label={numbers.get(a.id)} />
               <span className="flex-none text-xs font-normal text-muted">{a.endedMs ? agoShort(a.endedMs, now) : ''}</span>
-              <StatusMark state="finished" failed={endedWithError(a)} />
               </>}
             </button>
             <RestartClosed agent={a} compact />

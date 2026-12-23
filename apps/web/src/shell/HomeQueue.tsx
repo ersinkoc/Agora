@@ -3,6 +3,7 @@
 // messages their agents have not read) and, last, the Overview. The main area shows the chosen one: a request with Allow and Deny, a machine
 // asking to join, a report with Accept and Return to Backlog, or the Overview, today's agents by state. Answers are the same signed ones the old
 // Needs you place and the Board send, through the same components (NeedsRequest, PairRequest, BoardReview): no row answers anything.
+import { StateAvatar } from '../components/StateAvatar';
 import { Fragment, useContext, useEffect, useMemo } from 'react';
 import { t } from '../i18n';
 import { AskTimes } from '../components/AskTimes';
@@ -14,14 +15,13 @@ import { Details } from '../components/Inspector';
 import { FleetConsole } from '../components/FleetConsole';
 import { GiveRefusedCards } from '../components/GiveRefusedCard';
 import { Icon } from '../components/Icon';
-import { AgentAvatar, ListGroup, ListRow } from '../components/kit';
+import { ListGroup, ListRow } from '../components/kit';
 import { AgentTile } from '../components/AgentTile';
 import { CloseConfirm } from '../components/CloseAgent';
 import { PairRequest } from '../components/PairRequest';
 import { peerText } from '../components/pairChoice';
 import { useAgentMenu } from '../components/agentMenu';
 import { teamUnread } from '../components/UnreadChip';
-import { agentKindOf } from '../net/fleet';
 import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeDefault, homeNeedsItem, homeReviewItem, needsCount, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents, type ReviewEntry, UNREAD_SHOWN } from '../net/homeQueue';
 import { visible } from '../net/view';
 import { visibleText } from '../net/untrustedText';
@@ -88,7 +88,7 @@ export function HomeSecond(p: PlaceProps) {
           const detail = `${x.machineName ? `${visible(x.machineName)} · ` : ''}${t(`office-asks-${askKind(x)}`)}`;
           const a = it.agent;
           return <ListRow key={it.key} current={nav.item === homeNeedsItem(it.key)} onClick={() => choose(homeNeedsItem(it.key))} menu={a ? menuFor(a) : undefined}
-            leading={a ? <AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" /> : <Icon name="bell" className="size-4 text-needs-you" />}
+            leading={a ? <StateAvatar agent={a} say /> : <Icon name="bell" className="size-4 text-needs-you" />}
             label={visible(x.agentName || x.machineName || x.action)}
             sub={<span className="flex min-w-0 items-baseline gap-1">
               <span className="min-w-0 truncate" title={detail}>{detail}</span>
@@ -103,7 +103,7 @@ export function HomeSecond(p: PlaceProps) {
         }
         // An agent that waits in its terminal: its row opens the agent, where the question is.
         const a = it.agent;
-        return <ListRow key={it.key} onClick={() => actions.openAgent(a.id)} menu={menuFor(a)} leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />}
+        return <ListRow key={it.key} onClick={() => actions.openAgent(a.id)} menu={menuFor(a)} leading={<StateAvatar agent={a} say />}
           label={visible(a.name)} sub={[a.machine, a.project].filter(Boolean).map((s) => visible(s as string)).join(' · ')} meta={<span aria-hidden className="shell-dot shell-dot--needs" />} />;
       })}
       {reviews.length > 0 && <ListGroup label={t('board-review-label')} count={reviews.length} />}

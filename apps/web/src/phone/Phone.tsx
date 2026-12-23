@@ -1,3 +1,4 @@
+import { QuietNote, StateAvatar } from '../components/StateAvatar';
 import { fadeTools } from '../components/kit/scrollFade';
 import { TerminalSurface } from '../components/TerminalSurface';
 import { GiveRefusedCards, useGiveNoticeCount } from '../components/GiveRefusedCard';
@@ -371,7 +372,7 @@ function AgentRow({ agent: a, doing, onOpen }: { agent: AgentTileModel; doing?: 
   return (
     <li>
       <button type="button" className={`phone-row${a.closed ? ' phone-row--closed' : ''}`} onClick={() => onOpen(a.id)}>
-        <AgentAvatar role={roles.get(a.id)} accent={a.accent || 'var(--agent-slate)'} kind={kindOf({ kind: a.kind, name: a.name })} needsYou={a.state === 'needs-you' && !a.closed} />
+        <StateAvatar agent={a} size="m" role={roles.get(a.id)} needsYou={a.state === 'needs-you' && !a.closed} />
         <span className="min-w-0 flex-1">
           {/* t-5806: its team role after the name, one letter (the word is its accessible name and tooltip); the name gives way first. */}
           <span className="flex min-w-0 items-center gap-1.5">
@@ -388,7 +389,8 @@ function AgentRow({ agent: a, doing, onOpen }: { agent: AgentTileModel; doing?: 
         <NoAskBadge agent={a} />
         <AsksLessChip agent={a} />
         <FinishedMark agentId={a.id} />
-        <StatusPill state={shownState(a).state} label={shownState(a).short} failed={endedWithError(a)} />
+        <QuietNote agent={a} className="flex-none text-caption text-muted" />
+        <StatusPill state={shownState(a).state} label={shownState(a).short} failed={endedWithError(a)} ringed />
         <Icon name="chevron" className="size-4 flex-none text-muted rtl:rotate-180" />
       </button>
     </li>

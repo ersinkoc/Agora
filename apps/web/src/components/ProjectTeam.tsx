@@ -28,7 +28,8 @@ import { GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { RoleStart, roleStartChoices } from './roleStart';
 import { PermissionDialog, type PermissionChoice } from './TeamPermission';
-import { AgentAvatar, Button, Callout, EmptyState, Pill, StatusPill, Tag } from './kit';
+import { Button, Callout, EmptyState, Pill, StatusPill, Tag } from './kit';
+import { StateAvatar } from './StateAvatar';
 import { shownState } from './StateBadge';
 const Specialists = lazyPart(() => import('./Specialists'));
 
@@ -93,7 +94,7 @@ function Member({ row, machines, act }: { row: TeamRow<AgentTileModel>; machines
   const machine = agent?.machine ?? visible(machines.get(member.identity.node) ?? member.identity.node);
   return <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 first:border-t-0 first:pt-0"
     data-team-member={`${member.identity.node}/${member.identity.agent}`} data-team-state={row.state}>
-    {agent ? <AgentAvatar accent={agent.accent} kind={agent.kind ?? ''} size="s" /> : <Icon name="terminal" className="size-4 shrink-0 text-muted" />}
+    {agent ? <StateAvatar agent={agent} /> : <Icon name="terminal" className="size-4 shrink-0 text-muted" />}
     <span className="grid min-w-32 flex-1 basis-32 gap-0.5">
       <span dir="auto" className="truncate text-sm font-medium text-ink" title={agent ? visible(agent.name) : undefined}>
         {agent ? visible(agent.name) : t('team-member-unseen', { agent: visible(member.identity.agent), machine })}
@@ -173,7 +174,7 @@ function ChooseDialog({ leader, candidates, ineligible = [], current, busy, erro
             <div role="radiogroup" aria-label={t('team-agent-label')} className="grid max-h-72 gap-1 overflow-auto">
               {candidates.map((c) => <button key={c.agent.id} type="button" role="radio" aria-checked={c.agent.id === chosen} data-team-candidate={c.agent.id}
                 className={`kit-row min-h-11 w-full text-start ${c.agent.id === chosen ? 'ring-2 ring-inset ring-accent' : ''}`} onClick={() => setChosen(c.agent.id)}>
-                <AgentAvatar accent={c.agent.accent} kind={c.agent.kind ?? ''} size="s" />
+                <StateAvatar agent={c.agent} say />
                 <span className="kit-row__label" dir="auto">{visible(c.agent.name)}</span>
                 <span className="kit-row__meta" dir="auto">{c.agent.machine}</span>
               </button>)}
@@ -183,7 +184,7 @@ function ChooseDialog({ leader, candidates, ineligible = [], current, busy, erro
                 return (
                   <div key={item.agent.id} aria-disabled="true" data-team-ineligible={item.agent.id}
                     className="kit-row min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-1 opacity-60">
-                    <AgentAvatar accent={item.agent.accent} kind={item.agent.kind ?? ''} size="s" />
+                    <StateAvatar agent={item.agent} say />
                     <span className="grid min-w-0 flex-1 basis-32">
                       <span className="kit-row__label" dir="auto">{visible(item.agent.name)}</span>
                       <span className="truncate text-caption text-muted" dir="auto" data-team-reason="">{reasonText(item.reason)}</span>
@@ -224,7 +225,7 @@ function StartedMember({ row, machines, busy, give, forget }: { row: RoleStartRo
   const machine = agent?.machine ?? visible(machines.get(node) ?? node);
   return <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 first:border-t-0 first:pt-0"
     data-team-start={start.agentKey} data-team-start-state={state}>
-    {agent ? <AgentAvatar accent={agent.accent} kind={agent.kind ?? ''} size="s" /> : <Icon name="plus" className="size-4 shrink-0 text-muted" />}
+    {agent ? <StateAvatar agent={agent} /> : <Icon name="plus" className="size-4 shrink-0 text-muted" />}
     <span className="grid min-w-32 flex-1 basis-32 gap-0.5">
       <span dir="auto" className="truncate text-sm font-medium text-ink">{agent ? visible(agent.name) : t('team-start-new', { role })}</span>
       <span dir="auto" className="truncate text-caption text-muted">{machine}</span>

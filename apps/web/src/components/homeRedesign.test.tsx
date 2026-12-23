@@ -45,7 +45,7 @@ afterEach(() => {
 describe('a tile without a stripe', () => {
   it('shows who the agent is as an avatar in the ring of its state beside its name and its state as a pill (unfilled while working), with no colour on its edge', () => {
     const out = html(<AgentTile agent={agent('a', { preview: 'Running cargo test' })} context={ctx} />);
-    expect(out).toMatch(/<span class="tile__head"><span class="state-ring kit-tone-working" data-ring="working"><svg[^>]*>.*?<\/svg><span class="kit-avatar" style="--avatar:var\(--agent-teal\)" aria-hidden="true"><span class="kit-avatar__icon" style="[^"]*"><\/span><\/span><\/span><span class="tile__name">claude · a<\/span><span class="kit-pill kit-tone-working kit-pill--bare">/);
+    expect(out).toMatch(/<span class="tile__head"><span class="state-ring kit-tone-working" data-ring="working" title="Working"><span class="state-ring__line state-ring__tail" aria-hidden="true"><\/span><span class="kit-avatar" style="--avatar:var\(--agent-teal\)" aria-hidden="true"><span class="kit-avatar__icon" style="[^"]*"><\/span><\/span><\/span><span class="tile__name">claude · a<\/span><span class="kit-pill kit-tone-working kit-pill--bare">/);
     // The ring draws the working shape, so the quiet pill is the word alone (K4).
     expect(out).toContain('<span class="kit-pill kit-tone-working kit-pill--bare">Working</span>');
     expect(out).not.toContain('--tile-accent');

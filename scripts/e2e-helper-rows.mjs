@@ -166,19 +166,18 @@ try {
       const row = document.querySelector('[data-agent-row="white/a6"]');
       const name = row.querySelector('[data-no-ask]').getAttribute('aria-label');
       const tools = row.parentElement.querySelector('[data-agent-actions]');
-      const mark = row.querySelector('.kit-mark .state__mark').getBoundingClientRect();
+      const mark = row.querySelector('.state-ring').getBoundingClientRect();
       const chip = tools.getBoundingClientRect();
-      const markCovered = mark.width > 0 && mark.top >= chip.top && mark.bottom <= chip.bottom
-        && mark.left >= chip.left && mark.right <= chip.right;
+      const markClear = mark.width > 0 && mark.right <= chip.left;
       const atop = (el) => { const b = el.getBoundingClientRect(); const at = b.width > 0 && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!at && el.contains(at); };
       const seen = [...row.parentElement.querySelectorAll('[data-no-ask]')].filter((el) => el.getAttribute('aria-label') === name && atop(el));
-      return { markCovered, markTop: mark.top, chipTop: chip.top, seen: seen.map((el) => (row.contains(el) ? 'own' : 'tools')), toolsShown: getComputedStyle(tools).opacity === '1',
+      return { markClear, markRight: mark.right, chipLeft: chip.left, seen: seen.map((el) => (row.contains(el) ? 'own' : 'tools')), toolsShown: getComputedStyle(tools).opacity === '1',
         toolsStart: Math.round(tools.getBoundingClientRect().left), avatarEnd: Math.round(row.querySelector('.kit-avatar').getBoundingClientRect().right),
         // The name in sight beside the shown tools: reported, not asserted. While hovered the tools may cover it (the tools lie over the card by
         // design, 29bdd3ce8); the floor they keep is the avatar.
         nameInSight: (() => { const n = row.querySelector('[data-agent-name]').getBoundingClientRect(); return Math.max(0, Math.round(Math.min(n.right, tools.getBoundingClientRect().left) - n.left)); })() };
     });
-    const keptGood = kept.toolsShown && kept.markCovered && kept.seen.length === 1 && kept.toolsStart >= kept.avatarEnd;
+    const keptGood = kept.toolsShown && kept.markClear && kept.seen.length === 1 && kept.toolsStart >= kept.avatarEnd;
     if (!keptGood) failed++;
     console.log(`${keptGood ? 'ok  ' : 'FAIL'} ${label} hover: the tools cover the state mark and the sign stays in sight, the avatar uncovered ${JSON.stringify(kept)}`);
     if (shots && !choice && width === 272 && scale === 1) {

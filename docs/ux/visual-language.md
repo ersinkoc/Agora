@@ -117,11 +117,25 @@ An agent's effort is **Efor** wherever it is shown.
 | Unknown | muted | dashed ring | none |
 | Failed | danger red (ADR-0102) | cross in a ring | none |
 
-**As a ring** (`StateRing`, first on the pane's head card; on every agent avatar 24 px or larger with ADR-0024 Amendment B): the same
-colours around the agent's mark, each with its own shape:
-working a turning arc, in place of the breathing pulse (it says "at work", never a share of it), needs you a notched ring with a gentle
-fade, finished a whole ring, failed a heavy one, idle a thin one, unknown a dashed one. The state's word is always written beside it or,
-where there is no room, in its tooltip. Only `transform` and `opacity` move, and nothing moves with reduced motion. Where the ring is
+**As a ring** (`StateAvatar`, which draws `StateRing` round the agent's logo; t-13513): wherever an agent of now is listed, in the
+Agents list, on tabs, in pane heads, on tiles, Home, the phone, the board, the team page and the open message of Team chat. The rows of
+a conversation or of Team chat say who wrote, so their logos have no ring. The logo is round inside a ring, and a row or a tab with a
+ring has no second state mark at its end. The same colours, each with its own shape, so a state is told without colour and without motion:
+working an arc that turns and fades out at its tail (it says "at work", never a share of it), needs you a ring with its notch at the top right, round the amber dot, with a gentle
+fade, finished a whole ring, failed a heavy one, idle a thin one, unknown a dashed one, an unreachable machine's agent the same dashed
+one, its logo pale. No ring may turn that the window cannot vouch for: while its own connection is lost, every running agent's ring is that
+dashed one too, and the words stay what they last were. In a tile's or a card's head the mark is in the agent's own colour. The state's
+word is written beside it or, where there is no room, in its tooltip and for a screen reader.
+
+**Quiet.** A working ring turns only while the agent gives signs of it: an answer, a change of its activity line or its state, or its
+programs use the processor. After two minutes without one the ring stands still in six pieces; the state stays Working. Where its machine
+names the tool that runs, the row says it from then on ("Waiting for inbox_wait, 6 min"); otherwise a chat agent says "Quiet 4 min", and a
+terminal agent, whose waiting tool is not named, says so in its row only after 30 minutes and in the tooltip before. An agent that
+reports neither, or whose processor use is not heard of, is never called quiet. A time in which
+the window heard nothing (the machine away, this computer asleep) does not count. The rule is
+`apps/web/src/net/agentLife.ts`.
+
+Only `transform` and `opacity` move, and nothing moves with reduced motion. Where the ring is
 drawn, a filled pill is kept only for **Needs you** and **Failed**; Working, Finished, Idle and Stopped show the ring and their coloured
 word without a fill (Amendment B, K4).
 

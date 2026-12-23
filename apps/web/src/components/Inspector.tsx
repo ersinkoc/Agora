@@ -1,3 +1,4 @@
+import { StateAvatar } from './StateAvatar';
 import { useContext, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { GiveNotices, GiveRefusedCards, useGiveNoticeCount } from './GiveRefusedCard';
 import { needsPanel } from '../net/needsPanel';
@@ -30,10 +31,9 @@ import { badgeText, railItems, railLabel, resolveTab, type RailTab } from './rai
 import { useCommands } from '../keys/registry';
 import { ariaKey, shownKey, useKeymap } from '../keys/view';
 import { useSelectionSlide } from './kit/useSelectionSlide';
-import { AgentAvatar, ListGroup, ListRow, stateTone } from './kit';
-import { Mark } from './StateBadge';
+import { ListGroup, ListRow, stateTone } from './kit';
 import { endedWithError } from '../model';
-import { agentKindOf, homeGroups } from '../net/fleet';
+import { homeGroups } from '../net/fleet';
 
 type Tab = RailTab;
 
@@ -277,9 +277,8 @@ function QuietColumn({ fleet, changed, onOpen, onReview, onPane }: {
       <div className="shell-list">{ended.map((a) => {
         const failed = endedWithError(a);
         const tone = failed ? 'danger' : stateTone(a.state);
-        return <ListRow key={a.id} leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />} label={visible(a.name)} onClick={() => onOpen(a.id)}
-          sub={<>{a.project && <>{visible(a.project)} · </>}<span className={`kit-word kit-tone-${tone}`}>{t(failed ? 'fleet-failed' : `state-${a.state}`)}</span></>}
-          meta={<span aria-hidden className={`kit-mark kit-tone-${tone}`}><Mark state={a.state} failed={failed} /></span>} />;
+        return <ListRow key={a.id} leading={<StateAvatar agent={a} />} label={visible(a.name)} onClick={() => onOpen(a.id)}
+          sub={<>{a.project && <>{visible(a.project)} · </>}<span className={`kit-word kit-tone-${tone}`}>{t(failed ? 'fleet-failed' : `state-${a.state}`)}</span></>} />;
       })}</div>
     </section>}
   </div>;

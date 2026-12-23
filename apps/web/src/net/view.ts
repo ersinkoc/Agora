@@ -40,6 +40,7 @@ import { visible } from './hidden';
 import { resourcesOf, withHistory, type AgentResourcesV } from './agentResources';
 import { JOB_CAPABILITY, jobOf, withJob, type JobV } from './jobs';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
+import { heardCpu, signed, type LifeV } from './agentLife';
 import { activityOf, saysWhat, shownActivity, type ActivityV } from './activity';
 import { leaderOfLine } from './taskTransfer';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
@@ -267,6 +268,8 @@ export interface AgentV {
   unread?: { count: number; sinceMs: number; keys?: readonly string[]; reason?: AgentTileModel['unreadWakeReason']; outcome?: AgentTileModel['unreadWakeOutcome'] };
   // ADR-0197 (t-11669): what it uses on its machine, while it runs and its node measures; gone with its end.
   resources?: AgentResourcesV;
+  // t-13513: when this window last heard a sign of work from it (net/agentLife.ts), while it runs.
+  life?: LifeV;
   // ADR-0175 decision 6 (t-6332 slice C): how mail reaches it while it runs, as its machine says it (`AgentSnapshot.mesh_reach`,
   // `AgentReachChanged`): a word (`waiting`, `wake`, `unread`, `none`, ...) and why for `none` (`no_mesh_tool`, ...); words only.
   reach?: { reach: string; reason: string };
@@ -688,6 +691,8 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(roleOf(a.teamRole) ? { teamRole: roleOf(a.teamRole) } : {}),
       ...(unread ? { unread } : {}),
       ...(a.running && resourcesOf(a.resources) ? { resources: withHistory(resourcesOf(a.resources), undefined) } : {}),
+      // Quiet is counted from here: what came before this window opened is not known.
+      ...(a.running ? { life: { signMs: Date.now(), ...(resourcesOf(a.resources) ? { cpuMs: Date.now() } : {}), ...(line || a.model ? { tells: true } : {}) } } : {}),
       ...(a.running && reachOf(a.meshReach, a.meshReachReason) ? { reach: reachOf(a.meshReach, a.meshReachReason) } : {}),
       // t-6402: a stopped agent the hub says mail may resume.
       ...(!a.running && stoppedReachOf(a.meshReach, a.meshReachReason) ? { reach: stoppedReachOf(a.meshReach, a.meshReachReason) } : {}),
@@ -1223,7 +1228,10 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     // ADR-0197: what a running agent uses, from the machine that runs it; a reading with no process clears it.
     case 'agentResources': {
       const a = v.agents.get(q(e.agentResources.agentId));
-      if (a && a.running && a.nodeId === producer) a.resources = withHistory(resourcesOf(e.agentResources), a.resources);
+      if (a && a.running && a.nodeId === producer) {
+        a.resources = withHistory(resourcesOf(e.agentResources), a.resources);
+        a.life = a.resources ? heardCpu(a.life, Date.now(), a.resources.cpuPermille, v.nodes.get(producer)?.machine?.cpuCount ?? 0) : a.life && { ...a.life, cpuMs: undefined };
+      }
       break;
     }
     // ADR-0197 (t-12005): a job of an agent the window knows on the machine that runs it, by the hub's rules.
@@ -1261,6 +1269,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         if (a.resumed && a.resumed.state === state) a.sinceMs = a.resumed.sinceMs;
         else if (state !== a.state || !a.sinceMs) a.sinceMs = at;
         a.resumed = undefined;
+        if (a.running && state !== a.state) a.life = signed(a.life, Date.now());
         a.state = state;
         a.reported = !!e.agentStateChanged.reported;
       }
@@ -1272,6 +1281,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         a.tokens += num(e.agentUsageReported.inputTokens) + num(e.agentUsageReported.outputTokens); addUsage(a, e.agentUsageReported);
         // Only a report that counted tokens names the model (a "<synthetic>" line of no tokens never does), as the hub does.
         const used = num(e.agentUsageReported.inputTokens) + num(e.agentUsageReported.outputTokens) > 0;
+        if (a.running) a.life = signed(a.life, Date.now(), true);
         if (e.agentUsageReported.model && used) a.usageModel = e.agentUsageReported.model;
       }
       break;
@@ -1774,6 +1784,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       endedMs: a.running ? undefined : a.sinceMs || undefined,
       session: a.session,
       ...(a.resources ? { resources: a.resources } : {}),
+      ...(a.running && a.life ? { life: a.life } : {}),
       ...(a.running && agentJobs(v, id, a.nodeId) ? { jobs: agentJobs(v, id, a.nodeId) } : {}),
       parentId: a.parentId,
       ...(a.restartable && !a.running && !a.interrupted ? { restartable: a.restartable } : {}),
@@ -2136,6 +2147,8 @@ export interface BoardTaskModel {
   /** Held by an agent on a machine this person does not hold the project on: no owner, and the card shows it as held. */
   ownerHidden?: boolean;
   ownerAvatar?: { kind: string; accent: string };
+  /** The agent that holds it now (claimed, or waiting for a review), for its logo in its state's ring. */
+  ownerTile?: AgentTileModel;
   ownerState?: UiState;
   ownerSince?: number;
   claimAt?: number;
@@ -2312,7 +2325,7 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     if (t.shared || t.anchor || review || t.fields || (projectNodes.get(t.projectId)?.size ?? 0) >= 2) projectBoard.shared = true;
     const ownerAgent = v.agents.get(t.ownerId);
     projectBoard.tasks.push({ fields: t.fields, historyPos: t.historyPos, ownerSince: owner?.since, claimAt: t.anchor ? num(t.anchor.capturedAtMs) : undefined,
-      ownerReportedState: ownerAgent ? uiState(ownerAgent.state) : undefined, ownerEnded: owner?.closed && !owner.interrupted, ...(context ? { context } : {}), ...(machineId ? { machine: { id: machineId, name: machineName || machineId } } : {}), ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId || t.ownerHidden ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ...(t.ownerHidden && !t.ownerId ? { ownerHidden: true } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { id: parentId, title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
+      ownerReportedState: ownerAgent ? uiState(ownerAgent.state) : undefined, ownerEnded: owner?.closed && !owner.interrupted, ...(context ? { context } : {}), ...(machineId ? { machine: { id: machineId, name: machineName || machineId } } : {}), ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), ...(owner && !t.done ? { ownerTile: owner } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId || t.ownerHidden ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ...(t.ownerHidden && !t.ownerId ? { ownerHidden: true } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { id: parentId, title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
       ...(t.fields?.waitsOnArchived ? { waitsOnArchived: true } : {}), ...(t.pickupEligible ? { pickup: true } : {}), ...(t.pickedUp && t.ownerId && t.pickedUp.agentId === t.ownerId ? { pickedUp: { atMs: t.pickedUp.atMs } } : {}),
       ...(t.checkpoint && t.ownerId && !t.done ? { checkpoint: t.checkpoint } : {}), ...(t.lastTransfer ? { lastTransfer: t.lastTransfer } : {}), ...(t.flowRun ? { flowRun: t.flowRun } : {}) });
   }
@@ -2359,7 +2372,7 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
         status: review?.state === 'pending' ? 'review' : row.done ? 'done' : ownerId ? 'claimed' : 'open',
         ...(review ? { review } : {}), owner: ownerId ? label(ownerId) : '',
         ...(ownerId ? { ownerId, held: heldBy.get(ownerId) ?? [] } : {}),
-        ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}),
+        ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), ...(owner && !row.done ? { ownerTile: owner } : {}),
         ownerState: owner?.state, ownerSkips: owner?.skipsPermissions,
         ...(parent && row.parentTaskId ? { parent: { id: keyOf(row.parentTaskId), title: parent.title ?? '' } } : {}),
         subtasks: progress.get(taskId),

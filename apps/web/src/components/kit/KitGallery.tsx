@@ -113,13 +113,13 @@ export function KitGallery() {
           <AgentAvatar accent="var(--agent-teal)" kind="codex" size="l" needsYou label="codex · teal" />
           <AgentAvatar accent="var(--agent-slate)" kind="goose" icon={registryInfo('registry-goose')?.icon} label="goose" />
         </Row>
-        <Row>
+        <Row><span className="contents" data-ring-samples="">
           {(['working', 'needs-you', 'finished', 'idle', 'unknown'] as const).map((s, i) => (
-            <StateRing key={s} state={s} size="l"><AgentAvatar accent={`var(--agent-${AGENT_COLOUR_NAMES[i] ?? 'slate'})`} kind={KINDS[i] ?? s} size="l" /></StateRing>
+            <StateRing key={s} shape={s} size="l"><AgentAvatar accent={`var(--agent-${AGENT_COLOUR_NAMES[i] ?? 'slate'})`} kind={KINDS[i] ?? s} size="l" /></StateRing>
           ))}
-          <StateRing state="finished" failed size="l"><AgentAvatar accent="var(--agent-rose)" kind="codex" size="l" /></StateRing>
-          <StateRing state="working"><AgentAvatar accent="var(--agent-sky)" kind="claude" /></StateRing>
-        </Row>
+          <StateRing shape="failed" size="l"><AgentAvatar accent="var(--agent-rose)" kind="codex" size="l" /></StateRing>
+          <StateRing shape="working"><AgentAvatar accent="var(--agent-sky)" kind="claude" /></StateRing>
+        </span></Row>
       </Section>
       <Section title={t('kit-roles')}>
         <Row>{TEAM_ROLES.map((r) => <RoleBadge key={r} role={r} />)}</Row>

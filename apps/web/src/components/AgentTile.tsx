@@ -1,3 +1,4 @@
+import { StateAvatar, useQuietWords } from './StateAvatar';
 import { memo, useId } from 'react';
 import { shownState } from './StateBadge';
 import { t } from '../i18n';
@@ -7,7 +8,7 @@ import { lastLine, span, type GroupBy, type ProjectSpread } from '../net/fleet';
 import { ProjectChip } from './ProjectMark';
 import { ago } from '../net/time';
 import { Icon, type IconName } from './Icon';
-import { AgentAvatar, RoleBadge, StateRing, StatusPill, Tag } from './kit';
+import { RoleBadge, StatusPill, Tag } from './kit';
 import { useAgentRole } from './useAgentRole';
 import { NoAskBadge, showsNoAsk } from './NoAskBadge';
 import { AsksLessChip } from './AllowAlways';
@@ -77,13 +78,14 @@ function HomeIdentity({ name, number }: { name: string; number?: AgentNumberLabe
 // the name, and the state as a pill. Failed is the red pill with a cross in a ring (ADR-0102).
 function Head({ agent, failed, number, short }: { agent: AgentTileModel; short?: boolean; failed: boolean; number?: AgentNumberLabel }) {
   const role = useAgentRole(agent.id);
+  const quiet = useQuietWords(agent);
   return (
     <span className="tile__head">
-      <StateRing state={shownState(agent).state} failed={failed}><AgentAvatar role={role} accent={agent.accent} kind={kindOf(agent)} /></StateRing>
+      <StateAvatar agent={agent} size="m" role={role} />
       {short ? <HomeIdentity name={agent.name} number={number} /> :
         <span className="tile__name">{visible(agent.name)}{number && ' '}<AgentNumber label={number} /></span>}
       <FinishedMark agentId={agent.id} />
-      <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={failed} ringed />
+      <StatusPill state={shownState(agent).state} label={quiet ?? shownState(agent).short} failed={failed} ringed />
     </span>
   );
 }
@@ -98,7 +100,8 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
   useLanguage();
   const failed = endedWithError(agent);
   // The same word as the pill, so the tile's name holds what it shows, and the finished mark's words while it has one.
-  const stateWord = failed ? t('fleet-failed') : shownState(agent).word ?? t(`state-${agent.state}`);
+  const quiet = useQuietWords(agent);
+  const stateWord = failed ? t('fleet-failed') : quiet ?? shownState(agent).word ?? t(`state-${agent.state}`);
   const unseen = useFinishedUnseen(agent.id);
   const menu = useAgentMenu('row')(agent);
   const role = useAgentRole(agent.id);
@@ -146,7 +149,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
       >
         <span className="tile__head tile__head--work">
           {/* The kind's mark on its tinted tile in its state's ring (ADR-0024 Amendment D decision 6: from 32 px the ring stays). */}
-          <StateRing state={shownState(agent).state} failed={failed} size="l"><AgentAvatar role={role} accent={agent.accent} kind={kindOf(agent)} /></StateRing>
+          <StateAvatar agent={agent} size="l" role={role} />
           <span className="tile__who">
             <HomeIdentity name={agent.name} number={context.number} />
             {where && <span className="tile__sub">{where}</span>}
@@ -168,7 +171,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         {/* The state's word stays where it was shown (decision 6), quiet, beside how long it has been so. */}
         <span className="tile__meta">
           <span id={`${facts}-brain`} className="tile__brain">{brain}</span>
-          <span id={`${facts}-when`} className="tile__when" title={worked ? t('fleet-tile-state-for', { state: stateWord, time: worked }) : undefined}>{worked ? `${stateWord} · ${worked}` : stateWord}</span>
+          <span id={`${facts}-when`} className="tile__when" title={worked && !quiet ? t('fleet-tile-state-for', { state: stateWord, time: worked }) : undefined}>{worked && !quiet ? `${stateWord} · ${worked}` : stateWord}</span>
         </span>
       </button>
     );

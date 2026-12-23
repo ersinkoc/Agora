@@ -33,7 +33,7 @@ describe('what a project\'s Overview counts', () => {
 // The 0.3.89 polish pass (the maintainer's yes, 2026-12-20): an agent's state is a coloured word in its row's sub line and a shape at
 // its end, never a pill beside its name, so a half-width card keeps the whole name.
 describe('the Agents card of a project', () => {
-  it('says each agent\'s machine and state under its name, the state in its colour, and draws only its shape at the end', () => {
+  it('says each agent\'s machine and state under its name, the state in its colour, and its shape as the ring round its logo', () => {
     const board = demoBoards.find((b) => b.projectId === 'demo-login');
     if (!board) throw new Error('the demo has the login-fix board');
     const host = document.createElement('div');
@@ -43,7 +43,8 @@ describe('the Agents card of a project', () => {
     const amber = [...card.querySelectorAll('.kit-row')].find((r) => r.querySelector('.kit-row__label')?.textContent === 'claude · amber');
     expect(amber?.querySelector('.kit-row__sub')?.textContent).toBe('Laptop · Needs you');
     expect(amber?.querySelector('[data-project-agent-state]')?.className).toContain('kit-tone-needs');
-    expect(amber?.querySelector('.kit-row__meta .kit-mark')?.getAttribute('aria-hidden')).toBe('true');
+    expect(amber?.querySelector<HTMLElement>('.state-ring')?.dataset.ring).toBe('needs-you');
+    expect(amber?.querySelector('.kit-mark')).toBeNull();
     expect(card.querySelector('.kit-pill')).toBeNull();
   });
 });

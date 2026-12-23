@@ -1,10 +1,11 @@
+import { QuietNote, StateAvatar } from '../components/StateAvatar';
 import { copyOrSay } from '../net/copyRefused';
 import { Fragment, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
 import { t } from '../i18n';
-import { agentKind, endedWithError, type AgentTileModel } from '../model';
+import { endedWithError, type AgentTileModel } from '../model';
 import { Icon, type IconName } from '../components/Icon';
-import { AgentAvatar, RoleBadge, StateRing, StatusMark, StatusPill } from '../components/kit';
+import { RoleBadge, StatusMark, StatusPill } from '../components/kit';
 import { ProjectFolder } from '../components/ProjectMark';
 import { folderNameOf } from '../net/fleet';
 import { useProjectColourOf } from '../net/projectColour';
@@ -313,7 +314,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           onClick={(e) => { setHeadView(byProject ? 'agent' : 'project'); if (e.detail > 0) e.currentTarget.closest<HTMLElement>('[data-pane]')?.focus({ preventScroll: true }); }}
           {...(folded && f ? { 'data-pane-label': '', ...mergeHandlers(tabMenu(p, f), dragProps(p)) } : {})}>
           <button type="button" className="pane-head__turn" data-head-turn="" aria-pressed={byProject} aria-label={t('pane-head-turn')} onMouseDown={(e) => e.preventDefault()}>
-            {byProject ? <StateRing state={shown.state} failed={failed}><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></StateRing> : <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" />}
+            <StateAvatar agent={a} size={byProject ? 'm' : 's'} />
           </button>
           {byProject ? <>
             <span className="pane-head__names">
@@ -479,14 +480,13 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
                 <div key={p.id} id={`tab-${p.id}`} role="tab" aria-selected={i === f.active} aria-controls={`pane-${p.id}`} aria-keyshortcuts="Delete" tabIndex={i === f.active ? 0 : -1}
                   className={`ide-tab pane-tab group cursor-pointer select-none ${drop?.place === 'center' && drop.target === p.id ? 'ring-2 ring-inset ring-accent' : ''}`} title={label(p)}
                   onClick={() => dispatch({ type: 'activate', pane: p.id })} {...mergeHandlers(tabMenu(p, f), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => tabKey(e, f, i) }, dragProps(p))}>
-                  {pa ? <AgentAvatar accent={pa.accent} kind={agentKind(pa)} size="s" /> : <Icon name="layout" className="size-3.5 text-muted" />}
+                  {pa ? <StateAvatar agent={pa} say /> : <Icon name="layout" className="size-3.5 text-muted" />}
                   <PaneName text={label(p)} keep />
                   {pa && <AgentNumber label={numbers.get(pa.id)} fit />}
                   {pa && <RoleBadge {...roles.get(pa.id)} compact />}
                   {panels.get(p.panel)?.plugin && <PluginMark dev={!!panels.get(p.panel)?.plugin?.dev} />}
                   {pa && <NoAskBadge agent={pa} nested bare />}
                   {pa && <FinishedMark agentId={pa.id} compact />}
-                  {pa && <StatusMark state={shownState(pa).state} label={shownState(pa).word} failed={endedWithError(pa)} />}
                   <button type="button" tabIndex={-1} aria-hidden className="pane-tab__close ide-iconbtn size-6" onClick={(e) => { e.stopPropagation(); dispatch({ type: 'close', pane: p.id }); }} title={t('ide-close-tab', { name: label(p) })}><Icon name="close" className="size-3" /></button>
                 </div>
               );
@@ -494,14 +494,14 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           </TabStrip>
         ) : (
           <div className="@container flex min-w-0 flex-1 cursor-grab select-none items-center gap-2 px-3 text-[0.8125rem]" title={t('layout-drag')} data-pane-label="" {...mergeHandlers(tabMenu(front, f), dragProps(front))}>
-            {a ? <span className="flex flex-none" title={label(front)}><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span> : <Icon name="layout" className="size-3.5 flex-none text-muted" />}
+            {a ? <span className="flex flex-none" title={label(front)}><StateAvatar agent={a} say /></span> : <Icon name="layout" className="size-3.5 flex-none text-muted" />}
             <PaneName text={label(front)} className="font-medium" />
             {a && <AgentNumber label={numbers.get(a.id)} />}
             {/* t-5806: its team role; one letter on a narrow pane bar. */}
             {a && <RoleBadge {...roles.get(a.id)} />}
             {a && <NoAskBadge agent={a} bare />}
             {a && <FinishedMark agentId={a.id} compact />}
-            {a && <StatusMark state={shownState(a).state} label={shownState(a).word} failed={endedWithError(a)} />}
+            {a && <QuietNote agent={a} className="flex-none text-xs text-muted" />}
             {a && <span className="hidden flex-none text-xs text-muted @lg:inline">{visibleText(a.machine)}</span>}
             {followOf(front) && <span className="ide-chip flex-none">{t(`layout-follows-${followOf(front)}`)}</span>}
           </div>

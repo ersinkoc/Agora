@@ -17,6 +17,7 @@ import { TypingHold } from '../terminal/typingHold';
 import { isMouseReport, nobodyKnows, TypingLostWatch } from '../terminal/typingWatch';
 import { applyEvent, emptyView, fromSnapshot, num, type View } from './view';
 import { applyActivity } from './activity';
+import { signed } from './agentLife';
 import { addLine, keepRecentRuns, type SelfUpdateLine } from './agentSelfUpdate';
 import { lapseDue } from './certLapse';
 
@@ -615,7 +616,11 @@ export function connectLive(o: LiveOptions): Live {
         // (a window that resumes is sent every line again).
         let line: agora.v1.AgentActivity | undefined;
         try { line = agora.v1.AgentActivity.decode(f.payload); } catch { return; }
-        if (applyActivity(view.activity ??= new Map(), line, Date.now())) o.onView(view);
+        if (applyActivity(view.activity ??= new Map(), line, Date.now())) {
+          const a = view.agents.get(line.agentId ?? '');
+          if (a?.running) a.life = signed(a.life, Date.now(), true);
+          o.onView(view);
+        }
         return;
       }
       try {
