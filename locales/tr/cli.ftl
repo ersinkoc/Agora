@@ -580,6 +580,7 @@ cli-hub-device-line = { $name } · { $fingerprint } · { $id } · { $user } · k
 cli-device-state-revoked = {" "}· kaldırıldı
 cli-device-state-waiting = {" "}· onay bekliyor
 cli-hub-backup = Yedek { $path } dosyasına yazıldı.
+cli-hub-restore-needs-ca = { $dir } konumunda hub sertifika yetkilisinin iki dosyası (ca.pem ve ca.key) birlikte yok. Özgün iki dosyayı sakladıysanız bu klasöre koyup `agora hub restore FILE --hub-dir DIR` komutunu yeniden çalıştırın (DIR bu klasördür). Dosyalar yoksa boş bir hub klasörüne `agora hub import FILE --hub-dir FRESH_DIR` komutunu uygulayıp makineleri yeniden katın ya da yedek makineden devralın. Hiçbir şey değiştirilmedi.
 cli-hub-restored = Veritabanı yedekten { $path } konumuna geri yüklendi.
 cli-hub-exported = Dışa aktarma { $path } dosyasına yazıldı. Bu Agora'nın geçmişini, kişilerinin oturumlarını ve ekran parolasını (özet olarak) içerir, hiçbir anahtar içermez: bir yedek gibi, yalnızca sizin okuyabileceğiniz bir yerde saklayın. Yeni makinede `agora hub import` ile alınır.
 cli-hub-export-exists = { $path } zaten var; dışa aktarma hiçbir dosyanın üzerine yazmaz. Başka bir ad verin.

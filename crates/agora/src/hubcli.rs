@@ -3622,6 +3622,13 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
     if let Some(code) = refuse_running(say, &dir) {
         return code;
     }
+    if !dir.join("ca.pem").is_file() || !dir.join("ca.key").is_file() {
+        say.err(
+            key!("cli-hub-restore-needs-ca"),
+            &[("dir", dir.display().to_string().into())],
+        );
+        return ExitCode::from(1);
+    }
     let dest = dir.join("hub.db");
     match agora_hub::store::restore(Path::new(file), &dest) {
         Ok(kept) => {

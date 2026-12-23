@@ -7,6 +7,14 @@ command. Replace FILE and DIR with your own paths. Quote paths that contain spac
 In Windows PowerShell, use the actual hub folder named by `hub_dir` in `machine.toml`. For the default,
 [find the settings folder](install.md#find-your-settings-in-powershell), then check the hub's public certificate path.
 
+**Plan for losing the hub's computer before it happens.** A database backup can recover its data on a new computer with
+`agora hub import`, but without the old certificate authority every machine must join again. To let machines follow a
+replacement without joining again, set up a [standby copy](add-a-machine.md#if-you-lose-the-machine-running-your-agora),
+or keep a current export and an already joined machine where you signed in as the owner and trusted its terminal.
+Check `agora hub record` while the hub still runs: a takeover needs a saved address. If it says there is none, make
+the hub [reachable on your network](remote-hub.md), then open your Agora's window as the owner and confirm its address
+before you need the copy. A hub listening only on loopback offers no address card.
+
 ```powershell
 $hubDir = Join-Path $agoraHome 'hub'
 agora hub ca path --hub-dir $hubDir
@@ -19,10 +27,13 @@ for example `agora hub ca path --hub-dir 'D:\Team files\hub'`.
 
 1. While the hub is running, run `agora hub backup` and save the path it prints. The hub keeps the newest
    seven backups it names itself by default. For a copy you keep yourself, use `agora hub backup FILE` with
-   a new filename. Keep the copy private: it holds history, sign-in data and password hashes. The database backup
-   leaves out separate files such as keys.
+   a new filename. Keep the copy private: it holds the whole hub database, including history, approvals, audit records,
+   sign-in sessions and pending one-time code hashes, password and metrics-token hashes, and settings. The database
+   backup leaves out separate files such as the certificate authority's private key.
    For a backup made by Agora 0.3.95 or earlier on Linux or macOS, check its permissions with `ls -l FILE`; if anyone
    besides you can read it, run `chmod 600 FILE` before moving or sharing it.
+   Restore only a file you kept yourself: Agora checks that it is a readable database, but cannot notice every change
+   made to a valid database file.
 2. When you need to restore, keep a separate copy of the current state first. Stop the hub using its
    service manager, or use `agora down` if you started Agora yourself. Check with `agora status`.
 3. Run `agora hub restore FILE` with the backup you chose. The previous database stays beside the restored
@@ -40,6 +51,25 @@ hub stopped, run `agora hub import FILE --hub-dir DIR` into a fresh hub folder.
 The export leaves out the certificate authority's private key. Before the first start, follow the
 [certificate transfer instructions](../design/backup-restore.md) if you need to preserve the existing
 machines' trust. With a new certificate authority, plan to [join the machines again](add-a-machine.md).
+
+## Recover from a database backup after losing the hub's computer
+
+If you kept the original `ca.pem` and `ca.key` files too, put both into a fresh hub folder before running
+`agora hub restore FILE --hub-dir DIR`. Carry those files by hand as in the
+[certificate transfer instructions](../design/backup-restore.md); this keeps the machines' certificate trust.
+Start the restored hub at its old address if you can. At a new address, arrange for the machines to follow it.
+
+If the old computer and its certificate authority files are gone, a database backup still holds your Agora's data.
+Make sure the old hub is out of service. On the replacement, run `agora hub import FILE --hub-dir DIR` into a fresh hub
+folder, then start the hub at an address your machines can reach. The command says that a new certificate authority
+will be made. Compare its fingerprint with `agora hub fingerprint`, sign in again, and
+[join every machine again](add-a-machine.md). A running node keeps its agents while the hub is away. Give each joined
+machine up to a minute to reconnect without restarting its node. Changes made after the backup may be missing from the
+database until the machines resend what they kept.
+The old browser certificate trust does not cover the new authority: verify the new fingerprint before signing in.
+After import, check `agora hub standby list` and `agora status` on the standby machine; allow and enable its copy again
+if it is not following. Confirm the new reachable address as the owner and check `agora hub record` before relying on
+a later takeover.
 
 ## Recover from an export after losing the hub
 

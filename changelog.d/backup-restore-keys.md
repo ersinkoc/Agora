@@ -1,0 +1,1 @@
+- `agora hub restore` now refuses a hub folder missing either certificate authority file. Its message explains how to restore with the saved original files or import the backup and join machines again. (t-13672)

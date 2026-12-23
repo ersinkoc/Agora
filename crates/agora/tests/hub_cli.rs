@@ -320,6 +320,62 @@ fn the_hub_database_can_be_backed_up_pruned_and_restored_from_the_command_line()
         .status
         .success());
 
+    // A backup can recover data on another computer, but `restore` must not claim to restore its
+    // identity unless both original CA files are there. A missing folder is not made by this refusal.
+    let refuses_without_ca = |replacement: &Path| {
+        let out = agora(
+            &home,
+            &[
+                "hub",
+                "restore",
+                file_s,
+                "--hub-dir",
+                replacement.to_str().unwrap(),
+            ],
+        )
+        .output()
+        .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("no complete hub certificate authority"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!replacement.join("hub.db").exists());
+    };
+    let absent = home.join("absent/hub");
+    refuses_without_ca(&absent);
+    assert!(!absent.exists());
+    let replacement = home.join("replacement/hub");
+    std::fs::create_dir_all(&replacement).unwrap();
+    refuses_without_ca(&replacement);
+    for one_file in ["ca.pem", "ca.key"] {
+        let partial = home.join(format!("only-{one_file}/hub"));
+        std::fs::create_dir_all(&partial).unwrap();
+        std::fs::copy(home.join("hub").join(one_file), partial.join(one_file)).unwrap();
+        refuses_without_ca(&partial);
+    }
+    let kept_keys = home.join("kept-keys/hub");
+    std::fs::create_dir_all(&kept_keys).unwrap();
+    for file in ["ca.pem", "ca.key"] {
+        std::fs::copy(home.join("hub").join(file), kept_keys.join(file)).unwrap();
+    }
+    assert!(agora(
+        &home,
+        &[
+            "hub",
+            "restore",
+            file_s,
+            "--hub-dir",
+            kept_keys.to_str().unwrap()
+        ]
+    )
+    .output()
+    .unwrap()
+    .status
+    .success());
+    assert!(kept_keys.join("hub.db").exists());
+
     // Restore replaces the database and keeps the old one.
     assert!(agora(&home, &["hub", "restore", file_s])
         .output()

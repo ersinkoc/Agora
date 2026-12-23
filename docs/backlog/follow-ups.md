@@ -1092,3 +1092,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `crates/agora/tests/front_door.rs` `an_agent_that_waits_for_its_restart_when_the_node_is_killed_is_offered_to_resume` failed once on
   gmktec (2026-12-23) with "The local service did not start within 20 s", while its log says the service runs: five test streams at once at
   low priority. Alone the file passed 29 of 29 and the test 6 of 6. Taken for load, not shown.
+- **A stopped hub with its own certificate authority accepts another hub's database through `hub restore`** (t-13672,
+  published 0.3.95, reproduced in private scratch homes). It reports success and keeps the previous database beside the restored
+  one, but the authority does not belong to that history, so enrolled machines cannot treat it as the old hub. The new restore
+  preflight checks that both authority files exist; it cannot tell whose they are. Binding a database to an authority or signed
+  hub record needs a separate identity design and review. For now, carry the original pair by hand or use `hub import` and rejoin.
