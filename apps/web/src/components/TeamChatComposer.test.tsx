@@ -188,6 +188,33 @@ describe('the Team chat composer in a room (t-4360)', () => {
     expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in agora');
   });
 
+  // F518902: a post that went while another room was chosen leaves the box; else it reads as unsent and, once touched, goes twice.
+  it('clears a post that went while another room was chosen, and its target follows the room again', async () => {
+    let answer: (r: { messageId: string; delivered: number }) => void = () => {};
+    const post = vi.fn<TeamChatPostAccess['post']>(() => new Promise((r) => { answer = r; }));
+    setTeamChatPostAccess({ post });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    type(host.querySelector('textarea')!, 'for the blog');
+    await act(async () => { send().click(); });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p1' }} />));
+    await act(async () => { answer({ messageId: 'tc-1', delivered: 1 }); });
+    expect(host.querySelector('textarea')!.value).toBe('');
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in agora');
+  });
+
+  it('keeps other words typed after the room change when the first post\'s answer comes', async () => {
+    let answer: (r: { messageId: string; delivered: number }) => void = () => {};
+    const post = vi.fn<TeamChatPostAccess['post']>(() => new Promise((r) => { answer = r; }));
+    setTeamChatPostAccess({ post });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    type(host.querySelector('textarea')!, 'for the blog');
+    await act(async () => { send().click(); });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p1' }} />));
+    type(host.querySelector('textarea')!, 'for the blog, and more');
+    await act(async () => { answer({ messageId: 'tc-1', delivered: 1 }); });
+    expect(host.querySelector('textarea')!.value).toBe('for the blog, and more');
+  });
+
   it('is not there for a room no running agent offers, so it never falls back to another project', () => {
     setTeamChatPostAccess({ post: vi.fn() });
     act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p9' }} />));

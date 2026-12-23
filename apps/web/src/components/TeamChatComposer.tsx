@@ -129,9 +129,20 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
     busyRef.current = true;
     const gen = ++genRef.current;
     setState({ busy: true });
+    const sentKey = draftKey.current;
     try {
-      const posted = await access.post(chosen.projectId, chosen.agentId, body.trim(), draftKey.current);
-      if (genRef.current !== gen) return;
+      const posted = await access.post(chosen.projectId, chosen.agentId, body.trim(), sentKey);
+      if (genRef.current !== gen) {
+        // F518902: another room was chosen while it was on its way (its target stayed pinned, so it went where it was written). A draft not
+        // changed since (its key) is the post that went: it leaves the box, or it would read as unsent and, once touched, go twice.
+        if (draftKey.current === sentKey) {
+          setBody('');
+          draftKey.current = newKey();
+          if (pinnedByTyping.current || replying) { pinnedByTyping.current = false; setTo(''); }
+          setReplying(false);
+        }
+        return;
+      }
       setBody('');
       draftKey.current = newKey();
       if (pinnedByTyping.current || replying) { pinnedByTyping.current = false; setTo(''); }
