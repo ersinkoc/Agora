@@ -574,7 +574,11 @@ fn version_of(program: &str, timeout: std::time::Duration) -> Option<String> {
 
 /// [`version_of`], distinguishing a failed command from an inconclusive timeout.
 pub(crate) fn version_said(program: &str, timeout: std::time::Duration) -> Result<String, Missed> {
-    let mut cmd = Command::new(program);
+    let mut cmd = if program == "git" {
+        agora_platform::git_command()
+    } else {
+        Command::new(program)
+    };
     agora_platform::no_console_window(&mut cmd);
     cmd.arg("--version");
     let (status, bytes) = output_within(cmd, timeout, VERSION_MAX)?;

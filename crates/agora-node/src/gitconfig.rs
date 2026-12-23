@@ -103,8 +103,7 @@ pub(crate) fn key_command(key: &str) -> Option<Command> {
 
 /// The hardened `git config --global --get` of [`key_command`], for any key (callers decide which).
 fn hardened_get(key: &str, extra: &[&str]) -> Command {
-    let mut c = Command::new("git");
-    agora_platform::no_console_window(&mut c);
+    let mut c = agora_platform::git_command();
     c.args(["config", "--global", "--no-includes", "-z"])
         .args(extra)
         .args(["--get", key])

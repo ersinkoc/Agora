@@ -254,19 +254,32 @@ fn hardened_with(dir: &Path, filters: &Filters, pinned: Pin) -> GitCommand {
 /// A `-c` key with no section: every git refuses to start on it ("key does not contain a section"), so nothing runs.
 const REFUSED: [&str; 2] = ["-c", "refused-filter-driver"];
 
-/// Whether this machine's git reads `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` (git 2.31 and later). Asked once per node run.
+/// Whether this machine's git reads `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` (git 2.31 and later). Git's answer is kept for the node's run.
 fn config_env_supported() -> bool {
     static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SUPPORTED.get_or_init(|| {
-        agora_platform::no_console_window(&mut Command::new("git"))
-            .args(["config", "--get", "probe.configenv"])
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", "probe.configenv")
-            .env("GIT_CONFIG_VALUE_0", "yes")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()
-            .is_ok_and(|o| o.stdout.trim_ascii() == b"yes")
-    })
+    config_env_answer(&SUPPORTED, agora_platform::git_command)
+}
+
+/// [`config_env_supported`] with its memory and its git given. Only what git itself said is remembered: it named the value, or it ended
+/// with 1, "no such key". One that could not be started (not installed yet, no process to spare) or ended otherwise says nothing about
+/// git's age, so this call gets "no" and the next one asks again (t-13694).
+fn config_env_answer(known: &std::sync::OnceLock<bool>, git: impl Fn() -> Command) -> bool {
+    if let Some(answer) = known.get() {
+        return *answer;
+    }
+    let said = git()
+        .args(["config", "--get", "probe.configenv"])
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "probe.configenv")
+        .env("GIT_CONFIG_VALUE_0", "yes")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output();
+    let answer = match said {
+        Ok(o) if o.status.success() => o.stdout.trim_ascii() == b"yes",
+        Ok(o) if o.status.code() == Some(1) => false,
+        _ => return false,
+    };
+    *known.get_or_init(|| answer)
 }
 
 /// Object-store settings recorded before an agent runs in its worktree.
@@ -1140,8 +1153,7 @@ impl GitCommand {
 /// resolving branch refs (see [`links_hold`]). [`GitCommand`] checks the pin before starting Git
 /// and after reading output. A refused pin prevents the command from starting.
 fn plain_hardened(dir: &Path, pinned: Pin) -> GitCommand {
-    let mut c = Command::new("git");
-    agora_platform::no_console_window(&mut c);
+    let mut c = agora_platform::git_command();
     if agora_platform::GIT_NEEDS_LONG_PATHS {
         c.args(["-c", "core.longpaths=true"]);
     }
@@ -1284,7 +1296,7 @@ pub fn discover_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
 /// Explain a refused separate worktree only after discovery failed. Ask on the node, whose PATH
 /// can differ from the calling terminal's. Keep the same pin checks as discovery for every ref read.
 pub(crate) fn worktree_failure(dir: &Path) -> &'static str {
-    worktree_failure_with(dir, Command::new("git"))
+    worktree_failure_with(dir, agora_platform::git_command())
 }
 
 fn worktree_failure_with(dir: &Path, mut git: Command) -> &'static str {
@@ -5996,6 +6008,26 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         // Blanking works with this machine's git (CI runs a recent one), so a named filter does not stop it.
         assert!(config_env_supported());
         assert!(ok(&Filters::Blank(vec!["filter.a=b.clean".into()])));
+    }
+
+    /// t-13694: asked while git cannot be started, then once it can: the first "no" is not kept, git's own answer is.
+    #[test]
+    fn a_git_that_could_not_be_started_is_asked_again_and_its_own_answer_is_kept() {
+        let missing = || Command::new(std::env::temp_dir().join("agora-no-git-here/git"));
+        let known = std::sync::OnceLock::new();
+        assert!(!config_env_answer(&known, missing));
+        assert_eq!(known.get(), None);
+        assert!(config_env_answer(&known, raw_git));
+        assert!(config_env_answer(&known, missing), "git's answer is kept");
+        // A git too old for it ends with 1 ("no such key"), and that is kept too.
+        let old = || {
+            let mut c = raw_git();
+            c.args(["-c", "alias.old=!exit 1 #", "old"]);
+            c
+        };
+        let known = std::sync::OnceLock::new();
+        assert!(!config_env_answer(&known, old));
+        assert_eq!(known.get(), Some(&false));
     }
 
     #[test]

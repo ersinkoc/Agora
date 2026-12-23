@@ -83,10 +83,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   still running, and keep their mail (t-13655); new agents run in the node itself meanwhile and end with it. Taking them up later in the same run needs the sweeps
   of the start (hooks files, kept sessions, job recipes) to spare them first. The window cannot say either of this truthfully yet:
   ADR-0202 decision 3 (Proposed).
-- **A Mac without Apple's command-line tools may be asked for them again and again** (t-13686). There `git` is a stand-in that opens
-  Apple's dialog on each call. In an existing checkout the first agent's start calls it 18 times and the background every five minutes.
-  Not seen as a dialog, only counted with a stand-in of our own. Ask `xcode-select -p` before the first call, and call `git` only when
-  it names a folder.
 - **An agent's open Mesh connection still wakes the node ten times a second** (t-13368). It looks for its stop and for waiting
   questions every 100 ms. On Linux 40 such connections cost 0.66 % of a core, see
   [the measurements](../design/performance.md#waiting-for-a-mesh-connection-on-linux-and-macos-t-13368). It needs a wake for each

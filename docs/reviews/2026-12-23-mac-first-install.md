@@ -31,7 +31,7 @@ On 2026-12-23 a new person's home on macOS 27.2.1 (Apple silicon) went from the 
 | Home that cannot be written | Refused in plain words, nothing installed |
 | Disk without room for the program | Refused, the folder stays empty |
 | Disk with room for the program but not for the app | **Fault, fixed.** The installer stopped after the program: no PATH line, no release key for `agora update`, no next step, and a hidden `.Agora.app.new.…` was left. It now sets the program up, keeps an older app, leaves nothing half and says so (exit 1 only with `--desktop`) |
-| No Apple command-line tools (played by a `git` that fails as Apple's stand-in does) | A plain folder works. `agora doctor` says that Git is missing. A separate worktree is refused in plain words. In a checkout the first agent's start calls `git` 18 times at once, then the background looks again every five minutes |
+| No Apple command-line tools (played by a `git` that fails as Apple's stand-in does) | A plain folder works. `agora doctor` says that Git is missing. A separate worktree is refused in plain words. In a checkout the first agent's start calls `git` 18 times at once, then the background looks again every five minutes; on a real Mac each call opens Apple's dialog. **Fixed in t-13694:** `git` is not called until the tools are there |
 | Removal by the guide | `agora down --agents` ended every process. The program, the app and the two PATH lines go; `~/.agora` (544 KiB), an empty `~/.local/bin` and an empty line in `.zshrc` and `.profile` stay |
 
 ## What a person had to know and no page said

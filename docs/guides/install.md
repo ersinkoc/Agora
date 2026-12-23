@@ -84,6 +84,7 @@ certificate path. In PowerShell, write `$env:LOCALAPPDATA` for the folder File E
 For a separate worktree, check that `git --version` prints a version on the machine that runs the agent.
 On macOS this check can offer to install Apple's command-line tools. If you need them, run `xcode-select --install`
 and follow [Apple's instructions](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools).
+Agora itself never opens that offer, and uses Git without a restart once the tools are installed.
 You can also start an agent in a plain folder without a separate worktree.
 
 If Git stops working, the local service waits five minutes before checking for changes in the background

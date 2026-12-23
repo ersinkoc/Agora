@@ -434,7 +434,12 @@ impl Clones {
             clones_off: false,
             protected,
             events,
-            git: Arc::new(|| crate::doctor::locate("git")),
+            git: Arc::new(|| {
+                if agora_platform::git_is_stand_in() {
+                    return None;
+                }
+                crate::doctor::locate("git")
+            }),
             output: Arc::new(|_| {}),
             finished: Arc::new(|_| {}),
             run_limit: RUN_LIMIT,

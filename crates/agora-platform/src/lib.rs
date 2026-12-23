@@ -69,6 +69,8 @@ mod linuxstep;
 #[doc(hidden)]
 pub use linuxstep::HeldStepTest;
 #[cfg(target_os = "macos")]
+mod macgit;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 mod macservice;
@@ -5147,6 +5149,27 @@ pub fn no_console_window(cmd: &mut std::process::Command) -> &mut std::process::
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(cmd, winproc::NO_WINDOW_FLAGS);
     cmd
+}
+
+/// Every `git` the node runs for itself starts here, with no window of its own ([`no_console_window`]). On a Mac without Apple's
+/// command-line tools `/usr/bin/git` is a stand-in that opens a dialog on each call (t-13694): there the command names a git that is not
+/// installed, so its start fails with `NotFound`, as on a machine without git.
+pub fn git_command() -> std::process::Command {
+    #[cfg(target_os = "macos")]
+    let program = macgit::this_mac().program(std::env::var_os("PATH").as_deref());
+    #[cfg(not(target_os = "macos"))]
+    let program = "git";
+    let mut cmd = std::process::Command::new(program);
+    no_console_window(&mut cmd);
+    cmd
+}
+
+/// Whether `git` on the `PATH` is only Apple's stand-in for tools that are not installed (see [`git_command`]). Never elsewhere.
+pub fn git_is_stand_in() -> bool {
+    #[cfg(target_os = "macos")]
+    return macgit::this_mac().is_stand_in(std::env::var_os("PATH").as_deref());
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// The program to give [`std::process::Command::new`] for an agent's `argv[0]`. On Windows, `Command` adds only `.exe` to a bare
