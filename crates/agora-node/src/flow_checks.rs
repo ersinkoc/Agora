@@ -1124,29 +1124,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    // The test executable plays both the check and its descendant. No shell, external
+    // process listing or interpreter startup has to fit inside the timeout.
+    fn timeout_command() -> Vec<String> {
+        vec![
+            std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            "--ignored".into(),
+            "--exact".into(),
+            "flow_checks::tests::timeout_helper".into(),
+        ]
+    }
+
+    #[test]
+    #[ignore = "started by a_check_past_its_limit_is_ended_with_what_it_started"]
+    fn timeout_helper() {
+        match std::env::var("FLOW_TIMEOUT_ROLE").as_deref() {
+            Ok("parent") => {
+                let argv = timeout_command();
+                assert!(std::process::Command::new(&argv[0])
+                    .args(&argv[1..])
+                    .env("FLOW_TIMEOUT_ROLE", "child")
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+            Ok("child") => {
+                let pid = std::process::id();
+                let start = agora_platform::process_start_time(pid).unwrap();
+                std::fs::write("identity.tmp", format!("{pid} {start}")).unwrap();
+                std::fs::rename("identity.tmp", "identity").unwrap();
+                std::thread::sleep(Duration::from_secs(10));
+                std::fs::write("late", b"escaped").unwrap();
+            }
+            _ => panic!("missing test role"),
+        }
+    }
+
     #[test]
     fn a_check_past_its_limit_is_ended_with_what_it_started() {
         let d = temp("timeout");
         let no = AtomicBool::new(false);
         let marker = d.join("late");
-        let line = if cfg!(windows) {
-            format!(
-                "ping -n 7 127.0.0.1 >NUL & echo late > \"{}\"",
-                marker.display()
-            )
-        } else {
-            format!("(sleep 6; echo late > '{}') & sleep 6", marker.display())
-        };
-        let mut c = check(sh(&line));
-        c.timeout = Duration::from_secs(1);
+        let mut c = check(timeout_command());
+        c.env.push(("FLOW_TIMEOUT_ROLE".into(), "parent".into()));
+        // Leave room for both starts on a busy runner. The descendant itself waits ten seconds.
+        c.timeout = Duration::from_secs(3);
         let started = Instant::now();
         assert_eq!(
             run(&c, &here(&d), &plain, &no),
-            Ended::Timeout { limit_s: 1 }
+            Ended::Timeout { limit_s: 3 }
         );
-        // The check would run 6 s by itself: ended well before that, with room for a loaded or cold machine (a hosted Windows runner).
-        assert!(started.elapsed() < Duration::from_secs(5));
-        std::thread::sleep(Duration::from_secs(7));
+        // The timeout must win well before the descendant writes its marker.
+        assert!(started.elapsed() < Duration::from_secs(8));
+        let identity =
+            std::fs::read_to_string(d.join("identity")).expect("the check started a descendant");
+        let (pid, start) = identity.split_once(' ').unwrap();
+        let (pid, start) = (pid.parse::<u32>().unwrap(), start.parse::<u64>().unwrap());
+        let end = Instant::now() + Duration::from_secs(10);
+        while agora_platform::process_start_time(pid) == Some(start) {
+            assert!(Instant::now() < end, "descendant {pid} still runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(!marker.exists(), "what the check started was ended with it");
         let _ = std::fs::remove_dir_all(&d);
     }
