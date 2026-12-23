@@ -37,7 +37,10 @@ fn rules(typed: &str) -> String {
 const BOX: &str = "[[frame]]\ntext = \"BOOT-FOOTER\\n> \"\ninput = true\n";
 const HOLD: &str = "[[frame]]\ntext = \"\"\nclear = false\ndelay_ms = 120000\n";
 
+type StartNode = fn(&NodeConfig) -> Result<Node, agora_node::daemon::NodeError>;
+
 struct Env {
+    start_node: StartNode,
     root: PathBuf,
     folder: PathBuf,
     node: Option<Node>,
@@ -45,6 +48,19 @@ struct Env {
 
 impl Env {
     fn new(name: &str, policy: &str) -> Self {
+        Self::with_start(name, policy, Node::start)
+    }
+
+    // Only the batching delay changes. Use the same clock on both sides of a restart.
+    fn for_resume(name: &str) -> Self {
+        Self::with_start(
+            name,
+            "mesh.wake_resume = any\n",
+            Node::start_without_mail_grace,
+        )
+    }
+
+    fn with_start(name: &str, policy: &str, start_node: StartNode) -> Self {
         let root = std::env::temp_dir().join(format!("notice-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("manifests")).unwrap();
@@ -125,7 +141,7 @@ impl Env {
             ),
         )
         .unwrap();
-        let node = Node::start(&NodeConfig {
+        let node = start_node(&NodeConfig {
             resume_all: false,
             node_id: "node-notice".into(),
             socket: root.join("n.sock"),
@@ -145,6 +161,7 @@ impl Env {
         Self {
             root,
             folder,
+            start_node,
             node: Some(node),
         }
     }
@@ -1684,7 +1701,7 @@ fn a_handoff_resumes_an_ended_agent_that_then_holds_the_task() {
 fn restart(env: &mut Env) {
     drop(env.node.take());
     let root = env.root.clone();
-    let node = Node::start(&NodeConfig {
+    let node = (env.start_node)(&NodeConfig {
         resume_all: false,
         node_id: "node-notice".into(),
         socket: root.join("n.sock"),
@@ -1843,7 +1860,7 @@ fn resume_lines(env: &Env, id: &str, word: &str) -> usize {
         .count()
 }
 
-/// Waits up to 90 s (a resume's grace is 20 s).
+/// Waits up to 90 s for the worker and any new process.
 fn wait_long(what: &str, f: &dyn Fn() -> bool) {
     let end = Instant::now() + Duration::from_secs(90);
     while !f() {
@@ -1859,7 +1876,7 @@ fn the_resume_bound_holds_across_a_restart() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let mut env = Env::new("bound-restart", "mesh.wake_resume = any\n");
+    let mut env = Env::for_resume("bound-restart");
     let id = dormant_once(&env);
     for n in 1..=3usize {
         let a = send_answer(&env, &format!("r{n}"), &id);
@@ -1899,7 +1916,7 @@ fn a_kept_plan_limit_holds_the_resume_across_a_restart() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let mut env = Env::new("plan-restart", "mesh.wake_resume = any\n");
+    let mut env = Env::for_resume("plan-restart");
     let id = dormant_once(&env);
     let now = u64::try_from(
         std::time::SystemTime::now()
@@ -1936,7 +1953,7 @@ fn a_failed_resume_takes_the_agent_off_the_mesh() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
-    let mut env = Env::new("failed-resume", "mesh.wake_resume = any\n");
+    let mut env = Env::for_resume("failed-resume");
     let id = dormant_once(&env);
     std::fs::remove_dir_all(&env.folder).unwrap();
     let a = send_answer(&env, "f1", &id);

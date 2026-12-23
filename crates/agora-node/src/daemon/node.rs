@@ -84,8 +84,9 @@ impl Node {
     }
 
     /// Exercise the real mail worker without waiting for its batching window.
-    #[cfg(test)]
-    pub(crate) fn start_without_mail_grace(cfg: &NodeConfig) -> Result<Self, NodeError> {
+    #[cfg(any(test, feature = "test-clock"))]
+    #[doc(hidden)]
+    pub fn start_without_mail_grace(cfg: &NodeConfig) -> Result<Self, NodeError> {
         Self::start_inner(cfg, EVENT_BUFFER_BYTES, None, || {
             crate::mail_resume::MailResume::with_grace(Duration::ZERO)
         })
