@@ -13,8 +13,8 @@
 //!   its own and a candidate asks the others on loopback;
 //! - `AGORA_TEST_CLOCK_SCALE=N`: **the standby's monotonic clock runs N times faster.** At the scale used here ([`SCALE`], 30) the hub's
 //!   90 s of silence is 3 s, and a candidate's wait (90 s, then 30 s a place in the list) 3 s, 4 s. The consts and the rules are the
-//!   real ones; only the standby's elapsed time is scaled. The hub's own lease clock is **not** scaled (a drill that needs it, A5 and
-//!   A2, says so). Read a drill that takes seconds as 90 s of silence on a clock 30 times faster, not as a real 90 s.
+//!   real ones; only the standby's elapsed time is scaled. The hub's own lease clock is **not** scaled, so A2, which shows the order of
+//!   the two, runs its standbys unscaled too. Read a drill that takes seconds as 90 s of silence on a clock 30 times faster, not as a real 90 s.
 //!
 //! Every test is `#[ignore]`d (each starts several processes and waits); run them by name, one at a time, under a scratch TMPDIR (never
 //! `/tmp`), with the feature on:
@@ -41,10 +41,8 @@
 //!   it would need a project, a manifest and a repository on each node, which `takeover_drill.rs` (`full_takeover`) already has and
 //!   shows with its fake agent under load.
 //! - **A5** (a SIGSTOPped hub) is the last test below, and it found that a paused hub is **not** taken over: see its doc. It needed no
-//!   hub clock seam. **A2** (a hub cut from its standbys) needs the *hub's* lease clock scaled, a seam that is not built: the lease's
-//!   60 s window runs on the hub's monotonic clock (`lease_watch`), and it also needs a way to cut one process from the others on one
-//!   host without root (a closed port cannot cut an established replication connection). It stays unbuilt on the card (t-6793), with
-//!   this reason, not faked.
+//!   hub clock seam. **A2** (a hub cut from its standbys) runs on the real clocks behind a loopback relay that is cut; what one host
+//!   cannot show of it is in its doc.
 //! - The operating system's side of UDP 7446 (a firewall, Local Network, broadcast, the IPv6 group) is `vote_port_os.rs`, which the
 //!   Windows and macOS machines run.
 #![cfg(feature = "test-seams")]
@@ -187,6 +185,8 @@ struct Machine {
     name: String,
     home: PathBuf,
     port: u16,
+    /// Its standby's clock runs [`SCALE`] times faster.
+    scaled: bool,
 }
 
 impl Machine {
@@ -204,8 +204,10 @@ impl Machine {
                     .collect::<Vec<_>>()
                     .join(","),
             )
-            .env("AGORA_TEST_CLOCK_SCALE", SCALE)
             .env("AGORA_STANDBY_RETRY_MS", "300");
+        if self.scaled {
+            c.env("AGORA_TEST_CLOCK_SCALE", SCALE);
+        }
         c
     }
 }
@@ -215,6 +217,69 @@ impl Drop for Machine {
         if self.home.exists() {
             let _ = agora(&self.home, &["down"]).output();
         }
+    }
+}
+
+/// A TCP relay on loopback before the hub at `to`, on `port`, for a cut that needs no root: cut, it ends what it carries and closes its
+/// listener, so a machine behind it is refused, as by an address where nothing is; healed, it listens on the same port again. The hub runs
+/// on throughout.
+struct Relay {
+    port: u16,
+    to: u16,
+    cut: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Relay {
+    fn new(to: u16) -> Relay {
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let cut = std::sync::Arc::new(AtomicBool::new(false));
+        let off = std::sync::Arc::clone(&cut);
+        // It ends with the test's process.
+        std::thread::spawn(move || {
+            let mut listener = Some(listener);
+            let mut carried: Vec<TcpStream> = Vec::new();
+            loop {
+                if off.load(SeqCst) {
+                    listener = None;
+                    for s in carried.drain(..) {
+                        let _ = s.shutdown(Shutdown::Both);
+                    }
+                } else if listener.is_none() {
+                    listener = TcpListener::bind(("127.0.0.1", port)).ok();
+                }
+                let accepted = listener.as_ref().and_then(|l| {
+                    let _ = l.set_nonblocking(true);
+                    l.accept().ok()
+                });
+                let Some((inbound, _)) = accepted else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                let _ = inbound.set_nonblocking(false);
+                let Ok(outbound) = TcpStream::connect(("127.0.0.1", to)) else {
+                    continue;
+                };
+                for (mut from, mut into) in [
+                    (inbound.try_clone().unwrap(), outbound.try_clone().unwrap()),
+                    (outbound.try_clone().unwrap(), inbound.try_clone().unwrap()),
+                ] {
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut from, &mut into);
+                        let _ = from.shutdown(Shutdown::Both);
+                        let _ = into.shutdown(Shutdown::Both);
+                    });
+                }
+                carried.extend([inbound, outbound]);
+            }
+        });
+        Relay { port, to, cut }
+    }
+
+    fn set_cut(&self, cut: bool) {
+        self.cut.store(cut, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -245,6 +310,11 @@ struct Rig {
 
 impl Rig {
     fn new(name: &str) -> Rig {
+        Self::build(name, None, true)
+    }
+
+    /// `relay`: the two other machines, and the record's address, reach the hub only through it; the hub's own node goes straight.
+    fn build(name: &str, relay: Option<&Relay>, scaled: bool) -> Rig {
         let root = std::env::temp_dir().join(format!("agora-auto-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let guard = Root(root.clone());
@@ -252,7 +322,8 @@ impl Rig {
         for d in [&hub_home, &hub_dir] {
             std::fs::create_dir_all(d).unwrap();
         }
-        let port = free_port();
+        let port = relay.map_or_else(free_port, |r| r.to);
+        let shown = relay.map_or(port, |r| r.port);
         let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
         std::fs::write(hub_home.join("tui-device.p8"), &pkcs8).unwrap();
         let ca = agora_hub::ca::Ca::generate("blackview").unwrap();
@@ -275,7 +346,7 @@ impl Rig {
                 epoch: 1,
                 serial: 1,
                 hub_name: "blackview".into(),
-                addresses: vec![format!("127.0.0.1:{port}")],
+                addresses: vec![format!("127.0.0.1:{shown}")],
                 ca_fingerprint: agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap(),
                 ca_cert_pem: ca.cert_pem().to_string(),
                 issued_at_ms: 1,
@@ -292,7 +363,7 @@ impl Rig {
         let fp = agora_node::device_trust::fingerprint(&device.public_key())
             .to_uppercase()
             .replace('-', " ");
-        let enroll = |home: &Path, id: &str| {
+        let enroll = |home: &Path, id: &str, port: u16| {
             let code_text = run(&hub_home, &["hub", "code", "--hub-dir", &hub_arg]);
             let code = code_text
                 .split("Enrollment code: ")
@@ -330,13 +401,13 @@ impl Rig {
             );
         };
         // The hub's own machine has a node of its own: the hub knows which machine it runs on.
-        enroll(&hub_home, "blackview");
+        enroll(&hub_home, "blackview", port);
         let mut machines = Vec::new();
         for member in ["laptop", "desk"] {
             let home = root.join(member).join("agora");
             std::fs::create_dir_all(&home).unwrap();
             std::fs::write(home.join("tui-device.p8"), &pkcs8).unwrap();
-            enroll(&home, member);
+            enroll(&home, member, shown);
             run(
                 &hub_home,
                 &["hub", "standby", "allow", member, "--hub-dir", &hub_arg],
@@ -345,6 +416,7 @@ impl Rig {
                 name: member.to_string(),
                 home,
                 port: free_udp_port(),
+                scaled,
             });
         }
         // Each standby asks the others, on their ports.
@@ -589,6 +661,91 @@ fn a5_a_paused_hub_is_not_taken_over_because_its_kernel_still_answers() {
     );
     assert_eq!(audit_rows(&hub_db, "hub.superseded[epoch=2]"), 0);
 }
+
+/// A2, the hub cut off alone (the plan's S8), **on the real clocks** (about two and a half minutes), since what it shows is their order: the
+/// hub runs on but hears none of its two standbys, so by its 60 s lease it stops serving before either standby's 90 s of silence is over
+/// and it may ask for votes; when the link is back before anyone took over, it serves again and is still the hub.
+///
+/// What one host cannot show is the takeover itself while the old hub lives: the owner's record names the machine's own addresses, where
+/// the old hub goes on answering past the relay, so both standbys rightly refuse (`old_hub_answers`), and a winner's hub would listen on
+/// the port the old one holds. That a majority takes over once is A1; that the old hub then steps down over a healed link is
+/// `hub_takeover_partition.rs`. Both in one run need two hosts or two network namespaces.
+#[test]
+#[ignore = "starts a hub, three nodes and two standbys, and takes minutes; run by name under a scratch TMPDIR"]
+fn a2_a_hub_cut_off_stops_serving_before_a_standby_may_ask_and_serves_again_when_healed() {
+    let relay = Relay::new(free_port());
+    let mut rig = Rig::build("a2", Some(&relay), false);
+    rig.publish_part();
+    let hub_db = rig.hub_db();
+    for m in &rig.machines {
+        let copy = m.home.join("standby").join("standby.db");
+        wait(
+            "the part reaching the copy",
+            Duration::from_secs(60),
+            || {
+                max(&copy, "SELECT MAX(pos) FROM events")
+                    == max(&hub_db, "SELECT MAX(pos) FROM events")
+            },
+        );
+    }
+    // The hub enforces its lease and holds it: it has paused nobody.
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(
+        audit_rows(&hub_db, LAPSED),
+        0,
+        "the lease holds before the cut"
+    );
+    relay.set_cut(true);
+    let cut = Instant::now();
+    let asks = |m: &Machine| standby_log_tail(m).contains("may ask for votes");
+    wait("the hub's lease to lapse", Duration::from_secs(75), || {
+        audit_rows(&hub_db, LAPSED) == 1
+    });
+    let lapsed = cut.elapsed();
+    assert!(lapsed > Duration::from_secs(30), "by its lease: {lapsed:?}");
+    assert!(
+        !rig.machines.iter().any(asks),
+        "a standby may ask while the hub may still serve"
+    );
+    // The first on the owner's list, then the other 30 s later.
+    let mut may_ask = [None, None];
+    wait(
+        "both standbys wanting to ask",
+        Duration::from_secs(120),
+        || {
+            for (at, m) in may_ask.iter_mut().zip(&rig.machines) {
+                if at.is_none() && asks(m) {
+                    *at = Some(cut.elapsed());
+                }
+            }
+            may_ask.iter().all(Option::is_some)
+        },
+    );
+    eprintln!("after the cut: the hub stopped serving at {lapsed:?}, the standbys might ask at {may_ask:?}");
+    assert!(may_ask[0] < may_ask[1], "the list's first asks first");
+    for m in &rig.machines {
+        assert!(standby_log_tail(m).contains("(old_hub_answers)"));
+        assert!(!m.home.join("hub").join("hub.db").exists(), "{}", m.name);
+    }
+    assert_eq!(audit_rows(&hub_db, "hub.lease_regained"), 0, "still cut");
+    relay.set_cut(false);
+    let healed = Instant::now();
+    wait("the hub serving again", Duration::from_secs(60), || {
+        audit_rows(&hub_db, "hub.lease_regained") == 1
+    });
+    eprintln!(
+        "it served again {:?} after the link was back",
+        healed.elapsed()
+    );
+    assert!(
+        rig.hub.as_mut().unwrap().0.try_wait().unwrap().is_none(),
+        "the hub ran on throughout"
+    );
+    assert_eq!(audit_rows(&hub_db, "hub.superseded[epoch=2]"), 0);
+}
+
+/// The hub alone of three.
+const LAPSED: &str = "hub.lease_lapsed[heard=1,of=3]";
 
 /// How many audit rows of the hub at `db` have exactly this action.
 fn audit_rows(db: &Path, action: &str) -> i64 {

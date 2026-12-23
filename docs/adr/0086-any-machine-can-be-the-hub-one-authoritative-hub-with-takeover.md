@@ -646,8 +646,10 @@ speed, and the capability word; a default build has none of them, which `strings
 over within seconds and the other does not, and the new hub's audit holds `hub.takeover[epoch=2]` and
 `hub.takeover_auto[epoch=2,voters=desk+laptop]`. A3, A4, A6 and A7 are proved where their rules live (`agora_core::auto_takeover`'s
 tests, the vote book, the every-assignment majority test, and `standbyrun`'s `a_candidate_asks_only_when_its_takeover_would_pass`), and the
-file's header says so. **A5 and A2 are not built**: they need the hub's lease clock scaled (a seam in `lease_watch`) and, for A2, a way
-to cut one process from the others without root; they stay open on the card. After an automatic takeover only the winner's node is
+file's header says so. **A5 is built** and found that a paused hub is not taken over (`docs/backlog/follow-ups.md`). **A2 is built for
+what one host can show** (t-13881, 2026-12-23): on the real clocks, behind a loopback relay that is cut, the hub stops serving by its
+lease before a standby may ask for votes, and serves again when the link is back. The takeover while the old hub lives needs two hosts:
+on one host the old hub goes on answering at the machine's own addresses and its port is taken. After an automatic takeover only the winner's node is
 connected to the new hub: the others follow the record by the owner's `agora node follow` with the fingerprint check (runbook 3.4), as
 after a manual takeover; the real run showed blackview's and desk's nodes staying down for 30 s.
 
