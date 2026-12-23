@@ -1557,6 +1557,18 @@ mod event_writer_tests {
         Conn<DuplexStream>,
         tokio::task::JoinHandle<Result<(), ServeError>>,
     ) {
+        open_valid_link(hub, node_id, caps, || true).await
+    }
+
+    async fn open_valid_link(
+        hub: &Arc<Hub>,
+        node_id: &'static str,
+        caps: &[&str],
+        valid: impl Fn() -> bool + Sync + Send + 'static,
+    ) -> (
+        Conn<DuplexStream>,
+        tokio::task::JoinHandle<Result<(), ServeError>>,
+    ) {
         let caps: Vec<String> = caps.iter().map(|c| (*c).to_string()).collect();
         let (client, server) = tokio::io::duplex(8192);
         let hub = Arc::clone(hub);
@@ -1567,7 +1579,7 @@ mod event_writer_tests {
                 capabilities: offered,
                 ..support()
             };
-            serve_node(conn, node_id, &hub, &support).await
+            serve_node_while(conn, node_id, &hub, &support, NODE_SILENCE, &valid).await
         });
         let mut node = agora_protocol::ws::connect(client, "ws://localhost/")
             .await
@@ -1739,7 +1751,7 @@ mod event_writer_tests {
     }
 
     #[tokio::test]
-    async fn a_node_waiting_for_sqlite_does_not_delay_another_nodes_ping() {
+    async fn a_node_waiting_for_sqlite_does_not_delay_either_nodes_ping() {
         let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
         let (mut sender, sending) = connect(&hub, "sender").await;
         let (mut peer, peering) = connect(&hub, "peer").await;
@@ -1758,22 +1770,309 @@ mod event_writer_tests {
         .expect("event write admitted");
 
         ping(&mut peer).await;
-        // The write is still queued on the store while the other connection serves its ping.
+        // Already admitted, so the second event cannot join the first batch.
+        sender
+            .send(&frame(STREAM_EVENTS, kinds::EVENT, online("sender", 2)))
+            .await
+            .unwrap();
+        ping(&mut sender).await;
+        // The pong must not be preceded by either acknowledgement.
         assert_eq!(hub.event_writer.available_permits(), 0);
         release.send(()).expect("store still held");
-        let ack = recv(&mut sender).await;
-        assert_eq!(ack.kind, kinds::EVENT_ACK);
-        assert_eq!(
-            v1::EventAck::decode(ack.payload.as_slice())
-                .unwrap()
-                .up_to_seq,
-            1
-        );
+        assert_eq!(ack_of(&mut sender).await, 2);
         holder.join().unwrap();
         sender.close().await;
         peer.close().await;
         sending.await.unwrap().unwrap();
         peering.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_link_closed_during_a_write_replays_without_a_duplicate() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut sender, sending) = connect(&hub, "sender").await;
+        let (release, holder) = hold_store(&hub).await;
+        sender
+            .send(&frame(STREAM_EVENTS, kinds::EVENT, online("sender", 1)))
+            .await
+            .unwrap();
+        ping(&mut sender).await;
+        assert_eq!(hub.event_writer.available_permits(), 0);
+        sender.close().await;
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        sending.await.unwrap().unwrap();
+        assert_eq!(hub.store().acked("sender").unwrap(), 1);
+        let (mut retry, link) = connect(&hub, "sender").await;
+        for seq in [1, 2] {
+            retry
+                .send(&frame(STREAM_EVENTS, kinds::EVENT, online("sender", seq)))
+                .await
+                .unwrap();
+        }
+        assert_eq!(ack_of(&mut retry).await, 2);
+        let seqs: Vec<_> = hub
+            .store()
+            .events_after(0, 20)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.producer == "sender")
+            .map(|event| event.seq)
+            .collect();
+        assert_eq!(seqs, [1, 2]);
+        retry.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    async fn key_sent(
+        hub: &Hub,
+        node: &mut Conn<DuplexStream>,
+    ) -> (String, oneshot::Receiver<v1::CommandResponse>) {
+        let reply = hub
+            .router()
+            .send(
+                "sender",
+                v1::CommandRequest {
+                    command: Some(command_request::Command::TerminalInput(
+                        v1::TerminalInput::default(),
+                    )),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let f = recv(node).await;
+        assert_eq!(f.stream_id, STREAM_COMMANDS);
+        (
+            v1::CommandRequest::decode(f.payload.as_slice())
+                .unwrap()
+                .request_id,
+            reply,
+        )
+    }
+
+    #[tokio::test]
+    async fn ten_terminal_answers_and_echoes_pass_a_held_write() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut sender, link) = connect(&hub, "sender").await;
+        let (client, frames) = hub.router().client();
+        let stream = hub
+            .router()
+            .open_relay("sender", &client, FIRST_DYNAMIC_STREAM, Some("t"));
+        let (release, holder) = hold_store(&hub).await;
+        sender
+            .send(&frame(STREAM_EVENTS, kinds::EVENT, online("sender", 1)))
+            .await
+            .unwrap();
+        ping(&mut sender).await;
+        for i in 0..10u8 {
+            let (request_id, reply) = key_sent(&hub, &mut sender).await;
+            let response = v1::CommandResponse {
+                request_id,
+                ..Default::default()
+            };
+            sender
+                .send(&frame(STREAM_COMMANDS, 1, response.encode_to_vec()))
+                .await
+                .unwrap();
+            sender.send(&frame(stream, 0, vec![i])).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                assert_eq!(reply.await.unwrap(), response);
+                assert_eq!(frames.recv().await.unwrap().payload, [i]);
+            })
+            .await
+            .expect("answer and echo before commit");
+        }
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        assert_eq!(ack_of(&mut sender).await, 1);
+        sender.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_deferred_frame_or_full_batch_still_allows_keys_to_leave() {
+        for limit in [0, 1, WRITE_BATCH] {
+            let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+            let (mut sender, link) = connect(&hub, "sender").await;
+            let (release, holder) = hold_store(&hub).await;
+            sender
+                .send(&frame(STREAM_EVENTS, kinds::EVENT, online("sender", 1)))
+                .await
+                .unwrap();
+            ping(&mut sender).await;
+            if limit == 0 {
+                sender
+                    .send(&frame(STREAM_EVENTS, kinds::AGENT_ACTIVITY, vec![]))
+                    .await
+                    .unwrap();
+            }
+            for i in 0..limit {
+                let mut payload = online("sender", i as u64 + 2);
+                if limit == 1 {
+                    // Unknown length-delimited field 2000. Its length is a three-byte varint.
+                    let n = WRITE_BATCH_BYTES - payload.len() - 5;
+                    payload.extend([
+                        0x82,
+                        0x7d,
+                        (n as u8) | 128,
+                        ((n >> 7) as u8) | 128,
+                        (n >> 14) as u8,
+                    ]);
+                    payload.resize(WRITE_BATCH_BYTES, 0);
+                }
+                sender
+                    .send(&frame(STREAM_EVENTS, kinds::EVENT, payload))
+                    .await
+                    .unwrap();
+            }
+            sender
+                .send(&frame(STREAM_CONTROL, kinds::PING, vec![]))
+                .await
+                .unwrap();
+            tokio::task::yield_now().await;
+            let _key = key_sent(&hub, &mut sender).await;
+            release.send(()).unwrap();
+            holder.join().unwrap();
+            assert_eq!(recv(&mut sender).await.kind, kinds::PONG);
+            assert_eq!(ack_of(&mut sender).await, limit as u64 + 1);
+            sender.close().await;
+            link.await.unwrap().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_gap_in_queued_events_asks_for_resume_once() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut sender, link) = connect(&hub, "sender").await;
+        let (release, holder) = hold_store(&hub).await;
+        sender
+            .send(&frame(STREAM_EVENTS, kinds::EVENT, online("sender", 1)))
+            .await
+            .unwrap();
+        ping(&mut sender).await;
+        for n in [3, 2, 3, 4] {
+            sender
+                .send(&frame(STREAM_EVENTS, kinds::EVENT, online("sender", n)))
+                .await
+                .unwrap();
+        }
+        ping(&mut sender).await;
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        let gap = recv(&mut sender).await;
+        assert_eq!(gap.kind, kinds::RESUME_OK);
+        assert_eq!(
+            v1::ResumeOk::decode(gap.payload.as_slice())
+                .unwrap()
+                .from_seq,
+            2
+        );
+        let next = recv(&mut sender).await;
+        assert_eq!(next.kind, kinds::EVENT_ACK);
+        assert_eq!(
+            v1::EventAck::decode(next.payload.as_slice())
+                .unwrap()
+                .up_to_seq,
+            4
+        );
+        sender.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn revocation_and_replacement_settle_an_admitted_write() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        for revoke in [true, false] {
+            let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+            let valid = Arc::new(AtomicBool::new(true));
+            let check = Arc::clone(&valid);
+            let (mut sender, link) =
+                open_valid_link(&hub, "sender", &[], move || check.load(Ordering::SeqCst)).await;
+            ping(&mut sender).await;
+            let (release, holder) = hold_store(&hub).await;
+            sender
+                .send(&frame(STREAM_EVENTS, kinds::EVENT, online("sender", 1)))
+                .await
+                .unwrap();
+            ping(&mut sender).await;
+            assert_eq!(hub.event_writer.available_permits(), 0);
+            let _replacement = if revoke {
+                tokio::time::pause();
+                valid.store(false, Ordering::SeqCst);
+                tokio::time::advance(recheck() + Duration::from_millis(1)).await;
+                tokio::task::yield_now().await;
+                tokio::time::resume();
+                None
+            } else {
+                Some(hub.router().register("sender"))
+            };
+            let _ = sender
+                .send(&frame(STREAM_CONTROL, kinds::PING, vec![]))
+                .await;
+            assert!(!matches!(
+                tokio::time::timeout(Duration::from_millis(100), sender.recv()).await,
+                Ok(Ok(Some(_)))
+            ));
+            release.send(()).unwrap();
+            holder.join().unwrap();
+            let result = link.await.unwrap();
+            assert_eq!(result.is_err(), revoke);
+            assert_eq!(hub.store().acked("sender").unwrap(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_node_that_stopped_reading_does_not_keep_the_next_writer_permit() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut owner, owner_link) = connect(&hub, "c").await;
+        let (mut slow, slow_link) = connect(&hub, "a").await;
+        let (mut peer, peer_link) = connect(&hub, "b").await;
+        let (release, holder) = hold_store(&hub).await;
+        for (node, id) in [(&mut owner, "c"), (&mut slow, "a")] {
+            node.send(&frame(STREAM_EVENTS, kinds::EVENT, online(id, 1)))
+                .await
+                .unwrap();
+            // The pong proves this link has polled its write at least once.
+            ping(node).await;
+        }
+        // Larger than open_valid_link's 8 KiB duplex. Keep the receiver so
+        // the command stays live. A does not read it until B has its ack.
+        let _reply = hub
+            .router()
+            .send(
+                "a",
+                v1::CommandRequest {
+                    idempotency_key: "x".repeat(32 * 1024),
+                    command: Some(command_request::Command::TerminalInput(
+                        v1::TerminalInput::default(),
+                    )),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while hub.router().node_load().1 == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        peer.send(&frame(STREAM_EVENTS, kinds::EVENT, online("b", 1)))
+            .await
+            .unwrap();
+        ping(&mut peer).await;
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        assert_eq!(ack_of(&mut peer).await, 1);
+        assert_eq!(recv(&mut slow).await.stream_id, STREAM_COMMANDS);
+        assert_eq!(ack_of(&mut slow).await, 1);
+        assert_eq!(ack_of(&mut owner).await, 1);
+        for mut node in [owner, slow, peer] {
+            node.close().await;
+        }
+        for link in [owner_link, slow_link, peer_link] {
+            link.await.unwrap().unwrap();
+        }
     }
 
     fn last_pos(hub: &Hub) -> u64 {

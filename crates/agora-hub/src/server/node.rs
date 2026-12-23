@@ -302,7 +302,7 @@ where
     // node offline (it used to be cancelled from outside, and a revoked machine stayed online in every view).
     let result = tokio::select! {
         r = stream_events(conn, &mut events, hub, node_id, (commands, &load, subtasks_agreed, previews, activity, self_updates_agreed, clones_agreed), silence, &mut last_heard) => r,
-        () = still(valid) => Err(revoked()),
+        () = still_free(hub, valid) => Err(revoked()),
         // ADR-0086 step 3: a hub that stepped down ends every machine's connection once the record had time to reach it. Amendment
         // E (S4): so does one whose enforced lease lapsed (one recheck for both), unless it stepped down meanwhile: then the step
         // down's grace lets its record reach the machine first.
@@ -659,6 +659,107 @@ impl NodeFrames {
     }
 }
 
+struct PendingReply {
+    reply: tokio::sync::oneshot::Sender<v1::CommandResponse>,
+    terminal: bool,
+}
+
+type Waiting = std::collections::HashMap<String, PendingReply>;
+
+/// A terminal input or resize reply can precede its echo. Neither reads the
+/// event store. For every other request the caller may depend on the commit.
+fn terminal_reply(payload: &[u8], waiting: &mut Waiting, load: &crate::router::LinkLoad) -> bool {
+    let Ok(resp) = v1::CommandResponse::decode(payload) else {
+        return false;
+    };
+    if !waiting.get(&resp.request_id).is_some_and(|p| p.terminal) {
+        return false;
+    }
+    if let Some(p) = waiting.remove(&resp.request_id) {
+        let _ = p.reply.send(resp);
+        load.unanswered
+            .store(waiting.len(), std::sync::atomic::Ordering::Relaxed);
+    }
+    true
+}
+
+async fn send_to_node<S: AsyncRead + AsyncWrite + Unpin>(
+    conn: &mut Conn<S>,
+    node_id: &str,
+    to_node: Option<crate::router::ToNode>,
+    load: &crate::router::LinkLoad,
+    waiting: &mut Waiting,
+    silence: Duration,
+) -> Result<bool, ServeError> {
+    // The router let this connection's queue go: a newer connection of the node replaced it. It ends here, so a node
+    // still talking on it reads the end and dials again. Kept open, it streamed events (the machine's last-seen stayed
+    // fresh) while, once the newer connection ended, the router had no link and every view showed the machine offline,
+    // with no command or mesh message reaching it (gmktec-ubuntu, 2026-12-05).
+    let Some(to_node) = to_node else {
+        // Operational log, not UI text.
+        crate::log_line!("node replaced: {node_id}");
+        let _ = tokio::time::timeout(Duration::from_secs(1), conn.close()).await;
+        return Ok(false);
+    };
+    match to_node {
+        crate::router::ToNode::Command {
+            request,
+            reply,
+            stream,
+        } => {
+            load.queued
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            waiting.retain(|_, p| !p.reply.is_closed());
+            let payload = request.encode_to_vec();
+            // Audit F2060: what the hub added on the way (its request id, a post's `origin`) can take a request that
+            // arrived at the frame limit over it. Refused to whoever asked; it is no reason to end this node's link.
+            if payload.len() > DEFAULT_MAX_PAYLOAD {
+                let too_big =
+                    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "payload");
+                let _ = reply.send(error_response(&request.request_id, &too_big));
+                return Ok(true);
+            }
+            let terminal = matches!(
+                request.command,
+                Some(
+                    command_request::Command::TerminalInput(_)
+                        | command_request::Command::TerminalResize(_)
+                )
+            );
+            waiting.insert(request.request_id.clone(), PendingReply { reply, terminal });
+            load.unanswered
+                .store(waiting.len(), std::sync::atomic::Ordering::Relaxed);
+            put(conn, &frame(stream, 0, payload), silence).await?;
+        }
+        crate::router::ToNode::Close { stream } => {
+            put(conn, &frame(stream, STREAM_CLOSE, Vec::new()), silence).await?;
+        }
+        // ADR-0100 Amendment A: only a link that agreed `terminal.repaint.v1` is sent one (`Router::repaint_client_stream`).
+        crate::router::ToNode::Repaint { stream, queued } => {
+            queued.store(false, std::sync::atomic::Ordering::Release);
+            let ask = v1::TerminalRepaint::default().encode_to_vec();
+            put(conn, &frame(stream, kinds::TERMINAL_REPAINT, ask), silence).await?;
+        }
+    }
+    Ok(true)
+}
+
+/// A slow socket must not strand the sole event-writer permit. The semaphore
+/// can grant it as soon as the previous batch finishes, before this link
+/// polls its write again. Drive the write throughout the send, and finish
+/// the frame even if the write wins the race.
+async fn while_sending<W: std::future::Future + Unpin, T>(
+    write: &mut W,
+    send: impl std::future::Future<Output = Result<T, ServeError>>,
+) -> Result<(T, Option<W::Output>), ServeError> {
+    tokio::pin!(send);
+    tokio::select! {
+        biased;
+        done = write => Ok((send.await?, Some(done))),
+        sent = &mut send => Ok((sent?, None)),
+    }
+}
+
 pub(super) async fn stream_events<S>(
     conn: &mut Conn<S>,
     events: &mut NodeEvents,
@@ -683,10 +784,7 @@ where
     let mut since_ack = 0u32;
     let mut frames = NodeFrames::default();
     // Commands sent to this node and not yet answered, by the request id the hub chose.
-    let mut waiting: std::collections::HashMap<
-        String,
-        tokio::sync::oneshot::Sender<v1::CommandResponse>,
-    > = std::collections::HashMap::new();
+    let mut waiting = Waiting::new();
     // t-6702: a machine that agreed `agent.self_update.v1` (ADR-0166: it reports its kinds' updaters, so it is a release that also names
     // their providers) is asked for its kinds as its link starts, so their providers are known for pricing usage (ADR-0033) with no
     // window having asked. The answer is read below like any other (`kind_providers().note`); nobody waits on it, so a machine that
@@ -730,41 +828,8 @@ where
         let received = tokio::select! {
             biased;
             to_node = commands.recv() => {
-                // The router let this connection's queue go: a newer connection of the node replaced it. It ends here, so a node
-                // still talking on it reads the end and dials again. Kept open, it streamed events (the machine's last-seen stayed
-                // fresh) while, once the newer connection ended, the router had no link and every view showed the machine offline,
-                // with no command or mesh message reaching it (gmktec-ubuntu, 2026-12-05).
-                let Some(to_node) = to_node else {
-                    // Operational log, not UI text.
-                    crate::log_line!("node replaced: {node_id}");
-                    let _ = tokio::time::timeout(Duration::from_secs(1), conn.close()).await;
+                if !send_to_node(conn, node_id, to_node, load, &mut waiting, silence).await? {
                     return Ok(());
-                };
-                match to_node {
-                    crate::router::ToNode::Command { request, reply, stream } => {
-                        load.queued.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-                        waiting.retain(|_, s| !s.is_closed());
-                        let payload = request.encode_to_vec();
-                        // Audit F2060: what the hub added on the way (its request id, a post's `origin`) can take a request that
-                        // arrived at the frame limit over it. Refused to whoever asked; it is no reason to end this node's link.
-                        if payload.len() > DEFAULT_MAX_PAYLOAD {
-                            let too_big = Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "payload");
-                            let _ = reply.send(error_response(&request.request_id, &too_big));
-                            continue;
-                        }
-                        waiting.insert(request.request_id.clone(), reply);
-                        load.unanswered.store(waiting.len(), std::sync::atomic::Ordering::Relaxed);
-                        put(conn, &frame(stream, 0, payload), silence).await?;
-                    }
-                    crate::router::ToNode::Close { stream } => {
-                        put(conn, &frame(stream, STREAM_CLOSE, Vec::new()), silence).await?;
-                    }
-                    // ADR-0100 Amendment A: only a link that agreed `terminal.repaint.v1` is sent one (`Router::repaint_client_stream`).
-                    crate::router::ToNode::Repaint { stream, queued } => {
-                        queued.store(false, std::sync::atomic::Ordering::Release);
-                        let ask = v1::TerminalRepaint::default().encode_to_vec();
-                        put(conn, &frame(stream, kinds::TERMINAL_REPAINT, ask), silence).await?;
-                    }
                 }
                 continue;
             }
@@ -793,7 +858,87 @@ where
                             WRITE_BATCH.min((ACK_BATCH - since_ack) as usize)
                         };
                         let batch = frames.batch(conn, f.payload, limit);
-                        let persisted = events.write(hub, batch).await?;
+                        // Only this link owns its session. Keep polling its one write while
+                        // forwarding terminal traffic and answering pings. A second batch
+                        // can wait in wire order, subject to the same bounds as the first.
+                        let write = events.write(hub, batch);
+                        tokio::pin!(write);
+                        let mut bytes: usize = frames.events.iter().map(Vec::len).sum();
+                        let mut reading = true;
+                        let persisted = loop {
+                            reading = reading
+                                && frames.events.len() < WRITE_BATCH
+                                && bytes < WRITE_BATCH_BYTES;
+                            let next = tokio::select! {
+                                biased;
+                                done = &mut write => break done?,
+                                to_node = commands.recv() => {
+                                    let (open, finished) = while_sending(&mut write,
+                                        send_to_node(conn, node_id, to_node, load, &mut waiting, silence)).await?;
+                                    if !open { return Ok(()); }
+                                    if let Some(done) = finished { break done?; }
+                                    continue;
+                                }
+                                next = async {
+                                    match frames.next.take() {
+                                        Some(next) => next,
+                                        None => conn.recv().await,
+                                    }
+                                }, if reading => next,
+                            };
+                            // A control frame, a close or an error must stay behind the
+                            // write. NodeFrames already owns one lookahead for this case.
+                            match next {
+                                Ok(Some(f))
+                                    if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::PING) =>
+                                {
+                                    *last_heard = tokio::time::Instant::now();
+                                    let pong = frame(STREAM_CONTROL, kinds::PONG, f.payload);
+                                    let (_, finished) =
+                                        while_sending(&mut write, put(conn, &pong, silence))
+                                            .await?;
+                                    if let Some(done) = finished {
+                                        break done?;
+                                    }
+                                }
+                                Ok(Some(f))
+                                    if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1)
+                                        && terminal_reply(&f.payload, &mut waiting, load) =>
+                                {
+                                    *last_heard = tokio::time::Instant::now();
+                                }
+                                // A terminal stream may overtake an event, including AgentExited.
+                                // Its own terminal exit frame ends the relay, in stream order.
+                                // Router::relay_frame does not consult the event projection.
+                                Ok(Some(f)) if f.stream_id >= FIRST_DYNAMIC_STREAM => {
+                                    *last_heard = tokio::time::Instant::now();
+                                    hub.router().relay_frame(
+                                        node_id,
+                                        f.stream_id,
+                                        f.kind,
+                                        f.payload,
+                                    );
+                                }
+                                Ok(Some(f))
+                                    if (f.stream_id, f.kind) == (STREAM_EVENTS, kinds::EVENT)
+                                        && bytes + f.payload.len() <= WRITE_BATCH_BYTES =>
+                                {
+                                    *last_heard = tokio::time::Instant::now();
+                                    bytes += f.payload.len();
+                                    frames.events.push_back(f.payload);
+                                }
+                                other => {
+                                    frames.next = Some(other);
+                                    // Do not consume more frames past this one. Commands to
+                                    // the node still flow while the store has the write.
+                                    reading = false;
+                                }
+                            }
+                        };
+                        // Time when we chose not to read is not evidence of peer silence.
+                        if !reading {
+                            *last_heard = tokio::time::Instant::now();
+                        }
                         if let Some(seq) = persisted.acked {
                             let full = pending.len() >= PENDING_ACKS;
                             match pending.back_mut() {
@@ -858,7 +1003,7 @@ where
                                 hub.kind_providers().note(node_id, &k.kinds);
                             }
                             if let Some(reply) = waiting.remove(&resp.request_id) {
-                                let _ = reply.send(resp);
+                                let _ = reply.reply.send(resp);
                             }
                             load.unanswered
                                 .store(waiting.len(), std::sync::atomic::Ordering::Relaxed);
@@ -948,6 +1093,18 @@ const STEP_DOWN_GRACE: Duration = Duration::from_secs(5);
 /// holds (ADR-0086 Amendment E, S4) or it stepped down within the grace (the record goes out first).
 pub(super) fn lease_or_step_down_holds(hub: &Hub) -> bool {
     !stepped_down_for(hub, STEP_DOWN_GRACE) && (hub.superseded().is_some() || !hub.lease_lapsed())
+}
+
+async fn still_free(hub: &Hub, valid: impl Fn() -> bool) {
+    loop {
+        tokio::time::sleep(crate::server::accept::recheck()).await;
+        while !hub.store().is_free() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if !valid() {
+            return;
+        }
+    }
 }
 
 /// Whether this hub stepped down at least `grace` ago.
