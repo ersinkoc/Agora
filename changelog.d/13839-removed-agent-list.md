@@ -1,0 +1,1 @@
+- An agent you removed is gone from its machine's own list (`agora agent list`) at once, not only after the machine's next restart. (t-13839)

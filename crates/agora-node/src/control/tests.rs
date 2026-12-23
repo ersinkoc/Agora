@@ -957,8 +957,137 @@ mod idempotency_tests {
         assert_eq!(e.code, ErrorCode::AgentRunning);
         assert!(path.exists());
         n.ctx.sup().stop(&AgentId::new(&s.agent_id)).unwrap();
+        let listed = || {
+            let asked = execute(&n.ctx, &Cmd::AgentList(v1::AgentList::default())).unwrap();
+            let Some(v1::command_ok::Result::AgentList(l)) = asked.result else {
+                panic!("not a list");
+            };
+            let ids = l.agents.into_iter().map(|a| a.agent_id);
+            ids.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            listed(),
+            std::slice::from_ref(&s.agent_id),
+            "closed, still listed"
+        );
         assert!(n.forget(&s.agent_id).is_ok());
         assert!(!path.exists());
+        // t-13839: gone from this machine's own list at once, not at the node's next start; and its id is not given out again.
+        assert!(listed().is_empty());
+        assert!(n.forget(&s.agent_id).is_ok(), "twice is fine");
+        let again = execute(
+            &n.ctx,
+            &Cmd::AgentStart(v1::AgentStart {
+                kind: "shell".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(second)) = again.result else {
+            panic!("not a start");
+        };
+        assert_ne!(second.agent_id, s.agent_id);
+        n.ctx.sup().stop(&AgentId::new(&second.agent_id)).unwrap();
+    }
+
+    /// t-13839: an agent whose program ended by itself (it quit, or failed until the node gave up on it), in a terminal or as a chat
+    /// agent, is let go as a stopped one is: removed, it is not on this machine's list any more.
+    #[test]
+    fn a_forgotten_agent_that_ended_by_itself_is_not_listed_any_more() {
+        if !agora_platform::PTY_SUPPORTED || !sh_on_path() {
+            return;
+        }
+        let dir = forget_dir("self-ended");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let mut sup = Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy {
+                max_restarts: 0,
+                ..Default::default()
+            },
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        let fake = serde_json::to_string(&crate::supervisor::fake_agent_bin::path()).unwrap();
+        for (kind, how) in [
+            (
+                "quits",
+                "[process]\nlaunch = [\"sh\", \"-c\", \"exit 0\"]".to_string(),
+            ),
+            (
+                "fails",
+                "[process]\nlaunch = [\"sh\", \"-c\", \"exit 3\"]".to_string(),
+            ),
+            (
+                "chat",
+                format!("[adapter]\ncommand = [{fake}, \"--adapter\"]"),
+            ),
+        ] {
+            sup.register(
+                agora_adapters::Manifest::parse(&format!(
+                    "kind = \"{kind}\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n{how}\n"
+                ))
+                .unwrap(),
+            );
+        }
+        let projects = vec![ProjectEntry {
+            id: "p".into(),
+            name: "proj".into(),
+            root: repo,
+        }];
+        let n = Forgetting::new(
+            "self-ended",
+            sup,
+            projects,
+            crate::ledger::Ledger::in_memory(),
+            dir,
+        );
+        for (kind, last_word) in [
+            ("quits", None),
+            ("fails", None),
+            ("chat", Some("exit")),
+            ("chat", Some("crash")),
+        ] {
+            let started = execute(
+                &n.ctx,
+                &Cmd::AgentStart(v1::AgentStart {
+                    kind: kind.into(),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+                panic!("not a start");
+            };
+            let id = AgentId::new(&s.agent_id);
+            if let Some(text) = last_word {
+                let asked = execute(
+                    &n.ctx,
+                    &Cmd::AgentPrompt(v1::AgentPrompt {
+                        agent_id: s.agent_id.clone(),
+                        text: text.into(),
+                        attachment_ids: Vec::new(),
+                    }),
+                );
+                assert!(asked.is_ok(), "{asked:?}");
+            }
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while n.ctx.sup().live(&id) {
+                assert!(std::time::Instant::now() < end, "{kind} did not end");
+                n.ctx.sup().tick(std::time::Instant::now());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let listed = || n.ctx.sup().list().iter().any(|v| v.id == id);
+            assert!(listed(), "{kind} {last_word:?}: ended, still listed");
+            let r = n.forget(&s.agent_id);
+            assert!(r.is_ok(), "{kind} {last_word:?}: {r:?}");
+            assert!(!listed(), "{kind} {last_word:?}: gone");
+        }
     }
 
     #[test]

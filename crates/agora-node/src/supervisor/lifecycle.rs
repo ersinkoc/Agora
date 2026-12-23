@@ -1904,7 +1904,8 @@ impl Supervisor {
         self.agents.get(id).is_some_and(|e| e.carried_on)
     }
 
-    /// ADR-0060: takes back a [`restore`](Self::restore) whose resume failed, so the agent stays only in the ledger.
+    /// ADR-0060: takes back a [`restore`](Self::restore) whose resume failed, so the agent stays only in the ledger. Also
+    /// lets go of an agent's ended run: for a new session of it, and when the person forgets it. A running one is left as it is.
     pub fn unrestore(&mut self, id: &AgentId) {
         if self.agents.get(id).is_some_and(|e| e.terminal.is_none()) {
             self.agents.remove(id);

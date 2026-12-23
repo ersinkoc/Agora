@@ -67,10 +67,9 @@ Option 1.
    - If the agent runs or is held (a holder still runs it after a restart, a take-up in progress), the node refuses with
      `agent.running` and deletes nothing. The hub drops the pending forget: the agent is live, and a person can forget it again once it
      has ended.
-   - Otherwise the node deletes `<id>.jsonl` and `<id>.earlier.jsonl` and drops the agent from its ledger, so it is no longer offered
-     for Resume (an interrupted agent the person forgot is not brought back, without its conversation, by `resume = auto` at the next
-     node start or by a later Resume). The
-     agent tool's own session files, the terminal's scrollback and the worktree stay, as ADR-0053 says.
+   - Otherwise the node deletes `<id>.jsonl` and `<id>.earlier.jsonl` and drops the agent from its ledger and its own list, so it is
+     no longer offered for Resume (an interrupted agent the person forgot is not brought back, without its conversation, by
+     `resume = auto` at the next node start or by a later Resume). The agent tool's own session files, the terminal's scrollback and the worktree stay, as ADR-0053 says.
    - An agent the node does not know (already forgotten, removed by retention or `agora history purge`) is answered `ok`: a forget is
      idempotent.
 3. **One owner of the files.** The delete goes through the transcript writer thread (#1103 made it the only one that touches those

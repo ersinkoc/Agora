@@ -1742,8 +1742,8 @@ pub(super) const FORGET_WAIT: Duration = Duration::from_secs(10);
 /// ADR-0108: the person forgot a closed agent in the window and the hub passed it on (capability `agent.forget.local`). Decided from
 /// this node's own state, not the hub's view: an agent that runs here (in this node or in the holder, waiting for a restart, its
 /// process outliving an earlier node, a resume under way, or running as far as the ledger knows) is refused with `agent.running` and
-/// nothing is touched. Otherwise its ring and unsaved marks go, it is no longer offered for Resume, and the transcript writer removes
-/// `<id>.jsonl` and `<id>.earlier.jsonl` after any batch it took. An agent this node does not know is fine (a forget is idempotent).
+/// nothing is touched. Otherwise its ring and unsaved marks go, it is no longer listed or offered for Resume, and the transcript writer
+/// removes `<id>.jsonl` and `<id>.earlier.jsonl` after any batch it took. An agent this node does not know is fine (a forget is idempotent).
 /// The agent tool's own session files, the terminal's scrollback and the worktree stay (ADR-0053).
 pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::CommandOk, Error> {
     if !crate::transcript::plain_id(agent_id) {
@@ -1760,7 +1760,7 @@ pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::C
         return Err(running());
     }
     {
-        let sup = ctx.sup();
+        let mut sup = ctx.sup();
         if ctx.ledger.as_ref().is_some_and(|l| l.restarting(agent_id)) {
             return Err(running());
         }
@@ -1780,6 +1780,10 @@ pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::C
         if let Some(ledger) = &ctx.ledger {
             ledger.forget(agent_id);
         }
+        // t-13839: the ended run the supervisor still holds goes with it, as after a restart; else this machine's own list went on
+        // naming the agent until then. Its end was said by now: the ledger learns it as it is recorded for the hub, and until then the
+        // check above refuses.
+        sup.unrestore(&id);
     };
     // t-6322 (ADR-0167 Amendment B): a forgotten agent is never resumed for mail: what was kept for it goes.
     if let Some(mesh) = &ctx.mesh {
