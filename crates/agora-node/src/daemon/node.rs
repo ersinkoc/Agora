@@ -791,6 +791,7 @@ impl Node {
         // The node's stop flag: its threads end on it, and its control commands and helper starts are refused once it is set (ADR-0104
         // O2).
         let stop = Arc::new(AtomicBool::new(false));
+        let list_held = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let supervision_held =
             Arc::new((AtomicBool::new(false), std::sync::atomic::AtomicU64::new(0)));
         // ADR-0170 (t-5861): this machine's start grants, read back and checked again (fail-closed: a file that does not read drops
@@ -1528,6 +1529,7 @@ impl Node {
             );
             let spawned_tick = Arc::clone(&spawn_record);
             let held_tick = Arc::clone(&supervision_held);
+            let list_held_tick = Arc::clone(&list_held);
             // ADR-0136: what the machine's figures need: the node's data folder and worktree folder (to mark their disks), and the
             // workspaces' size.
             let workspaces_tick = Arc::clone(&workspaces);
@@ -1638,6 +1640,18 @@ impl Node {
                         else {
                             break;
                         };
+                        // t-13632, tests only ([`Node::hold_after_list`]).
+                        while list_held_tick.load(Ordering::Acquire) != 0
+                            && !stop.load(Ordering::Acquire)
+                        {
+                            let _ = list_held_tick.compare_exchange(
+                                1,
+                                2,
+                                Ordering::AcqRel,
+                                Ordering::Acquire,
+                            );
+                            std::thread::sleep(TICK);
+                        }
                         // t-6088 B3b: the restarts the tick planned, their processes started with the lock let go (an adapter's
                         // handshake takes seconds), each put back under it; what a put-back refuses is ended once it is let go.
                         if !restarts.is_empty() {
@@ -1671,19 +1685,34 @@ impl Node {
                             if run_known {
                                 ledger_tick.set_holder_in(v.id.as_str(), run, holder, now_ms());
                             }
+                            // t-13632: and so are the four below, a terminal agent's too. The supervisor's lock is let go: a person may
+                            // have restarted the agent since the list. After a restart of this tick's own they wait for its
+                            // `AgentStarted`, which is recorded below, and the next turn writes them.
                             // t-574: the account this run started with, when this node launched it (one taken up keeps what was written).
                             if let Some(account) = &v.account {
-                                ledger_tick.set_account(v.id.as_str(), account, now_ms());
+                                ledger_tick.set_account_in(
+                                    v.id.as_str(),
+                                    v.run_id,
+                                    account,
+                                    now_ms(),
+                                );
                             }
                             // ADR-0154: whether it runs a picked conversation, so a later resume never replaces that with a new one.
-                            ledger_tick.set_picked(v.id.as_str(), v.picked, now_ms());
+                            ledger_tick.set_picked_in(v.id.as_str(), v.run_id, v.picked, now_ms());
                             // ADR-0118 Amendment D: the id the node forked its session into, and from which, for a later resume.
                             if let Some((session, from)) = &v.fork {
-                                ledger_tick.set_fork(v.id.as_str(), session, from, now_ms());
+                                ledger_tick.set_fork_in(
+                                    v.id.as_str(),
+                                    v.run_id,
+                                    session,
+                                    from,
+                                    now_ms(),
+                                );
                             }
                             // t-12337: the conversation its held one moved to (or none any more), for a later resume.
-                            ledger_tick.set_moved(
+                            ledger_tick.set_moved_in(
                                 v.id.as_str(),
+                                v.run_id,
                                 v.moved
                                     .as_ref()
                                     .map(|(moved, from)| (moved.as_str(), from.as_str())),
@@ -2697,6 +2726,7 @@ impl Node {
             server: Some(server),
             stop,
             supervision_held,
+            list_held,
             spawn_record,
             ticker: Some(ticker),
             resume_wait,
@@ -2768,6 +2798,16 @@ impl Node {
         let _s = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
         self.supervision_held.0.store(on, Ordering::Release);
         self.supervision_held.1.load(Ordering::Acquire)
+    }
+
+    /// t-13632, for a test only: while `on`, the supervision loop stops where it has let the supervisor's lock go and has written nothing of
+    /// its list yet. Turned on, this returns once the loop stands there.
+    #[doc(hidden)]
+    pub fn hold_after_list(&self, on: bool) {
+        self.list_held.store(u8::from(on), Ordering::Release);
+        while on && self.list_held.load(Ordering::Acquire) != 2 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     /// t-10692, for a test only: while `on`, the spawn record writes nothing to its file, so a start whose answer waits for its row

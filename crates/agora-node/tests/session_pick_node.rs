@@ -434,11 +434,21 @@ fn signed_restart_keeps_id_and_refuses_a_stale_or_changed_plan() {
     verify_restart(&e, &info, agent, None);
 }
 
-fn verify_restart(e: &Env, info: &v1::DirectoryInfo, agent: String, prompt: Option<&str>) {
-    let stop = || {
+/// How a test stops `agent` and asks for its restart's plan, and how it restarts it: on a new conversation (`new`), with the signature
+/// over something else (`change`).
+#[allow(clippy::type_complexity)]
+fn restarts<'a>(
+    e: &'a Env,
+    info: &'a v1::DirectoryInfo,
+    agent: &'a str,
+) -> (
+    impl Fn() -> v1::AgentRestartPlan + 'a,
+    impl Fn(&v1::AgentRestartPlan, bool, bool) -> Result<v1::CommandOk, v1::ErrorInfo> + 'a,
+) {
+    let stop = move || {
         e.client()
             .call(Cmd::AgentStop(v1::AgentStop {
-                agent_id: agent.clone(),
+                agent_id: agent.to_string(),
                 stop_helpers: false,
             }))
             .unwrap()
@@ -446,12 +456,12 @@ fn verify_restart(e: &Env, info: &v1::DirectoryInfo, agent: String, prompt: Opti
         let start = Instant::now();
         loop {
             let query = Cmd::AgentRestart(v1::AgentRestart {
-                agent_id: agent.clone(),
+                agent_id: agent.to_string(),
                 authorization: Some(e.sign(|n, t| {
                     agora_node::directory::signed_message(
                         NODE,
                         "restart_plan",
-                        &agent,
+                        agent,
                         "plan",
                         "",
                         false,
@@ -477,9 +487,9 @@ fn verify_restart(e: &Env, info: &v1::DirectoryInfo, agent: String, prompt: Opti
             std::thread::sleep(Duration::from_millis(40));
         }
     };
-    let restart = |p: &v1::AgentRestartPlan, new: bool, change: bool| {
+    let restart = move |p: &v1::AgentRestartPlan, new: bool, change: bool| {
         let mut fields = vec![
-            agent.clone(),
+            agent.to_string(),
             p.run_id.clone(),
             info.path.clone(),
             info.project_id.clone(),
@@ -500,10 +510,10 @@ fn verify_restart(e: &Env, info: &v1::DirectoryInfo, agent: String, prompt: Opti
         );
         e.client()
             .call(Cmd::AgentRestart(v1::AgentRestart {
-                agent_id: agent.clone(),
+                agent_id: agent.to_string(),
                 authorization: Some(e.sign(|n, t| {
                     agora_node::directory::signed_message(
-                        NODE, "restart", &agent, &hash, "", false, false, n, t,
+                        NODE, "restart", agent, &hash, "", false, false, n, t,
                     )
                 })),
                 plan: Some(p.clone()),
@@ -511,6 +521,11 @@ fn verify_restart(e: &Env, info: &v1::DirectoryInfo, agent: String, prompt: Opti
             }))
             .unwrap()
     };
+    (stop, restart)
+}
+
+fn verify_restart(e: &Env, info: &v1::DirectoryInfo, agent: String, prompt: Option<&str>) {
+    let (stop, restart) = restarts(e, info, &agent);
     e.wait_reports(1);
     let plan = stop();
     if let Some(revision) = prompt {
@@ -717,4 +732,38 @@ fn check_prompt_launch(private: bool) {
     assert_eq!(details.text, "Check syntax and tests.");
     assert!(details.replacement_revision.is_empty());
     verify_restart(&e, &info, started.agent_id, Some(&revision));
+}
+
+/// t-13632: the supervision loop lists the agents under the supervisor's lock and writes what it saw into the ledger after it let the lock
+/// go. A person who restarts an agent in between has the new run's record: the loop's list is of the run before and must not go over it.
+#[test]
+fn a_look_from_before_a_restart_writes_nothing_over_the_new_run() {
+    if !supported() {
+        return;
+    }
+    let e = Env::new("late-look");
+    let info = e.inspect();
+    e.conversation("late-look", SID, &info.path);
+    let agent = e.launch(&info, SID).unwrap();
+    e.wait_reports(1);
+    let node = e.node.as_ref().unwrap();
+    let picked = || node.ledger.get(&agent).unwrap().picked;
+    assert!(picked(), "started on a conversation the person picked");
+    // The loop has its list (the agent runs the picked conversation) and has written nothing of it yet.
+    node.hold_after_list(true);
+    let (plan, restart) = restarts(&e, &info, &agent);
+    let stopped = plan();
+    restart(&stopped, true, false).unwrap();
+    assert!(!picked(), "the new run is on a new conversation");
+    // The loop writes what it saw, and stops before it looks again.
+    let turns = node.hold_supervision(true);
+    node.hold_after_list(false);
+    let until = Instant::now() + Duration::from_secs(20);
+    while node.hold_supervision(true) == turns {
+        assert!(Instant::now() < until, "the loop never came round");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let late = picked();
+    node.hold_supervision(false);
+    assert!(!late, "the run before it was written over the new one");
 }

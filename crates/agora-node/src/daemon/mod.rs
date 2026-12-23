@@ -1686,6 +1686,9 @@ pub struct Node {
     stop: Arc<AtomicBool>,
     /// t-9709, tests: the supervision loop takes nothing while this is set ([`Node::hold_supervision`]); with the iterations it held.
     supervision_held: Arc<(AtomicBool, std::sync::atomic::AtomicU64)>,
+    /// t-13632, tests: the supervision loop stops between its list and what it writes from it ([`Node::hold_after_list`]): 0 not asked, 1
+    /// asked, 2 held there.
+    list_held: Arc<std::sync::atomic::AtomicU8>,
     /// t-10692, tests: the spawn record, whose writes a test can hold ([`Node::hold_spawn_writes`]).
     spawn_record: Arc<crate::spawn_record::SpawnRecord>,
     ticker: Option<JoinHandle<()>>,

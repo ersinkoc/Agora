@@ -1,0 +1,1 @@
+- An agent that you restart keeps its own record of its account and conversation: a slow look from before the restart no longer writes the earlier one over it.

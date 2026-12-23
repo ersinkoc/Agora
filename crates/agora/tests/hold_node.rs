@@ -1129,6 +1129,52 @@ fn a_run_taken_up_after_a_node_restart_keeps_its_report_token_and_its_hooks_repo
     );
 }
 
+/// t-13632: the supervision loop writes what it sees of an agent only over the record of the same run. An agent the next node takes up
+/// from the holder has the run its start wrote down, and one whose record has no run (an older version wrote it) is written too: what
+/// is wrong in the record is put right by the loop in both.
+#[test]
+fn what_the_loop_sees_of_a_run_taken_up_is_still_written() {
+    if !holder_here() || cfg!(windows) {
+        return;
+    }
+    let _serial = serial();
+    let (rig, _folder) = token_rig("still-written");
+    let (node, id, pid, _) = launched_and_taken_up(&rig);
+    let seen = |node: &Node| {
+        let views = node.supervisor.lock().unwrap().list();
+        let view = views.iter().find(|v| v.id.as_str() == id).unwrap();
+        (view.run_id, view.picked)
+    };
+    let put_right = |node: &Node, what: &str| {
+        let (_, picked) = seen(node);
+        assert!(node.ledger.set_picked(&id, !picked, 1));
+        wait_for(what, || node.ledger.get(&id).unwrap().picked == picked);
+    };
+    let (run, _) = seen(&node);
+    assert!(run.is_some());
+    assert_eq!(
+        node.ledger.get(&id).unwrap().run,
+        run,
+        "the start's own run"
+    );
+    put_right(&node, "the record of the run taken up");
+    drop(node);
+
+    let file = rig.root.join("data/sessions/ledger.json");
+    let mut ledger: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for e in ledger["entries"].as_array_mut().unwrap() {
+        assert!(e.as_object_mut().unwrap().remove("run").is_some());
+    }
+    std::fs::write(&file, ledger.to_string()).unwrap();
+    let node = rig.node();
+    wait_for("the second take-up", || {
+        held(&node, &id) && pid_of(&node, &id) == pid
+    });
+    assert_eq!(node.ledger.get(&id).unwrap().run, None);
+    put_right(&node, "the record without a run");
+}
+
 /// ADR-0118 Amendment E: the holder is not dumpable once it keeps a report token: its `/proc` entry belongs to root, so no core is
 /// written and no process of the user reads its memory there. Before any token it is as before (its descriptors can be checked).
 #[cfg(target_os = "linux")]

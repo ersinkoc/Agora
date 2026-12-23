@@ -639,6 +639,12 @@ fn in_run(e: &Entry, run: Option<[u8; 16]>) -> bool {
     run.is_none_or(|r| e.run == Some(r))
 }
 
+/// t-13632: whether the entry names a run other than `run`. An entry with no run (a node from before wrote it, and a take-up does not
+/// add one) is not known to be another's: what the loop sees of the agent is still written to it.
+fn of_other_run(e: &Entry, run: Option<[u8; 16]>) -> bool {
+    run.is_some() && e.run.is_some() && e.run != run
+}
+
 fn number(v: &Value, k: &str) -> u64 {
     v.get(k).and_then(Value::as_u64).unwrap_or(0)
 }
@@ -1502,10 +1508,24 @@ impl Ledger {
     /// t-574: the account the agent's current run started with (`""`: none). Written when it changed. `false` when the ledger does not
     /// hold the agent yet (try again later), as [`Self::set_process`].
     pub fn set_account(&self, agent_id: &str, account: &str, now_ms: u64) -> bool {
+        self.set_account_in(agent_id, None, account, now_ms)
+    }
+
+    /// t-13632: [`Self::set_account`] unless the entry names another run than `run`.
+    pub fn set_account_in(
+        &self,
+        agent_id: &str,
+        run: Option<[u8; 16]>,
+        account: &str,
+        now_ms: u64,
+    ) -> bool {
         let mut st = self.st();
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
+        if of_other_run(e, run) {
+            return true;
+        }
         if e.account.as_deref() == Some(account) {
             return true;
         }
@@ -1655,10 +1675,24 @@ impl Ledger {
     /// ADR-0154: whether the agent's current run is on a conversation the person picked (a resume on a new conversation is not).
     /// Written when it changed. `false` when the ledger does not hold the agent yet (try again later), as [`Self::set_process`].
     pub fn set_picked(&self, agent_id: &str, picked: bool, now_ms: u64) -> bool {
+        self.set_picked_in(agent_id, None, picked, now_ms)
+    }
+
+    /// t-13632: [`Self::set_picked`] unless the entry names another run than `run`.
+    pub fn set_picked_in(
+        &self,
+        agent_id: &str,
+        run: Option<[u8; 16]>,
+        picked: bool,
+        now_ms: u64,
+    ) -> bool {
         let mut st = self.st();
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
+        if of_other_run(e, run) {
+            return true;
+        }
         if e.picked == picked {
             return true;
         }
@@ -1674,6 +1708,18 @@ impl Ledger {
     /// `false` when the ledger does not hold the agent yet (try again later), as [`Self::set_process`]; ids that may not go on a
     /// command line are never kept.
     pub fn set_fork(&self, agent_id: &str, session: &str, from: &str, now_ms: u64) -> bool {
+        self.set_fork_in(agent_id, None, session, from, now_ms)
+    }
+
+    /// t-13632: [`Self::set_fork`] unless the entry names another run than `run`.
+    pub fn set_fork_in(
+        &self,
+        agent_id: &str,
+        run: Option<[u8; 16]>,
+        session: &str,
+        from: &str,
+        now_ms: u64,
+    ) -> bool {
         // A session is never its own fork (the pair would send a resume back to the same id).
         if !crate::session_files::argv_safe(session)
             || !crate::session_files::argv_safe(from)
@@ -1685,6 +1731,9 @@ impl Ledger {
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
+        if of_other_run(e, run) {
+            return true;
+        }
         // t-10311: the run's own record confirms the launch's.
         let confirmed = e.launch_fork == session;
         if confirmed {
@@ -1707,6 +1756,17 @@ impl Ledger {
     /// when the ledger does not hold the agent yet, as [`Self::set_fork`]. A pair that may not go on a command line, or names the
     /// same id twice, is never kept; a pair whose `from` is no longer the held id is not written.
     pub fn set_moved(&self, agent_id: &str, moved: Option<(&str, &str)>, now_ms: u64) -> bool {
+        self.set_moved_in(agent_id, None, moved, now_ms)
+    }
+
+    /// t-13632: [`Self::set_moved`] unless the entry names another run than `run`.
+    pub fn set_moved_in(
+        &self,
+        agent_id: &str,
+        run: Option<[u8; 16]>,
+        moved: Option<(&str, &str)>,
+        now_ms: u64,
+    ) -> bool {
         let (session, from) = match moved {
             Some((session, from))
                 if crate::session_files::argv_safe(session)
@@ -1722,6 +1782,9 @@ impl Ledger {
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
+        if of_other_run(e, run) {
+            return true;
+        }
         if !from.is_empty() && e.session_id != from {
             return true;
         }
@@ -5415,6 +5478,44 @@ mod carry_on_tests {
             change(&mut e);
             assert!(!e.left_in(holder, me.pid), "{e:?}");
         }
+    }
+
+    /// t-13632: what the supervision loop saw of the run before is not written over a newer run's record; the run's own is, and so is one
+    /// whose run is not known.
+    #[test]
+    fn a_look_at_an_earlier_run_writes_none_of_its_values() {
+        let l = Ledger::in_memory();
+        agent_run(&l, "a1", vec![2; 16], false, 1_000);
+        l.st().entries.get_mut("a1").unwrap().session_id = "s-1".into();
+        let write = |run: Option<[u8; 16]>, at: u64| {
+            assert!(l.set_account_in("a1", run, "acct-0123456789abcdef", at));
+            assert!(l.set_picked_in("a1", run, true, at));
+            assert!(l.set_fork_in("a1", run, "s-1", "s-0", at));
+            assert!(l.set_moved_in("a1", run, Some(("s-2", "s-1")), at));
+        };
+        let seen = || {
+            let e = l.get("a1").unwrap();
+            (e.account, e.picked, e.fork_session, e.moved_session)
+        };
+        let before = seen();
+        write(Some([1; 16]), 1_100);
+        assert_eq!(seen(), before, "the earlier run's");
+        write(Some([2; 16]), 1_200);
+        let own = (
+            Some("acct-0123456789abcdef".to_string()),
+            true,
+            "s-1".to_string(),
+            "s-2".to_string(),
+        );
+        assert_eq!(seen(), own);
+        assert!(l.set_moved_in("a1", Some([1; 16]), None, 1_300));
+        assert_eq!(seen(), own, "nor cleared by it");
+        assert!(l.set_picked_in("a1", None, false, 1_400));
+        assert!(!l.get("a1").unwrap().picked);
+        // An entry with no run, as a node from before wrote it: written as before.
+        l.st().entries.get_mut("a1").unwrap().run = None;
+        assert!(l.set_picked_in("a1", Some([1; 16]), true, 1_500));
+        assert!(l.get("a1").unwrap().picked);
     }
 
     /// t-9709: a held adapter's start is recorded in one write, holder, process, session bound to its run and how the holder confined
