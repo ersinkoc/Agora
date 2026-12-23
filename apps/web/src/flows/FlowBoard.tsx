@@ -118,7 +118,8 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
       disabled={busy} data-flow-stop={task ? 'task' : 'flow'} onClick={() => { setFailed(undefined); setAsking(true); }}>
       <Icon name="stopCircle" className="size-3.5" />{t(task ? 'flow-stop-task' : wide ? 'flow-stop' : 'flow-stop-short')}
     </Button>
-    {failed && <span role="alert" className="text-caption text-danger">{sharedRefusal('flow-setup-failed', 'flow-setup-failed', failed.refusal) ?? t('flow-stop-failed')}</span>}
+    {failed && <span role="alert" className="text-caption text-danger">{failed.refusal === 'flow-stop-answer-lost' ? t('flow-stop-answer-lost')
+      : sharedRefusal('flow-setup-failed', 'flow-setup-failed', failed.refusal) ?? t('flow-stop-failed')}</span>}
     <StopFlowDialog open={asking} flow={flow} task={task} returnFocus={() => opener.current} fallbackFocus={fallbackFocus} onCancel={() => setAsking(false)} onStop={confirm} />
   </>;
 }

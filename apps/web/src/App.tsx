@@ -196,7 +196,7 @@ import { ariaKey, commandLabel, shownKey, useKeymap } from './keys/view';
 import { PluginsDialog, SafeModeNote } from './plugins/PluginsDialog';
 import { SAFE, safeAddress } from './plugins/safe';
 import { AGORA_VERSION, pluginStore } from './plugins/store';
-import { FlowContext, type FlowSource } from './flows/flowSource';
+import { FlowContext, useFlowSourceOverLink, type FlowSource } from './flows/flowSource';
 import { signFlowEnable, signSpecialistFlowEnable, type FlowEnableRequestFields, type SpecialistEnableRequest } from './net/flowEnable';
 import { liveFlowSource } from './net/flowLive';
 import { demoFlowOn, useDemoFlowSource } from './flows/flowDemo';
@@ -1423,7 +1423,9 @@ export function App() {
         ? { setReview: (projectId: string, enabled: boolean) => setReview(api.command, projectId, enabled) } : {}),
     });
   }, [hub, live, link, api, role, device, boardList, hubCapabilities, agents, flowsHidden]);
-  const flowSource = demoFlowSource ?? liveFlowSourceValue;
+  // F518993: over a dropped link the flows keep the last live source of this session, with nothing it may send (flows/flowSource.ts).
+  const flowOverLink = useFlowSourceOverLink(liveFlowSourceValue, hub, !!live);
+  const flowSource = demoFlowSource ?? flowOverLink;
   const teamSource = useMemo<TeamSource | undefined>(() => {
     if (!hub || !live || link !== 'live') return undefined;
     const list = machines(live);

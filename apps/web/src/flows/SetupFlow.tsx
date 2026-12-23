@@ -250,6 +250,10 @@ interface PendingSign {
   replacing?: { name: string; state: FlowState; expiresAtMs?: number };
   /** t-13563: the flow in force was changed in another window after this dialog opened. */
   changedElsewhere?: true;
+  /** F518993: the whole hash of `bytes`, once known. */
+  sha?: string;
+  /** F518993: the form's draft as this signing took it (`draftKey`), to tell later edits from it. */
+  draft: string;
   /** ADR-0169 Amendment D (t-11088 c3): signed under v2, `''` added beside `beside`, a hash replacing that flow; absent, v1. */
   replaces?: string;
   beside?: string[];
@@ -277,6 +281,10 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   // t-13563: the version of the flow in force this dialog opened on (or started again from); another window's change of it is said,
   // never applied by itself, so the person's own text stays.
   const [openedSha, setOpenedSha] = useState(current?.sha);
+  // F518993: the statement this window sent whose answer was lost (its version and issue time: an unchanged text has the version already
+  // in force). It is never sent again by itself; when a flow in force comes back as this very statement, it was done, and the dialog ends
+  // as on its answer. Set only on a lost answer, cleared by a real refusal and by the next signing.
+  const sentLost = useRef<{ sha: string; issuedAtMs: number; draft: string; edited?: true } | undefined>(undefined);
   const [template, setTemplate] = useState<string | undefined>(() => startText ? templateOf(new TextDecoder().decode(startText))?.name : 'lead-dev-review');
   /** The template the person chose while the text holds their own edits: it replaces them only after they confirm. */
   const [confirmReset, setConfirmReset] = useState<FlowTemplate>();
@@ -401,8 +409,17 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const replacing = manyChoice ? replaced : current && (current.state === 'enabled' || current.state === 'budget_spent') ? current : undefined;
   // Only a flow this dialog opened on (opened on none, "This replaces …" says the new one), and never while this window's own signing is on
   // its way (its own flow comes back as the current one before the enable answers).
-  const changedElsewhere = !!current && openedSha !== undefined && !busy && (current.state === 'enabled' || current.state === 'budget_spent')
-    && current.sha !== openedSha;
+  const inForceNow = !!current && (current.state === 'enabled' || current.state === 'budget_spent');
+  // F518993 (agent-301's catch): the draft as it was sent; once the person changes anything after the send, the dialog never closes by
+  // itself again, so newer words are never lost to the earlier statement coming back in force.
+  const draftKey = JSON.stringify([text, [...chosen.entries()], limits, hours, skip, [...pinned.entries()], placement]);
+  const lost = sentLost.current;
+  // Derived here, latched in an effect (render stays pure): once edited, the undoing of a change does not re-arm the close.
+  const edited = !!lost && (!!lost.edited || draftKey !== lost.draft);
+  useEffect(() => { const held = sentLost.current; if (edited && held && !held.edited) held.edited = true; });
+  const sentInForce = !!lost && [...(source.flows?.(flowKey) ?? []), ...(current ? [current] : [])]
+    .some((f) => (f.state === 'enabled' || f.state === 'budget_spent') && f.sha === lost.sha && f.issuedAtMs === lost.issuedAtMs);
+  const changedElsewhere = inForceNow && openedSha !== undefined && !busy && !sentInForce && current?.sha !== openedSha;
   const currentText = current?.specialists?.text ?? current?.text;
   const startAgain = changedElsewhere && current && currentText ? () => {
     clearPending();
@@ -415,7 +432,11 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   } : undefined;
   // Today's statement where the board cannot take several: it ends every flow in force, so each is named.
   const replacesAll = !manyChoice && inForce.length > 1 ? inForce.map((f) => f.name) : undefined;
-  const reason = invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
+  // F518993: the enable whose answer the link lost turned out done: the flow in force is the one sent, so the dialog ends as on its answer.
+  const sentNewer = sentInForce && edited;
+  useEffect(() => { if (sentInForce && !edited && !busy) onClose(); }, [sentInForce, edited, busy]);
+  // F518993: while the link is away the dialog stays with what was typed, and Start waits for it.
+  const reason = source.away ? t('link-offline') : invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
     : placeReason ? placeReason
     : reviewOff ? (idleReason ? `${t('flow-setup-review-off')} · ${idleReason}` : t('flow-setup-review-off'))
     : idleReason;
@@ -467,6 +488,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
       teamVersion: team?.version,
       bytes, flow: snapFlow, bindings: snapBindings, takes: snapTakes, parts: snapParts, checks: snapChecks, messages: snapMessages, edgeNotes: snapEdgeNotes,
       machines: snapMachines, machineWarnings: snapWarnings, limits: snapLimits, hours: snapHours,
+      draft: draftKey,
       issuedAtMs, expiresAtMs: issuedAtMs + snapHours * HOUR_MS, includeSkipPermissions: snapSkip,
       replacing: snapReplacing,
       ...(changedElsewhere ? { changedElsewhere: true as const } : {}),
@@ -476,7 +498,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     setPendingSign(snap);
     sha256Hex(bytes).then((sha) => {
       if (signSeq.current !== seq) return;
-      setPendingSign((cur) => (cur === snap ? { ...cur, sha8: sha.slice(0, 8) } : cur));
+      setPendingSign((cur) => (cur === snap ? { ...cur, sha8: sha.slice(0, 8), sha } : cur));
     }, () => { if (signSeq.current === seq) { clearPending(); setError({ key: 'flow-setup-failed' }); } });
   };
   const signAndStart = () => {
@@ -492,6 +514,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
       return;
     }
     signingRef.current = true;
+    sentLost.current = undefined;
     const mine = ++enableGen.current;
     setBusy(true); setError(undefined);
     source.enable(flowKey, {
@@ -503,6 +526,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
       () => { if (mountedRef.current && enableGen.current === mine) onClose(); },
       (e: unknown) => {
         if (!mountedRef.current || enableGen.current !== mine) return;
+        sentLost.current = e === 'flow-setup-answer-lost' && snap.sha ? { sha: snap.sha, issuedAtMs: snap.issuedAtMs, draft: snap.draft } : undefined;
         signingRef.current = false; setBusy(false); clearPending(); setError(typeof e === 'string' ? { key: e } : { key: 'flow-setup-failed', refusal: e });
       },
     );
@@ -654,7 +678,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               </label>
             </div>
           </div>
-          {error && <SetupRefused error={error} />}
+          {sentNewer ? <p className="m-0 text-sm text-needs-you" role="status" data-flow-sent-in-force="">{t('flow-setup-sent-in-force-newer')}</p>
+            : error && <SetupRefused error={error} />}
           <div className="flow-setup__foot">
             {moreBelow && (
               <button type="button" className="flow-setup__scroll-cue" data-flow-scroll-cue=""

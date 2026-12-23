@@ -13,6 +13,7 @@ import { FLOW_CAPABILITY, FLOW_CHECK_CAPABILITY, FLOW_GIVE_CAPABILITY, FLOW_MANY
 import { actsFreely } from '../components/sessionChoice';
 import type { SessionModel } from '../model';
 import { refusalKey } from './refusal';
+import { answerLost } from './requestKey';
 import { sameProject } from '../terminal/typingGrant';
 import { teamKey, teamRows, type TeamAgentLike, type TeamRoleName, type TeamV } from './team';
 
@@ -123,6 +124,9 @@ export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machin
   dismiss?: (key: string, sha: string) => void;
 }
 
+/** F518993: an enable's refusal; one whose answer the link (or the machine) lost may be done, and is said so, never sent again by itself. */
+const enableRefused = (e: unknown): unknown => (answerLost((e ?? {}) as { code?: string }) ? 'flow-setup-answer-lost' : flowRefused(e));
+
 export const machineFlowChoice = (caps: readonly string[] | undefined): MachineFlowChoice =>
   caps?.includes(FLOW_CHECK_CAPABILITY) ? 'give_and_check' : caps?.includes(FLOW_GIVE_CAPABILITY) ? 'give' : 'off';
 
@@ -221,7 +225,7 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
     ...(send && o.owner ? {
       stop: async (key: string, sha: string, taskId?: string) => {
         const { projectId, writer } = flowKeyParts(key);
-        try { await send({ node: writer, body: { flowStop: flowStop(projectId, sha, taskId ?? '') } }); } catch (e) { throw flowRefused(e); }
+        try { await send({ node: writer, body: { flowStop: flowStop(projectId, sha, taskId ?? '') } }); } catch (e) { throw answerLost(e as { code?: string }) ? 'flow-stop-answer-lost' : flowRefused(e); }
       },
     } : {}),
     ...(send && o.owner && sign ? {
@@ -254,12 +258,12 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
           }
           const enable = await signSpecialist({ ...request, pins: r.specialists.pins });
           if (!enable) throw 'flow-setup-failed';
-          try { await send({ node: writer, body: { specialistFlowEnable: enable } }); } catch (e) { throw flowRefused(e); }
+          try { await send({ node: writer, body: { specialistFlowEnable: enable } }); } catch (e) { throw enableRefused(e); }
           return;
         }
         const enable = await sign(request);
         if (!enable) throw 'flow-setup-failed';
-        try { await send({ node: writer, body: { flowEnable: enable } }); } catch (e) { throw flowRefused(e); }
+        try { await send({ node: writer, body: { flowEnable: enable } }); } catch (e) { throw enableRefused(e); }
       },
     } : {}),
   };

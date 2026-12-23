@@ -1,7 +1,7 @@
 // t-6005 (ADR-0169 decision 7): what the window knows of each project's flow, and what it may do with it. The wiring (S5b, after the
 // node driver t-6003 S3b) fills it from `FlowChanged`, `TaskSnapshot.flow_run` and the machines' capabilities, and sends `FlowEnable` and
 // `FlowStop`; until then only the demo window (`?demo-flow`) has a source. With none, nothing of flows is drawn.
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import type { SpecialistPin } from '../net/flowEnable';
 import { teamBoard, teamKey, type TeamRoleName } from '../net/team';
 import { foldProjectId } from '../terminal/typingGrant';
@@ -122,6 +122,9 @@ export interface FlowSource {
   matchingTasks?: (key: string, column: 'todo' | 'blocked', label?: string) => number;
   /** Re-renders on a change. */
   version: number;
+  /** F518993: the window's link is away: this is the last live source with nothing it may send (no enable, stop, dismiss, Review switch
+   *  or start), kept so an open Set up and its words stay until the link is back. */
+  away?: true;
   /** A fixed clock (the gallery's); absent: the hub's. */
   now?: number;
 }
@@ -158,3 +161,22 @@ export function useProjectFlow(key: string | undefined): { source?: FlowSource; 
 /** The flow a card's run belongs to, by its hash: one of the board's flows, or none this window knows. */
 export const flowOfRun = (flows: readonly ProjectFlow[], flow: ProjectFlow | undefined, run: { sha: string }): ProjectFlow | undefined =>
   flows.find((f) => f.sha === run.sha) ?? (flow?.sha === run.sha ? flow : undefined);
+
+/** F518993: `source` while the window's link is away: everything it shows, nothing it may do. A press begun before the drop finds no action
+ *  to call; the fresh source of the link's return decides what is offered again. */
+export function awayFlowSource(source: FlowSource): FlowSource {
+  const { enable, stop: _stop, dismiss: _dismiss, startRole: _startRole, ...shown } = source;
+  // Set up stays where it was offered (its button holds the open dialog), but signing sends nothing: it is refused with the lost-link words.
+  return { ...shown, away: true, reviewSwitch: () => undefined, ...(enable ? { enable: () => Promise.reject('link-offline') } : {}) };
+}
+
+/** F518993: the flows' source over the window's link: the live one, else, while the link is away from this very `hub` (a session; a Lock,
+ *  a sign-out or another person gives another or none) and its view is still `shown`, the last live one with nothing it may send. An open
+ *  Set up and its words stay; the source of the return decides again. */
+export function useFlowSourceOverLink(live: FlowSource | undefined, hub: object | undefined, shown: boolean): FlowSource | undefined {
+  // The last committed source, remembered in a layout effect (render stays pure); the render the link drops in reads the one before it.
+  const held = useRef<{ hub: object; source: FlowSource } | undefined>(undefined);
+  useLayoutEffect(() => { held.current = !hub ? undefined : live ? { hub, source: live } : held.current; }, [live, hub]);
+  const h = !live && hub ? held.current : undefined;
+  return useMemo(() => live ?? (hub && shown && h?.hub === hub ? awayFlowSource(h.source) : undefined), [live, hub, shown, h]);
+}
