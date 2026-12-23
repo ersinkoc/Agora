@@ -1,1 +1,0 @@
-- On Linux and macOS, idle tool connections wake the processor less often between requests (t-13360).

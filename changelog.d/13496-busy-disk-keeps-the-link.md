@@ -1,1 +1,1 @@
-- A machine whose disk is very busy no longer drops off the hub for a minute or more as if it had slept (t-13496).
+- A machine whose disk is very busy is no longer shown as offline for a minute or more (t-13496).

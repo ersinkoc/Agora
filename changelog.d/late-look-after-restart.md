@@ -1,1 +1,2 @@
-- An agent that you restart keeps its own record of its account and conversation: a slow look from before the restart no longer writes the earlier one over it.
+- An agent no longer comes back with its earlier account or conversation when Agora stopped right after you had restarted that agent
+  (t-13632).
