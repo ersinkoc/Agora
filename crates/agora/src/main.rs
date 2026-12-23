@@ -1411,6 +1411,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("data-dir", _) => key!("doctor-data-dir-unwritable"),
         ("node", Status::Ok) => key!("doctor-node"),
         ("node", _) => key!("doctor-node-not-running"),
+        ("node-not-answering", _) => key!("doctor-node-not-answering"),
         ("manifests", _) => key!("doctor-manifests"),
         ("agent-installed", _) => key!("doctor-agent-installed"),
         ("agent-missing", _) => key!("doctor-agent-missing"),
@@ -2026,24 +2027,14 @@ fn unreachable_key(e: &std::io::Error, runs: impl FnOnce() -> bool) -> &'static 
     }
 }
 
+pub(crate) use agora_node::daemon::node_holds_data;
+
 /// Whether a running node holds the data folder beside its socket (its `data.lock`). `false` when that cannot be told: a node with its
 /// data folder or its socket elsewhere.
 fn node_runs_beside(socket: &std::path::Path) -> bool {
     socket
         .parent()
         .is_some_and(|home| node_holds_data(&home.join("data")))
-}
-
-/// Whether a running node holds the data folder `data`, told by its lock there. Reads only: a missing lock file is not made.
-pub(crate) fn node_holds_data(data: &std::path::Path) -> bool {
-    std::fs::File::open(data.join(agora_node::daemon::HOME_LOCK_FILE)).is_ok_and(|lock| {
-        // Shared, and let go at once: a node that starts meanwhile waits a second for it (`own_data_dir`), a command that needs the
-        // folder of a stopped node a moment (`try_lock_data`).
-        matches!(
-            lock.try_lock_shared(),
-            Err(std::fs::TryLockError::WouldBlock)
-        )
-    })
 }
 
 fn say_unreachable(say: &Say, path: &std::path::Path, e: &std::io::Error) {

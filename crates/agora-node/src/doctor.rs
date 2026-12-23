@@ -4,6 +4,9 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
+
+use agora_protocol::v1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -508,13 +511,9 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     out.extend(board_rows_aside_near_full(&inputs.data_dir));
     out.extend(board_project_former_id(&inputs.data_dir));
 
-    let running = agora_platform::LOCAL_SOCKETS_SUPPORTED
-        && agora_platform::local_connect(&inputs.socket).is_ok();
-    out.push(if running {
-        check("node", Status::Ok, inputs.socket.display().to_string())
-    } else {
-        check("node", Status::Warn, inputs.socket.display().to_string())
-    });
+    let node = node_check(&inputs.socket, &inputs.data_dir, NODE_ANSWER_WAIT);
+    let running = node.id != "node" || node.status == Status::Ok;
+    out.push(node);
 
     out.extend(policy_read_at_start(&policy_file, &inputs.socket, running));
     // ADR-0117 Amendment A: the signed detection-rule list, as the node reads it (only under `manifests.updates`).
@@ -1391,6 +1390,47 @@ fn socket_checks(sandbox: &crate::sandbox::SandboxPolicy) -> Vec<Check> {
     out
 }
 
+/// How long a local service that runs may take to answer before the doctor calls it silent: one that just starts or stops takes less.
+const NODE_ANSWER_WAIT: Duration = Duration::from_secs(5);
+
+/// F518976: whether a local service runs, and answers. It answers a request (`node`, ok; a refusal is an answer too); none runs (`node`, a
+/// note); or one holds the data folder (its lock) or its socket and answers nothing within `wait` (`node-not-answering`), for example with
+/// its table of open files full. That is not "none runs": the advice to start one would bring a second. A connection alone says nothing:
+/// the system takes it for a service that never looks at it.
+fn node_check(socket: &Path, data: &Path, wait: Duration) -> Check {
+    let detail = socket.display().to_string();
+    let ask = v1::CommandRequest {
+        request_id: "doctor".into(),
+        command: Some(v1::command_request::Command::AgentList(
+            v1::AgentList::default(),
+        )),
+        ..Default::default()
+    };
+    let until = Instant::now() + wait;
+    loop {
+        let client = if agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            crate::control::Client::connect_unauthenticated(socket).ok()
+        } else {
+            None
+        };
+        let connected = client.is_some();
+        let left = until.saturating_duration_since(Instant::now());
+        if client.is_some_and(|mut c| c.request(&ask, left.max(NODE_ASK_AT_LEAST)).is_ok()) {
+            return check("node", Status::Ok, detail);
+        }
+        if !connected && !crate::daemon::node_holds_data(data) {
+            return check("node", Status::Warn, detail);
+        }
+        if Instant::now() >= until {
+            return check("node-not-answering", Status::Fail, detail);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The last try gets this long, however little of the wait is left.
+const NODE_ASK_AT_LEAST: Duration = Duration::from_millis(200);
+
 /// The node reads its policy file (`<data>/policy`: limited devices, signed commands, the sandbox) only when it starts, unlike the
 /// trusted-devices file, which it follows. With a policy file: a note that a change needs a restart, and a warning when the file
 /// changed after the running node started (its socket was made then; where that cannot be told, only the note). Detail: the path.
@@ -1869,6 +1909,71 @@ pub fn healthy(checks: &[Check]) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// F518976: a service that holds the data folder runs, whether it takes a connection or not; one that starts gets its moment.
+    #[test]
+    fn a_silent_service_is_not_called_absent() {
+        let home = std::env::temp_dir().join(format!("agora-doc-silent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (socket, data) = (home.join("node.sock"), home.join("data"));
+        std::fs::create_dir_all(&data).unwrap();
+        let said = |wait| {
+            let c = node_check(&socket, &data, Duration::from_millis(wait));
+            (c.id, c.status)
+        };
+        let begun = Instant::now();
+        assert_eq!(said(60_000), ("node", Status::Warn));
+        assert!(begun.elapsed() < Duration::from_secs(30), "waited for none");
+        let lock =
+            agora_platform::open_lock_private(&data.join(crate::daemon::HOME_LOCK_FILE)).unwrap();
+        lock.try_lock().unwrap();
+        assert_eq!(said(0), ("node-not-answering", Status::Fail));
+        // A connection that nobody looks at is no answer; a service that was only starting answers a moment later.
+        #[cfg(unix)]
+        {
+            use crate::control::KIND_RESPONSE;
+            use agora_protocol::{Decoder, Frame};
+            use prost::Message;
+            use std::io::{Read, Write};
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            assert_eq!(said(300), ("node-not-answering", Status::Fail));
+            let answers = std::thread::spawn(move || loop {
+                let (mut peer, _) = listener.accept().unwrap();
+                let (mut decoder, mut buf) = (Decoder::new(1 << 20), [0; 4096]);
+                let asked = loop {
+                    match peer.read(&mut buf) {
+                        Ok(0) | Err(_) => break None,
+                        Ok(n) => decoder.push(&buf[..n]),
+                    }
+                    if let Some(frame) = decoder.next_frame().unwrap() {
+                        break Some(frame);
+                    }
+                };
+                let Some(asked) = asked else { continue };
+                let request = v1::CommandRequest::decode(asked.payload.as_slice()).unwrap();
+                let answer = v1::CommandResponse {
+                    request_id: request.request_id,
+                    result: Some(v1::command_response::Result::Err(v1::ErrorInfo::default())),
+                };
+                let frame = Frame {
+                    stream_id: asked.stream_id,
+                    kind: KIND_RESPONSE,
+                    seq: None,
+                    payload: answer.encode_to_vec(),
+                };
+                // The connections given up before are still in the queue; writing to them fails.
+                if peer.write_all(&frame.encode(1 << 20).unwrap()).is_ok()
+                    && peer.read(&mut buf).is_ok_and(|n| n == 0)
+                {
+                    return;
+                }
+            });
+            assert_eq!(said(60_000), ("node", Status::Ok));
+            drop(answers);
+        }
+        drop(lock);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn a_program_outside_path_reports_the_first_fixed_folder_only() {

@@ -1635,19 +1635,34 @@ fn wait_linked(say: &Say, home: &Path, m: &Machine) -> Result<(), ExitCode> {
 
 // ----- status and down -----
 
-/// The number of agents running on the node, if it answers.
-fn agents_running(home: &Path) -> Option<i64> {
-    let mut c = agora_node::control::Client::connect(&home.join("node.sock")).ok()?;
-    match c
-        .call(Cmd::AgentList(v1::AgentList::default()))
-        .ok()?
-        .ok()?
-    {
-        v1::CommandOk {
-            result: Some(Ok_::AgentList(list)),
-        } => Some(list.agents.iter().filter(|a| a.running).count() as i64),
-        _ => None,
-    }
+/// What the node says when `agora status` asks for its agents.
+enum Agents {
+    Running(i64),
+    /// It answered without a list: it refused the token or the command.
+    Unsaid,
+    /// No connection, or no answer within [`AGENTS_WAIT`]: the system also takes a connection for a node that never looks at it.
+    Silent,
+}
+
+const AGENTS_WAIT: Duration = Duration::from_secs(5);
+
+fn agents_running(home: &Path) -> Agents {
+    let socket = home.join("node.sock");
+    let (tx, rx) = std::sync::mpsc::channel();
+    // On a thread of its own: proving the token waits for an answer without a limit. It ends with this command.
+    std::thread::spawn(move || {
+        let said = agora_node::control::Client::connect(&socket)
+            .and_then(|mut c| c.call(Cmd::AgentList(v1::AgentList::default())));
+        let _ = tx.send(match said {
+            Ok(Ok(v1::CommandOk {
+                result: Some(Ok_::AgentList(list)),
+            })) => Agents::Running(list.agents.iter().filter(|a| a.running).count() as i64),
+            Ok(_) => Agents::Unsaid,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Agents::Unsaid,
+            Err(_) => Agents::Silent,
+        });
+    });
+    rx.recv_timeout(AGENTS_WAIT).unwrap_or(Agents::Silent)
 }
 
 /// A line under a role in `agora status`, indented under it.
@@ -2040,7 +2055,10 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
         }
         let log: Arg = role.log(&h).display().to_string().into();
         let label: Arg = role.label(say).into();
-        let (held, answers) = (holder(&h, role), role_answers(&h, &m, role));
+        let held = holder(&h, role);
+        // F518976: a node that holds its data folder runs, also while it takes no connection (its table of open files is full).
+        let node_runs = role == Role::Node && crate::node_holds_data(&data);
+        let answers = node_runs || role_answers(&h, &m, role);
         let waiting = held
             .as_ref()
             .filter(|_| !answers)
@@ -2186,13 +2204,21 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                 ) {
                     detail_text(&line);
                 }
-                if let Some(n) = agents_running(&h) {
+                let agents = agents_running(&h);
+                if node_runs && matches!(agents, Agents::Silent) {
+                    detail(say, key!("status-node-not-answering"), &[]);
+                }
+                if let Agents::Running(n) = agents {
                     detail(say, key!("status-agents"), &[("count", n.into())]);
                 } else if let Some((_, n)) = crate::hold::read_info(&h).filter(|(_, n)| *n > 0) {
-                    // ADR-0079: the node is not running, the agents are.
+                    // ADR-0079: the node is not running, the agents are; or it runs and does not say how many.
                     detail(
                         say,
-                        key!("status-agents-kept"),
+                        if node_runs {
+                            key!("status-agents-held")
+                        } else {
+                            key!("status-agents-kept")
+                        },
                         &[("count", (n as i64).into())],
                     );
                 }

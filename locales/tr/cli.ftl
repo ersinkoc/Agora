@@ -310,6 +310,7 @@ doctor-node = { $detail } adresinde bir yerel hizmet çalışıyor.
 doctor-standby-revoked = Agora, bu makinenin kendisinden kaldırıldığını söylüyor; bu makine yine de { $detail } içinde bir yedek kopya tutuyor. Kopya bilerek tutuluyor (Agora ona sildiremez); gitmesi gerekiyorsa klasörü elle kaldırın.
 doctor-standby-schema = Agora bu makinenin yedek kopyasına hizmet vermiyor: bu makinedeki Agora başka bir biçimde yazıyor. Bu makinedeki Agora'yı güncelleyin.
 doctor-standby-copy-broken = { $detail } içindeki yedek kopya okunamıyor ya da yazılamıyor. Klasörü ve boş alanı kontrol edin.
+doctor-node-not-answering = Yerel hizmet çalışıyor ama { $detail } adresinde yanıt vermiyor. Çok fazla açık dosyası olabilir: gerekmeyen pencereleri ve bağlantıları kapatıp yeniden bakın. Bu durum sürerse "agora down", ardından "agora" ile yeniden başlatın; bu sırada kaç ajanın çalışmaya devam edeceğini `agora status` gösterir. İkinci bir yerel hizmet başlatmayın.
 doctor-node-not-running = { $detail } adresinde çalışan bir yerel hizmet yok. "agora" ile başlatın.
 doctor-manifests = { $detail ->
         [one] 1 ajan tanımı yüklendi.
@@ -1222,6 +1223,8 @@ status-holder-refused = bu makinenin ajan koruyucusu ({ $pid } numaralı süreç
     [one] tuttuğu 1 ajan
    *[other] tuttuğu { $count } ajan
 } "agora down --agents" komutuna kadar görünmeden çalışmaya devam eder; bu arada yeni ajanlar koruyucusuz çalışır
+status-node-not-answering = Şu anda yanıt vermiyor. Bu durum sürerse `agora doctor` çalıştırın.
+status-agents-held = yeniden başlatırsanız çalışmaya devam edecek ajan: { $count }
 status-agents-kept = Yerel hizmet olmadan çalışmaya devam eden ajan: { $count } (`agora` onları geri alır, `agora down --agents` durdurur)
 status-log = günlük: { $log }
 status-update-auto-on = Agora'ından kendini güncelliyor (update.auto = { $channel })

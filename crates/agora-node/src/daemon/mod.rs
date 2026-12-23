@@ -1801,6 +1801,15 @@ pub fn try_lock_data(file: &fs::File) -> Result<(), fs::TryLockError> {
     }
 }
 
+/// Whether a running node holds the data folder `data`, told by its lock there. Reads only: a missing lock file is not made.
+pub fn node_holds_data(data: &Path) -> bool {
+    fs::File::open(data.join(HOME_LOCK_FILE)).is_ok_and(|lock| {
+        // Shared, and let go at once: a node that starts meanwhile waits a second for it (`own_data_dir`), a command that needs the
+        // folder of a stopped node a moment (`try_lock_data`).
+        matches!(lock.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
+    })
+}
+
 /// F2040: locks [`HOME_LOCK_FILE`] in `data_dir` for this node; `AddrInUse` while another node holds it (as a second bind of the control
 /// socket fails).
 fn own_data_dir(data_dir: &Path) -> io::Result<fs::File> {

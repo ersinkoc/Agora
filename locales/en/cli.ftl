@@ -314,6 +314,7 @@ doctor-node = A local service is running at { $detail }.
 doctor-standby-revoked = Your Agora says this machine was removed from it, and this machine still keeps a standby copy in { $detail }. It is kept on purpose (an Agora cannot make it delete it); remove the folder by hand if it should go.
 doctor-standby-schema = Your Agora does not serve this machine's standby copy: its Agora writes another format. Update Agora on this machine.
 doctor-standby-copy-broken = The standby copy in { $detail } cannot be read or written. Check the folder and the free space.
+doctor-node-not-answering = The local service is running, but it does not answer at { $detail }. It may have too many files open: close windows and connections you do not need, then look again. If this stays, restart it with "agora down", then "agora"; `agora status` shows how many agents keep running through that. Do not start a second one.
 doctor-node-not-running = No local service is running at { $detail }. Start it with "agora".
 doctor-manifests = { $detail ->
         [one] 1 agent description loaded.
@@ -1284,6 +1285,8 @@ status-holder-refused = this machine's agent keeper (process { $pid }) is too ol
     [one] the 1 agent it keeps runs
    *[other] the { $count } agents it keeps run
 } on unseen until "agora down --agents"; new agents run without a keeper meanwhile
+status-node-not-answering = It does not answer right now. If this stays, run `agora doctor`.
+status-agents-held = agents that keep running if you restart it: { $count }
 status-agents-kept = agents still running without the local service: { $count } (`agora` brings them back, `agora down --agents` stops them)
 status-log = log: { $log }
 status-update-auto-on = updates itself from your Agora (update.auto = { $channel })
