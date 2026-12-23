@@ -254,4 +254,12 @@ A first look at a moved file looks at the file it was copied from first, so a vi
 the task list goes on from them; an older page that meets only copies goes on in the earlier file.
 That costs one look for each move, each at most 64 MiB, bounded by the number of files a run may have. Limit: when the earlier file
 is gone or cannot be read, its copies in the moved file stay hidden, so those turns are not shown.
+Since t-13531 the copies of a deleted file's turns are shown. Build note (t-13973, 2026-12-23): when a view already had some of those
+turns, an older page reads the ones before them from the copies (`copies` in `terminal_chat.rs`). The node keeps the places of the
+records it gave (at most 8,192 an agent, hashes only, in memory; past that the middle of the longest file goes, never its ends). A copy
+names its record by `messageUuid`, so one that was given keeps its id, and one between two such records gets an id between theirs: the
+ids stay in order. Limits: a window whose oldest turn is one of the places that went can see a turn near it twice or miss one; copies
+longer than 64 MiB end the history where the window stands. After a node's restart nothing is known of the deleted file and the
+copies are the newer file's own turns. This change was tested with made-up files: the `messageUuid` mark was not seen by it on a real
+moved conversation.
 Copy last reply already read the newest of the run's files, the moved one.

@@ -131,10 +131,38 @@ pub fn copied_from(format: Format, line: &str) -> Option<String> {
     }
 }
 
+/// t-13531: the session and the record a line was copied from ([`copied_from`]): the id the record had in the earlier file
+/// ([`read_record`]).
+pub fn copied_record(format: Format, line: &str) -> Option<(String, String)> {
+    match format {
+        Format::ClaudeCodeJsonlV1 if line.contains("\"forkedFrom\"") => {
+            let record = serde_json::from_str::<Value>(line).ok()?;
+            let from = record.get("forkedFrom")?;
+            Some((text_of(from, "sessionId")?, text_of(from, "messageUuid")?))
+        }
+        _ => None,
+    }
+}
+
 /// What one line of a session file says (`id`: the line's [`position`]). Untrusted: the agent's tool, a model and its tools wrote it.
 pub fn read_line(format: Format, line: &str, id: u64, spec: &ReplySpec) -> Vec<Piece> {
+    read_record(format, line, id, spec).0
+}
+
+/// [`read_line`], and the record's own id (Claude Code's `uuid`), by which a copy of it names it ([`copied_record`]); `None` for a
+/// format that marks no copies.
+pub fn read_record(
+    format: Format,
+    line: &str,
+    id: u64,
+    spec: &ReplySpec,
+) -> (Vec<Piece>, Option<String>) {
     let Ok(record) = serde_json::from_str::<Value>(line) else {
-        return Vec::new();
+        return (Vec::new(), None);
+    };
+    let own = match format {
+        Format::ClaudeCodeJsonlV1 => text_of(&record, "uuid"),
+        _ => None,
     };
     let at_ms = (!spec.time.is_empty())
         .then(|| at(&record, &spec.time).and_then(Value::as_str))
@@ -145,14 +173,16 @@ pub fn read_line(format: Format, line: &str, id: u64, spec: &ReplySpec) -> Vec<P
         Format::CodexRolloutV1 => codex(&record, spec),
         Format::WrongstackJsonlV1 => wrongstack(&record, spec),
     };
-    said.into_iter()
+    let pieces = said
+        .into_iter()
         .take(MAX_PIECES)
         .map(|(index, said)| Piece {
             id: id.saturating_add(index),
             at_ms,
             said,
         })
-        .collect()
+        .collect();
+    (pieces, own)
 }
 
 fn at<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
@@ -2173,6 +2203,16 @@ mod tests {
             copied_from(Format::ClaudeCodeJsonlV1, copied).as_deref(),
             Some("aaa")
         );
+        assert_eq!(
+            copied_record(Format::ClaudeCodeJsonlV1, copied),
+            Some(("aaa".into(), "u".into()))
+        );
+        assert_eq!(copied_record(Format::CodexRolloutV1, copied), None);
+        let own = |format, line: &str| read_record(format, line, 0, &spec()).1;
+        let named = r#"{"parentUuid":"p","uuid":"r1","type":"user"}"#;
+        assert_eq!(own(Format::ClaudeCodeJsonlV1, named).as_deref(), Some("r1"));
+        assert_eq!(own(Format::ClaudeCodeJsonlV1, copied), None);
+        assert_eq!(own(Format::CodexRolloutV1, named), None);
         assert_eq!(copied_from(Format::CodexRolloutV1, copied), None);
         let own = r#"{"type":"user","message":{"role":"user","content":"forkedFrom"}}"#;
         assert_eq!(copied_from(Format::ClaudeCodeJsonlV1, own), None);

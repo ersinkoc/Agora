@@ -27,7 +27,7 @@
 //! just started) has an empty conversation until the usage reader binds one.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use agora_adapters::host::ChatItem;
 use agora_adapters::manifest::ReplySpec;
 use agora_adapters::transcript::{
-    copied_from, place, position, read_line, Format, Piece, Said, Tasks,
+    copied_from, copied_record, place, position, read_line, read_record, Format, Piece, Said, Tasks,
 };
 use agora_core::AgentId;
 use agora_protocol::v1::ChatEntry;
@@ -59,6 +59,9 @@ pub const MAX_LINE: usize = 16 * 1024 * 1024;
 /// How far before a first look's window its lines are read only for Claude Code's task list (t-12009), so the newest plan also
 /// lists the tasks made a little before the window: only lines that name a task tool are parsed there, and nothing of them is kept.
 pub const PRIME: u64 = 1024 * 1024;
+
+/// The most places of read records kept for an agent ([`Follow::places`]).
+const MAX_PLACES: usize = 8192;
 
 /// The code of the notice shown in place of the conversation when the file cannot be read.
 const UNAVAILABLE: &str = "agent.transcript_unavailable";
@@ -100,6 +103,9 @@ struct Follow {
     last_id: u64,
     /// The files (indexes into `known`) the ring was given turns from.
     shown: BTreeSet<usize>,
+    /// Where the records read so far stood: a line's [`position`] and its record's id, hashed ([`key`]). When such a file is deleted, a
+    /// newer file's copies of its records get their ids from these ([`copies`]). At most [`MAX_PLACES`] ([`thin`]).
+    places: BTreeMap<u64, u64>,
     /// The notice given for the file read now, so it is given once.
     noticed: bool,
     /// The id of the first piece of the run's first file, once [`first_piece`] found it (it is then numbered `position(1, 0)`).
@@ -169,6 +175,7 @@ impl TerminalChats {
                         skipping: false,
                         last_id: 0,
                         shown: BTreeSet::new(),
+                        places: BTreeMap::new(),
                         noticed: false,
                         first: None,
                         opened_ms: now_ms,
@@ -362,6 +369,7 @@ impl TerminalChats {
         } else {
             Vec::new()
         };
+        let read = run.read.take();
         match moved_from.filter(|k| *k < i) {
             // The conversation goes on from the run's earlier file: that one is looked at first, so the ring holds its last turns (each
             // once) and the task list carries on from it. Its index is lower, so this ends.
@@ -382,6 +390,9 @@ impl TerminalChats {
             number_first(&mut pieces, &mut f.first, &path, &f.glob, f.format, &f.spec);
         }
         let keep_from = pieces.len().saturating_sub(MAX_ENTRIES);
+        if let Some(oldest) = pieces.get(keep_from) {
+            f.note(from_line_of(read, oldest.id));
+        }
         for piece in pieces.iter().skip(keep_from) {
             self.keep(agent, f, piece, now_ms);
             f.shown.insert(i);
@@ -453,6 +464,7 @@ impl TerminalChats {
                 f.shown.insert(i);
             }
         }
+        f.note(run.read.take());
         let rest = &buf[at..];
         if f.skipping || rest.len() > MAX_LINE {
             // A line too long to read: skipped up to its line break.
@@ -471,7 +483,7 @@ impl TerminalChats {
     /// [`HISTORY_MAX_BYTES`], newest first, and whether older ones remain. A run's earlier file is read on from its end once a later
     /// one's start is reached. At most [`REACH`] is read for one page, on the caller's thread (never the connection's reader): a
     /// stretch that long with nothing to show ends the history there. An agent nobody opened yet has no pages, and a file the tool
-    /// deleted ends them; a file the node cannot read gives `Err` with the notice's reason.
+    /// deleted ends them, unless a newer file of the run has copies of its turns ([`copies`]); a file the node cannot read gives `Err` with the notice's reason.
     ///
     /// [`HISTORY_MAX_ENTRIES`]: crate::transcript::HISTORY_MAX_ENTRIES
     /// [`HISTORY_MAX_BYTES`]: crate::transcript::HISTORY_MAX_BYTES
@@ -481,6 +493,18 @@ impl TerminalChats {
         before: u64,
         limit: u32,
         now_ms: u64,
+    ) -> Result<(Vec<ChatEntry>, bool), &'static str> {
+        self.page_within(agent, before, limit, now_ms, REACH)
+    }
+
+    /// [`Self::page`] that reads at most `reach`.
+    fn page_within(
+        &self,
+        agent: &AgentId,
+        before: u64,
+        limit: u32,
+        now_ms: u64,
+        reach: u64,
     ) -> Result<(Vec<ChatEntry>, bool), &'static str> {
         use crate::transcript::{entry_json, HISTORY_MAX_BYTES, HISTORY_MAX_ENTRIES};
         let limit = match usize::try_from(limit).unwrap_or(HISTORY_MAX_ENTRIES) {
@@ -497,7 +521,7 @@ impl TerminalChats {
             return Ok((Vec::new(), false));
         };
         // What the read needs, taken under the reading's lock and read without it, so a tick is never held up by a page.
-        let (known, format, spec, glob, now_at, mut first, shown) = {
+        let (known, format, spec, glob, now_at, mut first, shown, places) = {
             let f = follow.lock().unwrap_or_else(|e| e.into_inner());
             (
                 f.known.clone(),
@@ -507,6 +531,7 @@ impl TerminalChats {
                 f.file.map(|i| (i as u64 + 1, f.offset)),
                 f.first,
                 f.shown.clone(),
+                f.places.clone(),
             )
         };
         let (mut ordinal, mut end, below) = if before == 0 {
@@ -524,7 +549,8 @@ impl TerminalChats {
         // Pieces become fewer entries (a result joins its call), so twice the page is looked for.
         let want = limit.saturating_mul(2);
         let run = Run::new(format, &known, &glob, &shown);
-        let mut budget = REACH;
+        let mut budget = reach;
+        let mut refilled = false;
         let mut pieces: Vec<Piece> = Vec::new();
         let mut more;
         loop {
@@ -549,8 +575,29 @@ impl TerminalChats {
             let (mut got, at_start) = match found {
                 Ok(x) => x,
                 Err("gone") => {
-                    more = false;
-                    break;
+                    // Its turns may still be in a newer file of the run, as copies.
+                    let want = want - pieces.len();
+                    let mut read = copies(&run, &places, ordinal, below, &mut budget, want, &spec);
+                    if matches!(read, Copies::Cut) {
+                        if !pieces.is_empty() {
+                            // What is left of this page's reach was too little: the next page begins with all of it.
+                            more = true;
+                            break;
+                        }
+                        if budget < reach && !refilled {
+                            // Nothing to give yet, and an empty page would be asked for again as it is: once with all of it.
+                            refilled = true;
+                            budget = reach;
+                            read = copies(&run, &places, ordinal, below, &mut budget, want, &spec);
+                        }
+                    }
+                    match read {
+                        Copies::Read(pieces, at_start) => (pieces, at_start),
+                        Copies::Cut | Copies::Unknown => {
+                            more = false;
+                            break;
+                        }
+                    }
                 }
                 Err(reason) => return Err(reason),
             };
@@ -589,6 +636,14 @@ impl TerminalChats {
         // Older pieces than the page's oldest entry remain (left out by the page's caps or the ring's): the next page reads them.
         if let (Some(last), Some(first)) = (page.last(), pieces.first()) {
             more |= last.entry_id > first.id;
+        }
+        match page.last() {
+            Some(oldest) => follow
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .note(from_line_of(run.read.take(), oldest.entry_id)),
+            // The next page would be asked for from the same place.
+            None => more = false,
         }
         Ok((page, more))
     }
@@ -641,6 +696,12 @@ impl Follow {
     fn newest(&self) -> Option<usize> {
         self.known.len().checked_sub(1)
     }
+
+    /// Keeps the places of the records a read met.
+    fn note(&mut self, read: Vec<(u64, u64)>) {
+        self.places.extend(read);
+        thin(&mut self.places, MAX_PLACES);
+    }
 }
 
 fn reason_of(e: &std::io::Error) -> &'static str {
@@ -663,6 +724,43 @@ struct Run<'a> {
     shown: &'a BTreeSet<usize>,
     /// Per (file read, earlier file): where the copies in the first of the second are to be shown from, once asked.
     from: RefCell<HashMap<(usize, usize), Option<usize>>>,
+    /// The records this read met, for [`Follow::note`].
+    read: RefCell<Vec<(u64, u64)>>,
+}
+
+/// The records of `read` from the line on that `id` is a piece of: what a reader was given.
+fn from_line_of(mut read: Vec<(u64, u64)>, id: u64) -> Vec<(u64, u64)> {
+    let line = read.iter().map(|r| r.0).filter(|r| *r <= id).max();
+    read.retain(|r| Some(r.0) >= line);
+    read
+}
+
+/// Holds `places` at `most`: the file with the most of them loses some from its middle. A page asks for what is before the oldest turn a
+/// window has, which is at the low end for one that paged back and at the high end for one that has the ring alone; both stay.
+fn thin(places: &mut BTreeMap<u64, u64>, most: usize) {
+    while places.len() > most {
+        let mut files: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+        for id in places.keys() {
+            files.entry(place(*id).0).or_default().push(*id);
+        }
+        let Some(ids) = files.into_values().max_by_key(Vec::len) else {
+            return;
+        };
+        // Some more than needed, so this is not done for every record.
+        let drop = (places.len() - most + most / 8).min(ids.len().div_ceil(2));
+        let from = (ids.len() - drop) / 2;
+        for id in &ids[from..from + drop] {
+            places.remove(id);
+        }
+    }
+}
+
+/// A record's id as [`Follow::places`] keeps it.
+fn key(record: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    record.hash(&mut h);
+    h.finish()
 }
 
 impl<'a> Run<'a> {
@@ -678,6 +776,7 @@ impl<'a> Run<'a> {
             glob,
             shown,
             from: RefCell::default(),
+            read: RefCell::default(),
         }
     }
 
@@ -737,7 +836,11 @@ fn line_pieces(text: &str, id: u64, spec: &ReplySpec, run: &Run) -> Result<Vec<P
             return Err(shows);
         }
     }
-    Ok(read_line(run.format, text, id, spec))
+    let (pieces, record) = read_record(run.format, text, id, spec);
+    if let Some(record) = record.filter(|_| !pieces.is_empty()) {
+        run.read.borrow_mut().push((id, key(&record)));
+    }
+    Ok(pieces)
 }
 
 /// The fixed start of a `[usage.file]` glob (`{home}` put in): its folders before the first one with a `*`, as the file system
@@ -967,6 +1070,174 @@ fn older(
         end = start;
     }
     Ok((steps.into_iter().rev().flatten().collect(), end == 0))
+}
+
+/// What [`copies`] found.
+enum Copies {
+    /// The pieces, oldest first, and whether the deleted file's start was reached.
+    Read(Vec<Piece>, bool),
+    /// The budget ended before the copies did, so where the asked ones are is not known.
+    Cut,
+    /// No file has copies, none of them was read before, or the file cannot be read.
+    Unknown,
+}
+
+/// Reads one line up to and with its line break into `line`, which stays empty for one longer than [`MAX_LINE`]: how many bytes it
+/// took, and whether the line break was there.
+fn bounded_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::Result<(u64, bool)> {
+    line.clear();
+    let (mut taken, mut skipping) = (0u64, false);
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            return Ok((taken, false));
+        }
+        let end = buf.iter().position(|&b| b == b'\n');
+        let n = end.map_or(buf.len(), |e| e + 1);
+        if !skipping {
+            line.extend_from_slice(&buf[..n]);
+        }
+        reader.consume(n);
+        taken += n as u64;
+        if line.len() > MAX_LINE + 1 {
+            skipping = true;
+            *line = Vec::new();
+        }
+        if end.is_some() {
+            return Ok((taken, true));
+        }
+    }
+}
+
+/// A piece of the file `ordinal` that was deleted after its turns were shown, read from the copies the run's next file that has them
+/// begins with: what [`older`] gives for a file that is there. A record read before the deletion (`places`) keeps its id, and one
+/// between two such records gets a place between theirs, in proportion to its place among the copies, so the ids stay in order, are
+/// the same at every page, and a window sees no turn twice.
+fn copies(
+    run: &Run,
+    places: &BTreeMap<u64, u64>,
+    ordinal: u64,
+    below: u64,
+    budget: &mut u64,
+    want: usize,
+    spec: &ReplySpec,
+) -> Copies {
+    copies_read(run, places, ordinal, below, budget, want, spec).unwrap_or(Copies::Unknown)
+}
+
+fn copies_read(
+    run: &Run,
+    places: &BTreeMap<u64, u64>,
+    ordinal: u64,
+    below: u64,
+    budget: &mut u64,
+    want: usize,
+    spec: &ReplySpec,
+) -> Option<Copies> {
+    let k = usize::try_from(ordinal.checked_sub(1)?).ok()?;
+    // Turns no reader was given are the newer file's own ([`Run::shown_from`]).
+    if !run.shown.contains(&k) {
+        return None;
+    }
+    let holds = (k + 1..run.known.len()).find(|&i| run.copies_from(i, k))?;
+    let mut file = open_bound(&run.known[holds], run.glob).ok()?;
+    let size = file.metadata().ok()?.len();
+    // The copies: where each line begins and how long it is, and the id it had when it was read before.
+    let start = position(ordinal, 0)?;
+    let known: HashMap<u64, u64> = places
+        .range(start..position(ordinal + 1, 0)?)
+        .map(|(id, record)| (*record, *id))
+        .collect();
+    if known.is_empty() {
+        return None;
+    }
+    let mut lines: Vec<(u64, usize, Option<u64>)> = Vec::new();
+    let limit = *budget;
+    let mut reader = std::io::BufReader::new(file.by_ref().take(limit));
+    let (mut line, mut at, mut last) = (Vec::new(), 0u64, 0u64);
+    // A moved file begins with its copies: one step without any ends them.
+    while at.saturating_sub(last) <= STEP {
+        let (n, ended) = bounded_line(&mut reader, &mut line).ok()?;
+        if !ended {
+            if limit < size {
+                *budget = 0;
+                return Some(Copies::Cut);
+            }
+            break;
+        }
+        if let Some((session, record)) = std::str::from_utf8(&line)
+            .ok()
+            .and_then(|text| copied_record(run.format, text))
+        {
+            last = at;
+            if run.index_of(&session) == Some(k) {
+                lines.push((at, line.len() - 1, known.get(&key(&record)).copied()));
+            }
+        }
+        at += n;
+    }
+    *budget = budget.saturating_sub(at);
+    let ids = numbered(start, &lines)?;
+    let mut steps: Vec<Vec<Piece>> = Vec::new();
+    let mut found = 0usize;
+    let mut left = lines.len();
+    while left > 0 && found < want {
+        left -= 1;
+        let ((offset, len, _), id) = (lines[left], ids[left]);
+        if id >= below {
+            continue;
+        }
+        let mut line = vec![0; len];
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        file.read_exact(&mut line).ok()?;
+        let Ok(text) = std::str::from_utf8(&line) else {
+            continue;
+        };
+        let pieces: Vec<Piece> = read_line(run.format, text.trim_end_matches('\r'), id, spec)
+            .into_iter()
+            .filter(|p| p.id < below)
+            .collect();
+        found += pieces.len();
+        steps.push(pieces);
+    }
+    let pieces = steps.into_iter().rev().flatten().collect();
+    Some(Copies::Read(pieces, left == 0))
+}
+
+/// The ids of a deleted file's lines (`start`: the file's own), from their offsets among the copies and the ids known for some: each
+/// higher than the one before. A known id that leaves no room for that is not believed. `None` when none is known.
+fn numbered(start: u64, lines: &[(u64, usize, Option<u64>)]) -> Option<Vec<u64>> {
+    lines.iter().find_map(|l| l.2)?;
+    let mut ids: Vec<u64> = Vec::with_capacity(lines.len());
+    // Where the numbering stands: an offset among the copies and its id.
+    let mut from = (lines.first()?.0, start);
+    while ids.len() < lines.len() {
+        let i = ids.len();
+        let lowest = ids.last().map_or(start, |id| id + 1);
+        let next = lines[i..].iter().enumerate().find_map(|(ahead, l)| {
+            Some((ahead, l.0, l.2.filter(|id| *id >= lowest + ahead as u64)?))
+        });
+        let Some((ahead, offset, id)) = next else {
+            // After the last known one: as far behind it as among the copies.
+            for l in &lines[i..] {
+                let lowest = ids.last().map_or(start, |id| id + 1);
+                ids.push((from.1 + (l.0 - from.0)).max(lowest));
+            }
+            break;
+        };
+        let (room, span) = (id - from.1, (offset - from.0).max(1));
+        for (n, l) in lines[i..i + ahead].iter().enumerate() {
+            let part = u128::from(l.0 - from.0) * u128::from(room) / u128::from(span);
+            let lowest = ids.last().map_or(start, |id| id + 1);
+            let highest = id - (ahead - n) as u64;
+            ids.push((from.1 + u64::try_from(part).unwrap_or(room)).clamp(lowest, highest));
+        }
+        ids.push(id);
+        from = (offset, id);
+    }
+    // Past what an id can say of a place.
+    let end = start | agora_adapters::transcript::MAX_OFFSET;
+    ids.last().is_some_and(|id| *id <= end).then_some(ids)
 }
 
 #[cfg(test)]
@@ -2082,6 +2353,29 @@ mod tests {
         eprintln!("first look: {REACH} bytes in {elapsed:?}");
     }
 
+    /// t-13531: one page read from 60 MiB of copies of a deleted file, each time from the first of them.
+    #[test]
+    #[ignore = "measurement: cargo test --release -p agora-node --lib terminal_chat_copies_budget -- --ignored --nocapture"]
+    fn terminal_chat_copies_budget() {
+        let r = rig("copies-budget");
+        let n = 60 * 1024 * 1024 / 4096;
+        let held = moved_and_deleted_with(&r, n, 0, |_| "x".repeat(3700));
+        let size = std::fs::metadata(r.dir.join("z-moved.jsonl"))
+            .unwrap()
+            .len();
+        let before = held.last().unwrap().entry_id;
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            let (page, more) = r.chats.page(&r.agent, before, 200, 9).unwrap();
+            eprintln!(
+                "a page of {} from {size} bytes of copies in {:?}",
+                page.len(),
+                start.elapsed()
+            );
+            assert!(more && !page.is_empty());
+        }
+    }
+
     #[test]
     fn line_limit_partial_result_across_steps_matches_history() {
         let r = rig("partial-result");
@@ -2295,11 +2589,19 @@ mod tests {
     }
 
     /// Every older page from `before` until none remain, newest first.
-    fn all_pages(r: &Rig, mut before: u64) -> Vec<ChatEntry> {
+    fn all_pages(r: &Rig, before: u64) -> Vec<ChatEntry> {
+        all_pages_within(r, before, REACH)
+    }
+
+    fn all_pages_within(r: &Rig, mut before: u64, reach: u64) -> Vec<ChatEntry> {
         let mut all = Vec::new();
         loop {
-            let (page, more) = r.chats.page(&r.agent, before, 200, 9).unwrap();
+            let (page, more) = r
+                .chats
+                .page_within(&r.agent, before, 200, 9, reach)
+                .unwrap();
             assert!(page.len() <= 200);
+            assert!(!more || !page.is_empty(), "asked for again for ever");
             assert!(page.iter().all(|e| before == 0 || e.entry_id < before));
             assert!(
                 page.windows(2).all(|w| w[0].entry_id > w[1].entry_id),
@@ -2673,6 +2975,200 @@ mod tests {
             .map(|e| e.text.clone())
             .collect();
         assert_eq!(shown, ["one", "two"]);
+    }
+
+    /// `line` with a record id of its own, as Claude Code writes them.
+    fn with_uuid(line: &str, n: usize) -> String {
+        let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+        v["uuid"] = serde_json::json!(format!("uuid-{n}"));
+        v.to_string()
+    }
+
+    /// A conversation of `n` messages whose ring was filled, which then moved into a new file that begins with copies, while the first
+    /// file was deleted. `paged`: how many pages were read before that. Gives what a window holds (the ring, then those pages).
+    fn moved_and_deleted(r: &Rig, n: usize, paged: usize) -> Vec<ChatEntry> {
+        moved_and_deleted_with(r, n, paged, |i| "x".repeat(i * 7 % 90))
+    }
+
+    /// [`moved_and_deleted`] with the rest of each message's text from `rest`.
+    fn moved_and_deleted_with(
+        r: &Rig,
+        n: usize,
+        paged: usize,
+        rest: impl Fn(usize) -> String,
+    ) -> Vec<ChatEntry> {
+        let launch = r.file.file_stem().unwrap().to_string_lossy().into_owned();
+        let lines: Vec<String> = (0..n)
+            .map(|i| {
+                let text = format!("m{i} {}", rest(i));
+                with_uuid(&person(&text), i)
+            })
+            .collect();
+        append(r, &(lines.join("\n") + "\n"));
+        open(r);
+        std::mem::forget(r.board.follow(&r.agent));
+        r.chats.tick(10);
+        let mut held = r.board.snapshot(&r.agent);
+        held.reverse();
+        for _ in 0..paged {
+            let before = held.last().unwrap().entry_id;
+            held.extend(r.chats.page(&r.agent, before, 40, 9).unwrap().0);
+        }
+        let moved = r.dir.join("z-moved.jsonl");
+        let copies: Vec<String> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let mut v: serde_json::Value = serde_json::from_str(l).unwrap();
+                v["forkedFrom"] =
+                    serde_json::json!({"sessionId": launch, "messageUuid": format!("uuid-{i}")});
+                v["uuid"] = serde_json::json!(format!("copy-{i}"));
+                v.to_string()
+            })
+            .collect();
+        std::fs::write(
+            &moved,
+            copies.join("\n") + "\n" + &person("after the move") + "\n",
+        )
+        .unwrap();
+        std::fs::remove_file(&r.file).unwrap();
+        r.files.set(HashMap::from([(
+            r.agent.clone(),
+            vec![r.file.clone(), moved],
+        )]));
+        r.chats.tick(20);
+        r.chats.tick(30);
+        held
+    }
+
+    /// A page that spent part of its reach on the newer file before it came to the copies leaves none out: the next page goes on. Copies
+    /// longer than a whole page's reach end the history where the window stands, with no gap.
+    #[test]
+    fn copies_longer_than_a_pages_reach_leave_no_gap() {
+        let r = rig("moved-reach");
+        let n = MAX_ENTRIES + 500;
+        let held = moved_and_deleted(&r, n, 0);
+        let size = std::fs::metadata(r.dir.join("z-moved.jsonl"))
+            .unwrap()
+            .len();
+        let before = held.last().unwrap().entry_id;
+        for reach in [size + 1, size + size / 3, 2 * size - 1, 2 * size] {
+            let all = all_pages_within(&r, 0, reach);
+            assert_eq!(numbers(&all), (0..n).rev().collect::<Vec<_>>(), "{reach}");
+        }
+        let (page, more) = r.chats.page_within(&r.agent, 0, 200, 9, size + 1).unwrap();
+        assert_eq!(
+            (page.len(), more),
+            (1, true),
+            "the newer file's own turn first"
+        );
+        for reach in [size / 2, size - 1] {
+            let page = r.chats.page_within(&r.agent, before, 200, 9, reach);
+            assert_eq!(page.unwrap(), (Vec::new(), false), "{reach}");
+        }
+    }
+
+    /// A line of the file is held only up to the longest line read.
+    #[test]
+    fn a_copys_line_over_the_limit_is_not_held() {
+        let mut file = vec![b'x'; MAX_LINE + 2];
+        file.extend_from_slice(b"\nnext\nopen");
+        let mut reader = std::io::BufReader::new(file.as_slice());
+        let mut line = Vec::new();
+        let long = bounded_line(&mut reader, &mut line).unwrap();
+        assert_eq!(long, (MAX_LINE as u64 + 3, true));
+        assert_eq!((line.len(), line.capacity()), (0, 0));
+        assert_eq!(bounded_line(&mut reader, &mut line).unwrap(), (5, true));
+        assert_eq!(line, b"next\n");
+        assert_eq!(bounded_line(&mut reader, &mut line).unwrap(), (4, false));
+    }
+
+    /// Past the limit the places in the middle of the longest file go; both ends, where windows ask from, and the other file stay.
+    #[test]
+    fn places_are_thinned_in_the_middle() {
+        let at = |ordinal, i: u64| position(ordinal, i * 100).unwrap();
+        let mut places: BTreeMap<u64, u64> = (0..100).map(|i| (at(1, i), i)).collect();
+        places.extend((0..5).map(|i| (at(2, i), i)));
+        thin(&mut places, 64);
+        assert!(places.len() <= 64);
+        for i in (0..20).chain(80..100) {
+            assert!(places.contains_key(&at(1, i)), "{i}");
+        }
+        assert_eq!(places.range(at(2, 0)..).count(), 5);
+        let read = vec![(10, 1), (20, 2), (30, 3)];
+        assert_eq!(from_line_of(read, 22), [(20, 2), (30, 3)]);
+    }
+
+    /// The ids of a deleted file's lines: a known one keeps its own, the others get places between, in order; one that would go
+    /// backwards is not believed; with none known there are no ids.
+    #[test]
+    fn copies_are_numbered_between_the_records_that_were_read() {
+        let line = |at: u64, id: Option<u64>| (at, 10, id);
+        assert_eq!(numbered(1000, &[]), None);
+        assert_eq!(numbered(1000, &[line(0, None), line(50, None)]), None);
+        assert_eq!(
+            numbered(
+                1000,
+                &[
+                    line(0, None),
+                    line(100, None),
+                    line(200, Some(1100)),
+                    line(300, Some(900)),
+                    line(400, Some(1300)),
+                    line(450, None),
+                ]
+            ),
+            Some(vec![1000, 1050, 1100, 1200, 1300, 1350])
+        );
+        // One record met twice, and more lines than places between two known ones: still no id twice.
+        assert_eq!(
+            numbered(
+                0,
+                &[
+                    line(0, Some(0)),
+                    line(10, Some(0)),
+                    line(20, None),
+                    line(30, Some(3))
+                ]
+            ),
+            Some(vec![0, 1, 2, 3])
+        );
+    }
+
+    /// The numbers of the messages of [`moved_and_deleted`].
+    fn numbers(e: &[ChatEntry]) -> Vec<usize> {
+        e.iter()
+            .filter_map(|e| e.text.strip_prefix('m')?.split(' ').next()?.parse().ok())
+            .collect()
+    }
+
+    /// t-13531: the ring had the first file's last turns when that file was deleted: the turns before them are read from the newer
+    /// file's copies, each once, in order and below the ids a window has, also when it had read some pages already.
+    #[test]
+    fn older_pages_go_on_in_the_copies_when_the_earlier_file_is_gone() {
+        for paged in [0, 1, 3] {
+            let r = rig(&format!("moved-paged-gone-{paged}"));
+            let n = MAX_ENTRIES + 500;
+            let mut held = moved_and_deleted(&r, n, paged);
+            assert_eq!(held.len(), MAX_ENTRIES + paged * 40);
+            held.extend(all_pages(&r, held.last().unwrap().entry_id));
+            assert!(held.windows(2).all(|w| w[0].entry_id > w[1].entry_id));
+            assert_eq!(numbers(&held), (0..n).rev().collect::<Vec<_>>(), "{paged}");
+        }
+    }
+
+    /// The same for a window that reads from where reading stands now: every turn once, and those it had keep their ids.
+    #[test]
+    fn a_page_from_the_newer_file_gives_the_copies_the_ids_they_had() {
+        let r = rig("moved-page-ids");
+        let n = MAX_ENTRIES + 100;
+        let held = moved_and_deleted(&r, n, 0);
+        let all = all_pages(&r, 0);
+        assert_eq!(numbers(&all), (0..n).rev().collect::<Vec<_>>());
+        for e in &held {
+            let again = all.iter().find(|a| a.text == e.text).unwrap();
+            assert_eq!(again.entry_id, e.entry_id, "{}", e.text);
+        }
     }
 
     /// t-13531: only a deleted file gives its turns away. One that cannot be read for another reason (here a link in its place) keeps
