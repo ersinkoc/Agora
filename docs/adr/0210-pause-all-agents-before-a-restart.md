@@ -15,7 +15,8 @@ messages to the schema, so it needs their explicit OK (AGENTS.md). Nothing of it
 
 ## Context
 
-What happens today, read in the code of `main` on 2026-12-23 (`5af0d40f2`):
+What happens today, read in the code of `main` on 2026-12-23 (`5af0d40f2`) and then measured with 20 test agents on one machine (t-13857,
+blackview, nine runs with everything ended at once):
 
 | The person does | What becomes of the agents |
 | --- | --- |
@@ -23,8 +24,21 @@ What happens today, read in the code of `main` on 2026-12-23 (`5af0d40f2`):
 | stops each agent first | Each is *ended* with `end = request`. Nothing automatic brings it back; a person may, one at a time (ADR-0060 Amendment C). |
 | `agora down --agents` | The node and the keeper end, and the agents with them. |
 
-In the last two cases an agent's tasks and locks go back to the board, and its unread messages do not reach its next run (follow-ups,
-t-13642). An agent whose run ended *by itself* is treated better: its inbox is kept for 7 days and its tasks go on with its next run
+What the measurement showed beyond the table:
+
+- With `resume = ask` none of the 19 interrupted agents came back by itself; each needed its own Resume. With `auto` the 15 that had a
+  conversation came back in it, 8 and then 7 five seconds later. After a second restart within 10 minutes all 15 waited for a person.
+- **Lost without a word, after a restart and after a stop by hand:** an agent's unread messages, also when it comes back in the same conversation (the node's
+  start deletes the inbox of a run nobody took up; the sender is not told; follow-ups, t-13642), and the cards and claims of a project on
+  one machine (F518958, ADR-0125 Amendment D). Locks go back, as the mesh's rules say.
+- A terminal agent that was working gets its "carry on" sentence under `auto`, never at a person's Resume. **A chat agent that was in a
+  turn comes back idle, with nothing said**, since no chat kind sends the sentence.
+- After an interruption a chat agent's open question goes on standing in its saved conversation until a Resume (under `ask`); a stop by
+  hand withdraws it at once.
+
+Not measured there: a helper with its parent, prompts waiting in the queue, a project on several machines, another boot id, a power cut.
+
+An agent whose run ended *by itself* is treated better: its inbox is kept for 7 days and its tasks go on with its next run
 (ADR-0167 Amendment B, `carried_since` in the hub). A pause needs what that case has, with a person's stop as the reason.
 
 ## Decision
@@ -104,7 +118,13 @@ hub only to be asked and to show the state.
   - Linux: `/proc/sys/kernel/random/boot_id`, which the ledger reads already.
   - macOS: `kern.bootsessionuuid`. It is there on the one Mac looked at (Darwin 27.2); the older releases Agora supports are to
     be checked. `kern.boottime` moves with the clock and is not used.
-  - Windows: the source is still to be measured (build step 1). The boot time worked out from the uptime moves with the clock.
+  - Windows: the counter of successful boots, the number `BootId` under `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory
+    Management\PrefetchParameters`. It is readable without elevation, and Microsoft names it in
+    [a hardware guide](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/oem-hvci-enablement). On one Windows
+    11 machine it agreed with the system log for two boots. **Another number means that the machine restarted; the same, a smaller, a
+    missing or a malformed one means "not known".** Expected and still to be tested (build step 1): a Restart counts one more; sleep and
+    hibernation do not; for a shutdown with Fast Startup, which is often on, nothing is documented. The boot time worked out from the
+    uptime moves with the clock and is not used.
   - **The accepted worst case** is a boot id that looks the same after a restart, for example on Windows after a shutdown with Fast
     Startup, or one that cannot be read. Then the agents stay Paused and wait for the person, as they do with the setting off.
 - **A node restart, an update, or a keeper restart while agents are paused** changes nothing. They stay paused.
@@ -126,7 +146,13 @@ hub only to be asked and to show the state.
   `resume.continue = off`) goes once to an agent that was in the middle of something (section 4), on Resume all and on going on by
   itself. One that was asking a question does not get it, and neither does a single Resume, where the person is there. An agent that
   finished everything in the wrap-up gets it too; the sentence asks it to check first.
+- **A chat agent gets it too.** ADR-0060 Amendment A already says how: the kind's sentence as a `session/prompt` right after its
+  conversation is loaded. No kind does so today. It is built with this step, for each chat kind whose manifest has the sentence; the
+  conversation shows it as sent by Agora, not by the person. A kind without the sentence comes back idle, and its row says that it was in
+  the middle of something and waits for a message.
 - **An agent with no conversation to continue** is not part of Resume all. It keeps its row with **Start again**.
+- **A question still open** when the person stops all the same is withdrawn with the stop, as at a stop by hand, so nobody can answer a question
+  whose agent is gone.
 - **An agent that does not come back** stays Paused and shows the reason: the code of the refusal, in the words ADR-0205 proposes.
   Resume all tries only those that are still paused.
 
