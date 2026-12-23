@@ -81,5 +81,18 @@ export function draftMoved(): void {
 
 export function clearReloadDrafts(): void {
   if (before) before = { was: null };
+  kept.clear();
+  cleared++;
   try { sessionStorage.removeItem(KEY); } catch { /* Storage is unavailable. */ }
 }
+
+// F518903: drafts of composers that are not drawn now (Team chat's, by place and room), in memory only: a person who only looked at another
+// tab finds theirs again. Forgotten with the rest above (sign-out, Lock, a refused sign-in), and by their composer once sent.
+const kept = new Map<string, unknown>();
+/** How many times the drafts were forgotten. A composer drawn before the last time keeps nothing more (its unmount and a late answer come
+ *  after a sign-out, Lock or refused token clears, and the next person must not read them). */
+let cleared = 0;
+export function draftsCleared(): number { return cleared; }
+export function keepDraft(key: string, value: unknown): void { if (value === undefined) kept.delete(key); else kept.set(key, value); }
+export function keptDraft(key: string): unknown { return kept.get(key); }
+export function takeKeptDraft(key: string): unknown { const value = kept.get(key); kept.delete(key); return value; }

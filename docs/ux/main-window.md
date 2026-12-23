@@ -265,7 +265,8 @@ More sizes and themes: `screens/panels-redesign-*` (desktop and narrow, dark and
   offers it: **To** (everyone in a project, or one of its running agents, by project, in the window's own menu as **All projects**
   is, with each project's name heading its agents; t-4240; in a Team chat room its Everyone, and none for a room no running agent is in;
   the first keystroke keeps the draft's target, so choosing another room never sends it elsewhere, and a target gone meanwhile sends
-  nowhere until another is chosen, t-4360), the text (Ctrl+Enter or Cmd+Enter sends, at
+  nowhere until another is chosen, t-4360; a draft not sent is kept in memory while its composer is not shown, by place and by the room
+  of the project it is for, with its target, until it is sent or the window signs out, F518903), the text (Ctrl+Enter or Cmd+Enter sends, at
   most 4096 bytes), a line that says what the agents do with it ("information, not an order") and then what became of the post ("Sent
   to 2 agents", "Nobody got it", or why it was refused, in words), and **Send**. The post is one row from the person (their name, or
   **You** for this window's own posts) with a **Person** tag, "to everyone in" the project or to the agent; a post to everyone counts

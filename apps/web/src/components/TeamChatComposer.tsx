@@ -5,7 +5,7 @@ import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { foldProjectId } from '../terminal/typingGrant';
 import { projectNames, roomKey } from '../net/chatRooms';
-import { draftBusy, registerReloadDraft, takeReloadDraft } from '../net/reloadDrafts';
+import { draftBusy, draftsCleared, keepDraft, keptDraft, registerReloadDraft, takeKeptDraft, takeReloadDraft } from '../net/reloadDrafts';
 import { postBytes, postErrorKey, TEAM_CHAT_MAX_BYTES, useTeamChatPostAccess } from '../net/teamChatPost';
 import { Icon } from './Icon';
 import { roleWords } from './kit/RoleBadge';
@@ -44,6 +44,13 @@ export function recipients(fleet: readonly AgentTileModel[]): { project: string;
 }
 
 const keyOf = (r: Recipient) => `${r.projectId}\n${r.agentId}`;
+/** F518903: a draft kept while its composer is not drawn, as a reload keeps one. */
+type KeptPost = { body: string; to: string; requestKey: string; pinned: boolean };
+const keptPost = (v: unknown): KeptPost | undefined => {
+  const d = v as Partial<KeptPost> | undefined;
+  return d && typeof d.body === 'string' && typeof d.to === 'string' && !!d.to && typeof d.requestKey === 'string' && typeof d.pinned === 'boolean'
+    ? { body: d.body, to: d.to, requestKey: d.requestKey, pinned: d.pinned } : undefined;
+};
 const newKey = (): string => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
 
 /** `room` (the Team chat place's chosen room, t-4360): its Everyone is the target until the person picks another or starts typing, which
@@ -94,11 +101,27 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
     setState((prev) => (prev.busy || prev.said ? { busy: false } : prev));
     return () => { genRef.current++; busyRef.current = false; };
   }, [enabled, roomKey]);
+  // F518903: where a draft is kept while this composer is not drawn: by the room of the project it is for (a draft for the blog never
+  // shows in another project's room), else by this place's own key.
+  const keptKeyOf = useRef((to: string) => to && room ? `team-chat:${place}:${foldProjectId(to.split('\n')[0] ?? '')}` : reloadKey);
+  keptKeyOf.current = (to: string) => to && room ? `team-chat:${place}:${foldProjectId(to.split('\n')[0] ?? '')}` : reloadKey;
+  const alive = useRef(true);
+  // The drafts' forgetting this composer was drawn under: once they were forgotten since (a sign-out, Lock), it keeps nothing more.
+  const era = useRef(draftsCleared());
+  useEffect(() => {
+    alive.current = true;
+    era.current = draftsCleared();
+    return () => {
+      alive.current = false;
+      // Not one on its way: its answer settles it (`send`).
+      const d = latest.current;
+      if (era.current === draftsCleared() && !d.busy && d.body.trim() && d.to) keepDraft(keptKeyOf.current(d.to), { body: d.body, to: d.to, requestKey: draftKey.current, pinned: pinnedByTyping.current } satisfies KeptPost);
+    };
+  }, []);
   useEffect(() => {
     if (!enabled || latest.current.body) return;
-    const saved = takeReloadDraft(reloadKey) as { body?: unknown; to?: unknown; requestKey?: unknown; pinned?: unknown } | undefined;
-    if (!saved || typeof saved.body !== 'string' || typeof saved.to !== 'string' || !saved.to
-      || typeof saved.requestKey !== 'string' || typeof saved.pinned !== 'boolean') return;
+    const saved = keptPost(takeKeptDraft(reloadKey)) ?? keptPost(takeReloadDraft(reloadKey));
+    if (!saved) return;
     setBody(saved.body);
     setTo(saved.to);
     draftKey.current = saved.requestKey;
@@ -130,6 +153,7 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
     const gen = ++genRef.current;
     setState({ busy: true });
     const sentKey = draftKey.current;
+    const sent = { body: body.trim(), to: keyOf(chosen), pinned: pinnedByTyping.current };
     try {
       const posted = await access.post(chosen.projectId, chosen.agentId, body.trim(), sentKey);
       if (genRef.current !== gen) {
@@ -141,6 +165,9 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
           if (pinnedByTyping.current || replying) { pinnedByTyping.current = false; setTo(''); }
           setReplying(false);
         }
+        // F518903: the box was left after the room changed, and kept with this post in it: it went, so it is not kept.
+        const where = keptKeyOf.current(sent.to);
+        if (keptPost(keptDraft(where))?.requestKey === sentKey) keepDraft(where, undefined);
         return;
       }
       setBody('');
@@ -149,7 +176,19 @@ export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', reply
       setReplying(false);
       setState({ busy: false, said: posted.delivered === 0 ? t('team-chat-post-nobody') : t('team-chat-post-sent', { count: posted.delivered }) });
     } catch (e) {
-      if (genRef.current !== gen) return;
+      if (genRef.current !== gen) {
+        // F518903: the box was left while it was on its way (as F518901): a post that did not go is its draft again, before other words
+        // kept there since, with a new key then (it is another post); with its own key when it is what was kept (a retry is the same post).
+        if (!alive.current && era.current === draftsCleared()) {
+          const where = keptKeyOf.current(sent.to);
+          const was = keptPost(keptDraft(where));
+          if (!was) keepDraft(where, { ...sent, requestKey: sentKey } satisfies KeptPost);
+          else if (was.requestKey !== sentKey && !was.body.trimStart().startsWith(sent.body)) {
+            keepDraft(where, { ...was, body: `${sent.body}\n\n${was.body}`, requestKey: newKey() } satisfies KeptPost);
+          }
+        }
+        return;
+      }
       const err = e as { code?: string; params?: Record<string, string> } | undefined;
       setState({ busy: false, error: true, said: t(postErrorKey(err?.code ?? '', err?.params)) });
     } finally {

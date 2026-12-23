@@ -1,0 +1,1 @@
+- A Team chat message you typed and did not send is still there when you come back from another tab or place, in the room it was written for; a message that was on its way and did not go comes back too.

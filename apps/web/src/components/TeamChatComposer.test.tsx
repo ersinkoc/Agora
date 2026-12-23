@@ -317,3 +317,108 @@ describe('the Team chat composer in a room (t-4360)', () => {
     expect(host.querySelector('[data-team-to]')?.textContent).toBe('Choose');
   });
 });
+
+// F518903: a draft is kept in memory while its composer is not drawn (another tab, another place), by place and by the room of the project
+// it is for, with its target and its key; gone once sent and on sign-out; a post on its way is settled by its answer (as F518901).
+describe('the Team chat composer keeps a draft while it is not drawn (F518903)', () => {
+  const box = () => host.querySelector('textarea')!;
+  const away = () => act(() => root.render(<div />));
+  const answering = () => {
+    const answers: ((r: { messageId: string; delivered: number }) => void)[] = [];
+    const fails: ((e: unknown) => void)[] = [];
+    const post = vi.fn<TeamChatPostAccess['post']>(() => new Promise((r, j) => { answers.push(r); fails.push(j); }));
+    setTeamChatPostAccess({ post });
+    const settle = (f: () => void) => act(async () => { f(); for (let i = 0; i < 5; i++) await Promise.resolve(); });
+    return { post, ok: () => settle(() => answers.at(-1)?.({ messageId: 'tc', delivered: 1 })), fail: () => settle(() => fails.at(-1)?.({ code: 'rate.limited' })) };
+  };
+
+  it('finds the draft again, with its target and key, after another tab', async () => {
+    const { post, ok } = answering();
+    act(() => root.render(<TeamChatComposer fleet={fleet} />));
+    act(() => { toButton().click(); });
+    act(() => { item('claude · amber').click(); });
+    type(box(), 'look at this');
+    away();
+    act(() => root.render(<TeamChatComposer fleet={fleet} />));
+    expect(box().value).toBe('look at this');
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('claude · amber');
+    await act(async () => { send().click(); });
+    await ok();
+    expect(post.mock.calls.map((c) => [c[0], c[1], c[2]])).toEqual([['p2', 'n/c', 'look at this']]);
+    away();
+    act(() => root.render(<TeamChatComposer fleet={fleet} />));
+    expect(box().value).toBe('');
+  });
+
+  it('keeps it by the room it was written for, never in another project\'s room, and forgets it on sign-out', () => {
+    setTeamChatPostAccess({ post: vi.fn<TeamChatPostAccess['post']>() });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    type(box(), 'for the blog');
+    away();
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p1' }} />));
+    expect(box().value).toBe('');
+    away();
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    expect(box().value).toBe('for the blog');
+    away();
+    clearReloadDrafts();
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    expect(box().value).toBe('');
+  });
+
+  it('a post left on its way: one that went is not kept, one that did not is the draft again, retried under its key', async () => {
+    for (const went of [true, false]) {
+      const { post, ok, fail } = answering();
+      act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+      type(box(), 'for the blog');
+      await act(async () => { send().click(); });
+      away();
+      await (went ? ok() : fail());
+      act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+      expect(box().value, String(went)).toBe(went ? '' : 'for the blog');
+      if (!went) {
+        await act(async () => { send().click(); });
+        expect(post.mock.calls[1]?.[3]).toBe(post.mock.calls[0]?.[3]);
+      }
+      away();
+      clearReloadDrafts();
+    }
+  });
+
+  // Lock, a sign-out or a refused token forget the drafts before the composer goes: its unmount and a late answer then keep nothing.
+  it('keeps nothing when the drafts were forgotten before it went', () => {
+    setTeamChatPostAccess({ post: vi.fn<TeamChatPostAccess['post']>() });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    type(box(), 'for the blog');
+    clearReloadDrafts();
+    away();
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    expect(box().value).toBe('');
+  });
+  it('keeps nothing from a post whose failure comes after the drafts were forgotten, for the next person', async () => {
+    const { fail } = answering();
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    type(box(), 'secret');
+    await act(async () => { send().click(); });
+    clearReloadDrafts();
+    away();
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    expect(box().value).toBe('');
+    away();
+    await fail();
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    expect(box().value).toBe('');
+  });
+
+  it('after a room change while it was on its way, a box left with the post that then went is not kept', async () => {
+    const { ok } = answering();
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    type(box(), 'for the blog');
+    await act(async () => { send().click(); });
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p1' }} />));
+    away();
+    await ok();
+    act(() => root.render(<TeamChatComposer fleet={fleet} room={{ projectId: 'p2' }} />));
+    expect(box().value).toBe('');
+  });
+});
