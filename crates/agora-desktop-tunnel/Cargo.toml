@@ -20,7 +20,7 @@ agora-platform = { path = "../agora-platform" }
 agora-protocol = { path = "../agora-protocol", features = ["tls-bootstrap"] }
 # Discover and validate one signing CA, then encode that certificate as PEM. Both crates are already used for pairing.
 x509-parser = "0.18"
-base64 = "0.22"
+base64 = "0.23"
 
 [dev-dependencies]
 agora-hub = { path = "../agora-hub" }

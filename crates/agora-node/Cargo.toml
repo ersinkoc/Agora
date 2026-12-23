@@ -39,7 +39,7 @@ rustls-native-certs = "0.8"
 # ADR-0141: typed GitHub JSON and the node-local binding file; already used elsewhere in the workspace.
 serde = { version = "1", features = ["derive"] }
 toml = "1.2"
-base64 = "0.22"
+base64 = "0.23"
 
 [features]
 # t-5974 step 4: the held-work watch's test clock (`held_watch::advance_clock_for_tests`), turned on only by this crate's own
@@ -55,4 +55,4 @@ time = "0.3"
 
 [target.'cfg(windows)'.dev-dependencies]
 # ADR-0083 Amendment A's test serves AF_UNIX sockets, which std cannot on Windows; already in the tree through agora-platform.
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+windows-sys = { version = "0.101", features = ["Win32_Networking_WinSock"] }
