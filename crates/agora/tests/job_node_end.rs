@@ -316,11 +316,11 @@ fn a_stopped_nodes_jobs_leave_nothing_running() {
 /// The kill leaves the two that the watcher's one `SIGTERM` does not end; the next node ends them. On Linux a node that another test
 /// program starts in between ends a dead node's job scope first ([`agora_platform::end_orphan_job_scopes`]): then fewer are left to see
 /// and the case is played again, so a pass always means the two were left and then gone.
-fn a_killed_nodes_job_ends(tags: [&str; 3], no_scopes: bool) {
+fn a_killed_nodes_job_ends(tags: [&str; 3], no_scopes: bool, jobs_off: bool) {
     let shared = cfg!(target_os = "linux") && !no_scopes;
     for tag in tags {
         let mut seen = true;
-        a_killed_nodes_job_ends_once(tag, no_scopes, |runs| {
+        a_killed_nodes_job_ends_once(tag, no_scopes, jobs_off, |runs| {
             // Fewer than the two: another node's sweep was faster, or is half way. More than the two is never its doing.
             let fewer = !runs[0] && !runs[1] && runs != [false, false, true, true];
             seen = !(shared && fewer);
@@ -335,7 +335,12 @@ fn a_killed_nodes_job_ends(tags: [&str; 3], no_scopes: bool) {
     panic!("three times fewer than two were left after the kill: another node was faster each time, or the kill now ends more");
 }
 
-fn a_killed_nodes_job_ends_once(tag: &str, no_scopes: bool, mut left: impl FnMut(&[bool])) {
+fn a_killed_nodes_job_ends_once(
+    tag: &str,
+    no_scopes: bool,
+    jobs_off: bool,
+    mut left: impl FnMut(&[bool]),
+) {
     a_job_ends_with_its_node(tag, no_scopes, |rig, last, started| {
         #[cfg(target_os = "linux")]
         if no_scopes {
@@ -352,18 +357,27 @@ fn a_killed_nodes_job_ends_once(tag: &str, no_scopes: bool, mut left: impl FnMut
             .map(agora_platform::process_still_running)
             .collect();
         left(&runs);
+        if jobs_off {
+            std::fs::write(rig.dir.join("home/data/policy"), "jobs = off\n").unwrap();
+        }
         rig.start_node();
     });
 }
 
 #[test]
 fn a_killed_nodes_jobs_leave_nothing_running_once_a_node_starts() {
-    a_killed_nodes_job_ends(["k", "l", "m"], false);
+    a_killed_nodes_job_ends(["k", "l", "m"], false, false);
 }
 
 /// On Linux the job's scope is swept by the next node too: here there is none, so only what the node kept says what was the job's.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_killed_nodes_jobs_leave_nothing_running_without_a_scope() {
-    a_killed_nodes_job_ends(["n", "o", "p"], true);
+    a_killed_nodes_job_ends(["n", "o", "p"], true, false);
+}
+
+/// t-13894: the owner turned jobs off before the next node starts: that node runs none, but what the killed one left still ends.
+#[test]
+fn a_killed_nodes_jobs_end_although_jobs_are_off_by_then() {
+    a_killed_nodes_job_ends(["q", "r", "s"], false, true);
 }

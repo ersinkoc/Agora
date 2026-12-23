@@ -1910,7 +1910,13 @@ mod tests {
             !kept.contains("s3cret") && !kept.contains("TOKEN") && !kept.contains("block"),
             "{kept}"
         );
-        // The node ends here: the next one starts on its data.
+        // The node ends here. Two nodes with jobs off start on its data (t-13894): they tell nobody and leave the file as it is.
+        for _ in 0..2 {
+            assert!(super::super::end_left_in(&dir.0.join("data")));
+            let now = std::fs::read_to_string(dir.0.join("data/jobs").join(store::FILE)).unwrap();
+            assert_eq!(now, kept);
+        }
+        // Then one that runs jobs.
         let seen = Arc::new(Mutex::new(Vec::new()));
         let second = runner_at(&dir, &release, Some(Arc::clone(&seen)));
         let until = std::time::Instant::now() + Duration::from_secs(5);

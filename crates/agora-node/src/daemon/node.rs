@@ -744,7 +744,7 @@ impl Node {
         // The policy as read once at the start (S2): the supervisor's grant above and the runner here agree.
         let jobs_policy = policy.jobs.clone();
         if !jobs_policy.on {
-            runner.decide_off();
+            runner.stay_off(cfg.data_dir.clone());
         }
         if jobs_policy.on {
             let (sup, chat, data) = (
@@ -764,12 +764,12 @@ impl Node {
                         crate::jobs::probe::answer(crate::jobs::probe::can_cap, crate::jobs::probe::PROBE_LIMIT);
                     if !capped && !jobs_policy.uncapped {
                         crate::log_line!("jobs: this machine cannot cap a job's memory; jobs stay off (jobs.uncapped = on runs them)");
-                        runner.decide_off();
+                        runner.stay_off(data);
                         return;
                     }
                     let Ok(machine) = agora_platform::machine_stats() else {
                         crate::log_line!("jobs: the machine's figures cannot be read; jobs stay off");
-                        runner.decide_off();
+                        runner.stay_off(data);
                         return;
                     };
                     let config = crate::jobs::probe::config(&jobs_policy, &machine, capped, data);

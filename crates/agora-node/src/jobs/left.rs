@@ -1,6 +1,6 @@
 //! ADR-0197 section 2 "Restarts" (t-12903): a node that is killed cannot end its running jobs, and the watcher `end_with_parent` forks
 //! only sends the job's process group one `SIGTERM`. So the next node, before it says those jobs ended, ends what is left of them here,
-//! where no scope or job object did.
+//! where no scope or job object did; also when it runs no jobs itself ([`super::Runner::stay_off`]).
 //!
 //! Hours may lie between the two nodes and process ids are given out again, so the question is whose a process is. A job leads a session
 //! of its own, numbered as its first process, and a process gets into a session only by being born in it or by making it. The node keeps

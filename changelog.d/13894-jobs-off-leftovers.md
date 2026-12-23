@@ -1,0 +1,1 @@
+- What a job left running when Agora was killed now also ends at the next start when jobs were turned off in between. (t-13894)

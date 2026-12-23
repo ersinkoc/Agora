@@ -203,6 +203,13 @@ impl From<&JobView> for v1::JobChanged {
 /// happened.
 pub type OnChange = Box<dyn Fn(&JobView) + Send + Sync>;
 
+/// Ends what is left of the jobs `data`'s kept file names, which it only reads; whether it names any.
+fn end_left_in(data: &std::path::Path) -> bool {
+    let kept = store::read(data);
+    left::end_left(data, kept.iter().filter_map(|r| r.first.as_ref()));
+    !kept.is_empty()
+}
+
 /// One node's job runner: off ([`Runner::new`]) until it is turned on ([`Runner::turn_on`], once the node knows it may run jobs), or
 /// running jobs from the start ([`Runner::start`]).
 #[derive(Default)]
@@ -258,6 +265,22 @@ impl Runner {
     pub fn decide_off(&self) {
         self.decided
             .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// [`Runner::decide_off`] on a node whose data folder is `data`: first, on a thread of its own, what the jobs of a killed node before
+    /// it left running ends (t-13894), as [`Runner::turn_on`] does. The kept file stays: whoever turns jobs on again is told those ends.
+    /// So each start repeats the look while the file names a job, which is harmless: the proof (pid, start time, boot, last moment seen)
+    /// is asked again each time.
+    pub fn stay_off(&self, data: std::path::PathBuf) {
+        self.decide_off();
+        let _ = std::thread::Builder::new()
+            .name("agora-jobs-left".into())
+            .spawn(move || {
+                // A node that never ran a job, the usual one, looks at nothing more.
+                if end_left_in(&data) {
+                    agora_platform::end_orphan_job_scopes();
+                }
+            });
     }
 
     /// Whether it is known yet if this node runs jobs (turned on, or left off for good).
