@@ -1453,6 +1453,14 @@ impl Supervisor {
         Some(source)
     }
 
+    /// Whether agents of `kind` run without a terminal, behind an adapter or the ACP bridge (what a start asks too). `None` for a kind
+    /// this node does not have (its manifest was removed).
+    pub(crate) fn adapter_kind(&self, kind: &str) -> Option<bool> {
+        let manifest = &self.kinds.get(kind)?.manifest;
+        // Only whether there is one is asked: the bridge's own path does not matter.
+        Some(manifest.driver(Path::new("")).is_some())
+    }
+
     /// ADR-0149: discover the node's opted-in kinds without probing their logins.
     pub(crate) fn default_login_tools(&self) -> Vec<agora_protocol::v1::AgentDefaultLoginTool> {
         self.kinds

@@ -307,6 +307,8 @@ pub struct ChatBoard {
     wake: Option<Arc<Wake>>,
     /// ADR-0108: the agents whose files are to be removed, each with where to say it was done (`true`) or failed, in the order forgotten.
     forgets: Mutex<Vec<(AgentId, SyncSender<bool>)>>,
+    /// t-13780: one ended agent's file is read at a time, however many windows ask at once ([`ChatBoard::follow_ended`]).
+    reading_ended: Mutex<()>,
     /// ADR-0108: the transcript writer runs ([`crate::transcript::spawn_writer`]); when it does not, a forget removes the files itself.
     writer: AtomicBool,
 }
@@ -356,6 +358,8 @@ pub struct ChatSubscription {
     agents: Weak<Mutex<HashMap<AgentId, Transcript>>>,
     agent: AgentId,
     follower_id: u64,
+    /// t-13780: of an agent that ended before this node started: its ring, empty until a resume fills it, goes with the last window.
+    ended: bool,
 }
 
 impl ChatSubscription {
@@ -384,6 +388,11 @@ impl Drop for ChatSubscription {
             transcript
                 .followers
                 .retain(|(id, _)| *id != self.follower_id);
+            // A resume gave it ids, or marked it as going on from an earlier process, even before its first words.
+            let untouched = transcript.next_id == 0 && !transcript.carry_open;
+            if self.ended && untouched && transcript.followers.is_empty() {
+                agents.remove(&self.agent);
+            }
         }
     }
 }

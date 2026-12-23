@@ -2108,6 +2108,148 @@ fn a_chat_agents_conversation_streams_to_whoever_subscribes() {
     })));
 }
 
+/// The conversation `id`'s subscription starts with, or the code it is refused with.
+fn conversation(n: &Node, id: &str) -> Result<Vec<v1::ChatEntry>, String> {
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let answer = c.call_on(
+        3,
+        Cmd::ChatSubscribe(v1::ChatSubscribe {
+            agent_id: id.into(),
+        }),
+    );
+    if !matches!(answer, Ok(Ok(_))) {
+        return Err(err_code(answer));
+    }
+    let snap = wait_frame(&mut c, 3, |f| f.kind == KIND_CHAT_SNAPSHOT);
+    Ok(
+        <v1::ChatSnapshot as prost::Message>::decode(snap.payload.as_slice())
+            .unwrap()
+            .entries,
+    )
+}
+
+/// t-13780 (ADR-0089): the conversation of a chat agent that ended is still there after its node restarted: the subscription starts
+/// with it and the older pages are read from it. An agent the node never had, or was told to forget, is not found, as before.
+#[test]
+fn an_ended_chat_agents_conversation_is_shown_after_its_node_restarted() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("chat-ended");
+    std::fs::write(
+        e.dir.join("manifests/fake.toml"),
+        format!(
+            "kind = \"fake-adapter\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n",
+            fake_agent_path()
+        ),
+    )
+    .unwrap();
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let id = started(ok(c.call(start_cmd("fake-adapter")))).agent_id;
+    std::thread::sleep(Duration::from_millis(800)); // the adapter finishes its handshake
+    ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
+        agent_id: id.clone(),
+        text: "a question before the restart".into(),
+    })));
+    let words = |entries: &[v1::ChatEntry]| {
+        entries
+            .iter()
+            .filter(|e| e.text == "a question before the restart")
+            .map(|e| (e.entry_id, e.role))
+            .collect::<Vec<_>>()
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while words(&conversation(&n, &id).unwrap()).len() < 2 {
+        assert!(std::time::Instant::now() < until, "no answer");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let before = words(&conversation(&n, &id).unwrap());
+    ok(c.call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: id.clone(),
+        stop_helpers: false,
+    })));
+    while !n.ledger.get(&id).is_some_and(|e| e.ended) {
+        assert!(std::time::Instant::now() < until, "not ended");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A terminal agent beside it, which has no conversation of the node's.
+    let shell = sh_on_path().then(|| {
+        let shell = started(ok(c.call(start_cmd("shell")))).agent_id;
+        ok(c.call(Cmd::AgentStop(v1::AgentStop {
+            agent_id: shell.clone(),
+            stop_helpers: false,
+        })));
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while !n.ledger.get(&shell).is_some_and(|e| e.ended) {
+            assert!(std::time::Instant::now() < until, "the shell did not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        shell
+    });
+    drop(c);
+    drop(n);
+
+    // The same agent as one of a kind that speaks ACP, which has no `[adapter]`: its conversation is the node's too.
+    let manifest = e.dir.join("manifests/fake.toml");
+    let adapter = std::fs::read_to_string(&manifest).unwrap();
+    let head = adapter.split("[adapter]").next().unwrap();
+    std::fs::write(
+        &manifest,
+        format!(
+            "{head}[structured]\nacp = {{ argv = [{:?}, \"--acp\"] }}\n",
+            fake_agent_path()
+        ),
+    )
+    .unwrap();
+    let n = node(&e, NodeLimits::default());
+    let acp = conversation(&n, &id).expect("the ended ACP agent's conversation");
+    assert_eq!(words(&acp), before);
+    drop(n);
+    std::fs::write(&manifest, adapter).unwrap();
+
+    let n = node(&e, NodeLimits::default());
+    if let Some(shell) = shell {
+        assert_eq!(conversation(&n, &shell).unwrap_err(), "agent.not_found");
+    }
+    let after = conversation(&n, &id).expect("the ended agent's conversation");
+    assert_eq!(words(&after), before);
+    assert!(
+        after.windows(2).all(|w| w[0].entry_id < w[1].entry_id),
+        "oldest first: {after:?}"
+    );
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let r = ok(c.call(Cmd::ChatHistory(v1::ChatHistory {
+        agent_id: id.clone(),
+        before_entry_id: before[1].0,
+        limit: 0,
+    })));
+    let Some(Ok_::ChatHistory(page)) = r.result else {
+        panic!("not a page: {r:?}");
+    };
+    assert_eq!(words(&page.entries), before[..1]);
+    // Words older than the agent's first start are another agent's, whose id was given again after the ledger was removed.
+    let (older, more) = n.chat.history_ended(
+        &agora_core::AgentId::new(id.clone()),
+        after.last().unwrap().at_ms + 120_000,
+        0,
+        0,
+    );
+    assert!(older.is_empty() && !more, "{older:?}");
+    assert_eq!(
+        conversation(&n, "agent-nope").unwrap_err(),
+        "agent.not_found"
+    );
+    // Its file is gone (the days it is kept for are over): nothing to show, and no error.
+    std::fs::remove_file(e.dir.join("data/transcripts").join(format!("{id}.jsonl"))).unwrap();
+    assert_eq!(conversation(&n, &id), Ok(Vec::new()));
+    ok(c.call(Cmd::AgentForget(v1::AgentForget {
+        agent_id: id.clone(),
+    })));
+    assert_eq!(conversation(&n, &id).unwrap_err(), "agent.not_found");
+}
+
 #[test]
 fn the_node_lists_a_folders_subfolders_for_the_folder_picker() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED {

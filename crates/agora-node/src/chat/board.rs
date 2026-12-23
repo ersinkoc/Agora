@@ -1211,6 +1211,33 @@ impl ChatBoard {
         )
     }
 
+    /// [`Self::history`] of an agent that ended before this node started, without what is older than its first start at `started_ms`: an
+    /// id is given twice only after the ledger was removed, and then the file can begin with another agent's words. What still waited
+    /// as the file was last written waits for nothing now: a question is shown cancelled and a queued prompt is left out, as a seed has it.
+    pub fn history_ended(
+        &self,
+        agent: &AgentId,
+        started_ms: u64,
+        before: u64,
+        limit: u32,
+    ) -> (Vec<ChatEntry>, bool) {
+        // The start is recorded once the launch is through, so its first words can be a little older.
+        let from = started_ms.saturating_sub(60_000);
+        let (mut entries, more) = self.history(agent, before, limit);
+        let had = entries.len();
+        entries.retain(|e| e.at_ms >= from);
+        let others = entries.len() < had;
+        entries.retain(|e| !e.queued);
+        for e in &mut entries {
+            if e.kind == ChatKind::Permission as i32
+                && e.permission_outcome == PermissionOutcome::Pending as i32
+            {
+                e.permission_outcome = PermissionOutcome::Cancelled as i32;
+            }
+        }
+        (entries, more && !others)
+    }
+
     pub(crate) fn task_conversation(&self, agent: &AgentId) -> Option<[u8; 16]> {
         let store = self.store.as_ref()?;
         if store.limits().max_bytes < crate::transcript::MIN_ANCHOR_HISTORY_BYTES {
@@ -1294,6 +1321,33 @@ impl ChatBoard {
             .is_some_and(|t| !t.followers.is_empty())
     }
 
+    /// Whether a conversation of `agent` is on this node's disk.
+    pub(crate) fn saved(&self, agent: &AgentId) -> bool {
+        self.store
+            .as_ref()
+            .and_then(|s| s.path(agent.as_str()))
+            .is_some_and(|p| p.is_file())
+    }
+
+    /// t-13780 (ADR-0089): [`Self::follow`] for an agent that ended before this node started: its ring is empty, so the snapshot is the
+    /// newest page of its file (as [`Self::history`] gives it, oldest first). Read only: the ring stays empty and no file is written, so a
+    /// resume finds what it would have found. One that comes while the file is read fills the ring and sends the same entries with the
+    /// same ids, which replace these. Reads a file: never on a connection's reader.
+    pub fn follow_ended(
+        &self,
+        agent: &AgentId,
+        started_ms: u64,
+    ) -> (Vec<ChatEntry>, ChatSubscription) {
+        let (mut entries, mut subscription) = self.follow(agent);
+        subscription.ended = true;
+        if entries.is_empty() {
+            let _one = self.reading_ended.lock().unwrap_or_else(|e| e.into_inner());
+            entries = self.history_ended(agent, started_ms, 0, 0).0;
+            entries.reverse();
+        }
+        (entries, subscription)
+    }
+
     /// The transcript so far and a channel with every entry from now on, taken together so none is missed or repeated. A version of
     /// an entry that changed in place arrives as a new `ChatEntry` with the same `entry_id`.
     pub fn follow(&self, agent: &AgentId) -> (Vec<ChatEntry>, ChatSubscription) {
@@ -1311,6 +1365,7 @@ impl ChatBoard {
                 agents: Arc::downgrade(&self.agents),
                 agent: agent.clone(),
                 follower_id,
+                ended: false,
             },
         )
     }

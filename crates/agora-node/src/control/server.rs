@@ -450,6 +450,26 @@ pub(super) fn handle_request(
                 });
             return true;
         }
+        // t-13780: ended before this node started: its conversation is read from its file, on the subscription's own thread as above.
+        let ended = if known {
+            None
+        } else {
+            ctx.ended_chat(&sub.agent_id)
+        };
+        if let Some(started_ms) = ended {
+            let resp = response(&req.request_id, Ok(ok_empty()));
+            let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+            let (writer, alive, stop) = (Arc::clone(writer), Arc::clone(alive), Arc::clone(stop));
+            let board = Arc::clone(&ctx.chat);
+            let stream_id = frame.stream_id;
+            let _ = std::thread::Builder::new()
+                .name("agora-control-chat".into())
+                .spawn(move || {
+                    let (entries, subscription) = board.follow_ended(&agent, started_ms);
+                    pump_chat(&writer, stream_id, entries, subscription, &alive, &stop);
+                });
+            return true;
+        }
         let outcome = if known {
             Ok(ctx.chat.follow(&agent))
         } else {

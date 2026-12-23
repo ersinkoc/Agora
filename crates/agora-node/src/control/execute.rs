@@ -91,7 +91,14 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         // ADR-0089 decision 4 (M3.3): an older page of an agent's conversation, from its transcript, as `chat.subscribe` shows it.
         Cmd::ChatHistory(h) => {
             let agent = AgentId::new(h.agent_id.clone());
-            if !ctx.sup().list().iter().any(|v| v.id == agent) {
+            let known = ctx.sup().list().iter().any(|v| v.id == agent);
+            // t-13780: one that ended before this node started has its file still.
+            let ended = if known {
+                None
+            } else {
+                ctx.ended_chat(&h.agent_id)
+            };
+            if !known && ended.is_none() {
                 return Err(
                     Error::new(ErrorCode::AgentNotFound).with("agent_id", h.agent_id.as_str())
                 );
@@ -110,7 +117,13 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                     .map_err(|reason| {
                         Error::new(ErrorCode::AgentTranscriptUnavailable).with("reason", reason)
                     })?,
-                _ => ctx.chat.history(&agent, h.before_entry_id, h.limit),
+                _ => match ended {
+                    Some(started_ms) => {
+                        ctx.chat
+                            .history_ended(&agent, started_ms, h.before_entry_id, h.limit)
+                    }
+                    None => ctx.chat.history(&agent, h.before_entry_id, h.limit),
+                },
             };
             Ok(v1::CommandOk {
                 result: Some(Ok_::ChatHistory(v1::ChatHistoryResult {

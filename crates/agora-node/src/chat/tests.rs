@@ -1438,6 +1438,59 @@ mod board_tests {
         assert_eq!(ids, (1..=(MAX_ENTRIES as u64 + 50)).collect::<Vec<_>>());
     }
 
+    /// t-13780: an ended agent's conversation is shown from its file without filling the ring: what waited is shown ended, and a resume
+    /// that comes while a window follows sends the same entries with the same ids, so none is shown twice.
+    #[test]
+    fn an_ended_agents_file_is_shown_and_a_resume_goes_on_from_the_same_entries() {
+        let (_scratch, s) = store("ended-shown");
+        let a = AgentId::new("agent-1");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        old.push_item(&a, &ChatItem::Text("hi".into()), 100_000);
+        old.push_permission(&a, "node-ap-1", "run ls", 100_001);
+        let queued = old.push_queued(&a, "later".into(), 100_002);
+        save(&old);
+
+        let new = ChatBoard::saving(Arc::clone(&s));
+        let (shown, follower) = new.follow_ended(&a, 100_000);
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert_eq!(shown[0].text, "hi");
+        assert_eq!(
+            shown[1].permission_outcome,
+            PermissionOutcome::Cancelled as i32
+        );
+        assert!(shown.iter().all(|e| e.entry_id != queued));
+        assert!(new.snapshot(&a).is_empty(), "the ring stays empty");
+        // Another agent's words, from before this one first started. A window that goes leaves the one that stays its ring.
+        assert!(new.follow_ended(&a, 1_000_000).0.is_empty());
+        assert!(new.lock().contains_key(&a));
+
+        let seed = new.read_seed(&a, false);
+        new.resumed(&a, seed, false, 200_000);
+        let mut again = Vec::new();
+        while let Ok(e) = follower.recv_timeout(std::time::Duration::from_millis(200)) {
+            again.push(e);
+        }
+        for e in &shown {
+            assert!(
+                again
+                    .iter()
+                    .any(|x| x.entry_id == e.entry_id && x.text == e.text),
+                "{e:?} in {again:?}"
+            );
+        }
+        // From then on the ring is what is shown.
+        assert_eq!(new.follow_ended(&a, 100_000).0, new.snapshot(&a));
+        std::fs::remove_file(s.path("agent-1").unwrap()).unwrap();
+        let gone = ChatBoard::saving(Arc::clone(&s));
+        assert!(gone.follow_ended(&a, 0).0.is_empty());
+        // Once nobody looks, nothing of it is kept; one that a resume went on from stays.
+        assert!(!gone.lock().contains_key(&a));
+        let (_, last) = gone.follow_ended(&a, 0);
+        gone.resumed(&a, None, false, 300_000);
+        drop(last);
+        assert!(gone.lock().contains_key(&a));
+    }
+
     /// #931: a node that takes the agent up gets its earlier turns back, numbers on after them, and a tool call that finishes after
     /// the restart (an update that carries only its status) changes its one entry in place, its text still naming the tool.
     #[test]

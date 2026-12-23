@@ -26,6 +26,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the PowerShell installer uses `finally`. A hard kill can leave their staging directories, as it can for an update
   that had to use the system temporary directory. Give those files a private owner before considering recovery.
   Do not scan shared temporary storage. Also clean the temporary block in `scripts/fold-changelog.sh` on early exit.
+- **Who may read an ended chat agent's conversation after its node restarted** (t-13973). A limited device and a grant for one project
+  are refused (the node finds an agent's project among the agents it runs, and an ended one is not there), and
+  `chat.earlier_history`, the conversation before a "Start again", still answers `agent.not_found` for it. Widening either needs a
+  security read of its own: the ledger names the agent's project.
 - **An ended chat agent opens as "Nothing said yet. Tell it what to do below."** (t-13780, found in
   [the terminal review](../reviews/2026-12-23-terminal-daily-use.md#walk-c-the-fix-through-the-whole-window)). After a reload, while
   its machine is away or once its node has restarted, an ended "Fake chat agent" shows that empty state above "This agent has ended,

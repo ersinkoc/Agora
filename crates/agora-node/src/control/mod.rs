@@ -674,6 +674,22 @@ impl ControlContext {
         true
     }
 
+    /// t-13780 (ADR-0089): an agent the supervisor does not have, because it ended or was interrupted before this node started, whose
+    /// conversation is on the disk. Asked only after the grants and the limits let the command through, and from the ledger alone: an
+    /// agent it does not name (never had, forgotten) is unknown whatever file lies there. A terminal agent has none. Gives when the
+    /// agent first started: what the file holds from before that is another agent's, of a ledger that was removed.
+    pub(crate) fn ended_chat(&self, agent_id: &str) -> Option<u64> {
+        let entry = self.ledger.as_ref().and_then(|l| l.get(agent_id))?;
+        if !(entry.ended || entry.interrupted()) {
+            return None;
+        }
+        let adapter = self.sup().adapter_kind(&entry.kind);
+        // A kind this node no longer has: only an adapter agent's conversation is ever saved.
+        adapter
+            .unwrap_or_else(|| self.chat.saved(&AgentId::new(agent_id)))
+            .then_some(entry.started_at_ms)
+    }
+
     fn sup(&self) -> MutexGuard<'_, Supervisor> {
         self.supervisor.lock().unwrap_or_else(|e| e.into_inner())
     }
