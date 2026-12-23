@@ -696,11 +696,26 @@ fn a_version_3_host_s_approval_is_answered_from_the_window() {
         json!({"id": "req-session", "decision": "allow", "scope": "session"})
     );
     assert_eq!(status, "accepted");
-    let r = rig.resolved(&card);
+    // The node records these separately. A snapshot can include the resolution before the session grant arrives.
+    let r = wait(
+        "the resolution and session grant",
+        Duration::from_secs(60),
+        || {
+            let events = rig.events();
+            if !events.iter().any(|b| {
+                matches!(b, Body::AgentAlwaysAllowed(a)
+            if is_agent(&a.agent_id, &agent) && is_card(&a.approval_id, &card))
+            }) {
+                return None;
+            }
+            events.into_iter().find_map(|b| match b {
+                Body::ApprovalResolved(r) if is_card(&r.approval_id, &card) => Some(r),
+                _ => None,
+            })
+        },
+    );
     assert!(r.approved);
     assert_eq!(r.scope, v1::ApprovalScope::Always as i32);
-    assert!(rig.events().iter().any(|b| matches!(b,
-        Body::AgentAlwaysAllowed(a) if is_agent(&a.agent_id, &agent))));
 
     // 3. No session offered: the card has no ALWAYS; one signed as if it had is refused and the card stays; then Deny.
     let (agent, card) = ask(&mut rig, &cases[2]);
