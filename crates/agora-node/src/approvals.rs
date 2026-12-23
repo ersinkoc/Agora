@@ -665,6 +665,8 @@ pub struct Approvals<V: Verifier> {
     /// How many times the verifier was replaced: a verdict given under an older one must be checked again (audit F270).
     generation: u64,
     pending: BTreeMap<String, Pending>,
+    /// Kept through a taken request so restoring a failed adapter delivery cannot restart its lifetime.
+    deadlines: BTreeMap<String, crate::until::Until>,
     spent: VecDeque<String>,
     /// ADR-0110 (security review of PR #1190, S1): each answer taken, by request id, in [`replay_form`], so an answer to a request
     /// that was put back ([`Self::restore`]) cannot be the same signed answer again. Bounded like `spent` (it shares that cap).
@@ -703,6 +705,7 @@ impl<V: Verifier> Approvals<V> {
             verifier,
             generation: 0,
             pending: BTreeMap::new(),
+            deadlines: BTreeMap::new(),
             spent: VecDeque::new(),
             answered: VecDeque::new(),
             signed_detail_required: false,
@@ -776,6 +779,8 @@ impl<V: Verifier> Approvals<V> {
             offer: Offer::once_only(),
             remote: None,
         };
+        self.deadlines
+            .insert(id.clone(), crate::until::Until::new(now_ms, p.expires_ms));
         self.pending.insert(id, p.clone());
         Some(p)
     }
@@ -1001,10 +1006,14 @@ impl<V: Verifier> Approvals<V> {
         r: &ApprovalResolve,
         now_ms: u64,
     ) -> Result<(Pending, Verdict), ApprovalError> {
-        let Some(p) = self.pending.get(&r.approval_id) else {
+        if !self.pending.contains_key(&r.approval_id) {
             return Err(ApprovalError::Unknown);
-        };
-        if now_ms >= p.expires_ms {
+        }
+        if self
+            .deadlines
+            .get(&r.approval_id)
+            .is_none_or(|deadline| deadline.ended(now_ms))
+        {
             let p = self.pending.remove(&r.approval_id);
             self.spend(&r.approval_id);
             drop(p);
@@ -1034,7 +1043,11 @@ impl<V: Verifier> Approvals<V> {
         let ids: Vec<String> = self
             .pending
             .values()
-            .filter(|p| now_ms >= p.expires_ms)
+            .filter(|p| {
+                self.deadlines
+                    .get(&p.id)
+                    .is_none_or(|deadline| deadline.ended(now_ms))
+            })
             .map(|p| p.id.clone())
             .collect();
         ids.into_iter()
@@ -1078,7 +1091,11 @@ impl<V: Verifier> Approvals<V> {
     fn spend(&mut self, id: &str) {
         self.spent.push_back(id.to_string());
         while self.spent.len() > SPENT_MEMORY {
-            self.spent.pop_front();
+            if let Some(old) = self.spent.pop_front() {
+                if !self.pending.contains_key(&old) {
+                    self.deadlines.remove(&old);
+                }
+            }
         }
     }
 
@@ -4494,6 +4511,30 @@ mod tests {
             [q.id]
         );
         assert_eq!(a.pending().count(), 1);
+    }
+
+    #[test]
+    fn a_pending_approval_ends_when_steady_time_passes_even_if_the_wall_clock_does_not() {
+        let mut a = approvals();
+        let p = a.request("agent-1", "run_command", "x", 1_000, 5).unwrap();
+        let answer = resolve_msg(&p.id, true, "phone", "s3cret", "node-1");
+        // Only this test's supplied wall time stays at 1_000; the host clock is untouched.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(a.resolve(&answer, 1_000), Err(ApprovalError::Expired));
+    }
+
+    #[test]
+    fn restoring_a_taken_approval_does_not_restart_its_deadline() {
+        let mut a = approvals();
+        let p = a
+            .request("agent-1", "run_command", "x", 1_000, 500)
+            .unwrap();
+        let answer = resolve_msg(&p.id, true, "phone", "s3cret", "node-1");
+        let (taken, _) = a.resolve(&answer, 1_000).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        a.restore(taken);
+        assert_eq!(a.expire(1_000).len(), 1);
+        assert_eq!(a.pending().count(), 0);
     }
 
     #[test]

@@ -1540,6 +1540,7 @@ impl Node {
             let route_groups = quota_groups.clone();
             let route_hub = Arc::clone(&quota_routes_hub);
             let plans_tick = Arc::clone(&plan_readings);
+            let start_grants_tick = Arc::clone(&start_grants);
             std::thread::Builder::new()
                 .name("agora-supervise".into())
                 .spawn(move || {
@@ -1599,7 +1600,33 @@ impl Node {
                     let mut unread_feed = crate::unread_feed::UnreadFeed::new();
                     // ADR-0175 decision 6 (t-6332 node step): what the hub was told of how mail reaches each running agent.
                     let mut reach_feed = crate::reach_feed::ReachFeed::new();
+                    let mut start_grants_write_failed = false;
+                    let mut start_grants_looked: Option<Instant> = None;
                     while !stop.load(Ordering::Acquire) {
+                        // A seven-to-thirty-day grant needs a steady-end check only every ten seconds; each start checks its own
+                        // steady end. Between looks this is one Instant comparison, no grant lock or disk work on the 100 ms tick.
+                        let grant_look_at = Instant::now();
+                        if start_grants_looked.is_none_or(|last| {
+                            grant_look_at.saturating_duration_since(last) >= Duration::from_secs(10)
+                        }) {
+                            start_grants_looked = Some(grant_look_at);
+                            let expired = start_grants_tick
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .expire_steady();
+                            match expired {
+                                Ok(saved) if saved > 0 => start_grants_write_failed = false,
+                                Ok(_) => {}
+                                Err(e) if !start_grants_write_failed => {
+                                    crate::log_line!(
+                                        "start grants: ended grant could not be saved ({})",
+                                        e.code.as_str()
+                                    );
+                                    start_grants_write_failed = true;
+                                }
+                                Err(_) => {}
+                            }
+                        }
                         // ADR-0095: when the list below is taken (under the lock, after the tick): a dispatch made after this is not
                         // dropped by a list that predates it.
                         let views_at = Instant::now();

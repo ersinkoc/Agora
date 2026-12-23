@@ -168,6 +168,7 @@ struct State {
 #[derive(Clone)]
 struct Live {
     info: v1::GrantInfo,
+    deadline: crate::until::Until,
     signature: Vec<u8>,
     /// The signer's term of trust when the grant was made: a later term (the device removed and trusted again) does not carry it.
     since: Option<u64>,
@@ -2125,7 +2126,7 @@ impl Grants {
             return Err(invalid("grant_id"));
         }
         let mut st = self.st();
-        st.live.retain(|x| x.info.expires_at_ms > now_ms);
+        st.live.retain(|x| !x.deadline.ended(now_ms));
         if st.spent.iter().any(|s| *s == g.grant_id) || st.live.len() >= MAX_LIVE {
             return Err(bad());
         }
@@ -2144,6 +2145,7 @@ impl Grants {
                 folder: String::new(),
                 remaining: 0,
             },
+            deadline: crate::until::Until::new(now_ms, g.expires_at_ms),
             signature: g.signature.clone(),
             since: term.since,
             until: term.until,
@@ -2226,7 +2228,7 @@ impl Grants {
         self.recheck(now_ms);
         let mut out: Vec<v1::GrantInfo> = {
             let mut st = self.st();
-            st.live.retain(|x| x.info.expires_at_ms > now_ms);
+            st.live.retain(|x| !x.deadline.ended(now_ms));
             // ADR-0041 Amendment A: a grant is listed with the commands it covers, the effect class spelled out.
             st.live
                 .iter()
@@ -2282,11 +2284,11 @@ impl Grants {
             guard.as_ref().and_then(|f| f(agent))
         });
         let generation = self.recheck(now_ms);
-        let st = self.st();
+        let mut st = self.st();
+        st.live.retain(|x| !x.deadline.ended(now_ms));
         let covered = st.live.iter().any(|x| {
             let g = &x.info;
             generation.is_some_and(|at| !x.stale(at, now_ms))
-                && g.expires_at_ms > now_ms
                 && g.commands.iter().any(|p| covers(p, name, typing))
                 && match g.scope.split_once(':') {
                     None => g.scope == "node",
@@ -3701,6 +3703,34 @@ mod tests {
         assert!(refused(g.gate(&typing("a-2"), NOW)), "another agent");
         assert!(refused(g.gate(&stop("a-1"), NOW)), "another command");
         assert!(refused(g.gate(&typing("a-1"), NOW + HOUR)), "expired");
+    }
+
+    #[test]
+    fn a_grant_that_expired_does_not_return_after_the_clock_moves_back() {
+        let g = grants(&["terminal.input"]);
+        g.create(
+            &grant("g-clock", "agent:a-1", &["terminal.input"], NOW + HOUR),
+            NOW,
+        )
+        .unwrap();
+        assert!(g.gate(&typing("a-1"), NOW + HOUR - 1).is_ok());
+        assert!(refused(g.gate(&typing("a-1"), NOW + HOUR)));
+        assert!(
+            refused(g.gate(&typing("a-1"), NOW + HOUR - 1)),
+            "an expired signed grant must stay ended after a clock rollback"
+        );
+    }
+
+    #[test]
+    fn a_typing_grant_ends_after_steady_time_even_when_wall_time_stalls() {
+        let g = grants(&["terminal.input"]);
+        g.create(
+            &grant("g-steady", "agent:a-1", &["terminal.input"], NOW + 5),
+            NOW,
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(refused(g.gate(&typing("a-1"), NOW)));
     }
 
     #[test]

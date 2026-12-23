@@ -911,6 +911,8 @@ turned it on (`agora hub fleet on`), and otherwise with the tool error `board.no
 `BoardJoin` (command 66, hub → node only; a client's is refused) and `BoardJoinResult` (`CommandOk` field 20, with `BoardJoinLease` and `BoardJoinTask`), ADR-0039 amendment B: when a project becomes shared, the hub asks each node with a checkout for its unfinished local work and puts it on the board. A node that goes offline and comes back to a shared project is asked again, also when the hub records its end late, together with its next connection (#1036). Sent only to nodes that offer the capability `board.join`. The hub reserves a full legacy reply of up to 500 cards before sending, under the 1,500-active-card legacy ceiling. If the reservation fails, it audits the refusal and leaves the cards on the node.
 
 `GrantCreate` (63), `GrantList` (64), `GrantRevoke` (65) and `GrantListResult` (`CommandOk` field 17), ADR-0041: user-signed grants for the commands a node's policy lists in `signed_commands`; see `docs/security/threat-model.md`. New error code `approval.grant_required` (`command`). The node answers them itself; the local control socket refuses them. A grant covers commands only while the device that signed it is still trusted on the node, in the same term and within its limits: when that device is removed or revoked, its endorsement runs out, or its limits no longer allow the grant's scope, the grant ends and `GrantList` no longer shows it; trusting the device again does not bring it back.
+  The node also counts each accepted grant's remaining lifetime with a steady clock. Its signed wall end or that elapsed time, whichever
+  arrives first, ends it for good while the node runs; a clock correction backward cannot restore it.
   ADR-0041 Amendment A: the node matches a `signed_commands` line and a grant's `commands` against the effect class "terminal input"
   (`terminal.input`, `agent.prompt` to a terminal agent, `task.dispatch`): naming any member covers all three; `GrantListResult` lists a
   grant's commands with the class spelled out. The signed bytes (`agora-grant-v1`) are unchanged.
@@ -4541,6 +4543,12 @@ carried `HelperStart` names its asker's project as the hub knows it (below). Win
 - **Signer rule**: one of the owner's devices the machine trusts, not limited to projects (as for the leader's grant), checked when the
   grant is set and again before every start it covers, without renewing the device's trust; a grant whose device the machine no longer
   trusts is ended (`reason` `ended`).
+- **Lifetime on the node**: while the node runs, it also counts the time left at acceptance with a steady clock. A wall clock past the
+  signed end refuses starts while it reads that way, but a temporary jump ahead does not erase the grant. A steady end is final: the
+  supervision tick writes it once to the node's private file, and a start attempted after it also writes it. On a node restart, the
+  signed wall end is read from disk and the steady bound starts from the remaining wall time; a backward correction across a restart
+  before the steady end was written can lengthen that grant. A node started while its wall clock already reads past the signed end
+  drops the grant as it loads the file; correcting that clock later needs a fresh grant.
 - **`StartGrantSet`** (`CommandRequest` 206) carries a grant for the receiving machine; it replaces the one in force there for the
   project and is answered with `CommandOk.start_grant` (97, `StartGrantInfo`: the grant, the agents it started that run now, its starts
   in the last hour). **`StartGrantEnd`** (207) ends the project's grant on the machine; it only narrows, so it is not signed, and no

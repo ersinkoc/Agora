@@ -1,0 +1,1 @@
+- A permission or a request that has run out stays ended when the computer's clock is set back.

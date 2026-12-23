@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use agora_protocol::start_grant::{shape, GrantShape};
 use agora_protocol::v1;
@@ -110,6 +111,7 @@ fn key(project_id: &str) -> String {
 #[derive(Debug, Clone)]
 struct Kept {
     grant: v1::StartGrant,
+    deadline: crate::until::Until,
     /// Granted starts of the last hour, oldest first.
     starts: VecDeque<u64>,
     /// The last granted start of each asking agent.
@@ -117,8 +119,9 @@ struct Kept {
 }
 
 impl Kept {
-    fn new(grant: v1::StartGrant) -> Self {
+    fn new(grant: v1::StartGrant, now_ms: u64) -> Self {
         Self {
+            deadline: crate::until::Until::new(now_ms, grant.expires_at_ms),
             grant,
             starts: VecDeque::new(),
             last: HashMap::new(),
@@ -155,6 +158,8 @@ pub struct StartGrants {
     /// Granted starts that passed [`StartGrants::decide`] and are launching: counted with the running agents, so two askers at once
     /// cannot both take the machine's last place (the advisor's review); [`StartGrants::launched`] gives the place back.
     inflight: u32,
+    /// A failed disk write must not run again on every supervision look.
+    retry_end_after: Option<Instant>,
 }
 
 fn not_granted(reason: &str) -> Error {
@@ -214,6 +219,7 @@ impl StartGrants {
             file: None,
             by_project: BTreeMap::new(),
             inflight: 0,
+            retry_end_after: None,
         }
     }
 
@@ -231,6 +237,7 @@ impl StartGrants {
             file: Some(file.clone()),
             by_project: BTreeMap::new(),
             inflight: 0,
+            retry_end_after: None,
         };
         let bytes = match read_private(&file) {
             Ok(Some(b)) => b,
@@ -269,7 +276,7 @@ impl StartGrants {
                             })
                         }
                         _ => {
-                            if let Some(older) = me.by_project.insert(k, Kept::new(g)) {
+                            if let Some(older) = me.by_project.insert(k, Kept::new(g, now_ms)) {
                                 dropped.push(Dropped {
                                     project_id: older.grant.project_id,
                                     reason: "replaced",
@@ -367,7 +374,7 @@ impl StartGrants {
         }
         let before = self
             .by_project
-            .insert(key(&g.project_id), Kept::new(g.clone()));
+            .insert(key(&g.project_id), Kept::new(g.clone(), now_ms));
         if self.save().is_err() {
             // Not kept on disk: not in force either, so the answer and the machine agree.
             match before {
@@ -398,7 +405,40 @@ impl StartGrants {
     pub fn in_force(&self, project_id: &str, now_ms: u64) -> bool {
         self.by_project
             .get(&key(project_id))
-            .is_some_and(|k| k.grant.expires_at_ms > now_ms)
+            .is_some_and(|k| !k.deadline.wall_passed(now_ms) && !k.deadline.steady_elapsed())
+    }
+
+    /// The node's supervision tick saves each steadily elapsed end once. A wall clock that jumped ahead only refuses starts while
+    /// it says the grant is past its signed end; it cannot erase a seven-to-thirty-day grant from disk.
+    pub fn expire_steady(&mut self) -> Result<usize, Error> {
+        self.expire_steady_at(Instant::now())
+    }
+
+    fn expire_steady_at(&mut self, at: Instant) -> Result<usize, Error> {
+        if self.retry_end_after.is_some_and(|next| at < next) {
+            return Ok(0);
+        }
+        let ended: Vec<String> = self
+            .by_project
+            .iter()
+            .filter(|(_, k)| k.deadline.steady_elapsed())
+            .map(|(key, _)| key.clone())
+            .collect();
+        if ended.is_empty() {
+            return Ok(0);
+        }
+        let removed: Vec<(String, Kept)> = ended
+            .iter()
+            .filter_map(|key| self.by_project.remove_entry(key))
+            .collect();
+        if self.save().is_err() {
+            self.by_project.extend(removed);
+            self.retry_end_after = at.checked_add(Duration::from_secs(60));
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "start-grant-save"));
+        }
+        self.retry_end_after = None;
+        let _ = self.save_starts();
+        Ok(ended.len())
     }
 
     /// Checks a start against the project's grant, in the order of the module's doc, and counts it when it passes. The signature is
@@ -415,6 +455,13 @@ impl StartGrants {
         let Some(kept) = self.by_project.get(&key(project_id)) else {
             return Err(not_granted("ended"));
         };
+        if kept.deadline.steady_elapsed() {
+            let _ = self.end(project_id);
+            return Err(not_granted("ended"));
+        }
+        if kept.deadline.wall_passed(now_ms) {
+            return Err(not_granted("ended"));
+        }
         if still_good(&kept.grant, &self.node_id, now_ms, verify).is_err() {
             let _ = self.end(project_id);
             return Err(not_granted("ended"));
@@ -966,6 +1013,129 @@ mod tests {
     }
 
     #[test]
+    fn a_start_grant_view_recovers_after_a_wall_clock_correction() {
+        let d = dir("clock-rollback");
+        let mut s = StartGrants::in_memory(NODE);
+        let g = grant("p-1", &d);
+        let end = g.expires_at_ms;
+        s.set(g, NOW, &ok, &fresh).unwrap();
+        assert!(s.in_force("p-1", end - 1));
+        assert!(!s.in_force("p-1", end));
+        assert!(
+            s.in_force("p-1", end - 1),
+            "a corrected wall clock restores the view"
+        );
+        let decision = s.decide(
+            "p-1",
+            &ask("agent-2", &d),
+            Plan::Clear,
+            machine(),
+            end - 1,
+            &ok,
+        );
+        assert!(decision.is_ok());
+    }
+
+    #[test]
+    fn a_start_grant_ends_after_steady_time_even_when_wall_time_stalls() {
+        let d = dir("steady-end");
+        let mut s = StartGrants::in_memory(NODE);
+        let mut g = grant("p-1", &d);
+        g.expires_at_ms = NOW + 5;
+        s.set(g, NOW, &ok, &fresh).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let decision = s.decide("p-1", &ask("agent-2", &d), Plan::Clear, machine(), NOW, &ok);
+        assert_eq!(
+            code(&decision.unwrap_err()),
+            (ErrorCode::AgentStartNotGranted, "ended".into())
+        );
+    }
+
+    #[test]
+    fn the_tick_saves_a_steady_end_once_even_after_a_wall_rollback() {
+        let data = dir("steady-tick-data");
+        let work = dir("steady-tick-work");
+        let (mut s, _) = StartGrants::load(NODE, &data, NOW, &ok);
+        let mut g = grant("p-1", &work);
+        g.expires_at_ms = NOW + 5;
+        s.set(g, NOW, &ok, &fresh).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(s.expire_steady().unwrap(), 1);
+        assert_eq!(s.expire_steady().unwrap(), 0, "written once");
+        let (s, dropped) = StartGrants::load(NODE, &data, NOW, &ok);
+        assert!(dropped.is_empty());
+        assert!(!s.in_force("p-1", NOW));
+    }
+
+    #[test]
+    fn a_failed_tick_write_waits_before_retrying_and_saves_all_ended_grants_together() {
+        let data = dir("steady-write-data");
+        let work = dir("steady-write-work");
+        let (mut s, _) = StartGrants::load(NODE, &data, NOW, &ok);
+        let mut first = grant("p-1", &work);
+        first.expires_at_ms = NOW + 5;
+        s.set(first, NOW, &ok, &fresh).unwrap();
+        let mut second = grant("p-2", &work);
+        second.grant_id = "fedcba9876543210fedcba9876543210".into();
+        second.expires_at_ms = NOW + 5;
+        s.set(second, NOW, &ok, &fresh).unwrap();
+        let file = data.join(START_GRANTS_FILE);
+        let saved = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let at = Instant::now();
+        assert!(s.expire_steady_at(at).is_err());
+        assert_eq!(s.by_project.len(), 2, "failed save restores both entries");
+        std::fs::remove_dir(&file).unwrap();
+        agora_platform::write_private(&file, &saved).unwrap();
+        assert_eq!(s.expire_steady_at(at + Duration::from_secs(1)).unwrap(), 0);
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            saved,
+            "no immediate second write"
+        );
+        assert_eq!(s.expire_steady_at(at + Duration::from_secs(61)).unwrap(), 2);
+        assert!(
+            std::fs::read(&file).unwrap().is_empty(),
+            "one save removed both"
+        );
+        let (restarted, dropped) = StartGrants::load(NODE, &data, NOW, &ok);
+        assert!(dropped.is_empty());
+        assert!(!restarted.in_force("p-1", NOW) && !restarted.in_force("p-2", NOW));
+    }
+
+    #[test]
+    fn a_wall_jump_refuses_a_start_without_ending_the_saved_grant() {
+        let d = dir("wall-jump-data");
+        let work = dir("wall-jump-work");
+        let (mut s, _) = StartGrants::load(NODE, &d, NOW, &ok);
+        let g = grant("p-1", &work);
+        let end = g.expires_at_ms;
+        s.set(g, NOW, &ok, &fresh).unwrap();
+        let a = ask("agent-2", &work);
+        assert_eq!(
+            code(
+                &s.decide("p-1", &a, Plan::Clear, machine(), end + 1, &ok)
+                    .unwrap_err()
+            ),
+            (ErrorCode::AgentStartNotGranted, "ended".into()),
+        );
+        assert!(
+            s.in_force("p-1", NOW),
+            "the corrected clock restores the live grant"
+        );
+        let (mut restarted, dropped) = StartGrants::load(NODE, &d, NOW, &ok);
+        assert!(dropped.is_empty());
+        assert!(
+            restarted
+                .decide("p-1", &a, Plan::Clear, machine(), NOW, &ok)
+                .is_ok(),
+            "also after restart"
+        );
+    }
+
+    #[test]
     fn a_grant_never_widens_the_machines_policy_and_a_kind_without_the_option_starts_without() {
         let d = dir("policy");
         let mut s = StartGrants::in_memory(NODE);
@@ -1238,7 +1408,7 @@ mod tests {
             let (mut s, _) = StartGrants::load(NODE, &d, NOW, &ok);
             for i in order {
                 s.by_project
-                    .insert(format!("{i}"), Kept::new(both[i].clone()));
+                    .insert(format!("{i}"), Kept::new(both[i].clone(), NOW));
             }
             s.save().unwrap();
             let (s, dropped) = StartGrants::load(NODE, &d, NOW, &ok);
