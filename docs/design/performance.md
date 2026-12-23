@@ -169,7 +169,7 @@ last 120 seconds of each 150-second sample. Selected scopes covered about 82% of
 The Windows listener now waits for either a named pipe connection or a manual-reset stop event. With no
 connections it has a five-second fallback. With connections open it still checks for finished workers every
 100 ms. A timeout keeps the pending connection in place. Stopping wakes the listener before joining it.
-Linux and macOS still use the polling loop.
+Linux and macOS [wait the same way](#waiting-for-a-mesh-connection-on-linux-and-macos-t-13368) since t-13368.
 
 In four separate release runs without those counters, 40 idle fake agents on WHITE settled for 20 seconds
 before each 120-second sample. Node CPU as a percentage of one core, in run order, was **3.426 before, 2.554 after, 2.631 after, 3.349 before**.
@@ -187,6 +187,44 @@ reply after one idle minute took 38.305 → 4.031 ms (one observation per build)
 The open-connection tail rose in this sample. Stop time fell from 90.880 to 0.559 ms at p50, 92.052 to
 1.012 ms at p95 and 97.418 to 1.958 ms at maximum. Process handle counts before and after 200 start/stop
 cycles were 123 → 123 in the original build and 119 → 119 with the change.
+
+#### Waiting for a Mesh connection on Linux and macOS (t-13368)
+
+Each agent's listener asked for a client every 100 ms. It now waits in one `poll` for a client or its stop, a pipe that costs
+**two descriptors for each agent**. It looks again every five seconds, also with connections open: one that ends gives its own
+handle back. Without a descriptor for the pipe it asks every 100 ms as before.
+
+Measured on gmktec, Linux only. A was `d9b213196`, B the change on it. Release builds, a node with a loopback hub and no window,
+20 seconds to settle, 120 seconds each, in the order A B B A. Percentages of one core:
+
+| 40 agents | What | A | B | B | A | Mean A → B |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| No Mesh connection | node | 2.883 | 1.783 | 1.733 | 2.858 | 2.871 → 1.758 |
+| No Mesh connection | its listeners | 1.075 | under 0.02 | under 0.02 | 1.033 | 1.054 → under 0.02 |
+| One connection each | node | 3.699 | 3.149 | 3.191 | 3.783 | 3.741 → 3.170 |
+| One connection each | its listeners | 1.058 | 0.450 | 0.450 | 1.066 | 1.062 → 0.450 |
+
+An agent whose tool has the Mesh server configured keeps a connection open, so the second pair is the usual case for coding
+agents. There the listeners still woke ten times a second in B, to look for connections that had ended. Since then a connection gives
+its own handle back and the listeners sleep there too: measured again on 2026-12-23 (40 agents with one connection each, 60 seconds,
+A, B and the new build side by side on a busy machine, twice), the listeners took 0.97 and 1.08 in A, 0.23 and 0.22 in B and under
+0.02 in the new build. Its other parts are not comparable, the build had newer changes too. The connections themselves (0.66 in the
+table's runs, 0.57 to 0.65 here) still wake ten times a second. The node stays over the 1% target in every case.
+
+A separate **debug** fixture registered quiet endpoints in one process, A then B, without other work. Milliseconds, 100 of each:
+
+| Operation | Endpoints | p50 A → B | p95 A → B | Maximum A → B |
+| --- | ---: | ---: | ---: | ---: |
+| New connection through reply | 1 | 51.742 → 0.556 | 95.502 → 0.827 | 100.580 → 9.642 |
+| New connection through reply | 14 | 52.855 → 0.588 | 96.685 → 0.840 | 100.518 → 1.023 |
+| New connection through reply | 40 | 52.218 → 0.587 | 94.215 → 0.793 | 99.550 → 1.021 |
+| Stop | 1 | 50.466 → 0.335 | 94.435 → 0.458 | 99.392 → 3.365 |
+| Stop | 14 | 50.325 → 0.369 | 94.374 → 0.530 | 100.544 → 0.724 |
+| Stop | 40 | 50.390 → 0.438 | 94.594 → 0.653 | 99.549 → 0.913 |
+
+The first connection after a quiet minute was one observation per case: 59.8 → 8.8 ms with 1 endpoint, 52.6 → 0.8 with 14 and
+35.9 → 1.0 with 40. The descriptor count was the same before and after
+100 starts and stops.
 
 #### How much of the idle node goes to the inbox writer? (t-13360)
 

@@ -2909,19 +2909,22 @@ pub fn local_connect(path: &std::path::Path) -> io::Result<LocalStream> {
 /// A stop signal for a local listener that can wait for both a client and a stop.
 #[derive(Clone)]
 pub struct LocalAcceptStop {
+    #[cfg(unix)]
+    inner: unix::AcceptStop,
     #[cfg(windows)]
     inner: windows::AcceptStop,
 }
 
 impl LocalAcceptStop {
+    /// Wakes the wait, also one that starts later. It never blocks.
     pub fn signal(&self) {
-        #[cfg(windows)]
         self.inner.signal();
     }
 }
 
 impl LocalListener {
-    /// Where available, a signal that interrupts an idle accept without opening a connection.
+    /// Where available, a signal that interrupts an idle accept without opening a connection. On Unix it costs two descriptors;
+    /// `None` when they cannot be had, and the caller then looks for its stop at intervals.
     pub fn accept_stop(&self) -> io::Result<Option<LocalAcceptStop>> {
         #[cfg(windows)]
         {
@@ -2929,9 +2932,11 @@ impl LocalListener {
                 inner: windows::AcceptStop::new()?,
             }))
         }
-        #[cfg(not(windows))]
+        #[cfg(unix)]
         {
-            Ok(None)
+            Ok(unix::AcceptStop::new()
+                .ok()
+                .map(|inner| LocalAcceptStop { inner }))
         }
     }
 
@@ -2948,10 +2953,12 @@ impl LocalListener {
                 .accept_until_stop(timeout, Some(&stop.inner))
                 .map(|s| s.map(|inner| LocalStream { inner }))
         }
-        #[cfg(not(windows))]
+        #[cfg(unix)]
         {
-            let _ = stop;
-            self.accept_timeout(timeout)
+            if !unix::wait_client(&self.inner, &stop.inner, timeout)? {
+                return Ok(None);
+            }
+            self.accept_waiting()
         }
     }
 
@@ -2983,17 +2990,23 @@ impl LocalListener {
             if !unix::wait_readable(&self.inner, timeout)? {
                 return Ok(None);
             }
-            match self.accept() {
-                Ok(s) => Ok(Some(s)),
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
-                Err(e) => Err(e),
-            }
+            self.accept_waiting()
         }
         #[cfg(windows)]
         {
             self.inner
                 .accept_timeout(timeout)
                 .map(|s| s.map(|inner| LocalStream { inner }))
+        }
+    }
+
+    /// The client a wait found; `None` when it left before it was accepted.
+    #[cfg(unix)]
+    fn accept_waiting(&self) -> io::Result<Option<LocalStream>> {
+        match self.accept() {
+            Ok(s) => Ok(Some(s)),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(e) => Err(e),
         }
     }
 
@@ -7364,7 +7377,7 @@ pub fn start_step() -> std::process::ExitCode {
 
 /// t-13471: raises this process's soft limit on open files to its hard one, at most 10,240, and answers the limit it was given and
 /// the one it has now; `None` where there is no such limit (Windows). The node, the holder, the hub and its standby call it once, first thing: a
-/// login gives 1,024 on Linux and may give 256 on macOS, and a node needs about eight for each agent and three for its connection.
+/// login gives 1,024 on Linux and may give 256 on macOS, and a node needs about ten for each agent and three for its connection.
 ///
 /// Agents, adapters, checks, jobs, the holder and what else is started detached get the limit back that this process was given. What
 /// this process runs for itself and waits for (Git, `gh`, `curl`, `systemctl`, a version check) keeps the raised one: giving it back
@@ -8393,6 +8406,81 @@ mod accept_timeout_tests {
             slowest < Duration::from_secs(1),
             "slowest accept {slowest:?}"
         );
+    }
+
+    #[test]
+    fn a_stop_wakes_a_waiting_accept_and_one_that_comes_before_the_wait_is_kept() {
+        if !LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (path, l) = listener("stop");
+        let stop = l.accept_stop().unwrap().expect("a stop signal");
+        let wake = stop.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            tx.send(()).unwrap();
+            for _ in 0..2 {
+                // The second wait starts after the signal.
+                assert!(l
+                    .accept_until_stop(Duration::from_secs(30), &stop)
+                    .unwrap()
+                    .is_none());
+            }
+        });
+        rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let start = Instant::now();
+        wake.signal();
+        wake.signal();
+        server.join().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        // The listener went with its thread: the name is free. A program another test starts just now holds a copy of the listener's lock
+        // until its own program runs, so this may take a moment.
+        let end = Instant::now() + Duration::from_secs(10);
+        while let Err(e) = local_listen(&path) {
+            assert!(Instant::now() < end, "listen again: {e}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_stop_wins_over_a_client_that_waits_with_it() {
+        if !LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (path, l) = listener("both");
+        let stop = l.accept_stop().unwrap().expect("a stop signal");
+        assert!(l.accept_timeout(Duration::ZERO).unwrap().is_none());
+        let client = local_connect(&path).expect("connect");
+        stop.signal();
+        assert!(l
+            .accept_until_stop(Duration::from_secs(30), &stop)
+            .unwrap()
+            .is_none());
+        drop(l);
+        drop(client);
+    }
+
+    #[test]
+    fn a_wait_with_a_stop_signal_times_out_and_then_takes_the_next_two_clients() {
+        if !LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (path, l) = listener("two");
+        let stop = l.accept_stop().unwrap().expect("a stop signal");
+        let start = Instant::now();
+        assert!(l
+            .accept_until_stop(Duration::from_millis(60), &stop)
+            .unwrap()
+            .is_none());
+        assert!(start.elapsed() >= Duration::from_millis(50));
+        for _ in 0..2 {
+            let _client = local_connect(&path).expect("connect");
+            assert!(l
+                .accept_until_stop(Duration::from_secs(20), &stop)
+                .unwrap()
+                .is_some());
+        }
     }
 
     #[test]

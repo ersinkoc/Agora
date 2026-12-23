@@ -4858,6 +4858,39 @@ mod server_tests {
         done(server, dir);
     }
 
+    /// t-13368: a connection gives its closer back when its thread ends in any way, so the listener need not look for ended ones.
+    #[test]
+    #[cfg(unix)]
+    fn an_ended_connection_gives_its_closer_back_by_itself() {
+        use crate::mesh_server::server::Closers;
+        let dir = std::env::temp_dir().join(format!("agora-closers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let listener = agora_platform::local_listen(&dir.join("s")).unwrap();
+        let closers = Arc::new(Closers::default());
+        let mut pairs = Vec::new();
+        for _ in 0..3 {
+            let client = agora_platform::local_connect(&dir.join("s")).unwrap();
+            let served = listener.accept().unwrap();
+            pairs.push((client, Closers::keep(&closers, served)));
+        }
+        assert_eq!(closers.len(), 3);
+        let (_, ended) = pairs.pop().unwrap();
+        drop(ended);
+        let (_, broken) = pairs.pop().unwrap();
+        let thread = std::thread::spawn(move || {
+            let _open = broken;
+            panic!("a connection's thread that fails");
+        });
+        assert!(thread.join().is_err());
+        assert_eq!(closers.len(), 1);
+        // The one still open is closed from outside, and its place stays until its own thread lets go.
+        closers.close_all();
+        let (mut client, _open) = pairs.pop().unwrap();
+        assert_eq!(std::io::Read::read(&mut client, &mut [0; 1]).unwrap(), 0);
+        assert_eq!(closers.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// ADR-0158 follow-up (agent-192's review of t-2445): one agent's socket holds at most `MAX_AGENT_CONNECTIONS` connections at
     /// once (served, idle or waiting for the agent's root); one more is closed at once with nothing said, and the agent's other
     /// socket and a later connection, once one ends, are served as before.
@@ -4891,8 +4924,11 @@ mod server_tests {
         let end = Instant::now() + Duration::from_secs(10);
         loop {
             let mut w = Wire::open(&a);
-            w.send(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#);
-            if w.next(Duration::from_millis(500)).is_some() {
+            // Still at the cap: the connection may be closed before this line is written.
+            let sent = w.w.write_all(
+                b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n",
+            );
+            if sent.is_ok() && w.next(Duration::from_millis(500)).is_some() {
                 break;
             }
             assert!(Instant::now() < end, "served again once one ended");

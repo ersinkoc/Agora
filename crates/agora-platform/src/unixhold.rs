@@ -361,9 +361,9 @@ impl Drop for TerminalReader {
     }
 }
 
-/// A pipe that no program the holder starts can inherit: made close-on-exec in one step where the system allows, and otherwise under
+/// A pipe that no program this process starts can inherit: made close-on-exec in one step where the system allows, and otherwise under
 /// the lock that serializes starting programs.
-fn wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+pub(crate) fn wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut ends = [0 as libc::c_int; 2];
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {

@@ -474,13 +474,18 @@ pub(crate) fn wait_readable(fd: &impl AsRawFd, timeout: std::time::Duration) -> 
         events: libc::POLLIN,
         revents: 0,
     };
+    poll_once(std::slice::from_mut(&mut p), timeout)
+}
+
+/// One `poll` of `fds`: whether any is ready. False when the time ran out or a signal interrupted it.
+fn poll_once(fds: &mut [libc::pollfd], timeout: std::time::Duration) -> io::Result<bool> {
     // Rounded up, so a wait shorter than a millisecond still waits instead of spinning; capped at what poll takes.
     let ms = timeout
         .as_nanos()
         .div_ceil(1_000_000)
         .min(libc::c_int::MAX as u128) as libc::c_int;
-    // SAFETY: one valid pollfd that lives through the call.
-    let r = unsafe { libc::poll(&mut p, 1, ms) };
+    // SAFETY: valid pollfds, as many as the slice holds, that live through the call.
+    let r = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
     if r < 0 {
         let e = io::Error::last_os_error();
         return if e.kind() == io::ErrorKind::Interrupted {
@@ -490,6 +495,51 @@ pub(crate) fn wait_readable(fd: &impl AsRawFd, timeout: std::time::Duration) -> 
         };
     }
     Ok(r > 0)
+}
+
+/// The stop of one accept loop: a pipe that gets a byte once and is never read, so a stop before the wait stays visible to it. Both
+/// ends live as long as any clone, so the byte's write never meets a closed pipe.
+#[derive(Clone)]
+pub(crate) struct AcceptStop(Arc<StopPipe>);
+
+struct StopPipe {
+    read: OwnedFd,
+    write: File,
+    told: AtomicBool,
+}
+
+impl AcceptStop {
+    pub(crate) fn new() -> io::Result<Self> {
+        let (read, write) = crate::unixhold::wake_pipe()?;
+        Ok(Self(Arc::new(StopPipe {
+            read,
+            write: File::from(write),
+            told: AtomicBool::new(false),
+        })))
+    }
+
+    pub(crate) fn signal(&self) {
+        // One byte into an empty pipe never blocks; `write_all` goes on after a signal's interruption.
+        if !self.0.told.swap(true, Ordering::AcqRel) {
+            let _ = (&self.0.write).write_all(&[1]);
+        }
+    }
+}
+
+/// Waits up to `timeout` for a client of `listener`: true when one waits. False when `stop` was signalled (it wins over a client that
+/// waits too), when the time ran out, or when a signal interrupted the wait.
+pub(crate) fn wait_client(
+    listener: &impl AsRawFd,
+    stop: &AcceptStop,
+    timeout: std::time::Duration,
+) -> io::Result<bool> {
+    let watch = |fd| libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let mut fds = [watch(stop.0.read.as_raw_fd()), watch(listener.as_raw_fd())];
+    Ok(poll_once(&mut fds, timeout)? && fds[0].revents == 0)
 }
 
 pub(crate) fn local_connect(path: &std::path::Path) -> io::Result<crate::LocalStream> {

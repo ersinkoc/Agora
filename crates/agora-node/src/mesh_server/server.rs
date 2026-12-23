@@ -3319,16 +3319,14 @@ impl MeshServer {
                 .spawn(move || {
                     // Each connection with a handle to close it (F1041): a client that stops reading parks its thread in a write,
                     // where the stop flag is never looked at; closing the stream ends that write, so leaving never waits on a client.
-                    let mut conns: Vec<(JoinHandle<()>, LocalStream)> = Vec::new();
+                    let closers = Arc::new(Closers::default());
+                    let mut threads: Vec<JoinHandle<()>> = Vec::new();
                     while !stop.load(Ordering::Acquire) {
-                        // Finished connections first, on every pass (a refused one too): their closers are descriptors, and
-                        // giving them back before the next accept and clone is what lets those succeed when descriptors are short.
-                        conns.retain(|(h, _)| !h.is_finished());
-                        // With open connections keep the old cadence for releasing their
-                        // closers. With none, only a stop or a new connection needs attention.
+                        threads.retain(|h| !h.is_finished());
+                        // A connection gives its closer back itself when it ends, so open ones need no look either (t-13368): only
+                        // a stop or a new connection needs attention.
                         let next = if let Some(signal) = &accept_stop {
-                            let wait = if conns.is_empty() { Duration::from_secs(5) } else { POLL };
-                            listener.accept_until_stop(wait, signal)
+                            listener.accept_until_stop(Duration::from_secs(5), signal)
                         } else {
                             listener.accept().map(Some)
                         };
@@ -3343,7 +3341,7 @@ impl MeshServer {
                                 // agent's own bridge would stop for good, and the cap says nothing of who connected. An outsider
                                 // cannot hold the slots while the agent runs (it is judged and refused at its first line); ones
                                 // parked between runs are refused within a `POLL` once it runs again, and the bridge redials.
-                                if conns.len() >= MAX_AGENT_CONNECTIONS {
+                                if closers.len() >= MAX_AGENT_CONNECTIONS {
                                     let _ = stream.shutdown();
                                     continue;
                                 }
@@ -3354,6 +3352,8 @@ impl MeshServer {
                                     std::thread::sleep(POLL);
                                     continue;
                                 };
+                                // Goes with the thread, also when it panics or cannot be started.
+                                let open = Closers::keep(&closers, closer);
                                 let typed = Arc::clone(&typed);
                                 let stands = Arc::clone(&stands);
                                 let typed_at = Arc::clone(&typed_at);
@@ -3404,6 +3404,7 @@ impl MeshServer {
                                 if let Ok(h) = std::thread::Builder::new()
                                     .name("agora-mesh-conn".into())
                                     .spawn(move || {
+                                        let _open = open;
                                         serve(
                                             stream,
                                             &agent,
@@ -3440,14 +3441,14 @@ impl MeshServer {
                                         )
                                     })
                                 {
-                                    conns.push((h, closer));
+                                    threads.push(h);
                                 }
                             }
                             Err(_) => std::thread::sleep(POLL),
                         }
                     }
-                    for (h, closer) in conns {
-                        let _ = closer.shutdown();
+                    closers.close_all();
+                    for h in threads {
                         let _ = h.join();
                     }
                 })?
@@ -4122,6 +4123,50 @@ impl Drop for MeshServer {
         for id in ids {
             self.unregister(&id);
         }
+    }
+}
+
+/// The open connections of one agent's socket, each with a handle to close it.
+#[derive(Default)]
+pub(super) struct Closers {
+    next: AtomicU64,
+    open: Mutex<HashMap<u64, LocalStream>>,
+}
+
+impl Closers {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, LocalStream>> {
+        self.open.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn keep(this: &Arc<Self>, closer: LocalStream) -> OpenConnection {
+        let id = this.next.fetch_add(1, Ordering::Relaxed);
+        this.lock().insert(id, closer);
+        OpenConnection {
+            id,
+            of: Arc::clone(this),
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    pub(super) fn close_all(&self) {
+        for closer in self.lock().values() {
+            let _ = closer.shutdown();
+        }
+    }
+}
+
+/// One open connection's place in [`Closers`]: its closer, a descriptor, is given back when this is dropped.
+pub(super) struct OpenConnection {
+    id: u64,
+    of: Arc<Closers>,
+}
+
+impl Drop for OpenConnection {
+    fn drop(&mut self) {
+        let _closer = self.of.lock().remove(&self.id);
     }
 }
 

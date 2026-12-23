@@ -46,14 +46,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   of node cycles on WHITE. Before changing its 100 ms cadence, provide wakeups for held and local process
   exits and preserve the deadlines for retries, approvals and restarts. Compare the
   [measured response times](../design/performance.md#how-much-of-the-idle-node-goes-to-the-inbox-writer-t-13360).
-- **Measure idle Mesh listeners on Linux and macOS** (t-13314). Both still poll once per 100 ms per agent,
-  about 400 attempts a second at 40 idle agents. Measure their share of node CPU separately on each machine
-  before considering the [Windows result](../design/performance.md#waiting-for-a-mesh-connection-on-windows-t-13314)
-  applicable there.
 - **Agents of a keeper that was silent at the node's start wait for the next start** (t-13472). They run on and are shown as interrupted,
   still running; new agents run in the node itself meanwhile and end with it. Taking them up later in the same run needs the sweeps
   of the start (hooks files, kept sessions, job recipes) to spare them first. The window cannot say either of this truthfully yet:
   ADR-0202 decision 3 (Proposed).
+- **An agent's open Mesh connection still wakes the node ten times a second** (t-13368). It looks for its stop and for waiting
+  questions every 100 ms. On Linux 40 such connections cost 0.66 % of a core, see
+  [the measurements](../design/performance.md#waiting-for-a-mesh-connection-on-linux-and-macos-t-13368). It needs a wake for each
+  kind of answer it waits for.
 - **Check the working symbol's animation cost with a busy sidebar** (t-13190). Chromium recorded 10,208 animation
   invalidations in 50 keys. Moving opacity to the wrapper with containment helped Chromium frame p95 but gave no
   gain in WebKit. Repeat with a textContent observer and both engines before changing the animation. See the
