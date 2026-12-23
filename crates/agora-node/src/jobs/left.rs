@@ -278,8 +278,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let named = dir.join("member");
+        // Named only once the shell that started it is gone: while that runs, the member is still of the job's tree and ends with it.
         let script = format!(
-            "bash -c 'set -m; sleep 60 & echo $! > \"{0}.w\"; mv \"{0}.w\" \"{0}\"'; sleep 60",
+            "bash -c 'set -m; sleep 60 & echo $! > \"{0}.w\"'; mv \"{0}.w\" \"{0}\"; sleep 60",
             named.display()
         );
         let mut child = agora_platform::start_piped(&agora_platform::PipedStart {

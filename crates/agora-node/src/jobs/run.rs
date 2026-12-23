@@ -1034,7 +1034,6 @@ mod tests {
         let (_d, root) = checkout();
         let mut p = place(&root, "child");
         p.memory_cap = Some(32 << 20);
-        p.scope_name = format!("agora-job-test-child-{}-{}", std::process::id(), line!());
         let (_l, file) = log_in(&root);
         let out = run(
             &job("sleep 0.5; sh -c 'x=$(head -c 200000000 /dev/zero | tr \"\\0\" a)'; exit 1"),
@@ -1046,7 +1045,6 @@ mod tests {
         assert_eq!(out.ended, Ended::MemoryCap);
         let mut p = place(&root, "plain");
         p.memory_cap = Some(64 << 20);
-        p.scope_name = format!("agora-job-test-plain-{}-{}", std::process::id(), line!());
         let (_l, file) = log_n(&root, 0xaf);
         let out = run(
             &job("sleep 0.3; exit 1"),
@@ -1271,7 +1269,6 @@ mod tests {
         let (_d, root) = checkout();
         let mut p = place(&root, "cap");
         p.memory_cap = Some(32 << 20);
-        p.scope_name = format!("agora-job-test-cap-{}-{}", std::process::id(), line!());
         let (_l, file) = log_in(&root);
         let out = run(
             &job("sleep 0.5; x=$(head -c 200000000 /dev/zero | tr '\\0' a); echo ${#x}"),
