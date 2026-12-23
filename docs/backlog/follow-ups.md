@@ -876,6 +876,30 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **Two hub tests depend on time outside their control** (WHITE, 2026-12-23, t-13514 with t-13504).
+  In a full parallel run, `verifies_f383_password_lockout_deadline_boundaries` got 2 ms left instead of 1.
+  Its wall time is scripted, but the monotonic clock still advances between calls. A 1 ms advance in the
+  original test on `7979a7389` reproduced the same mismatch. Use the existing test clock for both readings.
+  Alone, 110/110 passed on the original and 107/110 on the combined tree.
+  `the_hubs_own_standstill_is_not_the_peers_silence` timed out after its deliberate pause. A second stall over
+  150 ms resets the 900 ms silence interval. Six extra 225 ms stalls on the original reproduced the timeout.
+  Both trees passed 10/10 alone. Record the gaps if it recurs. Neither control proves the scheduling of the
+  original failures. Both passed in the full four-thread run (1 923 passed, 31 ignored).
+- **Two Windows timeouts under load** (t-13262, 2026-12-23). In the combined adapter and
+  node run, `skip_approval.rs` did not see the slow agent within 10 seconds, and
+  `terminal.rs` took 6.156 seconds to echo input beside a flood (limit 2 seconds).
+  Neither failure returned in five runs of each file alone (140/140 and 90/90), or in one
+  more beside `workspace_cleanup` (28/28 and 18/18). The cause is unknown. The first
+  test now records when the thread started and connected. If the agent is missing again,
+  check whether the start is still pending or returned a refusal, another result or a panic.
+  Keep the 1.5-second bound for the other agent's reply.
+- **Web tests scan the same source folders repeatedly** (WHITE, 2026-12-23, t-13526). On
+  `7c2a0ffaa` with the refusal changes, the full two-worker run hit the five-second timeout
+  in `net/sessionMemory.test.tsx` (7.7 s for the inventory), then in `retiredKeys.test.ts`
+  (9.3 s) on a separate run. Each file passed three runs alone. All 6,825 tests then passed
+  together on Windows and Linux with the original timeout. Check the cost of reading the
+  overlapping files once per worker while preserving each inventory's scope and reset rules.
+
 - **`pair_cli` on macOS, 2026-12-23.** Once in the full suite beside two Vitest workers,
   `a_terminal_that_falls_behind_never_closes_a_round_opened_again_in_a_window` saw no terminal output in 60 s waiting for
   "Waiting for a machine" from `pair open`, before either machine joined. With diagnostics on timeout the test passed 20 times alone
