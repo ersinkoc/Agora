@@ -925,13 +925,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The adapter flood and cancellation tests were fixed in `3ddf8b051` and `6623e6311`. The separate restore drill
   measured 0.5 s unloaded and 2.4–2.8 s with eight busy processes. A starved core can miss the approved 5 s target.
   Keep that target (the maintainer, 2026-12-16).
-- On WHITE, `webhook_queues_a_fifth_delivery_when_four_workers_are_busy` saw `ConnectionReset` in a parallel run
-  (`8196baa21`) and passed alone and under CPU load. The 750 ms header deadline starts at accept. Delaying the first read
-  by 751 ms gave a 408 even with all headers ready (t-12684). This does not explain the reset. Capture accept, read and
-  write times if it recurs.
-- On WHITE, `apps/web/src/net/team.test.ts:103` hit the 5 s timeout once during the full suite on 513c7187e with the
-  top bar test and Turkish task labels. Both files passed together (21 tests). Check scheduling and fixture read time
-  if the full-team restatement case times out again.
 - **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}` are not byte-stable, but never fail** (blackview, agent-205,
   2026-12-08, t-4543, on 7bf84fc75 with current baselines). In three back-to-back `--update` runs, these six shots differed byte
   for byte between runs, and the other 20 never did. Each pair differed by 3–31 pixels, max channel Δ 1–4, and pixelmatch at the
@@ -959,14 +952,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Two local Linux WebKit runs on two CPUs passed without a lost-code retry (t-13417, web build `4d8706f62`).
   Watch for `the code field lost the code` and trace sign-in form renders if it returns. Remove after several clean
   CI WebKit runs. The separate Mac layout-seeding stall was fixed in `5c649d2a1`.
-- **`agora-node`'s `git::tests::a_checkpoint_is_reachable_only_with_every_commit_and_its_branch`** (WHITE, 2026-12-06, t-3387's
-  full `cargo test -p agora-node`): it failed once at `git.rs:5152` (the `checkpoint_reach(...).expect("reach")` of the test's own
-  repository); it passed alone right after. Probably a `git` child that was slow under the full run's load (Windows). Fix with a
-  proof if it shows again: print the error `checkpoint_reach` returned.
-- WHITE only, in a full parallel run (t-2154, 2026-12-05): in `cargo test -p agora-hub -p agora-node -p agora`,
-  `start_attach_stop_from_the_command_line` (`crates/agora/tests/cli.rs`) lost the first letter of its typed `stty size` (the shell ran
-  `tty size`). It passes alone, 3 of 3. It looks like timing under load (a key sent before the shell reads input), not a code change;
-  fix with a proof if it shows on another machine or in CI.
 - `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
   t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
   `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
@@ -974,45 +959,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   startup when they picked the same ports. Letting the OS choose the port passed 200/200 on two CPUs. The collision
   caused assertion failures, which do not explain the earlier SIGTERM. Keep the runner's termination log if it recurs.
 
-- `crates/agora/tests/hold_node.rs` `a_reattached_idle_agent_is_idle_not_unknown_even_when_its_screen_says_nothing`: "timed out waiting
-  for the idle state" (the 20 s `wait_for`) once on Windows CI (run on 1aa60f2e, a test-only change to another test), after passing on
-  the four Windows runs before it. Its agent is a PowerShell one-liner; a slow PowerShell start on a loaded runner is the likely cause.
-  It failed before any node restart; 5 of 5 alone on WHITE (3 s each), the other 15 hold_node tests passed in that run. The failure
-  now prints the state and the screen (dd5e0ef8); read them before widening the wait.
-
 - WebKit plugin focus failed twice in CI (46261157676, 46306576945). On recurrence record whether the frame
   kept the keyboard and whether the shortcut opened `/?safe#/demo`. The Chromium assertion changed in `c0bc66fe9`.
   WebKit already allowed the frame to stay mounted. In two isolated runs of the focus check on Linux WebKit 27.2
   (t-13417, web build `4d8706f62`), the frame stayed mounted, held the keyboard in 0/20 samples each time and the
   shortcut opened `/?safe#/demo` both times.
-
-- `crates/agora/tests/front_door.rs:330` `status_says_not_connected_while_the_hub_refuses_the_node` failed once on Windows CI (run on
-  d9f36145, a doc-comment-only commit): "The node could not leave the job of the terminal that started it … did not start within 20 s".
-  Again on Windows CI (run on d9f36145, a docs-only commit): "The node did not start within 20 s", after its note that it could not leave the terminal's job.
-  The first failed 15 s after the suite began, before the 20 s wait could run out, and no "could not start" line followed: the spawn
-  worked and the lock's process (the supervisor) was seen ended. Candidates: the supervisor missing the 5 s `HANDOFF` for the front
-  door's lock write, a refusal by the node child, or a binding failure under CI's job; each leaves a line in `node.log`. The front
-  door tests now print `logs/` when a start fails: read it on the next sighting before changing anything. Passes 11/11 on WHITE.
-  2026-12-06 (t-3357, white/agent-85): not reproduced on WHITE under load (120 runs of the test alone, 8 at once, plus 30 runs of the
-  whole suite, 3 suites at once, while browser runs went on), with the same "could not leave the job" path as CI. The suite's other
-  failures in those runs came from running suites side by side: `free_port` handed two suites the same port, so a front door met
-  the other suite's hub (`BadSignature`) or a hub never started (no `ca.pem`); one suite at a time, as CI runs it, cannot do that. Most
-  likely left: the supervisor giving up on the front door's handover (`supervise-handoff-lost` in `node.log`, 5 s `HANDOFF`) on a slow
-  runner. Still: read `node.log` on the next sighting first.
-
-- `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full
-  `agora-platform` + `agora-node` + `agora` run on WHITE (Windows, 2026-11-28, 19094f5d + the M2.6 Hello/watch fix, 6 jobs), then 3 of
-  3 alone and the whole file 37/37. Not looked into yet.
-
-- `crates/agora-node/tests/detection_gate.rs` `a_flickering_screen_is_said_idle_once_under_the_gate`: 1 in 2 full `agora-platform` +
-  `agora-node` + `agora` runs on WHITE (Windows, 2026-11-28, the M2.6 link version 3 branch, 6 jobs; 11.4 s against 7.8 s alone), then 3 of
-  3 alone and passing in the next full run; on the Mac once in the 0.3.54 gate's full workspace run (2026-12-04), where the ungated
-  control saw `[working, idle]`, missing all seven glimpses of the box. Cause found for the control: a glimpse was 150 ms, and the
-  node's screen check backs off while the screen stays the same (`agora-adapters/src/pacer.rs`: 100 ms, 200 ms after four alike
-  checks), so a tick stretched by a loaded machine skips it (about 2 to 6% in a model of the pacing with stretched ticks; 26 runs on
-  the Mac, under load and 16 at once, did not show it). Glimpses are now 350 ms (still under the gate's 600 ms), 0% in the same model.
-  Which assertion failed on WHITE was not kept: if it fails again, note it. A second `idle` for the gated agent would mean a 350 ms
-  frame outlasted 600 ms (a fake-agent sleep stretched by 250 ms or more).
 
 - **Two soft-wrap gaps the repaint keeps** (ADR-0100 Amendment A, accepted there with no fix planned; t-5171 fixed the wraps within
   the screen). A wrap at the kind 4/live boundary: the replay in `crates/agora-node/src/history.rs` ends without it (at 10x5,
@@ -1020,8 +971,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   joins it to `abcdefghij`). And xterm.js against Alacritty at scroll margins (margins 1-3 on five rows, `0123456789X` from row 5
   column 1: Alacritty wraps row 5 with no next row, Chromium's xterm marks row 5 a continuation of 4).
 
-- Windows `control.rs` timing: one more test seen on 0.3.40's main runs, name not recorded (the stuck-write test's 5 s budget is
-  now 20 s).
 - t-601 B (deferred): a node that was cut off (`link.unreachable`, macOS Local Network) could say so when it links again (the outage's
   code and length), so the window can explain a past gap. A new hello field or event: ADR and schema first. Low value once the link is
   back; the window's hint (below) covers the time it matters.
