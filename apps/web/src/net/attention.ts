@@ -160,6 +160,24 @@ export interface Waiting { readonly start: number; readonly done: number }
 export type RemindBook = ReadonlyMap<string, Waiting>;
 const MINUTE = 60_000;
 
+// t-13718: the computer's clock set back. The reminders' times are the computer's, so the waiting requests' starts move back with it, by
+// as much as the clock moved back beyond the time that passed (a steady clock, which no setting moves, tells how much passed): each
+// keeps its real waiting time and its next reminder, and a request that comes later is new. A clock set forward cannot be told from a
+// sleep (the steady clock stops during a Mac's sleep), so it counts as time that passed: one reminder for the slots it skipped.
+export interface ClockMark { readonly wall: number; readonly steady: number }
+/** Below this, the two clocks are taken to agree (timer and rounding drift). */
+export const CLOCK_SLACK_MS = 2_000;
+/** How far the computer's clock went back since `mark`, beyond the time that passed; 0 when it did not. */
+export function setBack(mark: ClockMark | undefined, now: ClockMark): number {
+  if (!mark) return 0;
+  const back = now.steady - mark.steady - (now.wall - mark.wall);
+  return back > CLOCK_SLACK_MS ? back : 0;
+}
+/** The book with every start moved back by `ms`. */
+export function shiftBook(book: RemindBook, ms: number): RemindBook {
+  return ms === 0 ? book : new Map([...book].map(([k, w]) => [k, { ...w, start: w.start - ms }]));
+}
+
 /** When `w`'s next reminder is due, or Infinity once it had them all (or reminders are off). */
 export function remindDue(w: Waiting, everyMin: number): number {
   return everyMin <= 0 || w.done >= REMIND_MAX ? Infinity : w.start + everyMin * MINUTE * (2 ** (w.done + 1) - 1);

@@ -231,3 +231,18 @@ describe('reminders about waiting requests', () => {
     expect(JSON.stringify(many)).not.toContain('Edit a.rs');
   });
 });
+
+describe('the computer clock set back (t-13718)', () => {
+  it('counts only a step back beyond the time that passed, and moves every start back by it', async () => {
+    const { setBack, shiftBook, CLOCK_SLACK_MS } = await import('./attention');
+    const mark = { wall: 1_000_000, steady: 50 };
+    expect(setBack(undefined, mark)).toBe(0);
+    expect(setBack(mark, { wall: 1_060_000, steady: 60_050 })).toBe(0); // a minute passed
+    expect(setBack(mark, { wall: 9_000_000, steady: 60_050 })).toBe(0); // a sleep, or a clock set forward
+    expect(setBack(mark, { wall: 1_000_000 + 5_000 - CLOCK_SLACK_MS, steady: 5_050 })).toBe(0); // drift within the slack
+    expect(setBack(mark, { wall: 1_005_000 - 86_400_000, steady: 5_050 })).toBe(86_400_000); // set back a day
+    const book = new Map([['a', { start: 900_000, done: 1 }]]);
+    expect(shiftBook(book, 0)).toBe(book);
+    expect([...shiftBook(book, 100_000)]).toEqual([['a', { start: 800_000, done: 1 }]]);
+  });
+});
