@@ -99,6 +99,71 @@ describe('Set up a flow (t-6005)', () => {
     expect(q('[data-flow-sign-identity]')?.textContent).toContain(`${read.flow.name} (${sha8})`);
   });
 
+  // t-13563: another window of the owner enables a change while this dialog is open: one line says so, the person's own text stays, the
+  // confirmation says it too, and Start again takes the current flow only when asked.
+  it('says a flow changed in another window, keeps the text typed here, and starts again from the current flow only on request', async () => {
+    const source = { ...fixedFlowSource('p', AT), team: () => ({ ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) }) };
+    const a = source.flow('p')!;
+    const aText = new TextEncoder().encode(LEAD_DEV_REVIEW_TOML);
+    const other = FLOW_TEMPLATES.find((tpl) => tpl.name !== 'lead-dev-review')!;
+    const read = (await import('./flowRead')).readFlow(new TextEncoder().encode(other.text));
+    if (!read.ok) throw new Error('template');
+    const b = { ...a, name: read.flow.name, sha: 'cd'.repeat(32), flow: read.flow, text: new TextEncoder().encode(other.text),
+      limits: { tasks: 3, stepsPerTask: 50, checksPerHour: 20 }, includeSkipPermissions: false };
+    host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const render = (current: typeof a) => act(() => root.render(<SetupFlowDialog source={source} flowKey="p" current={current} onClose={() => {}} />));
+    render({ ...a, text: aText, limits: { tasks: 10, stepsPerTask: 50, checksPerHour: 20 }, includeSkipPermissions: true });
+    expect(q('[data-flow-changed-elsewhere]')).toBeNull();
+    const steps = document.querySelectorAll('[data-flow-step]').length;
+    render(b);
+    expect(q('[data-flow-changed-elsewhere]')?.textContent).toContain('This flow was changed in another window after you opened Set up.');
+    expect(document.querySelectorAll('[data-flow-step]')).toHaveLength(steps);
+    await openConfirm();
+    expect(q('[data-flow-sign-changed-elsewhere]')?.textContent).toContain('this replaces that change');
+    act(() => q<HTMLButtonElement>('[data-flow-sign-cancel]')!.click());
+    act(() => q<HTMLButtonElement>('[data-flow-start-again]')!.click());
+    expect(document.querySelectorAll('[data-flow-step]')).toHaveLength(read.flow.steps.length);
+    expect(q('[data-flow-changed-elsewhere]')).toBeNull();
+    // Its limits and skip choice came along: what the other window took back is not signed again unseen.
+    await openConfirm();
+    expect(q('[data-flow-sign-limits]')!.textContent).toContain('3 tasks');
+    expect(q('[data-flow-sign-skip="off"]')).not.toBeNull();
+    expect(q('[data-flow-sign-changed-elsewhere]')).toBeNull();
+    act(() => q<HTMLButtonElement>('[data-flow-sign-cancel]')!.click());
+    // A window without the current flow's text says the change, with no button to start again from it.
+    const { text: _t, ...noText } = b;
+    render({ ...noText, sha: 'ef'.repeat(32) });
+    expect(q('[data-flow-changed-elsewhere]')).not.toBeNull();
+    expect(q('[data-flow-start-again]')).toBeNull();
+    act(() => root.unmount());
+  });
+
+  it('says no change of another window for its own signing, nor for a first flow enabled elsewhere (t-13563)', async () => {
+    const enable = vi.fn(() => new Promise<void>(() => {}));
+    const source = { ...fixedFlowSource('p', AT), enable, team: () => ({ ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) }) };
+    const a = source.flow('p')!;
+    host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const render = (current: typeof a | undefined) => act(() => root.render(<SetupFlowDialog source={source} flowKey="p" current={current} onClose={() => {}} />));
+    // This window signs; its own flow comes back as the current one before the enable answers.
+    render(a);
+    await openConfirm();
+    await act(async () => { q<HTMLButtonElement>('[data-flow-sign-go]')!.click(); await new Promise((r) => setTimeout(r, 15)); });
+    expect(enable).toHaveBeenCalledTimes(1);
+    render({ ...a, sha: 'ee'.repeat(32) });
+    expect(q('[data-flow-changed-elsewhere]')).toBeNull();
+    act(() => root.unmount());
+    // Opened with no flow in force, another window enables the first one: "This replaces …" says it, not a "changed" line.
+    host = document.createElement('div'); document.body.append(host);
+    const second = createRoot(host);
+    act(() => second.render(<SetupFlowDialog source={source} flowKey="p" current={undefined} onClose={() => {}} />));
+    act(() => second.render(<SetupFlowDialog source={source} flowKey="p" current={a} onClose={() => {}} />));
+    expect(q('[data-flow-changed-elsewhere]')).toBeNull();
+    expect(q('[data-flow-replace]')).not.toBeNull();
+    act(() => second.unmount());
+  });
+
   it('asks for a separate same-bytes confirmation with full signing summary before signing (t-6976)', async () => {
     const enable = vi.fn(async (_p: string, _r: FlowEnableRequest) => {});
     const team = {

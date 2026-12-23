@@ -6105,6 +6105,9 @@ flow-setup-title = Set up a flow
 flow-setup-signed = Signed with this device’s key
 flow-setup-replaces = This replaces { $name }. Tasks it already gave stay with their agents.
 flow-setup-replaces-keep = Tasks it already gave stay with their agents.
+flow-setup-changed-elsewhere = This flow was changed in another window after you opened Set up. Signing here replaces that change.
+flow-setup-start-again-current = Start again from the current flow
+flow-sign-changed-elsewhere = The flow was changed in another window after you opened Set up; this replaces that change.
 flow-setup-place = With the flows in force
 flow-setup-place-add = { $count ->
     [one] Add it beside the flow in force

@@ -5724,6 +5724,9 @@ flow-setup-title = Akış kur
 flow-setup-signed = Bu cihazın anahtarıyla imzalanır
 flow-setup-replaces = Bu, { $name } akışının yerini alır. Verdiği görevler ajanlarında kalır.
 flow-setup-replaces-keep = Verdiği görevler ajanlarında kalır.
+flow-setup-changed-elsewhere = Kurulumu açtıktan sonra bu akış başka bir pencerede değiştirildi. Burada imzalamak o değişikliğin yerine geçer.
+flow-setup-start-again-current = Geçerli akıştan yeniden başla
+flow-sign-changed-elsewhere = Kurulumu açtıktan sonra akış başka bir pencerede değiştirildi; bu, o değişikliğin yerine geçer.
 flow-setup-place = Yürürlükteki akışlarla
 flow-setup-place-add = { $count ->
     [one] Yürürlükteki akışın yanına ekle

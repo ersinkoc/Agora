@@ -248,6 +248,8 @@ interface PendingSign {
   expiresAtMs: number;
   includeSkipPermissions: boolean;
   replacing?: { name: string; state: FlowState; expiresAtMs?: number };
+  /** t-13563: the flow in force was changed in another window after this dialog opened. */
+  changedElsewhere?: true;
   /** ADR-0169 Amendment D (t-11088 c3): signed under v2, `''` added beside `beside`, a hash replacing that flow; absent, v1. */
   replaces?: string;
   beside?: string[];
@@ -272,6 +274,9 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const [from, setFrom] = useState<'template' | 'paste'>(startText ? 'paste' : 'template');
   const [text, setText] = useState(() => startText ? new TextDecoder().decode(startText) : LEAD_DEV_REVIEW_TOML);
   const [editing, setEditing] = useState(false);
+  // t-13563: the version of the flow in force this dialog opened on (or started again from); another window's change of it is said,
+  // never applied by itself, so the person's own text stays.
+  const [openedSha, setOpenedSha] = useState(current?.sha);
   const [template, setTemplate] = useState<string | undefined>(() => startText ? templateOf(new TextDecoder().decode(startText))?.name : 'lead-dev-review');
   /** The template the person chose while the text holds their own edits: it replaces them only after they confirm. */
   const [confirmReset, setConfirmReset] = useState<FlowTemplate>();
@@ -394,6 +399,20 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const placeReason = overlapped ? errorText('flow.overlap', { flow: visible(overlapped.flow), step: overlapped.step }) ?? t('flow-refused-overlap')
     : tooMany ? errorText('flow.too_many', { limit: MAX_FLOWS }) ?? t('flow-refused-too-many') : undefined;
   const replacing = manyChoice ? replaced : current && (current.state === 'enabled' || current.state === 'budget_spent') ? current : undefined;
+  // Only a flow this dialog opened on (opened on none, "This replaces …" says the new one), and never while this window's own signing is on
+  // its way (its own flow comes back as the current one before the enable answers).
+  const changedElsewhere = !!current && openedSha !== undefined && !busy && (current.state === 'enabled' || current.state === 'budget_spent')
+    && current.sha !== openedSha;
+  const currentText = current?.specialists?.text ?? current?.text;
+  const startAgain = changedElsewhere && current && currentText ? () => {
+    clearPending();
+    const s = new TextDecoder().decode(currentText);
+    setConfirmReset(undefined); setFrom('paste'); setText(s); setTemplate(templateOf(s)?.name); setEditing(false);
+    setPinned(new Map(current.specialists?.pins.map((p) => [p.slot, p])));
+    // Everything the other window signed: its parts, limits and skip choice too, so nothing it took back is signed again unseen.
+    setChosen(new Map()); setLimits(current.limits); setSkip(current.includeSkipPermissions);
+    setPlacement(current.sha); setOpenedSha(current.sha);
+  } : undefined;
   // Today's statement where the board cannot take several: it ends every flow in force, so each is named.
   const replacesAll = !manyChoice && inForce.length > 1 ? inForce.map((f) => f.name) : undefined;
   const reason = invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
@@ -450,6 +469,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
       machines: snapMachines, machineWarnings: snapWarnings, limits: snapLimits, hours: snapHours,
       issuedAtMs, expiresAtMs: issuedAtMs + snapHours * HOUR_MS, includeSkipPermissions: snapSkip,
       replacing: snapReplacing,
+      ...(changedElsewhere ? { changedElsewhere: true as const } : {}),
       ...(manyChoice ? { replaces: replaced?.sha ?? '', ...(replaced ? {} : { beside: beside.map((f) => f.name) }) } : {}),
       ...(replacesAll ? { replacesAll } : {}),
     };
@@ -529,6 +549,10 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
             {inForce.map((f) => <label key={f.sha} className="flow-place__option"><input type="radio" name="flow-place" value={f.sha} checked={replaced?.sha === f.sha}
               onChange={() => { clearPending(); setPlacement(f.sha); }} /><span>{t('flow-setup-place-replace', { name: visible(f.name) })}</span></label>)}
           </fieldset>}
+          {changedElsewhere && <div role="status" className="flow-replace flex flex-wrap items-center gap-2" data-flow-changed-elsewhere="">
+            <Icon name="warn" className="size-4 flex-none text-needs-you" /><span className="flex-1">{t('flow-setup-changed-elsewhere')}</span>
+            {startAgain && <Button size="sm" variant="secondary" disabled={locked} data-flow-start-again="" onClick={startAgain}>{t('flow-setup-start-again-current')}</Button>}
+          </div>}
           {replacing && <p className="flow-replace m-0" data-flow-replace=""><Icon name="warn" className="size-4 flex-none text-needs-you" />{t('flow-setup-replaces', { name: replacing.name })}</p>}
           {replacesAll && <p className="flow-replace m-0" data-flow-replace="all"><Icon name="warn" className="size-4 flex-none text-needs-you" />{t('flow-setup-replaces-all', { names: replacesAll.map(visible).join(', ') })}</p>}
           <div className="flow-setup__cols">
@@ -690,7 +714,7 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm, 
   onCancel: () => void;
   onConfirm: () => void;
 } & DialogReturnFocus) {
-  const { flow, sha8, takes, parts, checks, messages, edgeNotes, machines, machineWarnings, limits, issuedAtMs, expiresAtMs, includeSkipPermissions, replacing, beside, replacesAll } = pending;
+  const { flow, sha8, takes, parts, checks, messages, edgeNotes, machines, machineWarnings, limits, issuedAtMs, expiresAtMs, includeSkipPermissions, replacing, beside, replacesAll, changedElsewhere } = pending;
   const endTime = resetShortText(expiresAtMs, issuedAtMs);
   const stateKey = replacing ? `flow-state-${replacing.state.replace('_', '-')}` : undefined;
   const replacingLeft = replacing?.expiresAtMs && replacing.expiresAtMs > issuedAtMs ? (() => {
@@ -715,6 +739,8 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm, 
               : t('flow-sign-identity', { project, name: visible(flow.name), sha: sha8 ?? '…' })}
           </Dialog.Description>
           <div className="col-span-2 mt-2 grid gap-3">
+            {changedElsewhere && <p className="flow-replace m-0" data-flow-sign-changed-elsewhere="">
+              <Icon name="warn" className="size-4 flex-none text-danger" />{t('flow-sign-changed-elsewhere')}</p>}
             {replacing && stateKey && (
               <p className="flow-replace m-0" data-flow-sign-replaces="">
                 <Icon name="warn" className="size-4 flex-none text-danger" />
