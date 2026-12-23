@@ -115,6 +115,7 @@ install_main() {
 
     target=$(detect_target)
     have curl || have wget || die "curl or wget is needed"
+    have curl || wget_shows_redirects || die "this wget cannot check where a download comes from: install curl and run this again"
 
     case "$version" in
         *[!0-9.]*) die "not a release version: $version" ;;
@@ -517,8 +518,65 @@ fetch() {
     if have curl; then
         curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --max-time 300 -o "$2" "$1"
     else
-        wget --quiet --https-only --tries=3 --timeout=300 -O "$2" "$1"
+        wget_https "$1" "$2" > /dev/null
     fi
+}
+
+# wget follows a redirect to an address that is not https (its --https-only counts only for recursive downloads), so here each redirect is
+# read and followed by hand: https only, at most 5. Writes the file to `$2` (without one it only asks) and prints the last address.
+wget_https() {
+    hop_url="$1"
+    hop_count=0
+    while :; do
+        case "$hop_url" in
+            https://?*) ;;
+            *) say "the download was sent to an address that is not https ($(hop_shown))" >&2; hop_stop "${2:-}"; return 1 ;;
+        esac
+        hop_code=0
+        if [ -n "${2:-}" ]; then
+            LC_ALL=C wget -q -S --max-redirect=0 --tries=3 --timeout=300 -O "$2" "$hop_url" 2> "$tmp/wget.log" || hop_code=$?
+        else
+            LC_ALL=C wget -q -S --max-redirect=0 --tries=3 --timeout=60 --spider "$hop_url" 2> "$tmp/wget.log" || hop_code=$?
+        fi
+        # The last answer's status, and the address it names if it names one.
+        hop_status=$(tr -d '\r' < "$tmp/wget.log" | awk '/^ *HTTP\// { code = $2 } END { print code }')
+        hop_next=$(tr -d '\r' < "$tmp/wget.log" | awk 'tolower($1) == "location:" { to = $2 } END { print to }')
+        case "$hop_status/$hop_code/$hop_next" in
+            2??/0/) echo "$hop_url"; return 0 ;;
+            30[12378]/[1-9]*/?*) ;;
+            # A wget that followed the redirect by itself, or whose answer cannot be read, is not trusted with the rest.
+            */0/*) say "this wget does not show where a download comes from: install curl and run this again" >&2; hop_stop "${2:-}"; return 1 ;;
+            *) hop_stop "${2:-}"; return 1 ;;
+        esac
+        hop_count=$((hop_count + 1))
+        if [ "$hop_count" -gt 5 ]; then
+            say "the download was redirected more than 5 times ($(hop_shown))" >&2
+            hop_stop "${2:-}"
+            return 1
+        fi
+        case "$hop_next" in
+            //*) hop_url="https:$hop_next" ;;
+            /*) hop_host=${hop_url#https://}; hop_url="https://${hop_host%%[/?#]*}$hop_next" ;;
+            *) hop_url="$hop_next" ;;
+        esac
+    done
+}
+
+# The address of this step without what may stand before `@` or follow `?`, which can hold a secret.
+hop_shown() {
+    echo "${hop_url%%[?#]*}" | sed 's|^\([A-Za-z][A-Za-z0-9+.-]*://\)[^/]*@|\1|'
+}
+
+# Leaves nothing of a download that was given up.
+hop_stop() {
+    [ -z "$1" ] || rm -f "$1"
+}
+
+# Whether this wget can be told to stop at a redirect and to show it (busybox's cannot).
+wget_shows_redirects() {
+    wget_help=$(LC_ALL=C wget --help 2>&1 || true)
+    case "$wget_help" in *--max-redirect*) ;; *) return 1 ;; esac
+    case "$wget_help" in *--server-response*) ;; *) return 1 ;; esac
 }
 
 # Which address the files come from, as `base`, and `version` when none was named (`latest` of that address). With several addresses (the
@@ -579,8 +637,7 @@ latest_version() {
         where=$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 60 \
             -o /dev/null -w '%{url_effective}' "$base/latest" 2>> "$tmp/latest.err")
     else
-        where=$(wget --https-only --max-redirect=5 --server-response --spider "$base/latest" 2>&1 \
-            | awk '/^ *[Ll]ocation: /{l=$2} END{print l}' | tr -d '\r')
+        where=$(wget_https "$base/latest" 2>> "$tmp/latest.err") || where=""
     fi
     tag=${where%/}
     tag=${tag##*/}

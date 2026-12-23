@@ -6,7 +6,8 @@ you should see, see the [guides](guides/README.md).
 On Linux, use your own account with a writable home folder. For the command below you need `curl`, CA certificates
 and `ssh-keygen` from OpenSSH 8.1 or later to verify the release. On minimal Ubuntu or Debian systems, ask for
 `curl ca-certificates openssh-client`. On Fedora, the OpenSSH package is `openssh-clients`. If you already have
-`wget`, you can replace `curl -fsSL` with `wget -O-`. Install Git if you want to work in a checkout.
+GNU `wget`, you can replace `curl -fsSL` with `wget -O-`. BusyBox's `wget` (Alpine Linux) cannot check where a download
+comes from, so the installer asks for `curl` there. Install Git if you want to work in a checkout.
 You can start Agora by hand without systemd.
 
 1. **Get the `agora` binary**: `curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh` on Linux and

@@ -13,7 +13,8 @@ set -u
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
+server=""
+trap '[ -z "$server" ] || kill "$server" 2> /dev/null; rm -rf "$T"' EXIT
 mkdir -p "$T/fake" "$T/host" "$T/keys" "$T/nosession" "$T/session"
 : > "$T/session/gnome.desktop"
 
@@ -141,7 +142,7 @@ install() {
     fi
     # The desktop app is left out unless a case asks for it (AGORA_DESKTOP=auto is the script's default); the graphical session is
     # none unless T_DISPLAY (a display) or T_SESSIONS (a folder of session files) says so.
-    PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
+    PATH="${T_TOOLS-$T/fake:$PATH}" HOME="$T/home" AGORA_HOME="$T/home/.agora" AGORA_INSTALL_DIR="$T/dir" \
         AGORA_DESKTOP="${AGORA_DESKTOP-0}" DISPLAY="${T_DISPLAY-}" WAYLAND_DISPLAY="" AGORA_SESSION_DIRS="${T_SESSIONS-$T/nosession}" \
         sh "$T/install.sh" --no-modify-path --no-service "$@" > "$T/out" 2>&1
     echo $?
@@ -250,6 +251,147 @@ else
     failures=$((failures + 1))
 fi
 rm "$T/fake/wing"
+
+# Without curl: wget's redirects are followed one by one, over https only and at most 5. A PATH with every tool of this machine but curl
+# and wget, and a folder before it with the wget of the case.
+mkdir "$T/tools" "$T/wget"
+old_ifs=$IFS
+IFS=:
+for d in $PATH; do [ ! -d "$d" ] || ln -s "$d"/* "$T/tools/" 2> /dev/null; done
+IFS=$old_ifs
+rm -f "$T/tools/curl" "$T/tools/wget"
+# The fake host sends each download on through $T/hops other https addresses, and last to $T/last (https or http).
+cat > "$T/wget/wget" << WGET
+#!/bin/sh
+out=""; url=""; stop=0
+while [ \$# -gt 0 ]; do
+    case "\$1" in
+        --help) echo "--max-redirect=NUMBER --server-response"; exit 0 ;;
+        -O) out="\$2"; shift 2 ;;
+        --max-redirect=0) stop=1; shift ;;
+        -*) shift ;;
+        *) url="\$1"; shift ;;
+    esac
+done
+go() { printf '  HTTP/1.1 302 Found\\r\\n  location: %s\\r\\n' "\$1" >&2; [ -z "\$out" ] || echo "a page that says moved" > "\$out"; [ "\$stop" = 0 ] || [ -f "$T/follows" ] || exit 8; url="\$1"; }
+while :; do
+    echo "\$url" >> "$T/wget-urls"
+    file="\$(basename "\$(dirname "\$url")")/\$(basename "\$url")"
+    case "\$url" in
+        */latest) go "/ersinkoc/Agora/releases/tag/v\$(cat "$T/latest")" ;;
+        */tag/*) break ;;
+        https://github.com/*) go "https://hop.example/1/\$file?key=secret" ;;
+        https://hop.example/*)
+            n=\${url#https://hop.example/}; n=\${n%%/*}; file=\${file%%\?*}
+            if [ "\$n" -lt "\$(cat "$T/hops")" ]; then go "https://hop.example/\$((n + 1))/\$file?key=secret"; else go "\$(cat "$T/last")://me:key=secret@files.example/\$file?key=secret"; fi ;;
+        *) break ;;
+    esac
+done
+file=\${file%%\?*}
+case "\$url" in */tag/*) ;; *) [ -f "$T/host/\$file" ] || { echo "  HTTP/1.1 404 Not Found" >&2; exit 8; } ;; esac
+echo "  HTTP/1.1 200 OK" >&2
+[ -z "\$out" ] || cp "$T/host/\$file" "\$out"
+WGET
+chmod 755 "$T/wget/wget"
+said() { # case, words the installer must have said
+    if grep -qF -- "$2" "$T/out"; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1: not said: $2"
+        sed 's/^/     /' "$T/out"
+        failures=$((failures + 1))
+    fi
+}
+echo 0.3.51 > "$T/latest"
+wget_tools="$T/wget:$T/tools"
+echo 1 > "$T/hops"
+echo https > "$T/last"
+expect "wget: a release behind https redirects installs" ok "Agora 0.3.51" "$(T_TOOLS="$wget_tools" install "" --version 0.3.51)"
+expect "wget: the newest release is found and installs" ok "Agora 0.3.51" "$(T_TOOLS="$wget_tools" install "")"
+echo 4 > "$T/hops"
+expect "wget: five redirects are followed" ok "Agora 0.3.51" "$(T_TOOLS="$wget_tools" install "" --version 0.3.51)"
+echo 5 > "$T/hops"
+expect "wget: a sixth redirect is refused" refused none "$(T_TOOLS="$wget_tools" install "" --version 0.3.51)"
+said "wget: and the reason is said" "the download was redirected more than 5 times (https://hop.example/5/"
+echo 1 > "$T/hops"
+echo http > "$T/last"
+: > "$T/wget-urls"
+expect "wget: a redirect to an address that is not https is refused" refused none "$(T_TOOLS="$wget_tools" install "" --version 0.3.51)"
+said "wget: and the address is named" "the download was sent to an address that is not https (http://files.example/"
+if grep -q 'key=secret' "$T/out" || grep -q '^http:' "$T/wget-urls"; then
+    echo "FAIL wget: the http address was asked, or what follows its ? was shown"
+    failures=$((failures + 1))
+else
+    echo "ok   wget: the http address is never asked, and what follows its ? is not shown"
+fi
+: > "$T/follows"
+expect "wget: one that follows redirects by itself is refused" refused none "$(T_TOOLS="$wget_tools" install "" --version 0.3.51)"
+said "wget: and curl is asked for" "install curl"
+rm "$T/follows"
+printf '#!/bin/sh\necho "Usage: wget [-cqS] [--spider] [-O FILE] URL..." >&2\nexit 1\n' > "$T/wget/wget"
+expect "wget: one that cannot stop at a redirect is refused" refused none "$(T_TOOLS="$wget_tools" install "" --version 0.3.51)"
+said "wget: and curl is asked for there too" "this wget cannot check where a download comes from: install curl"
+
+# The same with this machine's own wget against a local https server.
+real_wget=$(command -v wget 2> /dev/null || true)
+if [ -n "$real_wget" ] && wget --help 2>&1 | grep -q -- --max-redirect && command -v python3 > /dev/null 2>&1 && command -v openssl > /dev/null 2>&1 \
+    && openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/tls.key" -out "$T/tls.pem" -days 2 -subj /CN=localhost \
+        -addext 'subjectAltName=IP:127.0.0.1' > /dev/null 2>&1; then
+    rm "$T/wget/wget"
+    ln -s "$real_wget" "$T/wget/wget"
+    echo "ca_certificate = $T/tls.pem" > "$T/wgetrc"
+    cat > "$T/server.py" << 'PY'
+import http.server, os, ssl, sys, threading
+root = sys.argv[1]
+class Plain(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_HEAD(self): self.do_GET()
+    def go(self, to):
+        self.send_response(302); self.send_header('Location', to); self.send_header('Content-Length', '0'); self.end_headers()
+    def file(self):
+        try: body = open(os.path.join(root, 'host', *self.path.split('/')[-2:]), 'rb').read()
+        except OSError: return self.send_error(404)
+        self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers()
+        if self.command == 'GET': self.wfile.write(body)
+    def do_GET(self): self.file()
+class Tls(Plain):
+    def do_GET(self):
+        last = open(os.path.join(root, 'last')).read().strip()
+        if self.path == '/releases/latest': self.go('/releases/tag/v' + open(os.path.join(root, 'latest')).read().strip())
+        elif '/tag/' in self.path: self.send_response(200); self.send_header('Content-Length', '0'); self.end_headers()
+        elif self.path.startswith('/releases/'):
+            port = self.server.server_port if last == 'https' else plain.server_port
+            self.go('%s://127.0.0.1:%d/files/%s' % (last, port, '/'.join(self.path.split('/')[-2:])))
+        else: self.file()
+plain = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Plain)
+tls = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Tls)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(os.path.join(root, 'tls.pem'), os.path.join(root, 'tls.key'))
+tls.socket = context.wrap_socket(tls.socket, server_side=True)
+threading.Thread(target=plain.serve_forever, daemon=True).start()
+open(os.path.join(root, 'port.new'), 'w').write(str(tls.server_port))
+os.rename(os.path.join(root, 'port.new'), os.path.join(root, 'port'))
+tls.serve_forever()
+PY
+    python3 "$T/server.py" "$T" > /dev/null 2>&1 &
+    server=$!
+    waited=0
+    while [ ! -f "$T/port" ] && [ "$waited" -lt 50 ]; do sleep 0.2; waited=$((waited + 1)); done
+    from="https://127.0.0.1:$(cat "$T/port" 2> /dev/null)/releases"
+    echo https > "$T/last"
+    expect "this machine's wget: the newest release installs over https" ok "Agora 0.3.51" \
+        "$(T_TOOLS="$wget_tools" WGETRC="$T/wgetrc" install "" --base-url "$from")"
+    echo http > "$T/last"
+    expect "this machine's wget: a redirect to http is refused" refused none \
+        "$(T_TOOLS="$wget_tools" WGETRC="$T/wgetrc" install "" --version 0.3.51 --base-url "$from")"
+    said "this machine's wget: and the address is named" "the download was sent to an address that is not https (http://127.0.0.1:"
+    kill "$server" 2> /dev/null
+    wait "$server" 2> /dev/null
+    server=""
+else
+    echo "skip this machine's wget (needs wget with --max-redirect, python3 and openssl)"
+fi
+rm -f "$T/latest"
 
 # The genuine manifest of 0.3.51, with an older signed program served under its tag.
 genuine=$(sha "$T/host/v0.3.51/$name")
