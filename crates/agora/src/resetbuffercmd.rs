@@ -31,7 +31,7 @@ pub(crate) fn reset_buffer(say: &Say, o: &Opts) -> ExitCode {
                 return ExitCode::from(1);
             }
         };
-    match lock.try_lock() {
+    match agora_node::daemon::try_lock_data(&lock) {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => {
             say.err(key!("cli-reset-buffer-node-running"), &[]);

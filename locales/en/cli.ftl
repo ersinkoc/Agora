@@ -144,7 +144,9 @@ cli-agent-list-empty = No agents on this machine.
 cli-agent-kinds-empty = No agent descriptions on this machine.
 cli-terminal-detached = Detached from { $agent_id }.
 cli-attach-needs-terminal = Attaching needs an interactive terminal.
-cli-node-not-running = No local service is listening at { $socket }. Start it with "agora node run".
+cli-node-not-running = No local service is listening at { $socket }. Start it with "agora".
+cli-node-not-answering = The local service is running, but it does not answer at { $socket }. It may be just starting or stopping; try again in a moment. If this stays, run "agora doctor" to see why. Do not start a second one.
+cli-node-closed = The local service closed the connection before it answered, so it is not known whether it did this. It may be stopping, or it may have too many files open. Look again in a moment; if this stays, run "agora doctor".
 cli-node-refused = The local service at { $socket } refused this process. The local service accepts only its own user, and never a confined agent; run the command as the user who started the local service.
 cli-node-shutdown-hold = Saving the agents' state before the shutdown
 cli-node-needs-token = The local service asks for its control token, which only the user who started the local service can read, and this process could not present one. A confined agent cannot use the local service’s control socket.
@@ -310,7 +312,7 @@ doctor-node = A local service is running at { $detail }.
 doctor-standby-revoked = Your Agora says this machine was removed from it, and this machine still keeps a standby copy in { $detail }. It is kept on purpose (an Agora cannot make it delete it); remove the folder by hand if it should go.
 doctor-standby-schema = Your Agora does not serve this machine's standby copy: its Agora writes another format. Update Agora on this machine.
 doctor-standby-copy-broken = The standby copy in { $detail } cannot be read or written. Check the folder and the free space.
-doctor-node-not-running = No local service is running at { $detail }. Start one with "agora node run".
+doctor-node-not-running = No local service is running at { $detail }. Start it with "agora".
 doctor-manifests = { $detail ->
         [one] 1 agent description loaded.
        *[other] { $detail } agent descriptions loaded.
@@ -1061,9 +1063,9 @@ doctor-root-update-marker-blocked = The root updater could not claim the update 
 doctor-root-update-blocked = The root updater could not apply the release ({ $detail }).
 doctor-root-update-inbox = The root updater inbox is unavailable to this account ({ $detail }). Use the manual administrator step.
 doctor-root-update-status = The Linux root updater status is unavailable ({ $detail }).
-cli-root-update-watcher-inactive = The root updater is paused or its watcher failed (root_update.watcher_inactive), so this release was not queued. An administrator can start the watcher with `sudo systemctl start agora-root-step.path`; then run agora update again.
-doctor-root-update-stuck = A release waits for the Linux root updater, but its watcher has stopped ({ $detail }), so nothing installs it. An administrator can start the updater now with sudo systemctl start agora-root-step.service, and then the watcher with sudo systemctl start agora-root-step.path. If the watcher fails with “Too many open files”, the system has no file watcher left for root (fs.inotify.max_user_instances).
-doctor-root-update-watcher = The root updater watcher is inactive ({ $detail }), so the next release is not installed by itself. An administrator can start it with sudo systemctl start agora-root-step.path. If it fails with “Too many open files”, the system has no file watcher left for root (fs.inotify.max_user_instances).
+cli-root-update-watcher-inactive = The root updater is paused or its watcher failed (root_update.watcher_inactive), so this release was not queued. An administrator can start the watcher with `sudo systemctl start agora-root-step.path`; then run agora update again. If the watcher does not start, run agora doctor.
+doctor-root-update-stuck = A release waits for the Linux root updater, but its watcher has stopped ({ $detail }), so nothing installs it. An administrator can start the updater now with sudo systemctl start agora-root-step.service, and then the watcher with sudo systemctl start agora-root-step.path. If the watcher stops again with “Too many open files”, the system has no file watcher left for root (fs.inotify.max_user_instances).
+doctor-root-update-watcher = The root updater watcher is inactive ({ $detail }), so the next release is not installed by itself. An administrator can start it with sudo systemctl start agora-root-step.path. If it stops again with “Too many open files”, the system has no file watcher left for root (fs.inotify.max_user_instances).
 doctor-root-update-service-folder = The Agora folder the login services run cannot be read from their registration ({ $detail }), so agora update does not hand releases to the root updater. Reinstall them with agora service install.
 doctor-host-events-unknown = In the last hour, agents in host mode here reported { $count ->
         [one] an event name

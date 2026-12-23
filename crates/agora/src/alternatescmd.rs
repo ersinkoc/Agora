@@ -32,7 +32,7 @@ pub(crate) fn trust(say: &Say, o: &Opts) -> ExitCode {
         say.err(key!("cli-alternates-invalid"), &[]);
         return ExitCode::from(1);
     };
-    let Ok(Some(list)) = node_agents(&socket_path(o)) else {
+    let Ok(Some(list)) = node_agents(&socket_path(o), &data) else {
         say.err(key!("cli-alternates-node-required"), &[]);
         return ExitCode::from(1);
     };

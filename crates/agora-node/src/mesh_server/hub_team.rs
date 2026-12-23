@@ -1017,7 +1017,7 @@ pub fn reset_kept(data_dir: &Path, project: &str) -> Result<Option<KeptNumbers>,
     }
     let lock = agora_platform::open_lock_private(&data_dir.join(crate::daemon::HOME_LOCK_FILE))
         .map_err(ResetKeptRefused::Io)?;
-    match lock.try_lock() {
+    match crate::daemon::try_lock_data(&lock) {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => return Err(ResetKeptRefused::Running),
         Err(std::fs::TryLockError::Error(e)) => return Err(ResetKeptRefused::Io(e)),

@@ -344,6 +344,17 @@ fn a_node_without_room_for_files_says_so_and_goes_on() {
     println!("{refused:#?}");
     let (_, list) = rig.cli(&["agent", "list"]);
     println!("{list}");
+    // The table full to the last place: the node takes no connection, and a command says that it runs, not to start another.
+    let held: Vec<_> = (0..100)
+        .map_while(|_| std::os::unix::net::UnixStream::connect(rig.home.join("node.sock")).ok())
+        .collect();
+    let (ok, said) = rig.cli(&["agent", "list"]);
+    println!("{} connections held: {said}", held.len());
+    assert!(
+        ok || said.contains("The local service"),
+        "neither an answer nor why there is none: {said}"
+    );
+    drop(held);
     for agent in ["agent-1", "agent-2", "agent-3"] {
         let (ok, said) = rig.cli(&["agent", "stop", agent]);
         assert!(ok, "{agent}: {said}");

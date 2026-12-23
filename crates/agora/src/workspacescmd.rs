@@ -103,15 +103,16 @@ fn line(w: &Listed, now_ms: u64) -> String {
     )
 }
 
-/// What the node says runs where, when it runs. `Ok(None)`: no node listens; `Err`: one does and could not be asked.
-pub(crate) fn node_agents(socket: &Path) -> Result<Option<v1::AgentListResult>, ()> {
+/// What the node of the data folder `data` says runs where, when it runs. `Ok(None)`: no node runs; `Err`: one does and could not be
+/// asked, also one that refuses the connection because it can open no more files (t-13471): its lock on `data` tells.
+pub(crate) fn node_agents(socket: &Path, data: &Path) -> Result<Option<v1::AgentListResult>, ()> {
     let mut c = match Client::connect(socket) {
         Ok(c) => c,
         Err(e)
             if matches!(
                 e.kind(),
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            ) =>
+            ) && !crate::node_holds_data(data) =>
         {
             return Ok(None)
         }
@@ -132,7 +133,7 @@ fn users(data: &Path, socket: &Path) -> Users {
         return Users::unknown();
     };
     let mut u = Users::from_ledger(&entries);
-    match node_agents(socket) {
+    match node_agents(socket, data) {
         Ok(Some(list)) => {
             for a in list.agents.iter().filter(|a| a.running) {
                 u.busy(Path::new(&a.worktree_id));
@@ -200,7 +201,7 @@ pub(crate) fn clean(say: &Say, o: &Opts) -> ExitCode {
         return ExitCode::from(1);
     }
     let socket = socket_path(o);
-    if node_agents(&socket).is_err() {
+    if node_agents(&socket, &data).is_err() {
         // A node runs and cannot be asked who works where: nothing is removed.
         say.err(key!("cli-workspaces-node-unasked"), &[]);
         return ExitCode::from(1);
@@ -260,8 +261,29 @@ pub(crate) fn clean(say: &Say, o: &Opts) -> ExitCode {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// t-13471: a node that takes no connection still runs: who works where is not known, and nothing may be removed. Without one, it is.
+    #[test]
+    fn a_running_node_that_refuses_is_not_taken_for_none() {
+        let home = std::env::temp_dir().join(format!("agora-ws-refuses-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let socket = home.join("node.sock");
+        assert!(matches!(node_agents(&socket, &data), Ok(None)));
+        let lock =
+            agora_platform::open_lock_private(&data.join(agora_node::daemon::HOME_LOCK_FILE))
+                .unwrap();
+        lock.try_lock().unwrap();
+        assert!(node_agents(&socket, &data).is_err());
+        drop(lock);
+        crate::unreachable_tests::wait_for_free_data(&data);
+        assert!(matches!(node_agents(&socket, &data), Ok(None)));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn ages_read_days_hours_and_minutes() {

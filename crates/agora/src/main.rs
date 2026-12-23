@@ -1919,18 +1919,42 @@ fn connect(say: &Say, o: &Opts) -> Result<Client, ExitCode> {
 }
 
 /// Why the node's control socket could not be opened: refused (another user, or a confined agent: the socket is owner-only and a
-/// sandbox may not reach it, T16) is not the same as no node at all, and saying "no node is listening" for it hides a refusal.
-fn unreachable_key(e: &std::io::Error) -> &'static str {
+/// sandbox may not reach it, T16) is not the same as no node at all, and saying "no node is listening" for it hides a refusal. Nor is a
+/// node that `runs` but takes no connection (its table of open files is full, it is just starting or stopping): the advice to start one
+/// would bring a second node.
+fn unreachable_key(e: &std::io::Error, runs: impl FnOnce() -> bool) -> &'static str {
     if e.kind() == std::io::ErrorKind::PermissionDenied {
         key!("cli-node-refused")
+    } else if runs() {
+        key!("cli-node-not-answering")
     } else {
         key!("cli-node-not-running")
     }
 }
 
+/// Whether a running node holds the data folder beside its socket (its `data.lock`). `false` when that cannot be told: a node with its
+/// data folder or its socket elsewhere.
+fn node_runs_beside(socket: &std::path::Path) -> bool {
+    socket
+        .parent()
+        .is_some_and(|home| node_holds_data(&home.join("data")))
+}
+
+/// Whether a running node holds the data folder `data`, told by its lock there. Reads only: a missing lock file is not made.
+pub(crate) fn node_holds_data(data: &std::path::Path) -> bool {
+    std::fs::File::open(data.join(agora_node::daemon::HOME_LOCK_FILE)).is_ok_and(|lock| {
+        // Shared, and let go at once: a node that starts meanwhile waits a second for it (`own_data_dir`), a command that needs the
+        // folder of a stopped node a moment (`try_lock_data`).
+        matches!(
+            lock.try_lock_shared(),
+            Err(std::fs::TryLockError::WouldBlock)
+        )
+    })
+}
+
 fn say_unreachable(say: &Say, path: &std::path::Path, e: &std::io::Error) {
     say.err(
-        unreachable_key(e),
+        unreachable_key(e, || node_runs_beside(path)),
         &[("socket", path.display().to_string().into())],
     );
 }
@@ -1949,8 +1973,23 @@ fn call(say: &Say, c: &mut Client, cmd: Cmd) -> Result<v1::CommandOk, ExitCode> 
             Err(ExitCode::from(1))
         }
         Err(e) => {
-            err_line(&e.to_string());
+            say_unanswered(say, &e);
             Err(ExitCode::from(1))
+        }
+    }
+}
+
+/// Why a command sent to the node got no answer. A node that closes the connection first (its table of open files is full, or it is
+/// stopping) may or may not have carried the command out, so that is said, not the system's "Connection reset by peer" (t-13471).
+fn say_unanswered(say: &Say, e: &std::io::Error) {
+    use std::io::ErrorKind;
+    match e.kind() {
+        ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::BrokenPipe
+        | ErrorKind::UnexpectedEof => say.err(key!("cli-node-closed"), &[]),
+        _ => {
+            err_line(&e.to_string());
         }
     }
 }
@@ -2136,7 +2175,7 @@ fn first_prompt(say: &Say, c: &mut Client, agent_id: &str, text: String) -> bool
                 false
             }
             Err(e) => {
-                err_line(&e.to_string());
+                say_unanswered(say, &e);
                 false
             }
         };
@@ -2439,7 +2478,7 @@ fn terminal_attach(say: &Say, o: &Opts) -> ExitCode {
         }
         Err(e) => {
             drop(raw);
-            err_line(&e.to_string());
+            say_unanswered(say, &e);
             return ExitCode::from(1);
         }
     }
@@ -2622,6 +2661,7 @@ mod host_keyboard_tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod unreachable_tests {
     use super::*;
     use std::io::{Error, ErrorKind};
@@ -2629,21 +2669,72 @@ mod unreachable_tests {
     #[test]
     fn a_refused_control_socket_is_not_worded_as_a_stopped_node() {
         assert_eq!(
-            unreachable_key(&Error::from(ErrorKind::PermissionDenied)),
+            unreachable_key(&Error::from(ErrorKind::PermissionDenied), || true),
             "cli-node-refused"
         );
         assert_eq!(
-            unreachable_key(&Error::from(ErrorKind::NotFound)),
+            unreachable_key(&Error::from(ErrorKind::NotFound), || false),
             "cli-node-not-running"
         );
         assert_eq!(
-            unreachable_key(&Error::from(ErrorKind::ConnectionRefused)),
+            unreachable_key(&Error::from(ErrorKind::ConnectionRefused), || false),
             "cli-node-not-running"
         );
+        for kind in [ErrorKind::ConnectionRefused, ErrorKind::NotFound] {
+            assert_eq!(
+                unreachable_key(&Error::from(kind), || true),
+                "cli-node-not-answering"
+            );
+        }
         for c in [Catalog::english(), Catalog::turkish()] {
             let t = c.render("cli-node-refused", &[("socket", "S".into())]);
             assert!(t.as_deref().is_some_and(|t| t.contains('S')), "{t:?}");
         }
+    }
+
+    /// A lock let go is free once no process another test forks meanwhile still holds the file it inherited.
+    pub(crate) fn wait_for_free_data(data: &std::path::Path) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while node_holds_data(data) {
+            assert!(std::time::Instant::now() < until, "the lock stays held");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// The data folder's lock tells a running node from none; looking makes no file and leaves the lock free.
+    #[test]
+    fn a_running_node_is_known_by_the_lock_on_its_data_folder() {
+        let home = std::env::temp_dir().join(format!("agora-runs-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (socket, data) = (home.join("node.sock"), home.join("data"));
+        std::fs::create_dir_all(&data).unwrap();
+        let at = data.join(agora_node::daemon::HOME_LOCK_FILE);
+        assert!(!node_runs_beside(&socket));
+        assert!(!at.exists(), "looking made the file");
+        let lock = agora_platform::open_lock_private(&at).unwrap();
+        assert!(!node_runs_beside(&socket), "a stopped node's file");
+        lock.try_lock().unwrap();
+        assert!(node_runs_beside(&socket));
+        drop(lock);
+        wait_for_free_data(&data);
+        // A command that needs a stopped node's folder outlasts a look, and still refuses a running node.
+        let look = std::fs::File::open(&at).unwrap();
+        look.try_lock_shared().unwrap();
+        let ends = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            drop(look);
+        });
+        let command = agora_platform::open_lock_private(&at).unwrap();
+        agora_node::daemon::try_lock_data(&command).unwrap();
+        ends.join().unwrap();
+        let second = agora_platform::open_lock_private(&at).unwrap();
+        assert!(matches!(
+            agora_node::daemon::try_lock_data(&second),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        drop((command, second));
+        wait_for_free_data(&data);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// The doctor's audit (2026-12-17): every doctor line that asks for a restart of the local service names the command a person

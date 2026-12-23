@@ -1787,6 +1787,20 @@ pub const HOME_LOCK_FILE: &str = "data.lock";
 /// own program (a moment), so a node started right after another stopped may find it still held; a running node holds it for good.
 const HOME_LOCK_WAIT: Duration = Duration::from_secs(1);
 
+/// Takes the lock of an open [`HOME_LOCK_FILE`] for a command that works on a stopped node's data folder; `WouldBlock` while a node
+/// runs. Tried again for a moment: a command that only looks whether a node runs holds it for an instant (t-13471).
+pub fn try_lock_data(file: &fs::File) -> Result<(), fs::TryLockError> {
+    let until = Instant::now() + Duration::from_millis(200);
+    loop {
+        match file.try_lock() {
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            tried => return tried,
+        }
+    }
+}
+
 /// F2040: locks [`HOME_LOCK_FILE`] in `data_dir` for this node; `AddrInUse` while another node holds it (as a second bind of the control
 /// socket fails).
 fn own_data_dir(data_dir: &Path) -> io::Result<fs::File> {

@@ -1155,14 +1155,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   heavier one marks finished. By eye in Chromium's colour-blindness simulation, both themes, not measured. Working, needs you, failed and
   not known keep their own shape. The state's word is in the ring's tooltip everywhere (`StateAvatar`), and beside it or read aloud in most
   places. Neither state asks anything of the person.
-- **With the local service's table of open files full, `agora agent prompt` (and any command that needs the service) says "No local service is
-  listening … Start it with `agora node run`"** (t-13471, seen on a scratch node under a hard limit of 120): the connection is refused, not
-  absent, and a person who follows the advice starts a second one. `agora status` and `agora doctor` name the cause.
 - **The first look at the devices' limits after a start does not tell an unreadable file from an empty one** (t-13471, read, not
   seen): `DeviceLimits` compares later looks only. The standing grants and shared items do tell (F518622).
-- **A conversation that moved in place is written without the run it was seen in** (t-13637, read, not seen): `moved_tick` in
-  `moved_sessions.rs` calls `set_moved`, so one found just before a person restarts the agent can go over the new run's entry until the
-  loop's next turn, 100 ms later, writes what that run has. A way: name the run, as `record_running` does.
 - **A stopped hub with its own certificate authority accepts another hub's database through `hub restore`** (t-13672,
   published 0.3.95, reproduced in private scratch homes). It reports success and keeps the previous database beside the restored
   one, but the authority does not belong to that history, so enrolled machines cannot treat it as the old hub. The new restore
