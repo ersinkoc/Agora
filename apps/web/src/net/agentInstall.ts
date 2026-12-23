@@ -1,6 +1,8 @@
 import type { agora } from '../gen/agora';
 import { toHex, type Device } from './approval';
 import { num, type MachineModel } from './view';
+import { t } from '../i18n';
+import { refusalOf, refusalSentence, UNCERTAIN, type Outcome, type Refusal } from './errorText';
 
 // ADR-0142: installing an agent program on a machine from the window. The machine plans the install from its own signed list; the window
 // shows every field of that plan, checks that the hash it is asked to sign is the hash of exactly those fields, and this device signs it
@@ -167,6 +169,17 @@ export function sourceHost(url: string): string {
 
 /** How an install ended, as the machine recorded it (`AgentInstallFinished`). */
 export interface InstallFinished { node: string; installId: string; name: string; version: string; previous: string; code: string; detail: string }
+
+export const INSTALL_OUTCOME: Outcome = { general: 'install-err-other', notDone: 'install-not-done', uncertain: 'install-uncertain' };
+/** A refused install as the window keeps it (t-13602): its own key, or the refusal when the window has only its general words for it or
+ *  the install may have started after all. */
+export type InstallProblem = string | Refusal;
+export function installProblem(e: unknown): InstallProblem {
+  const refusal = refusalOf(e);
+  const key = installErrorKey(refusal?.code);
+  return refusal && (key === INSTALL_OUTCOME.general || UNCERTAIN.has(refusal.code)) ? refusal : key;
+}
+export const installText = (p: InstallProblem): string => (typeof p === 'string' ? t(p) : refusalSentence(p, INSTALL_OUTCOME));
 
 /** The locale key of an install refusal or failure (`agent.install.*` and the few others an install can meet). */
 export function installErrorKey(code: string | undefined): string {

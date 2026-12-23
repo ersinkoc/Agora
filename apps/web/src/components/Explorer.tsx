@@ -12,7 +12,8 @@ import type { MenuItem } from '../layout/Menu';
 import { mergeHandlers } from '../layout/ContextMenu';
 import { getLanguage, t } from '../i18n';
 import { LimitChip } from './Quota';
-import { forgetReasonKey } from '../net/forget';
+import { forgetWords } from '../net/forget';
+import type { Refusal } from '../net/errorText';
 import { resumeReasonKey } from '../net/directory';
 import { agentKind, endedWithError, helperTree, machineKey, sharesName, type AgentTileModel, type ResumeAction } from '../model';
 import { kindWords, visible, type MachineModel } from '../net/view';
@@ -216,7 +217,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   onDismiss: (ids: string[]) => void;
   // Removing a closed agent here asks the hub to forget it for every client (ADR-0053), not only this browser.
   everyone?: boolean;
-  forgetError?: string;
+  forgetError?: string | Refusal;
   // ADR-0060: agents that were running when their machine stopped are listed under it with Resume (or Start again).
   onResume?: (agent: AgentTileModel, action: ResumeAction) => void;
   resuming?: string;
@@ -626,7 +627,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
           <Button variant="ghost" size="sm" className="me-1" onClick={() => onDismiss(closed.map((a) => a.id))} aria-label={t('closed-clear')} title={everyone ? t('closed-clear-everyone') : undefined}>{t('closed-clear-short')}</Button>
         </div>
         {(forgetError || !folded.has('~closed')) && <div className="ide-group__body">
-        {forgetError && <p role="alert" className="m-0 px-2 py-1 text-xs text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</p>}
+        {forgetError && <p role="alert" className="m-0 px-2 py-1 text-xs text-danger">{forgetWords(forgetError)}</p>}
         {!folded.has('~closed') && <ExplorerRows {...rowWindow} items={closed} idOf={agentId} renderRow={a => {
           const design = viewOf(a).layout;
           const layout = showsEnd(design) ? design : undefined;

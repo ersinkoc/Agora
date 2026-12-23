@@ -2,12 +2,13 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { NODE_BACK_WITHIN_MS, RESTART_BACK_WITHIN_MS, restartAgentsLines, restartErrorKey, restartable } from '../net/nodeRestart';
+import { NODE_BACK_WITHIN_MS, RESTART_BACK_WITHIN_MS, restartAgentsLines, restartable, restartWords } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
 import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { isolated } from './pairChoice';
+import { stringParams } from '../net/errorText';
 
 /** Where a restart from the window stands, from what the window sees of the machine after it was sent: its link went away, then a newer
  *  one came up. `waiting` until then, `late` once that took longer than [`RESTART_BACK_WITHIN_MS`]. The hub's own machine (t-10673): the
@@ -43,7 +44,7 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
   onClose: () => void;
 } & DialogReturnFocus) {
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<{ code: string; retry?: number }>();
+  const [failure, setFailure] = useState<{ code: string; params?: Record<string, string>; unanswered?: boolean; retry?: number }>();
   const [sent, setSent] = useState<{ gen: number; atMs: number; away: boolean; hubBackAt?: number }>();
   const [now, setNow] = useState(() => Date.now());
   const busyRef = useRef(false);
@@ -92,7 +93,7 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
     } catch (e) {
       const err = e as { code?: string; params?: Record<string, unknown> };
       const retry = Number(err?.params?.retry_after_s);
-      if (genRef.current === reqGen) setFailure({ code: err?.code ?? 'error', ...(Number.isFinite(retry) && retry > 0 ? { retry } : {}) });
+      if (genRef.current === reqGen) setFailure({ code: err?.code ?? 'error', params: stringParams(e), ...(typeof (e as { unanswered?: unknown })?.unanswered === 'boolean' ? { unanswered: (e as { unanswered: boolean }).unanswered } : {}), ...(Number.isFinite(retry) && retry > 0 ? { retry } : {}) });
     } finally {
       if (genRef.current === reqGen) {
         busyRef.current = false;
@@ -135,7 +136,7 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
             {failure && <p role="alert" className="m-0 text-danger">
               {failure.code === 'node.restart_too_soon' && failure.retry
                 ? t('machine-restart-err-too-soon-in', { seconds: failure.retry })
-                : t(restartErrorKey(failure.code))}
+                : restartWords(failure, machine.name || undefined)}
             </p>}
             {stale && <p className="muted m-0">{t('machine-restart-stale')}</p>}
             <div className="flex flex-wrap justify-end gap-2">

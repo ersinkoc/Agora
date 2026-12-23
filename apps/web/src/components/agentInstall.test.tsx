@@ -93,6 +93,24 @@ describe('installing an agent from the window', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('section')));
   });
 
+  it('never says an install may have started, or that nothing was installed, when only the list or the plan could not be read (t-13602)', async () => {
+    const offline = Object.assign(new Error('offline'), { code: 'node.offline', params: { node_id: 'n1' } });
+    act(() => root.render(<InstallList machine={MACHINE} actions={{ list: async () => { throw offline; }, plan: async () => PLAN, install: vi.fn() }} finished={[]} />));
+    await settle();
+    expect(text()).not.toContain('may have started');
+    expect(text()).not.toContain('Nothing was installed');
+    act(() => root.render(<p />));
+    const install = vi.fn();
+    act(() => root.render(<InstallList machine={MACHINE} actions={{ list: async () => [pkg(PLAN.action.name, 'missing')], plan: async () => { throw offline; }, install }} finished={[]} />));
+    await settle();
+    act(() => button(/^Install$/)!.click());
+    await settle(); await settle();
+    expect(text()).toContain(t('install-err-other'));
+    expect(text()).not.toContain('may have started');
+    expect(text()).not.toContain('Nothing was installed');
+    expect(install).not.toHaveBeenCalled();
+  });
+
   it('labels a personal install and explains what new agents will use before confirmation', async () => {
     const actions: InstallActions = {
       list: async () => [pkg(PLAN.action.name, 'missing', { yours: true })], plan: async () => PLAN, install: vi.fn(),

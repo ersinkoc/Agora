@@ -6,6 +6,8 @@ import type { agora } from '../gen/agora';
 import { machineKey, type AgentTileModel } from '../model';
 import { toHex, type Device } from './approval';
 import type { MachineModel } from './view';
+import { t } from '../i18n';
+import { refusalSentence, UNCERTAIN, type Outcome, type Refusal } from './errorText';
 
 const enc = new TextEncoder();
 
@@ -48,6 +50,15 @@ export async function signRestart(device: Device, nodeId: string, now = Date.now
 export function restartable(m: Pick<MachineModel, 'online' | 'capabilities' | 'hubLocal'>, hubCanPlainRestart = false): boolean {
   if (m.hubLocal) return hubCanPlainRestart;
   return m.online && !!m.capabilities?.includes(NODE_RESTART_CAPABILITY);
+}
+
+export const RESTART_OUTCOME: Outcome = { general: 'machine-restart-err-other', notDone: 'machine-restart-not-done', uncertain: 'machine-restart-uncertain' };
+
+/** The words of a refused restart (t-13602): its own where it has them, else what happened and whether it restarts. A refusal that can come
+ *  after the restart was sent never invites a second one. */
+export function restartWords(refusal: Refusal, machine?: string): string {
+  const key = restartErrorKey(refusal.code);
+  return key === 'machine-restart-err-other' || UNCERTAIN.has(refusal.code) ? refusalSentence(refusal, RESTART_OUTCOME, machine) : t(key);
 }
 
 /** The locale key of a restart refusal. */

@@ -749,9 +749,9 @@ export function App() {
     },
   } : undefined), [hub, api, changes, loadAgentSessions, device, role, restartNodes, promptNodes]);
   // Asks the hub to forget a closed agent for every client (ADR-0053). The answer is undefined when it did, else the error code.
-  const forgetAgent = useCallback(async (agentId: string): Promise<string | undefined> => {
-    if (!api) return 'hub.unreachable';
-    try { await api.command('', { agentForget: { agentId } }); return undefined; } catch (e) { return (e as { code?: string }).code ?? 'hub.unreachable'; }
+  const forgetAgent = useCallback(async (agentId: string): Promise<string | Refusal | undefined> => {
+    if (!api) return NOT_SENT;
+    try { await api.command('', { agentForget: { agentId } }); return undefined; } catch (e) { return refusalOf(e) ?? 'hub.unreachable'; }
   }, [api]);
   // ADR-0073: asks the hub to forget machines, one command each; the answer per machine is undefined when it did, else the code.
   const forgetMachines = useCallback(async (ids: string[], refuseReturn: boolean): Promise<Map<string, string | undefined>> => {

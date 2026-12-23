@@ -57,6 +57,16 @@ it('says the agents stop on Windows, and a refusal with the wait the machine ask
   expect(button('Restart')).toBeDefined();
 });
 
+it('tells a link lost after the restart was sent from a window that was not connected (t-13602, agent-305)', async () => {
+  for (const [unanswered, said, not] of [[true, 'machine-restart-uncertain', 'machine-restart-not-done'], [false, 'machine-restart-not-done', 'machine-restart-uncertain']] as const) {
+    act(() => root.render(<p />));
+    act(() => root.render(<RestartMachine machine={machine} onRestart={async () => { throw new CommandError('node.offline', {}, unanswered); }} onClose={() => {}} />));
+    await act(async () => { button('Restart')?.click(); });
+    expect(text(), String(unanswered)).toContain(t(said));
+    expect(text(), String(unanswered)).not.toContain(t(not));
+  }
+});
+
 it('is stale on a machine that no longer takes it', () => {
   act(() => root.render(<RestartMachine machine={{ ...machine, capabilities: [] }} onRestart={async () => {}} onClose={() => {}} />));
   expect(text()).toContain(t('machine-restart-stale'));

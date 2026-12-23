@@ -4,6 +4,8 @@ import { signedBoardFinish } from './boardFinish';
 import type { Live } from './live';
 import { boardFullKey, refusalKey } from './refusal';
 import { answerLost } from './requestKey';
+import { t } from '../i18n';
+import { refusalOf, refusalSentence, UNCERTAIN, type Outcome, type Refusal } from './errorText';
 import { TASK_TRANSFER_CAPABILITY, TASK_TRANSFER_SHARED_CAPABILITY, type TransferRequest, type TransferResult } from './taskTransfer';
 
 export const BOARD_EDIT_CAPABILITY = 'board.edit.v1';
@@ -165,6 +167,19 @@ export function boardEditApi(command: Live['command'], caps: readonly string[], 
     } : {}),
   };
 }
+
+export const BOARD_OUTCOME: Outcome = { general: 'board-task-request-failed', notDone: 'board-task-not-done', uncertain: 'board-task-uncertain' };
+/** Keys that already say it may have been done, or that the link is away (F518994): they stay. */
+const BOARD_CAREFUL: ReadonlySet<string> = new Set(['board-task-answer-lost', 'link-offline']);
+/** A refused board change as the window keeps it until it is drawn (t-13602): its own key, or the refusal itself when the window has only
+ *  its general words for it or the change may have been made after all. */
+export type BoardProblem = string | Refusal;
+export function boardProblem(error: unknown): BoardProblem {
+  const key = boardEditError(error);
+  const refusal = refusalOf(error);
+  return refusal && !BOARD_CAREFUL.has(key) && (key === BOARD_OUTCOME.general || UNCERTAIN.has(refusal.code)) ? refusal : key;
+}
+export const boardText = (p: BoardProblem): string => (typeof p === 'string' ? t(p) : refusalSentence(p, BOARD_OUTCOME));
 
 export function boardEditError(error: unknown): string {
   const { code, params } = (error ?? {}) as { code?: string; params?: Record<string, string> };

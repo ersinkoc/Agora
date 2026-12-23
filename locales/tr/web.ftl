@@ -480,6 +480,9 @@ team-leader-confirm = { $agent } bu projenin lideri olur.
 team-leader-confirm-change = { $agent } bu projenin lideri olur. { $old } rolsüz kalır.
 team-refused-title = Ekip değiştirilmedi
 team-refused = Değişiklik yapılamadı. Yeniden deneyin.
+team-maybe-title = Ekip değişmiş olabilir
+team-not-changed = Ekip değiştirilmedi.
+team-uncertain = Değişmiş olabilir: yeniden değiştirmeden önce ekibe bakın.
 team-refused-changed = Ekibi önce başka biri değiştirdi. Ekibe yeniden bakıp yeniden seçin.
 team-refused-run = O ajanın çalışması bu arada değişti ya da onu başka bir rol tutuyor. Yeniden bakıp yeniden seçin.
 team-refused-agent = Agora o ajanın hangisi olduğunu kanıtlayamıyor. Sayfayı yeniden yükleyip yeniden seçin.
@@ -1705,6 +1708,10 @@ closed-reason-running = yeniden çalışıyor
 closed-reason-gone = Agora'nız artık bunu tanımıyor
 # t-935: changed with the English text; needs a native read.
 closed-reason-other = Agora'nıza ulaşılamadı ya da reddetti
+closed-reason-not-sent = pencereniz Agora'nıza bağlı değil
+closed-forget-general = Agora'nız onu kaldırmadı. Yeniden deneyin.
+closed-forget-not-removed = Kaldırılmadı.
+closed-forget-uncertain = Kaldırılmış olabilir: listeye bakın.
 
 # t-935: changed with the English text; needs a native read.
 trust-hint = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. { $machine } üzerinde bir terminalde bu komutu çalıştırın, gösterdiği parmak izinin Ayarlar > Cihazlar ve güven altındakiyle aynı olduğunu kontrol edin ve y yazın. Sonra klasörü yeniden seçin:
@@ -1891,6 +1898,11 @@ preview-error-untrusted = { $machine } bu cihaza henüz güvenmiyor. { $machine 
 preview-error-old = O makinedeki Agora ya da Agora'nız önizleme için fazla eski. İkisini de güncelleyip yeniden deneyin.
 preview-error-offline = Makine çevrim dışı.
 preview-error-other = Açılmadı. Biraz sonra yeniden deneyin.
+preview-not-opened = Açılmadı.
+preview-uncertain = Makine yanıt verdiğinde yeniden açın.
+preview-close-failed = Kapatılmadı. Yeniden deneyin.
+preview-not-closed = Kapatılmadı.
+preview-close-uncertain = Hâlâ açık olabilir: listeye bakın.
 agent-provider-title = Sağlayıcı: { $value }
 fleet-model-filter = Şunda çalışan ajanları göster
 fleet-model-all = Her model
@@ -2974,6 +2986,8 @@ machine-restart-err-limited = Bu cihaz bazı projelerle sınırlı, bu yüzden b
 machine-restart-err-capability = Makine Agora'nızdan yeniden başlatma almıyor.
 machine-restart-err-offline = Makine çevrimdışı. Bağlandığında yeniden deneyin.
 machine-restart-err-other = Yeniden başlatma gerçekleşmedi.
+machine-restart-not-done = Makine yeniden başlatılmadı.
+machine-restart-uncertain = Yeniden başlıyor olabilir: tekrar yeniden başlatmadan önce makine yanıt verdiğinde ona bakın.
 machine-update-err-other = Güncelleme gerçekleşmedi. Daha sonra yeniden deneyin.
 machine-update-not-done = Hiçbir şey değişmedi.
 machine-update-uncertain = Güncelleme başlamış olabilir: makine yanıt verdiğinde sürümüne bakın.
@@ -4813,6 +4827,8 @@ install-err-off = Bu makinenin sahibi burada kurulumları kapattı (agents.insta
 install-err-limited = Bu cihaz yalnızca bazı projelerde işlem yapabilir; bu yüzden bir makineye program kuramaz.
 install-err-capability = Bu makine pencereden ajan kuramaz.
 install-err-other = Kurulum yapılamadı.
+install-not-done = Hiçbir şey kurulmadı.
+install-uncertain = Kurulum başlamış olabilir: yeniden kurmadan önce makinenin ajanlarına bakın.
 
 # ADR-0166: bir ajanın kendi güncelleyicisini bir makinede çalıştırmak (Ayarlar → Ajanlar).
 self-update-list-title = Bu makinedeki ajanları güncelle
@@ -4898,6 +4914,8 @@ self-update-err-interrupted = Güncelleyici çalışırken makine durdu. Devam e
 self-update-err-limited = Bu cihaz yalnızca bazı projelerde işlem yapabilir; bu yüzden bir makinedeki programları güncelleyemez.
 self-update-err-capability = Bu makine ajanları pencereden güncelleyemez.
 self-update-err-other = Güncelleme yapılamadı.
+self-update-not-done = Hiçbir şey güncellenmedi.
+self-update-uncertain = Güncelleme başlamış olabilir: yeniden güncellemeden önce ajanın sürümüne bakın.
 
 ## t-606 (ADR-0092 decision 4): signing an ACP agent in from the window
 sign-in-title = { $agent } için { $machine } üzerinde oturum açılması gerekiyor
@@ -5034,6 +5052,8 @@ board-task-labels-limit = Her biri en fazla 32 bayt olan sekiz etiket kullanın.
 board-task-dependencies-limit = En fazla 32 görev seçin.
 board-drop-refused = Bu kart { $target } sütununa taşınamaz.
 board-task-request-failed = Görev listesi isteği tamamlayamadı.
+board-task-not-done = Görev listesinde hiçbir şey değişmedi.
+board-task-uncertain = Yapılmış olabilir: yeniden yapmadan önce görev listesine bakın.
 board-task-board-full = Görev listesi dolu. Yer açmak için bazı görevleri bitirin ya da arşivleyin.
 board-task-board-full-shared-active = Görev listesi bitmemiş görevlerle dolu. Yenisini eklemek için bazılarını bitirin ya da arşivleyin.
 board-task-board-full-shared-archive = Görev listesinin arşivi başka görevlerin hâlâ başvurduğu görevlerle dolu. Önce bu bağlantıları kaldırın.

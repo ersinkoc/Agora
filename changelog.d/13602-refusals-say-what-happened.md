@@ -7,3 +7,5 @@
 - Stopping a turn, closing an agent, posting in Team chat, updating a machine and signing an agent in say the same way what happened
   when they are refused, and when the machine may have done it after all (its link ended, it did not answer in time) they say so
   instead of "It was not closed" or "Try again when it is back".
+- Restarting a machine, opening a preview, removing a closed agent, changing a board task or the team, and installing or updating an
+  agent say the same way what happened when they are refused, and never say it was not done when the machine may have done it.

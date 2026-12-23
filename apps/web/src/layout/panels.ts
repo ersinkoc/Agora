@@ -106,7 +106,7 @@ export interface PanelState {
   readonly guest?: boolean;
   readonly watching?: boolean;
   /** How the last Remove, Resume or Start again went, for the agent it was about. */
-  readonly forgetError?: string;
+  readonly forgetError?: string | Refusal;
   readonly resumeError?: { readonly id: string; readonly code: string };
   readonly resuming?: string;
   /** ADR-0088: the previews this window may show (absent where the hub offers none). */

@@ -139,6 +139,39 @@ export interface Outcome { readonly general: string; readonly notDone: string; r
    *  said again after them; it is still said after this window's own words. */
   readonly sharedSaysIt?: boolean }
 
+/** What happened, as the window can show it: its own words, or the shared words with the machine's name in front; `shared` says which.
+ *  Undefined for a code that stays general, an unknown one, or words that cannot be shown (a missing value, a protocol word). */
+export function refusalWhat(refusal: unknown, machine?: string): { what: string; shared: boolean } | undefined {
+  const { code, params } = (typeof refusal === 'object' && refusal !== null ? refusal : {}) as { code?: unknown; params?: unknown };
+  if (typeof code !== 'string' || code in STAYS_GENERAL) return undefined;
+  const shown: Record<string, string> = {};
+  if (typeof params === 'object' && params !== null) {
+    for (const [k, v] of Object.entries(params)) if (typeof v === 'string') shown[k] = visible(v);
+  }
+  const name = machine ? visible(machine) : '';
+  const own = WINDOW_WORDS[code];
+  // The machine by its name where it is known (a person often has several), "that machine" where not (agent-305).
+  if (own && (own !== 'refused-confined' || shown.kind)) return { what: t(own, { named: name ? 'yes' : 'no', machine: name, kind: shown.kind ?? '' }), shared: false };
+  const shared = errorText(code, shown);
+  if (!shared || Object.entries(shown).some(([k, v]) => PROTOCOL_PARAMS.has(k) && IDENTIFIER.test(v) && shared.includes(v))) return undefined;
+  // The shared words speak from the machine's side ("this machine"): with its name in front they are true in the window too (agent-305).
+  // Not where the sentence names it already, nor for a refusal of the hub's, which has no machine.
+  const namesIt = shared.includes(name) || (shown.node_id !== undefined && shared.includes(shown.node_id));
+  return { what: name && !namesIt ? t('refused-on-machine', { machine: name, sentence: shared }) : shared, shared: true };
+}
+
+/** Whether trying again soon can help (AGAIN): the limit or the rate frees up. */
+export const retryHelps = (refusal: unknown): boolean => {
+  const code = (typeof refusal === 'object' && refusal !== null ? (refusal as { code?: unknown }).code : undefined);
+  return typeof code === 'string' && AGAIN.has(code);
+};
+
+/** Whether a refusal may have come after the command took effect (UNCERTAIN). */
+export const mayHaveHappened = (refusal: unknown): boolean => {
+  const code = (typeof refusal === 'object' && refusal !== null ? (refusal as { code?: unknown }).code : undefined);
+  return typeof code === 'string' && UNCERTAIN.has(code) && windowLink(refusal) !== 'unsent';
+};
+
 /** `node.offline` without a machine's id is this window's own link to your Agora, not a machine's (net/live.ts): `unsent` when it was
  *  closed before the command left (`unanswered` false), `lost` when it ended before the answer (`unanswered` true). A refusal without
  *  parameters, or without the flag, says nothing of this and is read as a machine's, carefully. */
@@ -160,33 +193,20 @@ export function refusalSentence(refusal: unknown, o: Outcome, machine?: string):
   const link = windowLink(refusal);
   if (link === 'unsent') return `${t('refused-window-offline')} ${t(o.notDone)}`;
   if (link === 'lost') return `${t('refused-link-lost')} ${t(o.uncertain, { named: 'no', machine: '' })}`;
-  const { code, params } = (typeof refusal === 'object' && refusal !== null ? refusal : {}) as { code?: unknown; params?: unknown };
-  if (typeof code !== 'string' || code in STAYS_GENERAL) return t(o.general);
-  const shown: Record<string, string> = {};
-  if (typeof params === 'object' && params !== null) {
-    for (const [k, v] of Object.entries(params)) if (typeof v === 'string') shown[k] = visible(v);
-  }
+  const code = (typeof refusal === 'object' && refusal !== null ? (refusal as { code?: unknown }).code : undefined);
   const name = machine ? visible(machine) : '';
-  const own = WINDOW_WORDS[code];
-  // The machine by its name where it is known (a person often has several), "that machine" where not (agent-305).
-  let what = own && (own !== 'refused-confined' || shown.kind) ? t(own, { named: name ? 'yes' : 'no', machine: name, kind: shown.kind ?? '' }) : undefined;
-  if (!what) {
-    const shared = errorText(code, shown);
-    if (!shared || Object.entries(shown).some(([k, v]) => PROTOCOL_PARAMS.has(k) && IDENTIFIER.test(v) && shared.includes(v))) {
-      // No words that can be shown (a flow that carries the code alone, or a protocol word): a refusal that can come after the effect still
-      // says that it may have happened, never the general "…Try again." (agent-305).
-      return UNCERTAIN.has(code) ? t(o.uncertain, { named: name ? 'yes' : 'no', machine: name }) : t(o.general);
-    }
-    // The shared words speak from the machine's side ("this machine"): with its name in front they are true in the window too (agent-305).
-    // Not where the sentence names it already, nor for a refusal of the hub's, which has no machine.
-    const namesIt = shared.includes(name) || (shown.node_id !== undefined && shared.includes(shown.node_id));
-    what = name && !namesIt ? t('refused-on-machine', { machine: name, sentence: shared }) : shared;
-    if (o.sharedSaysIt && !UNCERTAIN.has(code)) return AGAIN.has(code) ? `${what} ${t('refused-try-again')}` : what;
-  }
+  const maybe = typeof code === 'string' && UNCERTAIN.has(code);
+  const said = refusalWhat(refusal, machine);
+  // No words that can be shown (a flow that carries the code alone, or a protocol word): a refusal that can come after the effect still
+  // says that it may have happened, never the general "…Try again." (agent-305).
+  if (!said) return maybe ? t(o.uncertain, { named: name ? 'yes' : 'no', machine: name }) : t(o.general);
+  const { what, shared } = said;
   // An outcome sentence may name the machine too ("look at the agent list once laptop is back").
-  if (UNCERTAIN.has(code)) return `${what} ${t(o.uncertain, { named: name ? 'yes' : 'no', machine: name })}`;
-  if (COMPLETE.has(code)) return what;
-  return [what, t(o.notDone), ...(AGAIN.has(code) ? [t('refused-try-again')] : [])].join(' ');
+  if (maybe) return `${what} ${t(o.uncertain, { named: name ? 'yes' : 'no', machine: name })}`;
+  const again = AGAIN.has(code as string);
+  if (shared && o.sharedSaysIt) return again ? `${what} ${t('refused-try-again')}` : what;
+  if (COMPLETE.has(code as string)) return what;
+  return [what, t(o.notDone), ...(again ? [t('refused-try-again')] : [])].join(' ');
 }
 
 /** t-13602: a refusal's text parameters, as the window keeps them beside its code (numbers and the rest are left out). */

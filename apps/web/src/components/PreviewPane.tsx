@@ -1,12 +1,12 @@
 import { fadeSetup } from './kit/scrollFade';
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { getLanguage, t } from '../i18n';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { AgentTileModel } from '../model';
 import { openHubInBrowser } from '../net/desktopBrowser';
 import { closeMirror, openMirror } from '../net/desktopMirror';
 import { inDesktopApp } from '../net/desktopNotify';
-import { SUGGESTIONS_PER_MACHINE, entryUrl, mirrorUrl, newestPerMachine, originUrl, previewErrorKey, type Forward } from '../net/preview';
+import { SUGGESTIONS_PER_MACHINE, entryUrl, mirrorUrl, newestPerMachine, originUrl, previewErrorKey, previewWords, type Forward, type PreviewError } from '../net/preview';
 import { PublicNames, viaWayIn } from '../net/wayIn';
 import type { MachineModel } from '../net/view';
 import { visible } from '../net/view';
@@ -15,6 +15,7 @@ import { Icon } from './Icon';
 import { PreviewReview } from './PreviewReview';
 import { createPreviewReviewSession } from './previewReviewSession';
 import { Button, SegmentedControl } from './kit';
+import type { Refusal } from '../net/errorText';
 
 type Size = 'full' | 'tablet' | 'phone';
 const WIDTH: Record<Size, string | undefined> = { full: undefined, tablet: '820px', phone: '390px' };
@@ -41,7 +42,10 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   useEffect(() => { if (closing && !mine.some((f) => keyOf(f) === closing)) setClosing(undefined); }, [closing, mine]);
   const [path, setPath] = useState('/');
   const [size, setSize] = useState<Size>('full');
-  const [error, setError] = useState<string | undefined>();
+  // t-13602: what went wrong, in one value so a key and the refusal behind it cannot part (agent-305): a refusal without words of its own
+  // says what happened, and a refused close says that it may still be open.
+  const [error, setShownError] = useState<PreviewError>();
+  const setError = useCallback((key?: string, refusal?: Refusal, closing?: boolean) => setShownError(key ? { key, refusal, closing } : undefined), []);
   // t-11697: the machine an error came from, so "does not trust this device" can say where to trust it.
   const [errorMachine, setErrorMachine] = useState('');
   // The forward whose entry was refused: its stage no longer says it is opening (the refusal says why above it).
@@ -204,7 +208,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
         setWaiting(opened);
         return;
       }
-      if (!r.ok) { setErrorMachine(f.node); setError(previewErrorKey(r.code, r.reason)); setRefused(keyOf(f)); return; }
+      if (!r.ok) { setErrorMachine(f.node); setError(previewErrorKey(r.code, r.reason), { code: r.code }); setRefused(keyOf(f)); return; }
       let next = { key: keyOf(f), url: entryUrl(hostname, r.port, r.ticket), port: r.port, n: 0 } as NonNullable<typeof src>;
       if (desktop) {
         const m = await openMirror(r.port, r.ticket);
@@ -267,7 +271,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     try {
       const r = await actions.open(n, p, duration * 3600);
       if (!mounted.current || genRef.current !== gen) return;
-      if (!r.ok) { setErrorMachine(n); setError(previewErrorKey(r.code, r.reason)); return; }
+      if (!r.ok) { setErrorMachine(n); setError(previewErrorKey(r.code, r.reason), { code: r.code }); return; }
       choose(keyOf(r.forward), true);
       setPort('');
     } catch {
@@ -301,7 +305,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
       if (r.ok && tab) tab.location.href = entryUrl(state.hostname, r.port, r.ticket);
       else {
         tab?.close();
-        if (!r.ok) { setErrorMachine(current.node); setError(previewErrorKey(r.code, r.reason)); }
+        if (!r.ok) { setErrorMachine(current.node); setError(previewErrorKey(r.code, r.reason), { code: r.code }); }
       }
     } catch {
       tab?.close();
@@ -319,7 +323,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     try {
       const code = await actions.close(f);
       if (!mounted.current || genRef.current !== gen) return;
-      if (code) { setErrorMachine(f.node); setError(previewErrorKey(code)); return; }
+      if (code) { setErrorMachine(f.node); setError(previewErrorKey(code), { code }, true); return; }
       const k = keyOf(f);
       setClosing(k);
       if (chosen === k) choose();
@@ -456,7 +460,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
         {current.endsMs > 0 && <span className="preview-bar__until muted">{t('preview-until', { time: clock(current.endsMs) })}</span>}
         <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => void close(current)}>{t('preview-close')}</Button>
       </div>}
-      {error && <p role="alert" className="preview-error m-0 text-danger">{t(error, { machine: errorMachine ? machineName(errorMachine) : '' })}</p>}
+      {error && <p role="alert" className="preview-error m-0 text-danger">{previewWords(error, errorMachine ? machineName(errorMachine) : '')}</p>}
       {/* Between the bar and the frame, never over the page: the app stays usable under it (preview-selection-bridge.md). */}
       {current && inspectionMessage === 'unsupported' && <div ref={fadeSetup} className="preview-inspect-setup">
         <div className="flex items-center gap-2">

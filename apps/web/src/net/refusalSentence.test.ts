@@ -9,6 +9,13 @@ import { languageReady, setLanguage, t } from '../i18n';
 import { PROMPT_OUTCOME, promptFailure, TURN_STOP_OUTCOME, turnStopWords } from '../components/chatActions';
 import { updateFailureText } from '../components/MachineUpdate';
 import { CLOSE_OUTCOME, closeWords, NOT_SENT } from './closeAgent';
+import { FORGET_OUTCOME, forgetWords } from './forget';
+import { BOARD_OUTCOME, boardProblem, boardText } from './boardEdit';
+import { INSTALL_OUTCOME, installProblem, installText } from './agentInstall';
+import { SELF_UPDATE_OUTCOME, selfUpdateProblem } from './agentSelfUpdate';
+import { TEAM_OUTCOME, teamRefused, teamWords } from './teamActions';
+import { RESTART_OUTCOME, restartWords } from './nodeRestart';
+import { PREVIEW_CLOSE_OUTCOME, PREVIEW_OUTCOME, previewErrorKey, previewWords } from './preview';
 import { UPDATE_OUTCOME, type UpdateOffer } from './nodeUpdate';
 import { SIGN_IN_OUTCOME, signInErrorWords } from './signIn';
 import { postErrorWords, TEAM_CHAT_OUTCOME } from './teamChatPost';
@@ -43,6 +50,18 @@ const flows: Flow[] = [
   { name: 'post in Team chat', outcome: TEAM_CHAT_OUTCOME, words: (code, params) => postErrorWords(code, { node_id: 'laptop', ...params }) },
   { name: 'update a machine', outcome: UPDATE_OUTCOME, words: (code, params) => updateFailureText(code, { version: '9.9.9' } as UpdateOffer, '9.9.9', params) },
   { name: 'sign an agent in', outcome: SIGN_IN_OUTCOME, words: (code, params) => signInErrorWords(code, params) },
+  // Rank 3.
+  { name: 'restart a machine', outcome: RESTART_OUTCOME, words: (code, params) => restartWords({ code, params }) },
+  { name: 'open a preview', outcome: PREVIEW_OUTCOME, words: (code, params) => previewWords({ key: previewErrorKey(code), refusal: { code, params } }, '') },
+  { name: 'close a preview', outcome: PREVIEW_CLOSE_OUTCOME, words: (code, params) => previewWords({ key: previewErrorKey(code), refusal: { code, params }, closing: true }, '') },
+  { name: 'remove a closed agent', outcome: FORGET_OUTCOME, words: (code, params) => forgetWords({ code, params }) },
+  { name: 'change a board task', outcome: BOARD_OUTCOME, words: (code, params) => boardText(boardProblem({ code, params })) },
+  { name: 'change the team', outcome: TEAM_OUTCOME, words: (code, params) => teamWords(teamRefused({ code, params })) },
+  { name: 'install an agent', outcome: INSTALL_OUTCOME, words: (code, params) => installText(installProblem({ code, params })) },
+  { name: 'update an agent', outcome: SELF_UPDATE_OUTCOME, words: (code, params) => {
+    const p = selfUpdateProblem({ code, params });
+    return typeof p === 'string' ? t(p, { agent: 'claude', package: 'pkg' }) : refusalSentence(p, SELF_UPDATE_OUTCOME);
+  } },
 ];
 const all = [...codes, { code: ROLE_REFUSAL, params: {} }];
 // A window sentence as the flows here say it: they pass no machine's name, so it is "that machine".
@@ -96,6 +115,8 @@ describe('what follows a refusal (t-13602)', () => {
     // A flow's own careful words for one code, each with why it is safe without the flow's uncertain sentence.
     const OWN_CAREFUL: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       'send a message': { 'adapter.no_answer': 'its own words say the agent did not confirm it, and to send again only if nothing happens' },
+      'change a board task': { 'node.timeout': 'F518994\'s own lost-answer words: "No answer came, so it may have been done. It is not sent again by itself"' },
+      'change the team': { 'node.timeout': 'F518996\'s own lost-answer words: "No answer came, so this change may have been made. It is not sent again by itself"' },
       'answer an approval': { 'adapter.no_answer': 'its ran-out words stay (agent-305): the window shows the request only while it is open, so answering again cannot answer it twice' },
     };
     for (const f of flows) {
@@ -109,6 +130,8 @@ describe('what follows a refusal (t-13602)', () => {
   it('says certain words where nothing was sent, and that a lost post is posted once when sent again (agent-305)', () => {
     expect(closeWords(NOT_SENT, false)).toBe(t('close-failed-prefix', { reason: t('close-failed-not-sent') }));
     expect(postErrorWords('node.offline', {})).toBe(t('team-chat-post-link-lost'));
+    expect(teamWords(teamRefused({ code: 'rate.limited', params: { limit: '4' } }))).toContain(t('refused-try-again'));
+    expect(forgetWords(NOT_SENT)).toBe(t('closed-forget-failed', { reason: t('closed-reason-not-sent') }));
     expect(updateFailureText('update.hub_put_back', { version: '9.9.9' } as UpdateOffer, '9.9.8')).toBe('Your Agora 9.9.9 did not start in time, so the previous version was put back.');
   });
   it('tells this window\'s own link from a machine\'s: not sent when it was closed before, may have been when lost after (net/live.ts)', () => {

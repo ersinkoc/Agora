@@ -192,6 +192,16 @@ it('does not say it for the leader in force, or without a team to compare with',
   expect(await historyLine(undefined)).not.toContain('former');
 });
 
+it('never says a read of a card may have changed the board, nor that nothing on it was changed (t-13602)', async () => {
+  const read = vi.fn(async () => { throw { code: 'node.timeout', params: { node_id: 'm' } }; });
+  renderWithTeam(board([task('t-1')], { shared: undefined }), undefined, { read } as unknown as BoardEditApi);
+  await click('Details for Task t-1');
+  const said = document.querySelector('[data-board-task-dialog]')?.textContent ?? '';
+  expect(read).toHaveBeenCalled();
+  expect(said).not.toContain(t('board-task-uncertain'));
+  expect(said).not.toContain(t('board-task-not-done'));
+});
+
 it('lets a scoped member read a known task ID without listing the shared board', async () => {
   const read = vi.fn(async () => ({ detail: 'Details the hub may share' }));
   render(board([], { shared: undefined }), { read, byId: true });

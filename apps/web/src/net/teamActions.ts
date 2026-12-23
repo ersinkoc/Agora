@@ -6,7 +6,7 @@ import type { AgentTileModel } from '../model';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import type { CommandBody } from './live';
 import { t } from '../i18n';
-import { sharedRefusal } from './errorText';
+import { mayHaveHappened, refusalSentence, refusalWhat, retryHelps, type Outcome } from './errorText';
 import { boardFullKey, refusalKey } from './refusal';
 import { answerLost } from './requestKey';
 import { runBytes, runHex, WIRE_ROLE, type TeamIdentity, type TeamRoleName, type TeamV } from './team';
@@ -146,6 +146,18 @@ export function teamRefusal(error: unknown): string {
  *  no words of its own for is said in the shared error words with its parameters (t-11993, after t-11979). */
 export type TeamError = string | { key: string; refusal: unknown };
 export const teamRefused = (error: unknown): TeamError => ({ key: teamRefusal(error), refusal: error });
-/** The shared error words for it, when the window has only its general failure ("The change did not go through"). */
-export const teamShared = (e: TeamError): string | undefined => (typeof e === 'string' ? undefined : sharedRefusal(e.key, 'team-refused', e.refusal));
-export const teamWords = (e: TeamError): string => teamShared(e) ?? t(typeof e === 'string' ? e : e.key);
+export const TEAM_OUTCOME: Outcome = { general: 'team-refused', notDone: 'team-not-changed', uncertain: 'team-uncertain' };
+/** Whether the change may have been made after all (t-13602): the link ended, or no answer came in time. */
+export const teamMaybe = (e: TeamError): boolean => typeof e !== 'string' && (e.key === 'team-answer-lost' || mayHaveHappened(e.refusal));
+/** The shared error words for it, when the window has only its general failure ("The change did not go through"): what happened, under
+ *  the title that says the team was not changed. None when it may have been changed. */
+export function teamShared(e: TeamError): string | undefined {
+  if (typeof e === 'string' || e.key !== 'team-refused' || teamMaybe(e)) return undefined;
+  const what = refusalWhat(e.refusal)?.what;
+  return what && retryHelps(e.refusal) ? `${what} ${t('refused-try-again')}` : what;
+}
+export const teamWords = (e: TeamError): string =>
+  // F518996's own words for a lost answer stay; any other refusal that may have come after the change says so in the shared way.
+  (teamMaybe(e) && (e as { key: string }).key !== 'team-answer-lost' ? refusalSentence((e as { refusal: unknown }).refusal, TEAM_OUTCOME) : teamShared(e) ?? t(typeof e === 'string' ? e : e.key));
+/** The title over a refused change: "not changed", or "may have changed" when the machine may have made it. */
+export const teamTitle = (e: TeamError): string => t(teamMaybe(e) ? 'team-maybe-title' : 'team-refused-title');

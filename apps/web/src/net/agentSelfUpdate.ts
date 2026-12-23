@@ -1,6 +1,7 @@
 import type { agora } from '../gen/agora';
 import { toHex, type Device } from './approval';
 import type { MachineModel } from './view';
+import { refusalOf, UNCERTAIN, type Outcome, type Refusal } from './errorText';
 
 // ADR-0166: running an agent's own updater on a machine from the window. The machine plans it from its own manifest and the program
 // it finds; the window shows every field of that plan, checks that the hash it is asked to sign is the hash of exactly those fields,
@@ -147,6 +148,16 @@ export function npmAllowCommand(pkg: string, allowed: string | undefined): strin
   const entries = allowed.split(',').map((e) => e.trim()).filter(Boolean);
   if (!entries.every(npmEntry)) return '';
   return `npm config set allow-scripts=${[...entries.filter((e) => e !== pkg), pkg].join(',')} --location=user`;
+}
+
+export const SELF_UPDATE_OUTCOME: Outcome = { general: 'self-update-err-other', notDone: 'self-update-not-done', uncertain: 'self-update-uncertain' };
+/** A refused self-update as the window keeps it (t-13602): its own key, or the refusal when the window has only its general words for it or
+ *  the update may have started after all. */
+export type SelfUpdateProblem = string | Refusal;
+export function selfUpdateProblem(e: unknown): SelfUpdateProblem {
+  const refusal = refusalOf(e);
+  const key = selfUpdateErrorKey(refusal?.code, refusal?.params?.detail);
+  return refusal && (key === SELF_UPDATE_OUTCOME.general || UNCERTAIN.has(refusal.code)) ? refusal : key;
 }
 
 /** The locale key of a self-update refusal or failure (`agent.update.*` and the few others it can meet). */

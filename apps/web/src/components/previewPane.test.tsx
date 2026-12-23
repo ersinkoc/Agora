@@ -127,6 +127,49 @@ describe('the Preview pane', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('open at a way in');
   });
 
+  it('never says "open it again" for a refused close: it may still be open (t-13602)', async () => {
+    const a = actions({ close: vi.fn(async () => 'node.offline') });
+    await render(state({ forwards: [fwd()] }), a);
+    await act(async () => { button('View')?.click(); });
+    await act(async () => { button('Close')?.click(); });
+    expect(a.close).toHaveBeenCalledOnce();
+    const said = host.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(said).toContain(t('preview-close-uncertain'));
+    expect(said).not.toContain(t('preview-uncertain'));
+  });
+
+  it('keeps the words of a refused close that are true for a close too: trust the device (agent-305)', async () => {
+    const trust = actions({ close: vi.fn(async () => 'approval.signature_invalid') });
+    await render(state({ forwards: [fwd()] }), trust);
+    await act(async () => { button('View')?.click(); });
+    await act(async () => { button('Close')?.click(); });
+    const untrusted = host.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(untrusted).toContain('agora node trust --from-hub');
+    expect(untrusted).toContain('mac');
+  });
+
+  it('says a refused close of an ended preview in its own words, not that it was not closed (agent-305)', async () => {
+    const ended = actions({ close: vi.fn(async () => 'preview.expired') });
+    await render(state({ forwards: [fwd()] }), ended);
+    await act(async () => { button('View')?.click(); });
+    await act(async () => { button('Close')?.click(); });
+    const gone = host.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(gone).toContain(t('preview-error-unknown'));
+    expect(gone).not.toContain(t('preview-not-closed'));
+  });
+
+  it('shows a later error in its own words, not those of an earlier refusal (t-13602)', async () => {
+    const a = actions({ enter: vi.fn(async () => ({ ok: false as const, code: 'node.offline', reason: '' })) });
+    await render(state({ forwards: [fwd()] }), a);
+    await act(async () => { button('View')?.click(); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(t('preview-uncertain'));
+    await render(state({ hostname: 'mac.tail1234.ts.net', forwards: [fwd()] }), a);
+    await act(async () => { button('View')?.click(); });
+    const said = host.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(said).toContain('open at a way in');
+    expect(said).not.toContain(t('preview-uncertain'));
+  });
+
   it('says so where previews are not available', async () => {
     await render(undefined, undefined);
     expect(host.textContent).toContain('Previews are not available from this window.');

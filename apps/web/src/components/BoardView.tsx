@@ -36,7 +36,7 @@ import { FlowPage } from '../flows/FlowPage';
 import { flowKey as flowKeyOf, useProjectFlow } from '../flows/flowSource';
 import { hubNow } from '../net/hubClock';
 import { ArchiveDone, archivableDone } from './ArchiveDone';
-import { boardEditError, PRIORITIES, priorityKey, waitsForReview, type BoardEditApi } from '../net/boardEdit';
+import { boardProblem, boardText, PRIORITIES, priorityKey, waitsForReview, type BoardEditApi } from '../net/boardEdit';
 import { BoardEditAwayContext, BoardEditContext, BoardLateEdits, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
 import { BoardRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
@@ -646,7 +646,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
     placePending.current = true;
     const mine = editGen.current;
     try { await api.edit(board.projectId, request); }
-    catch (error) { if (editGen.current === mine) setMoveStatus(t(boardEditError(error))); }
+    catch (error) { if (editGen.current === mine) setMoveStatus(boardText(boardProblem(error))); }
     finally { if (editGen.current === mine) placePending.current = false; }
   };
   const place = async (task: BoardCard, beforeTaskId: string) => {

@@ -3,7 +3,7 @@ import { TaskRefText } from './TaskRef';
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
-import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi, type ClaimRevision, type FinishTarget } from '../net/boardEdit';
+import { boardEditError, boardProblem, boardText, PRIORITIES, type BoardProblem, priorityKey, type BoardEditApi, type ClaimRevision, type FinishTarget } from '../net/boardEdit';
 import { giveAsk, giveCandidates, giveTaskOf } from '../net/give';
 import { hasHidden, visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
@@ -81,7 +81,7 @@ const EditorSaving = createContext<((on: boolean) => void) | undefined>(undefine
 
 // F518905: a save the person left by Cancel while it was on its way, that then failed: said on the board until dismissed. The drafts'
 // forgetting (sign-out, Lock) leaves the next person none of them.
-type LateEdit = { id: number; era: number; projectId: string; title: string; created: boolean; problem: string };
+type LateEdit = { id: number; era: number; projectId: string; title: string; created: boolean; problem: BoardProblem };
 let lateEdits: readonly LateEdit[] = [];
 let lateId = 0;
 const lateListeners = new Set<() => void>();
@@ -97,7 +97,7 @@ export function BoardLateEdits({ projectId }: { projectId: string }) {
     {mine.map(e => <Callout key={e.id} tone="danger" icon="warn"
       title={t(e.created ? 'board-task-late-add' : 'board-task-late-save', { title: visible(e.title).trim() || t('board-task-untitled') })}
       actions={<Button size="sm" onClick={() => lateChanged(lateEdits.filter(x => x.id !== e.id))}>{t('board-task-late-dismiss')}</Button>}>
-      {t(e.problem)}
+      {boardText(e.problem)}
     </Callout>)}
   </div>;
 }
@@ -121,7 +121,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
     title: task?.title ?? '', detail: detail?.detail ?? '', priority: task?.fields?.priority ?? 0,
     labels: task?.fields?.labels?.join('\n') ?? '', dependsOn: [],
   }));
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState<BoardProblem>('');
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const genRef = useRef(0);
@@ -168,9 +168,9 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
       if (genRef.current !== gen) return;
       onDone();
     } catch (error) {
-      if (genRef.current === gen) setProblem(boardEditError(error));
+      if (genRef.current === gen) setProblem(boardProblem(error));
       // F518905: left by Cancel while it was on its way: said on the board.
-      else if (era.current === draftsCleared()) noteLateEdit({ projectId: board.projectId, title, created: !task?.taskId, problem: boardEditError(error) });
+      else if (era.current === draftsCleared()) noteLateEdit({ projectId: board.projectId, title, created: !task?.taskId, problem: boardProblem(error) });
     } finally {
       if (genRef.current === gen) {
         busy.current = false;
@@ -211,7 +211,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
         </select>
       </label>}
     </fieldset>
-    {problem && <p className="m-0 text-sm text-danger" role="alert">{t(problem)}</p>}
+    {problem && <p className="m-0 text-sm text-danger" role="alert">{boardText(problem)}</p>}
     {paused && <p className="m-0 text-sm text-muted" role="status" data-board-editor-paused={paused}>{t(paused, pausedArgs)}</p>}
     <div className="flex flex-wrap justify-end gap-2">
       {/* F518905: Cancel stays the way out while a save is on its way; a failure then is said on the board. */}
@@ -281,7 +281,7 @@ function History({ entries, nameOf, former, projectId }: {
   </section>;
 }
 
-type ReadState = { detail: Detail } | { error: string };
+type ReadState = { detail: Detail } | { error: BoardProblem };
 type Confirmation = { kind: 'archive' } | { kind: 'take-back'; revision: ClaimRevision; todo?: boolean }
   // ADR-0163 Amendment A: the claim revision read (0 for a task no agent held) and the status it was read in.
   | { kind: 'finish'; target: FinishTarget; revision: ClaimRevision; status: BoardTaskModel['status'] };
@@ -329,7 +329,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, go
   const [editing, setEditing] = useState<{ task: BoardTaskModel; detail: Detail }>();
   const [confirm, setConfirm] = useState<Confirmation>();
   const [pending, setPending] = useState(false);
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState<BoardProblem>('');
   const [reason, setReason] = useState('');
   const busy = useRef(false);
   const genRef = useRef(0);
@@ -377,7 +377,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, go
       else setRetry(value => value + 1);
     } catch (error) {
       if (genRef.current !== gen) return;
-      setProblem(boardEditError(error));
+      setProblem(boardProblem(error));
       if (!keep) setConfirm(undefined);
       setRetry(value => value + 1);
     } finally {
@@ -457,7 +457,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, go
     <TaskFlowSection flowKey={flowKey(board)} task={task} />
     {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}
     {state && 'error' in state && <div className="flex flex-wrap items-center gap-2">
-      <p role="alert" className="m-0 text-sm text-danger">{t(state.error)}</p>
+      <p role="alert" className="m-0 text-sm text-danger">{boardText(state.error)}</p>
       <Button size="sm" onClick={() => setRetry(value => value + 1)}>{t('board-task-retry')}</Button>
     </div>}
     {detail && <>
@@ -469,7 +469,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, go
         </ul>
       </section>}
     </>}
-    {problem && confirm?.kind !== 'finish' && <p role="alert" className="m-0 text-sm text-danger">{t(problem)}</p>}
+    {problem && confirm?.kind !== 'finish' && <p role="alert" className="m-0 text-sm text-danger">{boardText(problem)}</p>}
     {confirm ? <div className="grid gap-2 rounded-m border border-line bg-surface-1 p-3">
       <p className="m-0 text-sm">{claimChanged ? t('board-task-claim-changed') : confirmLine(confirm)}</p>
       {confirm.kind === 'finish' && !claimChanged && <label className="grid min-w-0 gap-1 text-sm font-medium">
@@ -480,7 +480,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask, go
         {reasonTooLong && <span role="alert" className="text-caption text-danger">{t('board-task-finish-reason-limit')}</span>}
       </label>}
       {/* F518904: a finish that failed keeps its question open with the reason as typed; why it failed is said in it. */}
-      {problem && confirm.kind === 'finish' && <p role="alert" className="m-0 text-sm text-danger">{t(problem)}</p>}
+      {problem && confirm.kind === 'finish' && <p role="alert" className="m-0 text-sm text-danger">{boardText(problem)}</p>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={pending} onClick={() => setConfirm(undefined)}>{t('give-cancel')}</Button>
         {confirm.kind === 'archive' && canArchive && edit && <Button size="sm" variant="danger" disabled={pending}

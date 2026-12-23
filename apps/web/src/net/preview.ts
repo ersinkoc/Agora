@@ -3,6 +3,8 @@
 // for the forward's own origin (a port of the hub's: ADR-0088 Amendment A), and the frame trades it for a cookie there.
 import { devtoolsViewable, type OpenBrowser } from './browsers';
 import { toHex, type Device } from './approval';
+import { t } from '../i18n';
+import { refusalSentence, UNCERTAIN, type Outcome, type Refusal } from './errorText';
 
 const enc = new TextEncoder();
 const field = (x: string) => `${enc.encode(x).length}:${x}`;
@@ -144,6 +146,25 @@ export async function askEntry(token: string, node: string, forward: string, fet
   } catch {
     return { ok: false, code: 'unavailable', reason: '' };
   }
+}
+
+export const PREVIEW_OUTCOME: Outcome = { general: 'preview-error-other', notDone: 'preview-not-opened', uncertain: 'preview-uncertain' };
+export const PREVIEW_CLOSE_OUTCOME: Outcome = { general: 'preview-close-failed', notDone: 'preview-not-closed', uncertain: 'preview-close-uncertain' };
+
+const CLOSE_TOO: ReadonlySet<string> = new Set(['preview-error-untrusted', 'preview-error-unknown', 'preview-error-old']);
+
+/** What the preview pane shows went wrong: its key, the refusal behind it if any, and whether the person asked to close it. */
+export interface PreviewError { readonly key: string; readonly refusal?: Refusal; readonly closing?: boolean }
+
+/** The words of a refused open or close (t-13602): its own where it has them, else what happened. Opening again changes nothing on the
+ *  machine, so an open that may have gone through says to open it again once the machine answers; a close says it may still be open. */
+export function previewWords(e: PreviewError, machine: string): string {
+  const o = e.closing ? PREVIEW_CLOSE_OUTCOME : PREVIEW_OUTCOME;
+  // A close keeps only the table's rows that are true for it too (agent-305): the device is not trusted, the preview has ended, the machine
+  // is too old; the rest of the table is about opening.
+  const tableFits = !e.closing || CLOSE_TOO.has(e.key);
+  if (e.refusal && (e.key === 'preview-error-other' || !tableFits || UNCERTAIN.has(e.refusal.code))) return refusalSentence(e.refusal, o, machine || undefined);
+  return t(e.key, { machine });
 }
 
 /** The locale key of an entry's or an open's refusal. */

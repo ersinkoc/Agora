@@ -2,7 +2,8 @@ import { RestartClosed } from './RestartClosed';
 import { useEffect, useState } from 'react';
 import { t } from '../i18n';
 import { noticeText, type ChatLine, type ChatSource } from '../net/chat';
-import { forgetReasonKey } from '../net/forget';
+import { forgetWords } from '../net/forget';
+import type { Refusal } from '../net/errorText';
 import { resumeReasonKey } from '../net/directory';
 import { endedWithError, shownExitCode, type AgentTileModel, type ResumeAction } from '../model';
 import { ago, duration } from '../net/time';
@@ -43,7 +44,7 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
   /** ADR-0064 decision 3: the worktree the machine made for it can be removed (it opens the clean-up for that workspace alone). */
   onRemoveWorkspace?: () => void;
   // Why the hub did not forget it (an error code), shown instead of hiding the agent.
-  forgetError?: string;
+  forgetError?: string | Refusal;
   onStart?: () => void;
   // ADR-0060, for an agent that was running when its machine stopped: Resume (its own session) or Start again (a new one there).
   onResume?: (action: ResumeAction) => void;
@@ -109,7 +110,7 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
           {onForget && !waitsForMail && <button type="button" className="button" onClick={onForget}>{t('closed-forget')}</button>}
           {onRemoveWorkspace && <button type="button" className="button" onClick={onRemoveWorkspace}><Icon name="trash" className="size-4" />{t('closed-remove-workspace')}</button>}
         </div>
-        {forgetError && <p role="alert" className="m-0 text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</p>}
+        {forgetError && <p role="alert" className="m-0 text-danger">{forgetWords(forgetError)}</p>}
       </div>
     </div>
   );

@@ -43,7 +43,8 @@ import { loadRailTab, saveRailTab, type RailTab } from './rail';
 import { ThemePicker } from './ThemePicker';
 import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
 import { loadLayout, saveLayout } from '../net/layout';
-import { forgetReasonKey } from '../net/forget';
+import { forgetWords } from '../net/forget';
+import type { Refusal } from '../net/errorText';
 import { Resizer } from './Resizer';
 import type { StartChoice } from './StartApproval';
 import type { HelperGrant } from './HelperGrants';
@@ -144,7 +145,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   onNewTerminal?: (machine?: string) => void;
   onCommand?: () => void;
   // Ask the hub to forget a closed agent for every client (ADR-0053); false when it could not (an older hub), and it is only hidden here.
-  onForget?: (agentId: string) => Promise<string | undefined>;
+  onForget?: (agentId: string) => Promise<string | Refusal | undefined>;
   // ADR-0060: resume an interrupted agent (or start it again in its folder); undefined when it did, else the error code.
   onResume?: (agent: AgentTileModel, action: ResumeAction) => Promise<string | undefined>;
   start?: ReactNode;
@@ -473,7 +474,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
 
   // Removing closed agents from the list: for every client when the hub can forget them. A hub that does not know the command can only
   // hide them here; any other refusal (permission, the agent running again) is shown with its reason and nothing is hidden.
-  const [forgetError, setForgetError] = useState<string | undefined>();
+  const [forgetError, setForgetError] = useState<string | Refusal | undefined>();
   const forgetGen = useRef(0);
   useEffect(() => { forgetGen.current++; setForgetError(undefined); }, [onForget]);
   useEffect(() => () => { forgetGen.current++; }, []);
@@ -482,10 +483,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     const gen = ++forgetGen.current;
     setForgetError(undefined);
     for (const id of ids) {
-      void onForget(id).then((code) => {
-        if (forgetGen.current !== gen || !code) return;
+      void onForget(id).then((refused) => {
+        const code = typeof refused === 'object' ? refused.code : refused;
+        if (forgetGen.current !== gen || !refused || !code) return;
         if (code === 'protocol.invalid_message' || code === 'protocol.capability_missing') dismiss([id]);
-        else setForgetError(code);
+        else setForgetError(refused);
       }, () => { if (forgetGen.current === gen) setForgetError('hub.unreachable'); });
     }
   };
@@ -742,7 +744,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           {onLock && <button type="button" className="ide-iconbtn" onClick={onLock} aria-label={t('lock-now')} title={t('lock-now-hint')}><Icon name="lock" /></button>}
         </>}
         status={<>
-          {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}
+          {forgetError && <span role="alert" className="truncate text-danger">{forgetWords(forgetError)}</span>}
           {/* t-4403: a typing grant for a whole project or machine, once here rather than in every pane it covers. */}
           <TypingGrantsStatus machines={machines} projects={fleet} />
           <PublicReach variant="bar" />

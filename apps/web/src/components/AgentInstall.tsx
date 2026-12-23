@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { ARCHIVE_TREE, installable, installErrorKey, planHolds, sourceHost, type InstallFinished, type InstallPlan, type Package } from '../net/agentInstall';
+import { ARCHIVE_TREE, installable, installErrorKey, installProblem, installText, planHolds, sourceHost, type InstallFinished, type InstallProblem, type InstallPlan, type Package } from '../net/agentInstall';
 import { plainText } from '../net/agentKinds';
 import { Icon } from './Icon';
 import { Button, KeyValue, Pill, Tag } from './kit';
@@ -89,7 +89,7 @@ export function InstallList({ machine, actions, finished, onList, reload = 0 }: 
   reload?: number;
 }) {
   const [list, setList] = useState<Package[]>();
-  const [failure, setFailure] = useState<string>();
+  const [failure, setFailure] = useState<InstallProblem>();
   // The entry, and the version to go back to when that is what was asked (the list's own one, or one the machine keeps).
   const [open, setOpen] = useState<{ pkg: Package; opener: HTMLButtonElement; goBack?: string }>();
   const section = useRef<HTMLElement>(null);
@@ -110,7 +110,7 @@ export function InstallList({ machine, actions, finished, onList, reload = 0 }: 
         <h4 id={`install-${machine.id}`} className="set-kinds-add__title">{t('install-list-title')}</h4>
         <p className="muted m-0">{t('install-list-desc')}</p>
       </div>
-      {failure && <p role="alert" className="m-0 text-sm text-danger">{t(failure)}</p>}
+      {failure && <p role="alert" className="m-0 text-sm text-danger">{installText(failure)}</p>}
       {!list ? !failure && <p className="muted m-0 text-sm" role="status">{t('install-list-loading')}</p>
         : list.length === 0 ? <p className="muted m-0 text-sm">{t('install-list-empty')}</p>
         : <ul className="install-list m-0 grid list-none gap-2 p-0">
@@ -166,7 +166,7 @@ export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose
     actions.readVersion(machine.id, pkg.name).then(finish, () => finish(''));
     return () => { live = false; };
   }, [actions, machine.id, pkg.name, personal]);
-  const [failure, setFailure] = useState<string>();
+  const [failure, setFailure] = useState<InstallProblem>();
   const [busy, setBusy] = useState(false);
   const [installId, setInstallId] = useState<string>();
   const busyRef = useRef(false);
@@ -213,7 +213,7 @@ export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose
       const id = await actions.install(machine.id, plan, goingBack ? plan.action.version : '');
       if (mounted.current && genRef.current === gen) setInstallId(id);
     } catch (e) {
-      if (mounted.current && genRef.current === gen) setFailure(installErrorKey((e as { code?: string })?.code));
+      if (mounted.current && genRef.current === gen) setFailure(installProblem(e));
     } finally {
       if (genRef.current === gen) {
         busyRef.current = false;
@@ -265,7 +265,7 @@ export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose
               <p id="install-explain" className="muted m-0">{t(kept ? 'install-explain-kept' : 'install-explain')}</p>
             </div>
           </div>
-          {failure && <p role="alert" className="m-0 text-sm text-danger">{t(failure)}</p>}
+          {failure && <p role="alert" className="m-0 text-sm text-danger">{installText(failure)}</p>}
           {done ? (
             <div className="grid gap-2" data-done role="status">
               <p className={`m-0 text-sm ${done.code ? 'text-danger' : ''}`}>

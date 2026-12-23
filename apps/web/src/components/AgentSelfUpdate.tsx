@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
-import { npmAllowCommand, npmUpdateCommand, planHolds, programHash, selfUpdateErrorKey, type SelfUpdateFinished, type SelfUpdateLine, type SelfUpdatePlan } from '../net/agentSelfUpdate';
+import { npmAllowCommand, npmUpdateCommand, planHolds, programHash, selfUpdateErrorKey, selfUpdateProblem, SELF_UPDATE_OUTCOME, type SelfUpdateFinished, type SelfUpdateProblem, type SelfUpdateLine, type SelfUpdatePlan } from '../net/agentSelfUpdate';
 import { plainText } from '../net/agentKinds';
 import { visible } from '../net/hidden';
 import { when } from '../net/time';
@@ -10,6 +10,7 @@ import { Icon } from './Icon';
 import { Button, CopyChip, KeyValue, Tag } from './kit';
 import { isolated } from './pairChoice';
 import { checkStatus } from '../net/agentSelfUpdateAll';
+import { refusalSentence } from '../net/errorText';
 import { SelfUpdateAllDialog } from './AgentSelfUpdateAll';
 
 /** What running an agent's own updater asks of a machine: its plan for one kind (a check or the update; with or without its running
@@ -210,7 +211,7 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
   // "Update even while they run" is a new plan from the machine (its hash names the choice), never a flag flipped here.
   const [allow, setAllow] = useState(initial?.action.allowWhileRunning ?? false);
   const [plan, setPlan] = useState<SelfUpdatePlan | undefined>(initial);
-  const [failure, setFailure] = useState<string>();
+  const [failure, setFailure] = useState<SelfUpdateProblem>();
   // t-6307: the npm package a refused plan names (`npm_scripts`).
   const [failurePackage, setFailurePackage] = useState('');
   const [failureAllowed, setFailureAllowed] = useState<string>();
@@ -268,7 +269,7 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
       const id = await actions.start(machine.id, plan);
       if (mounted.current && startGen.current === gen) setUpdateId(id);
     } catch (e) {
-      if (mounted.current && startGen.current === gen) setFailure(selfUpdateErrorKey((e as { code?: string })?.code));
+      if (mounted.current && startGen.current === gen) setFailure(selfUpdateProblem(e));
     } finally {
       if (startGen.current === gen) {
         busyRef.current = false;
@@ -305,7 +306,7 @@ export function SelfUpdateDialog({ machine, kind, check, actions, log, finished,
               <p id="self-update-explain" className="muted m-0">{t('self-update-explain')}</p>
             </div>
           </div>
-          {failure && <p role="alert" className="m-0 text-sm text-danger">{t(failure, { agent, package: plainText(failurePackage, 80) })}</p>}
+          {failure && <p role="alert" className="m-0 text-sm text-danger">{typeof failure === 'string' ? t(failure, { agent, package: plainText(failurePackage, 80) }) : refusalSentence(failure, SELF_UPDATE_OUTCOME)}</p>}
           {failure === 'self-update-err-npm-scripts' && <NpmFix pkg={failurePackage} allowed={failureAllowed} />}
           {updateId ? (
             <div className="grid gap-2">
