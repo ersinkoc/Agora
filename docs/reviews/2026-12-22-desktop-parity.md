@@ -21,7 +21,7 @@ cell is not known. Windows was not run in this round.
 | A preview in the window | 12-19 | 12-19; 12-22: a blob click inside one keeps the window and saves nothing | |
 | Links and new windows go to the browser | 12-05, 12-06 | 12-05, 12-06 | Windows: seen the same days |
 | Saving from inside a preview's or a plugin's frame | | 12-22: nothing saved, the window stays | the frames have no `allow-downloads`, in a browser too |
-| More than 64 requests at once, a slow hub | | | unit test of the tunnel's queue |
+| More than 64 requests at once, a slow or dying hub, a big download or upload | | | 12-23: not in a window; the real tunnel against a stand-in hub (`crates/agora-desktop-tunnel/tests/load.rs`), no loss found |
 
 ## What was wrong
 
