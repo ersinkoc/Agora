@@ -864,13 +864,16 @@ fn an_agent_that_ends_while_the_node_is_attached_is_collected_and_the_holder_end
     let rig = Rig::new(
         "ends",
         &agent(
-            "echo done-here; sleep 1; exit 0",
-            "echo done-here& ping -n 2 127.0.0.1 >nul& exit 0",
+            "echo done-here; read -r go; exit 0",
+            "echo done-here& set /p go=& exit 0",
         ),
     );
     let node = rig.node();
     let id = rig.launch(&node);
+    wait_for("the agent", || screen(&node, &id).contains("done-here"));
     assert!(held(&node, &id));
+    // It ends when the test says so, not after a time of its own: a slow launch would miss it.
+    type_into(&node, &id, &format!("go{ENTER}"));
     wait_for("the agent to end", || {
         node.supervisor
             .lock()

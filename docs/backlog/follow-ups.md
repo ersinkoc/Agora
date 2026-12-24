@@ -785,10 +785,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `update`, `pair_cli`, `silent_service`, `helper_signin`, `account_remove`, `pair_window` and `cli` reach `systemctl --user` from `PATH`
   on Linux and `schtasks` on Windows (stand-in: `AGORA_SCHTASKS`): read from the code, not measured. They only read. On a Mac they now
   get a stand-in (`crates/agora/tests/support/login_stand_in.rs`); add the two others there.
-- **A `hold_node` test failed once on a loaded Mac** (2026-12-24, three test programs at once).
-  `an_agent_that_ends_while_the_node_is_attached_is_collected_and_the_holder_ends_with_its_last` found its agent no longer held right after
-  the launch. That agent lives one second, so a slow launch may miss it (likely, not proven). On recurrence let the agent end only when
-  the test says so.
 - **A busy terminal may delay input to a second terminal on Windows** (WHITE, 2026-12-23).
   In the four-thread node suite on tree `6175937ca` (`488ff6992` with the five changes through t-13884),
   `flooding_terminal_does_not_delay_input_to_another` in `terminal.rs` took 3.372 s to see the echo in the
