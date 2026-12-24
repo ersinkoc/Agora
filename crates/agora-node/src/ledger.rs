@@ -1674,12 +1674,13 @@ impl Ledger {
             return;
         };
         e.ended = true;
-        e.end = if stopped || e.kind == crate::manifests::SHELL_KIND {
+        e.end = if stopped || e.stop_asked || e.kind == crate::manifests::SHELL_KIND {
             END_REQUEST
         } else {
             END_SELF
         }
         .to_string();
+        e.stop_asked = false;
         e.interrupted_at_ms = 0;
         e.clear_process();
         e.updated_at_ms = now_ms;
@@ -2224,6 +2225,8 @@ impl Ledger {
             };
             e.ended = true;
             e.end = END_REQUEST.to_string();
+            // As the exit of an agent whose node saw it end; the turn it was in is over.
+            e.last_state = "done".to_string();
             e.stop_asked = false;
             e.interrupted_at_ms = 0;
             e.clear_process();
@@ -3094,6 +3097,13 @@ mod tests {
         );
         let four = l.get("agent-4").unwrap();
         assert_eq!((four.end.as_str(), four.stop_asked), (END_REQUEST, false));
+        // So is one that comes inside the wait before a restart, also when the node gave up on it in that moment.
+        l.observe(&started("agent-5", "/wt/a", ""), 9);
+        l.crash_wait("agent-5", 10);
+        l.ask_stop(&["agent-5"], 11);
+        l.end_in_wait("agent-5", false, 12);
+        let five = l.get("agent-5").unwrap();
+        assert_eq!((five.end.as_str(), five.stop_asked), (END_REQUEST, false));
     }
 
     /// t-6413 (F2650): the resumes for mail of the last hour are kept, at most three per agent, through a restart of the node, and

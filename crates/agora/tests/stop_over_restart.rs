@@ -265,6 +265,9 @@ fn a_stop_cut_short(tag: &str, held: bool, renamed: bool) {
     std::thread::sleep(Duration::from_secs(3));
     let e = ledger_entry(&rig, &id);
     assert_eq!((e.ended, e.end.as_str(), e.pid), (true, "request", 0));
+    // t-14149: listed as any stopped agent is, not as the turn it was in ("working stopped").
+    let mut c = Client::connect(&rig.root.join("node.sock")).unwrap();
+    assert_eq!(state_through(&mut c, &id), v1::AgentState::Done);
     node.end();
 }
 
