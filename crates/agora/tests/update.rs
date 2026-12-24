@@ -2069,7 +2069,10 @@ struct Scratch {
 }
 
 fn scratch() -> Option<Scratch> {
-    let (triple, ext) = triple_and_ext()?;
+    scratch_for(triple_and_ext()?)
+}
+
+fn scratch_for((triple, ext): (&'static str, &'static str)) -> Option<Scratch> {
     if Command::new("curl").arg("--version").output().is_err()
         || Command::new("ssh-keygen").arg("-?").output().is_err()
     {
@@ -2570,4 +2573,136 @@ fn update_check_without_a_key_file_does_not_announce_a_release_the_built_in_key_
         "{said} {err}"
     );
     assert!(s.untouched());
+}
+
+/// `agora update` typed by a person: on a pseudo-terminal, with `path` as their PATH. What it printed, once it ended well.
+fn update_on_a_terminal(
+    s: &Scratch,
+    program: &Path,
+    hosts: &str,
+    extra: &[&str],
+    path: &std::ffi::OsStr,
+) -> String {
+    let mut argv = vec![program.display().to_string(), "update".into()];
+    argv.extend(["--release-key".into(), s.signers.display().to_string()]);
+    argv.extend(extra.iter().map(|a| a.to_string()));
+    let mut pty = agora_platform::spawn(&agora_platform::PtyConfig {
+        argv,
+        cwd: None,
+        env: vec![
+            ("AGORA_RELEASE_URL".into(), hosts.into()),
+            ("AGORA_HOME".into(), s.home.display().to_string()),
+            ("AGORA_LANG".into(), "en".into()),
+            ("PATH".into(), path.to_string_lossy().into_owned()),
+            ("no_proxy".into(), "127.0.0.1".into()),
+        ],
+        // Wide: a path is not cut into two lines.
+        cols: 500,
+        rows: 40,
+        limits: agora_platform::ProcessLimits::default(),
+        sandbox: None,
+        identity: None,
+        // The tests themselves may run in an agent's terminal, whose updates make no second name.
+        env_remove: vec!["AGORA_AGENT_SOCKET".into(), "SUDO_USER".into()],
+        pass: None,
+        spawned: None,
+    })
+    .unwrap();
+    let mut seen = String::new();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut status = None;
+    loop {
+        match pty
+            .output()
+            .recv_timeout(std::time::Duration::from_millis(100))
+        {
+            Ok(b) => seen.push_str(&String::from_utf8_lossy(&b)),
+            // Nothing more to read after the end.
+            Err(_) if status.is_some() => break,
+            Err(_) => status = pty.try_wait().unwrap(),
+        }
+        assert!(std::time::Instant::now() < end, "still runs: {seen:?}");
+    }
+    assert!(status.is_some_and(|s| s.success()), "{seen:?}");
+    seen
+}
+
+/// t-14167: the version that installed this one may not have known the second name, so an update that finds nothing newer makes it: for a
+/// person at a terminal, where it hides nothing, once, and never with `--check`.
+#[test]
+fn an_update_with_nothing_to_install_makes_a_missing_second_name() {
+    if !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    // Windows too, unlike the tests that put a shell script in the program's place: nothing is installed here.
+    let windows = cfg!(windows).then_some(("x86_64-pc-windows-msvc", ".exe"));
+    let Some(target) = triple_and_ext().or(windows) else {
+        return;
+    };
+    let Some(mut s) = scratch_for(target) else {
+        eprintln!("skipped: no curl or ssh-keygen");
+        return;
+    };
+    let exe = std::env::consts::EXE_SUFFIX;
+    let (bin, theirs) = (s.dir.join("bin"), s.dir.join("theirs"));
+    for d in [&bin, &theirs] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    s.program = bin.join(format!("agora{exe}"));
+    fresh_copy(&s.program);
+    let second = bin.join(format!("wing{exe}"));
+    let there = || std::fs::symlink_metadata(&second).is_ok();
+    let current = env!("CARGO_PKG_VERSION");
+    let files = host_files(
+        &s.dir,
+        &s.key,
+        "",
+        current,
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let hosts = format!(
+        "http://127.0.0.1:{}/releases/download",
+        serve(files, current)
+    );
+    // The PATH of this run without any `wing` the machine itself has, and the same behind a person's own `wing`.
+    let own = std::env::var_os("PATH").unwrap();
+    let clean: Vec<PathBuf> = std::env::split_paths(&own)
+        .filter(|d| {
+            ["", ".exe", ".com", ".cmd", ".bat"]
+                .iter()
+                .all(|end| std::fs::symlink_metadata(d.join(format!("wing{end}"))).is_err())
+        })
+        .collect();
+    let path = std::env::join_paths(&clean).unwrap();
+    std::fs::write(theirs.join(format!("wing{exe}")), b"theirs").unwrap();
+    let behind = std::env::join_paths(clean.iter().chain([&theirs])).unwrap();
+    let newest = format!("Agora {current} is the newest release.");
+
+    // No terminal: whose PATH this is is not known.
+    let out = s.update(&hosts, &[]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(&newest));
+    assert!(!there(), "made without a terminal");
+    for (extra, path, why) in [
+        (&["--check"][..], &path, "made by --check"),
+        (&[][..], &behind, "made beside a person's own wing"),
+    ] {
+        let said = update_on_a_terminal(&s, &s.program, &hosts, extra, path);
+        assert!(said.contains(&newest), "{said:?}");
+        assert!(!there(), "{why}: {said:?}");
+    }
+    let said = update_on_a_terminal(&s, &s.program, &hosts, &[], &path);
+    assert!(said.contains(&newest), "{said:?}");
+    assert!(
+        said.contains("is a second name of this program"),
+        "{said:?}"
+    );
+    assert!(there(), "{said:?}");
+    assert!(agora_platform::same_bytes(&second, &s.program));
+    assert!(s.untouched());
+    // Once: it is there now.
+    let said = update_on_a_terminal(&s, &s.program, &hosts, &[], &path);
+    assert!(said.contains(&newest), "{said:?}");
+    assert!(!said.contains("second name"), "{said:?}");
 }

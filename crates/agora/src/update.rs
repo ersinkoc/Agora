@@ -987,6 +987,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
     if o.version.is_none() && !newer(&wanted, current) {
         say.out(key!("cli-update-current"), &[("version", current.into())]);
         if !o.check {
+            missing_second_name(say);
             keep_release_agent_list(say, o, &base, &wanted, true);
             keep_release_rules_list(say, o, &base, &wanted, true);
             // A hub updated before C0 keeps nothing for its nodes: this program's own release is kept now.
@@ -1118,6 +1119,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                 Some((at, hosts_of)) => {
                     say.out(key!("cli-update-current"), &[("version", current.into())]);
                     if !o.check {
+                        missing_second_name(say);
                         let kept = hosts.bases[hosts_of[0]].clone();
                         keep_release_agent_list(say, o, &kept, &at, true);
                         keep_release_rules_list(say, o, &kept, &at, true);
@@ -1179,16 +1181,8 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                     &[("file", second.display().to_string().into())],
                 ),
                 // A machine that is updated is an installed one: it gets the second name too, where that hides nothing of the person's.
-                SecondName::Absent if may_make_second_name(&exe, person_path()) => {
-                    match agora_platform::make_second_name(&exe) {
-                        Ok(second) => say.out(
-                            key!("cli-update-second-name-made"),
-                            &[("file", second.display().to_string().into())],
-                        ),
-                        Err(_) => say.out(key!("cli-update-second-name-not-made"), &[]),
-                    }
-                }
-                SecondName::Other(_) | SecondName::Absent => {}
+                SecondName::Absent => give_second_name(say, &exe),
+                SecondName::Other(_) => {}
             }
             keep_release_agent_list(say, o, &base, &wanted, false);
             keep_release_rules_list(say, o, &base, &wanted, false);
@@ -1474,6 +1468,28 @@ fn may_make_second_name(program: &Path, path: Option<std::ffi::OsString>) -> boo
         && program != Path::new(agora_protocol::ROOT_STEP_PROGRAM)
         && !program.parent().is_none_or(taken)
         && path.is_some_and(|p| !std::env::split_paths(&p).any(|dir| taken(&dir)))
+}
+
+/// ADR-0188 (S3): makes the second name beside `program` and says so, where [`may_make_second_name`] allows it.
+fn give_second_name(say: &Say, program: &Path) {
+    if !may_make_second_name(program, person_path()) {
+        return;
+    }
+    match agora_platform::make_second_name(program) {
+        Ok(second) => say.out(
+            key!("cli-update-second-name-made"),
+            &[("file", second.display().to_string().into())],
+        ),
+        Err(_) => say.out(key!("cli-update-second-name-not-made"), &[]),
+    }
+}
+
+/// t-14167: an update with nothing to install gives a missing second name too. The version that installed this one may not have known it,
+/// and until the next release every `agora update` ends here.
+fn missing_second_name(say: &Say) {
+    if let Ok(program) = agora_platform::own_program() {
+        give_second_name(say, &program);
+    }
 }
 
 /// ADR-0188 (S3): whether `program` is a file `agora update` may write over: any name but the second one, `wing`.
