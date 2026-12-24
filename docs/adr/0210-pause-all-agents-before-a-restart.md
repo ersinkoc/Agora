@@ -1,5 +1,5 @@
 # 0210. A person pauses all agents before a restart, and they go on afterwards
-Status: Proposed
+Status: Accepted 2026-12-24 (the maintainer, in agent-305's window); built after the other records accepted that day
 Date: 2026-12-23
 
 Proposed by ersins-macbook-air/agent-36 for card t-13855, from the maintainer's request and their four answers of 2026-12-23. It adds

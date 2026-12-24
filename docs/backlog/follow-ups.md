@@ -642,6 +642,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The 10 s wait for four launches in `resume_fork.rs`** timed out on 0.3.96, not reproduced in 14 runs on WHITE (2026-12-24).
   In 13 timed runs (1–4 at once), the wait took 1,643–2,834 ms, ticks together 293–600 ms and each shell script 86–462 ms. Keep the limit.
 
+- **`a_short_notice_left_in_the_box_gets_its_enter_once_it_is_seen_whole` in `mesh_notice.rs`** waited 30 s for two tries that leave
+  the notice, once, while a second build ran beside it (blackview, 2026-12-24). Not reproduced: 8 runs alone, and six copies on two CPUs
+  with and without the change under test, all green. If it recurs, print the audit lines: the tries may have had another reason than
+  `not_ready`.
+
 - **A hub test depends on time outside its control** (WHITE, 2026-12-23, t-13514 with t-13504).
   `the_hubs_own_standstill_is_not_the_peers_silence` timed out after its deliberate pause. A second stall over
   150 ms resets the 900 ms silence interval. Six extra 225 ms stalls on the original reproduced the timeout.

@@ -97,7 +97,7 @@ no person who started an agent (only `parent_agent_id` for an agent started by a
 - A sender is told "deleted" later than today (when the agent starts a new conversation or after a day), and is told nothing in the case
   that matters most, the agent coming back.
 - The node keeps a little more on disk for up to a day for each interrupted agent.
-- ADR-0210 (a person pauses all agents before a restart; Proposed on main) keeps a paused agent's mail for 7 days, as for a dormant
+- ADR-0210 (a person pauses all agents before a restart; Accepted, not built yet) keeps a paused agent's mail for 7 days, as for a dormant
   one. If it is accepted, a pause's own keeping wins over the 24 hours here: a paused agent's mail is never removed by this record's limit
   while it stays paused, and the same check of point 2 decides who reads it.
 
