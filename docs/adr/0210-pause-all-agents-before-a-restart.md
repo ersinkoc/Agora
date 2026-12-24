@@ -265,6 +265,33 @@ With `agora-fake-agent`, never real accounts:
 - A forged, replayed, late or other machine's signature; a hub that changes "wait" into "go on"; a device limited to another project.
 - An old node, an old hub and an old window, each beside new ones.
 
+## Notes from the build plan (2026-12-24)
+
+Read beside the code of that day, agreed with agent-305. The decision above stands; these say how it meets the code, and what it left open.
+
+- **The mark comes before the stop, and only a pause does it in that order.** A stop today ends the process first, then marks it, and goes
+  on when the mark cannot be written. A pause has its own call that returns the result of the write; the stop stays as it is. A pause's mark
+  is the mark of a stop asked for (t-14149) with the four fields beside it, so a node that ends in between leaves one state: the next one
+  ends the process and records the agent Paused.
+- **A person's own stop wins**, before, during and after the pause's stop: that agent is stopped, not Paused, and Resume all leaves it out.
+- **A person's own prompt** to an agent of the scope is allowed while the pause is open; the agent is then not ready. Once the stop has
+  begun it is refused with `agent.pausing`, never dropped without a word.
+- **What is never dropped is bounded.** The ledger holds 512 agents and 4 MiB. At most half of each is kept for paused agents, so there is
+  always room for the ones that run. A pause that would go above is refused before any agent is told.
+- **A paused agent keeps its folder and its history.** The clean-up of workspaces and of saved conversations counts it as it counts an
+  interrupted one, not as one that ended.
+- **Mail:** the end of a run removes its inbox at once, so a pause must keep it there first. How long it is kept is then one more case of the
+  rule of ADR-0211: 7 days for a paused agent, not 24 hours. Who may read it is ADR-0211's decision, unchanged.
+- **Cards of a project on one machine** (ADR-0125 Amendment D): a paused agent waits, it is not gone, so its cards stay its own.
+- **The hub** gives back claims and locks at any stop asked for. It must not when the stop says `paused`. Until the hub knows of pauses, the
+  preview and the CLI say that in a project shared between machines they go back.
+- **Why an agent did not come back:** ADR-0205 says it for an interrupted agent. A paused one is not interrupted, so it keeps its own
+  `pause_code`, shown in the same words.
+- **The hour** after which an unanswered pause ends is counted by a clock that a change of the time does not move.
+- **Order:** the schema lands after steps 1, 2 and the first half of 4 (everything but the stop) have run privately, so a field that is missing
+  is found before the numbers are used. Step 4 is then split: the stop and Resume all by hand first, with the CLI; going on by themselves
+  and the "carry on" sentence after that.
+
 ## Relation to other decisions
 
 - **ADR-0060** gains this case: `resume = auto` and Amendments A to C stay as written. Amendment D (proposed) covers a stop that could not
