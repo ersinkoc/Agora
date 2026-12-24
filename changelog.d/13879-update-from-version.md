@@ -1,1 +1,0 @@
-- After you update a machine from the window, the result names the version it came from beside the new one until you close it.

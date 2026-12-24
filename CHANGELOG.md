@@ -6,6 +6,140 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.99
+
+### Before you update
+- `agora update` does not make the new second name `wing` this time, because the version you update from does that update and does not know the
+  name: to get it at once, run the installer again; otherwise the next update you type in a terminal makes it.
+- Known, and in earlier versions too: when a machine is so busy that the program holding its agents gives no answer for more than ten seconds while Agora runs, Agora ends the agents there and starts them again. We are working on it.
+- Known, and in earlier versions too: in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards when Agora restarts, also after an update, while the window still shows them. Note open cards before you update. Projects shared by two or more machines are not affected.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.92 or older, or if you have not done it since: once per machine, after the update and at a moment when every agent and open terminal on it may end, run `agora down --agents`, then `agora`. It replaces the program that holds the machine's agents. Agents with a saved session and chats can be resumed; unread messages between agents are not handed to the new run.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Two command names
+- **Agora has a second command name, `wing`.** `wing run` is `agora wing run`, and `agora` and `agora node …` keep working. The installers put
+  it beside `agora` where no other program has that name. If you update with `agora update`, the earlier version does that update and does
+  not know the name yet. To get it at once, run the installer again; otherwise the next update you type in a terminal makes it.
+
+### After an update or a restart
+- **An ended chat agent's conversation can be read after its machine's Agora restarted.** It was kept on the disk, but the machine
+  answered that it did not know the agent.
+- A message you queued behind an agent's turn that Agora could not send (the machine restarted, the agent ended, or the send failed)
+  now stays in the conversation with its words, marked "Not sent", and "Send again" puts it back in your message box.
+- An agent that waits for messages from other agents no longer gets an error when Agora restarts or updates on its machine: it goes on
+  waiting and gets the messages once Agora is back. This helps agents you start after this update.
+- After a restart, an agent that you can only resume no longer shows its old question as waiting for your answer. The question is shown as
+  cancelled, as after a stop.
+- An agent that was stopped or interrupted and then started again no longer shows as Finished while it runs after Agora restarts on its machine.
+- A plain terminal still shows Idle after Agora restarts on its machine. It showed Unknown.
+- Loading earlier messages of a Claude Code conversation no longer stops early when Claude Code moved the conversation to a new file and
+  the old file was deleted: the messages are read from the new file, each once.
+- An agent you close stays closed when its machine restarts Agora in the seconds the agent takes to end. Before, it could go on working,
+  or come back by itself.
+- After Agora's service was killed, an agent that runs on can have changed its program's name. It is now listed as still running, and Stop
+  names the process for you to end. Before, it was shown as gone, Stop said it was done, and Resume could start a second one beside it. Stop
+  with helpers now ends all the other helpers even when one cannot be ended.
+- An agent that was just starting when Agora's service was killed no longer runs on unseen, which happened rarely: the next start ends it
+  or shows it again.
+- Agora starts faster after an update when it has a long history.
+- Linux: on a busy machine, as right after login, or when another agent failed as it started, agents could run without a systemd scope of
+  their own until Agora was restarted, and stopping one could leave programs it had started running. They now get their scope again.
+
+### The window
+- When the connection to your Agora drops while you change something, the window no longer lets you believe that nothing was changed when it
+  may have been. This now holds for the screen password, a new passkey, showing a plugin, letting agents start agents on a machine, and
+  letting a machine take over, or do so automatically. The window says what may have happened and what to do, such as trying the new
+  password. A machine's list of permissions that could not be read says so; it is never shown as empty.
+- **The sign-in screen no longer waits without a word when your Agora goes silent.** If its machine fell asleep in the middle of a sign-in,
+  the screen waited until you reloaded it. A sign-in request now ends after 30 seconds and the screen says that your Agora could not be
+  reached.
+- Two Agora windows in one browser no longer undo each other's choices: the settings for terminals (row height, lines of history, readable
+  colours, copy on select, graphics card), agents you cleared from the list, plugins you muted or put in another order, the lanes of a
+  board and the sidebars. Terminal settings and cleared agents also change in the other window at once.
+- Projects and Team chat now show the same name when a project's folders have different names on different machines. The project keeps that
+  name even when all its agents have closed.
+- After you update a machine from the window, the result names the version it came from beside the new one until you close it.
+- The cost estimate knows the newest models again, among them Claude Fable 5.2, Opus 5.6 and Sonnet 5.6, GPT-6.2 and 6.3, and the four
+  newest Gemini models. Until now it left out what agents used on them. GPT-5.6 Sol is counted at its present price.
+- The page of an agent that ended no longer offers what cannot work. Its empty chat says when its machine is back, shows the conversation
+  again after that machine restarted, and says so if it could not be read. It speaks of Resume only where there is a Resume button.
+- If you open History before messages have loaded, they now appear as soon as they arrive, also after the connection was lost. You can keep
+  your search open.
+- When a file you import as a layout is not one, the window now names the first field that is wrong, as the terminal client does. A file nested
+  far too deeply says so.
+- A job that was ended at its memory limit shows at least that much as its highest memory use. One that grew quickly showed the little it had
+  used a moment before, sometimes 0.
+
+### Several machines
+- After a machine restarts, the phone and an agent's full page offer Resume and Start again for the agents that stopped with it, as the
+  Agents list of a wide window does. The phone also lists them apart, under their machine, and lets you stop one whose old process still
+  runs. The settings under an ended agent's conversation are now plain text instead of menus in which nothing could be chosen.
+- **Before Agora forgets several machines, you see which ones.** On a phone, the question did not show their names, and its buttons lay over
+  the text. It now lists every name, a long list scrolls, and the buttons stay below it.
+- Long machine names are easier to tell apart: when you resume, start, move or swap an agent, in the Machines list, and in the order for
+  Automatic take-over, where each name stands above its role and buttons on a narrow screen.
+- An agent on a machine that just joined can reach an agent whose inbox is full: what that agent has already read makes room first, and
+  a newcomer costs the others at most one message. A message to the whole project now tells its sender which agents did not get it, and
+  why, instead of losing it without a word.
+- When a machine's connection ends before it answered a command, the window says that the command may have been done. When the machine
+  was not connected in the first place, it now says for certain that nothing was done.
+- A machine you add to your Agora can now start Agora by itself when you log in: its first `agora` asks, as the first machine's does.
+  Before, it came back after a restart only once somebody ran `agora` there. Machines you added earlier are not asked: `agora status` and
+  `agora doctor` say when this is not set up, and `agora service install` sets it up.
+- `agora status` names the address this machine is really connected to. After joining another Agora it could say "connected" with the
+  new address while the connection still went to the old one. It now also says which one the machine is set up for, and the restart
+  that takes it there.
+- When you join a machine, or join it again, while Agora already runs on it, the command tells you when to restart Agora to use the new
+  connection.
+- `agora update` stores the programs for your other machines only on the machine that runs Agora for them. A machine that had joined
+  another one kept a copy nobody fetched, about 200 MB for each version. Copies already stored stay: on a machine that only joined
+  another one, you can delete the folder `.agora/hub/releases` in your home folder.
+- A takeover that cannot save one of its own entries in the activity log now names that entry instead of saying nothing. The takeover
+  itself goes on as before.
+
+### In the terminal
+- When Agora's local service runs but gives no answer, for example because it has too many files open, `agora status`, `agora doctor` and
+  the other commands say so. Before, some waited without end, and others said it was not running and advised to start a second one. A
+  command now waits up to 15 seconds for an answer, then ends without having sent anything. `agora doctor` ends with an error code then,
+  `agora workspaces clean` removes nothing, and when `agora down` cannot stop such a service, it names the process to end by hand.
+- The terminal client says why it does not use your keybindings, theme or saved layout file, with the line or the field at fault. At the
+  start, "Connecting" was written over that message.
+- Once a keybindings file changes your keys, the terminal client names them in its footer, its commands and its hints. It kept naming the
+  default ones.
+- `agora terminal attach` names an agent it cannot find as you typed it, and `agora tui` on a computer without an Agora says how to set one up.
+- In the terminal client, when agents on different machines look the same, you now see which machine each one is on before you type to it,
+  stop it, resume it or answer its request.
+- `agora agent kinds` and `agora doctor` now tell you which agents are not on the machine yet and are downloaded at their first start.
+  Before, they were listed as installed.
+- Starting an agent on a machine whose programs have used up all its terminals now says so and what to do. Before, it said only that
+  something went wrong. macOS allows 511 terminals in all.
+
+### Installing and updating
+- **The installer checks every step of a download made with wget.** Where there is no curl, `install.sh` now follows redirects one by
+  one, over https only and at most five. A wget that cannot show its redirects, such as busybox's on Alpine Linux, was used until now;
+  the installer now stops and asks you to install curl.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: when that updater has stopped, `agora status`,
+  `agora doctor` and `agora update` say that the new version waits and which command an administrator runs. `agora status` no longer advises
+  a restart that would start the old version again.
+- The Windows installer takes its files over https only, also after a redirect, and follows at most five redirects. When it refuses an
+  address, it names it.
+- A computer that sleeps most of the day looks for a new Agora every six hours again. Before, the hours asleep did not count, so a laptop
+  used for an hour a day looked about once in six days. The same is fixed for automatic updates, for the list of agents to install and for
+  the renewal of your Agora's own certificate.
+- `agora adapter install` and `agora adapter update` no longer follow a redirect from a secure (https) address to one that is not, and follow at
+  most five redirects in a row.
+- On Windows, open terminals you are not using cost about half as much processor time. A program that starts by itself in such a terminal,
+  with nothing typed or printed, is noticed within 10 seconds instead of 2.
+- When Windows cannot start the local service or an agent because the folder path is too long, the message now gives the length and suggests
+  a shorter path.
+
 ## 0.3.98
 
 ### Before you update

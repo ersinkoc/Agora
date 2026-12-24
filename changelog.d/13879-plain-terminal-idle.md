@@ -1,1 +1,0 @@
-- A plain terminal still shows Idle after Agora restarts on its machine. It showed Unknown.
