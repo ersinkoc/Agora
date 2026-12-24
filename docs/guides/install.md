@@ -295,7 +295,8 @@ versions never pick one up by themselves.
   machine whose policy file says `update.channel = preview` is offered it, and `update.auto = preview` takes it by itself. A machine on
   the stable channel (the default) is never offered a preview and never applies one.
 - **Going back.** Install a stable release by its version (`agora update --version X.Y.Z`), and set `update.channel` back to `stable`
-  (or remove the line).
+  (or remove the line). Let your agents read their messages first: 0.3.99 and older versions lose the unread ones behind a notice that
+  an agent's role changed or its task was handed on.
 
 On its first start with 0.3.77, the hub reads its full history. It saves a private copy of its state
 beside the database in `*.replay.*` files on a clean shutdown and during use, about once an hour or

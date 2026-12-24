@@ -595,3 +595,81 @@ beside, and the limit of 8, before signing, with the writer's own checks behind 
 1. Up to 8 flows per project?
 2. Refuse overlapping flows (recommended), or let the board's order decide?
 3. The schema above (one signed field and its v2 domain, `flow.many.v1`, `Subscribe.many_flows`, `flow.overlap`)?
+
+## Amendment E (Proposed): a flow's checks go on after the node starts again
+
+Status: Proposed 2026-12-24 by blackview/agent-304 at the project leader's request. Not built. It needs the maintainer's yes, and
+for decision 6 the yes to one schema field.
+
+### What happens today
+
+A check runs only when the node knows with which confinement level the task's holder was started. It keeps that level in memory. Agents
+live through a restart of the node, the level does not. So after every update, and after any other restart, the first check of an agent
+that ran through it is refused (`flow.check_refused`, `reason` `confinement`), and the run is paused for the owner, although nothing about
+the agent's confinement changed. Seen in the rehearsal of an update on 2026-12-24 with an unconfined agent on an unconfined machine.
+
+It fails closed and loses nothing: the card stays with its holder and nothing runs. But whoever updates with a flow running finds it
+paused at its next check: the window says only that the flow is paused, the cause stands in the node's log. To go on, that agent has to
+be started again, which ends its running session, and the owner has to enable the same flow once more.
+
+A job had the same gap. [ADR-0197](0197-agora-runs-agents-heavy-jobs-and-shows-what-each-agent-uses.md) closed it: the node's session
+ledger names the level each run was started with, and a job of a run taken up from the holder reads it there.
+
+### Decisions
+
+1. **A check reads the level where a job reads it.** Where the node's memory has no level for the holder's run, the check takes the one
+   the session ledger holds. The rule of decision 4 for what follows stays word for word.
+2. **The same run only.** The ledger's entry counts only when its run id is the id of the run that is going on now, and only when it
+   names a level this node knows. No entry, an entry without a level (written by an older node), another run's, or an unknown word: the
+   check is refused as today. The run id is asked for again when the check starts, not only when the request comes.
+3. **A policy changed between the two starts.** The recorded level must be the level the node sets for this agent now. An agent started
+   unconfined on a node that confines now is refused, and so is the reverse. With the same level, the check gets the profile the node
+   makes now, as a check does today when the policy file changes without a restart: no more than a new start of that agent would get.
+4. **Nothing else speaks for the level.** Not the request, not the hub, not the board, not the job's recipe file. A level is never
+   guessed from how the agent's process looks.
+5. **A run that was refused before does not go on by itself.** It stays paused until the owner enables the same flow again, as now.
+6. **The window says why a run is paused.** Today no message carries the cause, so the window can only say that the flow is paused. The
+   run's writer states it as one stable word, and the window has the sentence for it, with what to do. The word is kept with the run's
+   stored state, optional, so a record of an older version reads as today.
+
+### Security
+
+The ledger is the node's own private file. A confined agent cannot write it, as it cannot write the rest of the node's data folder. An
+unconfined agent runs as the same user and could change it: writing `off` gives it nothing it does not have, and writing a confined
+level makes its check narrower or refused. So the entry can take rights away from a check but not add any. Before the build: a test that
+a confined agent cannot write the ledger, on each system that confines.
+
+### What a person sees until then
+
+The run is paused and waits for the owner. The update order says it beforehand: a flow that is running pauses at its next check; start its
+agent again, then enable the flow again. Decision 6 is worth building whether or not decisions 1 to 5 are accepted.
+
+### Schema (for the maintainer's OK)
+
+One additive field in `TaskFlowRun` (`flow.proto`):
+
+```proto
+string paused_why = 7; // Only while PAUSED: a stable word, never text for a person. Empty or unknown: the cause is not known.
+```
+
+The words: `tasks`, `steps`, `checks`, `expired`, `lost`, `stopped`, `inconsistent`, `refused`, and for a check the node refused, the
+reason it gives: `confinement`, `checkout`, `start`. A window that does not know the field, or meets a word it does not know, says what it
+says today. So no capability is needed.
+
+### Tests, red first
+
+- A node that takes a run up runs the check of an agent started unconfined, and of one started confined, with that confinement.
+- Refused: no entry, no level in the entry, an unknown level, another run's entry, a level that is not the node's now (both ways).
+- The update rehearsal's flow runs its check after the update and hands the card on.
+- A paused run's word reaches the window from a machine's own board and from a shared one, and over a restart of the writer; an unknown
+  word and a missing one show today's sentence.
+
+### Alternatives considered
+
+- **Leave it.** Safe, but each update stops every running flow at its next check, and the only way on ends a session.
+- **Run the check in the narrower of all levels when the level is not known.** Then a check that needs the network or a folder fails for
+  a reason nobody sees, and a red check moves the card back.
+
+**Questions for the maintainer.**
+1. May a flow's check read the level from the session ledger, as a job does (recommended)?
+2. May `TaskFlowRun` get `paused_why`, so that the window says why a run is paused (recommended)?

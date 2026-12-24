@@ -630,8 +630,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   figures' pace), so the maintainer's OK.
 - **Flow checks of a run taken up from the holder are still refused** (ADR-0169 decision 4, ADR-0197). A node that takes a run up records no
   launch level for it, so `flow_check_confinement` refuses its checks. Its jobs now take that level from the session ledger (the entry's
-  `confinement` for the same run, `Supervisor::job_check_confinement`); flow checks could do the same, but decision 4 lists a taken-up run
-  as refused on purpose, so enabling them is an ADR change for the maintainer.
+  `confinement` for the same run, `Supervisor::job_check_confinement`). Flow checks could do the same: ADR-0169 Amendment E, Proposed, waits
+  for the maintainer. It strikes after **every** update: each agent runs through it, so the next check of every running flow is refused
+  (`confinement`) and the run pauses until that agent is started again and the owner enables the flow once more (seen in the update
+  rehearsal, 2026-12-24). Nothing is lost, but the window says only "The flow is paused", never why.
 
 - **Confined agents share `/dev/shm` where the system refuses user namespaces** (ADR-0151): stock Ubuntu 24.04 and later without `sudo
   agora confinement enable-namespaces`, a kernel switch or a zero limit. There `sandbox.write = /dev/pts` also opens every terminal of the
