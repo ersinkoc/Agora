@@ -175,7 +175,7 @@ fn machine(root: &Path, hub_dir: &Path, port: &str, id: &str) -> (PathBuf, Proc)
         .unwrap();
     let sock = home.join("node.sock");
     let end = Instant::now() + Duration::from_secs(15);
-    while !sock.exists() {
+    while agora_platform::local_connect(&sock).is_err() {
         assert!(Instant::now() < end, "{id}: the node did not start");
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -447,7 +447,7 @@ fn revoking_a_connected_machine_ends_its_connection_and_keeps_it_out() {
     let _new_node = Proc(node);
     let sock = new_home.join("node.sock");
     let end = Instant::now() + Duration::from_secs(15);
-    while !sock.exists() {
+    while agora_platform::local_connect(&sock).is_err() {
         assert!(
             Instant::now() < end,
             "the new alpha's node did not start: {}",

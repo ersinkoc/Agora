@@ -2722,7 +2722,9 @@ fn a_remote_helper_resumed_after_a_restart(name: &str, blank_agent: bool) {
         .into_owned();
     let refused_at_the_limit = |e: &Env, what: &str| {
         let sock = e.node().mesh.socket_path(&AgentId::new(helper.clone()));
-        wait_until("the helper's mesh socket", || sock.exists());
+        wait_until("the helper's mesh socket", || {
+            agora_platform::local_connect(&sock).is_ok()
+        });
         let mut m = e.mcp(&helper);
         for (ask, args) in [
             (

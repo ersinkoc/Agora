@@ -209,7 +209,9 @@ fn start_node(
     let node = NodeProc(c.spawn().unwrap());
     let token = h.join("control.token");
     let end = Instant::now() + Duration::from_secs(60);
-    while !h.join("node.sock").exists() || (control_token && !token.exists()) {
+    while agora_platform::local_connect(&h.join("node.sock")).is_err()
+        || (control_token && !token.exists())
+    {
         assert!(Instant::now() < end, "no node");
         std::thread::sleep(Duration::from_millis(50));
     }

@@ -110,7 +110,7 @@ fn a_mac_without_the_command_line_tools_is_never_asked_for_them() {
         .expect("start node");
     let _node = Node(node, root.clone());
     let end = Instant::now() + Duration::from_secs(60);
-    while !home.join("node.sock").exists() {
+    while agora_platform::local_connect(&home.join("node.sock")).is_err() {
         assert!(Instant::now() < end, "node did not create its socket");
         std::thread::sleep(Duration::from_millis(50));
     }

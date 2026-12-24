@@ -378,7 +378,7 @@ impl Drill {
             .unwrap();
         let sock = home.join("node.sock");
         wait(&format!("{id}: the node"), Duration::from_secs(15), || {
-            sock.exists()
+            agora_platform::local_connect(&sock).is_ok()
         });
         self.run(&home, &["agent", "start", "probe", "--project", &project]);
         self.nodes.push(Node {

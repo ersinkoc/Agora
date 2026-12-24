@@ -258,7 +258,9 @@ fn paste_across_reconnect(attempt: u8) -> bool {
             .spawn()
             .unwrap(),
     );
-    wait("the node's socket", || home.join("node.sock").exists());
+    wait("the node's socket", || {
+        agora_platform::local_connect(&home.join("node.sock")).is_ok()
+    });
     let started = agora(&home, &["agent", "start", "recorder", "--project", "demo"])
         .output()
         .unwrap();

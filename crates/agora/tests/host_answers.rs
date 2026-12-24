@@ -406,7 +406,9 @@ fn rig(tag: &str, trusted: bool, specs: &[Spec]) -> Option<(Rig, Vec<Case>)> {
         dir,
     };
     wait("the node's socket", Duration::from_secs(60), || {
-        rig.home.join("node.sock").exists().then_some(())
+        agora_platform::local_connect(&rig.home.join("node.sock"))
+            .is_ok()
+            .then_some(())
     });
     rig.wait_online(true);
     Some((rig, cases))

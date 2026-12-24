@@ -123,7 +123,7 @@ fn an_acp_agent_runs_through_the_bridge_like_any_chat_agent() {
     );
     let sock = home.join("node.sock");
     let end = Instant::now() + Duration::from_secs(60);
-    while !sock.exists() {
+    while agora_platform::local_connect(&sock).is_err() {
         assert!(Instant::now() < end, "node did not create its socket");
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -255,7 +255,7 @@ fn node_with_acp_before(
     let node = Node(cmd.spawn().expect("start node"));
     let sock = home.join("node.sock");
     let end = Instant::now() + Duration::from_secs(60);
-    while !sock.exists() {
+    while agora_platform::local_connect(&sock).is_err() {
         assert!(Instant::now() < end, "node did not create its socket");
         std::thread::sleep(Duration::from_millis(50));
     }

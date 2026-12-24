@@ -126,7 +126,7 @@ fn start_node_at(s: &Setup, cwd: &Path) -> NodeProc {
     let sock = s.home.join("node.sock");
     // A node on a busy Windows machine took up to 24 s to open its socket (measured), mostly in git.
     let end = Instant::now() + Duration::from_secs(60);
-    while !sock.exists() {
+    while agora_platform::local_connect(&sock).is_err() {
         assert!(Instant::now() < end, "node did not create its socket");
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1191,7 +1191,7 @@ fn agent_kinds_names_a_program_in_a_fixed_folder_outside_path() {
     );
     let sock = s.home.join("node.sock");
     let end = Instant::now() + Duration::from_secs(60);
-    while !sock.exists() {
+    while agora_platform::local_connect(&sock).is_err() {
         assert!(Instant::now() < end, "node did not create its socket");
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -2445,7 +2445,7 @@ fn typing_asks_or_never_asks_on_this_machine_with_no_restart() {
                 .expect("start node"),
         );
         let end = Instant::now() + Duration::from_secs(60);
-        while !s.home.join("node.sock").exists() {
+        while agora_platform::local_connect(&s.home.join("node.sock")).is_err() {
             assert!(Instant::now() < end, "node did not create its socket");
             std::thread::sleep(Duration::from_millis(50));
         }

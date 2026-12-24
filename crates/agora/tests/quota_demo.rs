@@ -550,7 +550,7 @@ fn plan_limits_seen_by_a_project_with_fake_agents_on_four_machines() {
         m.node = Some(Proc(child));
         let sock = m.home.join("node.sock");
         wait("the node's socket", Duration::from_secs(60), || {
-            sock.exists()
+            agora_platform::local_connect(&sock).is_ok()
         });
     };
     for m in machines.iter_mut() {

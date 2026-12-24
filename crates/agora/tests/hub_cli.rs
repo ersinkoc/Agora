@@ -248,7 +248,7 @@ fn a_machine_enrolls_connects_and_its_agent_shows_up_in_the_hub() {
     let _node = Proc(node);
     let sock = node_home.join("node.sock");
     let end = Instant::now() + Duration::from_secs(15);
-    while !sock.exists() {
+    while agora_platform::local_connect(&sock).is_err() {
         assert!(Instant::now() < end, "node did not start");
         std::thread::sleep(Duration::from_millis(50));
     }

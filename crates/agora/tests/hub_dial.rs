@@ -3710,7 +3710,9 @@ command = [{:?}, "--adapter", "--relay-session"]
         assert!(receiver_node.mesh.is_registered(&receiver_id));
         receiver_link = connect(&receiver_node, &cfg, &cert);
         let socket = receiver_node.mesh.socket_path(&receiver_id);
-        wait("the recovered agent's mesh endpoint", || socket.exists());
+        wait("the recovered agent's mesh endpoint", || {
+            agora_platform::local_connect(&socket).is_ok()
+        });
         // The adapter the holder kept still runs its relay; the node now roots it at the pid it took up.
         to = adapter_relay(&socket);
         mcp(
@@ -5862,7 +5864,9 @@ flag = ["--mcp-config", "{config_file}"]
     let reported = |needle: &str| -> Option<Vec<String>> {
         std::fs::read_dir(&info.path).ok()?.flatten().find_map(|e| {
             let text = std::fs::read_to_string(e.path()).ok()?;
-            let args: Vec<String> = (e.file_name().to_string_lossy().starts_with("probe-"))
+            let name = e.file_name().to_string_lossy().into_owned();
+            // Not the `.json.tmp` it is written as first: that one can be renamed between this listing and the read.
+            let args: Vec<String> = (name.starts_with("probe-") && name.ends_with(".json"))
                 .then(|| serde_json::from_str::<serde_json::Value>(&text).ok())
                 .flatten()?["args"]
                 .as_array()?
@@ -7159,7 +7163,7 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
         .mesh
         .socket_path(&agora_core::AgentId::new(asker.clone()));
     wait("the asker's mesh socket and hub run identity", || {
-        sock.exists()
+        agora_platform::local_connect(&sock).is_ok()
             && hub
                 .state
                 .hub
@@ -11255,7 +11259,7 @@ fn an_agent_starts_agents_on_another_machine_under_the_owners_start_grant() {
         .mesh
         .socket_path(&agora_core::AgentId::new(asker.clone()));
     wait("the asker's mesh socket and hub run identity", || {
-        sock.exists()
+        agora_platform::local_connect(&sock).is_ok()
             && hub
                 .state
                 .hub

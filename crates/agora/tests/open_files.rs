@@ -267,7 +267,7 @@ impl Rig {
                 .unwrap(),
         );
         let end = Instant::now() + Duration::from_secs(60);
-        while !home.join("node.sock").exists() {
+        while agora_platform::local_connect(&home.join("node.sock")).is_err() {
             assert!(Instant::now() < end, "the node did not start");
             std::thread::sleep(Duration::from_millis(50));
         }

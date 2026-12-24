@@ -92,7 +92,7 @@ impl Rig {
         );
         let sock = rig.home.join("node.sock");
         let end = Instant::now() + Duration::from_secs(60);
-        while !sock.exists() {
+        while agora_platform::local_connect(&sock).is_err() {
             assert!(Instant::now() < end, "node did not create its socket");
             std::thread::sleep(Duration::from_millis(50));
         }

@@ -121,7 +121,7 @@ fn a_program_in_its_installers_folder_is_installed_and_starts() {
             .expect("start node"),
     );
     let end = Instant::now() + Duration::from_secs(60);
-    while !home.join("node.sock").exists() {
+    while agora_platform::local_connect(&home.join("node.sock")).is_err() {
         assert!(Instant::now() < end, "node did not create its socket");
         std::thread::sleep(Duration::from_millis(50));
     }
