@@ -124,7 +124,11 @@ fn a_mac_without_the_command_line_tools_is_never_asked_for_them() {
         &["agent", "start", "tool", "--cwd", &here, "--worktree"],
     );
     assert_ne!(code, 0, "{text}");
-    assert!(text.contains("xcode-select --install"), "{text}");
+    // It sends the person to the doctor, whose own sentence names the command for a Mac (below).
+    assert!(
+        text.contains("Git is missing") && text.contains("agora doctor"),
+        "{text}"
+    );
     let (_, text) = agora(&root, &["doctor"]);
     assert!(
         text.lines()
